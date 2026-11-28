@@ -82,12 +82,14 @@ time.
 """
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import Callable
 
 import pandas as pd
 
 from stock_analyzer.beta_repair import expected_beta_after_trim
+from stock_analyzer.sector_trim_size import cash_trim_dollars
 from stock_analyzer.constants import (
     PORTFOLIO_BETA_ELEVATED,
     REBALANCE_TRIM_PNL_PCT,
@@ -494,6 +496,7 @@ def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str
         sector_holdings.setdefault(sec, []).append({
             "ticker":    ticker,
             "weight":    w,
+            "market_value": _safe_float(row.get("Market Value")) or 0.0,
             "score_raw": _safe_float(row.get("Score")),
         })
 
@@ -519,7 +522,12 @@ def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str
     if not candidates:
         return []
 
-    excess_pp = top_wt - SECTOR_ELEVATED
+    # SectorTrimCashDenom: the same cash-basis size the live card gives (equity basis,
+    # rounded UP like `risk_advisor`'s trim_target_dollar); None when it can't be sized.
+    # Rows written before 2026-11-28 carry the old reinvest-basis figure (no reader and
+    # no version column; the cutover date is recorded in docs/architecture.md).
+    top_value = sum(h["market_value"] for h in sector_holdings.get(top_sec, []))
+    cash_x = cash_trim_dollars(top_value, pv, SECTOR_ELEVATED, denom_shrinks=True)
     return [{
         "rec_type":               "sector_concentration",
         "ticker":                 candidates[0],
@@ -529,7 +537,8 @@ def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str
         "metric_name":            "top_sector_pct",
         "metric_before":          _safe_float(top_wt),
         "metric_predicted_after": _safe_float(SECTOR_ELEVATED),
-        "rec_dollars":            _safe_float(round(excess_pp / 100.0 * pv)),
+        "rec_dollars":            (_safe_float(math.ceil(cash_x))
+                                   if cash_x is not None else None),
         "price_at_rec":           None,
         "candidates":             candidates,
         "corr_coverage_n":        None,

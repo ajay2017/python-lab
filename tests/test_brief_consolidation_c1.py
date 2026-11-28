@@ -194,6 +194,7 @@ _REC = {
     "trim_candidates": _FLAG["trim_candidates"], "redeploy_sectors": _FLAG["redeploy_sectors"],
     "trim_target_pp": 15.0, "trim_target_dollar": 15_000, "trim_target_denom": 100_000.0,
     "sector_members": _FLAG["sector_members"],
+    "sector_value": 40_000.0, "trim_basis": "cash_equity",
 }
 
 
@@ -224,6 +225,8 @@ def test_build_with_largest_holding_breached_holds_both_cards_and_matches_signal
     assert flag["sector"] == "Tech"
     assert flag["sector_members"] == _FLAG["sector_members"]
     assert flag["trim_candidates"] == _FLAG["trim_candidates"]
+    # SectorTrimCashDenom: the cash-basis inputs ride on the flag beside trim_target_*
+    assert flag["sector_value"] == 40_000.0 and flag["trim_basis"] == "cash_equity"
     # Signals parity: the REDUCE card there defers to a Brief Act Today item for this
     # sector; it must really exist now even when the sector's top name is breached.
     state = sector_trigger_text.card_state({"sector": "Tech"}, [dict(_REC)])
@@ -254,3 +257,21 @@ def test_act_today_view_shows_exactly_one_sector_card_before_and_after_recovery(
     assert [i["ticker"] for i in view2["resolved"]] == ["AAA"]
     assert len(_sector_cards(view2["active"])) == 1
     assert not [i for i in view2["active"] if i.get("kind") == "stop_breach"]
+
+
+def test_a_rec_without_the_cash_basis_keys_copies_none_so_the_card_is_not_netted():
+    legacy = dict(_REC)
+    del legacy["sector_value"], legacy["trim_basis"]
+    port_df = make_port_df([
+        {"ticker": "AAA", "weight": 20.0, "gap_to_stop": 8.0, "stop": 100.0,
+         "price": 100.0, "shares": 200, "score": 70.0},
+        {"ticker": "BBB", "weight": 10.0, "score": 70.0},
+    ])
+    brief = db.build_daily_briefing(
+        port_df=port_df, alert_list=[], risk_recs=[legacy], news_items=[],
+        macro_events=[], held_data={}, scanner_results=None,
+        portfolio_value=100_000.0, today=_TODAY, market_context={"tone": "bull"},
+    )
+    flag = _sector_cards(brief["act_today"])[0]["risk_flags"][0]
+    assert flag["sector_value"] is None and flag["trim_basis"] is None
+

@@ -1431,6 +1431,11 @@ _GATE_FILES = {
     # the sector trim for a sale that isn't a full exit, or leaves the user selling the
     # same shares twice.
     "stock_analyzer/sector_cap_cover.py",
+    # Added 2026-11-28 (SectorTrimCashDenom, docs/plans/sector-trim-cash-basis.md, owner
+    # decision: cash basis for the whole sector card): how much of an over-cap sector the
+    # Hard Cap card sells so the sector reaches SECTOR_ELEVATED even if the proceeds stay
+    # as cash; a wrong call under-trims a sector over the cap or sells far too much.
+    "stock_analyzer/sector_trim_size.py",
     # Added 2026-11-25 (RiskListwiseYoung C1, docs/plans/risk-young-holding.md):
     # which holdings count in the book's risk series and when portfolio risk reads
     # unknown; a wrong call understates the book's beta / VaR or shrinks the window

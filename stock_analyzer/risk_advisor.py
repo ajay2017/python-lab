@@ -15,6 +15,7 @@ import pandas as pd
 from collections import defaultdict
 
 from stock_analyzer import trim_sizing as _trim_sizing
+from stock_analyzer import sector_trim_size as _sector_trim_size
 from stock_analyzer.beta_repair import dollars_to_target_trim, expected_beta_after_trim
 from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer.constants import (
@@ -796,9 +797,46 @@ def build_risk_advisor_recommendations(
                 f"**{h['ticker']}** ({h['weight'] * _acct_f:.1f}%)"
                 for h in sec_top_holdings
             )
-            # Excess over the elevated threshold = how much weight needs to move
-            excess_pp     = top_wt - SECTOR_ELEVATED
-            excess_dollar = round(excess_pp / 100.0 * _gd)
+            # SectorTrimCashDenom: the trim is sized on a CASH basis (the sector is at
+            # or under SECTOR_ELEVATED after the sale even if the proceeds are not
+            # redeployed), not on the old reinvest basis. S = the top sector's market
+            # value (the same members as `sector_members`). The equity basis (today)
+            # shrinks the denominator with the sale; the dormant net-capital basis does
+            # not. X is None when it can't be sized: the card still fires on its weight
+            # with no dollar figure (basis-only list), NEVER on the smaller reinvest number.
+            sector_value = float(sum(
+                _f(h["market_value"]) for h in sector_holdings[top_sec]
+            ))
+            trim_x = _sector_trim_size.cash_trim_dollars(
+                sector_value, _gd, SECTOR_ELEVATED, denom_shrinks=not _acct_basis
+            )
+            trim_dollar = math.ceil(trim_x) if trim_x is not None else None
+            # Share of today's invested holdings (not a weight move: kept as cash the
+            # sector's weight falls by less than this).
+            trim_pp = round(trim_x / _gd * 100.0, 1) if trim_x is not None else None
+            trim_basis = "cash_net_capital" if _acct_basis else "cash_equity"
+            if trim_dollar is not None:
+                _trim_phrase = (
+                    f"by approximately **${trim_dollar:,.0f} "
+                    f"({trim_pp:.1f}% of your invested holdings)** to bring the sector "
+                    f"under the {SECTOR_ELEVATED:.0f}% warn level, even if you keep the cash."
+                )
+                _outcome_phrase = (
+                    f"Selling about **${trim_dollar:,.0f}** of {top_sec} brings it from "
+                    f"{top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% of what stays invested even if "
+                    f"you keep the cash, cutting your single-sector exposure by that amount. "
+                    f"Sector-shock loss in a -10% {top_sec} move drops "
+                    f"by ≈${round(trim_dollar * 0.10):,.0f}."
+                )
+            else:
+                _trim_phrase = (
+                    f"to bring the sector under the {SECTOR_ELEVATED:.0f}% warn level "
+                    "(the dollar size couldn't be computed)."
+                )
+                _outcome_phrase = (
+                    f"Bringing {top_sec} from {top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% "
+                    "cuts your single-sector exposure; the dollar size couldn't be computed."
+                )
             # Other sectors with low weight — natural redeployment targets (also
             # account-basis so the redeploy figures match the top-sector number).
             under_sectors = sorted(
@@ -890,22 +928,19 @@ def build_risk_advisor_recommendations(
                 "trim_candidates":    trim_candidates,
                 "trim_excluded_recent": trim_excluded_recent,
                 "redeploy_sectors":   redeploy_sectors,
-                "trim_target_pp":     round(excess_pp, 1),
-                "trim_target_dollar": excess_dollar,
+                "trim_target_pp":     trim_pp,
+                "trim_target_dollar": trim_dollar,
                 "trim_target_denom":  _gd,
+                # Additive (SectorTrimCashDenom): S and the basis the trim was sized
+                # on, so `sector_cap_cover` nets a same-day exit on the same basis.
+                "sector_value":       sector_value,
+                "trim_basis":         trim_basis,
                 "recommendation": (
-                    f"Trim {top_sec} exposure by approximately "
-                    f"**{excess_pp:.0f}pp (≈${excess_dollar:,.0f})** to bring the sector under "
-                    f"the {SECTOR_ELEVATED:.0f}% warn level. Redeploy into under-represented sectors: "
-                    f"{under_str}. Trim the lowest-conviction {top_sec} names first — keep your "
-                    "best ideas, prune the marginal ones."
+                    f"Trim {top_sec} exposure {_trim_phrase} If you redeploy, "
+                    f"under-represented sectors: {under_str}. Trim the lowest-conviction "
+                    f"{top_sec} names first — keep your best ideas, prune the marginal ones."
                 ),
-                "expected_outcome": (
-                    f"Pulling {top_sec} from {top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% cuts your "
-                    f"single-sector exposure by roughly **${excess_dollar:,.0f}** while preserving "
-                    f"capital deployment. Sector-shock loss in a -10% {top_sec} move drops "
-                    f"by ≈${round(excess_pp / 100.0 * _gd * 0.10):,.0f}."
-                ),
+                "expected_outcome": _outcome_phrase,
                 "institutional_lens": (
                     "Sector concentration is the most under-priced risk in retail portfolios. "
                     "Single-stock risk gets attention via the 15% single-name ceiling, but "

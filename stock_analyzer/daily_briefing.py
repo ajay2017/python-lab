@@ -3751,6 +3751,11 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             _flag["trim_target_pp"]     = rec.get("trim_target_pp")
             _flag["trim_target_dollar"] = rec.get("trim_target_dollar")
             _flag["trim_target_denom"]  = rec.get("trim_target_denom")
+            # Additive (SectorTrimCashDenom): the sector's market value and the basis
+            # the trim was sized on (cash), so `sector_cap_cover` nets on the same basis.
+            # Absent on a legacy memoized flag -> the card is not netted.
+            _flag["sector_value"]       = rec.get("sector_value")
+            _flag["trim_basis"]         = rec.get("trim_basis")
         items.append({
             "priority": "high",
             "icon":     "⚠️",

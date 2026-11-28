@@ -15,6 +15,7 @@ real sector roster.
 from __future__ import annotations
 
 import datetime
+import math
 
 import pandas as pd
 import pytest
@@ -415,7 +416,10 @@ def test_sector_conc_fires_on_worst_real_sector_lowest_conviction_first():
     # Lowest score_raw among Tech names (AAA=40) trims first.
     assert r["ticker"] == "AAA"
     assert r["candidates"] == ["AAA", "BBB", "CCC"]   # score-ascending order
-    assert r["rec_dollars"] == pytest.approx((30.0 - SECTOR_ELEVATED) / 100.0 * 40000.0)
+    # SectorTrimCashDenom: the cash-basis size (S = 30,000 of a 40,000 book), rounded up.
+    e = SECTOR_ELEVATED / 100.0
+    assert r["rec_dollars"] == math.ceil((30_000.0 - e * 40_000.0) / (1.0 - e))
+    assert r["rec_dollars"] > (30.0 - SECTOR_ELEVATED) / 100.0 * 40000.0   # not the reinvest size
 
 
 def test_sector_conc_excludes_unclassified_sector_even_if_largest():
@@ -619,3 +623,29 @@ def test_orchestrator_single_name_conc_or_sector_conc_failure_never_blanks_other
     )
     types = {r["rec_type"] for r in rows}
     assert types == {"rebal_trim", "beta_trim", "diversify_add"}
+
+
+def test_sector_conc_rec_dollars_matches_the_live_card_trim_target_dollar():
+    # SectorTrimCashDenom parity: the captured size and the card's `trim_target_dollar` come
+    # from the same pure function on the same frame (equity basis, no margin).
+    from stock_analyzer.risk_advisor import build_risk_advisor_recommendations
+    from tests.conftest import find_rec, make_risk_advisor_inputs
+    df = _sec_port_df()
+    rows = [{"ticker": t, "weight": w, "market_value": mv, "sector": sec, "score": sc}
+            for t, w, mv, sec, sc in zip(df["Ticker"], df["Weight (%)"], df["Market Value"],
+                                         df["Sector"], df["Score"])]
+    pv = float(df["Market Value"].sum())
+    recs = build_risk_advisor_recommendations(
+        *make_risk_advisor_inputs(rows, portfolio_value=pv))
+    live = find_rec(recs, "sector_concentration")
+    assert live is not None and live["trim_basis"] == "cash_equity"
+    captured = rec._build_sector_conc_rows(df, None, FIRED_DATE, "2026-09-15")[0]
+    assert captured["rec_dollars"] == live["trim_target_dollar"]
+    assert captured["metric_predicted_after"] == pytest.approx(SECTOR_ELEVATED)
+
+
+def test_sector_conc_rec_dollars_is_none_when_the_size_cannot_be_computed(monkeypatch):
+    monkeypatch.setattr(rec, "cash_trim_dollars", lambda *a, **k: None)
+    r = rec._build_sector_conc_rows(_sec_port_df(), None, FIRED_DATE, "2026-09-15")[0]
+    assert r["rec_dollars"] is None and r["metric_before"] == pytest.approx(30.0)
+

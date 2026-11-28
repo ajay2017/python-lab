@@ -1,6 +1,6 @@
 # Sector Hard Cap trim on a cash basis (SectorTrimCashDenom)
 
-**Status:** DESIGNED 2026-11-28 (Opus planner `claude-opus-5-5`, PROCEED WITH CHANGES; anchors at HEAD `45a72fba`). Owner decision 2026-11-28: **cash basis for the whole sector card** (not the covered line only). **Owner took every default 2026-11-28: U1 (a) Redeploy kept as optional, U2 (a) disclose other same-day sales, U3 (a) siblings logged for later (TrimCashBasisSiblings), U4 (a) dollars + "N% of today's invested holdings".** No constant changes value; no new constant.
+**Status:** SHIPPED 2026-11-28 (C1–C5 in one commit; Opus SHIP 0 blocking + confirming round; C6 optional REDUCE refactor not done). DESIGNED 2026-11-28 (Opus planner `claude-opus-5-5`, PROCEED WITH CHANGES; anchors at HEAD `45a72fba`). Owner decision 2026-11-28: **cash basis for the whole sector card** (not the covered line only). **Owner took every default 2026-11-28: U1 (a) Redeploy kept as optional, U2 (a) disclose other same-day sales, U3 (a) siblings logged for later (TrimCashBasisSiblings), U4 (a) dollars + "N% of today's invested holdings".** No constant changes value; no new constant.
 
 ## Why
 

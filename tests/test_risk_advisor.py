@@ -10,6 +10,7 @@ absence. Tests build a small synthetic portfolio via
 tests.conftest.make_risk_advisor_inputs so each case varies only the field(s)
 relevant to the branch under test.
 """
+import math
 from datetime import date, datetime
 
 import pandas as pd
@@ -372,6 +373,107 @@ def test_unclassified_sector_excluded_from_top_pick_and_flagged_separately():
     other_rec = find_rec(recs, "unclassified_holdings")
     assert other_rec is not None
     assert other_rec["priority"] == "LOW"
+
+
+# ── sector Hard Cap trim on a cash basis (SectorTrimCashDenom) ────────────────
+
+def _sector_rec(rows, **overrides):
+    return find_rec(_recs(rows, **overrides), "sector_concentration")
+
+
+def test_sector_trim_is_sized_on_the_cash_basis_with_the_new_keys():
+    # 40,000 of a 100,000 book: selling X kept as cash must leave (40,000 - X) / (100,000 - X) = E.
+    rec = _sector_rec([{"ticker": "AAA", "weight": 40.0, "market_value": 40_000.0,
+                        "sector": "Tech"}])
+    e = SECTOR_ELEVATED / 100.0
+    x = (40_000.0 - e * 100_000.0) / (1.0 - e)
+    assert rec["trim_target_dollar"] == math.ceil(x)
+    assert rec["trim_target_dollar"] > round((40.0 - SECTOR_ELEVATED) / 100.0 * 100_000.0)
+    assert rec["trim_target_pp"] == round(x / 100_000.0 * 100.0, 1)
+    assert rec["trim_target_denom"] == 100_000.0
+    assert rec["sector_value"] == 40_000.0
+    assert rec["trim_basis"] == "cash_equity"
+    after = (40_000.0 - rec["trim_target_dollar"]) / (100_000.0 - rec["trim_target_dollar"])
+    assert after * 100.0 <= SECTOR_ELEVATED + 1e-9
+
+
+def test_sector_trim_dollar_is_rounded_up_never_down():
+    rec = _sector_rec([{"ticker": "AAA", "weight": 33.333, "market_value": 33_333.0,
+                        "sector": "Tech"}])
+    e = SECTOR_ELEVATED / 100.0
+    x = (33_333.0 - e * 100_000.0) / (1.0 - e)
+    assert x != int(x)
+    assert rec["trim_target_dollar"] == math.ceil(x) > x
+    assert isinstance(rec["trim_target_dollar"], int)
+
+
+def test_sector_value_sums_every_member_of_the_top_sector():
+    rows = [
+        {"ticker": "AAA", "weight": 20.0, "market_value": 20_000.0, "sector": "Tech"},
+        {"ticker": "BBB", "weight": 12.0, "market_value": 12_000.0, "sector": "Tech"},
+        {"ticker": "CCC", "weight": 8.0, "market_value": 8_000.0, "sector": "Tech"},
+        {"ticker": "DDD", "weight": 10.0, "market_value": 10_000.0, "sector": "Energy"},
+    ]
+    rec = _sector_rec(rows)
+    assert rec["sector_value"] == 40_000.0
+    assert rec["sector_value"] == sum(m["market_value"] for m in rec["sector_members"])
+
+
+def test_sector_hard_cap_boundary_at_the_ceiling_is_high_and_sized():
+    rec = _sector_rec([{"ticker": "AAA", "weight": SECTOR_CEILING,
+                        "market_value": SECTOR_CEILING * 1_000.0, "sector": "Tech"}])
+    assert rec["priority"] == "HIGH"
+    assert rec["trim_target_dollar"] > 0 and rec["trim_basis"] == "cash_equity"
+
+
+def test_sector_card_text_is_cash_basis_and_redeploy_is_optional():
+    rec = _sector_rec([{"ticker": "AAA", "weight": 40.0, "market_value": 40_000.0,
+                        "sector": "Tech"}])
+    txt = rec["recommendation"] + " " + rec["expected_outcome"]
+    assert "preserving capital deployment" not in txt
+    assert "Redeploy into" not in rec["recommendation"]
+    assert "If you redeploy, under-represented sectors:" in rec["recommendation"]
+    assert f"{rec['trim_target_dollar']:,.0f}" in rec["recommendation"]
+    assert "even if you keep the cash" in rec["recommendation"]
+    assert "% of your invested holdings" in rec["recommendation"]
+    assert "pp (" not in rec["recommendation"]
+    assert f"{SECTOR_ELEVATED:.0f}%" in rec["expected_outcome"]
+    # the -10% sector-shock line is derived from the cash trim, not the reinvest one
+    assert f"≈${round(rec['trim_target_dollar'] * 0.10):,.0f}" in rec["expected_outcome"]
+
+
+def test_sector_trim_none_when_it_cannot_be_sized_and_no_reinvest_fallback():
+    # sector market value above the book (inconsistent input): the card still fires on its
+    # weight but names no dollar figure -- never the smaller reinvest number.
+    rec = _sector_rec([{"ticker": "AAA", "weight": 40.0, "market_value": 120_000.0,
+                        "sector": "Tech"}])
+    assert rec is not None and rec["priority"] == "HIGH"
+    assert rec["trim_target_dollar"] is None and rec["trim_target_pp"] is None
+    assert rec["sector_value"] == 120_000.0 and rec["trim_basis"] == "cash_equity"
+    assert "couldn't be computed" in rec["recommendation"]
+    assert "≈$" not in rec["recommendation"]
+    assert "15,000" not in rec["recommendation"] + rec["expected_outcome"]
+    assert rec["trim_candidates"]                      # the basis-only priority list still exists
+
+
+def test_sector_trim_on_the_net_capital_basis_does_not_shrink_the_denominator():
+    # gate_denom 80,000 < pv 100,000 -> account basis: 40,000 / 80,000 = 50% of net capital.
+    rec = _sector_rec([{"ticker": "AAA", "weight": 40.0, "market_value": 40_000.0,
+                        "sector": "Tech"}], gate_denom=80_000.0)
+    e = SECTOR_ELEVATED / 100.0
+    assert rec["trim_basis"] == "cash_net_capital"
+    assert rec["trim_target_denom"] == 80_000.0
+    assert rec["trim_target_dollar"] == math.ceil(40_000.0 - e * 80_000.0)
+    assert rec["trim_target_pp"] == round((40_000.0 - e * 80_000.0) / 80_000.0 * 100.0, 1)
+
+
+def test_sector_card_still_fires_on_weight_alone_unchanged():
+    below = _sector_rec([{"ticker": "AAA", "weight": SECTOR_ELEVATED - 0.5,
+                          "market_value": (SECTOR_ELEVATED - 0.5) * 1_000.0, "sector": "Tech"}])
+    assert below is None
+    at = _sector_rec([{"ticker": "AAA", "weight": SECTOR_ELEVATED,
+                       "market_value": SECTOR_ELEVATED * 1_000.0, "sector": "Tech"}])
+    assert at is not None and at["priority"] == "MEDIUM"
 
 
 # ── same-day-buy trim exclusion (trades_df) ───────────────────────────────────
