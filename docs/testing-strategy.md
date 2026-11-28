@@ -149,6 +149,18 @@ pytest tests/ -v
   also BLOCKS** (`_finish_pytest`): `_PYTEST_TIMEOUT_SEC` is 900 s since
   2026-10-27 (was 450). Every block is written to `last-hook-block.log`. Only the
   antipattern scan fails open (a missing script or its own timeout).
+- **AST cache warmed before the xdist workers start (2026-11-27, `dfa2ea32`).**
+  Many tests parse `app.py` through `tests/_ast_cache.py`. A cold parse of that
+  ~3 MB file takes ~37 s on a quiet machine and far longer under load, and a
+  waiter in `parse_file_cached` gives up after `_WAIT_S` (120 s) and parses it
+  itself, so every commit that touched `app.py` started with several parses at
+  once (the 2026-11-27 staged-snapshot run took 1293 s at 8 workers, past the
+  900 s cap). `tests/conftest.py`'s `pytest_configure` now, in the controller
+  only, prunes cache entries older than 7 days (the folder had reached 1.5 GB)
+  and parses `app.py`, `cron_runner.py` and every `stock_analyzer` / `scripts`
+  file of at least `_WARM_MIN_BYTES` (150,000 bytes) once, so workers only
+  unpickle. Both steps are best effort and never fail a run. The full suite
+  still runs close to the cap (bug register HookNearCap).
 
 **2026-09-28 CI/CD efficiency pass — three changes here, none weakening what
 the gate proves** (full detail: `.claude/hooks/pre_tool_checks.py`'s module

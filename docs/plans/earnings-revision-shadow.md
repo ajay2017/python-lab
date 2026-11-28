@@ -1,6 +1,6 @@
 # Pre-earnings Watch flags and the rating-change shadow (finding #22)
 
-**Status:** C1–C5 SHIPPED 2026-10-30 (`bd7f197` C1, `6f3a4c2` C2+C3, `3593170` C5, `af36c2e` C4; one push; the owner
+**Status:** **Population note 2026-11-28 (buy-check C3a `9ccc3e51`; bug register RevisionShadowInputShift):** `revision_flag.build_shadow_rows` reads `held_data[t]["earnings"]`, which from this deploy is the resolved next date (the earlier of Yahoo's and the FMP calendar's future dates; None when the date couldn't be confirmed) instead of Yahoo's raw date, so which held names fall in the earnings window shifts mid-collection; unversioned, split at the ship date in the readout. C1–C5 SHIPPED 2026-10-30 (`bd7f197` C1, `6f3a4c2` C2+C3, `3593170` C5, `af36c2e` C4; one push; the owner
 applied the C5 DDL 2026-10-30, `docs/architecture.md` §6.52). Retro study (U5) not started. The re-enable margin is an
 open owner call. Readout: not before the trigger below.
 
