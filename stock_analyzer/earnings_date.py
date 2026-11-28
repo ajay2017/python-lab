@@ -38,6 +38,7 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, timedelta
 
+from stock_analyzer import asset_type
 from stock_analyzer.constants import (
     EARNINGS_IMMINENT_DAYS, EARNINGS_PAST_DATE_HOLD_DAYS, EARNINGS_REPORTED_CLEAR_DAYS,
     EARNINGS_URGENCY_SOON_DAYS, EARNINGS_XCHECK_HORIZON_DAYS,
@@ -326,3 +327,241 @@ def held_unconfirmed_line(ticker, resolved, weight, floor_pct) -> "str | None":
                 "on the company's investor-relations page.")
     except Exception:
         return None
+
+
+# ── Display helpers (buy-check C3c) ─────────────────────────────────────────────
+# Every page that shows a held or candidate name's earnings date reads it through
+# these, so a date that has passed or a read that failed never prints as an
+# upcoming date. No new threshold: the windows come from `display`.
+_DATE_URGENCIES = ("imminent", "soon", "ahead")
+
+
+def raw_resolved(bundle) -> "dict | None":
+    """The bundle's `earnings_resolved` stamp (a dict), else None (a legacy / test
+    bundle, or not a dict). Never raises."""
+    try:
+        er = bundle.get("earnings_resolved") if isinstance(bundle, dict) else None
+        return er if isinstance(er, dict) else None
+    except Exception:
+        return None
+
+
+def _unstamped(bundle) -> "dict | None":
+    """A stand-in resolved dict for a bundle with no stamp: its `earnings` as a plain
+    next date, else None."""
+    try:
+        if not isinstance(bundle, dict) or not bundle.get("earnings"):
+            return None
+        d = _parse_iso(bundle.get("earnings"))
+        return ({"state": STATE_DATE, "date": d.isoformat(), "disagree": None}
+                if d is not None else None)
+    except Exception:
+        return None
+
+
+def held_view(bundle, fallback_iso, today) -> dict:
+    """{"date": date | None, "days": int | None, "urgency", "note"} for one held name
+    (Catalyst Watch, Summary). A bundle with an `earnings_resolved` stamp reads through
+    `display` and IGNORES `fallback_iso` (the backfill only fills a name whose bundle
+    carries no stamp); an unstamped bundle's `earnings` (else `fallback_iso`) is read as
+    a plain date. `date` / `days` are set only for a next date (urgency imminent / soon /
+    ahead); a failed read, a report already out and a date that has passed since the
+    data loaded carry None for both. Never raises."""
+    blank = {"date": None, "days": None, "urgency": "none", "note": None}
+    try:
+        res = raw_resolved(bundle) or _unstamped(bundle)
+        if res is None and fallback_iso:
+            d = _parse_iso(fallback_iso)
+            res = ({"state": STATE_DATE, "date": d.isoformat(), "disagree": None}
+                   if d is not None else None)
+        if res is None:
+            return dict(blank)
+        v = display(res, today)
+        if v["urgency"] in _DATE_URGENCIES:
+            return {"date": _parse_iso(v["date_text"]), "days": v["days"],
+                    "urgency": v["urgency"], "note": v["note"]}
+        return {"date": None, "days": None, "urgency": v["urgency"], "note": v["note"]}
+    except Exception:
+        return dict(blank)
+
+
+def table_label(bundle, today) -> str:
+    """The short Earnings cell for a table (📈 Analysis, the Market Scanner evidence
+    table): '2026-12-01 (3d)' for a next date; 'Unconfirmed' for a failed read or a date
+    that has passed; 'Reported (next not announced)'; 'n/a' for a fund; '—' otherwise.
+    Plain text; never raises."""
+    try:
+        v = display(raw_resolved(bundle) or _unstamped(bundle), today)
+        u = v["urgency"]
+        if u in _DATE_URGENCIES and v["days"] is not None:
+            return f"{v['date_text']} ({v['days']}d)"
+        if u == "unconfirmed":
+            return "Unconfirmed"
+        if u == "reported":
+            return "Reported (next not announced)"
+        if u == "n/a":
+            return "n/a"
+        return "—"
+    except Exception:
+        return "—"
+
+
+def bundle_note(bundle, today) -> "tuple[str, str] | None":
+    """(kind, text) for a name whose bundle has NO next date to show, else None: kind
+    'unconfirmed' (a failed read, or a date that has passed: the app couldn't tell when
+    it reports) or 'info' (a report already out, or nothing announced). Used under
+    📈 Analysis and the Market Scanner evidence where the date line would be blank. A
+    fund, a bundle with a next date and a bundle with no stamp return None. Plain text;
+    never raises."""
+    try:
+        res = raw_resolved(bundle)
+        if res is None:
+            return None
+        v = display(res, today)
+        u = v["urgency"]
+        if u in _DATE_URGENCIES or u == "n/a" or not v["note"]:
+            return None
+        if u == "unconfirmed":
+            return ("unconfirmed",
+                    f"Next earnings date unconfirmed: {v['note']}. Check the company's "
+                    "investor-relations page before acting.")
+        return ("info", f"Earnings: {v['note']}.")
+    except Exception:
+        return None
+
+
+def unconfirmed_card_line(ticker, resolved) -> "str | None":
+    """A plain one-line note for a Brief card on a held name whose next earnings date
+    couldn't be confirmed (None unless `resolved` is a failed read). Unlike
+    `held_unconfirmed_line` it says nothing about the earnings-week line, so it fits a
+    card that is not an earnings-week trim. Plain text: no `$`, no `**`. Never raises."""
+    try:
+        if not isinstance(resolved, dict) or resolved.get("state") != STATE_FAILED:
+            return None
+        t = str(ticker or "").strip().upper()
+        if not t:
+            return None
+        y = _parse_iso(resolved.get("yahoo_date"))
+        reason = resolved.get("reason")
+        if reason in (REASON_PAST_UNCONFIRMED, REASON_PAST_UNCHECKED) and y is not None:
+            why = f"the date on file, {_short(y)}, has passed"
+        elif reason == REASON_STALE_COPY:
+            why = "a saved copy of the data can't show the date"
+        else:
+            why = "the next date couldn't be read"
+        return (f"Next earnings date unconfirmed for {t} ({why}); check the company's "
+                "investor-relations page.")
+    except Exception:
+        return None
+
+
+def card_note(ticker, held_data) -> "str | None":
+    """The plain unconfirmed-date note for a Brief card on `ticker` (buy-check C3c, a):
+    None unless the held bundle's read is failed. A name the C3b `earnings_unconfirmed`
+    list carries gets that item's own line instead (`listed_line`). Never raises."""
+    try:
+        t = str(ticker or "").strip().upper()
+        if not t or not isinstance(held_data, dict):
+            return None
+        bundle = next((v for k, v in held_data.items() if str(k).strip().upper() == t), None)
+        return unconfirmed_card_line(t, raw_resolved(bundle))
+    except Exception:
+        return None
+
+
+def listed_line(ticker, items) -> "str | None":
+    """The `line` of the C3b `earnings_unconfirmed` item for `ticker` (the Brief's own
+    held-name caption: the weight sentence that sits above the earnings-week line), else
+    None. `items` is the Brief's list of {ticker, line, ...} dicts; anything else reads
+    as no item. Never raises."""
+    try:
+        t = str(ticker or "").strip().upper()
+        if not t or not isinstance(items, list):
+            return None
+        for it in items:
+            if (isinstance(it, dict) and str(it.get("ticker") or "").strip().upper() == t
+                    and it.get("line")):
+                return str(it["line"])
+        return None
+    except Exception:
+        return None
+
+
+def uncarded_items(items, on_card) -> list:
+    """The C3b `earnings_unconfirmed` items whose ticker has NOT already been shown on a
+    Brief card this run (`on_card`: a set of upper-cased tickers), so the standalone
+    caption never repeats a name its card already says. A name with no card keeps its
+    caption. Never raises."""
+    try:
+        if not isinstance(items, list):
+            return []
+        seen = {str(x).strip().upper() for x in (on_card or ())}
+        return [it for it in items
+                if isinstance(it, dict)
+                and str(it.get("ticker") or "").strip().upper() not in seen]
+    except Exception:
+        return []
+
+
+def disagree_note(bundle, today) -> "str | None":
+    """'Yahoo shows Thu Dec 3, the FMP calendar Tue Dec 1; the earlier date is used.' for
+    a name whose two date sources disagree on a still-upcoming date, else None (buy-check
+    C3c, c: shown on an earnings-week trim card). Never raises."""
+    try:
+        res = raw_resolved(bundle)
+        if (res is None or res.get("state") != STATE_DATE
+                or not isinstance(res.get("disagree"), dict)):
+            return None
+        v = display(res, today)
+        return v["note"] if v["urgency"] in _DATE_URGENCIES else None
+    except Exception:
+        return None
+
+
+def resolve_raw_bundles(bundles, xcheck_index, today) -> dict:
+    """Copies of raw `fetch_ticker_bundle` bundles stamped the way
+    `bundle_loader.load_bundle` stamps its own: `earnings_resolved` from Yahoo's dates
+    plus the FMP cross-check index, `earnings` replaced by the resolved next date (None
+    otherwise) and `earnings_yahoo` keeping Yahoo's raw value. For the Market Scanner's
+    Signal Evidence, which reads raw bundles. An empty / non-dict bundle (a failed fetch)
+    and an exception while resolving both read failed / read_failed, never a date. A fund
+    is told by `info["quoteType"]`, else by bundle_loader's known-funds roster. Inputs are never mutated; never raises."""
+    out: dict = {}
+    try:
+        items = list((bundles or {}).items())
+    except Exception:
+        return {}
+    # The funds `load_bundle` reads as not_applicable when Yahoo's quoteType is missing
+    # (the sector / factor ETFs): the SAME roster, imported lazily (bundle_loader imports
+    # this module).
+    try:
+        from stock_analyzer.bundle_loader import _KNOWN_FUNDS as _known_funds
+    except Exception:
+        _known_funds = frozenset()
+    for tk, b in items:
+        try:
+            if not isinstance(b, dict) or not b:
+                # A failed fetch (an empty bundle) is an unread date, not a missing key.
+                out[tk] = {"earnings": None, "earnings_yahoo": None,
+                           "earnings_resolved": _result(STATE_FAILED, reason=REASON_READ_FAILED)}
+                continue
+            info = b["info"] if isinstance(b.get("info"), dict) else {}
+            res = resolve(
+                is_fund=(asset_type.from_quote_type(info.get("quoteType")) == asset_type.ASSET_TYPE_ETF
+                         or (not info.get("quoteType") and str(tk).upper() in _known_funds)),
+                stale_copy=False,
+                yahoo_dates=yahoo_dates(b.get("earnings_dates") or b.get("earnings")),
+                yahoo_status=b.get("earnings_status"),
+                xcheck=xcheck_for(xcheck_index, tk), today=today)
+            nb = dict(b)
+            nb["earnings_yahoo"] = b.get("earnings")
+            nb["earnings"] = res.get("date")
+            nb["earnings_resolved"] = res
+            out[tk] = nb
+        except Exception:
+            nb = dict(b) if isinstance(b, dict) else {}
+            nb["earnings_yahoo"] = nb.get("earnings")
+            nb["earnings"] = None
+            nb["earnings_resolved"] = _result(STATE_FAILED, reason=REASON_READ_FAILED)
+            out[tk] = nb
+    return out

@@ -130,6 +130,8 @@ from stock_analyzer import brief_chips
 from stock_analyzer import act_trim_fold   # BriefSkipSizeBlind: the journal-context gate for a folded min_trim
 from stock_analyzer import regime_read   # sell-check-unread C6: per-leg risk-off regime read (Summary / Risk Analysis captions, Home memo signature)
 from stock_analyzer import buy_check_state   # entry-fail-closed C2b: Watchlist fit_state / beta_or_none
+from stock_analyzer import earnings_date   # buy-check C3c: the display of the resolved / unconfirmed earnings date
+from stock_analyzer import earnings_xcheck   # buy-check C3c: the FMP calendar index the Market Scanner evidence resolves against
 from stock_analyzer import scan_freshness    # beta-gate C3: the one rule for whether the saved scan may size picks
 from stock_analyzer import session_label     # buy-check C4b: which session "now" belongs to (the Brief memo signature)
 from stock_analyzer import tone_freshness    # buy-check C4b: Grow Today's hold + the pure tone / header views
@@ -215,6 +217,7 @@ from stock_analyzer.constants import (
     COMPOSITE_WEIGHTS,
     ETF_COMPOSITE_WEIGHTS,
     EARNINGS_IMMINENT_DAYS,
+    EARNINGS_PAST_DATE_HOLD_DAYS,
     UNCLASSIFIED_SECTOR,
     ECONOMIC_CALENDAR_WINDOW_DAYS,
     CORR_HIGH_PAIRS_THRESHOLD,
@@ -5683,6 +5686,39 @@ def _verified_act_today_sells():
     return None if _vs_cover is None else set(_vs_cover)
 
 
+def _brief_card_earnings_lines(ticker, earnings_trim, brief, on_card) -> list:
+    """Display-only earnings lines under a 🏠 Brief Act / Review card on a held name
+    (buy-check C3c): when its earnings read failed, the Brief's own C3b
+    `earnings_unconfirmed` line for the name if it has one (the ticker is then added to
+    `on_card`, a run-local set, so the standalone caption further down skips it), else
+    the plain "next earnings date unconfirmed" note; and, on an earnings-week trim card
+    (`earnings_trim`), the "Yahoo shows X, the FMP calendar Y" note when the two sources
+    disagree. The decisions live in `earnings_date`; [] when Home's held data isn't
+    published."""
+    try:
+        _hd = st.session_state.get("_last_held_data")
+        _tk = str(ticker or "").strip().upper()
+        if not _tk or not isinstance(_hd, dict):
+            return []
+        _out = []
+        _ll = earnings_date.listed_line(_tk, (brief or {}).get("earnings_unconfirmed"))
+        if _ll:
+            _out.append(_ll)
+            on_card.add(_tk)
+        else:
+            _n = earnings_date.card_note(_tk, _hd)
+            if _n:
+                _out.append(_n)
+        if earnings_trim:
+            _bd = next((v for k, v in _hd.items() if str(k).strip().upper() == _tk), None)
+            _d = earnings_date.disagree_note(_bd, _today_et())
+            if _d:
+                _out.append(_d)
+        return _out
+    except Exception:
+        return []
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # PAGE 1 — MY PORTFOLIO
 # ═════════════════════════════════════════════════════════════════════════════
@@ -5690,8 +5726,9 @@ def _render_holdings_earnings(port_df, held_data):
     st.caption(
         "Upcoming earnings dates for all holdings. "
         "Earnings are high-volatility events — positions within 7 days warrant extra attention. "
-        "Dates from Yahoo Finance, with Financial Modeling Prep as a fallback; "
-        "confirm with the company's IR page before trading."
+        "Dates from Yahoo Finance, checked against the Financial Modeling Prep calendar; "
+        "a date on file that has passed with no confirmed next date shows as Unconfirmed. "
+        "Confirm with the company's IR page before trading."
     )
 
     # Build earnings rows from already-loaded held_data
@@ -5711,23 +5748,26 @@ def _render_holdings_earnings(port_df, held_data):
     _earn_rows = []
     for _, _pr in port_df.iterrows():
         _t   = _pr["Ticker"]
-        _d   = held_data.get(_t, {}).get("earnings") or _earn_dates.get(str(_t).strip().upper())
+        # Buy-check C3c: the date reads through `earnings_date.held_view` (the resolved
+        # next date, or Unconfirmed / Reported). The backfill fills only a name whose
+        # bundle carries no resolved stamp.
+        _ev = earnings_date.held_view(
+            held_data.get(_t), _earn_dates.get(str(_t).strip().upper()), _today)
         # load_bundle results carry `financials` / `name`, not `info`.
         _af = _analyst_fields(held_data.get(_t), _t)
         _name = _af["company"]
         _fwd_eps  = _af["fwd_eps"]
         _trail_eps = _af["trail_eps"]
         _rev_growth = _af["rev_growth"]
-        try:
-            _edate = datetime.strptime(str(_d)[:10], "%Y-%m-%d").date() if _d else None
-        except Exception:
-            _edate = None
-        _days = (_edate - _today).days if _edate else None
+        _edate = _ev["date"]
+        _days = _ev["days"]
         _earn_rows.append({
             "Ticker":       _t,
             "Company":      _name,
             "Earnings Date": _edate,
             "Days Until":   _days,
+            "State":        _ev["urgency"],
+            "Note":         _ev["note"],
             "Fwd EPS Est":  _fwd_eps,
             "Trail EPS":    _trail_eps,
             "Rev Growth":   _rev_growth,
@@ -5736,22 +5776,33 @@ def _render_holdings_earnings(port_df, held_data):
             "Signal":       _pr["Signal"],
         })
 
+    # An unconfirmed name sorts ahead of the names with no date at all (it may report
+    # any day); a name with a next date sorts by its days.
     _earn_rows.sort(key=lambda x: (
-        x["Days Until"] if x["Days Until"] is not None else 9999
+        x["Days Until"] if x["Days Until"] is not None
+        else 5000 if x["State"] == "unconfirmed" else 9999
     ))
 
     # KPI strip
     _with_date  = [r for r in _earn_rows if r["Days Until"] is not None]
     _in_7d      = [r for r in _with_date  if 0 <= r["Days Until"] <= 7]
     _in_30d     = [r for r in _with_date  if 0 <= r["Days Until"] <= 30]
-    _no_date    = [r for r in _earn_rows  if r["Days Until"] is None]
-    _past       = [r for r in _with_date  if r["Days Until"] < 0]
+    _no_date    = [r for r in _earn_rows  if r["State"] in ("none", "n/a")]
+    _reported   = [r for r in _earn_rows  if r["State"] == "reported"]
+    _unconf     = [r for r in _earn_rows  if r["State"] == "unconfirmed"]
 
-    _ek1, _ek2, _ek3, _ek4 = st.columns(4)
+    _ek1, _ek2, _ek3, _ek4, _ek5 = st.columns(5)
     _ek1.metric("Within 7 days",  len(_in_7d),  help="Earnings in the next week — highest risk")
     _ek2.metric("Within 30 days", len(_in_30d), help="Earnings in the next month")
-    _ek3.metric("No date found",  len(_no_date),help="No upcoming date from Yahoo Finance or the FMP calendar")
-    _ek4.metric("Recently passed",len(_past),   help="Earnings date already passed in the data")
+    _ek3.metric("No date found",  len(_no_date),help="No upcoming date announced (a fresh listing) or not applicable (a fund)")
+    _ek4.metric("Reported (next not announced)", len(_reported), help="Already reported; the next date isn't announced yet or isn't on a calendar yet")
+    _ek5.metric("Unconfirmed",    len(_unconf), help="The date on file has passed (or the read failed) and no next date could be confirmed")
+    if _unconf:
+        st.warning(
+            "⚠️ **Next earnings date unconfirmed:** "
+            + ", ".join(str(r["Ticker"]) for r in _unconf)
+            + ". It could report any day; confirm it on the company's investor-relations page."
+        )
 
     # Timeline chart
     _upcoming = [r for r in _earn_rows if r["Days Until"] is not None and r["Days Until"] >= 0]
@@ -5815,23 +5866,24 @@ def _render_holdings_earnings(port_df, held_data):
     if _earn_rows:
         _disp_earn = []
         for _r in _earn_rows:
-            _days_str = (
-                f"{_r['Days Until']}d" if _r["Days Until"] is not None and _r["Days Until"] >= 0
-                else ("Passed" if (_r["Days Until"] is not None and _r["Days Until"] < 0) else "—")
-            )
-            _urgency = (
-                "🔴 Imminent"  if _r["Days Until"] is not None and 0 <= _r["Days Until"] <= 7
-                else "🟡 Soon"  if _r["Days Until"] is not None and 0 <= _r["Days Until"] <= 14
-                else "🟢 Ahead" if _r["Days Until"] is not None and _r["Days Until"] > 14
-                else "⚫ Passed" if (_r["Days Until"] is not None and _r["Days Until"] < 0)
-                else "— Unknown"
-            )
+            _days_str = f"{_r['Days Until']}d" if _r["Days Until"] is not None else "—"
+            # `State` is earnings_date.display's urgency (its windows are the
+            # EARNINGS_IMMINENT_DAYS / EARNINGS_URGENCY_SOON_DAYS constants).
+            _urgency = {
+                "imminent":    "🔴 Imminent",
+                "soon":        "🟡 Soon",
+                "ahead":       "🟢 Ahead",
+                "reported":    "✅ Reported",
+                "unconfirmed": "❓ Unconfirmed",
+                "n/a":         "— n/a",
+            }.get(_r["State"], "— Unknown")
             _disp_earn.append({
                 "Ticker":        _r["Ticker"],
                 "Company":       _r["Company"][:40],
                 "Date":          str(_r["Earnings Date"]) if _r["Earnings Date"] else "—",
                 "Days Away":     _days_str,
                 "Urgency":       _urgency,
+                "Note":          _r["Note"] or "",
                 "Fwd EPS":       f"${_r['Fwd EPS Est']:.2f}" if _r["Fwd EPS Est"] else "—",
                 "Trail EPS":     f"${_r['Trail EPS']:.2f}"   if _r["Trail EPS"]   else "—",
                 "Rev Growth":    f"{_r['Rev Growth']*100:.1f}%" if _r["Rev Growth"] else "—",
@@ -5854,9 +5906,11 @@ def _render_holdings_earnings(port_df, held_data):
             width='stretch', hide_index=True,
         )
         st.caption(
-            "🔴 Imminent = ≤7 days · 🟡 Soon = 8–14 days · 🟢 Ahead = >14 days  |  "
+            "🔴 Imminent = ≤7 days · 🟡 Soon = 8–14 days · 🟢 Ahead = >14 days · "
+            "✅ Reported = already out, next date not announced · "
+            "❓ Unconfirmed = no confirmed next date  |  "
             "Fwd EPS = analyst consensus for the next fiscal year (full year, Yahoo Finance) · "
-            "Earnings dates from Yahoo Finance, FMP as fallback — verify before acting."
+            "Earnings dates from Yahoo Finance, checked against FMP — verify before acting."
         )
 
     # ── Pre-Earnings Playbook ─────────────────────────────────────────────
@@ -6089,6 +6143,12 @@ def _render_holdings_earnings(port_df, held_data):
                     _pb["ticker"], _action, _pb_sells)
                 if _pb_sell_line:
                     st.info(_pb_sell_line)
+                # Buy-check C3c (c): a trim card says so when Yahoo and the FMP calendar
+                # disagree on the report date (the earlier one is used).
+                if _action == "REDUCE":
+                    _pb_dn = earnings_date.disagree_note(held_data.get(_pb["ticker"]), _today)
+                    if _pb_dn:
+                        st.caption(f"📅 {_pb_dn}")
 
                 # Watch flags ride along under any action (a flag-Watch card already
                 # carries them in its detail). Plain text; none of them sizes a trim.
@@ -12822,6 +12882,11 @@ if page == "🏠 Home":
                     unsafe_allow_html=True,
                 )
 
+        # Buy-check C3c: tickers whose C3b `earnings_unconfirmed` line a Brief card has
+        # already shown this run; the standalone caption below skips them. Run-local
+        # (never stored on the memoized `_daily_brief`).
+        _eu_on_card: set = set()
+
         def _render_act_card(_db_item, in_act=False):
             _db_is_crit = _db_item["priority"] == "critical"
             _db_bg      = "#450a0a" if _db_is_crit else "#1c1917"
@@ -12923,6 +12988,14 @@ if page == "🏠 Home":
                 + f"</div>",
                 unsafe_allow_html=True,
             )
+            # Buy-check C3c: an unconfirmed next earnings date / a source disagreement on
+            # an earnings-week trim, one caption each (decisions in `earnings_date`).
+            for _ec_line in _brief_card_earnings_lines(
+                    _db_ticker,
+                    isinstance(_db_item.get("min_trim"), dict)
+                    and _db_item["min_trim"].get("reason_key") == "earnings",
+                    _daily_brief, _eu_on_card):
+                st.caption("📅 " + _ec_line)
             if act_trim_fold.shows_journal_context(_db_item) and _db_ticker:
                 _render_journal_context(_db_ticker)
             if _db_ticker:
@@ -13702,6 +13775,12 @@ if page == "🏠 Home":
                     f"⚑ {_safe_html(_db_rev.get('revision_flag_line'))}</div>",
                     unsafe_allow_html=True,
                 )
+            # Buy-check C3c: an unconfirmed next earnings date / a source disagreement on
+            # an earnings-week trim, one caption each (decisions in `earnings_date`).
+            for _ec_line in _brief_card_earnings_lines(
+                    _db_ticker,
+                    _action.get("reason_key") == "earnings", _daily_brief, _eu_on_card):
+                st.caption("📅 " + _ec_line)
 
             # Weak-large-position items get Trade Journal context injected so the
             # user can re-evaluate the position against their original reasoning,
@@ -14069,11 +14148,12 @@ if page == "🏠 Home":
         # Buy-check C3b (owner Q6): a held name whose next earnings date couldn't be
         # confirmed and whose weight is above the earnings-week line gets ONE caption
         # each, never a trade or an Act card (the text is built in
-        # daily_briefing._earnings_unconfirmed_items). An older memoized Brief without
-        # the key reads nothing extra.
+        # daily_briefing._earnings_unconfirmed_items). A name whose Act / Review card
+        # already showed that line this run (`_eu_on_card`) is skipped here. An older
+        # memoized Brief without the key reads nothing extra.
         if not _db_offline:
             _eu_items = _daily_brief.get("earnings_unconfirmed")
-            for _eu_item in (_eu_items if isinstance(_eu_items, list) else []):
+            for _eu_item in earnings_date.uncarded_items(_eu_items, _eu_on_card):
                 _eu_line = _eu_item.get("line") if isinstance(_eu_item, dict) else None
                 if _eu_line:
                     st.caption("📅 " + str(_eu_line).replace("$", chr(92) + "$"))
@@ -14557,7 +14637,11 @@ if page == "🏠 Home":
                     )
         with _ed_t_c2:
             st.markdown("**Held positions with earnings ≤ 7 days**")
-            if not _ed_earns:
+            # Buy-check C3c (b): a held name whose next earnings date couldn't be confirmed
+            # is listed, never silently dropped (`evening_debrief._tomorrow_setup`).
+            _ed_unconf = _ed_tom.get("earnings_unconfirmed")
+            _ed_unconf = _ed_unconf if isinstance(_ed_unconf, list) else []
+            if not _ed_earns and not _ed_unconf:
                 st.caption("No held positions reporting in the next week.")
             else:
                 for e in _ed_earns:
@@ -14569,6 +14653,15 @@ if page == "🏠 Home":
                         f"<span style='color:#94a3b8;font-weight:400'>· "
                         f"<span style='color:{_days_color}'>{e['days']}d</span> · {e['date']}</span></div>"
                         f"</div>",
+                        unsafe_allow_html=True,
+                    )
+                for _eu in _ed_unconf:
+                    st.markdown(
+                        f"<div style='background:#1c1917;border-left:3px solid #f59e0b;"
+                        f"border-radius:6px;padding:8px 12px;margin-bottom:6px'>"
+                        f"<div style='color:#f9fafb;font-weight:600'>{_safe_html(_eu['line'])}</div>"
+                        f"<div style='color:#cbd5e1;font-size:0.82em;margin-top:3px'>"
+                        f"{_safe_html(_eu['note'])}</div></div>",
                         unsafe_allow_html=True,
                     )
 
@@ -16309,6 +16402,9 @@ elif page == "🧾 Summary":
     # computed in this loop and was thrown away, leaving a bare count that could
     # not be acted on without opening another page.
     _sm_earn_soon: list[tuple[str, int]] = []
+    # Buy-check C3c: held names whose next earnings date couldn't be confirmed are a
+    # disclosed gap on the card, never counted as "none soon".
+    _sm_earn_unconf: list[str] = []
     # 2026-09-24 app review, A2: distinguishes "checked, nothing reporting
     # soon" from "the earnings lookup itself failed" -- the render below used
     # to collapse both into the SAME green "None soon," a fabricated all-clear
@@ -16324,14 +16420,14 @@ elif page == "🧾 Summary":
         )
         for _, _pr in port_df.iterrows():
             _sm_et = _pr["Ticker"]
-            _sm_ed = (_sm_hd.get(_sm_et, {}) or {}).get("earnings") or _sm_earn_dates.get(str(_sm_et).strip().upper())
-            if not _sm_ed:
+            _sm_ev = earnings_date.held_view(
+                (_sm_hd.get(_sm_et, {}) or {}), _sm_earn_dates.get(str(_sm_et).strip().upper()),
+                _sm_today_d)
+            if _sm_ev["urgency"] == "unconfirmed":
+                _sm_earn_unconf.append(str(_sm_et).strip().upper())
+            if _sm_ev["days"] is None:
                 continue
-            try:
-                _sm_edate = datetime.strptime(str(_sm_ed)[:10], "%Y-%m-%d").date()
-            except Exception:
-                continue
-            _sm_edays = (_sm_edate - _sm_today_d).days
+            _sm_edays = _sm_ev["days"]
             if 0 <= _sm_edays <= CATALYST_WATCH_WINDOW_DAYS:
                 _sm_n_earnings_soon += 1
                 _sm_earn_soon.append((str(_sm_et).strip().upper(), _sm_edays))
@@ -16339,6 +16435,7 @@ elif page == "🧾 Summary":
     except Exception:
         _sm_n_earnings_soon = 0
         _sm_earn_soon = []
+        _sm_earn_unconf = []
         _sm_earn_check_failed = True
 
     # ── Card data: 🎯 Engine Track Record ─────────────────────────────────────
@@ -16969,7 +17066,7 @@ elif page == "🧾 Summary":
             # docstring for why a failed lookup must never render as the SAME
             # green "None soon" a genuine clean check produces.
             _sm_cw_line, _sm_cw_color = catalyst_watch_mini_state(
-                _sm_n_earnings_soon, _sm_earn_check_failed,
+                _sm_n_earnings_soon, _sm_earn_check_failed, len(_sm_earn_unconf),
             )
             st.markdown(
                 f"<div style='font-size:1.1em;font-weight:600;color:{_sm_cw_color}'>{_sm_cw_line}</div>"
@@ -16995,6 +17092,13 @@ elif page == "🧾 Summary":
                 )
                 if any(_ct in _sm_reduce_map for _ct, _ in _sm_earn_soon[:4]):
                     st.caption("🚫 = also under an active reduce/exit call")
+            if _sm_earn_unconf:
+                st.caption(
+                    "❓ Next earnings date unconfirmed: "
+                    + ", ".join(_sm_earn_unconf[:6])
+                    + (" …" if len(_sm_earn_unconf) > 6 else "")
+                    + ". Not counted above; see 🔔 Catalyst Watch."
+                )
             if st.button("→ Catalyst Watch", key="sm_ptr_catalyst", type="tertiary"):
                 st.session_state["_pending_page"] = "🔔 Catalyst Watch"
                 st.rerun()
@@ -18017,6 +18121,16 @@ elif page == "📡 Signals & Advice":
 
                         # Earnings proximity
                         earn_flag = False
+                        if not earn:
+                            # Buy-check C3c: no next date -> say why (a failed read /
+                            # a date that passed reads unconfirmed; a report already
+                            # out or a fresh listing reads as info). Never blank.
+                            _ck_en = earnings_date.bundle_note(r_data, _today_et())
+                            if _ck_en is not None:
+                                if _ck_en[0] == "unconfirmed":
+                                    _check("🟡", _ck_en[1], "#ffbb33")
+                                else:
+                                    _check("⚪", _ck_en[1])
                         if earn:
                             try:
                                 days_to_earn = (datetime.strptime(str(earn)[:10], "%Y-%m-%d").date() - _today_et()).days
@@ -18026,9 +18140,9 @@ elif page == "📡 Signals & Advice":
                                     _check("🔴", f"Earnings in {days_to_earn}d ({earn}) — a report this close can move the price sharply in one session. Weigh it before acting on this card.", "#ff4444")
                                     earn_flag = True
                                 elif days_to_earn < 0:
-                                    # A past date is the LAST report, not an upcoming one —
-                                    # never "earnings in -20d … reduce before report".
-                                    _check("⚪", f"Last earnings {earn} (past) — next date not yet published.")
+                                    # The date passed since the data loaded: not an upcoming
+                                    # report, never "earnings in -20d" (buy-check C3c).
+                                    _check("🟡", f"Next earnings date unconfirmed: the date on file ({earn}) has passed. Check the company's investor-relations page before acting.", "#ffbb33")
                                 elif days_to_earn <= 30:
                                     _check("🟡", f"Earnings in {days_to_earn}d ({earn}) — the report lands within a month.", "#ffbb33")
                                     earn_flag = True
@@ -18394,6 +18508,11 @@ elif page == "📡 Signals & Advice":
                         _earn_note = act.get("earnings_note")
                         if isinstance(_earn_note, str) and _earn_note.strip():
                             action_text += f"  \n{_earn_note}"
+                            # Buy-check C3c (c): say so when Yahoo and the FMP calendar
+                            # disagree on the report date this trim is sized against.
+                            _sg_dn = earnings_date.disagree_note(r_data, _today_et())
+                            if _sg_dn:
+                                action_text += f"  \n{_sg_dn}"
                         st.markdown(action_text)
 
                     elif act["type"] == "add":
@@ -26533,6 +26652,12 @@ elif page == "🔍 Market Scanner":
                     # pre-fetch cache; renders the verdict label inline so the
                     # Top Picks view never disagrees with Analysis on the same name.
                     _sc_sig, _sc_scr = lookup_composite(row["Ticker"], None, _sc_composites)
+                    # Buy-check C3c: once Signal Evidence is loaded, a name whose next earnings
+                    # date couldn't be confirmed reads "Verify" (None = evidence not loaded,
+                    # nothing to say).
+                    _t5_known = (
+                        buy_check_state.earnings_unknown_hold(_t5_bndl, _t5_ed_val) is None
+                        if _ev_bundle_map else None)
                     _sc_recon = reconcile_signals(
                         ticker=row["Ticker"],
                         momentum_score=float(row["Score"]),
@@ -26540,6 +26665,7 @@ elif page == "🔍 Market Scanner":
                         composite_score=_sc_scr,
                         composite_signal=_sc_sig,
                         earnings_days=_t5_ed_val,
+                        earnings_known=_t5_known,
                     )
                     _sc_badge = (
                         f"<br><small style='color:{_sc_recon['color']};font-weight:700'>"
@@ -26609,6 +26735,11 @@ elif page == "🔍 Market Scanner":
         if _load_ev:
             with st.spinner("Loading evidence for top 10 picks…"):
                 _ev_bundle_map = _parallel_fetch_bundles(_top10["Ticker"].tolist(), period="1mo")
+                # Buy-check C3c: these are raw Yahoo bundles; resolve each one's earnings
+                # date the way load_bundle does (Yahoo + the FMP calendar), so a past date
+                # never reads as an upcoming report and an unconfirmed one is flagged.
+                _ev_bundle_map = earnings_date.resolve_raw_bundles(
+                    _ev_bundle_map, earnings_xcheck.calendar_index(_today_et()), _today_et())
             st.session_state[_ev_cache_key] = _ev_bundle_map
 
         if _ev_cache_key in st.session_state:
@@ -26723,6 +26854,8 @@ elif page == "🔍 Market Scanner":
                     "ups":    _ev_ups,      "downs":      _ev_downs,   "maint": _ev_maint,
                     "net":    _ev_net,      "latest":     _ev_revs.get("latest", []),
                     "earnings": _ev_earn,   "earn_days":  _ev_earn_days,
+                    "earn_label": earnings_date.table_label(_bndl, _today_et()),
+                    "earn_note":  earnings_date.bundle_note(_bndl, _today_et()),
                     "avg_sent": _avg_sent,  "n_news":     len(_ev_compounds),
                     "verdict":  _verdict,   "v_color":    _v_color,
                     "info":     _ev_info,
@@ -26752,7 +26885,7 @@ elif page == "🔍 Market Scanner":
                               if r["net"] is not None else "—"),
                 "Earnings":  (f"In {r['earn_days']}d"
                               if r["earn_days"] is not None and r["earn_days"] >= 0
-                              else ("Past" if r["earn_days"] is not None else "—")),
+                              else r["earn_label"]),
                 "Verdict":   r["verdict"],
             } for r in _ev_rows])
 
@@ -26979,7 +27112,11 @@ elif page == "🔍 Market Scanner":
                             elif _ed > 30:
                                 st.markdown(f"📅 {_evr['earnings']} — in {_ed} days")
                             else:
-                                st.caption(f"Last reported: {_evr['earnings']}")
+                                st.caption(f"Next earnings date unconfirmed: the date on file ({_evr['earnings']}) has passed.")
+                        elif _evr.get("earn_note") is not None:
+                            # Buy-check C3c: say why there is no date (unconfirmed / reported).
+                            (st.warning if _evr["earn_note"][0] == "unconfirmed" else st.caption)(
+                                _evr["earn_note"][1])
                         else:
                             st.caption("Earnings date not available")
 
@@ -27721,14 +27858,9 @@ elif page == "📈 Analysis":
         ps = _an_sizing(ticker)[0]   # budget-adjusted (see _an_sizing above)
         # G-32 C4: unrounded (None when unmeasurable), shown via fmt_ratio_vs.
         rr_val = _entry_rr.measure(price, r["stop"], (targets or {}).get("base"))["rr"]
-        earn = r["earnings"]
-        earn_label = "—"
-        if earn:
-            try:
-                days = (datetime.strptime(str(earn)[:10], "%Y-%m-%d").date() - _today_et()).days
-                earn_label = f"{earn} ({days}d)" if days >= 0 else f"{earn} (past)"
-            except Exception:
-                earn_label = earn
+        # Buy-check C3c: the cell reads the resolved earnings date (never a past date as
+        # if upcoming): "2026-12-01 (3d)", "Unconfirmed", "Reported (next not announced)".
+        earn_label = earnings_date.table_label(r, _today_et())
 
         # Check if this ticker is held in the portfolio
         _sc_held = None
@@ -29392,6 +29524,14 @@ elif page == "📈 Analysis":
                             f"Trading {(price-at)/at*100:.1f}% above the analyst target (\\${at:.2f}{_at_tag_txt})."
                         )
                 earn = r["earnings"]
+                if not earn:
+                    # Buy-check C3c: no next date to show -> say why (a failed read or a
+                    # date that has passed reads Unconfirmed; a fresh listing or a report
+                    # already out reads as info), never a blank.
+                    _an_en = earnings_date.bundle_note(r, _today_et())
+                    if _an_en is not None:
+                        (st.warning if _an_en[0] == "unconfirmed" else st.info)(
+                            "📅 " + _an_en[1])
                 if earn:
                     try:
                         days = (datetime.strptime(str(earn)[:10], "%Y-%m-%d").date() - _today_et()).days
@@ -29412,7 +29552,12 @@ elif page == "📈 Analysis":
                                     "consider reduced position size or waiting until after the report."
                                 )
                         elif days < 0:
-                            st.info(f"📅 Last reported: {earn} (past)")
+                            # The date passed since the data loaded: never printed as a report
+                            # date that is upcoming (buy-check C3c).
+                            st.warning(
+                                f"📅 Next earnings date unconfirmed: the date on file ({earn}) "
+                                "has passed. Check the company's investor-relations page "
+                                "before acting.")
                         else:
                             st.info(f"📅 Next earnings: {earn} ({days}d)")
                     except Exception:
@@ -47559,6 +47704,8 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **When the market move can't be read, or the market hasn't opened (since 2026-11-27).** If the S&P 500 read failed, Grow Today holds **every** new pick, ETF pick and add: the header reads *(held)*, a banner says why, and the Today's Actions card reads *Grow Today held* instead of a count; the market card says the move couldn't be read instead of showing a flat day. Nothing is called and nothing is sized until a read succeeds: **🔄 Refresh Signals** re-reads the market, and the Brief also re-reads it on its own every 30 minutes in pre-market and market hours (not after the close or on a weekend). The 9:45 and 11:30 emails send no pick on such a run, and the run is reported as failed (red status plus a failure email), the same as a news outage. Before today's 9:30 AM ET open, and on a weekend or holiday, the S&P 500 move on screen is the last session's, so Grow Today also holds ETF picks and adds then (the scan's picks are already held under *Only today's scan sizes a new pick*); a banner names the session the move belongs to and when the hold clears. A risk-off (down) day is unchanged: it still shows its own protection message, which names the session ("in the last session (Wed Nov 25)") when the move isn't today's.
 
+**When a name's next earnings date can't be confirmed (since 2026-11-28).** Yahoo sometimes keeps showing a report date that has already passed, or the lookup fails. The app checks the date against the Financial Modeling Prep calendar; when no next date can be confirmed, Grow Today holds that name's new pick or add under **⏸ Earnings date unconfirmed** and says why. The hold clears when the date is confirmed, or once the date on file is old enough that the app stops treating it as a recent report (the window is on the 🔔 Catalyst Watch page's guide entry). A name that just reported shows *reported on …; the next date isn't announced yet* and is not held.
+
 **When the macro calendar can't be read (since 2026-11-27).** If the calendar of CPI, jobs and Fed releases itself couldn't be built, Grow Today can't tell whether a release is due in the next 3 days, so it holds **every** new pick, ETF pick and add for the day (the header reads *(held)* and the banner says the macro-event calendar couldn't be read) rather than assume none is. **🔄 Refresh macro** re-reads the calendar, and the Brief also rebuilds on its own every 30 minutes in pre-market and market hours. A bear day keeps its own protection message. The 9:45 and 11:30 emails send no pick on such a run and the run is reported as failed (red status plus a failure email), the same as an unread market. A FRED outage alone does not count: the hand-checked release dates are the source for this check, so a FRED failure leaves the calendar readable. This is rare: it needs a fault inside the calendar build, not an ordinary data outage. The stop, deterioration and risk-off cards in 🔴 Act Today are not held, but the Brief's pre-event macro cards are quiet while the calendar can't be read.
 
 **When the trade journal can't be read (since 2026-11-28).** Grow Today never suggests buying back a name you sold today, and it learns which names those are from your trade journal. If the journal itself couldn't be read, it can't tell, so it holds **every** new pick, ETF pick and add for the day (the header reads *(held)* and the banner says the journal couldn't be read) rather than assume you sold nothing. 🏠 Home re-reads the journal each time it reloads, so the picks return on the first reload that can read it. A bear day keeps its own protection message, and the 9:45 and 11:30 emails send no pick on such a run and report it as failed (red status plus a failure email).
@@ -47968,9 +48115,9 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
 - **📄 Reports** — every report in one place: **📈 Performance Review** (opens first: a point-in-time return-vs-SPY / recs-and-gates / trade-behavior / leverage-and-risk-drift snapshot for a picked period), the **🗓️ Weekly Debrief** (an AI narrative of the week), the **🧭 Monthly Decision Review (AI)** (is the engine picking well, and do you act on what it surfaces) and the **🧾 Tax Report** (realized short-term/long-term gains by tax year, wash-sale flags). Performance Review and Tax Report are owner-only and have CSV/Markdown export; the two AI reports are also open to a read-only viewer.
 - **🔍 Market Scanner** — scans the universe for momentum/breakout candidates.
-- **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available — open 🏠 Home) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold.
+- **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available — open 🏠 Home) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold. The Earnings column shows the checked date: a date that has passed with no confirmed next one reads **Unconfirmed**, never as an upcoming report, and a warning says so under that ticker's earnings line.
 - **⚖️ Compare** — side-by-side comparison of multiple tickers.
-- **📋 Watchlist** — names you're tracking, with enter-now flags. Defaults to a **🎯 Actionable** filter (just the Enter Now / Near Entry names) rather than showing everything at once — other chips (Hold / Waiting / Remove / All), a ticker search box, and a sort dropdown are there to look further. Old, forgotten names that just became actionable get a "👁️ actionable again" callout. A name that says Enter Now but that you **sold today** shows a "Sold Today" warning instead of the entry card; it comes back the next day if the setup still qualifies. If your trade journal couldn't be read, the page can't tell which names you sold today, so it holds every new entry under an amber **Trade journal couldn't be read** box and re-checks each time you open the page; the morning email lists no name as Ready to Enter on such a run. A well-scored name whose R:R is below 2:1 shows as **Near Entry**, and its card says R:R is below the 2:1 minimum and, when its target is an analyst target, the price it would need to pull back to for R:R to reach 2:1: set a price alert there (an estimate, not a buy order; if price gets there the app re-checks everything before calling an entry). The entry zone on this page is built around the price the card shows, so the 2:1 R:R check is what stops you overpaying. A **Ready to Enter** card can carry a soft caption noting the sector was classified only from the data provider's own label (the ticker isn't on the curated sector map) — the sector-cap check still ran, just against a less exact bucket.
+- **📋 Watchlist** — names you're tracking, with enter-now flags. Defaults to a **🎯 Actionable** filter (just the Enter Now / Near Entry names) rather than showing everything at once — other chips (Hold / Waiting / Remove / All), a ticker search box, and a sort dropdown are there to look further. Old, forgotten names that just became actionable get a "👁️ actionable again" callout. A name that says Enter Now but that you **sold today** shows a "Sold Today" warning instead of the entry card; it comes back the next day if the setup still qualifies. If your trade journal couldn't be read, the page can't tell which names you sold today, so it holds every new entry under an amber **Trade journal couldn't be read** box and re-checks each time you open the page; the morning email lists no name as Ready to Enter on such a run. A well-scored name whose R:R is below 2:1 shows as **Near Entry**, and its card says R:R is below the 2:1 minimum and, when its target is an analyst target, the price it would need to pull back to for R:R to reach 2:1: set a price alert there (an estimate, not a buy order; if price gets there the app re-checks everything before calling an entry). The entry zone on this page is built around the price the card shows, so the 2:1 R:R check is what stops you overpaying. A **Ready to Enter** card can carry a soft caption noting the sector was classified only from the data provider's own label (the ticker isn't on the curated sector map) — the sector-cap check still ran, just against a less exact bucket. A name whose next earnings date couldn't be confirmed (Yahoo's date has passed and no calendar shows the next one) is held back under **Earnings date unconfirmed**, the same hold Grow Today applies, until the date is confirmed.
 - **🧵 Thesis** — read-only consolidation of five features per ticker: your saved **Thesis** (what you believed at entry), **F-1 Review** (AI verdict: Intact / Weakening / Broken), **Thesis Red Team** (erosion score + counter-evidence), **Multi-Agent Debate** (Bull/Bear/Judge verdict), **Analyst Coverage** (saved research + consensus), and **Pre-Mortem** (your stated risk case + breached triggers). Every evidence line carries a **provenance tag** (📊 fact / 🧮 derived / 🏦 analyst opinion / 🤖 AI inference / 🖊 your words) so you always know what kind of claim you're looking at. Missing data is disclosed honestly (e.g. "No debate on record," "Erosion not computed today") rather than silently omitted. A **tension banner** surfaces when the engine composite, F-1 verdict, analyst consensus, and debate verdict genuinely disagree with each other — awareness only, never a gate. **"What changed since last review"** now shows a real diff comparing your two most recent evidence snapshots, reporting material composite moves, erosion shifts, analyst price-target cuts, newly-saved research, market-regime changes, and F-1 verdict changes; when insufficient history exists or no change crossed a threshold, it discloses that honestly instead. Awareness only; never gates or recommends.
 - **🌐 Macro** — two tabs. **📈 Market and sector trend** (opens first, and works before 🏠 Home has loaded your book) labels the S&P 500, the Nasdaq and each sector fund **Rising**, **Weakening**, **Falling** or **Steady** from the closes up to the last completed trading day (the caption names that close; the index tiles elsewhere are live, this is not). A sector fund is Weakening when it is below its 50-day average or its 4-week return trails the S&P 500's by more than 3 points, and Falling when both hold for 3 trading days in a row; Rising means above a 50-day average that is itself rising, with neither Weakening sign. The S&P 500 and Nasdaq use their 200-day average in place of the S&P comparison, so they can't read Rising while below it, and say "correction" or "bear market" when 10% or 20% below their 52-week closing high. A summary line names the Falling and Rising sectors with your share in each, then two tables give the 4-week return, the gap to the S&P 500, how long it has been above or below its 50-day average, the drop from the high, the label, your weight (from Home's last build) and the 1-week / 3-month / 6-month returns. The labels describe what has happened, never a forecast, and change no pick, size or stop. 🧭 Market-Risk Posture reads SPY with dividends included, so near the 200-day line the S&P row here can read "below" for a few days while Posture is still clear; when they differ, this page is the more cautious one. **📡 Macro signals** (after Home has loaded your book; loads by itself, kept up to 30 minutes): the ETF-proxy regime read (rates from TLT, volatility from VIX, market from SPY over 3 months), the **Sector Rotation Playbook: what usually leads in this regime** (a fixed map of what tends to do well or badly in that kind of market, not a read of current prices), and how your holdings line up with it (tailwind / neutral / headwind; that is the map, not each sector's trend). Under the Playbook heading a chart, **Playbook vs what actually happened**, plots each sector fund's 4-week gap to the S&P 500 against the map's side (right = **Usually favoured**, left = **Usually lags**), with dot colour = the trend label and dot size = your weight (your share of your holdings' value in that fund's sector(s), at 🏠 Home's last build); the **Usually favoured** / **Usually lags** cards below list the same sectors with their trend chip. A card and its dot get an amber **⚠ trend disagrees** marker only when a favoured sector is Falling or a lagging sector is Rising (Weakening and Steady are never flagged, and nothing is flagged when the trend couldn't be read); the map is unchanged and the marker changes no pick, size or stop.
 - **📊 Predictive Analytics** — your personal edge map: does a higher composite score actually deliver more alpha *for you*? Six live lenses — Score Calibration, Discretion Value, Signal Breakdown, Sector Alpha, Sentiment Alignment, and Entry Timing — plus a synthesis panel ("What This Means For You") that turns the data into short **watch / caution observations** about your own history, never size-up/skip instructions (the live gates own entry and sizing). **Scope, stated on a line under the title:** only gated BUY calls (New Position / Add to Winner / Watchlist Enter Now) scored under the *current* composite weights; awareness-only Buy Candidate rows, rows scored under older weights (or with no recorded weights version), and ETFs are excluded and counted. **Every count is distinct tickers**, each at its first surfacing (your acted row if you bought it) — a name the scanner re-surfaced for 20 days counts once, not 20 times. The **personal threshold** on Score Calibration is the lowest composite floor where every band at or above it with enough tickers beat SPY *both* on average *and* in at least half of its tickers; thinner bands above it are listed as "not counted". Outcomes run from the call to today's price, and acted outcomes are marked from your fill to today, as if still held — not realized P&L. Entry Timing asks a narrower question: does momentum running far ahead of the composite score at the moment a pick fires predict a rough first few days? Its Day+1 / Day+5 / Day+20 are fixed horizons (1, 5 and 20 trading days after the call). Opt-in (click "Analyze") since it fetches forward prices per pick. Awareness only; never gates. **Read the coverage line at the top before trusting any figure on this page.** It states how many matured recommendations could actually be scored and — for those that could not — exactly why, one reason at a time: sold positions (excluded by design, since realized P&L spans a holding period no single market window can benchmark), recommendations with no current price, ones with no entry price logged, and ones the SPY benchmark couldn't cover. The missing-price bucket is the one worth watching: a failed price lookup tends to happen on delisted, acquired or renamed tickers, so those exclusions are **not random** and the names are listed so you can see them. If more matured recommendations were dropped than scored, an amber note says so — every average on the page describes only the ones that could be scored.
@@ -48060,6 +48207,11 @@ It is **awareness, not a buy signal** — an upcoming earnings date is a *reason
 Some signals on that checklist are **flagged to watch, never acted on**: net analyst **rating changes** (upgrades and initiations minus downgrades over about 90 days — rating changes, not earnings-estimate cuts) at or below the watch line, and a poor beat history or a bearish post-earnings reaction from a pasted CNBC preview. None of these has a measured record here, so none sizes a trim; the same ⚑ rating-change line appears on the playbook, on 🏠 Today's Brief earnings card and in 📡 Signals. In the week before each report the app records every held name, flagged or not, so it can later check whether the flag predicted a weak report.
 
 The page has three tabs: **📋 Positions** (your positions' earnings + pre-earnings playbook), **📡 Radar** (watchlist & universe upcoming reports), and **🧭 Entry Candidates** — watchlist names near earnings that have historically beaten estimates *and* clear the composite bar. Entry Candidates is still **awareness only** (never a buy recommendation) and only populates once you've pasted CNBC earnings previews via 🧠 AI Insights → Ideas Inbox → 📅 Pre-Earnings.
+"""
+            )
+            st.markdown(
+                f"""
+**Dates are checked, and an unconfirmed date is said out loud (since 2026-11-28).** Each held name's date is Yahoo Finance's, checked against the Financial Modeling Prep calendar; when the two disagree the earlier one is used and the card says so. Yahoo can keep showing a report date that has already passed. If that date is no more than {EARNINGS_PAST_DATE_HOLD_DAYS} days old and no calendar shows the next report, the name reads **Unconfirmed** (the KPI strip counts it, a warning names it, 🧾 Summary says "N unconfirmed", 🏠 Today's Brief notes it on that name's cards, and 🌙 Evening Debrief lists it) rather than looking like "no report soon". The same read holds a new buy or add of that name on Grow Today and 📋 Watchlist, and a Market Scanner pick shows 🔍 Verify once its Signal Evidence is loaded. The hold clears when the next date is confirmed, or once the date on file is more than {EARNINGS_PAST_DATE_HOLD_DAYS} days old (the app then treats it as a past report whose next date isn't announced yet, shown as **Reported (next not announced)**).
 """
             )
 

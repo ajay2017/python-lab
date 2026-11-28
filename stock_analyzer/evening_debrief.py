@@ -18,6 +18,7 @@ testable and decoupled from yfinance.
 
 from datetime import date, timedelta
 
+from stock_analyzer import earnings_date
 from stock_analyzer.constants import MEANINGFUL_INTRADAY_PCT, EARNINGS_IMMINENT_DAYS
 
 
@@ -297,7 +298,8 @@ def _tomorrow_setup(macro_events: list | None, held_data: dict | None,
                     today: date) -> dict:
     """
     Compose tomorrow's playbook: macro events on the next trading day +
-    held names with earnings inside the next 1–7 days.
+    held names with earnings inside the next 1–7 days, plus (`earnings_unconfirmed`)
+    held names whose next earnings date couldn't be confirmed.
 
     Uses next-trading-day rather than literal calendar tomorrow so the
     Friday-PM debrief surfaces Monday's macro events rather than an
@@ -323,7 +325,24 @@ def _tomorrow_setup(macro_events: list | None, held_data: dict | None,
             })
 
     earnings_imminent: list[dict] = []
+    # Buy-check C3c (b): a held name whose next earnings date couldn't be confirmed
+    # (a failed read: `earnings` is None for it; or a resolved date that has passed
+    # since the data loaded) is listed, never silently dropped.
+    earnings_unconfirmed: list[dict] = []
     for tk, data in (held_data or {}).items():
+        er = earnings_date.raw_resolved(data)
+        _disp = earnings_date.display(er, today) if er is not None else None
+        if _disp is not None and _disp["urgency"] == "unconfirmed":
+            _why = _disp["note"]
+            if _why:
+                _why = _why[0].upper() + _why[1:]
+            earnings_unconfirmed.append({
+                "ticker": str(tk).upper(),
+                "line":   f"{str(tk).upper()} · date unconfirmed",
+                "note":   (f"{_why}. " if _why else "")
+                          + "Check the company's investor-relations page.",
+            })
+            continue
         ed = (data or {}).get("earnings")
         if not ed:
             continue
@@ -339,10 +358,12 @@ def _tomorrow_setup(macro_events: list | None, held_data: dict | None,
                 "days":   days,
             })
     earnings_imminent.sort(key=lambda x: x["days"])
+    earnings_unconfirmed.sort(key=lambda x: x["ticker"])
 
     return {
         "macro_tomorrow":    macro_tomorrow,
         "earnings_imminent": earnings_imminent,
+        "earnings_unconfirmed": earnings_unconfirmed,
         "tomorrow_date":     tomorrow.isoformat(),
     }
 
@@ -365,7 +386,8 @@ def build_evening_debrief(
       plan_vs_reality    : {go_picks, skip_picks}
       today_trades       : list of normalized trade dicts
       today_summary      : aggregate stats
-      tomorrow_setup     : {macro_tomorrow, earnings_imminent, tomorrow_date}
+      tomorrow_setup     : {macro_tomorrow, earnings_imminent, earnings_unconfirmed,
+                            tomorrow_date}
     """
     trades_today_list = _trades_today(trades_df, today)
     intraday_pct      = intraday_pct or {}

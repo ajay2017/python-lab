@@ -940,16 +940,27 @@ def sizing_unavailable_caption(
 # render, and each is now boundary-tested here instead of only verifiable by
 # screenshot.
 
-def catalyst_watch_mini_state(n_earnings_soon: int, check_failed: bool) -> tuple[str, str]:
+def catalyst_watch_mini_state(
+    n_earnings_soon: int, check_failed: bool, n_unconfirmed: int = 0,
+) -> tuple[str, str]:
     """(line_text, hex_color) for 🧾 Summary's Catalyst Watch mini-card.
 
     `check_failed` takes priority over `n_earnings_soon`: a failed lookup
     must never render as the SAME green "None soon" a genuine clean check
     produces (2026-09-24 app review, A2). Grey is a third, honest state,
     distinct from both the amber "reporting" and green "none soon" outcomes.
+
+    `n_unconfirmed` (buy-check C3c): held names whose next earnings date couldn't be
+    confirmed. They are a disclosed gap, never counted as "none soon": with none
+    reporting the line reads "None confirmed soon · N unconfirmed" (amber), and beside
+    a count it reads "N reporting · M unconfirmed". Default 0 = unchanged.
     """
     if check_failed:
         return "Unknown", "#9ca3af"
+    if n_unconfirmed and n_unconfirmed > 0:
+        if n_earnings_soon:
+            return f"{n_earnings_soon} reporting · {n_unconfirmed} unconfirmed", "#f59e0b"
+        return f"None confirmed soon · {n_unconfirmed} unconfirmed", "#f59e0b"
     if n_earnings_soon:
         return f"{n_earnings_soon} reporting", "#f59e0b"
     return "None soon", "#22c55e"

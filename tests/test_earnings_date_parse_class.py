@@ -51,4 +51,16 @@ def test_app_earnings_strptime_sites_take_first_ten_chars():
         r"strptime\(str\((" + "|".join(re.escape(v) for v in _EARN_VARS) + r")\)\[:10\]",
         src,
     )
-    assert len(fixed) >= 7
+    # 7 sites until buy-check C3c (2026-11-28) moved three of them (`_d`, `_sm_ed`, one
+    # `earn`) into stock_analyzer.earnings_date's display helpers; the test below pins
+    # that those helpers take a timestamped string too.
+    assert len(fixed) >= 4
+
+
+def test_earnings_display_helpers_accept_a_timestamped_date():
+    # Buy-check C3c moved app.py parse sites into earnings_date; they must not raise on
+    # (or mis-read) a timestamped date string either.
+    from stock_analyzer import earnings_date
+    for v in ("2026-12-01", "2026-12-01 16:05:00", "2026-12-01T16:05:00-05:00"):
+        label = earnings_date.table_label({"earnings": v}, date(2026, 11, 28))
+        assert label.startswith("2026-12-01"), (v, label)

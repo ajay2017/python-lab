@@ -12,6 +12,7 @@ Tiers (worst to best):
   skip    : composite contradicts momentum (e.g. momentum 90 but composite Sell)
             or strong negative news, or signals + earnings imminent
   caution : earnings within 7 days regardless of other signals
+  verify  : (earnings_known=False) the next earnings date couldn't be confirmed
   verify  : composite isn't loaded yet — momentum looks good but full analysis
             hasn't run. User should open Analysis page to confirm before acting.
   go      : composite confirms momentum, no earnings risk, no negative news
@@ -70,6 +71,7 @@ def reconcile_signals(
     earnings_days: int | None = None,
     news_sentiment: float | None = None,
     momentum_available: bool = True,
+    earnings_known: bool | None = None,
 ) -> dict:
     """
     Central conflict resolver. Returns:
@@ -88,6 +90,12 @@ def reconcile_signals(
     Signals Disagree skip exactly as before. Only the returned copy string
     changes. The negative-news skip no longer depends on momentum_score (movers
     are not momentum-gated); it uses entry_eligibility.is_negative_news.
+
+    earnings_known: buy-check C3c. None (the default) = the caller didn't ask, behaviour
+    unchanged. False = the name's next earnings date couldn't be confirmed
+    (`buy_check_state.earnings_unknown_hold`): after the imminent-earnings caution the
+    verdict is "🔍 Verify — earnings date unconfirmed" instead of a Go or a Verify on the
+    composite alone. True = confirmed, unchanged.
     """
     comp_class = _composite_class(composite_signal, composite_score)
     composite_available = comp_class != "unknown"
@@ -183,6 +191,29 @@ def reconcile_signals(
             "one_liner": one_liner,
             "color": "#f59e0b",
             "icon":  "⚠️",
+            "composite_available": composite_available,
+        }
+
+    # ── VERIFY: the next earnings date couldn't be confirmed (buy-check C3c) ─
+    if earnings_known is False:
+        if momentum_available:
+            one_liner = (
+                f"{mom_str}"
+                + (f" · {comp_str}" if composite_available else "")
+                + " — but the next earnings date couldn't be confirmed. "
+                "Check it before acting."
+            )
+        else:
+            one_liner = (
+                f"{comp_str} — but the next earnings date couldn't be confirmed. "
+                "Check it before acting."
+            )
+        return {
+            "verdict":   "verify",
+            "label":     "🔍 Verify — earnings date unconfirmed",
+            "one_liner": one_liner,
+            "color": "#f59e0b",
+            "icon":  "🔍",
             "composite_available": composite_available,
         }
 
