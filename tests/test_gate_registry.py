@@ -23,7 +23,7 @@ pytestmark = pytest.mark.fast
 
 
 def _parse_gate_ids_from_requirements() -> set[str]:
-    """Return the set of gate IDs (G-NN) listed in the §2A.3 table."""
+    """Return the set of gate IDs (G-NN, or G-NNx for a lettered split) listed in the §2A.3 table."""
     req_path = Path(__file__).parent.parent / "docs" / "requirements.md"
     text = req_path.read_text(encoding="utf-8")
 
@@ -39,7 +39,7 @@ def _parse_gate_ids_from_requirements() -> set[str]:
             break
         if in_section:
             # Table rows look like: | G-NN | ... |
-            m = re.match(r"^\|\s*(G-\d+)\b", line)
+            m = re.match(r"^\|\s*(G-\d+[a-z]?)\b", line)
             if m:
                 ids.add(m.group(1))
     return ids
@@ -62,9 +62,9 @@ def test_registry_id_appears_in_requirements_table(gate_id):
 
 
 def _gate_id_literals_in_file(path: Path) -> set[str]:
-    """Return every "G-NN" string literal appearing in `path`."""
+    """Return every "G-NN" (or suffixed, e.g. "G-06g") string literal in `path`."""
     text = path.read_text(encoding="utf-8")
-    return set(re.findall(r"""["'](G-\d+)["']""", text))
+    return set(re.findall(r"""["'](G-\d+[a-z]?)["']""", text))
 
 
 _REPO = Path(__file__).parent.parent

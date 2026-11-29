@@ -44,9 +44,15 @@ Known approximations (marked, not guessed):
     inputs the app's other forward-alpha readouts use, but the bases are not
     reconciled.
   * Alpha = stock % return minus SPY % return over rec_date -> rec_date + N NYSE
-    sessions (predictive_analytics.forward_alpha_at_horizon, reused unchanged).
-    "Beat SPY" = alpha strictly above 0. A call with no recorded price_at_surface
-    or no forward close is counted as "unpriced", never graded.
+    sessions (predictive_analytics.forward_alpha_at_horizon). AMENDED 2026-11-28
+    (AlphaAnchorMismatch): the stock leg now starts from the rec_date CLOSE
+    (`anchor="close"`), so both legs run close -> close; before, it started from the
+    call-time price_at_surface while the SPY leg started at the rec_date close. The
+    GO-LIVE CHECK reads only the amended definition. The old definition is printed
+    ONCE beside the headline ("Pre-amendment definition ... for reference") and never
+    feeds the check. "Beat SPY" = alpha strictly above 0. A call with no recorded
+    price_at_surface, no rec_date close or no forward close is counted as "unpriced",
+    never graded.
   * Download end is today + 1 (exclusive), so a partial bar for today can be used when
     the market is open; run after the close.
   * Episodes: a ticker's calls at most --episode-gap NYSE sessions apart (gap from
@@ -92,6 +98,8 @@ CSV_COLUMNS = (
     "vix_prior_close",
     # the stock's own return over the same window as the alpha
     "ret_10", "ret_30",
+    # the pre-amendment (call-time price) alpha, for reference only
+    "alpha_surface_10", "alpha_surface_30",
 )
 
 
@@ -198,14 +206,21 @@ def _split_block(prefix: str, rows: list[dict], split: tuple, horizon: int,
               f"({GATE_LEDGER_FIRM_CALLS}-episode / {GATE_LEDGER_MIN_TICKERS}-ticker floors)")
 
 
+PRE_AMENDMENT_TITLE = "Pre-amendment definition (call-time price), for reference"
+
+
 def print_report(rows: list[dict], episode_rows: list[dict], horizon: int, heading: str,
                  stats: dict, rec_label: str = "ENTER_NOW", compact: bool = False,
                  go_live: dict | None = None, primary: bool = True,
-                 go_live_where: str | None = None) -> None:
+                 go_live_where: str | None = None,
+                 go_live_held_excluded: dict | None = None) -> None:
     """compact = headline + the rule A split only (per call and per episode), for a
     recommendation type the entry-regime plan did not pre-register. go_live, when
-    given, prints the pre-registered go-live block after the episode splits.
-    primary = the enter_now population the plan pre-registered."""
+    given, prints the pre-registered go-live block after the episode splits;
+    go_live_held_excluded, when given, prints the post-hoc held-excluded copy of it
+    right after (it never feeds the verdict). primary = the enter_now population the
+    plan pre-registered. The headline horizon of the primary population also prints
+    the pre-amendment (call-time price) alpha once, for reference."""
     print(f"\n{'=' * 78}\n{heading}  [horizon {horizon} NYSE sessions, min N per cell "
           f"{GATE_LEDGER_MIN_CALLS}]\n{'=' * 78}")
     print(f"calls graded {stats['graded']}, not matured {stats['not_matured']}, "
@@ -214,6 +229,12 @@ def print_report(rows: list[dict], episode_rows: list[dict], horizon: int, headi
           "not relative to SPY), over the same calls as the alpha figures.")
     _headline_block(f"HEADLINE: of the matured {rec_label} calls, the share that beat SPY",
                     "all matured calls", rows, horizon)
+    if primary and horizon == HEADLINE_HORIZON:
+        sf = f"alpha_surface_{horizon}"
+        print_block(f"{PRE_AMENDMENT_TITLE} (not used by the go-live check)", {
+            "all matured calls": [r[sf] for r in rows if r.get(sf) is not None],
+            "all matured episodes": [r[sf] for r in episode_rows if r.get(sf) is not None],
+        }, GATE_LEDGER_MIN_CALLS)
     splits = [s for s in eno.SPLITS if s[1] == "rule_a"] if compact else list(eno.SPLITS)
     for split in splits:
         _split_block("By ", rows, split, horizon, primary)
@@ -229,6 +250,10 @@ def print_report(rows: list[dict], episode_rows: list[dict], horizon: int, headi
         print()
         for line in eno.format_go_live_lines(go_live):
             print(line)
+        if go_live_held_excluded is not None:
+            print()
+            for line in eno.format_go_live_lines(go_live_held_excluded, post_hoc=True):
+                print(line)
 
 
 def print_hold_rates(calls: list[dict], session_verdicts: dict) -> None:
@@ -309,11 +334,18 @@ def main() -> int:
 
     close_fn = _memoised_close_fn()
 
+    # Close -> close from the rec_date close (AlphaAnchorMismatch, 2026-11-28): the
+    # amended definition feeds the headline, every split and the go-live check.
     def alpha_fn(ticker, rec_date, price, horizon):
+        return forward_alpha_at_horizon(ticker, rec_date, price, horizon, spy_by_date, close_fn,
+                                        anchor="close")
+
+    # The pre-amendment definition, printed once for reference; it feeds nothing else.
+    def surface_alpha_fn(ticker, rec_date, price, horizon):
         return forward_alpha_at_horizon(ticker, rec_date, price, horizon, spy_by_date, close_fn)
 
     def return_fn(ticker, rec_date, price, horizon):
-        return eno.forward_return_pct(ticker, rec_date, price, horizon, close_fn)
+        return eno.forward_return_pct(ticker, rec_date, price, horizon, close_fn, anchor="close")
 
     print(f"Pricing {len(calls)} calls at horizons {HEADLINE_HORIZON} and {EARLY_HORIZON} ...",
           file=sys.stderr)
@@ -327,6 +359,7 @@ def main() -> int:
         for h in horizons:
             status, alpha = eno.grade_call(c, h, today, alpha_fn)
             c[f"alpha_{h}"] = alpha
+            c[f"alpha_surface_{h}"] = eno.grade_call(c, h, today, surface_alpha_fn)[1]
             # the own return is only read for a call that graded, so the two
             # figures cover the same calls (the fetch is memoised: no extra call)
             c[f"ret_{h}"] = eno.grade_return(c, h, today, return_fn) if status == "graded" else None
@@ -378,9 +411,15 @@ def main() -> int:
         # The verdict is printed only for the pre-registered population (plan
         # section 4): every logged call and the default episode gap.
         go_live = None
+        go_live_held_excluded = None
         if is_primary:
             if eno.go_live_population_ok(args.episode_gap, args.since):
                 go_live = eno.go_live_check(episode_rows, episode_rows)
+                # Post-hoc (ruling 6, 2026-11-28): the same cells without episodes whose
+                # first call was on an already-held name. Printed after the check; it
+                # never feeds the verdict.
+                _ex = eno.exclude_held(episode_rows)
+                go_live_held_excluded = eno.go_live_check(_ex, _ex)
             else:
                 print(f"\n{eno.GO_LIVE_SKIPPED_LINE}")
         for h, heading in ((HEADLINE_HORIZON,
@@ -390,6 +429,8 @@ def main() -> int:
             print_report(rt_calls, episode_rows, h, heading, stats[(rt, h)],
                          rec_label=rt.upper(), compact=compact,
                          go_live=go_live if h == HEADLINE_HORIZON else None,
+                         go_live_held_excluded=(go_live_held_excluded
+                                                if h == HEADLINE_HORIZON else None),
                          primary=is_primary,
                          go_live_where=(("below" if h == HEADLINE_HORIZON
                                          else f"in the {HEADLINE_HORIZON}-session section above")

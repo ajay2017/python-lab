@@ -84,7 +84,7 @@ Files: `entry_posture.redeploy_call`, app.py Home Rebalance plan + 📡 Signals 
 
 - **ThesisReevalNoEvidence** (lead) — 🧠 AI Insights' manual "Re-evaluate" reads `st.session_state.get("held_data", {})` (app.py ~48886); nothing writes that key (the key is `_last_held_data`), so the review is built on empty evidence, saved with an empty `evidence_snapshot`, and as the latest row overrides Sunday's evidence-based verdict on Home's "🔴 Thesis broken" link, Summary, the debrief broken list and the evidence-diff baseline. Also refuse to save a review built on empty evidence. **Until fixed: don't use Re-evaluate.**
 - **ThesisPartialDropStale** (agent; re-scoped) — a held-over verdict shows no age.
-- Folds (logged): OvernightCaches, BrokenThesisDaily; the `_day_shock_cache` "Home only" test label.
+- Folds (logged): OvernightCaches, BrokenThesisDaily; the `_day_shock_cache` "Home only" test label; PlaybookEmptySilent (owner 2026-11-29: the 📡 Macro signals playbook chart vanishes without a reason in a Neutral regime; add a caption with the thresholds read from constants).
 
 ## Checked and sound (skip next time)
 

@@ -2465,6 +2465,8 @@ straight through to maturity + forward-alpha with no assertion and no crash.
 
 ### `stock_analyzer/gate_ledger_readout.py`
 
+**2026-11-29 (readout-definitions Batch 2, owner rulings 2–4):** alpha is close to close (`forward_alpha_at_horizon(..., anchor="close")`: the stock leg from the rec-date close, the same day SPY's leg starts; the default `anchor="surface"` keeps every other caller, incl. the 📊 Predictive Analytics page, `judgment_grading`, `rec_events_readout`, `scripts/offense_attribution.py` and `scripts/predictive_analytics_audit.py`, byte-identical); `mean_alpha_pct` is one alpha per (gate, ticker, episode) via `enter_now_readout.group_episodes` (`EPISODE_GAP_SESSIONS`), with the old first-row-per-ticker, surface-anchored mean kept as `mean_alpha_pct_legacy` for one comparison; `relabel_grow_today_beta_rows` re-labels Grow Today's pre-split G-06 rows as `G-06g`. `scripts/enter_now_regime_readout.py` and `scripts/leading_bonus_readout.py` use the close anchor too (go-live amendment, `docs/plans/entry-regime-check.md` §4). `entry_call_action` grades a same-day-withdrawn Enter Now call (a binding Watchlist suppression later the same ET day) as `withdrawn`, out of the skipped count, only when `gate_suppressions` was readable; `recommendations_history.build_enter_now_rows(now_et=…)` writes no app row before the open on a trading day.
+
 The readout half (F-259b, 2026-08-30) — "🛑 The Road Not Taken". Pure: no DB, no
 Streamlit, no network I/O; all price/SPY history is dependency-injected by the caller
 (`app.py`'s `_cached_spy`/`_cached_historical_close`). Reuses

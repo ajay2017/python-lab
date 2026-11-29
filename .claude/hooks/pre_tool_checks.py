@@ -1443,6 +1443,12 @@ _GATE_FILES = {
     # items the 09:45 "handle exits first" box lists; a wrong call goes silent on an
     # unacted stop breach or shows a recovered breach as an exit.
     "stock_analyzer/protective_resend.py",
+    # Added 2026-11-29 (readout-definitions Batch 2 Opus review, suggestion 6): the gate id a
+    # Gate Suppression Ledger row is written under (G-06 vs G-06g) and how the ledger is
+    # graded (close-anchored alpha, one alpha per episode); the pre-registered ledger look
+    # and the gate retirement review read these, so a wrong call mis-grades a gate.
+    "stock_analyzer/gate_ledger.py",
+    "stock_analyzer/gate_ledger_readout.py",
     # Added 2026-11-25 (RiskListwiseYoung C1, docs/plans/risk-young-holding.md):
     # which holdings count in the book's risk series and when portfolio risk reads
     # unknown; a wrong call understates the book's beta / VaR or shrinks the window

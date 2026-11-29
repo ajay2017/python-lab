@@ -16,7 +16,9 @@ THE RULE, in the order `classify_call` applies it:
      ET timestamp then lowest id. `trigger_type` is confirmation only.
   4. No qualifying BUY but a same-ticker BUY whose time cannot be parsed:
      UNKNOWN (`trade_date_unreadable`), because it might have been in the window.
-  5. Window end after the cut-off: STILL_OPEN. Otherwise NOT_ACTED.
+  5. Window end after the cut-off: STILL_OPEN. Otherwise NOT_ACTED, except that an
+     `enter_now` call the app WITHDREW the same day (see WITHDRAWN below) is
+     WITHDRAWN: not acted, and not skipped either.
 A SELL, or a BUY dated before the call, is never looked at.
 Known limit: when one same-ticker BUY has an unreadable date and another BUY in
 the window is readable, the call is ACTED but the matched fill (and so the fill
@@ -37,6 +39,18 @@ sessions from the date as stored (the same as `rec_events`).
 NONE vs EMPTY. `trades_df is None` means the journal could not be read: every
 entry call is UNKNOWN and `apply_to_matched` returns None. An empty frame is a
 genuinely empty journal and is judged normally.
+
+WITHDRAWN (SameDayWithdrawnCall, owner ruling 2026-11-28). An `enter_now` call
+whose (ticker, rec_date) also has a `gate_suppressions` row for a HOLD or DOWNGRADE
+(`WITHDRAWAL_LANES`; a binding row, any source) written after the call, or with no
+time, on the same ET day was taken back by the app that day. With no qualifying BUY
+in the window it reads WITHDRAWN instead of NOT_ACTED, so a call the app itself held
+later is not counted as one the owner skipped. A BUY inside the window still reads
+ACTED (the owner bought anyway). The suppressions are an optional input
+(`suppressions=`): None means "couldn't read them" and keeps today's behaviour with
+no withdrawn claim; an unreadable frame is None too. The check never turns a
+still-open or unknown call into WITHDRAWN, and a suppression with a time but a call
+with none cannot be shown to be later, so it is not claimed.
 
 This module does not replace `recommendations_history.match_recs_to_trades`
 (about 20 callers; its same-day rule feeds engine alpha). `apply_to_matched`
@@ -77,6 +91,12 @@ STATUS_NOT_ACTED = "not_acted"
 STATUS_STILL_OPEN = "still_open"
 STATUS_UNKNOWN = "unknown"
 STATUS_EXCLUDED = "excluded"
+STATUS_WITHDRAWN = "withdrawn"
+
+# The gate_suppressions lanes that mean "the app held or downgraded this ticker":
+# the Watchlist's G-05 / G-06 / G-13 downgrades and G-28 / G-29 holds are all
+# written with lane "downgrade"; "entry_held" is kept for a producer that names it.
+WITHDRAWAL_LANES = ("entry_held", "downgrade")
 
 REASON_TRADES_UNAVAILABLE = "trades_unavailable"
 REASON_TRADES_UNREADABLE = "trades_unreadable"
@@ -168,6 +188,76 @@ def window_end(rec_date: date, window_trading_days: int | None = None) -> date:
     return advance_trading_days(rec_date, _window(window_trading_days))
 
 
+# ── same-day withdrawals (once per batch) ───────────────────────────────────
+
+def _et_stamp(v):
+    """One timestamp as an ET Timestamp, or None (naive values are UTC)."""
+    if v is None:
+        return None
+    try:
+        t = pd.to_datetime(v, utc=True, errors="coerce", format="ISO8601")
+    except (TypeError, ValueError):
+        return None
+    if t is None or pd.isna(t):
+        return None
+    return t.tz_convert(_ET)
+
+
+def prepare_withdrawals(suppressions) -> "dict | None":
+    """{(TICKER, rec_date): [ET Timestamp | None, ...]} of the binding hold /
+    downgrade suppressions (`WITHDRAWAL_LANES`), built once for a batch. None
+    when `suppressions` is None or cannot be read (not a frame / iterable of
+    rows, or a non-empty frame without ticker / rec_date / lane): the caller
+    could not check, so no call is ever claimed withdrawn. An empty frame or
+    list is a genuinely empty ledger ({}). The stamp is `suppressed_at`, None
+    when absent or unreadable."""
+    if suppressions is None:
+        return None
+    if isinstance(suppressions, pd.DataFrame):
+        if len(suppressions) and any(c not in suppressions.columns
+                                     for c in ("ticker", "rec_date", "lane")):
+            return None
+        rows = suppressions.to_dict("records")
+    else:
+        if isinstance(suppressions, (str, bytes, Mapping)):
+            return None
+        try:
+            rows = list(suppressions)
+        except TypeError:
+            return None
+        if rows and not any(isinstance(r, Mapping) for r in rows):
+            return None
+    out: dict = defaultdict(list)
+    for r in rows:
+        if not isinstance(r, Mapping):
+            continue
+        if _norm_text(r.get("lane")).lower() not in WITHDRAWAL_LANES:
+            continue
+        if not _truthy_flag(r.get("counterfactual")):
+            continue
+        tk = _norm_text(r.get("ticker"))
+        d = _call_date(r.get("rec_date"))
+        if not tk or d is None:
+            continue
+        out[(tk, d)].append(_et_stamp(r.get("suppressed_at")))
+    return dict(out)
+
+
+def _withdrawn_same_day(withdrawals: dict, ticker: str, rd: date, call_at) -> bool:
+    """True when a hold / downgrade of `ticker` was written on ET day `rd` after
+    the call (`call_at`, an ET Timestamp or None), or with no time at all. A
+    suppression that carries a time on a different ET day is not the same day's;
+    one that carries a time when the call has none can't be shown to be later."""
+    for stamp in withdrawals.get((ticker, rd), ()):
+        if stamp is None:
+            return True
+        if stamp.date() != rd or call_at is None:
+            continue
+        if stamp >= call_at:
+            return True
+    return False
+
+
 # ── journal preparation (once per batch) ────────────────────────────────────
 
 def _et_stamps(col: "pd.Series") -> list:
@@ -241,8 +331,9 @@ def _matched_trade(rec: Mapping) -> dict:
 # ── classification ──────────────────────────────────────────────────────────
 
 def _classify(call: Mapping, state: str, by_ticker: dict[str, list[dict]],
-              cutoff: date, n: int) -> dict:
-    """The decision order from the module docstring, against a prepared journal."""
+              cutoff: date, n: int, withdrawals: "dict | None" = None) -> dict:
+    """The decision order from the module docstring, against a prepared journal
+    (and, optionally, the prepared same-day withdrawals; None = not checked)."""
     rec_type = str(call.get("rec_type", "") or "").strip()
     ticker = _norm_text(call.get("ticker"))
     rd = _call_date(call.get("rec_date"))
@@ -287,29 +378,39 @@ def _classify(call: Mapping, state: str, by_ticker: dict[str, list[dict]],
         return _done(STATUS_UNKNOWN, REASON_TRADE_DATE_UNREADABLE)
     if wend > cutoff:
         return _done(STATUS_STILL_OPEN)
+    if (withdrawals is not None and rec_type == "enter_now"
+            and _withdrawn_same_day(withdrawals, ticker, rd,
+                                    _et_stamp(call.get("surfaced_at")))):
+        return _done(STATUS_WITHDRAWN)
     return _done(STATUS_NOT_ACTED)
 
 
 def classify_call(call: Mapping, trades_df: "pd.DataFrame | None", *, cutoff: date,
-                  window_trading_days: int | None = None) -> dict:
+                  window_trading_days: int | None = None,
+                  suppressions=None) -> dict:
     """Judge ONE call against the journal as of `cutoff`.
 
     Returns {id, ticker, rec_type, rec_date, status, reason, window_end, cutoff,
     matched_trade, matched_trade_date, confirmed, rule_version}. For many calls
-    use `classify_calls`, which normalises the journal once.
+    use `classify_calls`, which normalises the journal once. `suppressions` (a
+    `gate_suppressions` frame / row list, None = not checked) enables WITHDRAWN.
     """
     state, by_ticker = _prepare_journal(trades_df)
-    return _classify(call, state, by_ticker, cutoff, _window(window_trading_days))
+    return _classify(call, state, by_ticker, cutoff, _window(window_trading_days),
+                     prepare_withdrawals(suppressions))
 
 
 def classify_calls(calls: "pd.DataFrame | Iterable[Mapping]",
                    trades_df: "pd.DataFrame | None", *, cutoff: date,
-                   window_trading_days: int | None = None) -> list[dict]:
-    """`classify_call` for every row, input order kept, journal prepared once."""
+                   window_trading_days: int | None = None,
+                   suppressions=None) -> list[dict]:
+    """`classify_call` for every row, input order kept, journal (and the
+    withdrawals) prepared once."""
     rows = calls.to_dict("records") if isinstance(calls, pd.DataFrame) else list(calls)
     state, by_ticker = _prepare_journal(trades_df)
     n = _window(window_trading_days)
-    return [_classify(c, state, by_ticker, cutoff, n) for c in rows]
+    withdrawals = prepare_withdrawals(suppressions)
+    return [_classify(c, state, by_ticker, cutoff, n, withdrawals) for c in rows]
 
 
 # ── per-name roll-up ────────────────────────────────────────────────────────
@@ -318,7 +419,9 @@ def per_name(results: list[dict]) -> list[dict]:
     """One row per ticker from `classify_calls` results, sorted by ticker.
 
     Excluded calls are ignored. Precedence: acted > still_open > unknown >
-    not_acted, so a name reads not_acted only when every call on it was judged.
+    not_acted > withdrawn, so a name reads not_acted only when every call on it was
+    judged, and withdrawn only when every call on it was withdrawn (a name with a
+    genuinely skipped call is skipped).
     Keys: ticker, status, n_calls, rec_types (sorted unique), first_call_date,
     last_call_date, credited_call_date / matched_trade_id / matched_trade_date /
     confirmed (from the earliest acted call, else None / False), window_end
@@ -349,7 +452,8 @@ def per_name(results: list[dict]) -> list[dict]:
             wend = max(ends) if ends else None
         else:
             status = (STATUS_UNKNOWN if STATUS_UNKNOWN in statuses
-                      else STATUS_NOT_ACTED)
+                      else STATUS_NOT_ACTED if STATUS_NOT_ACTED in statuses
+                      else STATUS_WITHDRAWN)
             ends = [r["window_end"] for r in rows if r["window_end"] is not None]
             wend = max(ends) if ends else None
         mt_id = credited["matched_trade"]["id"] if credited else None
@@ -372,7 +476,8 @@ def per_name(results: list[dict]) -> list[dict]:
 # ── rewrite of match_recs_to_trades output ──────────────────────────────────
 
 def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
-                     window_trading_days: int | None = None) -> "list[dict] | None":
+                     window_trading_days: int | None = None,
+                     suppressions=None) -> "list[dict] | None":
     """`match_recs_to_trades` output re-judged by this rule, for `compute_outcomes`.
 
     None when `trades_df` or `recs_df` is None (`compute_outcomes` cannot
@@ -395,6 +500,11 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
     Every other row (buy_candidate, overflow_pick, already-held enter_now) is
     copied unchanged except `entry_call_status = "excluded"` and its reason;
     filtering those out is the caller's job.
+
+    `suppressions` (see the module note WITHDRAWN; None = not checked) lets an
+    Enter Now call the app held the same day come out `entry_call_status ==
+    "withdrawn"` (acted_on False): out of both `arm` sides, so it is neither a
+    bought nor a skipped call.
 
     ⚠️ CALLER CONTRACT (C4). Split on `entry_call_status`, NEVER on `acted_on` or
     `rec_type`: `acted_on` is False on still_open, unknown and credit_deduped rows
@@ -426,6 +536,7 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
 
     state, by_ticker = _prepare_journal(trades_df)
     n = _window(window_trading_days)
+    withdrawals = prepare_withdrawals(suppressions)
 
     rewritten: list[dict] = []
     new_rows: list[dict] = []
@@ -439,8 +550,8 @@ def apply_to_matched(matched: list[dict], recs_df, trades_df, *, cutoff: date,
             held = None
         call = {"id": row_id, "ticker": row.get("ticker"),
                 "rec_date": row.get("rec_date"), "rec_type": rec_type,
-                "already_held": held}
-        res = _classify(call, state, by_ticker, cutoff, n)
+                "already_held": held, "surfaced_at": row.get("surfaced_at")}
+        res = _classify(call, state, by_ticker, cutoff, n, withdrawals)
         if res["status"] == STATUS_EXCLUDED:
             new["entry_call_status"] = STATUS_EXCLUDED
             new["entry_call_reason"] = res["reason"]
@@ -469,8 +580,8 @@ def arm(row: Mapping) -> "str | None":
     The C4 caller contract of `apply_to_matched` as one implementation:
       entry_call_status == "acted" and not credit_deduped -> "acted"
       entry_call_status == "not_acted"                    -> "passed"
-      anything else (still_open, unknown, excluded, a credit-deduped acted
-      row, no status at all)                              -> None
+      anything else (still_open, unknown, excluded, withdrawn, a
+      credit-deduped acted row, no status at all)         -> None
     Never split on `acted_on` or `rec_type` (see `apply_to_matched`).
     """
     status = row.get("entry_call_status")

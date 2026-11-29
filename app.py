@@ -31482,7 +31482,8 @@ elif page == "📋 Watchlist":
             # _wl_data carries the scored bundles, so the five pillar columns are
             # captured alongside the composite (D8) — previously 100% NULL here.
             _enter_now_rows = build_enter_now_rows(
-                _wl_recs, _wl_held, _today_et(), _wl_sector_map, _wl_data
+                _wl_recs, _wl_held, _today_et(), _wl_sector_map, _wl_data,
+                now_et=_now_et(),
             )
             if _enter_now_rows:
                 _wl_rec_save_result = db.save_recommendations(_enter_now_rows)
@@ -40664,9 +40665,17 @@ elif page == "🛑 The Road Not Taken":
                         help=(
                             f"Over {_g['n_matured_evaluable']} matured, evaluable suppressions "
                             f"({_g['n_distinct_tickers_evaluable']} distinct tickers). "
-                            f"Negative = blocked names lagged SPY = {_tone}."
+                            f"Negative = blocked names lagged SPY = {_tone}. "
+                            "One alpha per suppression episode, graded close to close "
+                            "from the call day."
                         ),
                     )
+                    if _g.get("mean_alpha_pct_legacy") is not None:
+                        st.caption(
+                            f"Pre-2026-11-28 definition: {_g['mean_alpha_pct_legacy']:+.2f}% "
+                            f"(first suppression per ticker only, from the price shown "
+                            f"on the day; {_g.get('n_alpha_tickers_legacy', 0)} tickers)."
+                        )
                 if _g.get("n_matured_unpriceable"):
                     st.caption(
                         f"⚪ {_g['n_matured_unpriceable']} matured call(s) could not be priced — "
@@ -45473,6 +45482,8 @@ elif page == "📄 Reports":
                             end_date=_wd_today,
                         )
                         _wd_all_recs = _ai_db.load_recommendations_or_none()
+                        # None = ledger unreadable: no "withdrawn" claim, judged as before.
+                        _wd_suppressions = _ai_db.load_gate_suppressions()
                         if _wd_recs is None:
                             st.warning(
                                 "Recommendations couldn't be read, so this debrief will say "
@@ -45510,6 +45521,7 @@ elif page == "📄 Reports":
                             exit_signals_df = _wd_exit_sigs,
                             exit_signals_unavailable = (_wd_exit_sigs is None),
                             recs_unavailable = (_wd_recs is None),
+                            suppressions  = _wd_suppressions,
                         )
                         _wd_result = _dba.generate_debrief(_wd_pkg, _ai_api_key)
                         if _wd_result is None:
@@ -45908,6 +45920,8 @@ elif page == "📄 Reports":
                                 current_prices=_mr_prices, spy_close_by_date=_mr_spy_by_date,
                                 weekly_rows=_mr_weekly, min_graded=_MR_MIN_GRADED,
                                 as_of=_mr_today_et(),   # outcomes use live prices: measure SPY to the same day
+                                # None = ledger unreadable: no "withdrawn" claim, judged as before.
+                                suppressions=_ai_db.load_gate_suppressions(),
                             )
                             _mr_refusal = _ir.judge_state_error(_mr_pkg)
                         except ValueError:
@@ -46080,6 +46094,7 @@ elif page == "📄 Reports":
                                     period_start=_mr_ps_d, period_end=_mr_pe_d,
                                     as_of=_mr_today_et(), current_prices=_mr_px2,
                                     spy_close_by_date=_mr_spy2, min_days=_MR_MINDAYS,
+                                    suppressions=_ai_db.load_gate_suppressions(),
                                 )
                                 _mr_refusal2 = _ir.judge_state_error(_mr_month2, rebuilding=True)
                                 if _mr_refusal2 is not None:

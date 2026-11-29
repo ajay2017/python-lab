@@ -22,10 +22,12 @@ trigger_type='RECOMMENDATION'. Looser windows risk overstating action rate
 and conflating distinct decisions.
 """
 
-from datetime import date
+from datetime import date, datetime
 from collections import defaultdict
 from stock_analyzer.constants import COMPOSITE_STRONG_BUY, COMPOSITE_BUY, COMPOSITE_HOLD
+from stock_analyzer.market_time import ET
 from stock_analyzer.sector_labels import canonical_sector
+from stock_analyzer.trade_entry_checks import session_hours
 from stock_analyzer.util import (
     bq_score_or_none,
     t_score_or_none,
@@ -81,12 +83,23 @@ def _spy_return_pct(spy_close_by_date: dict | None, start_d: date | None,
 
 def build_enter_now_rows(recs: list[dict], held_tickers: set, rec_date,
                          sector_by_ticker: dict,
-                         bundles_by_ticker: dict | None = None) -> list[dict]:
+                         bundles_by_ticker: dict | None = None,
+                         now_et: datetime | None = None) -> list[dict]:
     """
     Build `recommendations`-table rows for every ENTER_NOW card surfaced by
     📋 Watchlist this session, so that verdict gets graded through this same
     Recommendations History pipeline as new_pick/add_winner/buy_candidate —
     previously the one Watchlist action never persisted or measured.
+
+    `now_et` (tz-aware, the caller's ET clock; WatchlistPreOpenFirstWriter,
+    2026-11-28): on an NYSE trading day, before that day's open
+    (`trade_entry_checks.session_hours`, `NYSE_REGULAR_OPEN_ET`) it returns [] —
+    a pre-open page visit built its cards from the prior session's data and must
+    not become the day's row (the first writer wins the upsert), which belongs to
+    the 09:45 cron. At or after the open, on a weekend or on a holiday it changes
+    nothing (the DB's own non-trading-day drop is untouched). None (the default,
+    every other caller) keeps today's behaviour. A naive `now_et` is a caller bug
+    and raises ValueError (it would be read in the server's zone).
 
     Filters to `action == "ENTER_NOW"` only. Every other action (NEAR_ENTRY,
     WAIT_ENTRY, WAIT_CATALYST, REMOVE, HOLD_OFF_EARNINGS, DATA_UNAVAILABLE)
@@ -126,8 +139,15 @@ def build_enter_now_rows(recs: list[dict], held_tickers: set, rec_date,
     `buy_candidate` capture convention in app.py — the Watchlist card's prose
     lives in `summary`/`detail`, deliberately not truncated into these columns.
 
-    Never raises; empty input or no ENTER_NOW cards returns [].
+    Never raises on its data; empty input or no ENTER_NOW cards returns [].
     """
+    if now_et is not None:
+        if not isinstance(now_et, datetime) or now_et.tzinfo is None:
+            raise ValueError("now_et must be a timezone-aware datetime")
+        _now = now_et.astimezone(ET)
+        _hours = session_hours(_now.date())
+        if _hours is not None and _now < _hours[0]:
+            return []
     held_upper = {str(t).strip().upper() for t in (held_tickers or set())}
     sector_map = sector_by_ticker or {}
     bundle_map = bundles_by_ticker or {}

@@ -3531,6 +3531,14 @@ def _run_debrief(now_et, force: bool) -> int:
         _repair_failures = list(_repair_failures) + [
             "debrief: recommendations unreadable — entry signals disclosed as unavailable"]
     trades_df = inputs["trades_df"]
+    # The gate-suppression ledger, read only to tell an Enter Now call the app held
+    # later the same day ("withdrawn") from one the owner skipped. A failed read
+    # (None) claims no withdrawn call: those calls then read as before, and the
+    # debrief still goes out (not a lane failure).
+    gate_suppressions = db.load_gate_suppressions()
+    if gate_suppressions is None:
+        _log("debrief: gate_suppressions lookup failed — Enter Now calls the app held "
+             "later the same day are judged as before (no 'withdrawn' claim this week).")
     # Full recommendation history for behavioral fingerprint patterns (all-time).
     # Optional enrichment (build_debrief_package handles None), so a failed read
     # is logged but is not a lane failure.
@@ -3586,6 +3594,7 @@ def _run_debrief(now_et, force: bool) -> int:
         exit_signals_df = exit_signals_df,
         exit_signals_unavailable = exit_signals_unavailable,
         recs_unavailable = recs_unavailable,
+        suppressions  = gate_suppressions,
     )
     if package.get("recs_status") == "unavailable" and not recs_unavailable:
         # the read worked but the entry-call module failed (or the frame was unusable):
@@ -3819,12 +3828,19 @@ def _run_monthly_report(now_et, force: bool) -> int:
     except Exception:
         pass
 
+    # The gate-suppression ledger tells an Enter Now call the app held later the same
+    # day ("withdrawn") from one the owner skipped. None (a failed read) claims no
+    # withdrawn call: the report judges as before and still goes out (not a lane failure).
+    gate_suppressions = db.load_gate_suppressions()
+    if gate_suppressions is None:
+        _log("monthly: gate_suppressions lookup failed — Enter Now calls the app held "
+             "later the same day are judged as before (no 'withdrawn' claim).")
     package = _ir.build_report_package(
         period_start=period_start, period_end=period_end,
         recs_df=recs_df, trades_df=trades_df,
         current_prices=prices, spy_close_by_date=spy_by_date,
         weekly_rows=weekly_rows, min_graded=MONTHLY_REPORT_MIN_GRADED,
-        as_of=as_of,
+        as_of=as_of, suppressions=gate_suppressions,
     )
     # Fail closed: an input the judgement couldn't read is a failed lane, never a
     # quiet "nothing to report" or an "all skipped" report. A package with no

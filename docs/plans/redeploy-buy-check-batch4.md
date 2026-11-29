@@ -1,6 +1,6 @@
 # One buy check on every buy surface — Batch 4 plan (decision-leak sweep 2026-11-28)
 
-**Status:** DESIGNED 2026-11-28 (Opus planner, `claude-opus-5-5`, verdict **PROCEED** with two changes: one new pure module decides the per-ticker check and `redeploy_call` only renders it, failing closed on a missing / mismatched result; tone stays with the existing posture + `grow_hold` logic, so owner rule #14 is untouched). Owner questions Q1–Q6 below are **unanswered**; ask them when the batch comes up (after Batches 1–3). One commit, `fix(buy-check):`, Build = implementer, Opus review. Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 4.
+**Status:** DESIGNED 2026-11-28 (Opus planner, `claude-opus-5-5`, verdict **PROCEED** with two changes: one new pure module decides the per-ticker check and `redeploy_call` only renders it, failing closed on a missing / mismatched result; tone stays with the existing posture + `grow_hold` logic, so owner rule #14 is untouched). **Owner took every default Q1–Q6 on 2026-11-29** (as listed below; Q1 AnalysisSizesHeld = its own follow-up commit, Batch 4b, after this batch). One commit, `fix(buy-check):`, Build = implementer, Opus review. Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 4.
 
 ## New findings from the design pass (HEAD dc0c0f46)
 

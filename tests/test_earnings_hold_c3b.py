@@ -448,7 +448,7 @@ def test_g06_binds_before_it_and_keeps_its_ledger_row():
     assert grow["earnings_unknown_picks"] == []
     rows = gate_ledger.build_suppression_rows(
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
-    assert any(r["ticker"] == "ZNEWX" and r["gate_id"] == "G-06" for r in rows)
+    assert any(r["ticker"] == "ZNEWX" and r["gate_id"] == "G-06g" for r in rows)
 
 
 def test_an_imminent_known_date_is_earnings_waiting_not_earnings_unknown():
@@ -548,7 +548,7 @@ def test_a_high_beta_add_held_only_by_the_stamp_is_g06_not_entry():
     assert "ZADDOK" not in _tickers(grow["add_positions"])
     rows = gate_ledger.build_suppression_rows(
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
-    assert any(r["ticker"] == "ZADDOK" and r["gate_id"] == "G-06" for r in rows)
+    assert any(r["ticker"] == "ZADDOK" and r["gate_id"] == "G-06g" for r in rows)
     v = sizing_path.held_add_verdict(
         "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1)
     assert v["state"] == "paused"

@@ -74,7 +74,8 @@ def unknown_reason_text(code) -> str:
 # Merge precedence for a name that is both this week's and carried over
 # (the same order `entry_call_action.per_name` uses).
 _STATUS_RANK = {eca.STATUS_ACTED: 0, eca.STATUS_STILL_OPEN: 1,
-                eca.STATUS_UNKNOWN: 2, eca.STATUS_NOT_ACTED: 3}
+                eca.STATUS_UNKNOWN: 2, eca.STATUS_NOT_ACTED: 3,
+                eca.STATUS_WITHDRAWN: 4}
 
 _REQUIRED_RECS_COLS = ("ticker", "rec_date", "rec_type")
 
@@ -239,9 +240,12 @@ def _follow(this_week: list[dict], carried: list[dict]) -> dict:
     """The follow-through share, by name (UD-1, UD-2).
 
     A ticker in both blocks counts once with `per_name` precedence (acted >
-    still_open > unknown > not_acted); a tie goes to this week's row.
+    still_open > unknown > not_acted > withdrawn); a tie goes to this week's row.
     `n_carried` = counted (acted / not_acted) names whose status comes from the
-    carried-over row.
+    carried-over row. A name the app withdrew the same day (SameDayWithdrawnCall)
+    is neither acted nor skipped: it is counted in `n_withdrawn`, and that key is
+    present ONLY when it is non-zero (so a week with no withdrawn name, or one judged
+    without suppressions, has exactly the keys it always had).
     """
     merged: dict[str, tuple[str, str]] = {}
     for r in this_week:
@@ -258,14 +262,19 @@ def _follow(this_week: list[dict], carried: list[dict]) -> dict:
     n_carried = sum(1 for s, src in merged.values()
                     if src == "carried"
                     and s in (eca.STATUS_ACTED, eca.STATUS_NOT_ACTED))
+    n_wd = sum(1 for s, _ in merged.values() if s == eca.STATUS_WITHDRAWN)
     judged = n_acted + n_not
     share = int(math.floor(n_acted / judged * 100 + 0.5)) if judged else None
-    return {"n_acted": n_acted, "n_not_acted": n_not, "n_still_open": n_open,
-            "n_unknown": n_unk, "n_carried": n_carried, "share_pct": share}
+    out = {"n_acted": n_acted, "n_not_acted": n_not, "n_still_open": n_open,
+           "n_unknown": n_unk, "n_carried": n_carried, "share_pct": share}
+    if n_wd:
+        out["n_withdrawn"] = n_wd
+    return out
 
 
 def weekly_entry_calls(recs_df, trades_df, *, week_start, week_ending,
-                       window_trading_days: int | None = None) -> dict:
+                       window_trading_days: int | None = None,
+                       suppressions=None) -> dict:
     """Judge the entry calls of one debrief week as of `week_ending`.
 
     Returns
@@ -294,6 +303,12 @@ def weekly_entry_calls(recs_df, trades_df, *, week_start, week_ending,
     calls, so a name last week's debrief printed as acted or not acted is never
     carried (a call acted within its own week, or whose window closed by then,
     is never carried over).
+
+    `suppressions` (a `gate_suppressions` frame / row list; None = the ledger
+    couldn't be read, today's behaviour, no withdrawn claim) lets an Enter Now
+    call the app held later the same day read "withdrawn" instead of "not_acted"
+    (`entry_call_action`, SameDayWithdrawnCall); `follow` then carries
+    `n_withdrawn`.
     """
     ws, we = _as_date(week_start), _as_date(week_ending)
     if ws is None or we is None:
@@ -335,14 +350,14 @@ def weekly_entry_calls(recs_df, trades_df, *, week_start, week_ending,
     out["n_undated"] = n_undated
 
     this_res = eca.classify_calls(this_calls, trades_df, cutoff=we,
-                                  window_trading_days=n)
+                                  window_trading_days=n, suppressions=suppressions)
     this_rows = _build_rows(this_res, this_calls)
 
     carried_rows: list[dict] = []
     if prior_calls:
         before = eca.classify_calls(prior_calls, trades_df,
                                     cutoff=ws - timedelta(days=1),
-                                    window_trading_days=n)
+                                    window_trading_days=n, suppressions=suppressions)
         # By NAME, as last week's debrief printed it: the roll-up over last
         # week's calls (week_start - 7 .. week_start - 1, cutoff week_start - 1).
         last_start = ws - timedelta(days=7)
@@ -376,7 +391,7 @@ def weekly_entry_calls(recs_df, trades_df, *, week_start, week_ending,
                 st if prev is None or prev == st else eca.STATUS_UNKNOWN)
         if still:
             after = eca.classify_calls(still, trades_df, cutoff=we,
-                                       window_trading_days=n)
+                                       window_trading_days=n, suppressions=suppressions)
             carried_rows = _build_rows(after, still)
             for row in carried_rows:
                 row["carried_from"] = carried_from.get(row["ticker"])
@@ -446,6 +461,9 @@ def _entry_line(row: dict, n: int, *, carried: bool) -> str:
         ends = f" ends {_fmt_date(wend)}" if wend else ""
         text = (f"Still open (decision window{ends}); next week's debrief says "
                 f"whether you acted.")
+    elif status == eca.STATUS_WITHDRAWN:
+        text = ("Withdrawn the same day: the app held it later that day, so it is "
+                "not counted as skipped.")
     else:
         why = unknown_reason_text(row.get("reason"))
         text = f"Not judged: {why}."
@@ -482,20 +500,28 @@ def entry_signal_lines(entry) -> list[str]:
         lines.append("Carried over from last week:")
         for row in carried:
             lines.append(_entry_line(row, n, carried=True))
+    follow = entry.get("follow")
+    n_wd = follow.get("n_withdrawn") if isinstance(follow, dict) else None
+    if n_wd:
+        lines.append(f"Withdrawn the same day (the app held it later): {n_wd}; "
+                     "not counted as skipped.")
     return lines
 
 
 # ── behavioural fingerprint rows ────────────────────────────────────────────
 
-def behavioural_rows(hist_df, trades_df, *, cutoff) -> "list[dict] | None":
+def behavioural_rows(hist_df, trades_df, *, cutoff,
+                     suppressions=None) -> "list[dict] | None":
     """Rows for `behavioral_fingerprint`, judged by the shared rule.
 
     None when `trades_df` or `hist_df` is None, or a non-empty `hist_df` lacks
     ticker / rec_date / rec_type (it cannot be judged). Otherwise one
     {momentum_score, composite_score, acted_on} per entry call dated on or
     before `cutoff`: acted (and not credit-deduped) -> True, not_acted ->
-    False; still-open, unknown, credit-deduped and excluded calls are dropped
-    (C4 contract of `entry_call_action.apply_to_matched`).
+    False; still-open, unknown, credit-deduped, excluded and withdrawn calls are
+    dropped (C4 contract of `entry_call_action.apply_to_matched`). `suppressions`
+    (None = not checked) is what lets an Enter Now call the app held the same day
+    read withdrawn, and so stay out of the "skipped" side.
     """
     cut = _as_date(cutoff)
     if cut is None:
@@ -522,7 +548,8 @@ def behavioural_rows(hist_df, trades_df, *, cutoff) -> "list[dict] | None":
             "composite_score": rec.get("composite_score"),
             "acted_on": False, "acted_trade": None,
         })
-    matched = eca.apply_to_matched(rows, hist_df, trades_df, cutoff=cut)
+    matched = eca.apply_to_matched(rows, hist_df, trades_df, cutoff=cut,
+                                   suppressions=suppressions)
     if matched is None:
         return None
     out: list[dict] = []

@@ -302,19 +302,31 @@ def grade_call(call: dict, horizon_trading_days: int, today: date, alpha_fn) -> 
 
 
 def forward_return_pct(ticker: str, rec_date: date, price_at_entry, horizon_trading_days: int,
-                       historical_close_fn) -> float | None:
+                       historical_close_fn, anchor: str = "surface") -> float | None:
     """The stock's OWN % return over the same window `forward_alpha_at_horizon`
-    uses: from the recorded entry price to the first close on/after
+    uses: from the recorded entry price (`anchor="surface"`, the default) or the
+    rec-date close (`anchor="close"`, looked up with the same
+    `historical_close_fn(ticker, rec_date, rec_date + 7 days)` call as the alpha's
+    close anchor) to the first close on/after
     `advance_trading_days(rec_date, horizon)` (looked up with the same
     `historical_close_fn(ticker, target, target + 7 days)` call). Unrounded, so
-    `ret - spy_return` rounds to the alpha figure. None when the entry price,
-    the forward close or the ticker is missing / non-positive; never raises.
+    `ret - spy_return` rounds to the alpha figure of the same anchor. None when
+    the entry price, the start / forward close or the ticker is missing /
+    non-positive; never raises (under "close" the entry price must still be a
+    positive number, so both anchors grade the same calls).
     No clock read: the caller grades only matured calls (`grade_return`)."""
     if not ticker or rec_date is None:
         return None
     p0 = _f(price_at_entry)
     if p0 is None or p0 <= 0:
         return None
+    if anchor == "close":
+        try:
+            p0 = _f(historical_close_fn(ticker, rec_date, rec_date + timedelta(days=7)))
+        except Exception:
+            return None
+        if p0 is None or p0 <= 0:
+            return None
     target = advance_trading_days(rec_date, horizon_trading_days)
     try:
         fwd = historical_close_fn(ticker, target, target + timedelta(days=7))
@@ -552,17 +564,35 @@ GO_LIVE_SKIPPED_LINE = ("go-live block skipped: non-default --episode-gap / --si
                         "(not the pre-registered population)")
 
 
-def format_go_live_lines(res: dict) -> list[str]:
-    """Printable go-live block. Cells below the floors show only N and tickers."""
+POST_HOC_HELD_EXCLUDED_TITLE = "Post-hoc, not pre-registered: held names excluded"
+
+
+def exclude_held(rows: list[dict]) -> list[dict]:
+    """`rows` without the ones whose `already_held` is "yes" (the name was in the
+    book at the call). "no" and "unknown" rows stay: only a known held name is
+    left out. Order kept, inputs untouched. For the post-hoc held-excluded block
+    only (ruling 6, 2026-11-28); it never feeds the pre-registered verdict."""
+    return [r for r in rows if r.get("already_held") != "yes"]
+
+
+def format_go_live_lines(res: dict, post_hoc: bool = False) -> list[str]:
+    """Printable go-live block. Cells below the floors show only N and tickers.
+    `post_hoc` re-heads the block `POST_HOC_HELD_EXCLUDED_TITLE` and swaps the
+    OVERALL line for a note that it is not the verdict (the cells are the same
+    function's, over a population the plan did not pre-register)."""
     def cell_line(name: str, c: dict, indent: str = "  ") -> str:
         head = f"{indent}{name:<18} episodes {c['n']:<4} tickers {c['tickers']:<3}"
         if not c["figures_shown"]:
             return f"{head} below the floor, figures withheld"
         return (f"{head} beat SPY {c['beat_share'] * 100:5.1f}%   "
                 f"median alpha {c['median_alpha']:+.2f} pp")
+    head = ("GO-LIVE CHECK, rule A, per episode, 30-session horizon "
+            "(criteria pre-registered in docs/plans/entry-regime-check.md section 4)")
+    if post_hoc:
+        head = (f"{POST_HOC_HELD_EXCLUDED_TITLE}. The same cells as the GO-LIVE CHECK above, "
+                "without the episodes whose first call was on an already-held name")
     lines = [
-        "GO-LIVE CHECK, rule A, per episode, 30-session horizon "
-        "(criteria pre-registered in docs/plans/entry-regime-check.md section 4)",
+        head,
         cell_line("A would hold", res["hold"]),
         cell_line("A would pass", res["pass"]),
         f"  (episodes with an unknown verdict, left out of both cells: {res['unknown_30']})",
@@ -579,6 +609,10 @@ def format_go_live_lines(res: dict) -> list[str]:
                          "same floors; see plan §4 clarification 2026-11-22")
             lines.append(cell_line("A would hold (10)", res["hold_10"], "      "))
             lines.append(cell_line("A would pass (10)", res["pass_10"], "      "))
+    if post_hoc:
+        lines.append("  (post-hoc only: this block never feeds the go-live verdict; "
+                     "the verdict is the GO-LIVE CHECK above)")
+        return lines
     lines.append(f"  OVERALL: {res['overall']}"
                  + ("" if res["data_sufficient"] else " (not enough data to judge yet)"))
     return lines

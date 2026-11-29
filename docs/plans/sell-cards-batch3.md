@@ -1,6 +1,6 @@
 # Sell cards: one per name, right size — Batch 3 plan (decision-leak sweep 2026-11-28)
 
-**Status:** DESIGNED 2026-11-28 (Opus planner, `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**). Build after Batch 1, because the broker-only email section plugs into Batch 1's new send decision. Owner questions U1–U10 are **unanswered**; ask them when the batch comes up. One commit, Build = implementer, Opus review, with the review prompt split by item. Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 3; owner ruling 7 (2026-11-28): a deterioration EXIT beats a Sell signal on the same name, and the Sell reason rides on it.
+**Status:** DESIGNED 2026-11-28 (Opus planner, `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**). Build after Batch 1, because the broker-only email section plugs into Batch 1's new send decision. **Owner took every default U1–U10 on 2026-11-29** (as listed below). Also fold in ProtectiveEmailTidy (1)–(3) and (9) from the Batch 1 review (`docs/bug-register.md`). One commit, Build = implementer, Opus review, with the review prompt split by item. Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 3; owner ruling 7 (2026-11-28): a deterioration EXIT beats a Sell signal on the same name, and the Sell reason rides on it.
 
 ## The planner's three changes to the brief
 

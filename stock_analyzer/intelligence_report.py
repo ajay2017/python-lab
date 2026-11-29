@@ -159,6 +159,7 @@ def build_report_package(
     weekly_rows: list[dict] | None = None,
     min_graded: int = 5,
     as_of: date | None = None,
+    suppressions=None,
 ) -> dict:
     """
     Assemble the structured scorecard package for the monthly report.
@@ -192,6 +193,11 @@ def build_report_package(
     spy_close_by_date:  {date: close} SPY series for the regime/alpha benchmark.
     weekly_rows:        recent weekly_debriefs dicts (perf/spy/alpha) for trajectory.
     min_graded:         matured graded surfacings required before Q0 is narrated.
+    suppressions:       the `gate_suppressions` rows (db.load_gate_suppressions), or None
+                        when unreadable / not supplied. With them an Enter Now call the
+                        app held later the same day is "withdrawn": neither acted on nor
+                        skipped (`n_withdrawn` / `withdrawn_names`). None keeps the
+                        older judging and claims no withdrawn name.
     as_of:              the date outcomes are measured TO (None = period_end). Stock
                         outcomes use live prices from the run date, so SPY, `days_since`
                         and `outcome_maturing` must be measured to that same date, not
@@ -229,6 +235,8 @@ def build_report_package(
         "n_missed":       0,
         "n_open":         0,
         "n_unknown":      0,
+        "n_withdrawn":    0,
+        "withdrawn_names": [],
         "open_names":     [],
         "unknown_names":  [],
         "bought_outside_names": [],
@@ -255,6 +263,7 @@ def build_report_package(
         current_prices={} if current_prices is None else current_prices,
         spy_close_by_date={} if spy_close_by_date is None else spy_close_by_date,
         min_days=REC_SCORE_MIN_DAYS,
+        suppressions=suppressions,
     )
     package["judge_state"] = month["judge_state"]
     package["window_trading_days"] = month["window_trading_days"]
@@ -267,6 +276,8 @@ def build_report_package(
     package["n_surfaced"]  = counts["n_surfaced"]
     package["n_open"]      = counts["n_open"]
     package["n_unknown"]   = counts["n_unknown"]
+    package["n_withdrawn"] = counts["n_withdrawn"]
+    package["withdrawn_names"] = viz["entry"].get("withdrawn_names", [])
     package["open_names"]    = viz["entry"]["open_names"]
     package["unknown_names"] = viz["entry"]["unknown_names"]
     package["bought_outside_names"] = viz["entry"].get("bought_outside_names", [])
@@ -429,6 +440,13 @@ def _format_prompt(package: dict) -> str:
             "Not judged (already listed by the app under Signal discipline; never "
             "call them skipped or acted on): "
             + _names_line(package["unknown_names"], True))
+    if package.get("n_withdrawn"):
+        lines.append(
+            f"Withdrawn the same day (the app held it later): {package['n_withdrawn']} "
+            "Enter Now name(s), in neither the acted-on nor the not-acted-on count "
+            "(already listed by the app under Signal discipline; never call them "
+            "skipped, ignored or acted on): "
+            + _names_line(package.get("withdrawn_names"), False))
     if package.get("bought_outside_names"):
         lines.append(
             "Bought this month but not within a call's decision window (counted as "

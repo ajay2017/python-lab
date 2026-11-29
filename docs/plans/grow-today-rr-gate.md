@@ -65,7 +65,7 @@ since `fc9e6af` (`rr_readout.redeploy_headline`).
    **As built (2026-10-23, owner choice):** a log line can't be queried, so C2 persists instead. `_grow_today` attaches
    `entry_rr` to every pick / add / overflow item after routing; the scan cron writes them to `g32_shadow`
    (architecture §6.51) via the new `stock_analyzer/g32_shadow.py` and `db.save_g32_shadow`; System Trust ② lists the
-   store. Coverage limits: cron rows have no movers (`movers=[]`) and the add lane runs without G-01 (`risk_recs=[]`).
+   store. Coverage limits: cron rows have no movers (`movers=[]`) and the add lane runs without G-01 (`risk_recs=[]`). Nor does it see the Brief's +5 leading-sector bonus ranking (the cron passes `leading_sectors=[]`), so `g32_shadow` rows are the unbonused ranking (G32ShadowNoBonus, footnoted 2026-11-29).
 3. **C4 (before or with C3)** — move Watchlist G-13, both headline callers and the Analysis gate tile / F-43b caveat
    onto `entry_rr` (unrounded). Also a standalone fix for today's 1.95–1.99 cross-surface inconsistency.
 4. **C3** — enforcement in both lanes + ETF, ledger, registry, sizing_path, grow_dropoff, evening_debrief, cron diag.

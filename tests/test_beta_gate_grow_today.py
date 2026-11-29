@@ -176,7 +176,7 @@ def test_high_beta_pick_on_high_beta_book_is_held_and_ledgered():
     assert "ZCTRL" in _tickers(grow["new_picks"])
     rows = gate_ledger.build_suppression_rows(
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
-    g06 = [r for r in rows if r["gate_id"] == "G-06"]
+    g06 = [r for r in rows if r["gate_id"] == "G-06g"]
     assert len(g06) == 1
     assert g06[0]["lane"] == "new_pick" and g06[0]["ticker"] == "ZNEWX"
     assert g06[0]["gate_threshold"] == TICKER_BETA_CRITICAL
@@ -339,7 +339,7 @@ def test_add_with_g06_alone_is_beta_blocked_paused_and_ledgered():
     rows = gate_ledger.build_suppression_rows(
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
     mine = [r for r in rows if r["ticker"] == "ZADDOK"]
-    assert len(mine) == 1 and mine[0]["gate_id"] == "G-06" and mine[0]["lane"] == "add_winner"
+    assert len(mine) == 1 and mine[0]["gate_id"] == "G-06g" and mine[0]["lane"] == "add_winner"
 
 
 def test_add_at_ceiling_book_still_adds():

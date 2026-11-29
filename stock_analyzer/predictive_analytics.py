@@ -1120,10 +1120,20 @@ def forward_alpha_at_horizon(
     horizon_trading_days: int,
     spy_close_by_date: dict | None,
     historical_close_fn: Callable[[str, date, date], float | None] | None = None,
+    anchor: str = "surface",
 ) -> float | None:
     """
     Alpha (stock return minus SPY return) from `rec_date` to `rec_date` +
     `horizon_trading_days` NYSE trading sessions.
+
+    `anchor` picks where the STOCK leg starts. "surface" (default, every
+    caller that doesn't opt in) = `price_at_entry`, the price the call was
+    shown at. "close" = the ticker's rec-date close, fetched with the same
+    `historical_close_fn(ticker, rec_date, rec_date + 7d)`, so both legs run
+    close -> close (the SPY leg always does; AlphaAnchorMismatch, 2026-11-28).
+    A missing / unusable rec-date close under "close" is None (unpriceable),
+    never a fallback to the surface price. `price_at_entry` still has to be a
+    positive number under "close" so both definitions grade the same rows.
 
     Needs the stock's forward close, which — unlike the SPY leg — isn't in
     any dataset this app already loads, so this makes a live fetch via
@@ -1165,7 +1175,17 @@ def forward_alpha_at_horizon(
     if price_fwd != price_fwd or price_fwd <= 0:   # NaN guard
         return None
 
-    stock_ret = (price_fwd - price_at_entry) / price_at_entry * 100.0
+    start_price = price_at_entry
+    if anchor == "close":
+        try:
+            start_price = historical_close_fn(ticker, rec_date, rec_date + timedelta(days=7))
+            start_price = float(start_price)
+        except Exception:
+            return None
+        if start_price != start_price or start_price <= 0:   # None→TypeError above; NaN guard
+            return None
+
+    stock_ret = (price_fwd - start_price) / start_price * 100.0
 
     from stock_analyzer.recommendations_history import _spy_return_pct
     spy_ret = _spy_return_pct(spy_close_by_date, rec_date, target_date)

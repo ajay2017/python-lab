@@ -358,6 +358,7 @@ def build_debrief_package(
     exit_signals_df=None,
     exit_signals_unavailable: bool = False,
     recs_unavailable: bool = False,
+    suppressions=None,
 ) -> dict:
     """
     Assemble the structured data package for the LLM.
@@ -384,6 +385,11 @@ def build_debrief_package(
                   the package records recs_status="unavailable", and the prompt
                   and the generated text say the entry signals are missing.
                   recs_df=None is treated as unavailable too.
+    suppressions: the `gate_suppressions` rows (db.load_gate_suppressions), or None
+                  when they could not be read / were not supplied. With them, an Enter
+                  Now call the app held later the same day reads "withdrawn", not
+                  "not acted on" (entry_call_action, SameDayWithdrawnCall); None
+                  keeps the older judging and claims no withdrawn call.
 
     Returns a dict consumed by generate_debrief().  `narratable` is False when
     the engine is offline -- generate_debrief() then writes nothing.
@@ -573,7 +579,8 @@ def build_debrief_package(
         recs_df = None
     try:
         _entry = _dec.weekly_entry_calls(
-            recs_df, trades_df, week_start=week_start, week_ending=week_ending)
+            recs_df, trades_df, week_start=week_start, week_ending=week_ending,
+            suppressions=suppressions)
     except Exception as _e:
         _entry = None
         if not recs_unavailable:
@@ -679,7 +686,8 @@ def build_debrief_package(
                 trades_df is not None and not getattr(trades_df, "empty", True):
             # the shared entry-call rule, judged as of the week's end; still-open,
             # not-judged and credit-deduped calls are left out of both arms
-            _matched = _dec.behavioural_rows(_hist, trades_df, cutoff=week_ending)
+            _matched = _dec.behavioural_rows(_hist, trades_df, cutoff=week_ending,
+                                           suppressions=suppressions)
             if _matched is not None:
                 _beh: dict = {}
                 _mp = _mrp(_matched, min_n=int(_BMIN),
@@ -762,6 +770,8 @@ def _entry_status_text(r: dict) -> str:
     if status == _eca.STATUS_STILL_OPEN:
         wend = r.get("window_end")
         return f"still open (decision window ends {wend})" if wend else "still open"
+    if status == _eca.STATUS_WITHDRAWN:
+        return "withdrawn the same day (the app held it later; not skipped)"
     return f"not judged ({_dec.unknown_reason_text(r.get('reason'))})"
 
 
@@ -822,7 +832,10 @@ def _entry_prompt_lines(package: dict) -> "list[str]":
                 f"call day or within {_trading_days_phrase(n_win)}): acted on "
                 f"{follow['n_acted']} of {judged} judged ({follow['share_pct']}%); "
                 f"{follow.get('n_still_open', 0)} still open and "
-                f"{follow.get('n_unknown', 0)} not judged are not counted.")
+                f"{follow.get('n_unknown', 0)} not judged are not counted"
+                + (f", nor are {follow['n_withdrawn']} withdrawn the same day "
+                   "(the app held it later)" if follow.get("n_withdrawn") else "")
+                + ".")
         else:
             out.append(
                 "No entry signal could be judged as acted on or not yet "

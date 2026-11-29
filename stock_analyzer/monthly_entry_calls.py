@@ -23,6 +23,14 @@ out of the judged view). This is local to the monthly: `entry_call_action.per_na
 (acted > still_open > unknown > not_acted) is the weekly debrief's carry-over rule
 and is not changed.
 
+WITHDRAWN (SameDayWithdrawnCall, owner ruling 2026-11-28). With the gate-suppression
+ledger passed in (`suppressions=`), an Enter Now call the app held or downgraded
+later the same day is "withdrawn" (`entry_call_action`): lowest in the roll-up
+(acted > unknown > not_acted > still_open > withdrawn), so a name reads withdrawn
+only when every call on it was; it is in neither the bought nor the skipped count
+and out of the skipped average. `suppressions=None` (the ledger couldn't be read)
+keeps the older judging and claims no withdrawn name.
+
 TWO VIEWS (spec UD-1 B). "judged" = the owner's view: only names that read
 acted or not_acted, priced from the FILL for a bought call. "engine" = every
 entry call of the period (still-open, unknown and credit-deduped included),
@@ -121,7 +129,7 @@ def _roll_up(rows: list[dict]) -> list[dict]:
     {ticker, status, rec_date, window_end, rec_type, id} (no excluded and no
     credit-deduped rows).
 
-    Precedence: acted > unknown > not_acted > still_open (see the module note).
+    Precedence: acted > unknown > not_acted > still_open > withdrawn (see the module note).
     Keys: ticker, status, n_calls (every call), rec_types (sorted unique, every
     call), last_call_date (latest of every call), window_end (acted: the
     credited call's; still_open: the latest still-open call's; unknown /
@@ -152,9 +160,12 @@ def _roll_up(rows: list[dict]) -> list[dict]:
         elif eca.STATUS_NOT_ACTED in by_status:
             status = eca.STATUS_NOT_ACTED
             wend = _latest_end(by_status[eca.STATUS_NOT_ACTED])
-        else:
+        elif eca.STATUS_STILL_OPEN in by_status:
             status = eca.STATUS_STILL_OPEN
             wend = _latest_end(by_status[eca.STATUS_STILL_OPEN])
+        else:
+            status = eca.STATUS_WITHDRAWN
+            wend = _latest_end(by_status[eca.STATUS_WITHDRAWN])
         dates = [r["rec_date"] for r in rs if r.get("rec_date") is not None]
         out.append({
             "ticker": tk, "status": status, "n_calls": len(rs),
@@ -204,14 +215,15 @@ def _bought_outside(by_ticker: dict, ticker: str, ps: date, pe: date,
 
 def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
                 current_prices, spy_close_by_date, min_days,
-                window_trading_days: int | None = None) -> dict:
+                window_trading_days: int | None = None,
+                suppressions=None) -> dict:
     """Judge one period's entry calls as of `period_end`.
 
     Returns
       {judge_state: "ok" | "recs_unavailable" | "recs_unreadable" |
                     "trades_unavailable" | "trades_unreadable",
        counts: {n_surfaced, n_acted, n_not_acted, n_open, n_unknown,
-                n_undated} | None,
+                n_withdrawn, n_undated} | None,
        names: [{ticker, status, n_calls, rec_types, last_call_date ISO,
                 window_end ISO | None, reason,
                 bought_outside [ISO ET dates; only a skipped name has any]}],
@@ -242,6 +254,12 @@ def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
     only `period_start..period_end` calls are judged) carries `bought_outside`
     (and is listed in `viz["entry"]["bought_outside_names"]`); it still counts
     as skipped.
+
+    `suppressions` (the `gate_suppressions` rows; None = unreadable / not supplied)
+    lets an Enter Now call the app held later the same day read "withdrawn": the
+    name is counted in `counts["n_withdrawn"]` (0 without suppressions), listed in
+    `viz["entry"]["withdrawn_names"]`, and is in neither the bought nor the skipped
+    count (see the module note).
     """
     ps = _need_date(period_start, "period_start")
     pe = _need_date(period_end, "period_end")
@@ -276,7 +294,8 @@ def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
             # An already-held Enter Now is not an entry call at all (U8), so it
             # is not an "undated entry call" either: let the shared rule say.
             held = eca.apply_to_matched([row], recs_df, trades_df, cutoff=pe,
-                                        window_trading_days=n)
+                                        window_trading_days=n,
+                                        suppressions=suppressions)
             if held is not None and held[0].get(
                     "entry_call_status") == eca.STATUS_EXCLUDED:
                 continue
@@ -289,7 +308,7 @@ def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
         kept.append(new)
 
     rows = eca.apply_to_matched(kept, recs_df, trades_df, cutoff=pe,
-                                window_trading_days=n)
+                                window_trading_days=n, suppressions=suppressions)
     if rows is None:        # cannot happen: both frames were checked above
         return _refused(JUDGE_TRADES_UNAVAILABLE, n)
     rows = [r for r in rows if r.get("entry_call_status") != eca.STATUS_EXCLUDED]
@@ -358,6 +377,7 @@ def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
         "n_not_acted": _count(eca.STATUS_NOT_ACTED),
         "n_open": _count(eca.STATUS_STILL_OPEN),
         "n_unknown": _count(eca.STATUS_UNKNOWN),
+        "n_withdrawn": _count(eca.STATUS_WITHDRAWN),
         "n_undated": n_undated,
     }
 
@@ -375,6 +395,7 @@ def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
         "n_surfaced": counts["n_surfaced"],
         "n_open": counts["n_open"],
         "n_unknown": counts["n_unknown"],
+        "n_withdrawn": counts["n_withdrawn"],
         "n_undated": counts["n_undated"],
         "price_basis": PRICE_BASIS_CALL_DAY,
         "open_names": [
@@ -391,6 +412,10 @@ def build_month(recs_df, trades_df, *, period_start, period_end, as_of,
             {"ticker": x["ticker"], "buy_dates": list(x["bought_outside"]),
              "rec_types": x["rec_types"], "last_call_date": x["last_call_date"]}
             for x in names if x["bought_outside"]],
+        "withdrawn_names": [
+            {"ticker": x["ticker"], "rec_types": x["rec_types"],
+             "n_calls": x["n_calls"], "last_call_date": x["last_call_date"]}
+            for x in names if x["status"] == eca.STATUS_WITHDRAWN],
     }
     return {"judge_state": JUDGE_OK, "counts": counts, "names": names,
             "judged": judged, "engine": engine, "viz": viz,
@@ -487,6 +512,13 @@ def signal_lines(viz) -> list[str]:
             why = dec.unknown_reason_text(it.get("reason"))
             lines.append(_name_line(it, f"Not judged: {why}."))
 
+    withdrawn = dec._rows_of(entry.get("withdrawn_names"))
+    if withdrawn:
+        lines.append("Withdrawn the same day (the app held it later; not counted as "
+                     f"bought or skipped): {len(withdrawn)}")
+        for it in withdrawn:
+            lines.append(_name_line(it, "The app held it later that day.").rstrip())
+
     outside = dec._rows_of(entry.get("bought_outside_names"))
     if outside:
         lines.append("Bought this month, but not within a call's decision window "
@@ -514,6 +546,9 @@ def rule_note(viz, *, live: bool = False) -> "str | None":
     days = dec._days_phrase(n)
     entry = _entry_block(viz)
     o, u = _int_of(entry.get("n_open")), _int_of(entry.get("n_unknown"))
+    w = _int_of(entry.get("n_withdrawn"))
+    wd = (f"{w} Enter Now name(s) the app withdrew the same day (it held them "
+          f"later) are in neither count either. " if w > 0 else "")
     fill = ("" if live else
             f"; the bought average uses your fill price, up to {days} after the call")
     return (
@@ -521,7 +556,7 @@ def rule_note(viz, *, live: bool = False) -> "str | None":
         f"it (New Position, Add to Winner and Enter Now calls; an Enter Now on a "
         f"name you already held is left out). {o} name(s) whose every call was "
         f"still open at the month's end and {u} not judged are in neither count; "
-        f"a name with any closed call is judged on its closed calls. "
+        f"a name with any closed call is judged on its closed calls. {wd}"
         f"The band chart prices every call from its call-day price{fill}. "
         f"📜 Recommendations History and the other pages that count acted calls "
         f"still use the older rule (a same-day trade tagged as a recommendation), "

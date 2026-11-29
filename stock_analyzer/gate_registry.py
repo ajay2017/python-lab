@@ -39,4 +39,8 @@ GATE_IDS: dict[str, str] = {
     "G-30": "Negative news → Grow Today new pick skipped / add held",
     # S-D (2026-10-19) — the caps bind on the whole position after an add.
     "G-31": "Add would leave no room under the single-name / net-capital cap for the whole position → Grow Today add held",
+    # Readout-definitions batch 2 (G06LaneMerged, 2026-11-28): Grow Today's portfolio-beta
+    # holds got their own id so the Watchlist downgrade (G-06) and the Grow Today hold
+    # are graded as the separate populations they are.
+    "G-06g": "Portfolio β + ticker β both breached → Grow Today new pick / add held",
 }

@@ -33,6 +33,8 @@ Known limits (printed, not guessed):
     funds that could not lead live; they are counted in the header.
   * Prices are one batched Yahoo download (auto_adjust=True); the forward stock close
     comes from providers.orchestrator.get_historical_close, like the Enter Now readout.
+  * Alpha is graded close to close from the rec_date close (`anchor="close"`, since
+    2026-11-28); earlier runs started the stock leg at the price shown on the day.
 """
 from __future__ import annotations
 
@@ -187,7 +189,10 @@ def main() -> int:
     close_fn = _memoised_close_fn()
 
     def alpha_fn(ticker, rec_date, price, horizon):
-        return forward_alpha_at_horizon(ticker, rec_date, price, horizon, spy_by_date, close_fn)
+        # close -> close from the rec_date close (AlphaAnchorMismatch, 2026-11-28);
+        # the call-time price still has to be recorded so the same picks are graded.
+        return forward_alpha_at_horizon(ticker, rec_date, price, horizon, spy_by_date, close_fn,
+                                        anchor="close")
 
     horizons = (lbr.HEADLINE_HORIZON, lbr.EARLY_HORIZON)
     print(f"Pricing {len(calls)} picks at horizons {horizons[0]} and {horizons[1]} ...", file=sys.stderr)

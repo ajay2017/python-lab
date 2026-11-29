@@ -200,9 +200,14 @@ def test_banding_regression_unaffected_by_the_mean_alpha_collapse():
 
 def test_maturity_boundary_exact_horizon_matures():
     rows = [_row(rec_date=REC_DATE, price_at_suppress=100.0)]
+
+    def _close_fn(t, start, end):
+        # rec-date close 100 (the readout is close -> close since 2026-11-28), forward 110
+        return 100.0 if start == REC_DATE else 110.0
+
     out = glr.enrich_and_grade(
         rows, today=TARGET_DATE, spy_close_by_date=_spy_flat(REC_DATE, TARGET_DATE),
-        historical_close_fn=lambda t, s, e: 110.0,
+        historical_close_fn=_close_fn,
         horizon_trading_days=HORIZON, composite_buy=COMPOSITE_BUY,
     )
     assert out[0]["status"] == glr.STATUS_MATURED_EVALUABLE
@@ -617,16 +622,25 @@ def test_reuse_invariant_forward_alpha_result_flows_through_unchanged(monkeypatc
         calls.append(args)
         return sentinel
 
-    monkeypatch.setattr(glr, "forward_alpha_at_horizon", _fake_forward_alpha)
+    anchors = []
+
+    def _recording(*args, **kwargs):
+        anchors.append(kwargs.get("anchor", "surface"))
+        return _fake_forward_alpha(*args, **kwargs)
+
+    monkeypatch.setattr(glr, "forward_alpha_at_horizon", _recording)
     rows = [_row()]
     out = glr.enrich_and_grade(
         rows, today=TARGET_DATE, spy_close_by_date={},
         historical_close_fn=lambda *a, **k: 100.0,
         horizon_trading_days=HORIZON, composite_buy=COMPOSITE_BUY,
     )
-    assert len(calls) == 1
+    # two reads of the SAME function: the rec-date-close anchor (decides the status
+    # and `alpha_pct`) and the call-time-price one (`alpha_pct_surface`, legacy headline)
+    assert len(calls) == 2 and anchors == ["close", "surface"]
     assert out[0]["status"] == glr.STATUS_MATURED_EVALUABLE
     assert out[0]["alpha_pct"] == sentinel
+    assert out[0]["alpha_pct_surface"] == sentinel
 
 
 # ─── readout_footnotes() ────────────────────────────────────────────────────

@@ -398,7 +398,8 @@ def test_empty_recs_frame_is_ok_with_zeros():
     res = month(pd.DataFrame(), trades_of())
     assert res["judge_state"] == "ok"
     assert res["counts"] == {"n_surfaced": 0, "n_acted": 0, "n_not_acted": 0,
-                             "n_open": 0, "n_unknown": 0, "n_undated": 0}
+                             "n_open": 0, "n_unknown": 0, "n_withdrawn": 0,
+                             "n_undated": 0}
     assert res["viz"] is not None
     assert mec.signal_lines(res["viz"]) == []
 

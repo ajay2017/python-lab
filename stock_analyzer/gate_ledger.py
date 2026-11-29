@@ -82,6 +82,15 @@ _BUCKET_LANES: dict[str, str] = {
     "beta_blocked_adds":         "add_winner",
 }
 
+# Readout-definitions batch 2 (G06LaneMerged, 2026-11-28): Grow Today's beta holds
+# carry the item's own "G-06" (the Watchlist card's id), but the ledger records them
+# under "G-06g" so the two populations are graded apart. Keyed by bucket, applied
+# only to an item that already has a gate id (an unlabelled item is still skipped).
+_BUCKET_GATE_ID: dict[str, str] = {
+    "beta_blocked_picks": "G-06g",
+    "beta_blocked_adds":  "G-06g",
+}
+
 _MAX_REASON_LEN = 300
 
 
@@ -164,6 +173,7 @@ def build_suppression_rows(
                 # items — a missing label means step 2 missed a site, and a wrong
                 # id is worse than a missing row.
                 continue
+            gate_id = _BUCKET_GATE_ID.get(bucket_name, gate_id)
 
             ticker = str(item.get("ticker", "")).strip().upper()
             if not ticker:
