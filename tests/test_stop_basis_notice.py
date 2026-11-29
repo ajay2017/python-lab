@@ -384,7 +384,7 @@ def test_premarket_uncarried_name_goes_red_and_the_footer_gets_the_lines(monkeyp
                "held_stop_floors_readable": True, "held_stop_carry_readable": True,
                "held_stops": {"AAPL": res(state=hc.NONE)}}
     rc, sent, saved, renders, notified = _run_pm(monkeypatch, payload, GO_LIVE_DAY)
-    assert rc == 1 and len(sent) == 1 and len(saved) == 1            # red, but alerts still sent
+    assert rc == 1 and len(sent) == 1 and len([s for s in saved if s[2] == cr._PROTECTIVE_ROW]) == 1   # red, but alerts still sent
     assert "held_stop_basis: 1 holding(s) on an uncarried prior-close stop" in cr._LAST_LANE_FAILURE_DETAIL
     lines = renders[0]["footer_lines"]
     i = lines.index("AAPL (Prior-close ATR): note")                   # per-name notes first

@@ -130,7 +130,9 @@ def test_cron_stop_breach_reads_fractional_count():
          patch("stock_analyzer.headless_alert_engine.deterioration_signals", return_value=[]), \
          patch("stock_analyzer.exit_advisor.assess_risk_off_derisk", return_value=[]):
         result = hae.compute_protective_alerts(date(2026, 7, 27))
-    assert "Sell all 2.95 shares at next open" in result["alerts"][0]["directive"]
+    # EmailStopNoRecheck: the cron directive states the live re-check (stop $90.00 + margin)
+    assert "Sell all 2.95 shares at the open only if AAPL is still at or below $90.45" in result["alerts"][0]["directive"]
+    assert result["alerts"][0]["shares"] == 2.95
 
 
 # ── deterioration clause with fractional counts ───────────────────────────────

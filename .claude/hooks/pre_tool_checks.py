@@ -1436,6 +1436,13 @@ _GATE_FILES = {
     # Hard Cap card sells so the sector reaches SECTOR_ELEVATED even if the proceeds stay
     # as cash; a wrong call under-trims a sector over the cap or sells far too much.
     "stock_analyzer/sector_trim_size.py",
+    # Added 2026-11-28 (protective-email Batch 1, docs/plans/protective-email-batch1-spec.md,
+    # owner ruling 1): whether the 8am protective email is sent again (an open stop breach /
+    # EXIT / risk-off trim is re-sent every trading day and when it grows, never dropped on
+    # an unreadable state), the stop-breach directive's live re-check wording, and which
+    # items the 09:45 "handle exits first" box lists; a wrong call goes silent on an
+    # unacted stop breach or shows a recovered breach as an exit.
+    "stock_analyzer/protective_resend.py",
     # Added 2026-11-25 (RiskListwiseYoung C1, docs/plans/risk-young-holding.md):
     # which holdings count in the book's risk series and when portfolio risk reads
     # unknown; a wrong call understates the book's beta / VaR or shrinks the window

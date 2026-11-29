@@ -102,7 +102,7 @@ def test_premarket_unreadable_manual_stops_fails_lane_but_still_sends_alerts(mon
     assert "manual_stops_unreadable" in cr._LAST_LANE_FAILURE_DETAIL
     assert len(notified) == 1
     assert len(sent) == 1, "a computed breach must still be emailed"
-    assert len(saved) == 1
+    assert len([s for s in saved if s[2] == cr._PROTECTIVE_ROW]) == 1
     assert saved[0][0] == NOW.date().isoformat()
     assert saved[0][1] == cr._fingerprint([alert]), "dedup state = the alert that was sent"
 

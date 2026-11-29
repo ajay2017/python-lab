@@ -660,7 +660,7 @@ def _pm_payload(held_stops, carry_readable):
 def test_premarket_red_only_with_unreadable_carry_and_a_partial_or_prior_session_name(monkeypatch):
     part = {"AAA": {"basis": "partial"}, "BBB": {"basis": "full"}}
     rc, sent, saved_, _, _ = _run_pm(monkeypatch, _pm_payload(part, False), _DAY)
-    assert rc == 1 and len(sent) == 1 and len(saved_) == 1          # alerts still sent
+    assert rc == 1 and len(sent) == 1 and len([x for x in saved_ if x[2] == cr._PROTECTIVE_ROW]) == 1          # alerts still sent
     detail = cr._LAST_LANE_FAILURE_DETAIL
     assert "held_stop_carry" in detail and "AAA" in detail and "BBB" not in detail
     assert "stops may be lower than the carried stops" in detail

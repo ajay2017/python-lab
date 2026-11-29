@@ -1017,6 +1017,7 @@ def test_watchlist_entries_send_failure_does_not_save_dedup_state(monkeypatch):
     """Retry-safety: a transient send failure must not be recorded as sent, so
     the later DST slot / next cron firing can retry — same pattern as
     _BUY_ROW/_INTRADAY_ROW above it in cron_runner.py."""
+    import cron_runner as cr
     entry = {"ticker": "NVDA", "score": 80.0, "entry_lo": 90.0, "entry_hi": 100.0,
              "stop": 85.0, "rr": 3.0, "summary": "NVDA ready"}
     wle_payload = {"entries": [entry], "reason": None, "errors": [],
@@ -1024,8 +1025,10 @@ def test_watchlist_entries_send_failure_does_not_save_dedup_state(monkeypatch):
     rc, sent, saved, handled = _run_scan_to_watchlist_entries(
         monkeypatch, wle_payload=wle_payload, send_result=False,
     )
-    assert rc == 0
-    assert sent == ["watchlist-entries"]
+    # EmailSendFailGreen: an email that was decided on and never delivered reddens the lane
+    assert rc == 1
+    assert "watchlist_entries_email_not_delivered" in cr._LAST_LANE_FAILURE_DETAIL
+    assert sent == ["watchlist-entries", "cron-failure"]   # the red lane sends its failure email
     assert saved == [], "a failed send must NOT save dedup state"
 
 

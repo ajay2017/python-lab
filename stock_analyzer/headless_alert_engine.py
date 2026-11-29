@@ -28,6 +28,7 @@ from stock_analyzer import exit_advisor
 from stock_analyzer import risk_off_check as _risk_off_check
 from stock_analyzer import risk_off_pool as _risk_off_pool
 from stock_analyzer import protective_coverage
+from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
 from stock_analyzer import split_detector
 from stock_analyzer import trim_sizing as _trim_sizing
@@ -364,16 +365,25 @@ def _build_context(today: date) -> dict:
             "held_stop_session_closes": held_stop_session_closes}
 
 
-def compute_protective_alerts(today: date | None = None) -> dict:
+def compute_protective_alerts(today: date | None = None, ctx: dict | None = None) -> dict:
     """Return {"alerts": [...], "built_at": <ET iso>, "errors": [...]}.
 
     Each alert is a normalised dict: {kind, ticker, action, directive, why,
-    trigger, weight, pnl_pct}. `kind` ∈ {stop_breach, deterioration_exit,
-    risk_off_derisk}. An empty `alerts` list means "nothing to act on" — the
-    caller sends no email. Never raises; faults are collected in `errors`.
+    trigger, weight, pnl_pct, shares}. `kind` ∈ {stop_breach, deterioration_exit,
+    risk_off_derisk}. `shares` (additive, protective-email Batch 1) is the count the
+    alert tells the owner to sell, None when the alert prints none (a deterioration
+    EXIT, an unsized breach); a stop breach also carries `gap_pct`. An empty
+    `alerts` list means "nothing to act on" — the caller sends no email. Never raises;
+    faults are collected in `errors`.
+
+    `ctx` (optional, mirrors `compute_morning_picks`): a `_build_context` result the
+    caller already built for the same `today` (the 09:45 scan lane passes its own, so
+    the exit box re-reads the book without a second load). Omitted = built here, as
+    before. This function writes nothing.
     """
     today = today or datetime.now(_ET).date()
-    ctx = _build_context(today)
+    if ctx is None:
+        ctx = _build_context(today)
     built_at = datetime.now(_ET).isoformat()
     if not ctx.get("ok"):
         # `reason` rides along so the cron can tell a DB outage (email the
@@ -419,12 +429,18 @@ def compute_protective_alerts(today: date | None = None) -> dict:
         shares = _trim_sizing.exact_shares(row)
         alerts.append({
             "kind": "stop_breach", "ticker": t, "action": "SELL — Stop Breached",
-            "directive": f"Sell all {_trim_sizing.fmt_shares(shares)} shares at next open — mechanical stop rule.",
+            # EmailStopNoRecheck: states the live re-check (🏠 Home resolves a breach above
+            # stop + STOP_RECOVERY_MARGIN_PCT); an unsized / unknown-stop alert keeps the old text.
+            "directive": _protective_resend.stop_breach_directive(
+                t, _trim_sizing.fmt_shares(shares), _f(row.get("Stop"))),
             "why": _stop_breach_text.breach_why(
                 _f(row.get("Price"), 0), _f(row.get("Stop"), 0),
                 row.get("Stop Type", row.get("Stop Source", "")), gap),
             "trigger": "Already breached — this is the exit signal.",
             "weight": _f(row.get("Weight (%)")), "pnl_pct": _f(row.get("P&L (%)")),
+            # Additive (protective-email Batch 1): the re-send decision's size, and the
+            # gap the 09:45 exit box re-checks against `util.stop_recovery_state`.
+            "shares": shares if shares and shares > 0 else None, "gap_pct": gap,
         })
         reduced.add(t)
 
@@ -562,6 +578,7 @@ def compute_protective_alerts(today: date | None = None) -> dict:
                     f"weight {d.get('weight_pct')}%."),
             "trigger": "Deterioration exit — confirm and reduce before close.",
             "weight": d.get("weight_pct"), "pnl_pct": d.get("pnl_pct"),
+            "shares": None,   # the directive prints no share count
         })
         reduced.add(t)
 
@@ -586,6 +603,8 @@ def compute_protective_alerts(today: date | None = None) -> dict:
             "directive": c.get("directive", ""), "why": c.get("why", ""),
             "trigger": c.get("trigger", ""), "weight": c.get("weight"),
             "pnl_pct": c.get("pnl_pct"),
+            # the int the directive prints (None when it printed no count)
+            "shares": (c.get("trim_shares") if (c.get("trim_shares") or 0) > 0 else None),
         })
 
     # A protective alert is never hidden because its price was weak (U-H): a name

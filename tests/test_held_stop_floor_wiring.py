@@ -372,7 +372,7 @@ _DAY = datetime(2026, 12, 1, 8, 30)
 def test_premarket_red_only_with_unreadable_floors_and_a_partial_name(monkeypatch):
     part = {"AAA": {"basis": "partial"}, "BBB": {"basis": "full"}}
     rc, sent, saved_, _, _ = _run_pm(monkeypatch, _pm_payload(part, False), _DAY)
-    assert rc == 1 and len(sent) == 1 and len(saved_) == 1          # alerts still sent
+    assert rc == 1 and len(sent) == 1 and len([x for x in saved_ if x[2] == cr._PROTECTIVE_ROW]) == 1          # alerts still sent
     assert "held_stop_floor" in cr._LAST_LANE_FAILURE_DETAIL and "AAA" in cr._LAST_LANE_FAILURE_DETAIL
     for held, readable in (({"AAA": {"basis": "full"}}, False),               # nobody partial
                            ({"AAA": {"basis": "prior_session"}, "BBB": {"basis": "unavailable"}}, False),

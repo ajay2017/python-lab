@@ -101,8 +101,9 @@ def test_premarket_held_stops_failed_goes_red_but_still_sends_and_saves(monkeypa
     rc, sent, saved, renders, notified = _run_pm(monkeypatch, payload, GO_LIVE_DAY)
     assert rc == 1
     assert "held_stops_failed" in cr._LAST_LANE_FAILURE_DETAIL
-    assert len(sent) == 1 and len(saved) == 1
-    assert saved[0][1] == cr._fingerprint([alert])
+    assert len(sent) == 1 and len([s for s in saved if s[2] == cr._PROTECTIVE_ROW]) == 1
+    # the held-stop note is part of the set fingerprint (HeldStopFooterNoAlert)
+    assert saved[0][1] == cr._fingerprint([alert, {"kind": "footer", "ticker": "AAPL"}])
     lines = renders[0]["footer_lines"]
     assert lines[0].startswith("Stops were recalculated")        # go-live line first
     assert lines[1] == "AAPL (Prior-close ATR): journal note"    # then the per-name notes
@@ -166,7 +167,7 @@ def test_premarket_risk_off_unchecked_logs_footers_and_reddens_but_still_sends(m
     rc, sent, saved, renders, notified = _run_pm(monkeypatch, payload, _LATE)
     assert rc == 1
     assert "risk_off_unchecked -- " + _RO_TEXT in cr._LAST_LANE_FAILURE_DETAIL
-    assert len(sent) == 1 and len(saved) == 1            # computed alerts still go out
+    assert len(sent) == 1 and len([s for s in saved if s[2] == cr._PROTECTIVE_ROW]) == 1   # computed alerts still go out
     assert renders[0]["footer_lines"] == [_RO_TEXT]
     assert "RISK-OFF DE-RISK NOT CHECKED: " + _RO_TEXT in capsys.readouterr().out
     assert notified and "risk_off_unchecked" in notified[0][1]

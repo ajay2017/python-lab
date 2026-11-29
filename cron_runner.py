@@ -86,7 +86,7 @@ from stock_analyzer.constants import (
 from stock_analyzer import account_snapshot_autorepair as _acct_autorepair
 from stock_analyzer.risk_metric_history import build_portfolio_risk_snapshot
 from stock_analyzer.rec_events_capture import build_rec_event_rows
-from stock_analyzer.data import is_trading_day
+from stock_analyzer.data import is_trading_day, trading_sessions_between
 from stock_analyzer.util import sentiment_value_or_none
 from stock_analyzer.headless_alert_engine import (
     compute_protective_alerts, compute_eod, compute_morning_picks,
@@ -105,6 +105,7 @@ from stock_analyzer import llm
 from stock_analyzer import macro_read
 from stock_analyzer import news_feed
 from stock_analyzer import protective_coverage
+from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
 from stock_analyzer import risk_window
 from stock_analyzer import scan_freshness as _scan_freshness
@@ -126,6 +127,7 @@ _DB_OUTAGE_ROW = 5    # alert_state lane: DB-unreachable notice dedup (self-crea
 _BROKER_FAILURE_ROW = 6  # alert_state lane: broker-lane failure-email dedup (self-creates on upsert)
 _WATCHLIST_ENTRIES_ROW = 7  # alert_state lane: Watchlist "Ready to Enter" proactive-email dedup
 _ACCT_REPAIR_REFUSAL_ROW = 9  # alert_state lane: N1 structural repair-refusal dedup (self-creates on upsert)
+_PROTECTIVE_OPEN_ROW = 10  # alert_state lane: premarket open protective calls {key: first day, shares} for the daily re-send (JSON in last_fingerprint, self-creates on upsert)
 
 _EARNINGS_MOVE_RESCHEDULE_LOOKOUT_DAYS = 120  # _mature_earnings_predictions' reschedule-backstop fetch window (F-234 Phase 2) -- wide enough to see the ~90-day-out genuine next print, so it's never mistaken for EARNINGS_MOVE_MIN_NEXT_GAP_DAYS's postponement signal; a fetch-window size, not an investment-policy value, hence local here rather than in constants.py
 
@@ -790,6 +792,8 @@ def _run_premarket(now_et, force: bool) -> int:
     # held-stop notes escape "$" for Streamlit markdown; the email footer is plain text
     _footer_lines = [_held_stop_wiring.plain_text_note(_n)
                      for _n in payload.get("held_stop_notes", [])]
+    _footer_items = [{"kind": "footer", "ticker": _protective_resend.footer_key(_n)}
+                     for _n in payload.get("held_stop_notes", [])]
     _recalc_line = _held_stop_view.email_notice_line(now_et.date())
     if _recalc_line:
         _footer_lines.insert(0, _recalc_line)
@@ -973,12 +977,17 @@ def _run_premarket(now_et, force: bool) -> int:
         # a later slot that re-prices a name changes the fingerprint and still sends
         + [{"kind": "coverage_gap", "ticker": t}
            for t in protective_coverage.gap_tickers(payload.get("coverage"))]
+        # HeldStopFooterNoAlert: a held-stop note (a young holding with no automatic
+        # stop yet) is reportable on its own, once per changed set, never daily
+        + _footer_items
     )
     fp = _fingerprint(_fp_input)
     sent = False
+    _resend = None
+    _nothing_to_send = not (alerts or velocity_alerts or split_withheld or _footer_items)
     if _price_outage:
         _log("no protective email — the scan could not run (see failure email).")
-    elif not alerts and not velocity_alerts and not split_withheld:
+    elif _nothing_to_send:
         if isinstance(payload.get("risk_off_unchecked"), dict):
             # Not an all-clear: the de-risk check couldn't run (failure logged above).
             _log("no protective alert — no alert email (the de-risk check couldn't "
@@ -988,20 +997,44 @@ def _run_premarket(now_et, force: bool) -> int:
             _log("no protective alert — a check didn't run, see the failure above.")
         else:
             _log("nothing to act on — no email.")
-    elif fp == state.get("last_fingerprint") and not force:
-        _log(f"unchanged since last send (fp={fp}) — no email (anti-spam).")
     else:
-        subject, html = render_alert_email(
-            alerts, payload.get("built_at", today_str), velocity_alerts=velocity_alerts,
-            split_withheld=split_withheld, footer_lines=_footer_lines,
-        )
-        sent = _send_email("protective", subject, html)
+        # ProtectiveEmailOncePerSet: an open hard call is re-sent every trading day and
+        # when it gets larger; a velocity / split / footer-only set stays once per set.
+        # A saved open-map that can't be read decodes to None (no day number, still sends).
+        _open_state = db.load_alert_state(_PROTECTIVE_OPEN_ROW)
+        _prior_open = (_protective_resend.decode_open(_open_state.get("last_fingerprint"))
+                       if _open_state is not None else None)
+        _resend = _protective_resend.decide(
+            alerts, today=now_et.date(), last_emailed_date=state.get("last_emailed_date"),
+            last_fp=state.get("last_fingerprint"), fp=fp, prior_open=_prior_open,
+            sessions_between=trading_sessions_between)
+        _log(f"protective resend: reason={_resend['reason']} send={_resend['send']} "
+             f"day_n={_resend['day_n'] or '(none)'}")
+        if not _resend["send"] and not force:
+            _log(f"unchanged since last send (fp={fp}) — no email (anti-spam).")
+        else:
+            subject, html = render_alert_email(
+                alerts, payload.get("built_at", today_str), velocity_alerts=velocity_alerts,
+                split_withheld=split_withheld, footer_lines=_footer_lines,
+                day_n=_resend["day_n"],
+                first_emailed={k: v.get("since") for k, v in _resend["open"].items()},
+                resend_reason=_resend["reason"] if _resend["send"] else None,
+                footer_tickers=(sorted({i["ticker"] for i in _footer_items})
+                                if _footer_items else None),
+            )
+            sent = _send_email("protective", subject, html)
+            if not sent:
+                # EmailSendFailGreen: a decided-to-send email that never left must turn
+                # the lane red (08:00 is the only slot in EST, nothing else retries).
+                failures.append("premarket_email_not_delivered -- the protective email was "
+                                "not delivered (send failed, or no API key / address); "
+                                "dedup state not saved")
 
     if _price_outage:
         # Not a legitimately empty run: leave dedup state alone so a later
         # slot (EDT only -- see above) that CAN price the book sends normally.
         _log("state NOT saved — the scan did not run; a later slot (if any today) can retry.")
-    elif sent or (not alerts and not velocity_alerts and not split_withheld):
+    elif sent or _nothing_to_send:
         # Save dedup state ONLY on a real send or a legitimately empty run — so a
         # transient Resend failure is retried by the later DST slot rather than
         # silently suppressed (matches buy-lane dedup contract).
@@ -1009,6 +1042,16 @@ def _run_premarket(now_et, force: bool) -> int:
             _log(f"state saved (row={_PROTECTIVE_ROW}, date={today_str}, fp={fp}).")
         else:
             _log("state NOT saved (DB offline / table missing) — dedup degrades to always-send.")
+        # The open-map rides the same condition (an empty run saves an empty map, which
+        # is how a cleared call drops out and a returning one restarts at day 1).
+        if db.save_alert_state(
+                today_str,
+                _protective_resend.encode_open(_resend["open"] if _resend is not None else {}),
+                _PROTECTIVE_OPEN_ROW):
+            _log(f"state saved (row={_PROTECTIVE_OPEN_ROW}, open protective calls).")
+        else:
+            _log("open-calls state NOT saved (DB offline / table missing) — day numbers "
+                 "will be missing from the next re-send.")
     else:
         _log("email not sent — state NOT saved so later slot can retry.")
     if failures:
@@ -1647,6 +1690,8 @@ def _run_eod(now_et, force: bool) -> int:
                 _log(f"state saved (row={_EOD_ROW}, date={today_str}).")
             elif not sent:
                 _log("pullback email not sent (inert/failed) — state NOT saved so later slot can retry.")
+                failures.append("pullback_email_not_delivered -- the pullback email was not "
+                                "delivered (send failed, or no API key / address)")
 
     # 5. Predictive Modeling Shadow Layer (Phase 1, F-234) — LIVE vol forecast.
     # MEASUREMENT-ONLY: writes one quarantined model_predictions row per held
@@ -2772,6 +2817,20 @@ def _run_scan(now_et, force: bool) -> int:
         # disclose "could not check" in the email itself, not silently render
         # as if the check succeeded and found nothing.
         exit_alerts, exit_check_unavailable = _resolve_exit_alerts_for_email(today_str)
+        # BuyEmailExitBoxBlind: the box reads today's protective set at THIS run's prices
+        # (stop breaches included, a recovered one dropped) plus the saved TRIM rows.
+        # A failed re-check falls back to the saved rows and discloses it.
+        try:
+            _box_payload = compute_protective_alerts(today=now_et.date(), ctx=_scan_ctx)
+        except Exception as _box_err:
+            _log(f"exit box: protective re-check raised — {str(_box_err)[:120]}")
+            _box_payload = None
+        _box_rechecked = not _protective_resend.protective_read_failed(_box_payload)
+        exit_alerts, exit_check_unavailable = _protective_resend.exit_box_items(
+            _box_payload, exit_alerts, exit_check_unavailable)
+        if not _box_rechecked:
+            _log("exit box: the protective re-check could not run — falling back to the "
+                 "8am exit_signals rows and disclosing it.")
         if exit_check_unavailable:
             _log("exit_signals load for scan email failed — email will disclose "
                  "'could not check', not omit the section.")
@@ -2793,6 +2852,8 @@ def _run_scan(now_et, force: bool) -> int:
             _book_unpriced = sector_unpriced.email_line(payload.get("fit_state"))
             if _book_unpriced:
                 _unpriced_kw["book_unpriced_line"] = _book_unpriced
+            if _box_rechecked:
+                _unpriced_kw["exits_rechecked"] = True
             subject, html = render_daily_action_email(
                 top_pick=top_pick,
                 exit_alerts=exit_alerts,
@@ -2813,6 +2874,8 @@ def _run_scan(now_et, force: bool) -> int:
                 _log(f"action state saved (row={_BUY_ROW}, date={today_str}, fp={fp}).")
             elif not sent:
                 _log("action email not sent (inert/failed) — state NOT saved (later slot may retry).")
+                failures.append("morning_action_email_not_delivered -- the morning action email "
+                                "was not delivered (send failed, or no API key / address)")
 
     # U3 (buy-check C4b): a run whose S&P 500 read failed held every buy; that is a
     # failed lane, not a quiet one (red heartbeat + failure email, the news-outage
@@ -2893,6 +2956,9 @@ def _run_scan(now_et, force: bool) -> int:
                 elif not _wle_sent:
                     _log("watchlist-entries email not sent (inert/failed) — state NOT saved "
                          "(later slot may retry).")
+                    failures.append("watchlist_entries_email_not_delivered -- the Watchlist "
+                                    "entries email was not delivered (send failed, or no API "
+                                    "key / address)")
     except Exception as _wle_err:
         _log(f"watchlist-entries: FAILED — {str(_wle_err)[:120]} — continuing "
              "(buy-list email unaffected).")
@@ -3067,6 +3133,12 @@ def _run_intraday(now_et, force: bool) -> int:
                 _id_failures.append(f"budget: {_id_bud['crashed']}")
             if _id_bud.get("save_failed"):
                 _id_failures.append(f"budget_allocations: {_id_bud.get('save_error')}")
+            # IntradayNoUnpricedLine: the same amber line the 09:45 emails carry, from the
+            # fit state this run's own compute built; forwarded ONLY when non-empty.
+            _id_unpriced_kw = {}
+            _id_unpriced = sector_unpriced.email_line(payload.get("fit_state"))
+            if _id_unpriced:
+                _id_unpriced_kw["book_unpriced_line"] = _id_unpriced
             subject, html = render_intraday_entry_email(
                 entries=entries,
                 spy_drop=spy_drop_pct,
@@ -3075,12 +3147,15 @@ def _run_intraday(now_et, force: bool) -> int:
                 macro_coverage_expired=payload.get("macro_coverage"),
                 budget=_id_b,
                 excluded=excluded,
+                **_id_unpriced_kw,
             )
             sent = _send_email("intraday-entry", subject, html)
             if sent and db.save_alert_state(today_str, fp, _INTRADAY_ROW):
                 _log(f"intraday state saved (row={_INTRADAY_ROW}, date={today_str}, fp={fp}).")
             elif not sent:
                 _log("intraday email not sent (inert/failed) — state NOT saved (later slot may retry).")
+                _id_failures.append("intraday_email_not_delivered -- the intraday entry email "
+                                    "was not delivered (send failed, or no API key / address)")
     _log(f"intraday done · entries={len(entries)} · sent={sent}"
          + (f" · FAILURES={len(_id_failures)}" if _id_failures else ""))
     if _id_failures:

@@ -362,14 +362,42 @@ _KIND_STYLE = {
 }
 
 
+def _pr_key(a) -> str:
+    from stock_analyzer.protective_resend import alert_key
+    return alert_key(a)
+
+
+def _fmt_first_emailed(iso) -> str:
+    """"Mon Nov 23" from an ISO date, "" when it can't be read."""
+    try:
+        from datetime import date as _date
+        d = _date.fromisoformat(str(iso)[:10])
+        return f"{d:%a %b} {d.day}"
+    except Exception:
+        return ""
+
+
 def render_alert_email(
     alerts: list[dict],
     built_at: str,
     velocity_alerts: list[dict] | None = None,
     split_withheld: list[str] | None = None,
     footer_lines: list[str] | None = None,
+    day_n: "dict | None" = None,
+    first_emailed: "dict | None" = None,
+    resend_reason: "str | None" = None,
+    footer_tickers: "list[str] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the protective-alert email.
+
+    Protective-email Batch 1 (all four optional; omitted = byte-identical output):
+    `day_n` {kind:TICKER -> trading-day number | None} and `first_emailed`
+    {kind:TICKER -> "YYYY-MM-DD"} add a "Still open: day N (first emailed Mon Nov 23)"
+    line to each alert open since an earlier day; `resend_reason` (the
+    `protective_resend.decide` reason) sets the subject of a re-send ("still_open":
+    "still open, day N"; "worse": "protective action larger today") and swaps the
+    standing footer's "only when the set changes" for the re-send rule;
+    `footer_tickers` names a footer-only run's subject ("stop notes").
 
     `footer_lines` (optional, finding #26 C3): plain lines printed above the
     standing footer, e.g. the one-time "stops recalculated" note and any holding
@@ -404,12 +432,20 @@ def render_alert_email(
     # then — only when NEITHER exists — the split disclosure itself becomes
     # the subject, so a split-withheld-only run is never mistaken for "0
     # WATCH signals accelerating" (the bug this three-way branch avoids).
-    if alerts:
+    _day_ns = [v for v in ((day_n or {}).get(_pr_key(a)) for a in alerts)
+               if isinstance(v, int) and not isinstance(v, bool)]
+    if alerts and resend_reason == "still_open" and _day_ns:
+        subject = f"DRISHTA · still open, day {max(_day_ns)} — {tickers}"
+    elif alerts and resend_reason == "worse":
+        subject = f"DRISHTA · protective action larger today — {tickers}"
+    elif alerts:
         subject = f"DRISHTA · {n} protective action{'s' if n != 1 else ''} today — {tickers}"
     elif velocity_alerts:
         subject = (f"DRISHTA · {n_vel} WATCH accelerating — {vel_tickers}"
                    if n_vel == 1 else
                    f"DRISHTA · {n_vel} WATCH signals accelerating — {vel_tickers}")
+    elif footer_tickers and not split_withheld:
+        subject = f"DRISHTA · stop notes — {', '.join(dict.fromkeys(str(t) for t in footer_tickers))}"
     else:
         subject = f"DRISHTA · signal{'s' if n_split != 1 else ''} withheld — {split_tickers}"
 
@@ -428,6 +464,13 @@ def render_alert_email(
         if pnl is not None:
             meta.append(f"P&amp;L {float(pnl):+.1f}%")
         meta_str = "  ·  ".join(meta)
+        _dn = (day_n or {}).get(_pr_key(a))
+        still_open_html = ""
+        if isinstance(_dn, int) and not isinstance(_dn, bool) and _dn >= 2:
+            _since = _fmt_first_emailed((first_emailed or {}).get(_pr_key(a)))
+            still_open_html = (
+                f'<div style="color:#fbbf24;font-size:12px;margin-top:4px"><b>Still open:</b> '
+                f'day {_dn}' + (f' (first emailed {_html.escape(_since)})' if _since else '') + '</div>')
         cards.append(f"""
         <div style="border-left:4px solid {accent};background:#1c1917;border-radius:0 6px 6px 0;
                     padding:12px 16px;margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif">
@@ -437,7 +480,7 @@ def render_alert_email(
           </div>
           <div style="color:#f1f5f9;font-size:14px;margin-top:6px"><b style="color:{accent}">→ ACT:</b> {directive}</div>
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px"><b>Why:</b> {why}</div>' if why else ''}
-          {f'<div style="color:#a8a29e;font-size:12px;margin-top:2px"><b>Trigger:</b> {trigger}</div>' if trigger else ''}
+          {f'<div style="color:#a8a29e;font-size:12px;margin-top:2px"><b>Trigger:</b> {trigger}</div>' if trigger else ''}{still_open_html}
         </div>""")
 
     # Velocity section — WATCH positions whose composite score is trending down
@@ -501,9 +544,18 @@ def render_alert_email(
         subtitle = (f"{n_vel} early warning{'s' if n_vel != 1 else ''}"
                     + (f" · {n_split} signal{'s' if n_split != 1 else ''} withheld" if n_split else "")
                     + f" · built {_html.escape(_fmt_built_at(built_at))} ET")
+    elif footer_tickers and not split_withheld:
+        subtitle = f"stop notes · built {_html.escape(_fmt_built_at(built_at))} ET"
     else:
         subtitle = (f"{n_split} signal{'s' if n_split != 1 else ''} withheld"
                     + f" · built {_html.escape(_fmt_built_at(built_at))} ET")
+
+    # The standing footer's last sentence is true only for the old once-per-set rule;
+    # with a re-send reason (the cron always passes one) it states the daily re-send.
+    _send_rule = ("You receive this when the set changes, and again every trading day "
+                  "while a protective call stays open (or when it gets larger)."
+                  if resend_reason is not None else
+                  "You receive this only when the set changes.")
 
     body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
       <div style="max-width:640px;margin:0 auto">
@@ -522,7 +574,7 @@ def render_alert_email(
           Protective signals (stop breaches · deterioration EXIT · risk-off trim) are directives —
           not auto-executed, open DRISHTA to act. Early-warning WATCH velocity is informational only
           (the position has not yet reached TRIM). Signal-withheld notices mean a suspected
-          unaccounted stock split, not a protective action. You receive this only when the set changes.
+          unaccounted stock split, not a protective action. {_send_rule}
         </div>
       </div>
     </body></html>"""
@@ -790,6 +842,7 @@ def render_daily_action_email(
     budget: "dict | None" = None,
     news_feed: "dict | None" = None,
     book_unpriced_line: "str | None" = None,
+    exits_rechecked: bool = False,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -821,6 +874,11 @@ def render_daily_action_email(
     when part of the book couldn't be priced this run, one amber box says names in
     that sector were held and the sector check ran on the rest. None (the default)
     renders nothing, exactly as before.
+    `exits_rechecked` (protective-email Batch 1): True when `exit_alerts` is the
+    09:45 re-check of the protective set (`protective_resend.exit_box_items`: each
+    item has a `signal_type` label such as STOP BREACHED / EXIT / RISK-OFF TRIM /
+    TRIM) rather than the 8am `exit_signals` rows; only the footer sentence about
+    where the exits come from changes. False (the default) renders exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -859,7 +917,7 @@ def render_daily_action_email(
             pnl_str = f"{float(pnl):+.1f}% P&L" if pnl is not None else ""
             dd_str  = f"{float(dd):.1f}% from peak" if dd is not None else ""
             detail  = "  ·  ".join(x for x in [pnl_str, dd_str] if x)
-            color   = "#ef4444" if tier == "EXIT" else "#f97316"
+            color   = "#ef4444" if tier in ("EXIT", "STOP BREACHED") else "#f97316"
             rows.append(
                 f"<div style='margin:3px 0'>"
                 f"<span style='color:{color};font-weight:700'>{tier}</span>"
@@ -995,6 +1053,10 @@ def render_daily_action_email(
                 "sector, concentration, macro and negative-news checks cleared."
             )
 
+    _exit_source = ("Exit and stop checks shown above were re-checked at this run's prices;"
+                    if exits_rechecked else
+                    "Exit signals\n          shown above are from the 8am premarket run;")
+
     body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
       <div style="max-width:640px;margin:0 auto">
         <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;
@@ -1012,8 +1074,7 @@ def render_daily_action_email(
         <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
           {_footer_basis} <b>Check price is still in the entry zone before acting —
-          intraday moves can leave it.</b> Advisory only — you place the trade. Exit signals
-          shown above are from the 8am premarket run; open the app for full context.
+          intraday moves can leave it.</b> Advisory only — you place the trade. {_exit_source} open the app for full context.
         </div>
         {_budget_save_failed_footer(budget)}
       </div>
@@ -1029,6 +1090,7 @@ def render_intraday_entry_email(
     macro_coverage_expired: "list[dict] | None" = None,
     budget: "dict | None" = None,
     excluded: "list[dict] | None" = None,
+    book_unpriced_line: "str | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the intraday pullback entry-window email.
 
@@ -1042,6 +1104,8 @@ def render_intraday_entry_email(
     None — see `_book_drift_banner` for when it renders (F-252 follow-up).
     `macro_coverage_expired` is from reference_shelf.expired_macro_series or
     None — see `_macro_coverage_banner` for when it renders.
+    `book_unpriced_line` (IntradayNoUnpricedLine) -- `sector_unpriced.email_line`,
+    rendered as in the 09:45 emails; None / empty (the default) renders nothing.
     """
     n = len(entries)
     top = entries[0]
@@ -1116,6 +1180,9 @@ def render_intraday_entry_email(
     drift_html    = _book_drift_banner(book_drift)
     macro_cov_html = _macro_coverage_banner(macro_coverage_expired)
     budget_html    = _budget_banner(budget, "this email")
+    if book_unpriced_line:
+        budget_html = (_amber_box(_UNPRICED_BOX_TITLE, _html.escape(str(book_unpriced_line)))
+                       + budget_html)
 
     # Names left out of this email, one line each (G-35). Only rendered when
     # given: the email exists because another name is an entry.
