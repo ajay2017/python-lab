@@ -1443,6 +1443,18 @@ _GATE_FILES = {
     # items the 09:45 "handle exits first" box lists; a wrong call goes silent on an
     # unacted stop breach or shows a recovered breach as an exit.
     "stock_analyzer/protective_resend.py",
+    # Added 2026-11-29 (sell-cards Batch 3, docs/plans/sell-cards-batch3.md, owner ruling 7):
+    # which Act Today card owns a name that is sold (stop breach > deterioration EXIT > Sell
+    # > TRIM), the Sell reason that rides on an EXIT card, and whether a deterioration peak
+    # fell back to the last 63 sessions (the caveat on the card); a wrong call shows the
+    # weaker card for a full exit or hides that the peak may pre-date the buy.
+    "stock_analyzer/sell_card_owner.py",
+    # Added 2026-11-29 (sell-cards Batch 3, SellSizeJournalShares / BrokerOnlyUnprotected):
+    # reads the broker-drift verdict into the dated "Robinhood showed N shares" line on a
+    # sell card and the Robinhood-only (unprotected) positions; a wrong call prints a
+    # misleading count beside a sell, mixes the broker count into a size, or reads an
+    # unchecked snapshot as a match.
+    "stock_analyzer/broker_qty_check.py",
     # Added 2026-11-29 (readout-definitions Batch 2 Opus review, suggestion 6): the gate id a
     # Gate Suppression Ledger row is written under (G-06 vs G-06g) and how the ledger is
     # graded (close-anchored alpha, one alpha per episode); the pre-registered ledger look

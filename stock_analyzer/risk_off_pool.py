@@ -13,8 +13,9 @@ the email named the real one. This module settles that once:
   full_exit_names(items, deterioration) -> frozenset[str]
       The upper-cased names whose WHOLE position is already being sold: an item of kind
       `stop_breach` or `deterioration_exit`, plus every deterioration payload whose tier
-      is EXIT (a composite-Sell name's deterioration EXIT card is skipped upstream, so
-      the payload is the only trace). The one `exclude_tickers` input for Home, the
+      is EXIT (a backstop since sell-cards Batch 3: a composite-Sell name at tier EXIT
+      now gets its EXIT card, so the card and the payload agree; `_review_list` reads
+      this same rule for its own full-exit names). The one `exclude_tickers` input for Home, the
       email and the forward simulator. Nothing else is excluded: a smaller sell, a Watch,
       a critical-news hold, a premortem, the sector card's attribution ticker all leave
       the name a risk-off candidate.

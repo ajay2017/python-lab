@@ -240,7 +240,8 @@ def patch_all(det, ro):
 # ── the 09:45 exit box (BuyEmailExitBoxBlind) ────────────────────────────────
 
 def _payload(alerts, **kw):
-    return {"alerts": alerts, "errors": [], **kw}
+    # a real engine payload always carries `coverage` ({"state": "full"} = every name priced)
+    return {"alerts": alerts, "errors": [], "coverage": {"state": "full"}, **kw}
 
 
 def test_exit_box_lists_an_active_stop_breach_with_its_label():
@@ -618,3 +619,333 @@ def test_gate_file_registered_with_a_policy_reason():
     sys.path.insert(0, str(root / ".claude" / "hooks"))
     import pre_tool_checks as p
     assert "stock_analyzer/protective_resend.py" in p._GATE_FILES
+
+
+# ── ProtectiveEmailTidy (1)(2)(3)(9): the 09:45 box ──────────────────────────
+
+_BAND = STOP_RECOVERY_MARGIN_PCT / 2.0      # inside (stop, stop x (1 + margin)]
+
+
+def _gaps(**kw):
+    return {t: {"gap_pct": g, "pnl_pct": 1.5} for t, g in kw.items()}
+
+
+def test_hysteresis_keeps_a_name_breached_at_0800_that_trades_inside_the_band():
+    items, unavailable = pr.exit_box_items(
+        _payload([]), [], False, breached_today={"AAA"}, gaps=_gaps(AAA=_BAND))
+    assert [(i["ticker"], i["signal_type"], i["kind"]) for i in items] == [
+        ("AAA", "STOP BREACHED", "stop_breach")]
+    assert items[0]["pnl_pct"] == 1.5 and unavailable is False
+
+
+def test_hysteresis_edge_at_the_margin_kept_just_above_dropped():
+    at, _ = pr.exit_box_items(_payload([]), [], False, breached_today={"AAA"},
+                              gaps=_gaps(AAA=STOP_RECOVERY_MARGIN_PCT))
+    above, _ = pr.exit_box_items(_payload([]), [], False, breached_today={"AAA"},
+                                 gaps=_gaps(AAA=STOP_RECOVERY_MARGIN_PCT + 0.01))
+    assert [i["ticker"] for i in at] == ["AAA"] and above == []
+
+
+def test_hysteresis_unavailable_gap_is_kept_and_a_name_gone_from_the_book_is_dropped():
+    kept, _ = pr.exit_box_items(_payload([]), [], False, breached_today={"AAA"},
+                                gaps={"AAA": {"gap_pct": None, "pnl_pct": None}})
+    assert [i["ticker"] for i in kept] == ["AAA"]
+    sold, _ = pr.exit_box_items(_payload([]), [], False, breached_today={"AAA"},
+                                gaps=_gaps(BBB=5.0))
+    assert sold == []
+
+
+def test_hysteresis_never_duplicates_a_name_the_engine_already_lists():
+    a = {"kind": "stop_breach", "ticker": "AAA", "gap_pct": -1.0}
+    items, _ = pr.exit_box_items(_payload([a]), [], False, breached_today={"AAA"},
+                                 gaps=_gaps(AAA=-1.0))
+    assert [i["ticker"] for i in items] == ["AAA"]
+
+
+def test_hysteresis_inputs_omitted_leave_the_box_unchanged():
+    assert pr.exit_box_items(_payload([]), [], False, breached_today={"AAA"})[0] == []
+    assert pr.exit_box_items(_payload([]), [], False, gaps=_gaps(AAA=_BAND))[0] == []
+
+
+def test_a_recovered_breach_with_a_saved_trim_row_still_shows_the_trim():
+    items, _ = pr.exit_box_items(
+        _payload([]), [{"ticker": "AAA", "signal_type": "TRIM"}], False,
+        breached_today={"AAA"}, gaps=_gaps(AAA=STOP_RECOVERY_MARGIN_PCT + 1.0))
+    assert [(i["ticker"], i["signal_type"]) for i in items] == [("AAA", "TRIM")]
+
+
+def test_open_breach_tickers_reads_only_todays_row_and_only_breach_keys():
+    m = {"stop_breach:AAA": {"since": MON.isoformat(), "shares": 5.0},
+         "deterioration_exit:BBB": {"since": MON.isoformat(), "shares": None},
+         "broker_only:CCC": {"since": MON.isoformat(), "shares": None}}
+    state = {"last_emailed_date": TUE.isoformat(), "last_fingerprint": pr.encode_open(m)}
+    assert pr.open_breach_tickers(state, TUE) == frozenset({"AAA"})
+    assert pr.open_breach_tickers(state, WED) == frozenset()          # yesterday's row
+    for bad in (None, {}, {"last_emailed_date": TUE.isoformat(), "last_fingerprint": "junk"},
+                {"last_emailed_date": TUE.isoformat(), "last_fingerprint": None}):
+        assert pr.open_breach_tickers(bad, TUE) == frozenset()
+
+
+def test_book_gaps_reads_gap_and_pnl_and_treats_nan_as_unknown():
+    df = pd.DataFrame([{"Ticker": "aaa", "Gap to Stop (%)": 0.2, "P&L (%)": 4.0},
+                       {"Ticker": "BBB", "Gap to Stop (%)": float("nan"), "P&L (%)": None}])
+    g = pr.book_gaps(df)
+    assert g["AAA"] == {"gap_pct": 0.2, "pnl_pct": 4.0}
+    assert g["BBB"] == {"gap_pct": None, "pnl_pct": None}
+    assert pr.book_gaps(None) == {} and pr.book_gaps(pd.DataFrame()) == {}
+
+
+@pytest.mark.parametrize("err", ["deterioration_error", "risk_off_error"])
+def test_one_failed_leg_keeps_the_breaches_that_computed_and_unions_saved_rows(err):
+    breach = {"kind": "stop_breach", "ticker": "AAA", "gap_pct": -1.0, "pnl_pct": 2.0}
+    rows = [{"ticker": "BBB", "signal_type": "EXIT"}, {"ticker": "CCC", "signal_type": "TRIM"}]
+    payload = _payload([breach], **{err: "boom"})
+    items, unavailable = pr.exit_box_items(payload, rows, False)
+    assert {i["ticker"]: i["signal_type"] for i in items} == {
+        "AAA": "STOP BREACHED", "BBB": "EXIT", "CCC": "TRIM"}
+    assert unavailable is True
+    assert pr.protective_read_failed(payload) is True and pr.box_rechecked(payload) is False
+
+
+def test_a_total_engine_failure_still_falls_back_to_the_saved_rows_alone():
+    items, unavailable = pr.exit_box_items(
+        {"alerts": [{"kind": "stop_breach", "ticker": "AAA", "gap_pct": -1.0}],
+         "reason": "no_bundles"}, [{"ticker": "BBB", "signal_type": "EXIT"}], False)
+    assert [i["ticker"] for i in items] == ["BBB"] and unavailable is True
+
+
+def test_a_partly_priced_book_discloses_and_is_not_rechecked():
+    cov = {"state": "gaps", "unpriced": [{"ticker": "ZZZ"}]}
+    a = {"kind": "stop_breach", "ticker": "AAA", "gap_pct": -1.0}
+    payload = _payload([a], coverage=cov)
+    items, unavailable = pr.exit_box_items(payload, [], False)
+    assert [i["ticker"] for i in items] == ["AAA"] and unavailable is True
+    assert pr.box_rechecked(payload) is False
+    for key in ("cached", "behind"):
+        p2 = _payload([a], coverage={"state": "gaps", key: [{"ticker": "ZZZ"}]})
+        assert pr.exit_box_items(p2, [], False)[1] is True
+
+
+def test_coverage_none_or_absent_on_a_real_payload_is_unavailable_but_no_holdings_is_not():
+    a = {"kind": "stop_breach", "ticker": "AAA", "gap_pct": -1.0}
+    assert pr.exit_box_items(_payload([a], coverage=None), [], False)[1] is True
+    assert pr.exit_box_items({"alerts": [a], "errors": []}, [], False)[1] is True
+    assert pr.exit_box_items({"alerts": [], "reason": "no_holdings"}, [], False)[1] is False
+    assert pr.box_rechecked(_payload([a])) is True
+
+
+def test_a_rechecked_exit_item_carries_its_drawdown_from_the_deterioration_list():
+    payload = _payload(
+        [{"kind": "deterioration_exit", "ticker": "AAA", "pnl_pct": 2.0},
+         {"kind": "risk_off_derisk", "ticker": "BBB"}],
+        all_deterioration_signals=[{"ticker": "aaa", "tier": "EXIT", "dd_from_peak_pct": 27.5},
+                                   {"ticker": "BBB", "tier": "WATCH", "dd_from_peak_pct": 9.0}])
+    by = {i["ticker"]: i for i in pr.exit_box_items(payload, [], False)[0]}
+    assert by["AAA"]["dd_from_peak_pct"] == 27.5
+    assert by["BBB"]["dd_from_peak_pct"] is None        # a risk-off trim is not a drawdown exit
+
+
+# ── Batch 3: broker-only positions in Batch 1's decision ─────────────────────
+
+def BO(t="NEWCO"):
+    return {"ticker": t, "line": f"Not protected: Robinhood showed 3 shares of {t}"}
+
+
+def test_broker_only_items_are_pseudo_alerts_and_never_raise():
+    assert pr.broker_only_items(None) == [] and pr.broker_only_items([]) == []
+    assert pr.broker_only_items([BO("a"), {"line": "x"}, "junk", None]) == [
+        {"kind": "broker_only", "ticker": "A"}]
+
+
+def test_a_broker_only_position_is_resent_every_trading_day_with_a_day_number():
+    items = pr.broker_only_items([BO()])
+    d1 = _decide(items, today=MON, last_date=None, last_fp=None, fp="x", prior=None)
+    assert d1["send"] is True and d1["reason"] == "new_set"
+    assert d1["open"]["broker_only:NEWCO"]["shares"] is None
+    d2 = _decide(items, today=TUE, last_date=MON.isoformat(), prior=d1["open"])
+    assert d2["send"] is True and d2["reason"] == "still_open"
+    assert d2["day_n"] == {"broker_only:NEWCO": 2}
+    # the same day, same set: once
+    d3 = _decide(items, today=TUE, last_date=TUE.isoformat(), prior=d2["open"])
+    assert d3["send"] is False and d3["reason"] == "unchanged_today"
+
+
+def test_a_cleared_broker_only_position_drops_out_of_the_open_map():
+    items = pr.broker_only_items([BO()])
+    d = _decide(items, today=MON, last_date=None, last_fp=None, fp="x", prior=None)
+    cleared = _decide([], today=TUE, last_date=MON.isoformat(), last_fp="x", fp="none",
+                      prior=d["open"])
+    assert "broker_only:NEWCO" not in cleared["open"]
+
+
+def test_premarket_sends_when_a_broker_only_position_is_all_it_has(monkeypatch):
+    payload = _pm_payload([], broker_only=[BO()])
+    rc, sent, saved, renders, notified = _run_pm(monkeypatch, payload)
+    assert rc == 0 and len(sent) == 1 and notified == []          # U4: never a red lane
+    assert renders[0]["broker_only"] == [BO()]
+    assert renders[0]["resend_reason"] == "new_set"
+    fp = cr._fingerprint([{"kind": "broker_only", "ticker": "NEWCO"}])
+    assert [s for s in saved if s[2] == 1][0][1] == fp
+    assert "broker_only:NEWCO" in pr.decode_open([s for s in saved if s[2] == 10][0][1])
+
+
+def test_premarket_resends_a_broker_only_position_the_next_trading_day(monkeypatch):
+    fp = cr._fingerprint([{"kind": "broker_only", "ticker": "NEWCO"}])
+    prior = pr.encode_open({"broker_only:NEWCO": {"since": MON.isoformat(), "shares": None}})
+    states = {1: _state(fp, MON.isoformat()), 10: {"last_emailed_date": MON.isoformat(),
+                                                     "last_fingerprint": prior}}
+    _rc, sent, _s, renders, _n = _run_pm(monkeypatch, _pm_payload([], broker_only=[BO()]),
+                                         states=states)
+    assert len(sent) == 1 and renders[0]["resend_reason"] == "still_open"
+    assert renders[0]["day_n"] == {"broker_only:NEWCO": 2}
+    # and the same day it is not sent twice
+    states2 = {1: _state(fp, TUE.isoformat()), 10: {"last_emailed_date": TUE.isoformat(),
+                                                      "last_fingerprint": prior}}
+    _rc, sent2, _s2, _r2, _n2 = _run_pm(monkeypatch, _pm_payload([], broker_only=[BO()]),
+                                        states=states2)
+    assert sent2 == []
+
+
+def test_premarket_broker_only_joins_the_fingerprint_beside_a_hard_alert(monkeypatch):
+    alert = {"kind": "stop_breach", "ticker": "AAPL", "shares": 10.0}
+    states = {1: _state(cr._fingerprint([alert]), TUE.isoformat())}
+    _rc, sent, _s, renders, _n = _run_pm(
+        monkeypatch, _pm_payload([alert], broker_only=[BO()]), states=states)
+    assert len(sent) == 1 and renders[0]["resend_reason"] == "new_set"
+
+
+def test_premarket_a_check_that_couldnt_run_sends_nothing_by_itself_and_is_not_red(monkeypatch):
+    rc, sent, _s, _r, notified = _run_pm(monkeypatch, _pm_payload([], broker_only=None))
+    assert rc == 0 and sent == [] and notified == []
+
+
+def test_premarket_unchecked_line_rides_in_the_footer_only_when_the_payload_has_it(monkeypatch):
+    alert = {"kind": "stop_breach", "ticker": "AAPL", "shares": 10.0}
+    line = ("Robinhood's share count couldn't be checked this morning; counts above are "
+            "from your journal.")
+    _rc, _sent, _s, renders, _n = _run_pm(
+        monkeypatch, _pm_payload([alert], broker_only=None, broker_unchecked_line=line))
+    assert renders[0]["footer_lines"][-1] == line
+    _rc, _sent, _s, renders2, _n = _run_pm(monkeypatch, _pm_payload([alert]))
+    assert line not in renders2[0]["footer_lines"]
+    assert renders2[0]["broker_only"] is None
+
+
+def test_premarket_wiring_reads_the_pseudo_alerts_in_all_three_places():
+    src = _lane_source("_run_premarket")
+    assert "_bo_items = _protective_resend.broker_only_items(" in src
+    assert "+ _bo_items" in src
+    assert re.search(r"_nothing_to_send = not \(alerts or velocity_alerts or split_withheld"
+                     r" or _footer_items\s+or _bo_items\)", src)
+    assert re.search(r"_protective_resend\.decide\(\s*alerts \+ _bo_items", src)
+
+
+def test_scan_lane_feeds_the_box_its_hysteresis_inputs():
+    src = _lane_source("_run_scan")
+    assert "_protective_resend.open_breach_tickers(" in src
+    assert "db.load_alert_state(_PROTECTIVE_OPEN_ROW)" in src
+    assert "_protective_resend.book_gaps(" in src
+    assert "breached_today=_bx_breached, gaps=_bx_gaps" in src
+    assert "_protective_resend.box_rechecked(_box_payload)" in src
+
+
+# ── Batch 3: the alert email ─────────────────────────────────────────────────
+
+def test_email_prints_a_card_broker_line_escaped_and_omitting_it_is_byte_identical():
+    a = _alert("stop_breach", "AAPL")
+    _s, plain = notify.render_alert_email([a], _BUILT)
+    _s2, same = notify.render_alert_email([{**a, "broker_line": None}], _BUILT, broker_only=[])
+    assert plain == same
+    line = "Robinhood showed 9 shares of AAPL at Fri Nov 27, 4:15 PM ET <b>x</b> & more"
+    _s3, with_line = notify.render_alert_email([{**a, "broker_line": line}], _BUILT)
+    assert ("Robinhood showed 9 shares of AAPL at Fri Nov 27, 4:15 PM ET "
+            "&lt;b&gt;x&lt;/b&gt; &amp; more") in with_line
+    assert "<b>x</b>" not in with_line
+
+
+def test_email_broker_only_only_run_has_its_own_subject_subtitle_and_section():
+    subj, html = notify.render_alert_email(
+        [], _BUILT, broker_only=[{"ticker": "NEWCO", "line": "⚠️ Not protected: <script>x</script>"}],
+        resend_reason="new_set")
+    assert subj == "DRISHTA · Robinhood position not protected — NEWCO"
+    assert "NOT PROTECTED" in html and "1 Robinhood position not protected" in html
+    assert "&lt;script&gt;" in html and "<script>" not in html
+    assert "border-left:3px solid #6b7280" in html          # neutral, like split_withheld
+
+
+def test_email_broker_only_beside_alerts_leaves_the_subject_and_shows_the_day():
+    subj, html = notify.render_alert_email(
+        [_alert("stop_breach", "AAPL")], _BUILT, broker_only=[BO()],
+        day_n={"broker_only:NEWCO": 3}, first_emailed={"broker_only:NEWCO": "2026-11-23"},
+        resend_reason="new_set")
+    assert subj.startswith("DRISHTA · 1 protective action today")
+    assert "NOT PROTECTED" in html and "day 3" in html and "first emailed Mon Nov 23" in html
+
+
+def test_email_broker_only_does_not_displace_the_split_or_footer_subjects():
+    subj, _h = notify.render_alert_email([], _BUILT, split_withheld=["AAA"])
+    assert subj == "DRISHTA · signal withheld — AAA"
+    subj2, _h2 = notify.render_alert_email([], _BUILT, footer_tickers=["ANT"])
+    assert subj2 == "DRISHTA · stop notes — ANT"
+
+
+# ── fix round: the 09:45 box discloses a partial check, unpriced names kept ──
+
+def test_book_gaps_adds_held_names_the_priced_frame_lacks_as_unknown():
+    df = pd.DataFrame([{"Ticker": "AAA", "Gap to Stop (%)": 2.0, "P&L (%)": 1.0}])
+    g = pr.book_gaps(df, held_tickers=["aaa", "ZZZ", "", None])
+    assert g["AAA"] == {"gap_pct": 2.0, "pnl_pct": 1.0}          # a priced name keeps its gap
+    assert g["ZZZ"] == {"gap_pct": None, "pnl_pct": None}
+    assert set(g) == {"AAA", "ZZZ"}
+    assert pr.book_gaps(df) == pr.book_gaps(df, held_tickers=None) and set(pr.book_gaps(df)) == {"AAA"}
+    assert set(pr.book_gaps(None, held_tickers=["ZZZ"])) == {"ZZZ"}
+
+
+def test_a_breached_name_that_cant_be_priced_at_0945_stays_in_the_box():
+    df = pd.DataFrame([{"Ticker": "BBB", "Gap to Stop (%)": 9.0, "P&L (%)": 1.0}])
+    gaps = pr.book_gaps(df, held_tickers=["AAA", "BBB"])          # AAA dropped out of the frame
+    items, _u = pr.exit_box_items(_payload([]), [], False, breached_today={"AAA", "BBB"}, gaps=gaps)
+    assert [i["ticker"] for i in items] == ["AAA"]               # BBB recovered; AAA unknown: kept
+    # without the held-name union the unpriced name would read as gone (the old behaviour)
+    gone, _u2 = pr.exit_box_items(_payload([]), [], False, breached_today={"AAA"},
+                                  gaps=pr.book_gaps(df))
+    assert gone == []
+
+
+def _action_email(items, **kw):
+    top = {"ticker": "ZZZ", "composite_score": 80.0, "sizing": {}}
+    return notify.render_daily_action_email(top, items, [], "2026-11-24T09:45:00-05:00", **kw)
+
+
+def test_exit_box_with_items_and_an_unavailable_check_carries_the_disclosure_and_footer():
+    items = [{"ticker": "AAA", "signal_type": "STOP BREACHED", "pnl_pct": 1.0}]
+    _s, plain = _action_email(items, exit_check_unavailable=True, exits_rechecked=True)
+    _s2, partial = _action_email(items, exit_check_unavailable=True, exits_rechecked=True,
+                                 exits_partial=True)
+    assert "the list above may be incomplete" not in plain          # omitted kwarg: unchanged
+    assert "Some exit checks couldn&#x27;t run" in partial or "Some exit checks couldn't run" in partial
+    assert "Check 🏠 Home before buying." in partial
+    assert "are partial (some could not run" in partial
+    assert "re-checked at this run's prices" not in partial and "8am premarket run" not in partial
+    _s3, p8 = _action_email(items, exit_check_unavailable=True, exits_partial=True)
+    assert "are partial (some could not run" in p8 and "8am premarket run" not in p8
+    assert "STOP BREACHED" in partial and "HANDLE EXITS BEFORE ENTERING" in partial
+
+
+def test_exits_partial_omitted_is_byte_identical_and_an_empty_box_keeps_its_banner():
+    items = [{"ticker": "AAA", "signal_type": "EXIT"}]
+    a = _action_email(items, exit_check_unavailable=True)
+    b = _action_email(items, exit_check_unavailable=True, exits_partial=False)
+    assert a == b
+    _s, empty = _action_email([], exit_check_unavailable=True, exits_partial=True)
+    assert "COULD NOT CHECK FOR EXITS TODAY" in empty
+    assert "the list above may be incomplete" not in empty and "are partial (" not in empty
+
+
+def test_scan_lane_passes_exits_partial_and_discloses_an_unreadable_open_row():
+    src = _lane_source("_run_scan")
+    assert re.search(r"if exit_alerts and exit_check_unavailable:\s+_unpriced_kw\[\"exits_partial\"\] = True", src)
+    assert "_bx_state = db.load_alert_state(_PROTECTIVE_OPEN_ROW)" in src
+    assert re.search(r"if _bx_state is None:.*?exit_check_unavailable = True", src, re.S)
+    assert "held_tickers=_scan_ctx.get(\"held_tickers\")" in src
+    assert "open-breach read raised" not in src                     # the dead except is gone

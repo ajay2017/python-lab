@@ -17,6 +17,12 @@ Also here (all pure, all part of the same batch):
     re-check (🏠 Home resolves a breach above stop + STOP_RECOVERY_MARGIN_PCT).
   * `exit_box_items`  what the 09:45 email's "handle exits first" box lists.
   * `footer_key`  the fingerprint key of a held-stop footer note.
+  * `broker_only_items`  Robinhood-only positions as pseudo-alerts (sell-cards Batch 3):
+    `decide` treats them like an open call (re-sent every trading day, "day N"), the
+    fingerprint and the send / empty conditions read them, but they are never a stop,
+    a size or a lane failure.
+  * `open_breach_tickers` / `book_gaps`  the 09:45 box's hysteresis inputs
+    (ProtectiveEmailTidy 1).
 """
 from __future__ import annotations
 
@@ -34,6 +40,10 @@ REASON_WORSE = "worse"
 REASON_UNCHANGED = "unchanged_today"
 
 _OPEN_VERSION = 1
+
+# Pseudo-alert kind for a position Robinhood holds that the journal lacks
+# (`broker_qty_check.unprotected`): never an engine alert, only a send reason.
+BROKER_ONLY_KIND = "broker_only"
 
 # Alert kinds the 09:45 exit box labels (the kinds `compute_protective_alerts` emits).
 _BOX_LABEL = {
@@ -68,6 +78,21 @@ def alert_shares(a) -> float | None:
         return x if math.isfinite(x) and x > 0 else None
     except Exception:
         return None
+
+
+def broker_only_items(broker_only) -> list[dict]:
+    """Pseudo-alerts `{"kind": "broker_only", "ticker": T}` for the Robinhood-only
+    positions (`compute_protective_alerts`'s `broker_only`). [] for None (not checked)
+    or an empty list; an entry without a ticker is skipped. Never raises."""
+    out: list[dict] = []
+    try:
+        for b in (broker_only or []):
+            t = str((b or {}).get("ticker") or "").strip().upper() if isinstance(b, dict) else ""
+            if t:
+                out.append({"kind": BROKER_ONLY_KIND, "ticker": t})
+    except Exception:
+        return []
+    return out
 
 
 def footer_key(note) -> str:
@@ -159,7 +184,9 @@ def decide(alerts, *, today: date, last_emailed_date, last_fp, fp, prior_open,
            sessions_between) -> dict:
     """Should the premarket lane email this run's protective set?
 
-    `alerts` are the HARD alerts only (stop breach / deterioration EXIT / risk-off);
+    `alerts` are the HARD alerts (stop breach / deterioration EXIT / risk-off) plus
+    the `broker_only_items` pseudo-alerts (a Robinhood-only position is an open call:
+    re-sent daily, day N, never "worse" since it carries no size);
     `fp` is the lane's combined fingerprint (hard + velocity + split + coverage-gap +
     footer keys), `last_fp` / `last_emailed_date` the row-1 state, `prior_open` the
     decoded row-10 map (None = unreadable). Returns
@@ -237,29 +264,147 @@ def protective_read_failed(payload) -> bool:
     return bool(payload.get("deterioration_error") or payload.get("risk_off_error"))
 
 
+def open_breach_tickers(open_state, today: date) -> frozenset:
+    """Upper-cased tickers whose `stop_breach:T` key is in today's saved open-map (row 10).
+
+    `open_state` is `db.load_alert_state(row 10)` (or None). Only a row dated `today`
+    counts (an older row is yesterday's breach, not an 08:00 call of today), and an
+    unreadable map gives the empty set. The 09:45 box uses it for hysteresis: a name
+    breached at 08:00 stays in the box while it trades inside the recovery band."""
+    try:
+        if not isinstance(open_state, dict):
+            return frozenset()
+        if _iso(open_state.get("last_emailed_date")) != today.isoformat():
+            return frozenset()
+        m = decode_open(open_state.get("last_fingerprint"))
+        if m is None:
+            return frozenset()
+        return frozenset(k.split(":", 1)[1].strip().upper() for k in m
+                         if str(k).startswith("stop_breach:") and k.split(":", 1)[1].strip())
+    except Exception:
+        return frozenset()
+
+
+def book_gaps(port_df, held_tickers=None) -> dict:
+    """{TICKER: {"gap_pct": float | None, "pnl_pct": float | None}} from the priced book
+    frame ("Gap to Stop (%)", "P&L (%)"); a NaN / unreadable value is None. A ticker
+    missing from the result is not held now.
+
+    `held_tickers` (the engine's raw held list, built BEFORE any bundle failed to load):
+    an unpriced holding drops out of the priced frame, so every held name the frame lacks
+    is added with an unknown gap (`None`), which the exit box's hysteresis keeps rather
+    than reading the name as gone from the book. Omitted = the frame alone."""
+    out: dict = {}
+    try:
+        if port_df is not None and not getattr(port_df, "empty", True) \
+                and "Ticker" in port_df.columns:
+            out = _frame_gaps(port_df)
+    except Exception:
+        out = {}
+    try:
+        if isinstance(held_tickers, (list, tuple, set, frozenset)):
+            for t in held_tickers:
+                tk = str(t or "").strip().upper()
+                if tk and tk not in out:
+                    out[tk] = {"gap_pct": None, "pnl_pct": None}
+    except Exception:
+        pass
+    return out
+
+
+def _frame_gaps(port_df) -> dict:
+    out: dict = {}
+    try:
+
+        def _val(row, col):
+            try:
+                v = row.get(col)
+                if v is None or isinstance(v, bool):
+                    return None
+                f = float(v)
+                return f if math.isfinite(f) else None
+            except (TypeError, ValueError):
+                return None
+
+        for _, row in port_df.iterrows():
+            t = str(row.get("Ticker") or "").strip().upper()
+            if t:
+                out[t] = {"gap_pct": _val(row, "Gap to Stop (%)"), "pnl_pct": _val(row, "P&L (%)")}
+    except Exception:
+        return {}
+    return out
+
+
+def _coverage_incomplete(payload) -> bool:
+    """True when a real engine payload could not vouch that every held name was priced
+    at this run: `coverage` is None (couldn't verify) or lists an unpriced / saved-copy /
+    behind name. A short-circuit payload (it carries a `reason`, e.g. no_holdings) ran
+    no check, so it is not an incomplete one."""
+    if not isinstance(payload, dict) or payload.get("reason"):
+        return False
+    cov = payload.get("coverage")
+    if cov is None:
+        return True
+    try:
+        from stock_analyzer import protective_coverage
+        return bool(protective_coverage.gap_tickers(cov))
+    except Exception:
+        return True
+
+
+def box_rechecked(payload) -> bool:
+    """True only when the 09:45 box really is "re-checked at this run's prices": every
+    engine leg ran and every held name was freshly priced. A raised leg, an engine
+    fault or a partly priced book (ProtectiveEmailTidy 2, 3) reads False."""
+    return (not protective_read_failed(payload)) and not _coverage_incomplete(payload)
+
+
 def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
-                   margin_pct: float = STOP_RECOVERY_MARGIN_PCT) -> tuple[list[dict], bool]:
+                   margin_pct: float = STOP_RECOVERY_MARGIN_PCT,
+                   breached_today=None, gaps=None) -> tuple[list[dict], bool]:
     """(items, check_unavailable) for the 09:45 "handle exits first" box.
 
     The box is (a) today's hard protective alerts at THIS run's prices, a stop breach
     kept only while `util.stop_recovery_state(gap, margin_pct) == "active"` (🏠 Home's
-    rule; an alert without a gap is kept, never dropped), plus (b) today's saved
-    `exit_signals` EXIT / TRIM rows for tickers not already in (a). Each item carries a
-    `kind`, a label in `signal_type` (STOP BREACHED / EXIT / RISK-OFF TRIM / TRIM),
-    and `pnl_pct` / `dd_from_peak_pct` when known.
+    rule; an alert without a gap is kept, never dropped), (b) a name breached at 08:00
+    that is still inside the recovery band (hysteresis, below), plus (c) today's saved
+    `exit_signals` EXIT / TRIM rows for tickers not already in (a) / (b). Each item
+    carries a `kind`, a label in `signal_type` (STOP BREACHED / EXIT / RISK-OFF TRIM /
+    TRIM), and `pnl_pct` / `dd_from_peak_pct` when known (an EXIT alert's drawdown comes
+    from the matching `all_deterioration_signals` entry).
 
-    Either read failing sets `check_unavailable` (the email's "could not check"
-    disclosure). When the protective read failed, the box falls back to the saved
-    EXIT / TRIM rows (what it listed before), so a failed re-check never shows less
-    than the old box did. `exit_rows` are `exit_signals` records (any tier)."""
-    protective_failed = protective_read_failed(protective_payload)
+    Hysteresis (ProtectiveEmailTidy 1): the engine emits a breach only at gap <= 0, so a
+    name breached at 08:00 that trades in (stop, stop x (1 + margin)] at 09:45 has no
+    alert, though Home still shows it breached. `breached_today` (the tickers of today's
+    saved `stop_breach:*` keys, `open_breach_tickers`) and `gaps` (`book_gaps(port_df)`)
+    keep such a name while `stop_recovery_state` is "active" or "unavailable"; a name
+    gone from the book (absent from `gaps`) or recovered above the band is dropped.
+    Omit either and the box behaves as before.
+
+    `check_unavailable` (the email's "could not check" disclosure) is set when the saved
+    rows couldn't be read, the engine could not run, a deterioration / risk-off leg
+    raised, or the book was only partly priced (`coverage` None or a gap name). A raised
+    LEG no longer discards the stop breaches that computed fine (ProtectiveEmailTidy 2):
+    they stay, and the saved rows fill in the rest. Only a total engine failure falls
+    back to the saved EXIT / TRIM rows alone (what the box listed before). `exit_rows`
+    are `exit_signals` records (any tier)."""
+    engine_down = (not isinstance(protective_payload, dict)
+                   or protective_payload.get("reason") in _UNREAD_REASONS)
+    leg_failed = (not engine_down) and bool(
+        protective_payload.get("deterioration_error") or protective_payload.get("risk_off_error"))
+    partial_book = (not engine_down) and _coverage_incomplete(protective_payload)
     rows = []
     for r in (exit_rows or []):
         if isinstance(r, dict) and r.get("ticker"):
             rows.append(r)
     items: list[dict] = []
     seen: set[str] = set()
-    if not protective_failed:
+    if not engine_down:
+        _det = protective_payload.get("all_deterioration_signals")
+        dd_by_ticker: dict = {}
+        for d in (_det if isinstance(_det, list) else []):
+            if isinstance(d, dict) and d.get("ticker") and d.get("dd_from_peak_pct") is not None:
+                dd_by_ticker[str(d["ticker"]).strip().upper()] = d.get("dd_from_peak_pct")
         _alerts = protective_payload.get("alerts")
         for a in (_alerts if isinstance(_alerts, list) else []):
             kind = a.get("kind")
@@ -270,8 +415,24 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
                 if stop_recovery_state(a.get("gap_pct"), margin_pct) == "recovered":
                     continue
             items.append({"ticker": t, "kind": kind, "signal_type": _BOX_LABEL[kind],
-                          "pnl_pct": a.get("pnl_pct"), "dd_from_peak_pct": None})
+                          "pnl_pct": a.get("pnl_pct"),
+                          "dd_from_peak_pct": (dd_by_ticker.get(t)
+                                               if kind == "deterioration_exit" else None)})
             seen.add(t)
+        # Hysteresis: breached at 08:00, no alert now, still inside the recovery band.
+        if breached_today and isinstance(gaps, dict):
+            for t in sorted({str(x).strip().upper() for x in breached_today if str(x).strip()}):
+                if t in seen or t not in gaps:
+                    continue
+                g = gaps[t]
+                if not isinstance(g, dict):
+                    g = {}
+                if stop_recovery_state(g.get("gap_pct"), margin_pct) == "recovered":
+                    continue
+                items.append({"ticker": t, "kind": "stop_breach",
+                              "signal_type": _BOX_LABEL["stop_breach"],
+                              "pnl_pct": g.get("pnl_pct"), "dd_from_peak_pct": None})
+                seen.add(t)
         # Saved 8am EXIT / TRIM rows for tickers the re-check didn't list: a
         # deterioration EXIT the live prices no longer reproduce stays in the box
         # (it was emailed at 08:00; the box must never show less than that).
@@ -291,4 +452,4 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
                               "signal_type": r.get("signal_type"),
                               "pnl_pct": r.get("pnl_pct"),
                               "dd_from_peak_pct": r.get("dd_from_peak_pct")})
-    return items, bool(protective_failed or exit_rows_failed)
+    return items, bool(engine_down or leg_failed or partial_book or exit_rows_failed)

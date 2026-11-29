@@ -387,6 +387,7 @@ def render_alert_email(
     first_emailed: "dict | None" = None,
     resend_reason: "str | None" = None,
     footer_tickers: "list[str] | None" = None,
+    broker_only: "list[dict] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the protective-alert email.
 
@@ -398,6 +399,14 @@ def render_alert_email(
     "still open, day N"; "worse": "protective action larger today") and swaps the
     standing footer's "only when the set changes" for the re-send rule;
     `footer_tickers` names a footer-only run's subject ("stop notes").
+
+    Sell-cards Batch 3 (omitted = byte-identical output): an alert's optional
+    `broker_line` (`broker_qty_check.card_line`, escaped here) prints under its card, and
+    `broker_only` ([{"ticker", "line"}], `compute_protective_alerts`'s Robinhood-only
+    positions) prints a neutral "not protected" section styled like `split_withheld`; a
+    run with nothing else to say still sends (the caller's responsibility), with its own
+    subject. A "Still open: day N" line rides on each such section from `day_n`
+    (key `broker_only:TICKER`).
 
     `footer_lines` (optional, finding #26 C3): plain lines printed above the
     standing footer, e.g. the one-time "stops recalculated" note and any holding
@@ -418,6 +427,7 @@ def render_alert_email(
     """
     velocity_alerts = velocity_alerts or []
     split_withheld = split_withheld or []
+    broker_only = [b for b in (broker_only or []) if isinstance(b, dict) and b.get("ticker")]
     footer_html = "".join(
         f'<div style="margin-bottom:4px">{_html.escape(str(l))}</div>'
         for l in (footer_lines or []))
@@ -427,6 +437,7 @@ def render_alert_email(
     tickers = ", ".join(dict.fromkeys(str(a.get("ticker") or "") for a in alerts if a.get("ticker")))
     vel_tickers = ", ".join(dict.fromkeys(str(v.get("ticker") or "") for v in velocity_alerts if v.get("ticker")))
     split_tickers = ", ".join(dict.fromkeys(split_withheld))
+    broker_tickers = ", ".join(dict.fromkeys(str(b.get("ticker")) for b in broker_only))
 
     # Priority: a real protective action always leads; then an early warning;
     # then — only when NEITHER exists — the split disclosure itself becomes
@@ -444,6 +455,8 @@ def render_alert_email(
         subject = (f"DRISHTA · {n_vel} WATCH accelerating — {vel_tickers}"
                    if n_vel == 1 else
                    f"DRISHTA · {n_vel} WATCH signals accelerating — {vel_tickers}")
+    elif broker_only:
+        subject = f"DRISHTA · Robinhood position not protected — {broker_tickers}"
     elif footer_tickers and not split_withheld:
         subject = f"DRISHTA · stop notes — {', '.join(dict.fromkeys(str(t) for t in footer_tickers))}"
     else:
@@ -465,6 +478,11 @@ def render_alert_email(
             meta.append(f"P&amp;L {float(pnl):+.1f}%")
         meta_str = "  ·  ".join(meta)
         _dn = (day_n or {}).get(_pr_key(a))
+        # Robinhood's count beside this card (never a size; plain text, escaped).
+        _bl = a.get("broker_line")
+        broker_line_html = (
+            f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(str(_bl))}</div>'
+            if _bl else "")
         still_open_html = ""
         if isinstance(_dn, int) and not isinstance(_dn, bool) and _dn >= 2:
             _since = _fmt_first_emailed((first_emailed or {}).get(_pr_key(a)))
@@ -480,7 +498,7 @@ def render_alert_email(
           </div>
           <div style="color:#f1f5f9;font-size:14px;margin-top:6px"><b style="color:{accent}">→ ACT:</b> {directive}</div>
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px"><b>Why:</b> {why}</div>' if why else ''}
-          {f'<div style="color:#a8a29e;font-size:12px;margin-top:2px"><b>Trigger:</b> {trigger}</div>' if trigger else ''}{still_open_html}
+          {f'<div style="color:#a8a29e;font-size:12px;margin-top:2px"><b>Trigger:</b> {trigger}</div>' if trigger else ''}{broker_line_html}{still_open_html}
         </div>""")
 
     # Velocity section — WATCH positions whose composite score is trending down
@@ -535,6 +553,35 @@ def render_alert_email(
           </div>
         </div>"""
 
+    # Robinhood-only section (sell-cards Batch 3) — NEUTRAL like the split disclosure: a
+    # journal gap the owner fixes by logging the buy, not an engine fault. One row per
+    # position with the day it has been open.
+    broker_html = ""
+    if broker_only:
+        _bo_rows = []
+        for b in broker_only:
+            _bn = (day_n or {}).get(_pr_key({"kind": "broker_only", "ticker": b.get("ticker")}))
+            _bo_since = _fmt_first_emailed(
+                (first_emailed or {}).get(_pr_key({"kind": "broker_only", "ticker": b.get("ticker")})))
+            _bo_open = ""
+            if isinstance(_bn, int) and not isinstance(_bn, bool) and _bn >= 2:
+                _bo_open = (f'<div style="color:#fbbf24;font-size:12px;margin-top:3px"><b>Still open:</b> '
+                            f'day {_bn}' + (f' (first emailed {_html.escape(_bo_since)})' if _bo_since else '')
+                            + '</div>')
+            _bo_rows.append(
+                f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">'
+                f'<b style="color:#e5e7eb">{_html.escape(str(b.get("ticker")))}</b> · '
+                f'{_html.escape(str(b.get("line") or ""))}</div>{_bo_open}')
+        broker_html = f"""
+        <div style="margin-top:{14 if (alerts or velocity_alerts or split_withheld) else 0}px;
+                    border-left:3px solid #6b7280;background:#18181b;border-radius:0 6px 6px 0;
+                    padding:10px 14px;font-family:Arial,Helvetica,sans-serif">
+          <div style="color:#9ca3af;font-weight:700;font-size:12px;letter-spacing:.3px">
+            ⚠️ NOT PROTECTED &nbsp;·&nbsp; <span style="color:#e5e7eb">{_html.escape(broker_tickers)}</span>
+          </div>
+          {''.join(_bo_rows)}
+        </div>"""
+
     if alerts:
         subtitle = (f"{n} protective action{'s' if n != 1 else ''}"
                     + (f" · {n_vel} WATCH accelerating" if n_vel else "")
@@ -543,6 +590,9 @@ def render_alert_email(
     elif velocity_alerts:
         subtitle = (f"{n_vel} early warning{'s' if n_vel != 1 else ''}"
                     + (f" · {n_split} signal{'s' if n_split != 1 else ''} withheld" if n_split else "")
+                    + f" · built {_html.escape(_fmt_built_at(built_at))} ET")
+    elif broker_only:
+        subtitle = (f"{len(broker_only)} Robinhood position{'s' if len(broker_only) != 1 else ''} not protected"
                     + f" · built {_html.escape(_fmt_built_at(built_at))} ET")
     elif footer_tickers and not split_withheld:
         subtitle = f"stop notes · built {_html.escape(_fmt_built_at(built_at))} ET"
@@ -567,7 +617,7 @@ def render_alert_email(
         </div>
         {''.join(cards)}
         {vel_html}
-        {split_html}
+        {split_html}{broker_html}
         <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;margin-top:18px;
                     border-top:1px solid #292524;padding-top:10px">
           {footer_html}
@@ -830,6 +880,10 @@ def _amber_box(title: str, body: str) -> str:
 
 _UNPRICED_BOX_TITLE = "⚠️ Sector weights may read low this run"
 
+# The exit box's disclosure when the list is shown but the check was only partly run.
+_EXITS_PARTIAL_LINE = ("Some exit checks couldn't run or weren't freshly priced at this run; "
+                       "the list above may be incomplete. Check 🏠 Home before buying.")
+
 
 def render_daily_action_email(
     top_pick: dict,
@@ -843,6 +897,7 @@ def render_daily_action_email(
     news_feed: "dict | None" = None,
     book_unpriced_line: "str | None" = None,
     exits_rechecked: bool = False,
+    exits_partial: bool = False,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -879,6 +934,12 @@ def render_daily_action_email(
     item has a `signal_type` label such as STOP BREACHED / EXIT / RISK-OFF TRIM /
     TRIM) rather than the 8am `exit_signals` rows; only the footer sentence about
     where the exits come from changes. False (the default) renders exactly as before.
+    `exits_partial` (sell-cards Batch 3 fix round): True when `exit_alerts` is NON-empty
+    but the caller couldn't vouch for the whole check (`exit_check_unavailable`: a raised
+    engine leg, a partly priced book, an unreadable saved row). The exit box then carries
+    one disclosure line ("the list above may be incomplete") and the footer says the
+    checks are partial instead of "from the 8am premarket run" / "re-checked at this
+    run's prices". False (the default) renders exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -925,6 +986,11 @@ def render_daily_action_email(
                 + (f"&nbsp;&nbsp;<span style='color:#9ca3af;font-size:12px'>{_html.escape(detail)}</span>"
                    if detail else "")
                 + "</div>"
+            )
+        if exits_partial:
+            rows.append(
+                "<div style='margin:8px 0 0 0;color:#fbbf24;font-size:12px'>"
+                + _html.escape(_EXITS_PARTIAL_LINE) + "</div>"
             )
         exit_html = f"""
         <div style="border-left:4px solid #ef4444;background:#1c0a0a;border-radius:0 6px 6px 0;
@@ -1053,9 +1119,13 @@ def render_daily_action_email(
                 "sector, concentration, macro and negative-news checks cleared."
             )
 
-    _exit_source = ("Exit and stop checks shown above were re-checked at this run's prices;"
-                    if exits_rechecked else
-                    "Exit signals\n          shown above are from the 8am premarket run;")
+    if exits_partial and exit_alerts:
+        _exit_source = ("Exit and stop checks shown above are partial (some could not run or "
+                        "were not freshly priced), so the list may be incomplete;")
+    else:
+        _exit_source = ("Exit and stop checks shown above were re-checked at this run's prices;"
+                        if exits_rechecked else
+                        "Exit signals\n          shown above are from the 8am premarket run;")
 
     body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
       <div style="max-width:640px;margin:0 auto">

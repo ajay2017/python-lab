@@ -51,7 +51,7 @@ Per subject T: **full exits** (`stop_breach`, `deterioration_exit`) skip as toda
 4. **(B) Fold shape:** a larger Review trim folds into the Act card's `min_trim` (one sell card per name). [default] Alt: keep the Review card beside the Act card with a cross-reference (two sells on one name, which U6 rejected).
 5. **(B) Wording:** fold tails print the target weight and share count, no "≈ $"; the existing weak-large `min_trim` sentence is unified to that shape (drops its "≈ $…"; pinned tests updated on purpose). [default] Alt: weights only, count on the 📒 button.
 6. **(B) Unknown Sell size:** a Sell with no sized candidate stays "Reduce or exit" (reads unknown on the standing surfaces, DeferSizeBlind Q1). [accept]
-7. **(B) Sell beside a deterioration TRIM:** carry the TRIM's 25% floor as a fold candidate so the Sell is sized. [default] A deterioration EXIT under a Sell is a precedence call → separate row.
+7. **(B) Sell beside a deterioration TRIM:** carry the TRIM's 25% floor as a fold candidate so the Sell is sized. [default] A deterioration EXIT under a Sell is a precedence call → separate row. *Resolved 2026-11-29 by owner ruling 7 (DetExitUnderSell, sell-cards Batch 3): the deterioration EXIT owns the name and the Sell rides on it.*
 8. **(B) Beta card beside a Watch-only card:** stays, re-decided against the view's sell size with a visible line. [default] Alt: today's hide on any card.
 9. **(B) Beta card subject:** the name its text sells (`beta_levers.trim.ticker`), not `root_tickers[0]`. [default]
 10. **Batch order:** A first, then B (B then makes A's alternates size-aware automatically). [default]

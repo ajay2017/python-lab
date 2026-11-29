@@ -1090,6 +1090,12 @@ _APP_ONLY_BRIEF_KWARGS = {
     # refuses a cache that scan_freshness.decide does not call fresh before it
     # builds anything (_run_intraday; `force` is the manual bypass).
     "scan_state",
+    # Sell-cards Batch 3 (SplitFlagApp): the set Home's split detector flags (honours the
+    # owner's session-only Dismiss). The cron emails only new_picks, which deterioration
+    # never changes (it only gates adds); the 08:00 protective email withholds split names
+    # itself (`split_detector.detect_split_adjustment`, `compute_protective_alerts`). The
+    # cron's own Brief build is the HeadlessBriefSplit sibling in the bug register.
+    "split_flagged",
 }
 
 

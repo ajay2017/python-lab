@@ -23,7 +23,9 @@ import pandas as pd
 import pytz
 
 from stock_analyzer import db
+from stock_analyzer import broker_qty_check
 from stock_analyzer import broker_sync
+from stock_analyzer import sell_card_owner
 from stock_analyzer import exit_advisor
 from stock_analyzer import risk_off_check as _risk_off_check
 from stock_analyzer import risk_off_pool as _risk_off_pool
@@ -190,10 +192,16 @@ def _build_context(today: date) -> dict:
             bundle["position_age_days"] = max(ages) if ages else None
             bundle["material_add_age_days"] = exit_advisor.material_add_window_days(lots)
             bundle["peak_since"] = exit_advisor.peak_since_date(lots)
+            # LadderPeakJournal: where the deterioration peak comes from. The STRICT read
+            # (`trades_strict`), never the lenient empty stand-in, tells a journal that
+            # couldn't be read from a readable one with no open buy for the name.
+            bundle["peak_basis"] = sell_card_owner.peak_basis(trades_strict is not None, lots)
         except Exception:
             bundle["position_age_days"] = None
             bundle["material_add_age_days"] = None
             bundle["peak_since"] = None
+            bundle["peak_basis"] = sell_card_owner.peak_basis(
+                trades_strict is not None, [], failed=True)
         held_data[t] = bundle
 
     if not held_data:
@@ -374,7 +382,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     alert tells the owner to sell, None when the alert prints none (a deterioration
     EXIT, an unsized breach); a stop breach also carries `gap_pct`. An empty
     `alerts` list means "nothing to act on" — the caller sends no email. Never raises;
-    faults are collected in `errors`.
+    faults are collected in `errors`. Sell-cards Batch 3 (additive): each alert carries
+    `broker_line` (Robinhood's dated share count when it differs from the journal's, else
+    None); the result carries `broker_only` (Robinhood-only positions, [] = checked, none;
+    None = the check couldn't run) and `broker_unchecked_line`.
 
     `ctx` (optional, mirrors `compute_morning_picks`): a `_build_context` result the
     caller already built for the same `today` (the 09:45 scan lane passes its own, so
@@ -563,19 +574,36 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             "source": "cron",
         })
 
+    # Owner ruling 7 (sell-cards Batch 3): the Sell signal that rides on an EXIT card is
+    # built by the same function the Brief uses, from the same port_df columns.
+    _sell_riders: dict = {}
+    try:
+        for _, _sr_row in port_df.iterrows():
+            _rider = sell_card_owner.sell_rider(_sr_row.get("Signal"), _f(_sr_row.get("Score")))
+            if _rider is not None:
+                _sell_riders[str(_sr_row.get("Ticker", "")).upper()] = _rider
+    except Exception:
+        _sell_riders = {}
     for d in det:
         if d.get("tier") != "EXIT":
             continue
         t = str(d.get("ticker", "")).upper()
         if t in reduced:
             continue
+        _exit_why = (f"Drawdown-from-peak {d.get('dd_from_peak_pct')}% past the EXIT floor "
+                     f"({d.get('exit_floor')}%); P&L {d.get('pnl_pct')}%, "
+                     f"weight {d.get('weight_pct')}%.")
+        if t in _sell_riders:
+            _exit_why += " " + sell_card_owner.rider_text(_sell_riders[t])
+        # LadderPeakJournal: a peak on a fallback basis is disclosed, never hidden (U8).
+        _peak_note = sell_card_owner.peak_caveat(d.get("peak_basis"), t)
+        if _peak_note:
+            _exit_why += " " + _peak_note
         alerts.append({
             "kind": "deterioration_exit", "ticker": t, "action": "REDUCE — Deterioration EXIT",
             "directive": (f"Reduce {t} aggressively — down {d.get('dd_from_peak_pct')}% from its "
                           f"peak and below its {d.get('trend_ma')}-day trend."),
-            "why": (f"Drawdown-from-peak {d.get('dd_from_peak_pct')}% past the EXIT floor "
-                    f"({d.get('exit_floor')}%); P&L {d.get('pnl_pct')}%, "
-                    f"weight {d.get('weight_pct')}%."),
+            "why": _exit_why,
             "trigger": "Deterioration exit — confirm and reduce before close.",
             "weight": d.get("weight_pct"), "pnl_pct": d.get("pnl_pct"),
             "shares": None,   # the directive prints no share count
@@ -621,9 +649,51 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     risk_off_unchecked = _risk_off_check.derisk_unchecked(
         fragility, spy_1y, vix, coverage=ctx.get("risk_coverage"))
 
+    # Sell-cards Batch 3 (SellSizeJournalShares, BrokerOnlyUnprotected): the Robinhood
+    # count beside each card and the Robinhood-only positions, from the SAME verdict 🏠 Home
+    # shows (`decide_drift_banner`'s filtered diff; never a re-diff). Isolated: a snapshot /
+    # DB fault leaves `broker_map` None (not checked) and can never abort the alerts.
+    broker_map = None
+    try:
+        _bsnap = db.load_broker_position_snapshot()
+        if _bsnap is not None:
+            _bk_trades = ctx.get("trades_df") if ctx.get("trades_read") is not False else None
+            _bk_ex = broker_sync.drift_excuses(_bk_trades, _bsnap.get("captured_at"))
+            _bk_verdict = broker_sync.decide_drift_banner(
+                _bsnap, ctx.get("holdings_df"), datetime.now(_ET), SNAPTRADE_BALANCE_STALE_HOURS,
+                recent_trade_tickers=_bk_ex["certain"], untimed_trade_shares=_bk_ex["untimed"])
+            broker_map = broker_qty_check.ticker_map(_bk_verdict)
+    except Exception as _bk_e:   # noqa: BLE001 - fail-safe: not checked, alerts unaffected
+        broker_map = None
+        errors.append(f"broker share-count check failed: {type(_bk_e).__name__}")
+    for _a in alerts:
+        _line = None
+        try:
+            if broker_map:
+                _tk = str(_a.get("ticker") or "").strip().upper()
+                _line = broker_qty_check.card_line(
+                    broker_map.get(_tk), _tk, _a.get("kind"),
+                    has_size=_protective_resend.alert_shares(_a) is not None)
+        except Exception:   # noqa: BLE001 - a raising line must not drop the card
+            _line = None
+        _a["broker_line"] = _line
+    broker_only = None
+    if broker_map is not None:
+        try:
+            _bo = broker_qty_check.unprotected(broker_map)
+            _bo_lines = broker_qty_check.unprotected_lines(broker_map)
+            broker_only = [{"ticker": u["ticker"], "line": ln} for u, ln in zip(_bo, _bo_lines)]
+        except Exception:   # noqa: BLE001 - never raises into the engine
+            broker_only = None
+
     return {
         "alerts": alerts, "built_at": built_at, "errors": errors,
         "risk_off_unchecked": risk_off_unchecked,
+        # Additive (sell-cards Batch 3): Robinhood-only positions ([] = checked, none;
+        # None = the check couldn't run) and the email footer line for a check that
+        # couldn't run while the email carries a share-sized alert (U6).
+        "broker_only": broker_only,
+        "broker_unchecked_line": broker_qty_check.unchecked_line(broker_map, alerts),
         "manual_stops_unreadable": bool(ctx.get("manual_stops_unreadable")),
         "held_stop_notes": list(ctx.get("held_stop_notes", [])),
         "held_stops_failed": ctx.get("held_stops_failed"),

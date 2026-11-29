@@ -532,7 +532,9 @@ def test_every_app_build_daily_briefing_call_passes_the_risk_coverage():
 
 def test_home_renders_the_warning_from_the_brief_key_without_a_constants_comparison():
     i = _APP.index('_ro_unchk = (_daily_brief or {}).get("risk_off_unchecked")')
-    block = _APP[i:i + 4000]
+    # 6000: sell-cards Batch 3 (2026-11-29) added the Robinhood-only header / box branches
+    # between the risk-off header and the calm box; the order checked below is unchanged.
+    block = _APP[i:i + 6000]
     # The header never says "you're set" on an unchecked day ...
     j_label = block.index('''_act_label  = "⚠️ Act Today — de-risk check couldn't run"''')
     j_set = block.index('''_act_label  = "✅ Act Today — you're set"''')

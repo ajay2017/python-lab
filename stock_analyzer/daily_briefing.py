@@ -107,6 +107,7 @@ from stock_analyzer.analyst_intel import trustworthy_composite
 from stock_analyzer import held_news_check
 from stock_analyzer import act_sell_cover
 from stock_analyzer import risk_off_pool
+from stock_analyzer import sell_card_owner
 from stock_analyzer import macro_trim_target
 from stock_analyzer import held_trim_owner
 from stock_analyzer import brief_trim_merge
@@ -3405,6 +3406,9 @@ def deterioration_signals(
             peak_since=data.get("peak_since"),
         )
         if payload:
+            # LadderPeakJournal: where the peak came from (None on a legacy bundle), so a
+            # card on a fallback peak can say so (`sell_card_owner.peak_caveat`).
+            payload["peak_basis"] = data.get("peak_basis")
             out.append(payload)
     return out
 
@@ -3423,7 +3427,8 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     item shape:
       priority  : "critical" | "high"
       icon, ticker, action (headline)
-      kind      : "stop_breach" | "sell_signal" | "critical_news" | "macro" | "risk"
+      kind      : "stop_breach" | "deterioration_exit" | "sell_signal" | "deterioration_trim"
+                  | "critical_news" | "macro" | "risk" (| "premortem_triggered")
       directive : the concrete action line (what to do)
       why       : 1-line rationale
       trigger   : escalation / confirmation condition
@@ -3432,8 +3437,10 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
       weight, pnl_pct
 
     After building the flat list, items are CONSOLIDATED per-ticker so a ticker
-    has at most one non-risk card: a mechanical exit (stop breach / Sell signal)
-    WINS over the softer news / deterioration cards on that name. The `risk` card
+    has at most one non-risk card: a mechanical exit (stop breach / deterioration EXIT /
+    Sell signal, in that order: `sell_card_owner.owner_kind`, owner ruling 7) WINS over the
+    softer news / deterioration-TRIM cards on that name. A Sell on an EXIT-tier name builds
+    no Sell card: the EXIT card carries it as `sell_also`. The `risk` card
     is NOT one of them (brief-consolidation C1, owner 2026-11-27, reversing F-22a):
     its ticker is the sector's largest holding, an attribution, so it stays beside
     a same-name exit. Multiple risk flags on one ticker merge into one risk card.
@@ -3474,39 +3481,68 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                 "shares":  _shares,
             })
 
-    # 2 — Sell / Avoid signals on held positions
-    sell_words = ("Sell", "Avoid", "Weak Hold")
+    # 2 — Sell / Avoid signals on held positions. One name, one sell card (owner ruling 7,
+    # sell-cards Batch 3): a deterioration EXIT outranks a Sell (`sell_card_owner.owner_kind`:
+    # stop_breach > deterioration_exit > sell_signal > deterioration_trim), so a Sell on an
+    # EXIT-tier name builds no card here; section 2.5 builds the EXIT card and the Sell
+    # reason rides on it (`_sell_riders`, `sell_also`). A split-flagged name has no
+    # deterioration payload (withheld upstream), so its Sell still shows.
+    _breached_now = {str(i["ticker"]).upper() for i in items if i.get("kind") == "stop_breach"}
+    _exit_tier = sell_card_owner.exit_tier_tickers(deterioration)
+    _sell_riders: dict[str, dict] = {}
+    _sell_tickers: set[str] = set()
     for _, row in port_df.iterrows():
         sig = str(row.get("Signal", ""))
-        if any(w in sig for w in sell_words) and row["Ticker"] not in {i["ticker"] for i in items}:
-            items.append({
-                "priority": "high",
-                "icon":     "📉",
-                "ticker":   row["Ticker"],
-                "kind":     "sell_signal",
-                "action":   f"REVIEW — Signal: {sig}",
-                "directive": (
-                    f"Reduce or exit — composite signal has shifted to {sig}."
-                ),
-                "why": (
-                    f"Composite score {composite_score_text(_f(row.get('Score')))}/100 in the Sell zone. "
-                    f"P&L {_f(row.get('P&L (%)')):+.1f}%, weight {_f(row.get('Weight (%)')):.1f}%."
-                ),
-                "trigger": "Confirm before close; if price is also below stop, exit fully.",
-                "weight":  _f(row.get("Weight (%)")),
-                "pnl_pct": _f(row.get("P&L (%)")),
-            })
+        if not sell_card_owner.is_sell_signal(sig):
+            continue
+        _tk_up = str(row["Ticker"]).upper()
+        _sell_tickers.add(_tk_up)
+        if row["Ticker"] in {i["ticker"] for i in items}:
+            continue
+        _owner = sell_card_owner.owner_kind(
+            breached=_tk_up in _breached_now, sell_signal=True,
+            det_tier="EXIT" if _tk_up in _exit_tier else None)
+        if _owner != "sell_signal":
+            _rider = sell_card_owner.sell_rider(sig, _f(row.get("Score"), None))
+            if _rider is not None:
+                _sell_riders[_tk_up] = _rider
+            continue
+        items.append({
+            "priority": "high",
+            "icon":     "📉",
+            "ticker":   row["Ticker"],
+            "kind":     "sell_signal",
+            "action":   f"REVIEW — Signal: {sig}",
+            "directive": (
+                f"Reduce or exit — composite signal has shifted to {sig}."
+            ),
+            "why": (
+                f"Composite score {composite_score_text(_f(row.get('Score')))}/100 in the Sell zone. "
+                f"P&L {_f(row.get('P&L (%)')):+.1f}%, weight {_f(row.get('Weight (%)')):.1f}%."
+            ),
+            "trigger": "Confirm before close; if price is also below stop, exit fully.",
+            "weight":  _f(row.get("Weight (%)")),
+            "pnl_pct": _f(row.get("P&L (%)")),
+        })
 
     # 2.5 — Held-position deterioration (TRIM / EXIT). Fills the gap between
     # "Hold" and a score-collapse "Sell (<30)": a name down from its peak and
     # below trend, before the composite ever reacts. WATCH tier is awareness-only
-    # → it goes to the Review lane, not here. Dedup: a stop_breach or sell_signal
-    # already added above wins (single-surface), so skip a ticker already present.
+    # → it goes to the Review lane, not here. Dedup: a stop_breach or a sell_signal
+    # already added above wins (single-surface), so skip a ticker already present;
+    # the one exception is the EXIT tier, which outranks a Sell (section 2 built no
+    # Sell card for it), so the EXIT card is built here and carries the Sell as a rider.
     _existing = {i["ticker"] for i in items}
     for d in (deterioration or []):
         if d.get("tier") not in ("TRIM", "EXIT"):
             continue
         if d["ticker"] in _existing:
+            continue
+        _d_up = str(d["ticker"]).upper()
+        _d_kind = "deterioration_exit" if d["tier"] == "EXIT" else "deterioration_trim"
+        if sell_card_owner.owner_kind(
+                breached=_d_up in _breached_now, sell_signal=_d_up in _sell_tickers,
+                det_tier=d["tier"]) != _d_kind:
             continue
         _is_exit = d["tier"] == "EXIT"
         _pnl = d.get("pnl_pct") or 0.0
@@ -3535,6 +3571,20 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
         else:
             _trim_qty_clause = ""
         _exit_qty_clause = f"of {_det_sh} {share_word(_det_sh)}" if d["shares"] > 0 else "of the position"
+        _why_text = (
+            f"Drawdown {d['dd_from_peak_pct']:.1f}% (trigger "
+            f"{d['trim_floor']:.0f}%/{d['exit_floor']:.0f}%), {d['below_ma_count']}/3 "
+            f"sessions below SMA{d['trend_ma']}, rel-strength {d['rel_strength']:+.1f}pp. "
+            f"P&L {_pnl:+.1f}%, weight {_wt:.1f}%."
+        )
+        # Owner ruling 7: a Sell on this EXIT-tier name rides on the card.
+        _rider = _sell_riders.get(_d_up) if _is_exit else None
+        if _rider is not None:
+            _why_text += " " + sell_card_owner.rider_text(_rider)
+        # LadderPeakJournal: a peak on a fallback basis is disclosed, never hidden (U8).
+        _peak_note = sell_card_owner.peak_caveat(d.get("peak_basis"), d["ticker"])
+        if _peak_note:
+            _why_text += " " + _peak_note
         items.append({
             "priority": "high",
             "icon":     "📉" if _is_exit else "✂️",
@@ -3551,12 +3601,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                 f"from its ${d['peak']:.2f} peak, below the {d['trend_ma']}-day trend, and "
                 f"lagging the market."
             ),
-            "why": (
-                f"Drawdown {d['dd_from_peak_pct']:.1f}% (trigger "
-                f"{d['trim_floor']:.0f}%/{d['exit_floor']:.0f}%), {d['below_ma_count']}/3 "
-                f"sessions below SMA{d['trend_ma']}, rel-strength {d['rel_strength']:+.1f}pp. "
-                f"P&L {_pnl:+.1f}%, weight {_wt:.1f}%."
-            ),
+            "why": _why_text,
             "trigger": "If it keeps closing below the trend and breaks support, exit the rest.",
             "weight":  d.get("weight_pct"),
             "pnl_pct": d.get("pnl_pct"),
@@ -3585,6 +3630,9 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             # Not persisted: the exit_signals capture reads named keys only.
             "trim_shares": (_det_n if (not _is_exit and d["shares"] > 0 and _det_n >= 1)
                             else 0),
+            # Sell-cards Batch 3: the Sell signal that rides on this EXIT card
+            # ({signal, score}), present only when the name also reads Sell.
+            **({"sell_also": _rider} if _rider is not None else {}),
         })
 
     # 2.6 — Pre-Commitment Enforcement (docs/plans/premortem-enforcement.md):
@@ -3772,19 +3820,21 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
 
 # Kinds that represent a mechanical exit decision — these suppress softer
 # advisories (news monitors) on the same ticker; NOT the `risk` card (the sector
-# Hard Cap card's ticker is an attribution, brief-consolidation C1). Deterioration
-# signals are deliberately NOT here: they are the gentler/earlier tripwire and
-# get suppressed BY stop_breach/sell_signal (deduped at build time), never the
-# other way round.
-_MECHANICAL_KINDS = {"stop_breach", "sell_signal"}
+# Hard Cap card's ticker is an attribution, brief-consolidation C1). A deterioration
+# EXIT is mechanical too since sell-cards Batch 3 (owner ruling 7: it outranks a Sell
+# on the same name, `sell_card_owner.owner_kind`); the deterioration TRIM stays out:
+# it is the gentler tripwire, suppressed BY stop_breach / deterioration_exit /
+# sell_signal (deduped at build time), never the other way round.
+_MECHANICAL_KINDS = {"stop_breach", "deterioration_exit", "sell_signal"}
 
 # Display ordering within Act Today (lower = higher up). Mirrors the exit
-# hierarchy: a breached stop first, then a composite Sell, then the deterioration
-# tiers (aggressive EXIT before a TRIM), then everything else.
+# hierarchy: a breached stop first, then a deterioration EXIT (U7, owner 2026-11-29:
+# above a bare composite Sell), then a composite Sell, then the TRIM tier, then
+# everything else. Also the tie-break among same-priority mechanical cards on one name.
 _KIND_RANK = {
     "stop_breach":         0,
-    "sell_signal":         1,
-    "deterioration_exit":  2,
+    "deterioration_exit":  1,
+    "sell_signal":         2,
     "deterioration_trim":  3,
     "premortem_triggered": 3,  # your own stated exit condition fired — same tier as
                                # deterioration_trim: a real decision due, not a mechanical stop
@@ -3860,10 +3910,10 @@ def _consolidate_act_today(items: list[dict], port_df) -> list[dict]:
         mechanical = [it for it in group if it.get("kind") in _MECHANICAL_KINDS]
         if mechanical:
             # Mechanical wins. Highest priority (critical before high), and if
-            # tied, stop_breach before sell_signal.
+            # tied, the exit hierarchy: stop_breach, deterioration_exit, sell_signal.
             mechanical.sort(key=lambda x: (
                 _pri_rank.get(x["priority"], 9),
-                0 if x.get("kind") == "stop_breach" else 1,
+                _KIND_RANK.get(x.get("kind"), 4),
             ))
             primary = dict(mechanical[0])
             primary["weight"]  = w if w is not None else primary.get("weight")
@@ -3898,7 +3948,7 @@ def _consolidate_act_today(items: list[dict], port_df) -> list[dict]:
     for it in out:
         it["reason"] = _synth_reason(it)
 
-    # Critical first; then by the exit hierarchy (stop > Sell > EXIT > TRIM >
+    # Critical first; then by the exit hierarchy (stop > EXIT > Sell > TRIM >
     # other); then by dollar risk desc (largest exposure first, weight as
     # fallback). None values sort last within each band.
     out.sort(key=lambda x: (
@@ -4016,10 +4066,10 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # Review trim on the name; a PARTIAL reduce (a 25% floor, an unsized Sell) no longer
     # does: the sections below build the name's trims, tag them, and
     # `act_trim_fold.fold` settles them into the Act card's `min_trim` (largest wins).
-    _full_exit_tickers = {
-        str(a.get("ticker", "")).upper() for a in (act_today or [])
-        if a.get("kind") in ("stop_breach", "deterioration_exit")
-    }
+    # Sell-cards Batch 3: the ONE full-exit rule (`risk_off_pool.full_exit_names`: an Act
+    # stop_breach / deterioration_exit card, or a deterioration payload at tier EXIT), the
+    # same set the risk-off pool and the earnings caption read.
+    _full_exit_tickers = set(risk_off_pool.full_exit_names(act_today, deterioration))
     _fold_tickers = {
         str(a.get("ticker", "")).upper() for a in (act_today or [])
         if a.get("kind") in act_trim_fold.PARTIAL_REDUCE_KINDS
@@ -4036,6 +4086,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             continue
         if str(d["ticker"]).upper() in _act_tickers:
             continue
+        # LadderPeakJournal: a peak on a fallback basis is disclosed on the WATCH card too.
+        _watch_peak_note = sell_card_owner.peak_caveat(d.get("peak_basis"), d["ticker"])
         items.append({
             "priority": "low",
             "icon":     "👁️",
@@ -4048,6 +4100,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             "why": (
                 f"Early deterioration: drawdown {d['dd_from_peak_pct']:.1f}%, below the "
                 f"{d['trend_ma']}-day trend. Not an action yet — watching for follow-through."
+                + (" " + _watch_peak_note if _watch_peak_note else "")
             ),
             "trigger": "A 2-of-3 close below the trend with market underperformance → TRIM.",
             "weight":  d.get("weight_pct"),
@@ -4942,6 +4995,7 @@ def build_daily_briefing(
     beta_fit: dict | None = None,
     scan_state: dict | None = None,
     trades_unread: bool = False,
+    split_flagged: set | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5019,7 +5073,17 @@ def build_daily_briefing(
                      treated as unread too. `trades_df=None` with `trades_unread=False`
                      (every caller before C5 and the tests) changes nothing.
 
-    Returns dict with: act_today, review_list, grow_today, portfolio_tuneup.
+    split_flagged:   optional (sell-cards Batch 3, SplitFlagApp) tickers whose stored
+                     cost basis is unreliable (an unaccounted stock split that 🏠 Home's
+                     detector found and the owner hasn't dismissed). Passed to
+                     `deterioration_signals`, which withholds every deterioration tier for
+                     them (finding D1); the result's `split_withheld` lists them so Home can
+                     say so (`split_detector.split_withheld_message`). A composite Sell on
+                     such a name still shows its Sell card. None (the default, the cron
+                     and every caller before Batch 3) withholds nothing.
+
+    Returns dict with: act_today, review_list, grow_today, portfolio_tuneup,
+    split_withheld (sorted tickers, always present).
     Grow Today owns every new-position and add-to-winner suggestion (the
     scanner-only "More Buy Candidates" lane was retired
     2026-10-15 -- docs/plans/grow-today-owns-buys.md).
@@ -5041,7 +5105,10 @@ def build_daily_briefing(
 
     # Held-position deterioration (exit_advisor) — computed once, fed to both
     # Act Today (TRIM/EXIT) and the Review awareness lane (WATCH).
-    deterioration = deterioration_signals(port_df, held_data, spy_df)
+    _split_flagged = {str(t).strip().upper() for t in (split_flagged or ()) if str(t).strip()}
+    deterioration = (
+        deterioration_signals(port_df, held_data, spy_df, split_flagged=_split_flagged)
+        if _split_flagged else deterioration_signals(port_df, held_data, spy_df))
 
     # Pre-Commitment Enforcement (docs/plans/premortem-enforcement.md) — pure
     # Python, zero LLM cost; degrades to [] on any missing/malformed input
@@ -5212,6 +5279,9 @@ def build_daily_briefing(
                "grow_today": grow, "portfolio_tuneup": tuneup,
                "portfolio_tuneup_deferred": _tuneup_deferred,
                "risk_off_unchecked": _ro_unchecked,
+               # SplitFlagApp: the names whose deterioration signals were withheld
+               # (always present, sorted); Home discloses them, never silently.
+               "split_withheld": sorted(_split_flagged & {str(t).upper() for t in _held_tickers(port_df)}),
                # Buy-check C3b (Q6): held names with an unconfirmed earnings date over the
                # earnings-week line; one Review caption, no trade (render-only).
                "earnings_unconfirmed": _earnings_unconfirmed_items(

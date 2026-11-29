@@ -967,6 +967,19 @@ def _run_premarket(now_et, force: bool) -> int:
     if split_withheld:
         _log("split signal(s) withheld: " + ", ".join(split_withheld))
 
+    # Sell-cards Batch 3 (BrokerOnlyUnprotected, owner U3 / U4): positions Robinhood holds
+    # that the journal lacks have no stop / ladder / risk-off check. They are reportable on
+    # their own (the email is sent even when this is all it has), re-sent daily like an open
+    # call (Batch 1's decision reads the pseudo-alerts), and NEVER a lane failure (a journal
+    # gap, not an engine fault). `broker_only` None = the Robinhood check couldn't run.
+    _broker_only = payload.get("broker_only")
+    _bo_items = _protective_resend.broker_only_items(_broker_only)
+    if _bo_items:
+        _log("broker-only positions (no journal lot): "
+             + ", ".join(i["ticker"] for i in _bo_items))
+    elif "broker_only" in payload and _broker_only is None:
+        _log("broker share-count check: not checked this run (no snapshot or the read failed).")
+
     # Combined fingerprint includes velocity tickers AND split-withheld
     # tickers so either a new acceleration or a newly-detected/newly-cleared
     # split triggers a re-send even when the hard-alert set is unchanged.
@@ -980,11 +993,14 @@ def _run_premarket(now_et, force: bool) -> int:
         # HeldStopFooterNoAlert: a held-stop note (a young holding with no automatic
         # stop yet) is reportable on its own, once per changed set, never daily
         + _footer_items
+        # BrokerOnlyUnprotected: a Robinhood-only position is reportable on its own
+        + _bo_items
     )
     fp = _fingerprint(_fp_input)
     sent = False
     _resend = None
-    _nothing_to_send = not (alerts or velocity_alerts or split_withheld or _footer_items)
+    _nothing_to_send = not (alerts or velocity_alerts or split_withheld or _footer_items
+                            or _bo_items)
     if _price_outage:
         _log("no protective email — the scan could not run (see failure email).")
     elif _nothing_to_send:
@@ -1005,7 +1021,8 @@ def _run_premarket(now_et, force: bool) -> int:
         _prior_open = (_protective_resend.decode_open(_open_state.get("last_fingerprint"))
                        if _open_state is not None else None)
         _resend = _protective_resend.decide(
-            alerts, today=now_et.date(), last_emailed_date=state.get("last_emailed_date"),
+            alerts + _bo_items, today=now_et.date(),
+            last_emailed_date=state.get("last_emailed_date"),
             last_fp=state.get("last_fingerprint"), fp=fp, prior_open=_prior_open,
             sessions_between=trading_sessions_between)
         _log(f"protective resend: reason={_resend['reason']} send={_resend['send']} "
@@ -1013,9 +1030,15 @@ def _run_premarket(now_et, force: bool) -> int:
         if not _resend["send"] and not force:
             _log(f"unchanged since last send (fp={fp}) — no email (anti-spam).")
         else:
+            # U6: the Robinhood check couldn't run and the email carries a share-sized
+            # alert: one footer line (added after the fingerprint, so a failing read
+            # never re-sends by itself).
+            _bk_unchecked = payload.get("broker_unchecked_line")
             subject, html = render_alert_email(
                 alerts, payload.get("built_at", today_str), velocity_alerts=velocity_alerts,
-                split_withheld=split_withheld, footer_lines=_footer_lines,
+                split_withheld=split_withheld,
+                footer_lines=_footer_lines + ([_bk_unchecked] if _bk_unchecked else []),
+                broker_only=(_broker_only if _bo_items else None),
                 day_n=_resend["day_n"],
                 first_emailed={k: v.get("since") for k, v in _resend["open"].items()},
                 resend_reason=_resend["reason"] if _resend["send"] else None,
@@ -2825,15 +2848,40 @@ def _run_scan(now_et, force: bool) -> int:
         except Exception as _box_err:
             _log(f"exit box: protective re-check raised — {str(_box_err)[:120]}")
             _box_payload = None
-        _box_rechecked = not _protective_resend.protective_read_failed(_box_payload)
+        # ProtectiveEmailTidy (1): a name breached at 08:00 that now trades inside the
+        # recovery band has no engine alert but is still a breach on 🏠 Home; today's saved
+        # open-map (row 10, dated today) plus this run's book gaps keep it in the box.
+        # `load_alert_state` never raises: None = no row or a failed read, so today's
+        # breaches can't be known and the box discloses it; a row merely not dated today
+        # (no premarket run yet) stays silent.
+        _bx_state = db.load_alert_state(_PROTECTIVE_OPEN_ROW)
+        _bx_breached = _protective_resend.open_breach_tickers(_bx_state, now_et.date())
+        # An unpriced holding drops out of the priced frame: its gap is "unknown" (kept by
+        # the hysteresis), never "gone from the book".
+        _bx_gaps = _protective_resend.book_gaps(
+            _scan_ctx.get("port_df") if isinstance(_scan_ctx, dict) else None,
+            held_tickers=_scan_ctx.get("held_tickers") if isinstance(_scan_ctx, dict) else None)
+        # "Re-checked at this run's prices" only when every leg ran and every held name
+        # was priced (ProtectiveEmailTidy 2 / 3), never on a partial read.
+        _box_rechecked = _protective_resend.box_rechecked(_box_payload)
+        _box_engine_down = _protective_resend.protective_read_failed(_box_payload)
         exit_alerts, exit_check_unavailable = _protective_resend.exit_box_items(
-            _box_payload, exit_alerts, exit_check_unavailable)
-        if not _box_rechecked:
-            _log("exit box: the protective re-check could not run — falling back to the "
-                 "8am exit_signals rows and disclosing it.")
+            _box_payload, exit_alerts, exit_check_unavailable,
+            breached_today=_bx_breached, gaps=_bx_gaps)
+        if _bx_state is None:
+            _log("exit box: today's open-breach row (alert_state 10) could not be read — "
+                 "an 08:00 breach inside the recovery band may be missing; disclosing it.")
+            exit_check_unavailable = True
+        if _box_engine_down:
+            _log("exit box: the protective re-check could not fully run — keeping what it "
+                 "computed, filling in from the 8am exit_signals rows and disclosing it.")
+        elif not _box_rechecked:
+            _log("exit box: part of the book was not freshly priced this run — the box is "
+                 "disclosed as not fully re-checked.")
         if exit_check_unavailable:
-            _log("exit_signals load for scan email failed — email will disclose "
-                 "'could not check', not omit the section.")
+            _log("exit box: part of the exit check could not run (the saved exit_signals read, "
+                 "the re-check or the open-breach row) — email will disclose 'could not "
+                 "check', not omit the section.")
         elif exit_alerts:
             _log(f"exit alerts in email: " + ", ".join(
                 f"{a.get('ticker')}/{a.get('signal_type')}" for a in exit_alerts
@@ -2854,6 +2902,9 @@ def _run_scan(now_et, force: bool) -> int:
                 _unpriced_kw["book_unpriced_line"] = _book_unpriced
             if _box_rechecked:
                 _unpriced_kw["exits_rechecked"] = True
+            # A box that lists exits but couldn't vouch for the whole check says so.
+            if exit_alerts and exit_check_unavailable:
+                _unpriced_kw["exits_partial"] = True
             subject, html = render_daily_action_email(
                 top_pick=top_pick,
                 exit_alerts=exit_alerts,
