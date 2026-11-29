@@ -611,6 +611,7 @@ def test_verdict_lookup_strips_whitespace_and_case():
 
 def test_real_held_add_verdict_flows_through_plan():
     from stock_analyzer import sizing_path
+    from tests.conftest import fresh_home_kw
     d = "2026-10-22"
     grow = {
         "tone": "bull",
@@ -619,7 +620,7 @@ def test_real_held_add_verdict_flows_through_plan():
     }
     verdicts = {
         t: sizing_path.held_add_verdict(t, grow, brief_date=d, today=d,
-                                        brief_epoch=1, epoch=1)
+                                        brief_epoch=1, epoch=1, **fresh_home_kw())
         for t in ("X", "Y")
     }
     result = reb.build_rebalance_plan(_add_df("X", "Y"), total_val=100_000.0,

@@ -73,6 +73,8 @@ Files: `daily_briefing.py`, `risk_off_pool.py`, `act_trim_fold.py`, `headless_al
 
 ### Batch 4 — one buy check on every buy surface
 
+**SHIPPED 2026-11-29** (F-324, `docs/plans/redeploy-buy-check-batch4.md`; new rows RedeploySoldToday / RedeployUnpricedSelf fixed with it; AnalysisSizesHeld = Batch 4b).
+
 Files: `entry_posture.redeploy_call`, app.py Home Rebalance plan + 📡 Signals callers, `risk_advisor.py`, `entry_eligibility.py`, `sizing_path.py`. Planner.
 - **RedeployNoBetaGate** (lead) — `redeploy_call` checks `data_trust_hold`, `grow_hold` and (since C3b) earnings, never `beta_fit_gate`: it can call "🎯 a genuine redeploy entry" on a β 2.1 name with book β 1.6 while Grow Today and the Watchlist hold it (G-06).
 - **RedeployIntoUnpricedSector** (lead on the sector leg) — `risk_advisor` sector weights come from priced `port_df` rows (~800-855), so an unpriced holding's sector reads underweight and can become a redeploy target; `_held_set` = `port_df["Ticker"]`, so the unpriced holding itself may be offered as new (inferred).

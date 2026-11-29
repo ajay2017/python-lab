@@ -26,7 +26,7 @@ from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer import tone_freshness as tf
 from stock_analyzer.daily_briefing import _grow_today, build_daily_briefing
 from tests import test_grow_today_golden as golden
-from tests.conftest import make_port_df
+from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_daily_briefing import _etf_candidate
 from tests.test_entry_hold_c4b import (
     _OPEN_READ, _PICK_LISTS, _PREOPEN_READ, _read, _run_intraday, _run_scan, _scn,
@@ -445,7 +445,7 @@ def _macro_grow():
 def test_held_add_verdict_names_the_macro_reason():
     v = sizing_path.held_add_verdict(
         "ZADDOK", _macro_grow(), brief_date="2026-10-15", today="2026-10-15",
-        brief_epoch=1, epoch=1)
+        brief_epoch=1, epoch=1, **fresh_home_kw())
     assert v["state"] == "not_called"
     assert "holds new picks and adds" in v["reason"]
     assert "macro-event calendar couldn't be read" in v["reason"]

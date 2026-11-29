@@ -139,6 +139,7 @@ from stock_analyzer import macro_read        # buy-check C4m: an unreadable macr
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
+from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer.valuation_target import pt_label as _pt_label
 # Note markers imported from the module that DETECTS them, so a reworded
@@ -2795,6 +2796,85 @@ def _budget_strict_trades():
     if _df is not None:
         st.session_state["_budget_trades_cache"] = {"key": _key, "df": _df}
     return _df
+
+
+def _memo_grow_kw(memo) -> dict:
+    """Keyword args for `redeploy_buy_check.grow_ticker_hold` / `grow_day_hold` from a
+    `_home_synth_cache` memo (Batch 4): the brief's date + coordination epoch against
+    today's ET date and the page's epoch. A missing memo reads None / None, so the
+    helpers return None (a brief that isn't known to be today's says nothing)."""
+    return {"brief_date": _get_or_offline(memo, "date"), "today": _today_et(),
+            "brief_epoch": _get_or_offline(memo, "epoch"), "epoch": _coord_epoch()}
+
+
+def _memo_grow_today(memo):
+    """The raw `grow_today` dict of a `_home_synth_cache` memo's Daily Brief, or None
+    (memo missing, offline brief, no dict). The same read 📈 Analysis uses."""
+    _brief = _get_or_offline(_get_or_offline(memo, "bundle"), "_daily_brief")
+    if isinstance(_brief, dict) and not is_offline_brief(_brief):
+        _gt = _brief.get("grow_today")
+        return _gt if isinstance(_gt, dict) else None
+    return None
+
+
+def _page_macro_events(home_syn):
+    """Macro-calendar events for a page that has no calendar of its own (📡 Signals;
+    Batch 4): Home's when Home was built today, else the live calendar under the
+    shared per-day `_wl_macro_cal_{date}` key (one build shared with the Watchlist and
+    📈 Analysis). None = couldn't be read (the buy check then holds). Call it only
+    when a buy surface needs the answer: the live build is the costly leg."""
+    try:
+        _is_today = _get_or_offline(home_syn, "date") == _today_et().isoformat()
+        _home_b = _get_or_offline(home_syn, "bundle") if _is_today else None
+        _home_events = _get_or_offline(_home_b, "_macro_events")
+        _live_events = None
+        if not (_is_today and _home_events is not None):
+            _key = f"_wl_macro_cal_{_today_et()}"
+            _live_events = st.session_state.get(_key)
+            if _live_events is None:
+                try:
+                    _fred = (
+                        st.secrets.get("fred", {}).get("api_key")
+                        or os.environ.get("FRED_API_KEY", "")
+                    )
+                    _live_events = macro_read.events_or_none(build_macro_calendar(
+                        st.session_state.get("_port_df_enriched", pd.DataFrame()),
+                        fred_key=_fred or None,
+                        days_ahead=ECONOMIC_CALENDAR_WINDOW_DAYS, days_behind=7,
+                        today=_today_et(),
+                    ))
+                    if _live_events is not None:
+                        st.session_state[_key] = _live_events
+                except Exception:
+                    _live_events = None
+        return _entry_elig.pick_macro_events(_home_events, _is_today, _live_events)
+    except Exception:
+        return None
+
+
+def _redeploy_buy_check(ticker, bundle, *, lane, held_rows, port_df, port_risk,
+                        macro_events, trades, grow_item):
+    """Batch 4 wiring: gather the inputs and run `redeploy_buy_check.decide` for a
+    redeploy headline's candidate. Render-only plumbing: the decision lives in
+    `stock_analyzer/redeploy_buy_check.py`. ``trades`` is the STRICT journal read
+    (None = couldn't be read); ``macro_events`` None = the calendar couldn't be read;
+    ``held_rows`` / ``port_risk`` / ``port_df`` are the book as the surface read it.
+    A news read that raises is None (news that couldn't be checked does not hold)."""
+    _today = _today_et()
+    try:
+        _macro_map = _entry_elig.macro_block_map(macro_events, _today, _now_et())
+    except Exception:
+        _macro_map = None
+    try:
+        _news = curate_news_items({ticker: bundle})
+    except Exception:
+        _news = None
+    return redeploy_buy_check.decide(
+        ticker=ticker, bundle=bundle, port_df=port_df, macro_map=_macro_map,
+        trades_read=trades is not None, sold_today=tickers_sold_on(trades, _today),
+        held=redeploy_buy_check.held_tickers(held_rows, port_df),
+        beta_fit=redeploy_buy_check.beta_fit_inputs(port_risk, held_rows, port_df),
+        news_items=_news, today=_today, grow_item=grow_item, lane=lane)
 
 
 def _budget_strict_allocations():
@@ -13469,10 +13549,17 @@ if page == "🏠 Home":
 
                     # ── Redeploy: engine-vetted candidates in under-rep sectors ──
                     if _redep_secs:
-                        _held_set = (
-                            set(port_df["Ticker"].tolist())
-                            if (port_df is not None and not port_df.empty) else set()
-                        )
+                        # Batch 4 (RedeployIntoUnpricedSector): every holding is excluded,
+                        # priced or not (a holding the priced frame dropped is still held).
+                        # None (holdings unreadable) keeps the frame's tickers; the
+                        # headline's buy check then holds on the unreadable book.
+                        _held_set = redeploy_buy_check.held_tickers(
+                            st.session_state.get("holdings_df"), port_df)
+                        if _held_set is None:
+                            _held_set = (
+                                set(port_df["Ticker"].tolist())
+                                if (port_df is not None and not port_df.empty) else set()
+                            )
                         _grow_cache = st.session_state.get("_grow_composites", {}) or {}
                         _port_ret   = portfolio_return_series(port_df, held_data)
                         _ac_map     = _cached_analyst_coverage_recent()
@@ -13601,15 +13688,31 @@ if page == "🏠 Home":
                         _hl_bundle = next(
                             (_c.get("_bundle") for _c in _display
                              if _c.get("ticker") == _hl.get("ticker")), None)
+                        # Batch 4: an "entry" headline is called only when the one buy
+                        # check (`redeploy_buy_check.decide`, the same per-ticker check
+                        # Grow Today and the Watchlist run) passes for that name. Run
+                        # only for an entry headline: every other state names no entry.
+                        _hl_buy_check = None
+                        _hl_fit = redeploy_buy_check.beta_fit_inputs(
+                            _port_risk, st.session_state.get("holdings_df"), port_df)["fit_state"]
+                        if _hl["state"] == "entry":
+                            _hl_buy_check = _redeploy_buy_check(
+                                _hl.get("ticker"), _hl_bundle, lane="pick",
+                                held_rows=st.session_state.get("holdings_df"),
+                                port_df=port_df, port_risk=_port_risk,
+                                macro_events=_macro_events, trades=_brief_trades,
+                                grow_item=redeploy_buy_check.grow_ticker_hold(
+                                    _db_grow, _hl.get("ticker"),
+                                    **_memo_grow_kw(_get_or_offline(
+                                        st.session_state, "_home_synth_cache"))))
                         # C4b (owner rule #14): defer to Grow Today's own hold too (the
                         # Brief's `entry_hold`, else a read that isn't today's session).
                         _call = _entry_posture.redeploy_call(
-                            _hl, _entry_posture.new_entry_posture(_hm_tone), bundle=_hl_bundle,
+                            _hl, _entry_posture.new_entry_posture(_hm_tone),
                             grow_hold=tone_freshness.redeploy_grow_hold(
                                 _db_grow.get("entry_hold") if isinstance(_db_grow, dict) else None,
                                 _hm_tone, _today_et()),
-                            # C3b (Q9): imminent / unconfirmed earnings is not an entry call.
-                            today=_today_et())
+                            buy_check=_hl_buy_check)
                         _own_pick = " or pick your own name" if _call["invite_own_pick"] else ""
                         if _call["text"] is not None:
                             {"success": st.success, "info": st.info}.get(
@@ -13651,6 +13754,19 @@ if page == "🏠 Home":
                             )
                         if _call["source_line"]:
                             st.caption(_call["source_line"])
+                        # Batch 4 (RedeployIntoUnpricedSector): one caption under the list
+                        # when a displayed candidate's sector holds a name that couldn't
+                        # be priced (the book there reads too low); the buy check holds
+                        # those names, this says why.
+                        _hl_unpriced_cap = redeploy_buy_check.section_unpriced_caption(
+                            redeploy_buy_check.classified_sectors(
+                                [(_c.get("ticker"),
+                                  _c["_bundle"].get("sector")
+                                  if isinstance(_c.get("_bundle"), dict) else None)
+                                 for _c in _display], port_df),
+                            _hl_fit.get("unpriced") if isinstance(_hl_fit, dict) else None)
+                        if _hl_unpriced_cap:
+                            st.warning(_hl_unpriced_cap)
 
                         for _c in _display:
                             _t = _c["ticker"]
@@ -18816,6 +18932,29 @@ elif page == "📡 Signals & Advice":
                         _sg_syn, _today_et().isoformat(), _sg_live_pct,
                         _sg_live_pct is not None, now_et=_sg_now,
                         live_read_at=_sg_live_at)
+                # Batch 4: the book as Home last built it, read ONCE for every
+                # candidate here (one freshness per number): the holdings list
+                # Home published, this page's enriched frame (`port_df`) and Home's
+                # `_port_risk_cache` beta. A None / unreadable read is kept None, so
+                # the buy check holds the entry instead of reading "nothing held".
+                _sg_held_rows = _get_or_offline(st.session_state, "_last_held_tickers")
+                _sg_port_risk = _get_or_offline(st.session_state, "_port_risk_cache")
+                _sg_held = redeploy_buy_check.held_tickers(_sg_held_rows, port_df)
+                _sg_fit = redeploy_buy_check.beta_fit_inputs(
+                    _sg_port_risk, _sg_held_rows, port_df)["fit_state"]
+                # The list's candidates' CLASSIFIED sectors (the buy check's own placement;
+                # a candidate's bundle isn't loaded yet, so its rec's sector is the label).
+                _sg_cap_pairs = [
+                    (_x, _r.get("sector"))
+                    for _r in add_recs if isinstance(_r.get("candidates"), (list, tuple))
+                    for _x in _r["candidates"]
+                    if _sg_held is None or str(_x).strip().upper() not in _sg_held
+                ]
+                _sg_unpriced_cap = redeploy_buy_check.section_unpriced_caption(
+                    redeploy_buy_check.classified_sectors(_sg_cap_pairs, port_df),
+                    _sg_fit.get("unpriced") if isinstance(_sg_fit, dict) else None)
+                if _sg_unpriced_cap:
+                    st.warning(_sg_unpriced_cap)
                 for rec in add_recs:
                     with st.container(border=True):
                         ac1, ac2 = st.columns([3, 1])
@@ -18855,7 +18994,21 @@ elif page == "📡 Signals & Advice":
                         # best-first, then show the top few. Pull from the cached
                         # _grow_composites bundle first (zero new calls); fall back
                         # to load_all (also cached) for un-scored names.
-                        _div_cands = rec["candidates"]
+                        # Batch 4: a name you already hold is never a redeploy candidate,
+                        # priced or not (the recommendation list was built from the
+                        # priced frame, so a holding that couldn't be priced could
+                        # come back as a "new" name). Unreadable holdings drop nothing
+                        # here; the headline's buy check then holds on that.
+                        _div_cands_all = rec["candidates"]
+                        _div_cands = (
+                            [_x for _x in _div_cands_all if str(_x).strip().upper() not in _sg_held]
+                            if _sg_held is not None else _div_cands_all
+                        )
+                        _sg_not_listed = redeploy_buy_check.not_listed_caption(
+                            [_x for _x in _div_cands_all if _x not in _div_cands],
+                            _sg_fit.get("unpriced") if isinstance(_sg_fit, dict) else None)
+                        if _sg_not_listed:
+                            st.caption(_sg_not_listed)
                         _grow_cache = st.session_state.get("_grow_composites", {}) or {}
                         _div_quality: dict = {}
                         _div_bundles: dict = {}
@@ -18948,11 +19101,27 @@ elif page == "📡 Signals & Advice":
 
                         # Headline: does the sector need have an actionable entry today?
                         _hl = redeploy_headline(_top)
+                        # Batch 4: an "entry" headline is called only when the one buy
+                        # check passes for that name (lane "watchlist": the Signals list
+                        # has no Grow Today pick of its own). The macro calendar (the
+                        # live leg is the costly one) and the journal are read only for
+                        # an entry headline.
+                        _sg_buy_check = None
+                        if _hl["state"] == "entry":
+                            _sg_buy_check = _redeploy_buy_check(
+                                _hl.get("ticker"), _div_bundles.get(_hl.get("ticker")),
+                                lane="watchlist", held_rows=_sg_held_rows, port_df=port_df,
+                                port_risk=_sg_port_risk,
+                                macro_events=_page_macro_events(_sg_syn),
+                                trades=_budget_strict_trades(),
+                                grow_item=redeploy_buy_check.grow_ticker_hold(
+                                    _memo_grow_today(_sg_syn), _hl.get("ticker"),
+                                    **_memo_grow_kw(_sg_syn)))
                         # annotate_add_candidates rows carry no sector: name this rec's.
                         _call = _entry_posture.redeploy_call(
                             {**_hl, "sector": _hl.get("sector") or rec["sector"]},
                             _entry_posture.new_entry_posture(_sg_tone),
-                            bundle=_div_bundles.get(_hl.get("ticker")), site="signals",
+                            site="signals",
                             home_state=_sg_home_state,
                             # C4b (owner rule #14): defer to Grow Today's hold (Home's
                             # Brief when built today, else this page's own read that
@@ -18960,8 +19129,7 @@ elif page == "📡 Signals & Advice":
                             grow_hold=tone_freshness.redeploy_grow_hold(
                                 _entry_posture.home_grow_hold(_sg_syn, _today_et().isoformat()),
                                 _sg_tone, _today_et()),
-                            # C3b (Q9): imminent / unconfirmed earnings is not an entry call.
-                            today=_today_et())
+                            buy_check=_sg_buy_check)
                         _own_pick = f" or pick your own {rec['sector']} name" if _call["invite_own_pick"] else ""
                         if _call["text"] is not None and not _call["entry_called"]:
                             {"success": st.success, "info": st.info}.get(
@@ -23890,7 +24058,12 @@ elif page == "🥧 Portfolio Overview":
             _rb_add_verdicts[_rb_tku] = _sizing_path.held_add_verdict(
                 _rb_tku, _rb_grow, brief_date=_get_or_offline(_rb_memo, "date"),
                 today=_today_et(), brief_epoch=_get_or_offline(_rb_memo, "epoch"),
-                epoch=_coord_epoch())
+                epoch=_coord_epoch(),
+                # HomeBundleAddAge: same age leg as 📈 Analysis (an old "add" reads
+                # "unknown" and the row shows the reason).
+                home_ctx=_get_or_offline(
+                    _get_or_offline(_rb_memo, "bundle"), "_market_context"),
+                now_et=_now_et())
 
         # EW C4: a trim row for a name today's Act Today already sells is a
         # deferred row (no share count of its own). The sells are read from the
@@ -27754,7 +27927,12 @@ elif page == "📈 Analysis":
                 _an_add_v[_t] = _sizing_path.held_add_verdict(
                     _t, _an_grow, brief_date=_get_or_offline(_an_memo, "date"),
                     today=_today_et(), brief_epoch=_get_or_offline(_an_memo, "epoch"),
-                    epoch=_coord_epoch())
+                    epoch=_coord_epoch(),
+                    # HomeBundleAddAge: an "add" older than Home's usable read
+                    # (the memo's market context carries the build time) is "unknown".
+                    home_ctx=_get_or_offline(
+                        _get_or_offline(_an_memo, "bundle"), "_market_context"),
+                    now_et=_now_et())
                 _an_entry[_t] = _sizing_path.analysis_offer_held_add(
                     _an_entry[_t], _an_add_v[_t])
             elif _an_sold and str(_t).strip().upper() in _an_sold:
@@ -33483,8 +33661,17 @@ elif page == "📒 Trade Journal":
         # Held-today awareness (shared new-entry check): today's Watchlist plan
         # says this name is held back from a new entry. Never blocks or alters
         # the trade; None (cache not built / not today's / not held) says nothing.
+        # Batch 4 (JournalNoteFitHolds): also Grow Today's own hold of this name, or its
+        # whole-day hold, when Home's Brief is today's and the current book's (both
+        # helpers return None otherwise).
+        _pb_memo = _get_or_offline(st.session_state, "_home_synth_cache")
+        _pb_grow = _memo_grow_today(_pb_memo)
         _pb_hold_note = _entry_elig.journal_hold_note(
-            _pb_ticker, st.session_state.get("_wl_held_cache"), _today_et().isoformat())
+            _pb_ticker, st.session_state.get("_wl_held_cache"), _today_et().isoformat(),
+            grow_hold=redeploy_buy_check.grow_ticker_hold(
+                _pb_grow, _pb_ticker, **_memo_grow_kw(_pb_memo)),
+            grow_entry_hold=redeploy_buy_check.grow_day_hold(
+                _pb_grow, **_memo_grow_kw(_pb_memo)))
         if _pb_hold_note:
             st.caption(_pb_hold_note.replace("$", "\\$"))
         # Same-day sell awareness (SoldTodayLeak, C5-B / QB3): a note when this ticker was
@@ -47920,7 +48107,7 @@ When a single sector grows past the **35% hard cap** (or approaches the **25% wa
 
 **Trim first — how much, and why.** It lists your holdings in that sector **weakest-conviction first** (by the engine's composite score), and for each shows the *basis* so a single number never proposes a trim blind: the composite's four pillars (**technical · business quality · valuation · sentiment**), its **recent momentum** (1-week / 1-month), and which pillar is holding the score down. It then turns the headline target into a plan that **adds up** — fully exit the weakest names, partial-trim the last — showing the **$ · % · ≈shares** to sell each and a 🧾 flag for whether the sale **realizes a gain or a loss**; the trims sum to the amount that brings the sector back under the warn line **even if you keep the proceeds as cash** (sized on what stays invested after the sale, so it is larger than a plan that assumes you buy something else with the money; the header shows the dollars and what share of today's invested holdings that is). If other 🔴 Act Today calls sell names outside the sector the same day, a line says the plan was sized before those sales and to re-check once they are logged.
 
-**Where to redeploy — optional, engine-vetted, correlation-checked.** Redeploying is your choice: the trim above already brings the sector to the warn level if you keep the cash, and a line under this heading says where the sector would land if you put all of it into other sectors. For your **under-represented** sectors it names real tickers to consider, scored on the **same Composite ≥ 65 Buy gate** used everywhere else; names that clear both that gate and an R:R of at least 2:1 are listed first, so if any scanned name is an entry, at least one is always shown; the headline calls a name "a genuine entry" only when one of the names shown also has an **R:R of at least 2:1**, the minimum the Watchlist uses for an entry (otherwise it names the top scorer and why it isn't confirmed: R:R below 2:1, R:R not positive at today's price, or R:R not computable). **The headline only calls an entry on a bull day:** on a mixed day it says the name clears on its own numbers but 🏠 Grow Today makes today's buy calls (⏸), and whenever 🏠 Grow Today is holding every new entry (the market move couldn't be read, or it's before the open or a weekend / holiday and the move on screen is the last session's; since 2026-11-27) it says so and when the hold clears (⏸) instead of calling an entry, on a down day it says new entries are deferred (🛡️ Protect Mode), and if the market tone couldn't be read or the name's data is stale it says the entry isn't confirmed (⚠️); when the market read is available, a line under the headline says where it came from. Each name is annotated with its **correlation to your actual book** (🟢 genuine diversifier → 🔴 moves with what you already own) so you can pick a name that truly spreads risk — plus your saved analyst research as an awareness note. **▶ Analyze** jumps to the full scorecard to trade from there. Each sector's **Gap to 10% target** figure is how far that sector sits below its target in dollars of your book, not a buy size: size any buy on 📈 Analysis.
+**Where to redeploy — optional, engine-vetted, correlation-checked.** Redeploying is your choice: the trim above already brings the sector to the warn level if you keep the cash, and a line under this heading says where the sector would land if you put all of it into other sectors. For your **under-represented** sectors it names real tickers to consider, scored on the **same Composite ≥ 65 Buy gate** used everywhere else; names that clear both that gate and an R:R of at least 2:1 are listed first, so if any scanned name is an entry, at least one is always shown; the headline calls a name "a genuine entry" only when one of the names shown also has an **R:R of at least 2:1**, the minimum the Watchlist uses for an entry (otherwise it names the top scorer and why it isn't confirmed: R:R below 2:1, R:R not positive at today's price, or R:R not computable). **The headline only calls an entry on a bull day:** on a mixed day it says the name clears on its own numbers but 🏠 Grow Today makes today's buy calls (⏸), and whenever 🏠 Grow Today is holding every new entry (the market move couldn't be read, or it's before the open or a weekend / holiday and the move on screen is the last session's; since 2026-11-27) it says so and when the hold clears (⏸) instead of calling an entry, on a down day it says new entries are deferred (🛡️ Protect Mode), and if the market tone couldn't be read or the name's data is stale it says the entry isn't confirmed (⚠️). Since 2026-11-29 the headline also runs, on the name it calls, the buy checks 🏠 Grow Today and the 📋 Watchlist use: the portfolio-beta check, a high-impact macro event for its sector (or a macro calendar that couldn't be read), negative news, earnings, a sale of that name today (or a trade journal that couldn't be read), a sector in which one of your holdings couldn't be priced, and Grow Today holding that name today; if any of them holds, or a check couldn't run, it says which and when it clears (⚠️) instead of calling an entry. 📡 Signals' Add for Diversification headline works the same way; when the market read is available, a line under the headline says where it came from. Each name is annotated with its **correlation to your actual book** (🟢 genuine diversifier → 🔴 moves with what you already own) so you can pick a name that truly spreads risk — plus your saved analyst research as an awareness note. **▶ Analyze** jumps to the full scorecard to trade from there. Each sector's **Gap to 10% target** figure is how far that sector sits below its target in dollars of your book, not a buy size: size any buy on 📈 Analysis.
 
 **It advises; you decide.** The engine's conviction score sets the order (on the redeploy list, names that also clear the 2:1 R:R come first); correlation and analyst data only *annotate* (they never re-rank or gate). When a sector *must* be cut there are two honest schools — **trim the laggard** (momentum) or **take profit on the runner** (rebalance) — and the card names both and leaves the final call to you. Nothing is auto-sold.
 
@@ -48208,7 +48395,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
 - **📄 Reports** — every report in one place: **📈 Performance Review** (opens first: a point-in-time return-vs-SPY / recs-and-gates / trade-behavior / leverage-and-risk-drift snapshot for a picked period), the **🗓️ Weekly Debrief** (an AI narrative of the week), the **🧭 Monthly Decision Review (AI)** (is the engine picking well, and do you act on what it surfaces) and the **🧾 Tax Report** (realized short-term/long-term gains by tax year, wash-sale flags). Performance Review and Tax Report are owner-only and have CSV/Markdown export; the two AI reports are also open to a read-only viewer.
 - **🔍 Market Scanner** — scans the universe for momentum/breakout candidates.
-- **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available — open 🏠 Home) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold. The Earnings column shows the checked date: a date that has passed with no confirmed next one reads **Unconfirmed**, never as an upcoming report, and a warning says so under that ticker's earnings line.
+- **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available, which includes a 🏠 Home market read 30 minutes or more old or from an earlier session — use 🔄 Refresh Signals on 🏠 Home to rebuild it) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold. The Earnings column shows the checked date: a date that has passed with no confirmed next one reads **Unconfirmed**, never as an upcoming report, and a warning says so under that ticker's earnings line.
 - **⚖️ Compare** — side-by-side comparison of multiple tickers.
 - **📋 Watchlist** — names you're tracking, with enter-now flags. Defaults to a **🎯 Actionable** filter (just the Enter Now / Near Entry names) rather than showing everything at once — other chips (Hold / Waiting / Remove / All), a ticker search box, and a sort dropdown are there to look further. Old, forgotten names that just became actionable get a "👁️ actionable again" callout. A name that says Enter Now but that you **sold today** shows a "Sold Today" warning instead of the entry card; it comes back the next day if the setup still qualifies. If your trade journal couldn't be read, the page can't tell which names you sold today, so it holds every new entry under an amber **Trade journal couldn't be read** box and re-checks each time you open the page; the morning email lists no name as Ready to Enter on such a run. A well-scored name whose R:R is below 2:1 shows as **Near Entry**, and its card says R:R is below the 2:1 minimum and, when its target is an analyst target, the price it would need to pull back to for R:R to reach 2:1: set a price alert there (an estimate, not a buy order; if price gets there the app re-checks everything before calling an entry). The entry zone on this page is built around the price the card shows, so the 2:1 R:R check is what stops you overpaying. A **Ready to Enter** card can carry a soft caption noting the sector was classified only from the data provider's own label (the ticker isn't on the curated sector map) — the sector-cap check still ran, just against a less exact bucket. A name whose next earnings date couldn't be confirmed (Yahoo's date has passed and no calendar shows the next one) is held back under **Earnings date unconfirmed**, the same hold Grow Today applies, until the date is confirmed.
 - **🧵 Thesis** — read-only consolidation of five features per ticker: your saved **Thesis** (what you believed at entry), **F-1 Review** (AI verdict: Intact / Weakening / Broken), **Thesis Red Team** (erosion score + counter-evidence), **Multi-Agent Debate** (Bull/Bear/Judge verdict), **Analyst Coverage** (saved research + consensus), and **Pre-Mortem** (your stated risk case + breached triggers). Every evidence line carries a **provenance tag** (📊 fact / 🧮 derived / 🏦 analyst opinion / 🤖 AI inference / 🖊 your words) so you always know what kind of claim you're looking at. Missing data is disclosed honestly (e.g. "No debate on record," "Erosion not computed today") rather than silently omitted. A **tension banner** surfaces when the engine composite, F-1 verdict, analyst consensus, and debate verdict genuinely disagree with each other — awareness only, never a gate. **"What changed since last review"** now shows a real diff comparing your two most recent evidence snapshots, reporting material composite moves, erosion shifts, analyst price-target cuts, newly-saved research, market-regime changes, and F-1 verdict changes; when insufficient history exists or no change crossed a threshold, it discloses that honestly instead. Awareness only; never gates or recommends.
@@ -48220,7 +48407,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the exact dollar figure needed to trim your top contributor back to target (not a rough percentage), discloses whether that trim also improves or worsens your margin/leverage exposure (a margin-funded ADD can make the beta *number* look better while your actual exposure against your equity gets *worse* — the app now says so explicitly), and — inside a **"📊 Rank Defensive-Beta Candidates"** expander — ranks real defensive-sector candidates by how much beta relief they'd actually provide, disclosing (never hiding) when a candidate is below the app's normal Buy gate or structurally can't reach target at all. It never issues a buy call below that gate — ranking and disclosure only, the decision stays yours.
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
 - **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says sell at the next open"); an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a trim card for a danger-tier correlated pair you hold, when both names are scored). If the correlation sample behind a pair is too thin or couldn't be confirmed, no trim is recommended — the pair appears under **Correlated pairs — trim withheld** instead, and the Daily Brief keeps add-to-winner suggestions on both names paused. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
-- **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact.
+- **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
 - **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a verdict, concrete findings, and one next move. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail).
 - **🔔 Catalyst Watch** — three tabs: **📋 Positions** and **📡 Radar** (upcoming earnings for held + watchlist + sector names — awareness, not a buy signal), plus **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite — still awareness only, never a buy recommendation).

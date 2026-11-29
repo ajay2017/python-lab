@@ -588,3 +588,12 @@ def test_pin_unavailable_tone_dict_literals_carry_a_why():
                 assert "why" in keys and "home_read_at" in keys, node.lineno
     assert seen >= 4
 
+
+
+def test_clock_text_is_the_public_et_clock():
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from stock_analyzer import tone_freshness as tf
+    assert tf.clock_text(datetime(2026, 12, 8, 9, 40, tzinfo=ZoneInfo("America/New_York"))) == "9:40 AM"
+    assert tf.clock_text(datetime(2026, 12, 8, 18, 5, tzinfo=timezone.utc)) == "1:05 PM"
+    assert tf.clock_text(None) is None

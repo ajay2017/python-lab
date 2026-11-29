@@ -27,7 +27,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.daily_briefing import _grow_today
 from tests._ast_cache import parse_file_cached
-from tests.conftest import make_port_df
+from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_daily_briefing import _etf_candidate, _scanner_df
 from tests.test_grow_today_golden import (
     _PCT,
@@ -333,7 +333,7 @@ def test_add_with_g06_alone_is_beta_blocked_paused_and_ledgered():
     assert item["reason"].startswith("Add paused — portfolio beta.")
     assert item["clears_when"]
     v = sizing_path.held_add_verdict(
-        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1)
+        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1, **fresh_home_kw())
     assert v["state"] == "paused"
     assert v["reason"] == item["reason"]
     rows = gate_ledger.build_suppression_rows(
@@ -383,7 +383,7 @@ def test_beta_unknown_add_rides_entry_held_adds_with_no_ledger_row():
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
     assert [r for r in rows if r["ticker"] == "ZADDOK"] == []
     v = sizing_path.held_add_verdict(
-        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1)
+        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1, **fresh_home_kw())
     assert v["state"] == "paused"
 
 

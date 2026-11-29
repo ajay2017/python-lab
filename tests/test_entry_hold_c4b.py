@@ -26,7 +26,7 @@ from stock_analyzer.daily_briefing import _grow_today, build_daily_briefing
 from stock_analyzer.providers import yfinance_provider as yp
 from tests import test_cron_daily_budget as _bud
 from tests import test_grow_today_golden as golden
-from tests.conftest import make_port_df
+from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_daily_briefing import _etf_candidate
 from tests._ast_cache import parse_file_cached, source_segment
 
@@ -391,7 +391,8 @@ def test_an_available_day_still_writes_rows_when_a_gate_fires():
 # ═════════════════════ readers of grow["tone"] ════════════════════════════════
 def _hv(grow):
     return sizing_path.held_add_verdict(
-        "ZADDOK", grow, brief_date="2026-10-15", today="2026-10-15", brief_epoch=1, epoch=1)
+        "ZADDOK", grow, brief_date="2026-10-15", today="2026-10-15", brief_epoch=1, epoch=1,
+        **fresh_home_kw())
 
 
 def test_held_add_verdict_with_a_hold_says_why_not_adds_only_on_up_day():
@@ -822,6 +823,12 @@ def _headline():
     return {"state": "entry", "ticker": "AAA", "sector": "Tech", "score": 70.0, "rr": 2.5}
 
 
+# A passing `redeploy_buy_check.decide` result for the headline's ticker (Batch 4:
+# an entry is called only with one).
+_BC_PASS = {"ticker": "AAA", "state": "pass", "binding": None, "holds": [],
+            "unchecked": [], "sentence": "", "clears_when": ""}
+
+
 def test_redeploy_call_defers_to_a_grow_hold_for_open_and_flat_postures():
     hold = tf.grow_entry_hold(_mc(_et(2026, 11, 25, 8, 0)), date(2026, 11, 25))
     for tone in ("bull", "flat"):
@@ -837,8 +844,9 @@ def test_redeploy_call_defers_to_a_grow_hold_for_open_and_flat_postures():
 
 def test_redeploy_call_without_a_hold_is_unchanged_and_bear_keeps_protect_mode():
     posture = ep.new_entry_posture(_ts(_et(2026, 11, 25, 10, 0)))
-    assert ep.redeploy_call(_headline(), posture)["entry_called"] is True
-    assert ep.redeploy_call(_headline(), posture, grow_hold=None)["entry_called"] is True
+    assert ep.redeploy_call(_headline(), posture, buy_check=_BC_PASS)["entry_called"] is True
+    assert ep.redeploy_call(_headline(), posture, grow_hold=None,
+                            buy_check=_BC_PASS)["entry_called"] is True
     hold = tf.grow_entry_hold(_mc(_et(2026, 11, 25, 8, 0)), date(2026, 11, 25))
     bear = ep.new_entry_posture(_ts(_et(2026, 11, 25, 8, 0), tone="bear", pct=-2.0))
     out = ep.redeploy_call(_headline(), bear, grow_hold=hold)
@@ -951,4 +959,5 @@ def test_home_site_parity_hold_and_tone_from_one_preopen_build_still_hold():
 def test_signals_stale_home_hold_no_longer_defers_the_headline_after_the_open():
     posture = ep.new_entry_posture(_ts(_et(2026, 11, 25, 10, 0)))
     hold = tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 25, 10, 0)), _D)
-    assert ep.redeploy_call(_headline(), posture, grow_hold=hold)["entry_called"] is True
+    assert ep.redeploy_call(_headline(), posture, grow_hold=hold,
+                            buy_check=_BC_PASS)["entry_called"] is True

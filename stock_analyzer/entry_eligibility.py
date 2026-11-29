@@ -734,33 +734,69 @@ def held_budget_footer(em_line, allocs) -> str:
     return base + " Not counted against today's new-position budget."
 
 
+# NEAR_ENTRY card `suppression_kind`s that are a portfolio-fit hold (Batch 4,
+# JournalNoteFitHolds): G-05 sector, G-06 beta, and the fit / beta / sector
+# abstentions. G-13 "rr" is excluded (a missing R:R, not a hold on the name).
+_FIT_HELD_KINDS = frozenset({"sector", "beta", "sector_unknown", "fit_unknown",
+                             "beta_unknown", "fit_unpriced"})
+
+
 def watchlist_held_cache(recs, day_iso) -> "dict | None":
-    """``{"day", "held": {TICKER: hold_reason}}`` over the ENTRY_HELD cards, or
-    None when there are no recs to read (the page couldn't build them -- never
-    ``{}`` for failure; an empty ``held`` means checked, nothing held)."""
+    """``{"day", "held": {TICKER: hold_reason}}`` over the ENTRY_HELD cards plus the
+    NEAR_ENTRY cards a portfolio-fit hold downgraded (``suppression_kind`` in
+    ``_FIT_HELD_KINDS``; reason = the card's ``portfolio_caution``), or None when there
+    are no recs to read (the page couldn't build them -- never ``{}`` for failure; an
+    empty ``held`` means checked, nothing held)."""
     if recs is None:
         return None
     held = {}
     for r in recs:
-        if isinstance(r, dict) and r.get("action") == "ENTRY_HELD":
+        if not isinstance(r, dict):
+            continue
+        if r.get("action") == "ENTRY_HELD":
             held[str(r.get("ticker", "")).upper()] = (
                 r.get("hold_reason") or "held by the shared entry check")
+        elif (r.get("action") == "NEAR_ENTRY"
+                and r.get("suppression_kind") in _FIT_HELD_KINDS):
+            held.setdefault(str(r.get("ticker", "")).upper(),
+                            r.get("portfolio_caution") or "held by the portfolio-fit check")
     return {"day": day_iso, "held": held}
 
 
-def journal_hold_note(ticker, held_cache, today_iso) -> "str | None":
+def _note_reason(text) -> str:
+    """A hold reason as it reads inside "— <reason>.": no trailing period."""
+    return str(text if text is not None else "").strip().rstrip(".").strip()
+
+
+def journal_hold_note(ticker, held_cache, today_iso, *, grow_hold=None,
+                      grow_entry_hold=None) -> "str | None":
     """Trade Journal BUY-confirm awareness: 'Note: X is held today — <reason>.'
-    None when the cache is unreadable / not today's / the ticker isn't held --
-    it never claims "not held" and never blocks."""
-    if not isinstance(held_cache, dict) or held_cache.get("day") != today_iso:
-        return None
-    held = held_cache.get("held")
-    if not isinstance(held, dict):
-        return None
+    None when nothing applies -- it never claims "not held" and never blocks.
+
+    Sources, first match wins: (1) the 📋 Watchlist's held-today cache
+    (``held_cache``; unreadable / not today's / the ticker absent = no match);
+    (2) ``grow_hold`` -- Grow Today's own hold of this ticker, a dict with ``reason``
+    (``redeploy_buy_check.grow_ticker_hold``): "Note: X is held in today's 🏠 Grow
+    Today — <reason>."; (3) ``grow_entry_hold`` -- Grow Today's whole-day hold, a dict
+    with ``reason`` (``redeploy_buy_check.grow_day_hold``): "Note: 🏠 Grow Today is
+    holding new buys today — <reason>.".
+
+    The two Grow Today arguments are used as passed: this function cannot see the
+    brief's date or epoch, so the CALLER passes them only when the brief's date and
+    coordination epoch are today's (both ``redeploy_buy_check`` helpers return None
+    otherwise). Existing callers that pass neither read as before."""
     tk = str(ticker or "").upper()
-    if tk not in held:
-        return None
-    return f"Note: {tk} is held today — {held[tk]}."
+    if isinstance(held_cache, dict) and held_cache.get("day") == today_iso:
+        held = held_cache.get("held")
+        if isinstance(held, dict) and tk in held:
+            return f"Note: {tk} is held today — {_note_reason(held[tk])}."
+    if isinstance(grow_hold, dict) and grow_hold.get("reason"):
+        return (f"Note: {tk} is held in today's 🏠 Grow Today — "
+                f"{_note_reason(grow_hold['reason'])}.")
+    if isinstance(grow_entry_hold, dict) and grow_entry_hold.get("reason"):
+        return ("Note: 🏠 Grow Today is holding new buys today — "
+                f"{_note_reason(grow_entry_hold['reason'])}.")
+    return None
 
 
 def emailed_then_held_line(card, allocs, alloc_times) -> "str | None":

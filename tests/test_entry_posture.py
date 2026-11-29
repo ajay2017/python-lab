@@ -55,6 +55,34 @@ def _headline(state):
     }[state]
 
 
+def _bc_pass(t="XYZ"):
+    """A passing ``redeploy_buy_check.decide`` result (the shape redeploy_call reads)."""
+    return {"ticker": t, "state": "pass", "binding": None, "holds": [], "unchecked": [],
+            "sentence": "", "clears_when": ""}
+
+
+def _bc_held(check, t="XYZ", **kw):
+    """A held result whose binding leg is ``check`` (kw fills the leg)."""
+    leg = {"check": check, "reason": kw.pop("reason", "r"), "sentence": kw.pop("sentence", "s."),
+           "clears_when": kw.pop("clears_when", ""), "gate_value": kw.pop("gate_value", None)}
+    return {"ticker": t, "state": "held", "binding": leg, "holds": [leg], "unchecked": [],
+            "sentence": leg["sentence"], "clears_when": leg["clears_when"]}
+
+
+def _decide_for(**over):
+    """A real ``redeploy_buy_check.decide`` result for XYZ (clean inputs, ``over`` replaces
+    any)."""
+    from stock_analyzer import buy_check_state, redeploy_buy_check
+    pdf = make_port_df([_winner()])
+    kw = dict(ticker="XYZ", bundle={}, port_df=pdf, macro_map={"sectors": set(), "reasons": {}},
+              trades_read=True, sold_today=set(), held={"AAA"},
+              beta_fit={"portfolio_beta": 1.0, "fit_state": buy_check_state.fit_state(
+                  [{"Ticker": "AAA", "Shares": 1}], pdf)},
+              news_items=[], today=_TODAY, grow_item=None, lane="pick")
+    kw.update(over)
+    return redeploy_buy_check.decide(**kw)
+
+
 def _legacy_text(score, rr, t="XYZ", sec="Energy"):
     return (
         f"**{t}** ({sec}) clears the Buy gate "
@@ -172,15 +200,15 @@ def test_entry_called_only_for_entry_on_open(state, kind):
 
 def test_open_no_bundle_is_exact_legacy_text():
     c = _cand(score=COMPOSITE_BUY + 8, rr=RR_ENTRY_MIN + 0.8)
-    call = redeploy_call(redeploy_headline([c]), _post("open"))
+    call = redeploy_call(redeploy_headline([c]), _post("open"), buy_check=_bc_pass())
     assert call["entry_called"] is True
     assert call["level"] == "success" and call["icon"] == "🎯"
     assert call["invite_own_pick"] is True
     assert call["text"] == _legacy_text(c["score"], c["rr"])
 
 
-def test_open_clean_bundle_still_calls_entry():
-    call = redeploy_call(_headline("entry"), _post("open"), bundle={})
+def test_open_passing_buy_check_calls_entry():
+    call = redeploy_call(_headline("entry"), _post("open"), buy_check=_bc_pass())
     assert call["entry_called"] is True
 
 
@@ -196,7 +224,7 @@ def test_boundaries_by_posture(kind):
     assert redeploy_call(below, _post(kind))["entry_called"] is False
 
     edge = redeploy_headline([_cand(score=COMPOSITE_BUY, rr=RR_ENTRY_MIN)])
-    assert redeploy_call(edge, _post(kind))["entry_called"] is (kind == "open")
+    assert redeploy_call(edge, _post(kind), buy_check=_bc_pass())["entry_called"] is (kind == "open")
 
     rr_low = redeploy_headline([_cand(score=COMPOSITE_BUY + 5, rr=RR_ENTRY_MIN - 0.01)])
     assert redeploy_call(rr_low, _post(kind))["entry_called"] is False
@@ -216,7 +244,7 @@ def test_flat_day_is_not_a_second_composite_bar():
 # ── data-trust hold (bull day) ──────────────────────────────────────────────
 def test_stale_bundle_withholds_on_open():
     call = redeploy_call(_headline("entry"), _post("open"),
-                         bundle={"stale_as_of": "2026-10-28"})
+                         buy_check=_decide_for(bundle={"stale_as_of": "2026-10-28"}))
     assert call["entry_called"] is False and call["invite_own_pick"] is False
     assert call["level"] == "warning"
     assert "cached data" in call["text"]
@@ -225,7 +253,7 @@ def test_stale_bundle_withholds_on_open():
 def test_old_fundamentals_withhold_on_open():
     call = redeploy_call(
         _headline("entry"), _post("open"),
-        bundle={"fund_cache_age_days": GROW_TODAY_MAX_FUND_AGE_DAYS + 1})
+        buy_check=_decide_for(bundle={"fund_cache_age_days": GROW_TODAY_MAX_FUND_AGE_DAYS + 1}))
     assert call["entry_called"] is False and call["level"] == "warning"
     assert "genuine" not in call["text"]
 
@@ -237,7 +265,8 @@ class _BadBundle:
 
 def test_hold_check_failure_is_its_own_branch_not_unknown_tone():
     for b in ("junk", _BadBundle()):
-        call = redeploy_call(_headline("entry"), _post("open"), bundle=b)
+        call = redeploy_call(_headline("entry"), _post("open"),
+                             buy_check=_decide_for(bundle=b))
         assert call["entry_called"] is False and call["level"] == "warning"
         assert "tone couldn't be read" not in call["text"]
         assert "data couldn't be checked" in call["text"]
@@ -248,7 +277,7 @@ def test_hold_check_failure_is_its_own_branch_not_unknown_tone():
 def test_no_sector_never_prints_none(kind):
     h = {**_headline("entry"), "sector": None}
     for b in (None, {"stale_as_of": "2026-10-28"}, "junk"):
-        call = redeploy_call(h, _post(kind), bundle=b)
+        call = redeploy_call(h, _post(kind), buy_check=_decide_for(bundle=b))
         if call["text"] is not None:
             assert "None" not in call["text"] and "()" not in call["text"]
             assert call["text"].count("(") == call["text"].count(")")
@@ -299,7 +328,12 @@ def test_malformed_inputs_never_raise_and_withhold():
             if call["entry_called"]:
                 assert isinstance(h, dict) and h.get("score") is not None
     assert redeploy_call(_headline("entry"), None)["entry_called"] is False
-    assert redeploy_call(_headline("entry"), _post("open"), bundle="junk")["entry_called"] is False
+    assert redeploy_call(_headline("entry"), _post("open"),
+                         buy_check=_decide_for(bundle="junk"))["entry_called"] is False
+    for bad in (None, "x", 5, [], {}, {"ticker": "XYZ"}, {"ticker": "XYZ", "state": "weird"},
+                {"ticker": "OTHER", "state": "pass"}):
+        assert redeploy_call(_headline("entry"), _post("open"),
+                             buy_check=bad)["entry_called"] is False
 
 
 def test_source_line_only_when_tone_readable():
@@ -428,7 +462,7 @@ def test_home_today_nan_pct_never_falls_back_to_live():
 def test_entry_text_rr_never_rounds_across_favourable_edge():
     from stock_analyzer.constants import RR_FAVOURABLE_MIN
     h = redeploy_headline([_cand(rr=RR_FAVOURABLE_MIN - 0.04)])
-    call = redeploy_call(h, _post("open"))
+    call = redeploy_call(h, _post("open"), buy_check=_bc_pass())
     assert call["entry_called"] is True
     assert f"R:R {RR_FAVOURABLE_MIN - 0.04:.2f}:1" in call["text"]
     assert f"R:R {RR_FAVOURABLE_MIN:.1f}:1" not in call["text"]

@@ -25,7 +25,7 @@ from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
 )
 from stock_analyzer.daily_briefing import _grow_today, _position_size_for_render
-from tests.conftest import make_port_df
+from tests.conftest import fresh_home_kw, make_port_df
 
 pytestmark = pytest.mark.fast
 
@@ -369,7 +369,7 @@ _TODAY = date(2026, 10, 19)
 
 def _v(grow, ticker="MRVL", brief_date=_TODAY, today=_TODAY, brief_epoch=3, epoch=3):
     return sp.held_add_verdict(ticker, grow, brief_date=brief_date, today=today,
-                               brief_epoch=brief_epoch, epoch=epoch)
+                               brief_epoch=brief_epoch, epoch=epoch, **fresh_home_kw())
 
 
 def test_pause_bucket_list_matches_the_module():

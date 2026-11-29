@@ -24,12 +24,14 @@ from __future__ import annotations
 import math
 
 from stock_analyzer import risk
+from stock_analyzer import tone_freshness
 from stock_analyzer.constants import (
     ADD_WINNER_MIN_GAP_PCT,
     COMPOSITE_BUY,
     NET_CAPITAL_POSITION_CAP_PCT,
     RISK_PCT_PER_TRADE,
     SINGLE_NAME_CEILING,
+    TONE_HOME_READ_MAX_AGE_MINUTES,
 )
 
 
@@ -281,6 +283,8 @@ _PAUSE_BUCKETS = (
 )
 
 _UNKNOWN_REASON = "Grow Today's add call for today isn't available — open 🏠 Home to build it."
+_FAILED_READ_REASON = ("Grow Today couldn't read the market for this build, so its add call "
+                       "isn't available — use 🔄 Refresh Signals on 🏠 Home to rebuild it.")
 
 
 # G-01: `risk_blocked_adds[].reason` is the risk-rec TYPE, not a sentence.
@@ -314,11 +318,39 @@ def _verdict(state, reason, gate_id=None, item=None) -> dict:
     return {"state": state, "reason": reason, "gate_id": gate_id, "item": item}
 
 
-def held_add_verdict(ticker, grow, *, brief_date, today, brief_epoch, epoch) -> dict:
+def _add_age_reason(home_state: dict) -> str:
+    """Why an "add" older than Home's usable read is not offered (HomeBundleAddAge)."""
+    st = home_state.get("state")
+    if st == tone_freshness.STATE_AGED:
+        clock = tone_freshness.clock_text(home_state.get("read_at"))
+        when = f"from {clock} ET, " if clock else ""
+        return (f"Grow Today's add call is {when}more than "
+                f"{TONE_HOME_READ_MAX_AGE_MINUTES:g} minutes old — use 🔄 Refresh Signals "
+                "on 🏠 Home to rebuild it.")
+    if st == tone_freshness.STATE_OTHER_SESSION:
+        return ("Grow Today's add call is from an earlier session — use 🔄 Refresh "
+                "Signals on 🏠 Home to rebuild it.")
+    return ("Grow Today's add call has no readable build time — use 🔄 Refresh Signals "
+            "on 🏠 Home to rebuild it.")
+
+
+def held_add_verdict(ticker, grow, *, brief_date, today, brief_epoch, epoch,
+                     home_ctx, now_et) -> dict:
     """What Grow Today decided today about adding to this held name.
 
     State: "add" | "paused" | "not_called" | "unknown". Read-only over the raw
     `grow_today` dict. Never raises (any failure -> "unknown").
+
+    HomeBundleAddAge: `home_ctx` is the memo's `_market_context` (its `tone_read_at`
+    is the build time) and `now_et` an aware ET datetime. After the date and epoch
+    legs an "add" is downgraded to "unknown" (the add call isn't current: use Refresh
+    Signals on Home to rebuild it) unless
+    `tone_freshness.home_read_state(home_ctx, True, now_et)` is usable (under TONE_HOME_READ_MAX_AGE_MINUTES old, the same session; the
+    comparison stays in that module). A missing / non-dict `home_ctx` or a missing
+    read time downgrades too. "paused" and "not_called" pass through unchanged (a
+    stale pause only withholds a size); a FAILED read (Home's own S&P read failed)
+    reads the existing `entry_hold` below when the brief carries one, else "unknown"
+    (no add is offered, and the tone legs never call a listed add "not a candidate").
     """
     try:
         if not isinstance(grow, dict):
@@ -353,7 +385,18 @@ def held_add_verdict(ticker, grow, *, brief_date, today, brief_epoch, epoch) -> 
 
         it = _find("add_positions")
         if it is not None:
-            return _verdict("add", "Grow Today's add call today", None, it)
+            hs = (tone_freshness.home_read_state(home_ctx, True, now_et)
+                  if isinstance(home_ctx, dict)
+                  else {"state": tone_freshness.STATE_NO_READ_TIME, "read_at": None})
+            if hs["state"] == tone_freshness.STATE_USABLE:
+                return _verdict("add", "Grow Today's add call today", None, it)
+            if hs["state"] != tone_freshness.STATE_FAILED:
+                return _verdict("unknown", _add_age_reason(hs))
+            # FAILED (Home's own market read failed): no add is offered. With an
+            # `entry_hold` the reading below names the hold; without one the tone legs
+            # would call a listed add "not a candidate", which is false: unknown.
+            if not isinstance(grow.get("entry_hold"), dict):
+                return _verdict("unknown", _FAILED_READ_REASON)
 
         # Buy-check C4b: Grow Today held every entry today (market move unread /
         # not today's session): no add was called, and the tone it carries ("flat")

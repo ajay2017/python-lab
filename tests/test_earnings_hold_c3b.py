@@ -26,10 +26,10 @@ from stock_analyzer import constants as C
 from stock_analyzer import earnings_date as ed
 from stock_analyzer import entry_eligibility as ee
 from stock_analyzer import entry_posture as ep
-from stock_analyzer import evening_debrief, gate_ledger, grow_dropoff, sizing_path, trim_sizing
+from stock_analyzer import evening_debrief, gate_ledger, grow_dropoff, redeploy_buy_check, sizing_path, trim_sizing
 from stock_analyzer.daily_briefing import _earnings_unconfirmed_items, _grow_today
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation
-from tests.conftest import make_port_df
+from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_beta_gate_grow_today import (
     HIGH_BOOK,
     HIGH_TICK,
@@ -517,7 +517,8 @@ def test_an_add_with_an_unconfirmed_date_rides_entry_held_adds_and_is_paused():
     assert item["check"] == "earnings_unknown" and item["gate_id"] is None
     assert [h["check"] for h in item["holds"]] == ["earnings_unknown"]
     v = sizing_path.held_add_verdict(
-        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1)
+        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1,
+        **fresh_home_kw())
     assert v["state"] == "paused" and v["reason"] == item["reason"]
     rows = gate_ledger.build_suppression_rows(
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
@@ -550,7 +551,8 @@ def test_a_high_beta_add_held_only_by_the_stamp_is_g06_not_entry():
         grow, rec_date=_TODAY, source="app", tone="bull", sp500_pct=0.8)
     assert any(r["ticker"] == "ZADDOK" and r["gate_id"] == "G-06g" for r in rows)
     v = sizing_path.held_add_verdict(
-        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1)
+        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1,
+        **fresh_home_kw())
     assert v["state"] == "paused"
 
 
@@ -632,8 +634,19 @@ _HL = {"state": "entry", "ticker": "CRWD", "sector": "Tech", "score": 80.0, "rr"
 _BULL_POSTURE = ep.new_entry_posture(BULL)
 
 
+def _bc(bundle, today=TODAY):
+    """The real `redeploy_buy_check.decide` result for CRWD with every other leg clean
+    (an empty book, a clear macro map, nothing sold, no headlines)."""
+    return redeploy_buy_check.decide(
+        ticker="CRWD", bundle=bundle, port_df=None,
+        macro_map={"sectors": set(), "reasons": {}}, trades_read=True, sold_today=set(),
+        held=set(), beta_fit={"portfolio_beta": None,
+                              "fit_state": bcs.fit_state([], None)},
+        news_items=[], today=today)
+
+
 def _call(bundle, today=TODAY, **kw):
-    return ep.redeploy_call(dict(_HL), _BULL_POSTURE, bundle=bundle, today=today, **kw)
+    return ep.redeploy_call(dict(_HL), _BULL_POSTURE, buy_check=_bc(bundle, today), **kw)
 
 
 def test_an_unconfirmed_date_is_not_an_entry_call():
@@ -661,12 +674,18 @@ def test_beyond_the_window_the_call_is_unchanged():
     assert "genuine redeploy entry" in out["text"]
 
 
-def test_without_today_or_a_stamp_the_headline_is_unchanged():
-    assert _call(_b(_crwd()), today=None)["entry_called"] is True        # skipped leg
+def test_without_a_stamp_the_headline_is_unchanged():
+    # (Batch 4: redeploy_call no longer takes `today`, so the old "no today skips the
+    # earnings leg" row is gone; a missing bundle now fails closed, see the next test.)
     assert _call({})["entry_called"] is True                              # legacy bundle
-    assert _call(None)["entry_called"] is True
     nodate = _b(_res(yahoo=[], status="no_date"))
     assert _call(nodate)["entry_called"] is True
+
+
+def test_a_missing_bundle_is_not_an_entry_call():
+    out = _call(None)
+    assert out["entry_called"] is False and out["icon"] == "⚠️"
+    assert "Its data couldn't be loaded, so its buy checks couldn't run." in out["text"]
 
 
 def test_a_grow_hold_still_leads_the_redeploy_text():
@@ -677,7 +696,7 @@ def test_a_grow_hold_still_leads_the_redeploy_text():
 
 def test_a_flat_posture_keeps_its_own_text():
     flat = ep.new_entry_posture({**BULL, "tone": "flat"})
-    out = ep.redeploy_call(dict(_HL), flat, bundle=_b(_crwd()), today=TODAY)
+    out = ep.redeploy_call(dict(_HL), flat, buy_check=_bc(_b(_crwd())))
     assert "isn't called as an entry here today" in out["text"]
 
 
@@ -853,9 +872,17 @@ def test_app_renders_the_bucket_the_banner_and_the_caption():
     assert "buy_check_state.CHECK_EARNINGS_UNKNOWN" in APP
 
 
-def test_both_redeploy_callers_pass_today():
-    calls = [m.start() for m in re.finditer(r"_entry_posture\.redeploy_call\(", APP)]
+def test_both_redeploy_callers_pass_the_buy_check_not_the_bundle_or_today():
+    """Batch 4: the earnings leg (Q9) now runs inside `redeploy_buy_check.decide`, so
+    `redeploy_call` takes the decided `buy_check=` and neither `bundle=` nor `today=`."""
+    import ast
+    from tests._ast_cache import parse_file_cached
+    tree = parse_file_cached(ROOT / "app.py")
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "redeploy_call"]
     assert len(calls) == 2
-    for i in calls:
-        seg = APP[i:i + 1400]
-        assert "today=_today_et()" in seg.split("_own_pick", 1)[0]
+    for c in calls:
+        kw = {k.arg for k in c.keywords}
+        assert "buy_check" in kw
+        assert "bundle" not in kw and "today" not in kw

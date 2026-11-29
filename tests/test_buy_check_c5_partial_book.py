@@ -38,7 +38,7 @@ from stock_analyzer.watchlist_advisor import (
     _portfolio_risk_gate,
     build_watchlist_recommendation,
 )
-from tests.conftest import make_port_df
+from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_beta_gate_grow_today import (
     _add_scn,
     _etf_scn,
@@ -589,7 +589,7 @@ def test_held_add_in_the_unpriced_sector_rides_entry_held_adds_and_is_paused():
     assert item["sector"] == "Tech" and "UPX couldn't be priced" in item["reason"]
     assert item["clears_when"].startswith("UPX can be priced again")
     v = sizing_path.held_add_verdict(
-        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1)
+        "ZADDOK", grow, brief_date=_TODAY, today=_TODAY, brief_epoch=1, epoch=1, **fresh_home_kw())
     assert v["state"] == "paused" and v["reason"] == item["reason"]
     assert [r for r in _ledger(grow) if r["ticker"] == "ZADDOK"] == []
 

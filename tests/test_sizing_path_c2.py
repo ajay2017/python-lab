@@ -14,6 +14,7 @@ from stock_analyzer import budget_view as bv
 from stock_analyzer import sizing_path as sp
 from stock_analyzer.constants import NET_CAPITAL_POSITION_CAP_PCT, SINGLE_NAME_CEILING
 from tests._ast_cache import parse_file_cached
+from tests.conftest import fresh_home_kw
 
 pytestmark = pytest.mark.fast
 
@@ -250,9 +251,13 @@ def test_analysis_reads_the_verdict_and_applies_it():
     tree = parse_file_cached(_APP)
     assert _calls(tree, "held_add_verdict", "_sizing_path")
     assert _calls(tree, "analysis_offer_held_add", "_sizing_path")
-    v = _calls(tree, "held_add_verdict", "_sizing_path")[0]
-    for k in ("brief_date", "today", "brief_epoch", "epoch"):
-        assert _kw(v, k) is not None, k
+    # Both readers of the verdict (📈 Analysis and the ⚖️ Rebalancer) pass every leg,
+    # including the HomeBundleAddAge pair (`home_ctx` / `now_et`, both required).
+    sites = _calls(tree, "held_add_verdict", "_sizing_path")
+    assert len(sites) == 2
+    for v in sites:
+        for k in ("brief_date", "today", "brief_epoch", "epoch", "home_ctx", "now_et"):
+            assert _kw(v, k) is not None, k
 
 
 def test_held_sizing_goes_through_size_position_with_held_value():
@@ -355,12 +360,12 @@ def test_risk_blocked_add_reason_is_a_sentence_not_the_type_code():
         grow = {"tone": "bull", "risk_blocked_adds": [
             {"ticker": "MRVL", "reason": code, "title": "T", "gate_id": "G-01"}]}
         out = sp.held_add_verdict("MRVL", grow, brief_date="2026-10-20", today="2026-10-20",
-                                  brief_epoch=1, epoch=1)
+                                  brief_epoch=1, epoch=1, **fresh_home_kw())
         assert out["state"] == "paused" and out["reason"] not in ("beta", "sharpe")
         assert label in out["reason"]
     odd = {"tone": "bull", "risk_blocked_adds": [{"ticker": "MRVL", "reason": "x", "title": "Trim X"}]}
     assert sp.held_add_verdict("MRVL", odd, brief_date="2026-10-20", today="2026-10-20",
-                               brief_epoch=1, epoch=1)["reason"] == "Trim X"
+                               brief_epoch=1, epoch=1, **fresh_home_kw())["reason"] == "Trim X"
 
 
 def test_add_verdict_without_grow_todays_shares_offers_no_size():

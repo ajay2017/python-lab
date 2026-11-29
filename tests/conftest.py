@@ -343,3 +343,18 @@ def find_item(items, ticker):
     """First item dict for `ticker` (case-insensitive), or None."""
     ticker = str(ticker).upper()
     return next((i for i in items if str(i.get("ticker", "")).upper() == ticker), None)
+
+
+def fresh_home_kw(read_at=None, now_et=None):
+    """`home_ctx=` / `now_et=` kwargs for `sizing_path.held_add_verdict` (HomeBundleAddAge):
+    Home's market context read 5 minutes before `now_et` (a Tuesday morning session),
+    so the add call is current unless a test says otherwise."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    now = now_et or datetime(2026, 10, 20, 10, 5, tzinfo=ZoneInfo("America/New_York"))
+    read = read_at or (now - timedelta(minutes=5))
+    return {
+        "home_ctx": {"tone": "bull", "sp500_pct": 1.0, "tone_available": True,
+                     "tone_read_at": read},
+        "now_et": now,
+    }

@@ -23,14 +23,12 @@ from stock_analyzer import buy_check_state
 from stock_analyzer import entry_eligibility
 from stock_analyzer.constants import (
     COMPOSITE_BUY,
-    EARNINGS_IMMINENT_DAYS,
     MARKET_TONE_BEAR_PCT,
     RR_ENTRY_MIN,
     RR_FAVOURABLE_MIN,
 )
 from stock_analyzer.entry_eligibility import (
     classify_tone,
-    data_trust_hold,
     resolve_tone_state,
     tone_source_line,
 )
@@ -176,41 +174,43 @@ def home_grow_hold(home_synth, today_iso):
     return None
 
 
-def _redeploy_earnings_text(bundle, today) -> "str | None":
-    """Why the named ticker's EARNINGS leg keeps the redeploy headline from calling an
-    entry (buy-check C3b, owner Q9), else None: "earnings today" / "earnings in Nd" for an
-    imminent date (0 to EARNINGS_IMMINENT_DAYS days), or "its next earnings date couldn't
-    be confirmed" when ``buy_check_state.earnings_unknown_hold`` holds it. ``today`` is
-    the caller's ET date; None (or no bundle) skips the leg, so every caller that does
-    not pass it reads as before. An unreadable bundle fails CLOSED. Never raises."""
-    if bundle is None or today is None:
-        return None
+def _read_buy_check(buy_check, ticker):
+    """``(state, binding)`` read from a ``redeploy_buy_check.decide`` result: ("pass", None),
+    ("held", binding dict) or (None, None) when the result is missing / not a dict / for
+    another ticker / in an unrecognised state (the caller fails closed).  A held result
+    with no usable binding reads as a held crashed check.  Never raises."""
     try:
-        raw = bundle.get("earnings") if isinstance(bundle, dict) else None
-        d = entry_eligibility._days_until(raw, today) if raw else None
-        if d is not None and 0 <= d <= EARNINGS_IMMINENT_DAYS:
-            return "earnings are today" if d == 0 else f"earnings are in {d}d"
-        if buy_check_state.earnings_unknown_hold(bundle, d) is not None:
-            return "its next earnings date couldn't be confirmed"
-        return None
+        if not isinstance(buy_check, dict):
+            return None, None
+        want = str(ticker if ticker is not None else "").strip().upper()
+        got = str(buy_check.get("ticker") if buy_check.get("ticker") is not None else "").strip().upper()
+        if not want or got != want:
+            return None, None
+        st = buy_check.get("state")
+        if st == "pass":
+            return "pass", None
+        if st == "held":
+            b = buy_check.get("binding")
+            return "held", (b if isinstance(b, dict) else {"check": "check_failed"})
+        return None, None
     except Exception:
-        return "its next earnings date couldn't be checked"
+        return None, None
 
 
-def redeploy_call(headline, posture, *, bundle=None, site: str = "home",
-                  home_state=None, grow_hold=None, today=None) -> dict:
+def redeploy_call(headline, posture, *, site: str = "home",
+                  home_state=None, grow_hold=None, buy_check=None) -> dict:
     """What the redeploy headline may say given today's entry posture.
 
     ``headline`` is a ``rr_readout.redeploy_headline`` dict; ``posture`` is the
     dict ``new_entry_posture`` returns (it carries the tone / source used for
-    the source line); ``bundle`` is the named ticker's data bundle (optional).
+    the source line).
 
     Returns ``{"state", "entry_called", "level", "icon", "text",
     "invite_own_pick", "source_line"}``.  ``text`` is None when the caller
     should keep its existing per-state wording (every non-"entry" state);
     ``entry_called`` is True only for an "entry" headline on an open posture
-    with no data-trust hold on the ticker.  Never raises: a malformed posture
-    reads as "unknown" (withhold).
+    whose ``buy_check`` passed (below).  Never raises: a malformed posture reads
+    as "unknown" (withhold).
 
     ``grow_hold`` (buy-check C4b, owner rule #14: the headline defers to Grow Today)
     is the hold dict from ``tone_freshness.redeploy_grow_hold``: when Grow Today
@@ -218,10 +218,15 @@ def redeploy_call(headline, posture, *, bundle=None, site: str = "home",
     headline on an open or flat posture is NOT an entry call, and says why.  A
     risk-off posture keeps its Protect Mode text.
 
-    ``today`` (buy-check C3b, owner Q9) is the caller's ET date: with it, an "entry"
-    headline on an open posture whose ticker has earnings within EARNINGS_IMMINENT_DAYS,
-    or whose next earnings date couldn't be confirmed, is NOT called as an entry and says
-    so. ``None`` (the default) skips that leg."""
+    ``buy_check`` (Batch 4, docs/plans/redeploy-buy-check-batch4.md) is the
+    ``redeploy_buy_check.decide`` result for the headline's ticker.  On an open
+    posture an "entry" headline is called ONLY when it is a dict, its ``state`` is
+    "pass" and its ``ticker`` matches the headline's (case-insensitive); a held
+    result renders its binding leg (the stale-data, crashed-check and earnings
+    wordings are kept word for word, every other leg uses the shared ⚠️ template
+    with its sentence and clear condition); a missing, non-dict, mismatched or
+    unrecognised result fails CLOSED with "its buy checks didn't run".  Grow Today's
+    whole-day ``grow_hold`` is read first (owner rule #14)."""
     h = headline if isinstance(headline, dict) else {}
     state = h.get("state")
     p = posture if isinstance(posture, dict) else {}
@@ -249,15 +254,7 @@ def redeploy_call(headline, posture, *, bundle=None, site: str = "home",
         return out
 
     out["invite_own_pick"] = False
-    hold = None
-    hold_failed = False
-    earn_txt = None
-    if kind == "open" and bundle is not None:
-        try:
-            hold = data_trust_hold(bundle)
-        except Exception:
-            hold_failed = True  # an unreadable bundle can't be confirmed clean
-        earn_txt = _redeploy_earnings_text(bundle, today)
+    bc_state, bc_bind = _read_buy_check(buy_check, h.get("ticker"))
 
     try:
         t = h.get("ticker")
@@ -276,12 +273,7 @@ def redeploy_call(headline, posture, *, bundle=None, site: str = "home",
                 f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1) on its own numbers, but 🏠 Grow "
                 f"Today holds new entries: {why}."
                 + (f" They return {clears}." if clears else "")))
-        elif kind == "open" and hold is None and not hold_failed and earn_txt:
-            out.update(level="warning", icon="⚠️", text=(
-                f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f} · "
-                f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1) on its own numbers, but {earn_txt}, "
-                "so it isn't called as an entry here."))
-        elif kind == "open" and hold is None and not hold_failed:
+        elif kind == "open" and bc_state == "pass":
             out.update(
                 entry_called=True, level="success", icon="🎯", invite_own_pick=True,
                 text=(
@@ -291,17 +283,40 @@ def redeploy_call(headline, posture, *, bundle=None, site: str = "home",
                     "— a genuine redeploy entry, not just a sector filler."
                 ),
             )
-        elif kind == "open" and hold_failed:
-            out.update(level="warning", icon="⚠️", text=(
-                f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f}) and "
-                f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1, but its data couldn't be checked, "
-                "so it isn't confirmed as an entry here. Check 📈 Analysis."))
+        elif kind == "open" and bc_state == "held":
+            chk = bc_bind.get("check")
+            if chk == "stale":
+                out.update(level="warning", icon="⚠️", text=(
+                    f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f}) and "
+                    f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1, but its data needs a refresh "
+                    f"({bc_bind.get('reason')}), so it isn't confirmed as an entry here. "
+                    "Check 📈 Analysis after a refresh."))
+            elif chk == "check_failed":
+                out.update(level="warning", icon="⚠️", text=(
+                    f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f}) and "
+                    f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1, but its data couldn't be checked, "
+                    "so it isn't confirmed as an entry here. Check 📈 Analysis."))
+            elif chk in ("earnings", buy_check_state.CHECK_EARNINGS_UNKNOWN):
+                gv = bc_bind.get("gate_value")
+                why = (("earnings are today" if gv == 0 else f"earnings are in {gv}d")
+                       if chk == "earnings" else "its next earnings date couldn't be confirmed")
+                out.update(level="warning", icon="⚠️", text=(
+                    f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f} · "
+                    f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1) on its own numbers, but {why}, "
+                    "so it isn't called as an entry here."))
+            else:
+                clears = str(bc_bind.get("clears_when") or "").strip()
+                out.update(level="warning", icon="⚠️", text=(
+                    f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f} · "
+                    f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1) on its own numbers, but it isn't "
+                    f"called as an entry here. {str(bc_bind.get('sentence') or '').strip()}"
+                    + (f" It returns {clears}." if clears else "")))
         elif kind == "open":
             out.update(level="warning", icon="⚠️", text=(
-                f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f}) and "
-                f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1, but its data needs a refresh "
-                f"({hold['reason']}), so it isn't confirmed as an entry here. "
-                "Check 📈 Analysis after a refresh."))
+                f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f} · "
+                f"R:R {rr}:1 ≥ {RR_ENTRY_MIN:g}:1) on its own numbers, but this name "
+                "isn't confirmed as an entry here: its buy checks didn't run. "
+                "Grow Today makes today's buy calls."))
         elif kind == "confirmed_only":
             out.update(level="info", icon="⏸", text=(
                 f"**{t}**{sec} clears the Buy gate ({s} ≥ {COMPOSITE_BUY:.0f}) and "

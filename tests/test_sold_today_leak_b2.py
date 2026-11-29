@@ -57,7 +57,30 @@ def test_no_app_tickers_sold_on_call_reads_the_session_trades_frame():
         if isinstance(arg, ast.Call):
             assert isinstance(arg.func, ast.Name) and arg.func.id == "_budget_strict_trades"
         else:
-            assert isinstance(arg, ast.Name) and arg.id == "_wl_trades"
+            # `trades` is `_redeploy_buy_check`'s parameter (Batch 4, F-324); its callers
+            # are pinned to the strict read below.
+            assert isinstance(arg, ast.Name) and arg.id in ("_wl_trades", "trades")
+
+
+def test_redeploy_buy_check_callers_pass_the_strict_journal():
+    """Batch 4 (F-324): the redeploy check's sold-today leg reads `trades`; both callers
+    pass the strict read (Signals directly, Home through `_brief_trades` = `_hd_trades`
+    = `_budget_strict_trades()`), never the session frame."""
+    (fn,) = [n for n in ast.walk(TREE)
+             if isinstance(n, ast.FunctionDef) and n.name == "_redeploy_buy_check"]
+    assert "trades" in [a.arg for a in fn.args.kwonlyargs]
+    calls = _calls("_redeploy_buy_check")
+    assert len(calls) == 2              # Home Rebalance plan + Signals ADD
+    seen = set()
+    for c in calls:
+        v = _kw(c, "trades")
+        assert v is not None
+        seen.add(source_segment(APP, v))
+    assert seen == {"_budget_strict_trades()", "_brief_trades"}
+    (b,) = _assigns("_brief_trades")
+    assert source_segment(APP, b.value) == "_hd_trades"
+    (h,) = _assigns("_hd_trades")
+    assert source_segment(APP, h.value) == "_budget_strict_trades()"
 
 
 def test_watchlist_reads_the_strict_journal_once_and_passes_trades_read():

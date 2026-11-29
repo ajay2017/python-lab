@@ -29,7 +29,7 @@ from stock_analyzer.daily_briefing import _grow_today, build_daily_briefing
 from stock_analyzer.sold_today import tickers_sold_on
 from tests import test_grow_today_golden as golden
 from tests._ast_cache import parse_file_cached
-from tests.conftest import find_item, make_port_df
+from tests.conftest import find_item, fresh_home_kw, make_port_df
 from tests.test_daily_briefing import COMPOSITE_BUY, _scanner_df
 from tests.test_entry_hold_c4b import (
     _OPEN_READ, _PICK_LISTS, _PREOPEN_READ, _read, _run_intraday, _run_scan, _scn,
@@ -752,7 +752,7 @@ def _journal_grow():
 def test_held_add_verdict_names_the_journal_reason():
     v = sizing_path.held_add_verdict(
         "ZADDOK", _journal_grow(), brief_date="2026-10-15", today="2026-10-15",
-        brief_epoch=1, epoch=1)
+        brief_epoch=1, epoch=1, **fresh_home_kw())
     assert v["state"] == "not_called"
     assert "holds new picks and adds" in v["reason"]
     assert "your trade journal couldn't be read" in v["reason"]

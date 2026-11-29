@@ -1455,6 +1455,11 @@ _GATE_FILES = {
     # misleading count beside a sell, mixes the broker count into a size, or reads an
     # unchecked snapshot as a match.
     "stock_analyzer/broker_qty_check.py",
+    # Added 2026-11-29 (Batch 4, docs/plans/redeploy-buy-check-batch4.md): the one buy
+    # check on the redeploy headlines (beta, unpriced sector, news, macro, earnings,
+    # sold today, Grow Today's own hold); a wrong call lets the Rebalance plan or the
+    # Signals ADD list call an entry Grow Today and the Watchlist would hold.
+    "stock_analyzer/redeploy_buy_check.py",
     # Added 2026-11-29 (readout-definitions Batch 2 Opus review, suggestion 6): the gate id a
     # Gate Suppression Ledger row is written under (G-06 vs G-06g) and how the ledger is
     # graded (close-anchored alpha, one alpha per episode); the pre-registered ledger look

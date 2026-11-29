@@ -128,6 +128,12 @@ def _clock(dt) -> "str | None":
         return None
 
 
+def clock_text(dt) -> "str | None":
+    """"9:40 AM" (ET) for an aware datetime (a naive one is read as ET), else None.
+    The public wrapper over `_clock` for other modules' wording. Never raises."""
+    return _clock(dt)
+
+
 def unread_reason(ts=None) -> str:
     """The short hold reason when the market move couldn't be read."""
     return "the market move couldn't be read"
