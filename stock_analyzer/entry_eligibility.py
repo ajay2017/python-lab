@@ -1058,7 +1058,7 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None) -> "dict | 
     same = ("📋 Watchlist and 🏠 Home apply the same check."
             if (binding.get("check") == "tone" and ts.get("available")
                 and ts.get("source") == "home")
-            else "📋 Watchlist applies the same check.")
+            else (binding.get("same_check") or "📋 Watchlist applies the same check."))
     all_holds = decision.get("holds")
     all_holds = [] if all_holds is None else all_holds
     others = [str(h.get("reason")) for h in all_holds

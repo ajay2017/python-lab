@@ -140,6 +140,34 @@ _FIT_ABSTENTION_COPY = {
 }
 
 
+def beta_unknown_why(port_beta, ticker_beta) -> str:
+    """The clause that says WHICH beta leg couldn't be read (the `beta_unknown`
+    abstention of `_portfolio_risk_gate`; also read by `analysis_fit_hold` so the
+    📈 Analysis hold says the same thing)."""
+    _pb_read = _buy_check_state.beta_or_none(port_beta) is not None
+    _tb_read = _buy_check_state.beta_or_none(ticker_beta) is not None
+    if not _pb_read and not _tb_read:
+        return ("neither your portfolio's beta nor this name's beta could be "
+                "read, so the portfolio-beta check couldn't run.")
+    _what = ("your portfolio's beta couldn't be computed" if not _pb_read
+             else "this name's beta couldn't be read")
+    return (f"{_what}, and the beta that was read is already past its "
+            "limit, so the unread one could have blocked this entry.")
+
+
+def portfolio_fit_hold(ticker_beta, portfolio_ctx: dict | None,
+                       ticker: str | None = None) -> dict | None:
+    """The portfolio-fit gate's result when it is a HARD hold (G-05 sector cap,
+    unknown sector, G-06 beta, or an abstention: fit / beta / sector weight couldn't
+    be checked), else None. The one public route to `_portfolio_risk_gate` for other
+    surfaces (📈 Analysis, AnalysisSizesHeld), so they can't drift from the
+    Watchlist. Soft concerns return None. Same arguments as the gate."""
+    gate = _portfolio_risk_gate(ticker_beta, portfolio_ctx, ticker)
+    if isinstance(gate, dict) and gate.get("severity") == "hard":
+        return gate
+    return None
+
+
 def _portfolio_risk_gate(ticker_beta, portfolio_ctx: dict | None,
                          ticker: str | None = None) -> dict | None:
     """
@@ -282,16 +310,7 @@ def _portfolio_risk_gate(ticker_beta, portfolio_ctx: dict | None,
         # An empty book (flat) has no portfolio beta to breach: nothing to compute.
         if (_fs_state == _buy_check_state.FIT_READY
                 and _buy_check_state.beta_leg_could_bind(port_beta, ticker_beta)):
-            _pb_read = _buy_check_state.beta_or_none(port_beta) is not None
-            _tb_read = _buy_check_state.beta_or_none(ticker_beta) is not None
-            if not _pb_read and not _tb_read:
-                _why = ("neither your portfolio's beta nor this name's beta could be "
-                        "read, so the portfolio-beta check couldn't run.")
-            else:
-                _what = ("your portfolio's beta couldn't be computed" if not _pb_read
-                         else "this name's beta couldn't be read")
-                _why = (f"{_what}, and the beta that was read is already past its "
-                        "limit, so the unread one could have blocked this entry.")
+            _why = beta_unknown_why(port_beta, ticker_beta)
             return {
                 "severity": "hard",
                 "kind":     "beta_unknown",

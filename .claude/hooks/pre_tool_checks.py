@@ -1460,6 +1460,12 @@ _GATE_FILES = {
     # sold today, Grow Today's own hold); a wrong call lets the Rebalance plan or the
     # Signals ADD list call an entry Grow Today and the Watchlist would hold.
     "stock_analyzer/redeploy_buy_check.py",
+    # Added 2026-11-29 (Batch 4b, docs/plans/analysis-sizes-held-4b-spec.md, owner Batch 4 Q1):
+    # which not-held Buy on 📈 Analysis loses its share count to the Watchlist's own
+    # portfolio-fit holds (sector cap, unknown / unpriced sector, G-06 beta, fit or beta
+    # couldn't be checked); a wrong call prints a size beside a breached cap or beta, or
+    # withholds a size the Watchlist would allow.
+    "stock_analyzer/analysis_fit_hold.py",
     # Added 2026-11-29 (readout-definitions Batch 2 Opus review, suggestion 6): the gate id a
     # Gate Suppression Ledger row is written under (G-06 vs G-06g) and how the ledger is
     # graded (close-anchored alpha, one alpha per episode); the pre-registered ledger look

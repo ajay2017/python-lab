@@ -140,6 +140,7 @@ from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
 from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
+from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer.valuation_target import pt_label as _pt_label
 # Note markers imported from the module that DETECTS them, so a reworded
@@ -27878,12 +27879,14 @@ elif page == "📈 Analysis":
             _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
                            "trades_read": _an_sold is not None}
     _an_entry = {}
+    _an_sctx_by = {}
     for _t, _r in results.items():
         _b, _l = _an_basis_lbl[_t]
         try:
             _an_sctx = sector_fit.sector_gate_context(_t, _r.get("sector"), _an_pdf)
         except Exception:
             _an_sctx = {"sector": None, "classified": False}
+        _an_sctx_by[_t] = _an_sctx
         try:
             _an_news_items = curate_news_items({_t: _r})
         except Exception:
@@ -27941,6 +27944,29 @@ elif page == "📈 Analysis":
                 # and Grow Today; a known sell never reads as unread.
                 _an_entry[_t] = journal_read.analysis_sold_today(
                     _an_entry[_t], str(_t).strip().upper())
+        # Batch 4b (AnalysisSizesHeld): a not-held Buy meets the SAME hard portfolio-fit
+        # holds as 📋 Watchlist (G-05 sector cap, unknown / unpriced sector, G-06 beta,
+        # fit / beta couldn't be checked) before any size shows. Held names (Grow Today's
+        # call) and unpriced holdings are skipped; the decision is in analysis_fit_hold.
+        # One freshness per number (as 📋 Watchlist): a risk cache stamped before the
+        # book last changed is not passed, so the book beta reads unread and a name whose
+        # own beta could bind is held (beta_unknown), never judged on an old book.
+        _an_risk_cache = (
+            _get_or_offline(st.session_state, "_port_risk_cache")
+            if coord_freshness.classify(
+                st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache")
+            == coord_freshness.FRESH
+            else None)
+        _an_beta_fit = redeploy_buy_check.beta_fit_inputs(
+            _an_risk_cache, _an_last_held, _an_pdf)
+        for _t in list(_an_entry):
+            if (str(_t).strip().upper() in _an_held_set
+                    or str(_t).strip().upper() in _an_unpriced):
+                continue
+            _an_entry[_t] = analysis_fit_hold.apply(
+                _an_entry[_t], ticker=_t, bundle=results[_t],
+                sctx=_an_sctx_by.get(_t), beta_fit=_an_beta_fit,
+                holdings_state=_an_holdings_state)
     # Single-ticker page: the hold also sits DIRECTLY under the verdict strip
     # above, so the first line is never an unqualified "Strong Buy" for a name
     # the entry check is holding back (mockup scene 4).
@@ -29686,7 +29712,7 @@ elif page == "📈 Analysis":
                                    or "No position size is shown — your holdings couldn't be "
                                       "checked this session. Open 🏠 Home to load them.")
                     elif _da_held_back:
-                        st.caption("No position size is offered while the entry check "
+                        st.caption("No position size is offered while a buy check "
                                    "holds this name back (see the banner above).")
                     elif (not ps and _ps_bud_note and not _stop_breached
                           and not _under_reduce):
@@ -48395,7 +48421,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
 - **📄 Reports** — every report in one place: **📈 Performance Review** (opens first: a point-in-time return-vs-SPY / recs-and-gates / trade-behavior / leverage-and-risk-drift snapshot for a picked period), the **🗓️ Weekly Debrief** (an AI narrative of the week), the **🧭 Monthly Decision Review (AI)** (is the engine picking well, and do you act on what it surfaces) and the **🧾 Tax Report** (realized short-term/long-term gains by tax year, wash-sale flags). Performance Review and Tax Report are owner-only and have CSV/Markdown export; the two AI reports are also open to a read-only viewer.
 - **🔍 Market Scanner** — scans the universe for momentum/breakout candidates.
-- **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available, which includes a 🏠 Home market read 30 minutes or more old or from an earlier session — use 🔄 Refresh Signals on 🏠 Home to rebuild it) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold. The Earnings column shows the checked date: a date that has passed with no confirmed next one reads **Unconfirmed**, never as an upcoming report, and a warning says so under that ticker's earnings line.
+- **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available, which includes a 🏠 Home market read 30 minutes or more old or from an earlier session — use 🔄 Refresh Signals on 🏠 Home to rebuild it) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you don't hold also shows no share count when the 📋 Watchlist's portfolio-fit check would hold it (its sector already at or above the 35% cap, the portfolio-beta check, a sector the app can't identify, or a holding in that sector it couldn't price); for a fund only the portfolio-beta check applies, as on 🏠 Grow Today. The verdict and the Gate checks still show, and a banner says why and when it clears. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold. The Earnings column shows the checked date: a date that has passed with no confirmed next one reads **Unconfirmed**, never as an upcoming report, and a warning says so under that ticker's earnings line.
 - **⚖️ Compare** — side-by-side comparison of multiple tickers.
 - **📋 Watchlist** — names you're tracking, with enter-now flags. Defaults to a **🎯 Actionable** filter (just the Enter Now / Near Entry names) rather than showing everything at once — other chips (Hold / Waiting / Remove / All), a ticker search box, and a sort dropdown are there to look further. Old, forgotten names that just became actionable get a "👁️ actionable again" callout. A name that says Enter Now but that you **sold today** shows a "Sold Today" warning instead of the entry card; it comes back the next day if the setup still qualifies. If your trade journal couldn't be read, the page can't tell which names you sold today, so it holds every new entry under an amber **Trade journal couldn't be read** box and re-checks each time you open the page; the morning email lists no name as Ready to Enter on such a run. A well-scored name whose R:R is below 2:1 shows as **Near Entry**, and its card says R:R is below the 2:1 minimum and, when its target is an analyst target, the price it would need to pull back to for R:R to reach 2:1: set a price alert there (an estimate, not a buy order; if price gets there the app re-checks everything before calling an entry). The entry zone on this page is built around the price the card shows, so the 2:1 R:R check is what stops you overpaying. A **Ready to Enter** card can carry a soft caption noting the sector was classified only from the data provider's own label (the ticker isn't on the curated sector map) — the sector-cap check still ran, just against a less exact bucket. A name whose next earnings date couldn't be confirmed (Yahoo's date has passed and no calendar shows the next one) is held back under **Earnings date unconfirmed**, the same hold Grow Today applies, until the date is confirmed.
 - **🧵 Thesis** — read-only consolidation of five features per ticker: your saved **Thesis** (what you believed at entry), **F-1 Review** (AI verdict: Intact / Weakening / Broken), **Thesis Red Team** (erosion score + counter-evidence), **Multi-Agent Debate** (Bull/Bear/Judge verdict), **Analyst Coverage** (saved research + consensus), and **Pre-Mortem** (your stated risk case + breached triggers). Every evidence line carries a **provenance tag** (📊 fact / 🧮 derived / 🏦 analyst opinion / 🤖 AI inference / 🖊 your words) so you always know what kind of claim you're looking at. Missing data is disclosed honestly (e.g. "No debate on record," "Erosion not computed today") rather than silently omitted. A **tension banner** surfaces when the engine composite, F-1 verdict, analyst consensus, and debate verdict genuinely disagree with each other — awareness only, never a gate. **"What changed since last review"** now shows a real diff comparing your two most recent evidence snapshots, reporting material composite moves, erosion shifts, analyst price-target cuts, newly-saved research, market-regime changes, and F-1 verdict changes; when insufficient history exists or no change crossed a threshold, it discloses that honestly instead. Awareness only; never gates or recommends.
