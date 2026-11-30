@@ -140,6 +140,14 @@ Current keys: the one-line-per-key table (producer → keys) is in [docs/coordin
 
 ---
 
+## Plugin skills (superpowers, enabled 2026-11-30)
+
+- **Use:** `test-driven-development` (write the failing test first, so it proves the bug, before handing the fix to `implementer`), `systematic-debugging` (root cause before fix; probe real services read-only), `verification-before-completion` (no "done" without command output or the owner's live check), `dispatching-parallel-agents` (only for fixes that share no files).
+- **Don't use:** `using-git-worktrees` and `finishing-a-development-branch` (this repo is single-branch, direct to `main`, gated by git hooks).
+- **Only through the project lanes:** `subagent-driven-development`, `executing-plans` and `requesting-code-review` must route builds to the pinned `implementer` and reviews to the pinned Opus `reviewer` (the commit cites its `MODEL:` line); `brainstorming` only for real design work, where `planner` usually covers it. These rules override any skill's default.
+
+---
+
 ## Commit messages
 
 **Conventional Commits:** `type(scope): summary`, imperative, lowercase, ≤72 chars, no trailing period, a body explaining **why**, trailers in the footer. Types: `feat fix docs refactor perf test build ci chore revert`. Spec and the one-time `git config commit.template .gitmessage.txt` setup: [DEVELOPMENT.md](DEVELOPMENT.md); template: [`.gitmessage.txt`](.gitmessage.txt).
