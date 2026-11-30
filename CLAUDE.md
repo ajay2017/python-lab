@@ -217,11 +217,10 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
    - ~~FmpXcheckRailway~~ shipped 2026-11-30 `b25411fd` (live check: 12-01 09:45 scan log reads "earnings cross-check: ok")
    - WatchlistComputeGreen
-   - AnalysisHoldVsActTrim
+   - ~~AnalysisHoldVsActTrim~~ + ~~AnalysisHeldWordClash~~ shipped 2026-11-30 `00cf78bd`
    - ReallocateUnsized + GrowRrUndisclosed
    - ThesisReviewNoToday
    - EmailBodyBgStripped
-   - AnalysisHeldWordClash
    - BuyWindowSplit Part 0
 2. Batch A1 entry holds ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)), then A2. The trend hold likely binds from day one: tell the owner before deploy.
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
