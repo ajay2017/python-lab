@@ -2,7 +2,22 @@
 
 *Moved verbatim out of `CLAUDE.md` on 2026-10-22 to cut the always-loaded instruction file from ~210 KB to ~30 KB. Nothing was rewritten. `CLAUDE.md` keeps the short, current version and points here for history and per-item detail.*
 
-`CLAUDE.md` keeps the rule and a one-line-per-key table. `docs/architecture.md` §4.0.2 has the producer/consumer table. This file keeps the full per-key notes: incident history, `None` semantics, the corrections.
+`CLAUDE.md` keeps the rules; since 2026-11-30 the one-line-per-key table lives here (next section). `docs/architecture.md` §4.0.2 has the producer/consumer table. This file keeps the full per-key notes: incident history, `None` semantics, the corrections.
+
+## Current keys (verbatim, moved out of CLAUDE.md 2026-11-30)
+
+Current keys (per-key notes, `None` semantics and incident history: [docs/coordination-caches.md](docs/coordination-caches.md); producer/consumer table: [docs/architecture.md §4.0.2](docs/architecture.md)):
+
+| Producer | Keys |
+|---|---|
+| 🏠 Home / portfolio build | `_last_port_df` / `_port_df_enriched` (same object), `_last_held_data`, `_last_held_tickers`, `_portfolio_value`, `_port_risk_cache`, `_fragility_cache`, `_highbeta_share`, `_risk_high_alerts_cache`, `_risk_advisor_recs_cache`, `_alert_list_cache`, `_actions_cache`, `_acct_gate_cache`, `_leverage_cache` (awareness only), `_holdings_sig_at_home_build`, `_day_shock_cache`, `_dpnl_cache`, `_broker_drift_cache` (`None` / `"unknown"` = not checked), `_journal_match_cache` (Home-only, `None` = not checked; U8c), `_home_dock_digest` (Home's last finished build for the dock's Notices line on other pages; `None` = Home's latest build didn't finish / hasn't run; C1b), `_xc_bad_prev_tickers` (always a set), `_home_synth_cache` (new Home inputs must join its signature) |
+| Correlation / diversification | `_div_recs_cache`, `_corr_df_cache`, `_div_score_cache`, `_avg_corr_cache`, `_risk_pairs_cache`, `_div_label_cache`, `_corr_coverage_cache`, `_corr_unchecked_cache`, `_structural_alert_cache` (gates G-25) |
+| Daily Brief / Grow Today | `_grow_today_sectors_cache`, `_grow_composites`, `_grow_composites_coverage`, `_daily_brief_offline`, `_reduce_calls` (consumed by Analysis, My Edge, Opportunity Signals, Rebalancer, 🧑‍⚖️ The Judge, 🧾 Summary), `_leading_sectors_cache`, `_market_tone_cache`, `_brief_news_flags_cache`, `_new_position_budget_cache` |
+| Other pages | `_mirror_orphans` / `_mirror_overexp` / `_mirror_overhangs` (My Edge), `_pi_factor_tilt_cache` (🧩 Intelligence, button-gated), `_wl_budget_plan_cache` (📋 Watchlist) |
+| Freshness / errors | `_coord_epoch` / `_coord_stamps` (bump only when the book changes), `_refresh_error` |
+| Day- or range-scoped shared reads | `_rh_prices_cache_{start}_{end}`, `_account_daily_snapshots_full_cache_{date}`, `_portfolio_risk_snapshots_full_cache_{date}`, `_rec_events_full_cache_{date}`, `_account_flows_full_cache_{date}` (`is None` = miss; a failed read is never cached) |
+
+---
 
 ## Coordination pattern (verbatim, 2026-10-22)
 
