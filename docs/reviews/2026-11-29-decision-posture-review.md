@@ -1,6 +1,6 @@
 # Decision-posture review — 2026-11-29
 
-**Status:** read-only review at `f5707e36`, 2026-11-29 evening. The owner asked for a look back at logical gaps, missing connections and disconnected insights that affect how the app **decides** (not just informs), including owner rulings that may have cut against that. Unlike the 11-26 / 11-28 decision-leak sweeps (one surface × one check), this review looks at the **policy frame**: which of the measured money drivers reach a decision at all. New rows in `docs/bug-register.md`: **ReentryWashSale**, **CumulativeExposureCap**. Everything else below already has a row or a queue item, named in place. **Owner questions Q1–Q5 (§6) open; the build order in §5 is proposed, not agreed.**
+**Status:** read-only review at `f5707e36`, 2026-11-29 evening. The owner asked for a look back at logical gaps, missing connections and disconnected insights that affect how the app **decides** (not just informs), including owner rulings that may have cut against that. Unlike the 11-26 / 11-28 decision-leak sweeps (one surface × one check), this review looks at the **policy frame**: which of the measured money drivers reach a decision at all. New rows in `docs/bug-register.md`: **ReentryWashSale**, **CumulativeExposureCap**. Everything else below already has a row or a queue item, named in place. **Owner answered Q1–Q5 on 2026-11-29 (§7) and agreed the build order in §6.**
 
 **Verification:** every file:line and constant below was re-read by the lead at `f5707e36`. Figures marked with a date come from the named earlier measurement and weren't re-measured here.
 
@@ -48,7 +48,7 @@ The pattern: on 2026-11-28 and in most U-lists the owner took every default. Def
 
 Smaller disconnects, all already open in the register: InformOnlyLabels ("✅ Normal Entry Conditions", Scanner "Strong Buy" carry no buy gate), N-C (Grow Today adds have no G-07 macro check; Batch 4 fixed only the redeploy headline), NewsWatchStopAdvice ("tighter stop" when the stop is already at the price).
 
-## 6. Proposed build order (not yet agreed) and why
+## 6. Build order (agreed 2026-11-29) and why
 
 Three of the four fixes land in the one shared buy check: `entry_eligibility.entry_check` (~393) runs `DEFAULT_CHECKS` (~372: "a future check is one function above plus one entry here") for Grow Today (`daily_briefing.py` ~1175), 📈 Analysis (`entry_eligibility.py` ~974), the redeploy headline (`redeploy_buy_check.py` ~410) and 📋 Watchlist (`watchlist_advisor.py` ~881). The leverage buy leg lands in the daily budget room (`effective_capital.reconciled_basis`, read by `budget_view.py` ~177 / ~733 / ~895 and `headless_alert_engine.py` ~1947), which already reaches every sized surface and the emails.
 
@@ -69,3 +69,11 @@ Three of the four fixes land in the one shared buy check: `entry_eligibility.ent
 - **Q3 Wash sales:** hold a re-buy within 30 days of a loss sale, or warn only?
 - **Q4 CorrNoneProceeds:** hold the add or keep the caption?
 - **Q5 Leverage stopgap:** one ceiling now (no new sizes above N× leverage), and which N? The full values table waits for B's planner output.
+
+**Owner answers, 2026-11-29 (AskUserQuestion; options as offered):**
+- **Q1 → go live now.** Rule A holds Enter Now / Grow Today picks on S&P 500 Weakening / Falling days, with a visible banner; every held call is ledgered; dated amendment to the `entry-regime-check.md` §4 pre-registration; retire it if the ~12-15 / ~2027-01-07 reads go against it. (Not chosen: banner only; wait for the read.)
+- **Q2 + Q3 (asked as one question) → hold 30 days after a loss sale.** No buy call or size on a name sold at a loss in the last 30 days (the wash-sale window); a name sold at a gain is free the next day. (Not chosen: the loss rule plus a short hold after any sale; warn only.)
+- **Q4 → hold the add** when correlation couldn't be measured, with a banner; it clears on the next good read (CorrNoneProceeds).
+- **Q5 → hold all new-position sizes above 3.0× account leverage** until LeverageLimits lands. This is a ruin guard (2026-09-30 was 3.73×), likely inert at the ~2.6× of the week to 11-22. Q5 was the one question offered with no recommended option.
+
+**Design points the planner must settle (not owner values):** which leverage figure the 3.0× stopgap reads (journal vs Robinhood, `effective_capital`'s lower figure, freshness; unread = hold, per U1); whether a held stopgap is an abstention or a ledgered gate; whether "loss sale" is per lot (FIFO) or per sale; the trend label's as-of session on each surface (premarket, 09:45 / 11:30 emails); new gate ids, `constants.py` names (owner values above) and the `_GATE_FILES` reason lines.
