@@ -215,7 +215,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 
 **Next (owner order 2026-11-30):**
 1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
-   - FmpXcheckRailway (`EARNINGS_REPORTED_CLEAR_DAYS` 30 → 14, owner)
+   - ~~FmpXcheckRailway~~ shipped 2026-11-30 `b25411fd` (live check: 12-01 09:45 scan log reads "earnings cross-check: ok")
    - WatchlistComputeGreen
    - AnalysisHoldVsActTrim
    - ReallocateUnsized + GrowRrUndisclosed
