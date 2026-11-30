@@ -1510,6 +1510,8 @@ _GATE_FILES = {
     # an actual EPS); a wrong call turns an unreadable calendar into "nothing due", or
     # passes a phantom report.
     "stock_analyzer/earnings_xcheck.py",
+    # Added 2026-11-30 (ReallocateUnsized, docs/plans/2026-11-30-fix-specs.md §3): decides which Grow Today names the 🏠 Act Today weak-large trim card names as a reallocation target (sized today and entry R:R at or above RR_ENTRY_MIN); a wrong call names a buy the app won't size or that fails the 2:1 bar.
+    "stock_analyzer/realloc_targets.py",
     # Added 2026-10-02 (review M4, owner decision): this hook is the single
     # choke-point enforcing every gate above -- Critical #2 (the push-gate
     # marker bug) shipped here and took 3 implementation rounds to fully

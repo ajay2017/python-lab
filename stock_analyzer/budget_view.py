@@ -355,6 +355,11 @@ def _unsized_why(sz, called=False) -> str:
     return _NO_SIZE_WHY
 
 
+def unsized_reason(sz, called=False) -> str:
+    """The short no-size reason Grow Today's risk footer prints for a sizing dict (public for realloc_targets); same text as `_unsized_why`."""
+    return _unsized_why(sz, called)
+
+
 def risk_footer(grow, mask=False, called=False) -> "dict | None":
     """Grow Today's risk footer, totalled from the FINAL sizes: pass the
     POST-BUDGET `grow_today` dict (`postpass` output). Setups are the new picks

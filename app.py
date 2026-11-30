@@ -394,6 +394,7 @@ from stock_analyzer import regime_targets as _rgt_mod
 from stock_analyzer import coord_freshness
 from stock_analyzer import held_trim_owner
 from stock_analyzer import act_sell_mention
+from stock_analyzer import realloc_targets  # ReallocateUnsized: sized + 2:1 R:R Home reallocation targets
 from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
 from stock_analyzer import sell_card_owner
@@ -12904,37 +12905,6 @@ if page == "🏠 Home":
         # page's simple action cards can share them too — resolved here via
         # normal module scope, no local redefinition needed.
 
-        # Alternative reallocation targets for weak-large TRIM_TO_TARGET items.
-        # Two complementary sources (primary + backup so both don't fail
-        # together): (1) Grow Today's verified new picks above COMPOSITE_BUY,
-        # (2) Add-to-Winner candidates (existing positions with room).
-        def _alt_targets(skip_ticker: str | None) -> list[str]:
-            _grow_picks = _db_grow.get("new_picks", []) or []
-            _add_picks  = _db_grow.get("add_positions", []) or []
-            _alts: list[tuple[str, float]] = []
-            _seen: set = set()
-            for _p in _grow_picks:
-                _t = str(_p.get("ticker", "")).upper()
-                _cs = _p.get("composite_score")
-                if not _t or _t == (skip_ticker or "").upper() or _t in _seen:
-                    continue
-                if _cs is None:
-                    continue
-                _alts.append((_t, _cs))
-                _seen.add(_t)
-            if len(_alts) < 3:
-                for _p in _add_picks:
-                    _t = str(_p.get("ticker", "")).upper()
-                    _cs = _p.get("score")
-                    if not _t or _t == (skip_ticker or "").upper() or _t in _seen:
-                        continue
-                    _alts.append((_t, _cs))
-                    _seen.add(_t)
-                    if len(_alts) >= 3:
-                        break
-            _alts.sort(key=lambda x: -(x[1] or 0))
-            return [f"{t} (composite {s:.0f})" for t, s in _alts[:3]]
-
         # Load BROKEN thesis tickers once per day — additive only; no-ops if AI
         # Insights has never been used or the table doesn't exist yet. Date-keyed
         # (not just "once per session") to match every sibling Home cache — a
@@ -13855,9 +13825,15 @@ if page == "🏠 Home":
             # naturally needs to know where to put it.
             if (_action.get("type") == "TRIM_TO_TARGET"
                     and _action.get("reason_key") == "weak_large"):
-                _alts = _alt_targets(_db_ticker)
-                if _alts:
-                    _act_text += f" Reallocate to: {', '.join(_alts)}."
+                # ReallocateUnsized (2026-11-30): only a Grow Today name that is sized today
+                # and clears the 2:1 entry R:R is named; the rest are listed with why.
+                _rt = realloc_targets.targets(
+                    _db_grow, _db_ticker,
+                    budget_cache=st.session_state.get("_new_position_budget_cache"))
+                if _rt is not None:
+                    # Plain text: `_act_text` also feeds the 📒 Log this trim form and the
+                    # journal's signal_seen; it is escaped once where the card renders.
+                    _act_text += " " + _rt["text"]
                 else:
                     _act_text += (
                         " No composite-verified deployment options in today's "
@@ -13945,7 +13921,7 @@ if page == "🏠 Home":
                 + f"</div>"
                 f"<div style='color:#e7e5e4;font-size:0.83em;margin-top:6px'>"
                 f"<span style='color:{_act_color};font-weight:700'>→ {_act_label}:</span> "
-                f"<span style='color:#f1f5f9'>{_act_text}</span></div>"
+                f"<span style='color:#f1f5f9'>{_safe_html(_act_text)}</span></div>"
                 + (f"<div style='color:#a8a29e;font-size:0.78em;margin-top:2px'>"
                    f"<b>Why:</b> {_md_bold(_why)}</div>" if _why else "")
                 + (f"<div style='color:#a8a29e;font-size:0.78em;margin-top:2px'>"
@@ -48034,6 +48010,8 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 - **⚠️ Stop Breach — Resolved** (appears between Act Today and Monitoring when present) — a stop-breach signal from overnight's close that the live intraday price has since cleared. Not a directive to act — the breach resolved — but kept visible for one session as context. An Analyze link bridges to the full signal picture for the name. If the breach had hidden other calls on that name (a sell signal, a deterioration trim or exit, critical news, an earnings-week or low-score trim), they come back in Act Today or Monitoring once the stop recovers, each with a "↩️ Shown because …" line, and the Resolved card says the name still has its own Act Today call.
 - **👁️ Monitoring / Awareness (FYI)** — things to *know*, not act on: an early **deterioration watch** on a weakening hold, negative news on a holding (any headline at or below −0.05 since the previous trading day; the card says how many more tier-1/2 headlines would move it to Act Today), a broad macro event to hold through. Only headlines whose title names the company (or its ticker) count — a story that just mentions it in passing, like a market wrap or a rival's earnings, is ignored everywhere news is used; 📈 Analysis lists those under "Not counted" (if the app has no usable company name for a ticker, every tagged headline still counts, and Analysis says so). If the optional AI news noise filter is set up and couldn't check some negative headlines, a one-line note above this section says so — those cards use raw sentiment. When it does run, a line in the same place says how many headlines it re-read and how many it raised. While a hold is on a deterioration watch, the app also **won't nudge you to add to it** — even if its score still reads Strong Buy — and shows a "🟡 Add Suppressed — Early Deterioration Watch" note instead (don't add to a weakening name).
 - **🔧 Portfolio Tune-up (standing quality)** — slow-moving risk-metric improvements (Sharpe, drawdown, a single name over the 15% ceiling). *Not* time-sensitive — act on these when you rebalance or have fresh capital, not on the clock. When Act Today already sells a name, its single-name ceiling card steps aside with one line ("🔧 X already has a sell in today's Act Today call; …") and comes back if the name is still over 15% after that sell. That happens only when the Act Today sell is an exit or sells at least as many shares as the card; a smaller sell (or one whose size can't be compared) keeps the card with a line telling you to do the Act Today sale first, after which the card is re-sized from your new book.
+
+**Where a low-score trim's cash can go (since 2026-11-30).** A trim of a large, low-scoring holding down to 8% may end with *"Reallocate to: …"*. It names only a 🏠 Grow Today pick or add that Grow Today actually sized today and whose entry R:R is at least 2:1 (the bar 📋 Watchlist and 📈 Analysis apply); any other Grow Today name is listed after *"Not listed:"* with the reason (no size today, R:R below 2:1, no upside to its target at today's price, or R:R couldn't be measured). When none qualifies the card says *"No reallocation target today: … Hold the cash."* (adding *"or see 📋 Watchlist"* when a name was left out for its R:R, since today's budget may still have room then; the Watchlist says itself if it can't size anything).
 
 **Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief, 📡 Signals and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The 🔧 Tune-up, 🔗 Risk Analysis and the ⚖️ Rebalancer don't add a second sell on a name Act Today already sells when that sell is at least as big as their own; each says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), they keep their own trim and add a line: do the Act Today sale first; theirs is re-sized after it, not a second sale on top. The 🔧 Tune-up beta card ("Sell 50% of X") and Sharpe card follow the same rule on 🏠 Home: a sell at least as large drops the beta card with a 🔧 line, a smaller one keeps it with a "do that sale first" note, and the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim, because it lets you tighten the stop instead of selling. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
 
