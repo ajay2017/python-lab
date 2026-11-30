@@ -71,6 +71,7 @@ Decision-bearing; Opus review; `_SYNTH_SCHEMA_VER` 47 → 48.
   - `review-policy.md` reasons for `trend_hold.py` / `corr_add_unread.py`; CLAUDE.md `_GATE_FILES` count.
   - architecture module rows + the `market_trend` / `entry_regime` "display / measure only" text (docstrings too; the `test_entry_regime` import allowlist gains `trend_hold.py`).
   - User Guide (Grow Today, Watchlist, Analysis), shipped-log, bug-register (EnterNowInProtect rule A live, CorrNoneProceeds FIXED), queue line.
+  - **Folded in by the owner 2026-11-30 (comment only, gate file, rides A1's Opus review):** `stock_analyzer/earnings_date.py` module docstring lines 5-6 say "CRWD showed 11-23 against the real 12-01"; CrowdStrike moved its report to 11-23 (with the Zscaler deal), so Yahoo was right. Reword to keep the NVDA / TGT past-date examples and drop the CRWD claim (or state it as "a date that may be a past report or a stale one"); no code change. If a test pins that docstring text, update it.
 
 ## Commit A2 — `feat(sizing): hold new sizes above 3.0x leverage; flag wash-sale re-buys`
 
