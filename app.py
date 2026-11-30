@@ -4090,7 +4090,10 @@ with st.sidebar:
 
     # ── Data Health widget ────────────────────────────────────────────────
     _ah_overall_lv, _ah_overall_icon = _ah.overall_level()
-    _ah_auto_expand = _ah_overall_lv in ("red", "yellow")
+    # FmpXcheckRailway: a cross-check outage with no api_health error (a missing key)
+    # must still open the panel so its warning is seen.
+    _ah_auto_expand = (_ah_overall_lv in ("red", "yellow")
+                       or bool(earnings_xcheck.health_line()))
     with st.expander(f"{_ah_overall_icon} Data Health", expanded=_ah_auto_expand):
         for _ah_src, _ah_label in [
             ("finnhub",       "Finnhub (live-price primary)"),
@@ -4149,6 +4152,11 @@ with st.sidebar:
                     "</span>",
                     unsafe_allow_html=True,
                 )
+        # FmpXcheckRailway (2026-11-30): the earnings cross-check failed silently for up to
+        # three days (green lanes, owner Q8). Display only; the decision is earnings_xcheck.health_line.
+        _xc_health = earnings_xcheck.health_line()
+        if _xc_health:
+            st.warning(_xc_health)
         if st.button("Reset counters", key="_ah_reset", width="stretch"):
             _ah.reset()
             st.rerun()

@@ -1175,11 +1175,15 @@ EARNINGS_URGENCY_SOON_DAYS  = 14 # Catalyst Watch playbook urgency tier: imminen
 # weeks, so a past date is never read as the next report.
 # A Yahoo date this many days back or fewer (and no confirmed future date / report) is
 # "not confirmed": the name's date reads failed ("past_unconfirmed"). Older than this it
-# reads "reported_unconfirmed" (passes). 14 covers CRWD (11-23 on file, real report 12-01).
+# reads "reported_unconfirmed" (passes). Yahoo keeps a date on file for weeks after a
+# report (NVDA 11-17 and TGT 11-18 were still on file on 11-27).
 EARNINGS_PAST_DATE_HOLD_DAYS = 14
 # An FMP report with an ACTUAL EPS this many days back or fewer counts as "just reported"
-# (passes). 30 = the oldest `from` FMP's free plan accepts (45 days was refused, P1 probe).
-EARNINGS_REPORTED_CLEAR_DAYS = 30
+# (passes). 14 = the oldest `from` FMP's free plan accepted on 2026-11-30 (30 was refused
+# with HTTP 402; it had been accepted on 11-27), and = EARNINGS_PAST_DATE_HOLD_DAYS: a
+# report older than that passes as reported_unconfirmed anyway. Owner decision 2026-11-30
+# (was 30).
+EARNINGS_REPORTED_CLEAR_DAYS = 14
 # How far ahead the FMP calendar is asked for a confirming future date (the free plan
 # accepts up to 90; matches the 90-day Catalyst window).
 EARNINGS_XCHECK_HORIZON_DAYS = 90
@@ -1187,6 +1191,9 @@ EARNINGS_XCHECK_HORIZON_DAYS = 90
 # this long (6 h), a failed read this long (5 min; the failed-sector-read precedent).
 EARNINGS_XCHECK_CACHE_TTL_SEC = 21600
 EARNINGS_XCHECK_FAIL_RETRY_SEC = 300
+# Plumbing: the pause before the ONE retry of an earnings-calendar call that failed with a
+# transient error (429 / 5xx / timeout / connection); a 402 or a missing key is never retried.
+EARNINGS_XCHECK_RETRY_PAUSE_SEC = 2
 MACRO_IMMINENT_DAYS    = 3       # HIGH-impact macro event within this window = suppress new picks in affected sector
 # 🌐 Macro page: warn when this much of the portfolio (by weight) sits in
 # sectors facing a headwind under the current ETF-proxy regime read. Was a

@@ -324,21 +324,34 @@ def get_earnings_calendar(from_date: str, to_date: str) -> list[dict]:
     return []
 
 
-def get_earnings_calendar_rows_or_none(from_date: str, to_date: str) -> "list | None":
-    """The market-wide earnings calendar for a date range like `get_earnings_calendar`,
-    but a failure is None, never `[]` (buy-check C3a): the earnings cross-check must be
-    able to tell "couldn't read" from "read, nothing listed". The first provider in
-    DATA_EARNINGS_CALENDAR_ORDER that offers `earnings_calendar` answers; None on an
-    exception or when no provider offers it. Like `get_earnings_calendar` it ignores the
-    FMP soft cap (the cross-check makes two calls per process per cache window)."""
+def get_earnings_calendar_rows_or_raise(from_date: str, to_date: str) -> list:
+    """The market-wide earnings calendar for a date range, with the REAL failure
+    (FmpXcheckRailway): the first provider in DATA_EARNINGS_CALENDAR_ORDER that offers
+    `earnings_calendar` answers and its exception propagates unchanged (so the caller can
+    read the HTTP status off it). A non-list answer raises RuntimeError; no configured
+    provider offering it (`_chain_for` drops one with no key) raises RuntimeError. Like
+    `get_earnings_calendar` it ignores the FMP soft cap. The caller that only needs
+    "rows or nothing" uses `get_earnings_calendar_rows_or_none`."""
     for prov in _chain_for(C.DATA_EARNINGS_CALENDAR_ORDER):
         if hasattr(prov, "earnings_calendar"):
-            try:
-                rows = prov.earnings_calendar(from_date, to_date)
-            except Exception:
-                return None
-            return rows if isinstance(rows, list) else None
-    return None
+            rows = prov.earnings_calendar(from_date, to_date)
+            if not isinstance(rows, list):
+                raise RuntimeError(
+                    f"the earnings calendar answered with a {type(rows).__name__}, not a list")
+            return rows
+    raise RuntimeError(
+        "no configured provider in DATA_EARNINGS_CALENDAR_ORDER offers earnings_calendar "
+        "(is FMP_API_KEY set?)")
+
+
+def get_earnings_calendar_rows_or_none(from_date: str, to_date: str) -> "list | None":
+    """Like `get_earnings_calendar_rows_or_raise` but any failure is None, never `[]`
+    (buy-check C3a): a caller must be able to tell "couldn't read" from "read, nothing
+    listed", and doesn't need the reason."""
+    try:
+        return get_earnings_calendar_rows_or_raise(from_date, to_date)
+    except Exception:
+        return None
 
 
 def get_market_indices() -> list:

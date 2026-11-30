@@ -29,6 +29,10 @@ States of `resolve(...)["state"]`:
 FMP's free plan covers only a fixed sample of about 70 large names, so for any other
 symbol "no FMP row" is not evidence of anything; the 14-day hold is what protects those.
 
+A PARTIAL cross-check (the FMP past-window call failed, the future one answered; see
+`earnings_xcheck`) feeds FMP's upcoming dates into the `date` rule but never `reported`:
+the past half was never read, so a recent Yahoo past date reads `past_unchecked`.
+
 `date` is the resolved NEXT date as an ISO string (None for every other state), never in
 the past. `display` and `held_unconfirmed_line` turn a resolved dict into text. Pure: no
 clock (today is passed in), no streamlit, no db, nothing raises, inputs are never mutated.
@@ -106,12 +110,16 @@ def yahoo_dates(raw) -> "list[str]":
 
 
 def xcheck_for(index, ticker) -> dict:
-    """The FMP cross-check slice for one ticker: {"state": "ok" | "failed", "upcoming":
-    [iso], "reported": iso | None}. A missing / failed index reads failed (never an
-    empty "ok"); an ok index with no row for the ticker reads ok with nothing. Looks the
-    symbol up upper-cased, then with '.' and '-' swapped (BRK-B / BRK.B). Never raises."""
+    """The FMP cross-check slice for one ticker: {"state": "ok" | "partial" | "failed",
+    "upcoming": [iso], "reported": iso | None}. A missing / failed index reads failed
+    (never an empty "ok"); an ok index with no row for the ticker reads ok with nothing.
+    A partial index (the past call failed, the future one answered) gives the same lookup
+    with state "partial" and `reported` ALWAYS None, even if a row carries one: the past
+    half was never read. Looks the symbol up upper-cased, then with '.' and '-' swapped
+    (BRK-B / BRK.B). Never raises."""
     try:
-        if not isinstance(index, dict) or index.get("state") != "ok":
+        st_ = index.get("state") if isinstance(index, dict) else None
+        if st_ not in ("ok", "partial"):
             return dict(_XC_FAILED, upcoming=[])
         by = index.get("by_ticker")
         if not isinstance(by, dict):
@@ -124,11 +132,12 @@ def xcheck_for(index, ticker) -> dict:
                     row = by.get(alt)
                     break
         if not isinstance(row, dict):
-            return {"state": "ok", "upcoming": [], "reported": None}
-        return {"state": "ok",
+            return {"state": st_, "upcoming": [], "reported": None}
+        return {"state": st_,
                 "upcoming": yahoo_dates(row.get("upcoming")),
-                "reported": (_parse_iso(row.get("reported")).isoformat()
-                             if _parse_iso(row.get("reported")) else None)}
+                "reported": (None if st_ == "partial" else
+                             (_parse_iso(row.get("reported")).isoformat()
+                              if _parse_iso(row.get("reported")) else None))}
     except Exception:
         return dict(_XC_FAILED, upcoming=[])
 
@@ -138,12 +147,13 @@ def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) ->
 
     Rules, in order: (1) a fund -> not_applicable; (2) a stale saved copy -> failed
     (stale_copy); (3) Yahoo dates >= today and FMP upcoming dates in [today, today +
-    EARNINGS_XCHECK_HORIZON_DAYS] (FMP only when its cross-check read ok): either present
-    -> `date` = the earliest; (4) FMP ok + a report with an actual EPS in [today -
-    EARNINGS_REPORTED_CLEAR_DAYS, today - 1] -> reported; (5) a Yahoo date in the past:
-    within EARNINGS_PAST_DATE_HOLD_DAYS -> failed (past_unconfirmed when the cross-check
-    read ok, else past_unchecked), older -> reported_unconfirmed; (6) Yahoo status
-    "no_date" -> no_date; (7) anything else -> failed (read_failed).
+    EARNINGS_XCHECK_HORIZON_DAYS] (FMP only when its cross-check read ok or partial):
+    either present -> `date` = the earliest; (4) FMP ok (never partial: its past half
+    wasn't read) + a report with an actual EPS in [today - EARNINGS_REPORTED_CLEAR_DAYS,
+    today - 1] -> reported; (5) a Yahoo date in the past: within EARNINGS_PAST_DATE_HOLD_DAYS
+    -> failed (past_unconfirmed when the cross-check read ok, else past_unchecked, which a
+    partial one is), older -> reported_unconfirmed; (6) Yahoo status "no_date" -> no_date;
+    (7) anything else -> failed (read_failed).
 
     `today` is an ET date (the caller's `today_et()`); `yahoo_dates` is the output of the
     module's `yahoo_dates()` (a list of ISO strings); `xcheck` the output of `xcheck_for`.
@@ -158,12 +168,13 @@ def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) ->
         if not isinstance(today, date) or isinstance(today, datetime):
             return _result(STATE_FAILED, reason=REASON_READ_FAILED)
         xc = xcheck if isinstance(xcheck, dict) else _XC_FAILED
-        xc_ok = xc.get("state") == "ok"
+        fut_ok = xc.get("state") in ("ok", "partial")   # rule 3: FMP upcoming dates usable
+        past_ok = xc.get("state") == "ok"               # rule 4 `reported`, rule 5's reason
         horizon = today + timedelta(days=EARNINGS_XCHECK_HORIZON_DAYS)
 
         y_future = [d for d in ydates if d >= today]
         f_future = []
-        if xc_ok:
+        if fut_ok:
             up = xc.get("upcoming")
             f_future = sorted(
                 d for d in (_parse_iso(x) for x in (up if isinstance(up, (list, tuple)) else []))
@@ -190,7 +201,7 @@ def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) ->
                            disagree=disagree)
 
         # 4. FMP shows a report with an actual EPS recently, no future date anywhere.
-        if xc_ok:
+        if past_ok:
             rep = _parse_iso(xc.get("reported"))
             if rep is not None and (today - timedelta(days=EARNINGS_REPORTED_CLEAR_DAYS)
                                     <= rep <= today - timedelta(days=1)):
@@ -203,7 +214,7 @@ def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) ->
             if y_last_past >= today - timedelta(days=EARNINGS_PAST_DATE_HOLD_DAYS):
                 return _result(
                     STATE_FAILED,
-                    reason=REASON_PAST_UNCONFIRMED if xc_ok else REASON_PAST_UNCHECKED,
+                    reason=REASON_PAST_UNCONFIRMED if past_ok else REASON_PAST_UNCHECKED,
                     yahoo_date=y_last_past.isoformat())
             return _result(STATE_REPORTED_UNCONFIRMED, source="yahoo",
                            yahoo_date=y_last_past.isoformat(),

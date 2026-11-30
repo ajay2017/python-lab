@@ -62,7 +62,7 @@ def _fresh_chains():
 
 def test_constants_carry_the_owner_approved_values():
     assert C.EARNINGS_PAST_DATE_HOLD_DAYS == 14
-    assert C.EARNINGS_REPORTED_CLEAR_DAYS == 30
+    assert C.EARNINGS_REPORTED_CLEAR_DAYS == 14     # owner 2026-11-30 (was 30; FmpXcheckRailway)
     assert C.EARNINGS_XCHECK_HORIZON_DAYS == 90
     assert C.EARNINGS_XCHECK_CACHE_TTL_SEC == 21600
     assert C.EARNINGS_XCHECK_FAIL_RETRY_SEC == 300
@@ -168,7 +168,7 @@ def test_yesterday_is_inside_the_hold_window():
     assert (r["state"], r["reason"]) == ("failed", "past_unconfirmed")
 
 
-def test_the_reported_boundary_30_days_passes_31_does_not():
+def test_the_reported_boundary_n_days_passes_n_plus_1_does_not():
     n = C.EARNINGS_REPORTED_CLEAR_DAYS
     assert _res(yahoo=[], xc=_xc(reported=_d(-n)))["state"] == "reported"
     assert _res(yahoo=[], xc=_xc(reported=_d(-1)))["state"] == "reported"
@@ -403,7 +403,7 @@ def test_conftest_default_seam_raises_and_the_index_fails_without_raising():
     assert "real FMP earnings-calendar call in a test" in idx["error"]
 
 
-def test_the_two_windows_are_the_30_day_past_and_90_day_future(monkeypatch):
+def test_the_two_windows_are_the_reported_clear_past_and_90_day_future(monkeypatch):
     calls = _install(monkeypatch, past=[], future=[])
     ex.calendar_index(TODAY)
     assert calls == [
@@ -415,7 +415,7 @@ def test_the_two_windows_are_the_30_day_past_and_90_day_future(monkeypatch):
 def test_index_builds_upcoming_and_reported_per_ticker(monkeypatch):
     _install(monkeypatch,
              past=_rows(("NVDA", "2026-11-17", 1.30), ("TGT", "2026-11-18", 2.10),
-                        ("NVDA", "2026-11-05", 0.9), ("XYZ", "2026-11-10", None)),
+                        ("NVDA", "2026-11-14", 0.9), ("XYZ", "2026-11-10", None)),
              future=_rows(("CRWD", "2026-12-01", None), ("crwd", "2026-12-01", None),
                           ("SNOW", "2026-12-02", None), ("FAR", _d(C.EARNINGS_XCHECK_HORIZON_DAYS + 5), None)))
     idx = ex.calendar_index(TODAY)
@@ -452,13 +452,23 @@ def test_past_rows_outside_the_window_are_ignored(monkeypatch):
     assert by["EDGE"]["reported"] == _d(-n)
 
 
-@pytest.mark.parametrize("fail_on", [1, 2])
-def test_one_failed_call_fails_the_whole_index(monkeypatch, fail_on):
+def test_a_failed_future_call_fails_the_whole_index(monkeypatch):
+    # FmpXcheckRailway (2026-11-30): a failed PAST call keeps the future half as a
+    # "partial" index (tests/test_earnings_xcheck_partial.py); a failed FUTURE call
+    # still fails the whole index, never an index that reads ok.
     _install(monkeypatch, past=_rows(("NVDA", "2026-11-17", 1.0)),
-             future=_rows(("CRWD", "2026-12-01", None)), fail_on=fail_on)
+             future=_rows(("CRWD", "2026-12-01", None)), fail_on=2)
     idx = ex.calendar_index(TODAY)
-    assert idx["state"] == "failed" and idx["by_ticker"] == {}      # never a partial index
+    assert idx["state"] == "failed" and idx["by_ticker"] == {}
     assert "fmp down" in idx["error"]
+
+
+def test_a_failed_past_call_is_a_partial_index_never_an_ok_one(monkeypatch):
+    _install(monkeypatch, past=_rows(("NVDA", "2026-11-17", 1.0)),
+             future=_rows(("CRWD", "2026-12-01", None)), fail_on=1)
+    idx = ex.calendar_index(TODAY)
+    assert idx["state"] == "partial" and "fmp down" in idx["error"]
+    assert idx["by_ticker"]["CRWD"]["reported"] is None and "NVDA" not in idx["by_ticker"]
 
 
 def test_a_none_or_non_list_answer_fails_the_index_never_an_empty_one(monkeypatch):
@@ -481,10 +491,14 @@ def test_the_real_seam_raises_when_no_provider_answers(monkeypatch):
         "earnings_xcheck_fresh", ROOT / "stock_analyzer" / "earnings_xcheck.py")
     fresh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fresh)
-    monkeypatch.setattr(orch, "get_earnings_calendar_rows_or_none", lambda a, b: None)
-    with pytest.raises(RuntimeError, match="FMP_API_KEY"):
+    # FmpXcheckRailway: the seam reads `_or_raise`, so the provider's own error (not a
+    # generic "not set, or the call failed") reaches the index.
+    def _raise(a, b):
+        raise RuntimeError("no configured provider in DATA_EARNINGS_CALENDAR_ORDER")
+    monkeypatch.setattr(orch, "get_earnings_calendar_rows_or_raise", _raise)
+    with pytest.raises(RuntimeError, match="DATA_EARNINGS_CALENDAR_ORDER"):
         fresh._fetch_rows("2026-11-01", "2026-11-02")
-    monkeypatch.setattr(orch, "get_earnings_calendar_rows_or_none", lambda a, b: [{"x": 1}])
+    monkeypatch.setattr(orch, "get_earnings_calendar_rows_or_raise", lambda a, b: [{"x": 1}])
     assert fresh._fetch_rows("a", "b") == [{"x": 1}]
 
 
@@ -505,7 +519,7 @@ def test_a_good_index_is_cached_for_the_ttl_then_refetched(monkeypatch):
 
 def test_a_failed_index_is_retried_after_the_fail_retry_not_before(monkeypatch):
     clk = [1000.0]
-    calls = _install(monkeypatch, past=[], future=[], clock=clk, fail_on=1)
+    calls = _install(monkeypatch, past=[], future=[], clock=clk, fail_on=2)
     assert ex.calendar_index(TODAY)["state"] == "failed"
     n = len(calls)
     clk[0] += C.EARNINGS_XCHECK_FAIL_RETRY_SEC - 1
@@ -1034,7 +1048,7 @@ def test_cron_log_line_new_shape_without_failures_or_no_date_names(monkeypatch):
 
 def test_cron_log_line_failed_cross_check(monkeypatch):
     es = hae.earnings_states_summary({"CRWD": "failed"}, {"CRWD": "past_unchecked"})
-    _install(monkeypatch, past=[], future=[], fail_on=1)
+    _install(monkeypatch, past=[], future=[], fail_on=2)    # the future call fails
     ex.calendar_index(TODAY)
     lines = _log_lines(monkeypatch, {"earnings_states": es})
     assert "past_unchecked: CRWD" in lines[0]

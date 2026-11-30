@@ -186,7 +186,8 @@ def _no_real_fmp_earnings_calendar(monkeypatch):
     index exactly as an FMP outage would (never an empty "ok" one). The process-wide
     cache is reset before and after every test so one test's index never leaks into the
     next. A test that wants a calendar patches `earnings_xcheck._fetch_rows` itself
-    (monkeypatch stacks on this)."""
+    (monkeypatch stacks on this). `_pause` (the retry pause) is a no-op too, so no test
+    ever sleeps on a transient-error retry."""
     from stock_analyzer import earnings_xcheck
 
     def _blocked(from_date, to_date):
@@ -194,6 +195,7 @@ def _no_real_fmp_earnings_calendar(monkeypatch):
             f"real FMP earnings-calendar call in a test: {from_date}..{to_date}")
 
     monkeypatch.setattr(earnings_xcheck, "_fetch_rows", _blocked)
+    monkeypatch.setattr(earnings_xcheck, "_pause", lambda seconds: None)
     earnings_xcheck.reset_cache()
     yield
     earnings_xcheck.reset_cache()

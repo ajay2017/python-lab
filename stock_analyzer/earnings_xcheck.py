@@ -1,42 +1,59 @@
 """Gate module: the FMP earnings-calendar cross-check behind the resolved earnings
 date (buy-check C3a, docs/plans/entry-fail-closed-c3-spec.md; owner amendments
-2026-11-27 after the P1 probe).
+2026-11-27 after the P1 probe; FmpXcheckRailway 2026-11-30).
 
 `earnings_date.resolve` needs a second opinion on Yahoo's date. This module reads it
 from FMP's market-wide earnings calendar with exactly TWO calls (the free plan accepts
-a `from` no older than about 30 days and a window up to 90 days ahead):
+a window up to 90 days ahead, but refused a 30-day `from` with HTTP 402 on 2026-11-30,
+so the past window is EARNINGS_REPORTED_CLEAR_DAYS = 14):
   * past   [today - EARNINGS_REPORTED_CLEAR_DAYS, today - 1]  -> rows with an actual EPS
   * future [today, today + EARNINGS_XCHECK_HORIZON_DAYS]      -> upcoming report dates
 
 `calendar_index(today)` returns, never raising:
-  {"state": "ok" | "failed", "as_of_day": iso, "fetched_at": ET iso, "error": str | None,
-   "counts": {"upcoming": n_rows, "reported": n_rows_with_actual},
+  {"state": "ok" | "partial" | "failed", "as_of_day": iso, "fetched_at": ET iso,
+   "error": str | None, "counts": {"upcoming": n_rows, "reported": n_rows_with_actual},
    "by_ticker": {SYMBOL: {"upcoming": [iso, ...], "reported": iso | None}}}
-ANY failed call (an exception, or no provider answering) makes the WHOLE index `failed`:
-a partial index must never read ok, because "no row" would then pass for a name whose
-half of the window was never fetched. A failed index is never an empty one.
+  ok       both calls answered.
+  partial  the PAST call failed, the future one answered: the upcoming dates are usable,
+           but no `reported` is read (every entry has reported None), so a name whose
+           date on file passed recently still reads unconfirmed. `error` names the past
+           window's failure.
+  failed   the FUTURE call failed (the past one may have too): no usable index.
+A failed index is never an empty one, and a partial one never reads ok, because "no
+row" would then pass for a name whose half of the window was never fetched.
 `reported` is set only from a row with a finite actual EPS.
+
+A call that fails with a TRANSIENT error (429, 5xx, a timeout or connection error) is
+retried ONCE after EARNINGS_XCHECK_RETRY_PAUSE_SEC; a plan / auth / config error (402,
+401, a missing key) never is. The error text names the exception type and HTTP status
+(or its message with any URL query stripped), never the API key.
 
 FMP's free plan covers a fixed sample of about 70 large names, so an ok index with no
 row for a symbol says nothing about that symbol (see `earnings_date`).
 
 The index is cached per process: keyed by the ET day (it refetches at ET midnight), kept
 EARNINGS_XCHECK_CACHE_TTL_SEC after a good read and EARNINGS_XCHECK_FAIL_RETRY_SEC after
-a failed one; a lock makes `load_all`'s worker threads share ONE fetch. `_fetch_rows` is
-the single network seam (tests replace it; tests/conftest.py makes the default raise).
+a partial or failed one; a lock makes `load_all`'s worker threads share ONE fetch.
+`_fetch_rows` (the network call) and `_pause` (the retry sleep) are the seams: tests
+replace them (tests/conftest.py makes the default `_fetch_rows` raise).
+`health_line` is the display-only Data Health text for a partial or failed index.
 The returned dict is shared: callers must treat it as read-only.
 """
 from __future__ import annotations
 
 import math
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta
+
+import requests
 
 from stock_analyzer.constants import (
     EARNINGS_PAST_DATE_HOLD_DAYS,
     EARNINGS_REPORTED_CLEAR_DAYS, EARNINGS_XCHECK_CACHE_TTL_SEC,
     EARNINGS_XCHECK_FAIL_RETRY_SEC, EARNINGS_XCHECK_HORIZON_DAYS,
+    EARNINGS_XCHECK_RETRY_PAUSE_SEC,
 )
 from stock_analyzer.market_time import now_et, today_et
 
@@ -52,14 +69,16 @@ def _clock() -> float:
 
 def _fetch_rows(from_date: str, to_date: str):
     """The one network seam: FMP calendar rows [{ticker, date, when, eps_actual}] for the
-    inclusive window, or None when no provider could answer. Raises on a provider
-    error. Never called without the lock held."""
+    inclusive window. RAISES the provider's own error (so the caller can read the HTTP
+    status off it), or a RuntimeError when no provider is configured or none answered a
+    list. Never called without the lock held."""
     from stock_analyzer.providers import orchestrator
-    rows = orchestrator.get_earnings_calendar_rows_or_none(from_date, to_date)
-    if rows is None:
-        raise RuntimeError(
-            "the FMP earnings calendar couldn't be read (FMP_API_KEY not set, or the call failed)")
-    return rows
+    return orchestrator.get_earnings_calendar_rows_or_raise(from_date, to_date)
+
+
+def _pause(seconds) -> None:
+    """The retry pause (a seam so tests never sleep)."""
+    time.sleep(seconds)
 
 
 def reset_cache() -> None:
@@ -86,9 +105,70 @@ def _finite(v) -> bool:
         return False
 
 
+def _status_of(exc) -> "int | None":
+    """The HTTP status carried by `exc` (`exc.response.status_code`) or by its
+    `__cause__` (the provider wraps the requests error), else None. Never raises."""
+    for e in (exc, getattr(exc, "__cause__", None)):
+        try:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            if isinstance(code, int) and not isinstance(code, bool):
+                return code
+        except Exception:
+            continue
+    return None
+
+
+def _is_transient(exc) -> bool:
+    """True for a failure worth ONE retry: HTTP 429 or 5xx, or (no status) a requests
+    timeout / connection error on `exc` or its `__cause__`. Everything else (402, 401,
+    404, a missing key, an empty body) is never retried. No message sniffing."""
+    try:
+        code = _status_of(exc)
+        if code is not None:
+            return code == 429 or 500 <= code <= 599
+        kinds = (requests.Timeout, requests.ConnectionError)
+        return isinstance(exc, kinds) or isinstance(getattr(exc, "__cause__", None), kinds)
+    except Exception:
+        return False
+
+
+def _describe(exc) -> str:
+    """A short, key-safe cause: "Type: HTTP 402" with a status, else "Type: message" with
+    every URL query (where the apikey sits) removed, cut to 120 chars. Never raises."""
+    try:
+        code = _status_of(exc)
+        if code is not None:
+            return f"{type(exc).__name__}: HTTP {code}"
+        msg = re.sub(r"\?\S*", "", str(exc))
+        return f"{type(exc).__name__}: {msg[:120]}"
+    except Exception:
+        return type(exc).__name__
+
+
+def _fetch_window(frm: str, to: str) -> "tuple[list | None, str | None]":
+    """One window: (rows, None) or (None, why). A transient failure is retried ONCE after
+    EARNINGS_XCHECK_RETRY_PAUSE_SEC; any other failure is not. Never raises."""
+    try:
+        try:
+            rows = _fetch_rows(frm, to)
+        except Exception as e1:  # noqa: BLE001
+            if not _is_transient(e1):
+                return None, _describe(e1)
+            _pause(EARNINGS_XCHECK_RETRY_PAUSE_SEC)
+            try:
+                rows = _fetch_rows(frm, to)
+            except Exception as e2:  # noqa: BLE001
+                return None, f"attempt 1: {_describe(e1)}; attempt 2: {_describe(e2)}"
+        if not isinstance(rows, list):
+            return None, "an earnings-calendar call returned nothing usable"
+        return rows, None
+    except Exception as exc:  # noqa: BLE001
+        return None, _describe(exc)
+
+
 def _failed_index(day_iso: str, error: str) -> dict:
     return {"state": "failed", "as_of_day": day_iso, "fetched_at": now_et().isoformat(),
-            "error": str(error)[:200], "counts": {"upcoming": 0, "reported": 0},
+            "error": str(error)[:300], "counts": {"upcoming": 0, "reported": 0},
             "by_ticker": {}}
 
 
@@ -99,10 +179,13 @@ def _build(today: date) -> dict:
         past_from = today - timedelta(days=EARNINGS_REPORTED_CLEAR_DAYS)
         past_to = today - timedelta(days=1)
         fut_to = today + timedelta(days=EARNINGS_XCHECK_HORIZON_DAYS)
-        past_rows = _fetch_rows(past_from.isoformat(), past_to.isoformat())
-        fut_rows = _fetch_rows(today.isoformat(), fut_to.isoformat())
-        if not isinstance(past_rows, list) or not isinstance(fut_rows, list):
-            return _failed_index(day_iso, "an earnings-calendar call returned nothing usable")
+        past_rows, past_err = _fetch_window(past_from.isoformat(), past_to.isoformat())
+        fut_rows, fut_err = _fetch_window(today.isoformat(), fut_to.isoformat())
+        if fut_rows is None:
+            why = f"future window: {fut_err}"
+            if past_rows is None:
+                why += f"; past window: {past_err}"
+            return _failed_index(day_iso, why)
         by: dict = {}
         n_up = n_rep = 0
         for r in fut_rows:
@@ -116,24 +199,27 @@ def _build(today: date) -> dict:
             if d.isoformat() not in ent["upcoming"]:
                 ent["upcoming"].append(d.isoformat())
             n_up += 1
-        for r in past_rows:
-            if not isinstance(r, dict) or not _finite(r.get("eps_actual")):
-                continue
-            d = _parse_iso(r.get("date"))
-            sym = str(r.get("ticker") or "").strip().upper()
-            if d is None or not sym or not (past_from <= d <= past_to):
-                continue
-            ent = by.setdefault(sym, {"upcoming": [], "reported": None})
-            if ent["reported"] is None or d.isoformat() > ent["reported"]:
-                ent["reported"] = d.isoformat()
-            n_rep += 1
+        if past_rows is not None:
+            for r in past_rows:
+                if not isinstance(r, dict) or not _finite(r.get("eps_actual")):
+                    continue
+                d = _parse_iso(r.get("date"))
+                sym = str(r.get("ticker") or "").strip().upper()
+                if d is None or not sym or not (past_from <= d <= past_to):
+                    continue
+                ent = by.setdefault(sym, {"upcoming": [], "reported": None})
+                if ent["reported"] is None or d.isoformat() > ent["reported"]:
+                    ent["reported"] = d.isoformat()
+                n_rep += 1
         for ent in by.values():
             ent["upcoming"].sort()
-        return {"state": "ok", "as_of_day": day_iso, "fetched_at": now_et().isoformat(),
-                "error": None, "counts": {"upcoming": n_up, "reported": n_rep},
-                "by_ticker": by}
+        partial = past_rows is None
+        return {"state": "partial" if partial else "ok", "as_of_day": day_iso,
+                "fetched_at": now_et().isoformat(),
+                "error": f"past window: {past_err}" if partial else None,
+                "counts": {"upcoming": n_up, "reported": n_rep}, "by_ticker": by}
     except Exception as exc:  # noqa: BLE001 - a failed read is a failed index, never raised
-        return _failed_index(day_iso, f"{type(exc).__name__}: {exc}")
+        return _failed_index(day_iso, _describe(exc))
 
 
 def calendar_index(today=None) -> dict:
@@ -157,7 +243,7 @@ def calendar_index(today=None) -> dict:
             _LAST = idx
             return idx
     except Exception as exc:  # noqa: BLE001
-        return _failed_index(day_iso, f"{type(exc).__name__}: {exc}")
+        return _failed_index(day_iso, _describe(exc))
 
 
 def last_index() -> "dict | None":
@@ -175,9 +261,11 @@ def _time_text(iso) -> str:
 
 def log_line(index=None) -> str:
     """The cron log line for an index (default `last_index()`):
-    "earnings cross-check: ok, N upcoming / M reported rows (fetched 9:44 AM ET)" or
-    "earnings cross-check: couldn't be read (...); names whose date on file passed in the
-    last N days read unconfirmed" (a label only; the buy hold is C3b) (or "not run" when there is no index). Never raises."""
+    "earnings cross-check: ok, N upcoming / M reported rows (fetched 9:44 AM ET)",
+    "earnings cross-check: partial, N upcoming rows (...); past window couldn't be read
+    (...)", or "earnings cross-check: couldn't be read (...); names whose date on file
+    passed in the last N days read unconfirmed" (a label only; the buy hold is C3b) (or
+    "not run" when there is no index). Never raises."""
     try:
         idx = index if index is not None else _LAST
         if not isinstance(idx, dict):
@@ -188,9 +276,40 @@ def log_line(index=None) -> str:
             return (f"earnings cross-check: ok, {c.get('upcoming', 0)} upcoming / "
                     f"{c.get('reported', 0)} reported rows "
                     f"(fetched {_time_text(idx.get('fetched_at'))})")
-        err = str(idx.get("error") or "no detail")[:120]
+        err = str(idx.get("error") or "no detail")[:240]
+        if idx.get("state") == "partial":
+            c = idx.get("counts")
+            c = c if isinstance(c, dict) else {}
+            return (f"earnings cross-check: partial, {c.get('upcoming', 0)} upcoming rows "
+                    f"(fetched {_time_text(idx.get('fetched_at'))}); past window couldn't "
+                    f"be read ({err}); recent reports can't be confirmed, so names whose "
+                    f"date on file passed in the last {EARNINGS_PAST_DATE_HOLD_DAYS} days "
+                    f"read unconfirmed")
         # C3a review: label only (the hold ships in C3b), so say what the read means.
         return (f"earnings cross-check: couldn't be read ({err}); names whose date on "
                 f"file passed in the last {EARNINGS_PAST_DATE_HOLD_DAYS} days read unconfirmed")
     except Exception:
         return "earnings cross-check: log line failed"
+
+
+def health_line(index=None) -> "str | None":
+    """The Data Health warning for an index (default `last_index()`), or None when the
+    index is ok or absent (FmpXcheckRailway). Plain text for `st.warning`. Display only:
+    nothing reads it for a decision. Never raises."""
+    try:
+        idx = index if index is not None else _LAST
+        if not isinstance(idx, dict) or idx.get("state") not in ("failed", "partial"):
+            return None
+        err = str(idx.get("error") or "no detail")[:120]
+        n = EARNINGS_PAST_DATE_HOLD_DAYS
+        tail = (f"so names whose earnings date on file passed in the last {n} days read "
+                f"Unconfirmed, and new buys in them wait until a next date is confirmed or "
+                f"the date on file is more than {n} days old.")
+        if idx.get("state") == "partial":
+            return (f"Earnings cross-check: FMP's past window couldn't be read ({err}). "
+                    f"Recent reports can't be confirmed, {tail}")
+        return (f"Earnings cross-check: the FMP earnings calendar couldn't be read ({err}). "
+                f"Upcoming dates aren't cross-checked and recent reports can't be "
+                f"confirmed, {tail}")
+    except Exception:
+        return None
