@@ -3904,7 +3904,8 @@ def _run_monthly_report(now_et, force: bool) -> int:
         return 1
     _log(f"monthly: {package['n_surfaced']} name(s) · acted={package['n_acted']} · "
          f"skipped={package['n_missed']} · open={package['n_open']} · "
-         f"unknown={package['n_unknown']} · graded={package['n_graded']} · "
+         f"unknown={package['n_unknown']} · withdrawn={package.get('n_withdrawn', 0)} · "
+         f"graded={package['n_graded']} · "
          f"q0_ready={package['q0_ready']} · "
          f"engine_alpha={package.get('engine_alpha_pct')} · "
          f"rule=v{eca.ACTED_RULE_VERSION} cutoff={period_end}")

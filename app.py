@@ -5256,6 +5256,10 @@ def _render_playbook_vs_trend(fav: dict, trend_result, weights) -> None:
                 if _left_out:
                     st.caption(_pv.left_out_caption(_left_out))
                 st.caption(_pv.CHART_LEGEND_CAPTION)
+    else:
+        # PlaybookEmptySilent: a regime whose map names no sector (the neutral one)
+        # must say so, not render nothing.
+        st.caption(_pv.empty_caption())
     _pb1, _pb2 = st.columns(2)
     with _pb1:
         st.html(_pv.cards_html(_rows, _pv.SIDE_FAVOURED))
@@ -6332,7 +6336,7 @@ if page == "🏠 Home":
             _notices_summary_ph.caption("⚠️ Notices summary unavailable")
 
     def _publish_home_dock_digest(act_view, *, no_holdings: bool = False,
-                                  risk_off_unchecked=None) -> None:
+                                  risk_off_unchecked=None, broker_only_n=None) -> None:
         """Publish what this finished Home build knows for the dock on the other
         pages: the single Act Today view and the notices roll-up. The decision
         (normalization, the offline-vs-clear rule) is in `home_dock_digest`.
@@ -6347,6 +6351,7 @@ if page == "🏠 Home":
                 _now_et().isoformat(),
                 no_holdings=no_holdings,
                 risk_off_unchecked=risk_off_unchecked,
+                broker_only_n=broker_only_n,
             )
         except Exception:
             st.session_state["_home_dock_digest"] = None
@@ -15321,9 +15326,13 @@ if page == "🏠 Home":
     # last `_home_notice` call (the Evening Debrief fill).
     # The Brief's RiskOffUnchecked value rides along so the dock never words a
     # day whose de-risk check couldn't run as "nothing to act on".
+    # BrokerOnlySummaryDock: the Robinhood-only count from the SAME `_bq_map` Home's
+    # Act Today header read (None = the broker check couldn't run, never 0).
     _publish_home_dock_digest(
         _act_view,
         risk_off_unchecked=(_daily_brief or {}).get("risk_off_unchecked"),
+        broker_only_n=(len(broker_qty_check.unprotected(_bq_map))
+                       if isinstance(_bq_map, dict) else None),
     )
 
 
@@ -16294,8 +16303,17 @@ elif page == "🧾 Summary":
             st.warning(("⚠️ " if _sm_act_bucket
                         else "⚠️ No trade calls today, but this is not an all-clear: ")
                        + _sm_ro_text)
+        # BrokerOnlySummaryDock: Home words a no-trade day with Robinhood-only positions
+        # (no stop / deterioration / risk-off check on them); the green box must not
+        # say "you're clear" over them. Risk-off text keeps precedence.
+        _sm_bo_note = (
+            None if (_sm_act_bucket or _sm_ro_text)
+            else home_dock_digest.summary_broker_note(
+                _get_or_offline(st.session_state, "_home_dock_digest")))
         if not _sm_act_bucket and _sm_ro_text:
             pass   # the warning above replaces the green "you're clear" box
+        elif _sm_bo_note:
+            st.warning("⚠️ " + _sm_bo_note)   # replaces the green box, same as above
         elif not _sm_act_bucket:
             with st.container(border=True, key="sm_act_clear"):
                 st.markdown(
@@ -48303,7 +48321,7 @@ DRISHTA uses AI across **fourteen touchpoints** organised into two tracks. A **f
 
 #### Deep track — Claude (reflection & narrative)
 
-- **📌 Thesis Review — "is my reason for owning this still true?"** For each holding with a thesis, Claude weighs the original reason against current evidence — recent headlines, the fundamental and technical trend, the last earnings result — and labels it **INTACT**, **WEAKENING**, or **BROKEN** with a short written read. Deliberately conservative: leans WEAKENING when unsure; BROKEN needs a clear contradiction in the evidence. **BROKEN does not sell anything** — it's awareness that your original reason has changed; Trim/Exit protection fires on its own. Reviews refresh weekly and on demand. Pressing **Re-evaluate** again the same day, with the same evidence and the same thesis, shows the review already saved (its time and verdict) instead of running and saving a second one; edit your thesis or wait for new evidence and it runs again. The earnings checkpoint's **Confirm** works the same way for the same report and the same status.
+- **📌 Thesis Review — "is my reason for owning this still true?"** For each holding with a thesis, Claude weighs the original reason against current evidence — recent headlines, the fundamental and technical trend, the last earnings result — and labels it **INTACT**, **WEAKENING**, or **BROKEN** with a short written read. Deliberately conservative: leans WEAKENING when unsure; BROKEN needs a clear contradiction in the evidence. **BROKEN does not sell anything** — it's awareness that your original reason has changed; Trim/Exit protection fires on its own. Reviews refresh weekly and on demand. Pressing **Re-evaluate** again the same day, with the same evidence and the same thesis, shows the review already saved (its time and verdict) instead of running and saving a second one; edit your thesis or wait for new evidence and it runs again. If the holding's price, fundamentals and news aren't loaded in this session (🏠 Home hasn't built yet), Re-evaluate runs nothing and says to open 🏠 Home first, so a review built on no evidence never replaces your latest saved one. The earnings checkpoint's **Confirm** works the same way for the same report and the same status.
 
 - **🎯 Post-earnings Thesis Checkpoint** — Within 14 days of a held position reporting earnings, a prompt surfaces on AI Insights → Positions. Claude compares the result (actual vs estimated EPS, beat/miss, surprise %) against your thesis and suggests INTACT / WEAKENING / BROKEN. Confirming the suggestion writes a timestamped review row tagged as an earnings checkpoint. Suggestion-only — never auto-saves or auto-changes a recommendation.
 
@@ -49184,16 +49202,22 @@ elif page == "🧠 AI Insights":
                         # Re-evaluate button
                         if st.button(f"Re-evaluate {_ticker}", key=f"_ai_reeval_{_ticker}", disabled=not _ai_api_key):
                             with st.spinner(f"Reviewing thesis for {_ticker}..."):
-                                _held_data = st.session_state.get("held_data", {})
-                                # Evidence comes from the bundle via the shared
-                                # extractor so F-1 review and F-5 authoring never drift
-                                # on bundle key names (the bundle has financials/df/
-                                # headlines — not indicators/revenue_growth/news, the
-                                # mismatch that had been feeding the LLM empty evidence).
-                                if _ticker in _held_data:
-                                    _ev = _ta.bundle_evidence(_held_data[_ticker])
-                                else:
-                                    _ev = {"technical": {}, "fundamentals": {}, "news_headlines": []}
+                                # ThesisReevalNoEvidence: Home publishes `_last_held_data`
+                                # (nothing ever wrote a "held_data" key). Evidence comes from
+                                # the bundle via the shared extractor so F-1 review and F-5
+                                # authoring never drift on bundle key names (the bundle has
+                                # financials/df/headlines — not indicators/revenue_growth/news,
+                                # the mismatch that had been feeding the LLM empty evidence).
+                                _held_data = _get_or_offline(st.session_state, "_last_held_data")
+                                _held_bundle = (
+                                    next((_b for _k, _b in _held_data.items()
+                                          if str(_k).strip().upper() == str(_ticker).strip().upper()), None)
+                                    if isinstance(_held_data, dict) else None)
+                                _ev = _ta.bundle_evidence(_held_bundle if isinstance(_held_bundle, dict) else {})
+                                # No evidence loaded in this session: no LLM call and no save, since
+                                # a review on nothing would be saved as the newest row and replace
+                                # the evidence-based verdict.
+                                _ev_empty = (not isinstance(_held_bundle, dict)) or _ta.evidence_is_empty(_ev)
                                 # Enrich with newest saved analyst coverage (if any)
                                 _ac_cov = _ai_db.load_analyst_coverage(ticker=_ticker, limit=1)
                                 _ac_consensus = {}
@@ -49227,11 +49251,18 @@ elif page == "🧠 AI Insights":
                                 _dup_blocked = _dup_row is not None or (
                                     st.session_state.get(f"_ai_reeval_last_{_ticker}") == (_today_et().isoformat(), _h)
                                 )
-                                _result = None if _dup_blocked else _ta.review_thesis(
+                                _result = None if (_ev_empty or _dup_blocked) else _ta.review_thesis(
                                     ticker=_ticker, user_thesis=_thesis,
                                     inputs=_ev_inputs, api_key=_ai_api_key,
                                 )
-                                if _dup_blocked:
+                                if _ev_empty:
+                                    st.warning(
+                                        f"No review run: {_ticker}'s price, fundamentals and news aren't "
+                                        "loaded in this session, so a review now would be built on no "
+                                        "evidence and would replace your latest saved review. Open 🏠 Home first, "
+                                        "then Re-evaluate."
+                                    )
+                                elif _dup_blocked:
                                     st.info(_ta.same_review_notice(_dup_row))
                                 elif _result is None:
                                     st.error("AI review failed — LLM offline or API key invalid.")
@@ -49301,6 +49332,8 @@ elif page == "🧠 AI Insights":
                                     })
                                     if _saved:
                                         st.session_state[f"_ai_reeval_last_{_ticker}"] = (_today_et().isoformat(), _h)
+                                        # BrokenThesisDaily: Home re-reads the broken-thesis set now.
+                                        st.session_state.pop("_broken_thesis_tickers_date", None)
                                         st.success(f"Review saved — {_result['status']}")
                                         st.rerun()
                                     else:
@@ -49394,6 +49427,7 @@ elif page == "🧠 AI Insights":
                                             st.session_state.pop(_earn_ckpt_key, None)  # drop the dead Confirm card
                                         elif _saved_ckpt:
                                             st.session_state[f"_ai_earn_ckpt_last_{_ticker}"] = (_today_et().isoformat(), _ckpt_h, _ckpt_status)
+                                            st.session_state.pop("_broken_thesis_tickers_date", None)   # BrokenThesisDaily
                                             st.success(f"Thesis updated to {_ckpt_status}.")
                                             st.session_state.pop(_earn_ckpt_key, None)
                                             st.rerun()

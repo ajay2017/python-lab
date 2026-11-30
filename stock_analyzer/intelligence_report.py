@@ -420,7 +420,10 @@ def _format_prompt(package: dict) -> str:
         "COUNT DISCIPLINE — the reader sees these exact distinct counts in a header and a "
         "flow chart directly above your text, so your words must agree with them:",
         f"  - surfaced = {n_surf}, acted on = {package['n_acted']}, "
-        f"not acted on = {package['n_missed']}, still open = {n_open}, not judged = {n_unk}.",
+        f"not acted on = {package['n_missed']}, still open = {n_open}, not judged = {n_unk}"
+        + (f", withdrawn the same day = {package['n_withdrawn']}"
+           if package.get("n_withdrawn") else "")
+        + ".",
         f"  - NEVER state a count of names, recommendations, or outcomes greater than "
         f"{n_surf}. There is NO separate, larger 'graded outcomes' tally — do "
         "not invent one. Refer to how many have matured in WORDS (e.g. 'most have matured', "

@@ -885,7 +885,7 @@ def test_run_monthly_report_logs_the_counts_and_the_rule_line(monkeypatch, capsy
     assert rc == 0
     out = capsys.readouterr().out
     assert ("monthly: 7 name(s) · acted=3 · skipped=2 · open=1 · unknown=1 · "
-            "graded=5 · q0_ready=True · engine_alpha=1.5 · rule=v2 "
+            "withdrawn=0 · graded=5 · q0_ready=True · engine_alpha=1.5 · rule=v2 "
             "cutoff=2026-11-30") in out
 
 

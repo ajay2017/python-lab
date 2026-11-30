@@ -53,7 +53,7 @@ def test_n_active_alone_makes_it_act_and_a_list_alone_does_too():
     assert hdd.build_digest(_view("act", [], 3), None, None, "x")["n_act"] == 3
     assert hdd.build_digest(_view("act", [{"a": 1}], None), None, None, "x") == {
         "built_at": "x", "act": "act", "n_act": 1, "risk_off_unchecked": False,
-        "notices_tier": None, "notices_headline": None}
+        "broker_only_n": None, "notices_tier": None, "notices_headline": None}
 
 
 def test_a_bool_is_not_a_count():

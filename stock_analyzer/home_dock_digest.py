@@ -53,6 +53,7 @@ def build_digest(
     *,
     no_holdings: bool = False,
     risk_off_unchecked=None,
+    broker_only_n=None,
 ) -> dict:
     """What 🏠 Home knew when a build finished.
 
@@ -68,6 +69,11 @@ def build_digest(
     `text` when the risk-off de-risk check couldn't run, else None): it is stored
     as a bool, and a `clear` Act Today with it set is never worded as an
     all-clear (RiskOffUnchecked, RiskListwiseYoung C4).
+    `broker_only_n` is how many Robinhood-only positions (no journal shares, so no
+    stop / deterioration / risk-off check) Home's broker check found: an int >= 0
+    when the check ran, None when it couldn't (BrokerOnlySummaryDock). It is
+    stored as that, so a `clear` Act Today with a positive count is never worded
+    as an all-clear on the dock or on 🧾 Summary.
     """
     act, n_act = _normalize_act(act_view, no_holdings)
 
@@ -89,6 +95,7 @@ def build_digest(
         "n_act": n_act,
         "risk_off_unchecked": (
             isinstance(risk_off_unchecked, dict) and bool(risk_off_unchecked.get("text"))),
+        "broker_only_n": _as_count(broker_only_n),
         "notices_tier": tier,
         "notices_headline": headline,
     }
@@ -132,7 +139,13 @@ def _time_label(built: datetime, now_et_dt: datetime) -> str:
     return f"{built.strftime('%b')} {built.day}, {clock}"
 
 
-def _act_text(act: str, n_act, derisk_unchecked: bool = False) -> str:
+def _broker_only_text(n: int) -> str:
+    noun = "position" if n == 1 else "positions"
+    return f"⚠️ {n} Robinhood {noun} not protected"
+
+
+def _act_text(act: str, n_act, derisk_unchecked: bool = False,
+              broker_only_n: int | None = None) -> str:
     if act == ACT:
         return f"🔴 {n_act} Act Today"
     if act == OFFLINE:
@@ -142,6 +155,9 @@ def _act_text(act: str, n_act, derisk_unchecked: bool = False) -> str:
     if derisk_unchecked:
         # Nothing to act on, but not an all-clear: the risk-off check didn't run.
         return "⚠️ de-risk check couldn't run"
+    if broker_only_n is not None and broker_only_n > 0:
+        # No trade call, but Robinhood shares the journal lacks have no checks on them.
+        return _broker_only_text(broker_only_n)
     return "✅ nothing to act on"
 
 
@@ -181,12 +197,17 @@ def digest_line(digest, freshness, now_et_dt) -> dict:
 
     # `is True`: a memoised pre-C4 digest has no key, and only a real bool counts.
     derisk_unchecked = digest.get("risk_off_unchecked") is True
-    text = f"🏠 Home at {time_label}: {_act_text(act, n_act, derisk_unchecked)}" + _notices_text(
-        digest.get("notices_headline"))
+    # `_as_count`: a memoised digest without the key (or a non-int) reads as before.
+    broker_only_n = _as_count(digest.get("broker_only_n"))
+    text = (f"🏠 Home at {time_label}: "
+            f"{_act_text(act, n_act, derisk_unchecked, broker_only_n)}"
+            + _notices_text(digest.get("notices_headline")))
 
     tier = {ACT: "error", OFFLINE: "warning"}.get(act, "info")
     if act == CLEAR and derisk_unchecked:
         tier = "warning"   # attention, not red: no trade call is pending
+    elif act == CLEAR and broker_only_n is not None and broker_only_n > 0:
+        tier = "warning"   # same: unprotected Robinhood shares, no trade call pending
     notices_tier = digest.get("notices_tier")
     if notices_tier in _TIERS:
         tier = _max_tier(tier, notices_tier)
@@ -205,3 +226,19 @@ def digest_line(digest, freshness, now_et_dt) -> dict:
         tier = _max_tier(tier, "warning")
 
     return {"tier": tier, "text": text}
+
+
+def summary_broker_note(digest) -> str | None:
+    """The 🧾 Summary line that replaces the green "Nothing to act on today" box on a
+    day with no trade call but Robinhood-only positions: "No trade calls today, but N
+    Robinhood position(s) aren't protected (see 🏠 Home)." None when the digest isn't a
+    dict, carries no int count, or the count is 0 (BrokerOnlySummaryDock). Words the
+    empty state only; the caller applies it when nothing outranks it (an Act item, the
+    risk-off-unchecked text)."""
+    if not isinstance(digest, dict):
+        return None
+    n = _as_count(digest.get("broker_only_n"))
+    if n is None or n <= 0:
+        return None
+    noun = "position isn't" if n == 1 else "positions aren't"
+    return f"No trade calls today, but {n} Robinhood {noun} protected (see 🏠 Home)."

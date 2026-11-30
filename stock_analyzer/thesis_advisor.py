@@ -686,6 +686,31 @@ def bundle_evidence(bundle: dict) -> dict:
     }
 
 
+def _leg_has_data(leg) -> bool:
+    """True when an evidence leg is a dict with at least one value that is not None
+    (`bundle_evidence` always returns its fundamentals / technical keys, with None
+    values when nothing loaded, so key presence alone is not evidence)."""
+    return isinstance(leg, dict) and any(v is not None for v in leg.values())
+
+
+def evidence_is_empty(ev) -> bool:
+    """True when `ev` (a `bundle_evidence` result) carries no evidence at all:
+    `technical` and `fundamentals` hold no non-None value (or aren't dicts) AND
+    `news_headlines` is empty (or not a list). Analyst consensus is not part of
+    `ev`, so it never counts as evidence. A review built on empty evidence would
+    be a verdict from nothing (ThesisReevalNoEvidence). Pure; never raises
+    (garbage reads as empty)."""
+    try:
+        if not isinstance(ev, dict):
+            return True
+        if _leg_has_data(ev.get("technical")) or _leg_has_data(ev.get("fundamentals")):
+            return False
+        news = ev.get("news_headlines")
+        return not (isinstance(news, list) and len(news) > 0)
+    except Exception:
+        return True
+
+
 def build_snapshot(
     evidence: "dict | None",
     composite: "float | None",

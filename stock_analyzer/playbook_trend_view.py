@@ -22,6 +22,11 @@ from __future__ import annotations
 import math
 
 from stock_analyzer import market_trend
+from stock_analyzer.constants import (
+    MACRO_LEGACY_TLT_RET_PCT,
+    RISK_OFF_VIX_LEVEL,
+    RISK_ON_VIX_LEVEL,
+)
 from stock_analyzer.portfolio import SECTOR_ETF
 from stock_analyzer.util import safe_html
 
@@ -84,6 +89,23 @@ NO_TREND_CAPTION = "Trend not checked, so the map can't be compared with what ha
 NO_POINTS_CAPTION = (
     "No sector has a 4-week figure against the S&P 500, so there is nothing to chart."
 )
+
+
+def empty_caption() -> str:
+    """The line for a regime whose map names no sector (PlaybookEmptySilent). The
+    map is empty only for `macro.REGIME_FAVORED["neutral"]`, which
+    `detect_macro_regime_legacy` returns when TLT's 3-month return is within
+    +/- `MACRO_LEGACY_TLT_RET_PCT` AND the VIX is above `RISK_ON_VIX_LEVEL` and below
+    `RISK_OFF_VIX_LEVEL` (the S&P 500's own trend doesn't enter). Values come from
+    the constants, never typed here."""
+    return (
+        "The playbook favours no sectors in a neutral market (VIX between "
+        f"{RISK_ON_VIX_LEVEL:g} and {RISK_OFF_VIX_LEVEL:g}, and long bonds (TLT) within "
+        f"±{MACRO_LEGACY_TLT_RET_PCT:g}% over 3 months), so there's nothing to set "
+        "against the trend today."
+    )
+
+
 ALIGNMENT_CAPTION = "Tailwind / headwind = the regime map above, not each sector's trend."
 CHART_LEGEND_CAPTION = (
     "Dot colour = the sector's trend (↗ Rising green, → Steady grey, ↘ Weakening amber, "

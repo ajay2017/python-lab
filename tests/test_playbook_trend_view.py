@@ -357,11 +357,18 @@ def test_map_still_has_the_five_regimes_with_both_lists():
 
 
 def test_module_compares_no_constants_value():
-    """No threshold lives in this module: it imports nothing from constants."""
+    """No threshold lives in this module: the only constants it imports are the three
+    the neutral-regime caption (`empty_caption`) prints, and nothing here compares them."""
     tree = ast.parse(Path(pv.__file__).read_text(encoding="utf-8"))
+    imported = set()
     for n in ast.walk(tree):
-        if isinstance(n, ast.ImportFrom):
-            assert n.module != "stock_analyzer.constants"
+        if isinstance(n, ast.ImportFrom) and n.module == "stock_analyzer.constants":
+            imported |= {a.asname or a.name for a in n.names}
+    assert imported <= {"MACRO_LEGACY_TLT_RET_PCT", "RISK_OFF_VIX_LEVEL", "RISK_ON_VIX_LEVEL"}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Compare):
+            names = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
+            assert not (names & imported)
 
 
 # ── app.py wiring (AST; app.py is never imported) ───────────────────────────
