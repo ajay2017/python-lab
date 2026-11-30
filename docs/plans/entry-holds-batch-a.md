@@ -1,0 +1,161 @@
+# Entry holds — batch A (spec)
+
+**Status:** DESIGNED 2026-11-29 (planner, Opus 5.5 `claude-opus-5-5`, verified at HEAD `357b4a5f`): **PROCEED WITH CHANGES.** Not built. **Owner answered Q1–Q8 on 2026-11-29: every recommended default** (table below); the spec is final. Origin: `docs/reviews/2026-11-29-decision-posture-review.md` §6–§7 (owner rulings 1–4). Next: implementer builds A1 → Opus reviewer → commit; then A2 the same way.
+
+**Planner's changes to the batch as proposed:**
+1. Two commits, not one: **A1** (trend hold + CorrNone) and **A2** (leverage stopgap + wash-sale note + re-buy readout). A1 alone is about Batch 4's size (~25 files); A2 is on a different path (budget + journal).
+2. In Grow Today the trend hold is a **final pass** over a fully evaluated Grow Today, not an early return, or there is nothing to ledger and the ~12-15 hold cell starves.
+3. G-37 / G-37g rows are written **only when the trend is the sole hold**, so the hold cell equals the pre-registered "would have been an Enter Now" population.
+4. CorrNone needs an explicit "wired" flag: the cron passes `None` maps today meaning "not wired".
+5. The leverage stopgap rides the budget's existing `"called"` state with a `called_by` tag, not a new budget state (~15 consumers would have to re-branch).
+
+**Expect the trend hold to bind on day one** (S&P ≈ −9.7% over 3 months at the 11-22 check): Grow Today, the 📋 Watchlist and the pick emails likely go quiet from the first trading day after the deploy.
+
+## Owner questions (each with the planner's recommended default)
+
+| # | Question | Recommended default |
+|---|---|---|
+| Q1 | "Go against" = retire rule for the live trend hold at the ~12-15 / ~2027-01-07 reads | Retire if, at a read where both 30-session cells meet the floors (≥ `GATE_LEDGER_FIRM_CALLS` episodes, ≥ `GATE_LEDGER_MIN_TICKERS` tickers), the hold cell's per-episode beat-SPY share is **not below** the pass cell's (no margin). "Not enough data" keeps it live. Written into `entry-regime-check.md` §4 before 12-15 |
+| Q2 | Trend hold covers ETF picks (VOO-type)? | Yes |
+| Q3 | Covers adds to held names (Grow Today adds + 📈 Analysis held-Buy add size)? | Yes |
+| Q4 | Email on trend-hold days? | No pick / Watchlist email (G-29 bear-day precedent); app banner + cron log line |
+| Q5 | CorrNone hold when either the G-25 or the G-26 map is None, or only both? | Either |
+| Q6 | Leverage stopgap binds sizes only (calls still show, "Not sized")? | Sizes only |
+| Q7 | Pre-registered criterion for a future re-buy hold, committed before the readout's first run | Mirror rule A: per episode at 30 sessions, the re-buy-after-loss cell's beat-SPY share ≥ 15 pp below "other buys", floors met, same sign at 10 sessions |
+| Q8 | Wash note on 📡 Signals' Diversification ADD list / redeploy headline? | Not shown (one-line headlines, no size); the 🧾 Trade Journal BUY confirm is the backstop |
+
+**Owner answers 2026-11-29 (AskUserQuestion): Q1–Q8 = the recommended default in every row.** Q1: retire when the hold cell isn't worse than the pass cell at a read with both floors met; "not enough data" keeps it live. Q2: ETF picks held. Q3: adds held. Q4: no pick / Watchlist email on trend-hold days. Q5: either map None holds. Q6: sizes only. Q7: mirror rule A (≥ 15 pp, per episode, 30 sessions, same sign at 10). Q8: no wash note on Signals' ADD list / the redeploy headline.
+
+No new owner value beyond the 3.0× stopgap. Constant: `NEW_BUY_LEVERAGE_STOPGAP_X = 3.0` (gate; strict `>`).
+
+## Commit A1 — `feat(entry): hold new entries on a falling S&P 500 trend; hold adds when correlation can't be read`
+
+Decision-bearing; Opus review; `_SYNTH_SCHEMA_VER` 47 → 48.
+
+- **A1-1 shared trend fetch** (mechanical): new `stock_analyzer/market_trend_fetch.py` (network; not a gate file): `fetch(as_of)` raises, `fetch_or_none(as_of)`. Body moved verbatim from app.py `_trend_result_ok` (~5006-5025: same `trend_symbols()`, `history_start`, exclusive `end=as_of+1`, `auto_adjust=True`, `data._retry`). app `_trend_result_ok` becomes a `st.cache_data` wrapper over `fetch`; `_cached_market_trend` unchanged. One source for the dock tiles, 🌐 Macro, the banner and the gate.
+- **A1-2 new gate module `stock_analyzer/trend_hold.py`** (pure; joins `_GATE_FILES` and `tests/test_margin.py` `_GATE_MODULES`; no margin / streamlit / db import):
+  - `state_from(trend_result, now_et)`: `as_of = market_trend.as_of_session(now_et)` → `entry_regime.read(trend_result, None, as_of)` → `entry_regime.decide(read, "A")` → `{"state": "hold"|"clear"|"unknown", "as_of", "spx_label", "spx_reason", "rule_version", "label_text", "close_text"}`. `trend_result` None, a mismatched as_of or no S&P label → `"unknown"`, never clear. VIX passed as None (rule C not live).
+  - `entry_hold(trend_state)`: `"hold"` → check `"trend"`, gate_id from ctx `gate_ids["trend"]`; `"unknown"` → check `"trend_unread"`, gate_id None; `"clear"` → None. clears_when "on the first day after an S&P 500 close that reads Steady or Rising" (as-of is strictly the prior session).
+  - `grow_hold(trend_state)`, `also_clause(trend_state)`, `apply_to_grow(grow, trend_state)` (never mutates), `signature(trend_state)` = `(as_of_iso, state, label)`, `failure_line(payload, entry_run=None)` (unknown only), `banner(trend_state, held_names)`.
+  - Wording, no probability or beat figure: "📉 Trend hold — S&P 500 is {Weakening|Falling} (as of {close_text})"; body "New entries are held while the S&P 500's trend label is Weakening or Falling ({reason}). {N} name(s) would otherwise be Ready: …. Clears on the first day after an S&P 500 close that reads Steady or Rising."; unread "Market trend couldn't be read — new entries held … Clears when the S&P 500 trend can be read — re-checked every time you open this page." Distinct from "🛡️ Protect Mode".
+- **A1-3 shared check** (`entry_eligibility.py`): `check_trend(ctx)`, where `ctx["trend_state"]` None = not wired → no hold (`check_journal` precedent). Append LAST to `DEFAULT_CHECKS` (~372), so G-29 / G-28 populations are unchanged. `"trend_unread"` joins `_ABSTENTION_CHECKS` (~380). `trend_state=None` on `entry_check` (~393), `watchlist_run_ctx` (~470) and `watchlist_ticker_ctx` (~482). `HELD_KIND_LABELS` trend / trend_unread; `watchlist_banner(..., trend_state=None)` trend block; `email_footer_lines` hold / unread / clear lines; `analysis_gate_tiles` "Market trend" tile; `analysis_hold_banner` source line; `analysis_entry_hold(..., trend_hold=None)` held-Buy branch withholds the add size (Q3); `analysis_entry_decision` passes `run_ctx["trend_state"]`.
+- **A1-4 Watchlist card + ledger:**
+  - `watchlist_advisor.py` ~881 passes `trend_state` and `gate_ids["trend"] = "G-37"`; ~1364 `_HOLD_SUPPRESSION_KIND["trend"] = "entry_trend"`; ~1439 `suppression_kind="entry_trend"` only when every hold on the card is `"trend"` (sole hold).
+  - `gate_ledger.py` `_WATCHLIST_KIND` / `_WATCHLIST_REASON` / `_WATCHLIST_ACTION` (ENTRY_HELD) and `WATCHLIST_HOLD_LABELS["G-37"]="market trend"`. NOT in `_ENTRY_HOLD_KINDS` (held tickers kept; owner ruling 6). `build_watchlist_suppression_rows(..., now_et=None)` drops pre-09:30-ET entry_trend rows only (Batch 2 precedent; G-28 / G-29 untouched, named as sibling). The G-37 lane `"downgrade"` is in `entry_call_action.WITHDRAWAL_LANES`, so a trend hold withdraws an earlier open Enter Now call; pin with a test.
+  - `gate_registry.py`: G-37 (Watchlist ENTER_NOW held) and G-37g (Grow Today new pick / ETF pick / add held).
+- **A1-5 Grow Today final pass:** `daily_briefing.build_daily_briefing(trend_state=None, corr_gate_wired=False, …)` (~4989); right after `_grow_today(...)` (~5238), `grow = trend_hold.apply_to_grow(grow, trend_state)`.
+  - None → unchanged + `"trend_hold": None`.
+  - clear → + `"trend_read"` caption.
+  - Early-return days (`entry_hold` set or bear tone) with hold / unknown: nothing moves, no rows; copy `entry_hold`, append `also_clause` to banner and clears_when; set `trend_hold`.
+  - Full-evaluation day with hold: `entry_hold = grow_hold(state)`; `trend_held_picks` / `trend_held_adds` (incl. ETF; `{ticker, gate_id: "G-37g", price, composite_score, momentum_score, sector, asset_type, reason, clears_when, counterfactual: True, gate_value: None, gate_threshold: None}`, sizing stripped); `trend_held_other` = overflow + flat-day (not ledgered); empty `new_picks` / `add_positions` / `overflow_picks` / `flat_day_held`.
+  - Unknown: same moves, check `trend_unread`, gate_id None.
+  - The keys are always present.
+  - `gate_ledger`: `_BUCKET_LANES` / `_BUCKET_GATE_ID` (G-06g precedent); at ~134 the early `return []` on an `entry_hold` dict is skipped when its check is trend / trend_unread; a bear day still yields only the G-23 row.
+- **A1-6 CorrNoneProceeds:** new pure gate module `stock_analyzer/corr_add_unread.py`: `decide(pair_blocks, cluster_blocks, wired)`, which returns None unless `wired is True` and a map is None.
+  - `_grow_today(corr_gate_wired=False)`; `_add_block_gate` (~1302-1364) `"CORR_UNREAD"` right after `CORR_UNMEASURED`, before `BETA_UNKNOWN`.
+  - Bull add loop (~3006) appends to `entry_held_adds` with check `corr_unread`, gate_id None (no ledger row).
+  - Reason "Correlation pauses couldn't be checked this run ({which}: the correlation map couldn't be built), so this add is held until they can be."; clears "on the next 🏠 Home build that can read your holdings' correlations".
+  - app passes `corr_gate_wired=True` at both `build_daily_briefing` calls (~7928, ~8372); the cron passes nothing.
+  - Reword app ~12450 / ~12508 (bull day) and the Home Structural banner ~9281 (None vs `{}`); dated D4-reversal note in the `pair_add_gate` / `cluster_add_gate` docstrings.
+- **A1-7 other buy surfaces:**
+  - `redeploy_buy_check.decide(trend_state=None)` adds `check_trend` to its explicit `checks=` (~410) + `_entry_leg` branches; app `_redeploy_buy_check` (~2858) passes the state.
+  - `headless_alert_engine.compute_morning_picks`: one `market_trend_fetch.fetch_or_none(as_of_session(now))` per run → `trend_hold.state_from` → `build_daily_briefing`, `entry_context["trend_state"]`, `diag["trend_hold"]`; own try, failure = unknown. `_live_entry_context` (~1150) and `compute_watchlist_entries` (~1441) likewise.
+  - `cron_runner._entry_hold_text` (~480) trend / trend_unread branches; `trend_hold.failure_line` beside `macro_read.failure_line` (~2941 scan, ~3107 intraday); log line `entry trend: state=… label=… as_of=…`.
+  - App: Home `_synth_sig` (~7763) + `_SYNTH_SCHEMA_VER` 48; the Grow Today render (~11101) lists trend-held names (no size, no trade button); Watchlist ~31678 / ~31804 / ~31845; Analysis ~27893. Each reads `trend_hold.state_from(_cached_market_trend(as_of_iso), _now_et())`; no new session_state cache (no `coord_freshness` entry).
+  - Covered automatically by `entry_hold` (verify, don't edit): `tone_freshness.grow_count_text` / `grow_header_view`, `redeploy_buy_check.grow_day_hold`, `entry_eligibility.journal_hold_note`, `hold_reasons.leads_note` / `adds_paused_note`, `entry_posture`, `sizing_path`.
+- **A1-8 readout keeps a hold cell:** new pure `enter_now_readout.ledger_held_calls(gs_rows)`. G-37 → `rec_type "enter_now"`; G-37g new_pick lane → `"new_pick"` (exploratory). `rec_date` = the hold's ET date, `price_at_surface = price_at_suppress` (pre-amendment reference line only), `held_live = True`, `already_held = "unknown"`. Unioned with the recommendations rows before `dedupe_calls`. Alpha stays close-to-close from the rec_date close. The script prints "live-held calls: N (first dated …)" + a rule-A mismatch count. C3 (daily shadow, never built) retired.
+- **A1-9 docs (same commit, policy prose on the Opus lead):**
+  - `entry-regime-check.md` Status + §4 dated go-live amendment (deploy date, union population, Q1 retire rule, sole-hold definition, the overflow / flat-day move as a population event for `overflow_pick` / `new_pick` rows and the G-32 shadow) + §5 C3 retired + §6 U6–U14.
+  - `requirements.md` §2A.3 G-37 / G-37g, G-34 corr_unread leg, F-325, a §2A amendment line.
+  - `cluster-add-gate.md` / `pair-add-gate.md` D4 reversal.
+  - `review-policy.md` reasons for `trend_hold.py` / `corr_add_unread.py`; CLAUDE.md `_GATE_FILES` count.
+  - architecture module rows + the `market_trend` / `entry_regime` "display / measure only" text (docstrings too; the `test_entry_regime` import allowlist gains `trend_hold.py`).
+  - User Guide (Grow Today, Watchlist, Analysis), shipped-log, bug-register (EnterNowInProtect rule A live, CorrNoneProceeds FIXED), queue line.
+
+## Commit A2 — `feat(sizing): hold new sizes above 3.0x leverage; flag wash-sale re-buys`
+
+Leverage part decision-bearing; wash note awareness; no `_SYNTH_SCHEMA_VER` bump.
+
+- **A2-1 new gate module `stock_analyzer/leverage_stopgap.py`** (pure; `_GATE_FILES`; `_GATE_MODULES`; no margin import). Constant `NEW_BUY_LEVERAGE_STOPGAP_X = 3.0` beside `DAILY_NEW_POSITION_BUDGET_PCT` ("GATE, not awareness-only, unlike the LEVERAGE_* block; owner 2026-11-29 Q5; strict >; replaced by LeverageLimits").
+  - `apply(basis_result, gross_book)`: only state `"ok"` is examined.
+  - Leverage = `gross_used / basis`, with `gross_used = gross_book` (source journal) or `gross_book − frame_adjust` (source broker); each pair is one freshness.
+  - Missing / non-positive → `"unknown"` ("account leverage couldn't be measured"; the budget's existing unknown path withholds the size).
+  - `> 3.0` → `"called"`, `called_by: "leverage"`, `leverage`, `leverage_max`, reason "account leverage is {x:.2f}× ({basis}), above the 3.0× limit that holds new-position sizes until leverage limits are set".
+  - Wiring: last line of `effective_capital.reconciled_basis`; `broker_fields` gains `called_by` / `leverage` / `leverage_max`; `daily_budget.allocate` copies `called_by` per ticker; `apply_to_sizing` sets `budget_leverage_held`.
+  - Stale inputs are already the budget's "unknown" (no new multi-day silent hold). App / cron parity via `reconciled_basis` (cron scan ~2652, intraday ~3176). `_leverage_cache` stays awareness-only.
+- **A2-2 wording for leverage "called":**
+  - `hold_reasons.budget_note` leverage text; `BUDGET_LEVERAGE_HELD`; `leverage_banner_text` (no $).
+  - `budget_view` `rec_budget_state` (+ mirror `cron_runner._rec_budget_state` ~160, pinned equal), `card_note`, `_exhausted_note`, `_from_entry`, `_gt_result`, `_wl_result`, `risk_footer` / `_unsized_why`, a `buy_preview` leverage branch ("… This entry is not blocked."), `leverage_banner`.
+  - `notify._budget_notes` / `_budget_banner` (~67 / ~107).
+  - app Grow Today (~10986, ~11819 / ~12170, ~12630), Watchlist / Analysis status, Trade Journal preview.
+  - Banner: "⛔ New-position sizes held: account leverage is 3.24× (…), above the 3.0× limit. Buy calls still show, without a size. Sizes return when leverage is 3.0× or lower."
+- **A2-3 wash-sale note** (mechanical after spec): new pure `stock_analyzer/wash_sale_note.py` (awareness; not `_GATE_FILES`).
+  - `loss_lots(trades_df, around)`: per FIFO lot via `tax_report.build_realized_lot_ledger` across the tax years [around−30, around+30] touches; `gain < 0`; `gain is None` kept as `unknown_cost`; inclusive calendar-day window `≤ TAX_WASH_SALE_DAYS`, `sell_date ≤ today`.
+  - `effective_buy_date(now_et)`: today ET if a trading day, else the next one.
+  - `note(ticker, lots_map, buy_date, *, mask=False)`: "⚠️ Wash sale: you sold {TK} at a loss on {date(s)} ({N} shares, −$Y). Buying it by {latest loss-sale date + 30} defers up to $Y of that loss: it moves into the new shares' cost basis and counts when you sell them, not now." `unknown_cost` variant without $; mask hides $ and shares.
+  - Surfaces (render / post-compute, never in the memo): Grow Today pick / add cards, Watchlist ENTER_NOW, Analysis BUY Trade Plan, Trade Journal BUY confirm (the trade's own ET date), the 09:45 pick / Watchlist / 11:30 emails (escaped in `notify`, unmasked). W-06 in §2A.4.
+- **A2-4 re-buy readout:** pure `stock_analyzer/rebuy_after_loss_readout.py` (`_GATE_FILES`, like `enter_now_readout`) + read-only `scripts/rebuy_after_loss_readout.py` (`db.set_readonly(True)`, no writes).
+  - Population: every journal BUY (not SPLIT).
+  - Cells: `rebuy_after_loss` (a FIFO loss lot of the ticker sold 0–30 calendar days before the buy's ET date), `other_buy`, exploratory `rebuy_after_gain_only`.
+  - Outcome: alpha vs SPY close-to-close from the buy-date close at 10 and 30 NYSE sessions; beat share + median; episodes via `enter_now_readout.group_episodes`; floors `GATE_LEDGER_FIRM_CALLS` / `GATE_LEDGER_MIN_TICKERS`; deferred loss $ per cell. No hold wired.
+  - The Q7 criterion is committed in a plan note before the first run.
+- **A2-5 docs (Opus lead):** `requirements.md` G-38, F-326 / F-327, W-06; architecture constants row; `coordination-caches.md` budget cache fields; review-policy reasons for `leverage_stopgap.py` / `rebuy_after_loss_readout.py`; User Guide; shipped-log; bug-register (ReentryWashSale note + readout shipped, hold pending; LeverageLimits notes the stopgap); constants_doc check.
+
+## Risks and coordination
+
+- **Duplicate deciders:** Protect Mode (G-29 / G-23) binds first; the trend binds only when nothing else holds, so no existing ledger series changes. The dock, 🌐 Macro and the gate read one `_cached_market_trend(as_of)`.
+- **Measurement:** G-37 is sole-hold only, held names kept, no pre-open app rows. G-37g ledgers would-be calls only. Never pass G-37 through `_ENTRY_HOLD_KINDS`.
+- **None semantics:**
+  - `trend_state` None = not wired; `{"state": "unknown"}` = unread (abstention hold, red cron lane).
+  - Corr maps: None + wired = hold; None + not wired (cron) = unchanged.
+  - Leverage unmeasured → budget "unknown".
+- **Wording overclaims to pre-empt:** "returns after the open" on a pre-open trend day (`also_clause`); `_entry_hold_text` falling back to "isn't today's session"; `buy_preview` "couldn't be checked" for a leverage hold; Structural banner "Couldn't verify" vs "held"; the banner's leverage differs from 🔗 Risk Analysis's `_leverage_cache` ratio (no lag correction): the banner names its basis, the User Guide says so.
+- **Siblings named, not fixed (→ register):**
+  - G-28 / G-29 pre-open app rows.
+  - The cron grow computes adds without G-25 / G-26.
+  - Analysis held-add sizing skips G-25 / G-26 / news (D5).
+  - Market Scanner "Strong Buy" (InformOnlyLabels).
+  - Partner-side unpriced holding only captioned (`pair_add_gate.unchecked_disclosure`).
+  - TrendHoldDebriefLine.
+  - Wash note absent on the redeploy headline (Q8).
+- Don't split same-file diffs by hand (memories `split_commit_same_files`, `verify_staged_blobs`).
+
+## Tests the build must include
+
+**A1:**
+- `state_from` as-of mapping: Sat / Sun / Mon pre-open / Mon 18:00 → Fri; Thanksgiving Thu and Fri 11-27 → Wed 11-25; DST Sun 11-01 / Mon 11-02 → Fri 10-30; a UTC-aware 02:30 Sat clock → Fri.
+- Labels: weakening / falling → hold; steady / rising → clear; None / mismatch → unknown.
+- `check_trend` None → no hold; unknown → `trend_unread` in `_ABSTENTION_CHECKS`.
+- Ordering: bear + trend → tone (G-29, no G-37); macro + trend → G-28; trend + earnings_unknown → binding trend, no G-37 row; trend alone → G-37; a held ticker still gets G-37.
+- Pre-open: 09:29 drops the G-37 row, 09:30 keeps it, G-28 / G-29 unaffected.
+- `apply_to_grow` moves + strip + rows; early-return days; bear day = one G-23 row; `build_suppression_rows` non-empty for a trend `entry_hold`; budget `collect_candidates` sees no held item.
+- G-37 withdraws a prior open enter_now call.
+- Redeploy trend leg + `grow_day_hold`.
+- Cron `_entry_hold_text("trend")`, `failure_line` only for unknown, intraday log.
+- AST wiring pins: every production `entry_check` / `watchlist_run_ctx` / `build_daily_briefing` caller passes `trend_state`; app passes `corr_gate_wired=True` at both brief calls.
+- Import allowlists.
+- Readout union dedupe + mismatch count + go-live block on the union.
+- Corr: wired pair None / cluster None / both → CORR_UNREAD, gate_id None, no ledger row; G-16 / G-26 / ENTRY / G-06 bind first; thin → CORR_UNMEASURED; not wired → byte-identical; flat day → no add.
+- Registry / §2A.3 anti-rot.
+- Memo signature changes on a trend flip.
+
+**A2:**
+- Boundaries: 3.0 → clear; 3.0 + 1e-9 → called; ≤ 1 clear.
+- unknown / net-zero called pass through.
+- Journal vs broker gross; gross None → unknown.
+- Late BUY raises leverage across the line; late no-time SELL overstated (tightening) + `lag_uncertain`.
+- Weekend and DST visits.
+- Called-state plumbing and every wording site says leverage.
+- No margin import.
+- Wash note:
+  - FIFO mixed lot.
+  - Day 30 in / 31 out.
+  - Dec 15 sale → Jan 10 buy.
+  - Saturday → Monday buy date.
+  - Back-dated Journal buy.
+  - `unknown_cost`.
+  - Split between the sale and the re-buy.
+  - `trades_df` None → None.
+  - Mask.
+  - No `**` / bare `$` pair.
+- Readout cells / episodes / floors on a synthetic journal.
