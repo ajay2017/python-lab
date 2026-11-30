@@ -5775,7 +5775,9 @@ def _verified_act_today_sells():
     """The upper-cased tickers today's Act Today call sells, or None = couldn't check.
 
     The key set of `_verified_act_today_sell_cover` (same gate, same view): the pages
-    that only NAME a sell (📡 Signals, 🔔 Catalyst Watch) read this. None never becomes
+    that only NAME a sell (📡 Signals, 🔔 Catalyst Watch) read this, and 📈 Analysis's
+    Trade Plan for a held name (AnalysisHoldVsActTrim: it also drops the add clause /
+    add-on sizing for a sold name). None never becomes
     an empty set."""
     _vs_cover = _verified_act_today_sell_cover()
     return None if _vs_cover is None else set(_vs_cover)
@@ -28759,6 +28761,9 @@ elif page == "📈 Analysis":
             if not _sa_port.empty and str(ticker).strip().upper() in _an_held_set:
                 _sa_holding = _sa_port[_sa_port["Ticker"].astype(str).str.strip().str.upper()
                                        == str(ticker).strip().upper()].iloc[0].to_dict()
+            # AnalysisHoldVsActTrim (2026-11-30): today's verified Act Today sells, read once
+            # per name (the U6b gate 📡 Signals / 🔔 Catalyst Watch use). None = couldn't check.
+            _an_act_sells = _verified_act_today_sells() if _sa_holding else None
 
             # A withheld verdict never labels the tab "Exit Plan" (that label
             # would come from the fabricated/tainted composite's Sell rating).
@@ -29075,6 +29080,19 @@ elif page == "📈 Analysis":
                         f"**Already held:** {int(_sa_holding.get('Shares', 0))} {_share_word(int(_sa_holding.get('Shares', 0)))} · "
                         f"P&L {_sa_holding.get('P&L (%)', 0):+.1f}%.{_earn_note}"
                     )
+                # AnalysisHoldVsActTrim: the verified Act Today sell set also suppresses the
+                # add. It is nearly the raw reduce-call map; it adds only a card whose
+                # `trim_ticker` (the sold name) differs from its own `ticker`. Tightening only:
+                # OR'd onto the raw read, never instead of it.
+                _an_note_b = act_sell_mention.analysis_plan_note(
+                    ticker, "withheld" if withheld else "buy", _an_act_sells,
+                    held=bool(_sa_holding),
+                    covered=bool(_stop_breached or _under_reduce or not _sa_reduce_verified))
+                if _an_note_b["line"]:
+                    st.warning(_an_note_b["line"])
+                elif _an_note_b["caption"]:
+                    st.caption(_an_note_b["caption"])
+                _under_reduce = _under_reduce or _an_note_b["act_sell"]
                 return _stop_breached, _under_reduce, _rc
 
             # ── Trade Plan / Exit Plan ─────────────────────────────────────
@@ -29140,6 +29158,13 @@ elif page == "📈 Analysis":
                                 f"**{ticker}** is not in your portfolio — "
                                 "this is an informational Sell signal for awareness only."
                             )
+
+                    _an_note_s = act_sell_mention.analysis_plan_note(
+                        ticker, "sell", _an_act_sells, held=bool(_sa_holding))
+                    if _an_note_s["line"]:
+                        st.warning(_an_note_s["line"])
+                    elif _an_note_s["caption"]:
+                        st.caption(_an_note_s["caption"])
 
                     # Exit recommendation banner
                     _exit_urgent = rec["label"] == "Strong Sell"
@@ -29264,54 +29289,80 @@ elif page == "📈 Analysis":
                         _hold_cap = _held_stop_view.basis_caption(_sa_holding)
                         if _hold_cap:
                             st.caption(_hold_cap)
-                        from datetime import date, timedelta
-                        _recheck = (date.today() + timedelta(days=7)).strftime("%b %d")
+                        _recheck = (_today_et() + timedelta(days=7)).strftime("%b %d")
+                        # surface-proprioception F-260 finding: a bare
+                        # `or {}` here would let an unverified _reduce_calls
+                        # read as "not under reduce", silently letting the
+                        # stop-ladder's "keep climbing" nudges through on a
+                        # position that IS under an active Reduce/Exit call
+                        # -- exactly what under_reduce exists to suppress
+                        # (see _render_stop_ladder's own docstring). Same
+                        # verified-check pattern as the closed My Edge/
+                        # Portfolio Overview findings: _coord_cache_state
+                        # alone is not enough since a crashed Daily Brief
+                        # fail-opens _reduce_calls to {} rather than None.
+                        # Read before the Hold box (AnalysisHoldVsActTrim review): the box's
+                        # add clause also defers to it.
+                        _hold_reduce_verified = (
+                            _coord_cache_state("_reduce_calls") == "ready"
+                            and not st.session_state.get("_daily_brief_offline", False)
+                        )
+                        _hold_rc = (
+                            (st.session_state.get("_reduce_calls") or {}).get(str(ticker).upper())
+                            if _hold_reduce_verified else None
+                        )
+                        # AnalysisHoldVsActTrim (2026-11-30): a sold name's Hold box names the
+                        # shares you keep after Act Today's sell and shows no add clause; the
+                        # stop-ladder's own "cross-check unavailable" caption below covers ours.
+                        _an_note_h = act_sell_mention.analysis_plan_note(
+                            ticker, "hold", _an_act_sells, held=True,
+                            covered=bool(_hold_stop) and not _hold_reduce_verified,
+                            reduce_call=bool(_hold_rc))
+                        if _an_note_h["line"]:
+                            st.warning(_an_note_h["line"])
+                        elif _an_note_h["caption"]:
+                            st.caption(_an_note_h["caption"])
+                        _hold_n = int(_sa_holding.get('Shares', 0))
+                        _hold_subj = (
+                            _an_note_h["hold_subject"] if _an_note_h["hold_subject"]
+                            else f"your {_hold_n} {_share_word(_hold_n)}"
+                        )
                         # A manual stop is marked in plain text (the old pill was raw HTML
                         # interpolated into the box, which the XSS ratchet rightly flags).
                         _hold_manual_txt = " (📌 manual)" if r.get("_stop_source") == "manual" else ""
                         if _hold_stop:
+                            _hold_add_txt = (
+                                f"Add to position if score ≥ {COMPOSITE_BUY:.0f} and price holds above stop. "
+                                if _an_note_h["show_add"] else ""
+                            )
                             st.markdown(
                                 "<div style='background:#172554;border-left:4px solid #3b82f6;"
                                 "border-radius:6px;padding:10px 14px;color:#dbeafe;font-size:0.92em'>"
-                                f"<b>Hold</b> your {_safe_html(int(_sa_holding.get('Shares', 0)))} {_safe_html(_share_word(int(_sa_holding.get('Shares', 0))))} with stop at "
+                                f"<b>Hold</b> {_safe_html(_hold_subj)} with stop at "
                                 f"<b>${_safe_html(f'{_hold_stop:.2f}')}</b>{_safe_html(_hold_manual_txt)}. "
                                 f"Mixed signals — re-check {_safe_html(_recheck)}. "
-                                f"Add to position if score ≥ {_safe_html(f'{COMPOSITE_BUY:.0f}')} and price holds above stop. "
+                                f"{_safe_html(_hold_add_txt)}"
                                 f"Exit immediately if price closes below stop."
                                 "</div>",
                                 unsafe_allow_html=True,
                             )
                         else:
+                            _hold_add_txt = (
+                                f"Add to position only if score ≥ {COMPOSITE_BUY:.0f}."
+                                if _an_note_h["show_add"] else ""
+                            )
                             st.markdown(
                                 "<div style='background:#172554;border-left:4px solid #3b82f6;"
                                 "border-radius:6px;padding:10px 14px;color:#dbeafe;font-size:0.92em'>"
-                                f"<b>Hold</b> your {_safe_html(int(_sa_holding.get('Shares', 0)))} {_safe_html(_share_word(int(_sa_holding.get('Shares', 0))))} — "
+                                f"<b>Hold</b> {_safe_html(_hold_subj)} — "
                                 "no stop could be built for this position, so set one at your broker. "
                                 f"Mixed signals — re-check {_safe_html(_recheck)}. "
-                                f"Add to position only if score ≥ {_safe_html(f'{COMPOSITE_BUY:.0f}')}."
+                                f"{_safe_html(_hold_add_txt)}"
                                 "</div>",
                                 unsafe_allow_html=True,
                             )
                         if _hold_stop:  # skip when the engine reports "Stop Unavailable"
-                            # surface-proprioception F-260 finding: a bare
-                            # `or {}` here would let an unverified _reduce_calls
-                            # read as "not under reduce", silently letting the
-                            # stop-ladder's "keep climbing" nudges through on a
-                            # position that IS under an active Reduce/Exit call
-                            # -- exactly what under_reduce exists to suppress
-                            # (see _render_stop_ladder's own docstring). Same
-                            # verified-check pattern as the closed My Edge/
-                            # Portfolio Overview findings: _coord_cache_state
-                            # alone is not enough since a crashed Daily Brief
-                            # fail-opens _reduce_calls to {} rather than None.
-                            _hold_reduce_verified = (
-                                _coord_cache_state("_reduce_calls") == "ready"
-                                and not st.session_state.get("_daily_brief_offline", False)
-                            )
-                            _hold_rc = (
-                                (st.session_state.get("_reduce_calls") or {}).get(str(ticker).upper())
-                                if _hold_reduce_verified else None
-                            )
+                            # _hold_reduce_verified / _hold_rc are read above the Hold box.
                             _render_stop_ladder(r, _sa_holding, price, under_reduce=bool(_hold_rc))
                             if not _hold_reduce_verified:
                                 st.caption(
@@ -48149,6 +48200,8 @@ It reads two things together: how far a name has fallen **from its highest point
 **Every call is advisory — you decide and act; nothing is auto-sold.** If a name already has a hard stop breach or a full Sell signal, that takes precedence and you'll see *that* instead (one card per position, strongest call wins). Most risk is still managed at *entry* (position sizing + concentration caps), where it's cheapest to control.
 
 **One number, two lenses — why 📈 Analysis can say "Buy" while the Brief says "reduce".** The composite score rates the *stock* — is it attractive to own? — and its technical leg gives credit for oversold, near-support conditions, so a name that's pulled back can still score a Buy. This protection layer rates the *position you hold* — is it rolling over (trend broken, lagging the market)? On a falling name the two genuinely diverge, **by design**: it looks cheap *because* it's been dropping. When that happens, protect-capital wins for the question of *adding* — the Analysis Trade Plan keeps the Buy composite visible (it's the honest attractiveness read, left unchanged) but **suppresses the add-on position sizing and shows a "⚠️ Under a Reduce/Exit call — not a place to add" banner**, so Analysis and the Brief never tell you opposite things. (The Overview's *Opportunity Signals* do the same: a name under a reduce call is pulled out of the "add on a pullback" list into a "not shown as adds" note.)
+
+**Any Act Today sell, on any verdict (since 2026-11-30).** When today's 🏠 Act Today call sells a name you hold (a trim or an exit), the Trade Plan says so first: *"🏠 X has a sell in today's Act Today call (see 🏠 Home for the size). Follow that call first …"*. On a **Hold** the blue box then reads *"Hold the shares you keep after today's Act Today sell"* and drops its *"Add to position if score ≥ …"* line; on a **Buy** no add-on size is shown; on a **Sell** the exit plan applies to the shares you keep after that sale. The page never quotes the sell's size (🏠 Home owns that number). If 🏠 Home hasn't built today's Act Today for your current holdings, a grey line says the call couldn't be checked; open 🏠 Home before acting on the plan.
 """
             )
 

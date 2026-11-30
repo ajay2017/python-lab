@@ -358,7 +358,7 @@ def test_analysis_gives_no_size_to_an_unconfirmed_buy():
     assert "earnings date on file" in dec["reason_if_no_size"]
     banner = ee.analysis_hold_banner(dec, FLAT)
     assert banner["title"].startswith("Not an entry today — held: the earnings date on file")
-    assert ee.analysis_shares_label(dec) == "— (held)"
+    assert ee.analysis_shares_label(dec) == "— (on hold: earnings date unconfirmed)"
 
 
 def test_cron_watchlist_counts_the_name_in_checks_held_and_holds_it():

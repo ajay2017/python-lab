@@ -224,7 +224,7 @@ def test_analysis_sold_today_flows_through_the_banner_and_label():
     assert banner["title"] == ("Not an entry today — held: you sold AAA today — the app "
                                "doesn't suggest buying a name back the same day")
     assert "Clears when: the next ET trading day." in banner["body"]
-    assert ee.analysis_shares_label(out) == "— (held)"
+    assert ee.analysis_shares_label(out) == "— (on hold: sold today)"
 
 
 # ── same_day_sell_note ──────────────────────────────────────────────────────
@@ -575,7 +575,7 @@ def test_analysis_unread_journal_offers_no_size_and_names_it():
     banner = ee.analysis_hold_banner(d, tone_state=_BULL)
     assert banner["title"].startswith("Not an entry today — held: your trade journal "
                                       "couldn't be read")
-    assert ee.analysis_shares_label(d) == "— (held)"
+    assert ee.analysis_shares_label(d) == "— (on hold: trade journal couldn't be read)"
 
 
 def test_analysis_readable_or_unwired_journal_and_non_buy_or_held_are_unchanged():

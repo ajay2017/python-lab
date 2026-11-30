@@ -1089,10 +1089,32 @@ def analysis_notes(tone_state, macro_map, home_state=None) -> "list[str]":
     return notes
 
 
+# Analysis-only hold checks with no HELD_KIND_LABELS entry.
+_ANALYSIS_SHARES_EXTRA = {
+    "sold_today": "sold today",
+    "fit_check_failed": "portfolio fit couldn't be checked",
+}
+
+
 def analysis_shares_label(decision) -> str:
-    """Scorecard Shares text for a held-back not-held Buy: "— (deferred)" when
-    the binding hold is the tone, "— (held)" otherwise (incl. a crashed check)."""
+    """Scorecard Shares text for a held-back not-owned Buy: "— (deferred)" when the
+    binding hold is the tone, otherwise "— (on hold: <what>)" naming the hold (a
+    HELD_KIND_LABELS / Analysis-only check, "portfolio fit" for any other fit_ check,
+    bare "— (on hold)" for an unknown one). No readable hold on a checked, unsized
+    decision = "— (on hold: entry check couldn't run)".
+
+    The Shares column never says the bare word "held": an owned row in the same column
+    reads "5 held" (AnalysisHeldWordClash, 2026-11-30)."""
     hold = decision.get("hold") if isinstance(decision, dict) else None
-    if isinstance(hold, dict) and hold.get("check") == "tone":
+    if not isinstance(hold, dict):
+        return "— (on hold: entry check couldn't run)"
+    chk = hold.get("check")
+    if chk == "tone":
         return "— (deferred)"
-    return "— (held)"
+    if chk in HELD_KIND_LABELS:
+        return f"— (on hold: {HELD_KIND_LABELS[chk]})"
+    if chk in _ANALYSIS_SHARES_EXTRA:
+        return f"— (on hold: {_ANALYSIS_SHARES_EXTRA[chk]})"
+    if isinstance(chk, str) and chk.startswith("fit_"):
+        return "— (on hold: portfolio fit)"
+    return "— (on hold)"

@@ -326,7 +326,7 @@ def test_analysis_unread_calendar_offers_no_size_names_it_and_has_no_sizes_shown
     banner = ee.analysis_hold_banner(d, tone_state=_BULL)
     assert banner["title"] == ("Not an entry today — held: the macro-event calendar "
                                "couldn't be read")
-    assert ee.analysis_shares_label(d) == "— (held)"
+    assert ee.analysis_shares_label(d) == "— (on hold: macro calendar couldn't be read)"
     notes = ee.analysis_notes(_BULL, None)
     assert not any("sizes are shown" in n for n in notes)
     assert not any("macro" in n.lower() for n in notes)

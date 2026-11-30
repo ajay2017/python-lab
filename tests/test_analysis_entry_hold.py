@@ -161,7 +161,7 @@ def test_unavailable_tone_holds_the_size():
     assert d["hold"]["check"] == "tone_unread"
     assert d["reason_if_no_size"] == "the market move couldn't be read"
     assert not any(u["check"] == "tone" for u in d["unchecked"])
-    assert ee.analysis_shares_label(d) == "— (held)"
+    assert ee.analysis_shares_label(d) == "— (on hold: market move couldn't be read)"
     tile = next(t for t in ee.analysis_gate_tiles(d) if t["label"] == "Market tone")
     assert tile["state"] is False and "couldn't be read" in tile["detail"]
     b = ee.analysis_hold_banner(d, UNAVAIL, ee.HOME_NOT_TODAY)
@@ -406,8 +406,8 @@ def test_decision_carries_an_explicit_crashed_key_and_tiles_use_it():
 
 def test_shares_label_and_fail_open_notes():
     assert ee.analysis_shares_label(_decide(run_ctx=_run(BEAR_LIVE))) == "— (deferred)"
-    assert ee.analysis_shares_label(_decide(news=NEG_NEWS)) == "— (held)"
-    assert ee.analysis_shares_label(_decide(run_ctx=None)) == "— (held)"
+    assert ee.analysis_shares_label(_decide(news=NEG_NEWS)) == "— (on hold: negative news)"
+    assert ee.analysis_shares_label(_decide(run_ctx=None)) == "— (on hold: entry check couldn't run)"
     # An unread market is a HOLD on the card, no longer a fail-open note.
     # C4m: so is an unread macro calendar (a HOLD on the card; the old "sizes are
     # shown, not held for it" note is gone).

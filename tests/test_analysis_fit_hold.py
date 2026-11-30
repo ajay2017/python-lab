@@ -239,7 +239,7 @@ def test_banner_for_a_fit_hold_reads_plainly():
     assert "📋 Watchlist applies the same check." in banner["body"]
     assert "Clears when: Technology is back under" in banner["body"]
     assert "Clears when: when" not in banner["body"]
-    assert ee.analysis_shares_label(_apply(weight=SECTOR_CEILING)) == "— (held)"
+    assert ee.analysis_shares_label(_apply(weight=SECTOR_CEILING)) == "— (on hold: portfolio fit)"
 
 
 # ═════════════════ 5. what apply leaves alone ═════════════════════════════════

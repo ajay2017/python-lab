@@ -3,7 +3,9 @@ sell (U6b C1, docs/plans/signals-catalyst-act-trim-mention-u6b.md §2.1).
 
 The decision: a standing page may name "this ticker has a sell in today's Act Today
 call" only when Home's Act Today is verified for TODAY'S book, and it never quotes a
-size (🏠 Home owns the number). Display only: no page's own sizing changes. Pure (no
+size (🏠 Home owns the number). Display only for 📡 Signals / 🔔 Catalyst Watch / 🔗 Risk
+Analysis / ⚖️ Rebalancer; on 📈 Analysis a sold name's add clause and add-on sizing are
+suppressed (`analysis_plan_note`, AnalysisHoldVsActTrim 2026-11-30). Pure (no
 streamlit, no I/O; inputs are never mutated) so app.py stays render-only.
 
   verified_sells(...)        -> set[str] | None
@@ -15,6 +17,9 @@ streamlit, no I/O; inputs are never mutated) so app.py stays render-only.
   signals_headline(...)      -> {"head": dict, "line": str | None}
   signals_no_alerts_note(sells) -> (kind, text)  (Signals' no-alerts line)
   catalyst_header_label(action) -> str         (Catalyst Watch card header word)
+  analysis_plan_note(ticker, verdict, sells, *, held, covered=False, reduce_call=False) -> dict
+                              (📈 Analysis Trade Plan: line / caption / act_sell / show_add
+                              / hold_subject for a held name; AnalysisHoldVsActTrim)
 
 THE None-vs-empty-set CONTRACT (the offline-sentinel rule):
   None       = COULDN'T CHECK (Home not built, the Brief failed, the book changed since
@@ -135,8 +140,14 @@ def unverified_caption(surface, ticker=None) -> str:
     """The caption shown INSTEAD of a mention when `verified_sells` is None.
 
     surface "signals" / "catalyst" (the new pages), "risk" (🔗 Risk Analysis single-name
-    card; `ticker` names the card's ticker, "that name" when omitted) and "rebalancer"
-    (⚖️ trim rows). An unknown surface gets the Signals / Catalyst text (never raises)."""
+    card; `ticker` names the card's ticker, "that name" when omitted), "rebalancer"
+    (⚖️ trim rows) and "analysis" (📈 Analysis Trade Plan for a held name; `ticker`
+    names it, "this name" when omitted). An unknown surface gets the Signals / Catalyst
+    text (never raises)."""
+    if surface == "analysis":
+        return (f"⚪ Couldn't check today's Act Today call for {_norm(ticker) or 'this name'} "
+                f"(🏠 Home's Act Today isn't available for the current book: not built yet, "
+                f"failed, {_EARLIER_DAY}); open 🏠 Home before acting on the plan below.")
     if surface == "risk":
         who = _norm(ticker) or "that name"
         return _RISK_CAPTION.format(who=who)
@@ -196,6 +207,80 @@ def catalyst_line(ticker, playbook_action, sells) -> str | None:
             if playbook_action == "HOLD_OR_ADD" else "")
     return (f"🏠 {ticker} has a sell in today's Act Today call (see 🏠 Home for the size). "
             f"Do that first; this card's {label} plan applies to any shares you keep{tail}.")
+
+
+_SILENT_NOTE = {"line": None, "caption": None, "act_sell": False, "show_add": True,
+                "hold_subject": None}
+_ANALYSIS_HEAD = ("🏠 {t} has a sell in today's Act Today call (see 🏠 Home for the "
+                  "size). ")
+
+
+def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
+                       reduce_call=False) -> dict:
+    """What 📈 Analysis → Trade Plan says about a HELD name Act Today sells
+    (AnalysisHoldVsActTrim, 2026-11-30) -> ALWAYS the keys `line`, `caption`,
+    `act_sell`, `show_add`, `hold_subject`. Never raises (any error reads as the
+    silent result) and never mutates `sells`.
+
+    `sells` = `verified_sells(...)` (None = couldn't check). `held` falsy -> silent
+    (line / caption None, act_sell False, show_add True, hold_subject None).
+    `sells` None (or not a collection) -> silent except `caption` =
+    `unverified_caption("analysis", ticker)`. Checked and the name not sold -> silent.
+    The name sold -> `act_sell` True, `show_add` False and `line` by `verdict`:
+    "hold" (hold only the shares you keep; not a reason to add), "buy" (the Buy rating
+    is not a reason to add; no add-on size), "sell" (the exit plan applies to the shares
+    you keep), anything else the neutral "Follow that call first." `hold_subject` is set
+    ("the shares you keep after today's Act Today sell") only for a sold name with
+    verdict "hold", even when `covered`.
+
+    `covered` = a stronger banner on the page already speaks for this name (a stop
+    breach, the Reduce/Exit box, the page's own "Reduce/Exit cross-check unavailable"
+    caption): no second `line` or `caption`, while `act_sell` / `show_add` still carry
+    the decision. `reduce_call` = the page's raw, verified Reduce/Exit check names this
+    held name: `show_add` is then False whatever `sells` says (tightening only; the
+    verified set can be None, e.g. after a trade is logged, while the raw check fires).
+    No size is quoted (🏠 Home owns the number). No `$`, `**`, `<` or `>`
+    in any text."""
+    try:
+        if not held:
+            return dict(_SILENT_NOTE)
+        out = _plan_note(ticker, verdict, sells, covered)
+        if reduce_call:
+            out["show_add"] = False
+        return out
+    except Exception:
+        return dict(_SILENT_NOTE, show_add=not reduce_call)
+
+
+def _plan_note(ticker, verdict, sells, covered) -> dict:
+    """`analysis_plan_note` for a held name, before the `reduce_call` leg."""
+    try:
+        s = _as_set(sells)
+        if s is None:
+            out = dict(_SILENT_NOTE)
+            if not covered:
+                out["caption"] = unverified_caption("analysis", ticker)
+            return out
+        if not _in(ticker, s):
+            return dict(_SILENT_NOTE)
+        t = _norm(ticker)
+        head = _ANALYSIS_HEAD.format(t=t)
+        subject = None
+        if verdict == "hold":
+            subject = "the shares you keep after today's Act Today sell"
+            tail = ("Follow that call first; hold only the shares you keep after it, and "
+                    f"this page is not a reason to add to {t} today.")
+        elif verdict == "buy":
+            tail = (f"Follow that call first; this page's Buy rating is not a reason to "
+                    f"add to {t} today, so no add-on size is shown.")
+        elif verdict == "sell":
+            tail = "Follow that call first; this exit plan applies to any shares you keep after it."
+        else:
+            tail = "Follow that call first."
+        return {"line": None if covered else head + tail, "caption": None,
+                "act_sell": True, "show_add": False, "hold_subject": subject}
+    except Exception:
+        return dict(_SILENT_NOTE)
 
 
 def catalyst_header_label(action) -> str:
