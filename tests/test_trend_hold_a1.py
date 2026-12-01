@@ -546,7 +546,7 @@ def _grow(tone_ctx=None):
 
 
 _NEW_KEYS = ("trend_hold", "trend_read", "trend_held_picks", "trend_held_adds",
-             "trend_held_other")
+             "trend_held_other", "trend_held_pick_cards", "trend_held_add_cards")
 
 
 def test_apply_to_grow_none_changes_nothing_but_adds_the_keys():

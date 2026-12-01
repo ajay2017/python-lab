@@ -45,7 +45,7 @@ def decide(pair_blocks, cluster_blocks, wired) -> "dict | None":
         "which": which,
         "reason": (f"Correlation pauses couldn't be checked this run ({named} "
                    f"check{'s' if len(which) > 1 else ''}: the correlation map couldn't "
-                   "be built), so this add is held until they can be."),
+                   "be built or read reliably), so this add is held until they can be."),
         "clears_when": _CLEARS,
         "gate_value": None,
         "gate_threshold": None,

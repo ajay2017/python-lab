@@ -452,10 +452,10 @@ def test_pin_trend_result_ok_is_a_thin_cache_wrapper_over_the_shared_fetch():
     assert "market_trend_fetch.fetch(" not in cached
 
 
-def test_pin_synth_signature_carries_the_trend_and_the_schema_is_49():
+def test_pin_synth_signature_carries_the_trend_and_the_schema_is_50():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 49  # bumped: ")   # 48 -> 49 by round (b) C1
+    assert line.startswith("_SYNTH_SCHEMA_VER = 50  # bumped: ")   # 49 -> 50 by round (b) C3 (48 -> 49 was C1)
     assert "trend" in line and "; was 47: a deterioration EXIT outranks" in line
     assert "; was 48: Grow Today may be held by the S&P 500 trend" in line
     sig = _APP[_APP.index("    _synth_sig = ("):]
@@ -499,9 +499,12 @@ def test_pin_grow_today_render_lists_trend_held_names_without_a_size_or_trade_bu
     tree = parse_file_cached(ROOT / "app.py")
     helper = source_segment(_APP, _fn(tree, "_render_grow_trend_held"))
     assert "trend_held_picks" in helper and "trend_held_adds" in helper
-    assert "trend_hold.banner(" in helper
+    # round (b) C3: the greyed cards replaced the bordered box; the one trend box is the
+    # `st.info` of the hold banner, so the helper no longer prints `trend_hold.banner`
+    assert "trend_hold.banner(" not in helper
+    assert "entry_day_view.held_card_view(" in helper
     assert "sizing" not in helper and "Record" not in helper and "shares" not in helper
-    assert "_safe_html" in helper or "replace(\"$\"" in helper
+    assert "_safe_text(" in helper or "_safe_html" in helper or "replace(\"$\"" in helper
     render = source_segment(_APP, _fn(tree, "_render_grow_today"))
     i_hold = render.index('grow.get("entry_hold")')
     i_bear = render.index("if bear_msg:")

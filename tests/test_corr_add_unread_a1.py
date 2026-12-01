@@ -60,7 +60,7 @@ def test_decide_pair_none_cluster_none_and_both():
                                     "correlations")
         assert "$" not in d["reason"] and "**" not in d["reason"]
         assert "so this add is held until they can be." in d["reason"]
-        assert "the correlation map couldn't be built" in d["reason"]
+        assert "the correlation map couldn't be built or read reliably" in d["reason"]
         assert d["reason"].startswith("Correlation pauses couldn't be checked this run (")
         json.dumps(d)
     assert "pair" in p["reason"] and "cluster" not in p["reason"]

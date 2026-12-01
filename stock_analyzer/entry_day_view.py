@@ -17,20 +17,28 @@ zero (``budget_view._num``, the footer's own reader).  A test pins ``n_sized`` e
 ``budget_view.risk_footer(...)["n_sized"]``.  The footer's crash path (it reports no setups
 while the list has some) is ``unknown`` here, never "ready".
 
+Round (b) C3 (TrendHeldCardsGreyed, HeroToneVsTrendHold, UnsizedCardGoColour) adds the
+held-day statements here: ``day_state``'s ``hero_line`` (the tone card's "New entries held"
+line), ``held_card_view`` (the greyed card of a name the S&P 500 trend held),
+``display_grow_for_disclosures`` (a render-only copy that restores the overflow / flat-day
+names the trend pass parked) and ``card_line_is_unsized``.  The trend wording itself comes
+from ``trend_hold`` (this module types no trend label).
+
 Pure: no clock, no streamlit, no db, no network.  Never raises, never mutates its input,
 and every value it returns is JSON-safe.  Plain text only (the callers escape it at the
-HTML sink).  Round (b) C3 adds ``held_card_view`` / ``display_grow_for_disclosures`` /
-``hero_line`` here.
+HTML sink).
 """
 from __future__ import annotations
 
-from stock_analyzer import budget_view, daily_budget, grow_rr_note
+import math
+
+from stock_analyzer import budget_view, daily_budget, grow_rr_note, score_text
 from stock_analyzer import journal_read, macro_read, tone_freshness, trend_hold
 from stock_analyzer.signal_reconciliation import GO_TAIL
 
 # The surfaces that state "does this pick have a size today?", for decision-consistency
-# Phase 1's registry (docs/plans/decision-consistency.md).  held_cards / hero_line arrive
-# with round (b) C3.
+# Phase 1's registry (docs/plans/decision-consistency.md).  held_cards (``held_card_view``)
+# and hero_line (``day_state``'s ``hero_line``) were built in round (b) C3.
 SURFACES = (
     "grow_header", "picks_banner", "pick_card_one_liner", "held_cards",
     "todays_actions_count", "hero_line", "analysis_scorecard_shares",
@@ -48,6 +56,15 @@ _CARD_TAIL = "Cleared every check, but not sized today"
 
 # `budget_view`'s own wording for "a sizing dict with no flag": omitted from sentences.
 _GENERIC_WHY = budget_view.unsized_reason(None)
+
+# The pick card's conviction badge text (app.py's own `_conv_cfg` carries the colours and
+# stays as it is); a conviction it doesn't know reads as unverified, as the card does.
+_CONVICTION_TEXT = {
+    "high": "✅ High Conviction",
+    "moderate": "🟡 Moderate Setup",
+    "low": "⚠ Low Composite",
+    "unverified": "🔍 Verify — Run Analysis First",
+}
 
 _TIME_PHASES = (tone_freshness.PHASE_PRE_OPEN, tone_freshness.PHASE_AFTER_CLOSE,
                 tone_freshness.PHASE_CLOSED_DAY, tone_freshness.PHASE_EARLIER_DAY)
@@ -147,6 +164,21 @@ def _header(grow, n, n_sized, reason) -> str:
     return f"{_CLEARED}{rr} {n - n_sized} of {n} not sized today."
 
 
+def _held_hero_line(grow, out) -> "str | None":
+    """The hero tone card's line on a held day: the binding hold's reason, then the trend
+    clause when the S&P 500 trend also holds the day.  A tone-unread hold gets none (the
+    card carries its own note)."""
+    if out["hold_kind"] == "tone_unread":
+        return None
+    reason = out["hold_reason"]
+    line = f"New entries held: {reason}." if reason else "New entries held."
+    if out["also_trend"]:
+        clause = trend_hold.hero_clause(grow.get("trend_hold"))
+        if clause is not None:
+            line += " " + clause
+    return line
+
+
 def _banner(state, pn, pn_sized, preason) -> "dict | None":
     if pn == 0:
         return None
@@ -178,6 +210,7 @@ def _blank(state, called) -> dict:
         "unsized_reason": None,
         "header": None, "count_text": None,
         "picks_banner": None, "show_per_idea_caption": False,
+        "hero_line": None,
     }
 
 
@@ -196,8 +229,10 @@ def day_state(grow, *, tone, called=False) -> dict:
     why the unsized setups have no size.  Statements: ``header`` (Grow Today's "Cleared
     all 5 portfolio checks" line, or None), ``count_text`` (Today's Actions' Grow Today
     line), ``picks_banner`` (``{"text", "muted"}`` or None) and ``show_per_idea_caption``
-    (a pick has a size).  ``called``: the budget cache's "called" state (it changes the reason
-    wording)."""
+    (a pick has a size), ``hero_line`` (the hero tone card's line: "New entries held: ..."
+    on a held day, or the trend clause on a bear day; None on every other state and on a
+    tone-unread hold, whose own note is on the card).  ``called``: the budget cache's
+    "called" state (it changes the reason wording)."""
     called = bool(called)
     try:
         if not isinstance(grow, dict):
@@ -216,11 +251,13 @@ def day_state(grow, *, tone, called=False) -> dict:
                        also_trend=hold.get("also_check") in (trend_hold.CHECK_TREND,
                                                              trend_hold.CHECK_UNREAD))
             out["count_text"] = _count_text(grow, "held", n, n_sized)
+            out["hero_line"] = _held_hero_line(grow, out)
             return out
         if tone == "bear" or grow.get("tone") == "bear":
             out.update(state="protect",
                        also_trend=isinstance(grow.get("trend_hold"), dict))
             out["count_text"] = _count_text(grow, "protect", n, n_sized)
+            out["hero_line"] = trend_hold.hero_clause(grow.get("trend_hold"), lead=True)
             return out
         if n == 0:
             out["count_text"] = _count_text(grow, "no_setups", n, n_sized)
@@ -276,6 +313,140 @@ def card_one_liner(item, day) -> str:
         return base.replace(GO_TAIL, tail)
     except Exception:
         return base
+
+
+def card_line_is_unsized(item, day) -> bool:
+    """True exactly when ``card_one_liner`` rewrote the card's line (an unsized pick's
+    "Cleared to act" became "not sized today"): the card colours that line amber instead of
+    the verdict colour.  Never raises (False on any error)."""
+    try:
+        return card_one_liner(item, day) != _base_one_liner(item)
+    except Exception:
+        return False
+
+
+# ── the greyed held cards (round (b) C3) ─────────────────────────────────────
+
+_CARD_KINDS = ("pick", "add")
+
+
+def _finite(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _plain(v) -> "str | None":
+    return v if isinstance(v, str) and v else None
+
+
+def _held_one_liner(item, sentence) -> "str | None":
+    """The pick's reconciled one-liner with ``GO_TAIL`` swapped for the hold sentence; a
+    one-liner without ``GO_TAIL`` (a "verify" verdict) gets the sentence appended; an empty
+    one gets the sentence alone."""
+    base = _base_one_liner(item)
+    if sentence is None:
+        return base or None
+    if not base:
+        return sentence
+    if GO_TAIL in base:
+        return base.replace(GO_TAIL, sentence)
+    return f"{base} {sentence}"
+
+
+def _pick_score_line(item) -> "str | None":
+    parts = []
+    score = item.get("score")
+    if not (item.get("is_mover") or item.get("asset_type") == "etf" or score is None):
+        parts.append(f"Momentum {score:.0f}/100")
+    comp = item.get("composite_score")
+    if comp is not None:
+        part = f"Composite {score_text.composite_score_text(comp)}/100"
+        if item.get("composite_label"):
+            part += f" ({item['composite_label']})"
+        parts.append(part)
+    return " · ".join(parts) or None
+
+
+def _add_score_line(item) -> "str | None":
+    parts = []
+    if _plain(item.get("signal")):
+        parts.append(item["signal"])
+    comp = item.get("score")
+    if comp is None:
+        comp = item.get("composite_score")       # a legacy trend_held record
+    if comp is not None:
+        parts.append(f"Composite {score_text.composite_score_text(comp)}/100")
+    if _finite(item.get("pnl_pct")):
+        parts.append(f"P&L {item['pnl_pct']:+.1f}%")
+    return " · ".join(parts) or None
+
+
+def held_card_view(item, kind, trend_state) -> dict:
+    """What a greyed held card prints, raw (callers escape at the HTML sink): ``ticker``,
+    ``chip``, ``score_line``, ``sector``, ``verdict_label``, ``conviction_text``,
+    ``mover_pct``, ``one_liner``, ``thesis``, ``rr_text``.
+
+    ``kind`` is ``"pick"`` (the pick card's score line, verdict, conviction, mover badge
+    and its one-liner with the "Cleared to act" tail swapped for the hold sentence) or
+    ``"add"`` (signal, composite and P&L; the hold sentence).  Takes a trend-held card dict
+    (``trend_hold.apply_to_grow``'s ``trend_held_*_cards``) or a legacy identity record
+    (missing fields read as None).  Sizing is never read.  JSON-safe; never mutates the
+    item; never raises: on any error the card keeps its ticker, chip and hold sentence and
+    every other field is None."""
+    chip = trend_hold.held_chip(trend_state)
+    sentence = trend_hold.card_hold_sentence(trend_state)
+    try:
+        if not isinstance(item, dict) or kind not in _CARD_KINDS:
+            raise ValueError("not a card")
+        is_pick = kind == "pick"
+        xref = item.get("xref")
+        xref = xref if isinstance(xref, dict) else {}
+        rec = xref.get("verdict_reconciled")
+        rec = rec if isinstance(rec, dict) else {}
+        conv = item.get("conviction")
+        note = grow_rr_note.card_note(item.get("entry_rr"))
+        mover = item.get("day_change")
+        return {
+            "ticker": None if item.get("ticker") is None else str(item.get("ticker")),
+            "chip": chip,
+            "score_line": _pick_score_line(item) if is_pick else _add_score_line(item),
+            "sector": _plain(item.get("sector")),
+            "verdict_label": (_plain(rec.get("label")) or _plain(xref.get("verdict_label")))
+                             if is_pick else None,
+            "conviction_text": (_CONVICTION_TEXT.get(conv, _CONVICTION_TEXT["unverified"])
+                                if isinstance(conv, str) else None) if is_pick else None,
+            "mover_pct": (float(mover) if is_pick and item.get("is_mover") and _finite(mover)
+                          else None),
+            "one_liner": _held_one_liner(item, sentence) if is_pick else sentence,
+            "thesis": _plain(item.get("thesis")),
+            "rr_text": note["text"] if isinstance(note, dict)
+                       and isinstance(note.get("text"), str) else None,
+        }
+    except Exception:
+        try:
+            tk = item.get("ticker") if isinstance(item, dict) else None
+            tk = None if tk is None else str(tk)
+        except Exception:
+            tk = None
+        return {"ticker": tk, "chip": chip, "score_line": None, "sector": None,
+                "verdict_label": None, "conviction_text": None, "mover_pct": None,
+                "one_liner": sentence, "thesis": None, "rr_text": None}
+
+
+def display_grow_for_disclosures(grow):
+    """A render-only copy of ``grow`` for the overflow / flat-day disclosure blocks: on a
+    trend-hold day ``trend_hold.apply_to_grow`` parks those names in ``trend_held_other``
+    (tagged ``held_from``), and this restores them to ``overflow_picks`` / ``flat_day_held``
+    (copies without the ``held_from`` tag) so they render under their own headers.  A
+    non-dict comes back as given; ``grow`` and its items are never mutated."""
+    if not isinstance(grow, dict):
+        return grow
+    out = dict(grow)
+    other = grow.get("trend_held_other")
+    if isinstance(other, list) and other:
+        for key in ("overflow_picks", "flat_day_held"):
+            out[key] = [{k: v for k, v in i.items() if k != "held_from"}
+                        for i in other if isinstance(i, dict) and i.get("held_from") == key]
+    return out
 
 
 # ── the Analysis scorecard "—" ───────────────────────────────────────────────

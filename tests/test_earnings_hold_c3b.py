@@ -857,12 +857,12 @@ def test_a_late_logged_trade_has_no_bearing():
 
 def test_the_schema_version_history_keeps_the_earnings_hold_note():
     # SectorTrimCashDenom bumped 45 -> 46; the hold's note sits in the "was 45:" clause.
-    m = re.search(r"_SYNTH_SCHEMA_VER = 49  # bumped: [^;]*; was 48: [^;]*; was 47: [^;]*; was 46: [^;]*; was 45: ([^;]*); was 44:", APP)
+    m = re.search(r"_SYNTH_SCHEMA_VER = 50  # bumped: .*?; was 49: [^;]*; was 48: [^;]*; was 47: [^;]*; was 46: [^;]*; was 45: ([^;]*); was 44:", APP)
     assert m and "earnings_unknown_picks" in m.group(1)
 
 
 def test_app_renders_the_bucket_the_banner_and_the_caption():
-    assert '"fit_unpriced_picks", "earnings_unknown_picks"):' in APP        # grow_shown set
+    assert '"fit_unpriced_picks", "earnings_unknown_picks",' in APP         # grow_shown set (C3 appended the trend-held card keys)
     assert 'earnings_unknown_picks = list(grow.get("earnings_unknown_picks", []))' in APP
     assert '("⏸ Earnings date unconfirmed", earnings_unknown_picks),' in APP
     assert '("⏸ earnings date unconfirmed", grow.get("earnings_unknown_picks", [])),' in APP

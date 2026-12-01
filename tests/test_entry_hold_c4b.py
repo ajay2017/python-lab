@@ -733,7 +733,11 @@ def test_pin_render_grow_today_reads_entry_hold_before_bear_msg_and_returns():
     i_bear = src.index("if bear_msg:")
     assert i_hold < i_bear
     held_block = src[i_hold:i_bear]
-    assert "st.info(" in held_block and "_render_grow_pacing_disclosures(grow, tone)" in held_block
+    # Round (b) C3: the held branch renders the disclosures from a display-only copy
+    # (`entry_day_view.display_grow_for_disclosures`), which restores trend-parked names.
+    assert "st.info(" in held_block
+    assert "_disp = entry_day_view.display_grow_for_disclosures(grow)" in held_block
+    assert "_render_grow_pacing_disclosures(_disp, tone)" in held_block
     assert "return" in held_block
     # the header comes from the pure view, not an inline tone branch
     assert "tone_freshness.grow_header_view(grow, tone)" in src

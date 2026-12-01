@@ -235,6 +235,88 @@ def also_clears(trend_state) -> "str | None":
     return None
 
 
+# ── Grow Today's greyed held cards, hero line and bear caption (round (b) C3) ─────────
+
+def grow_held_heading(kind, n) -> "str | None":
+    """The heading over the greyed held cards: ``"picks"`` / ``"adds"``; anything else
+    None. Never says "Ready" (a held name is not a buy call)."""
+    if kind == "picks":
+        return f"Would otherwise be today's picks ({n}) — no size, not buy calls"
+    if kind == "adds":
+        return f"Would otherwise be today's adds ({n}) — no size, not buy calls"
+    return None
+
+
+def held_chip(trend_state) -> "str | None":
+    """The first chip of a greyed held card; None unless hold / unknown."""
+    st = _state_of(trend_state)
+    if st == STATE_HOLD:
+        return "📉 Held — market trend"
+    if st == STATE_UNKNOWN:
+        return "⏸ Held — trend unread"
+    return None
+
+
+def card_hold_sentence(trend_state) -> "str | None":
+    """The sentence that replaces a held card's "Cleared to act" line; None unless
+    hold / unknown."""
+    st = _state_of(trend_state)
+    if st == STATE_HOLD:
+        return f"Not a buy today: the {_hold_reason(trend_state)}."
+    if st == STATE_UNKNOWN:
+        return "Not a buy today: the S&P 500 trend couldn't be read."
+    return None
+
+
+def hero_clause(trend_state, lead: bool = False) -> "str | None":
+    """The trend sentence in the hero tone card: appended to another hold's reason
+    (``lead`` False: "... also holds them") or leading a bear day's line (``lead`` True:
+    "... also holds new entries"). None unless hold / unknown."""
+    st = _state_of(trend_state)
+    tail = "new entries" if lead else "them"
+    if st == STATE_HOLD:
+        return (f"The S&P 500 trend also holds {tail} ({_label(trend_state)}, as of "
+                f"{_close(trend_state)}).")
+    if st == STATE_UNKNOWN:
+        return f"The S&P 500 trend couldn't be read, which also holds {tail}."
+    return None
+
+
+def bear_caption(trend_state) -> "str | None":
+    """A bear day's caption when the trend also holds (display only, no ledger row; plan
+    Q3). None unless hold / unknown."""
+    st = _state_of(trend_state)
+    if st == STATE_HOLD:
+        return (f"Also held by the market trend: the S&P 500 is {_label(trend_state)} "
+                f"(as of {_close(trend_state)}); that hold clears {_CLEARS_HOLD}.")
+    if st == STATE_UNKNOWN:
+        return ("Also held: the S&P 500 trend couldn't be read, so new entries stay "
+                "held until it can be.")
+    return None
+
+
+# The per-row Watchlist membership tag for the overflow box on a trend-hold day. The
+# buying-day tag ("... check Ready to Enter there") points at a Watchlist section the
+# trend also holds, so the held variant states membership only.
+HELD_WATCHLIST_TAG = "📋 On your Watchlist"
+
+
+def overflow_footer(trend_state) -> "str | None":
+    """The closing caption of Grow Today's 'Also cleared every check' box on a day the
+    trend holds (display only; round (b) C3 review): the buying-day footer says the names
+    are held "only by pacing", which is false when the trend holds them too. None unless
+    hold / unknown (clear / not wired keep the buying-day footer)."""
+    st = _state_of(trend_state)
+    if st == STATE_HOLD:
+        return ("Same checks as the picks above, held back by pacing; today the S&P 500 "
+                "trend also holds them. No share size — not a second buy list.")
+    if st == STATE_UNKNOWN:
+        return ("Same checks as the picks above, held back by pacing; today the S&P 500 "
+                "trend couldn't be read, which also holds them. No share size — not a "
+                "second buy list.")
+    return None
+
+
 def _lst(v) -> list:
     return v if isinstance(v, list) else []
 
@@ -257,6 +339,12 @@ def _held_item(it, hold: dict, gate_id) -> dict:
         "gate_value": None,
         "gate_threshold": None,
     }
+
+
+def _card_copy(it: dict) -> dict:
+    """A held name's card dict: the original with ONLY ``sizing`` removed (a held name
+    carries no share count). Shallow copy; the input is never mutated."""
+    return {k: v for k, v in it.items() if k != "sizing"}
 
 
 def _pick_view(p: dict) -> dict:
@@ -288,7 +376,8 @@ def apply_to_grow(grow, trend_state, add_prices=None) -> "dict | None":
     """The trend hold as a FINAL pass over a fully evaluated Grow Today, never an early
     return (so there is something to ledger). Returns a new dict; ``grow`` is never
     mutated. Every output carries ``trend_hold`` / ``trend_read`` / ``trend_held_picks`` /
-    ``trend_held_adds`` / ``trend_held_other`` (keys always present).
+    ``trend_held_adds`` / ``trend_held_other`` / ``trend_held_pick_cards`` /
+    ``trend_held_add_cards`` (keys always present).
 
     * ``grow`` not a dict (offline None) -> returned as given.
     * not wired (None) -> unchanged, ``trend_hold`` None.
@@ -300,7 +389,10 @@ def apply_to_grow(grow, trend_state, add_prices=None) -> "dict | None":
       ``new_picks`` (ETF picks included) -> ``trend_held_picks`` and ``add_positions`` ->
       ``trend_held_adds`` as would-be-call records (gate id G-37g only for a hold,
       sizing stripped); ``overflow_picks`` + ``flat_day_held`` -> ``trend_held_other``
-      (not ledgered); the four source lists end empty.
+      (not ledgered); the four source lists end empty. ``trend_held_pick_cards`` /
+      ``trend_held_add_cards`` (round (b) C3, display only, never ledgered or budgeted)
+      are the original ``new_picks`` / ``add_positions`` dicts as shallow copies with ONLY
+      ``sizing`` removed, for the greyed held cards; ``[]`` on every other path.
 
     ``add_prices`` ({TICKER: the held row's Price}, optional): an add-to-winner card
     carries no price, so a held add's `price` (the ledger's `price_at_suppress`) comes from
@@ -314,6 +406,8 @@ def apply_to_grow(grow, trend_state, add_prices=None) -> "dict | None":
     out["trend_held_picks"] = []
     out["trend_held_adds"] = []
     out["trend_held_other"] = []
+    out["trend_held_pick_cards"] = []
+    out["trend_held_add_cards"] = []
     st = _state_of(trend_state)
     if st is None:
         return out
@@ -350,6 +444,10 @@ def apply_to_grow(grow, trend_state, add_prices=None) -> "dict | None":
     out["trend_held_adds"] = [
         _held_item(_add_view(a, add_prices), entry, gate_id)
         for a in _lst(grow.get("add_positions")) if isinstance(a, dict)]
+    out["trend_held_pick_cards"] = [_card_copy(p) for p in _lst(grow.get("new_picks"))
+                                    if isinstance(p, dict)]
+    out["trend_held_add_cards"] = [_card_copy(a) for a in _lst(grow.get("add_positions"))
+                                   if isinstance(a, dict)]
     out["trend_held_other"] = (
         [dict(i, held_from="overflow_picks")
          for i in _lst(grow.get("overflow_picks")) if isinstance(i, dict)]

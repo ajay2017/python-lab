@@ -502,7 +502,7 @@ def test_app_beta_fit_helper_reads_the_memoised_risk_through_get_or_offline():
     body = src[src.index("def _brief_beta_fit("):][:900]
     assert "_get_or_offline(_pr, \"beta\")" in body
     assert "buy_check_state.fit_state(" in body
-    assert "_SYNTH_SCHEMA_VER = 49" in src   # 48 -> 49 by round (b) C1 (47 -> 48 by entry-holds Batch A1)
+    assert "_SYNTH_SCHEMA_VER = 50" in src   # 49 -> 50 by round (b) C3 (48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
 
 
 def test_app_grow_shown_and_dropoff_buckets_include_the_new_keys():
