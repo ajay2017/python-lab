@@ -216,7 +216,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 **Next (owner order 2026-11-30):**
 1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
    - ~~FmpXcheckRailway~~ shipped 2026-11-30 `b25411fd` (live check: 12-01 09:45 scan log reads "earnings cross-check: ok")
-   - WatchlistComputeGreen
+   - ~~WatchlistComputeGreen~~ shipped 2026-11-30 `a8e1d4f9` (siblings: WatchlistQuietFailures, logged)
    - ~~AnalysisHoldVsActTrim~~ + ~~AnalysisHeldWordClash~~ shipped 2026-11-30 `00cf78bd`
    - ~~ReallocateUnsized + GrowRrUndisclosed~~ shipped 2026-11-30 (`f39544ca` pointer, `dafdd2f8` card note + GrowClearedNoPicks)
    - ThesisReviewNoToday
