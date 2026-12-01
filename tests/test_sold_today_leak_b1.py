@@ -387,7 +387,10 @@ def test_check_journal_holds_only_on_an_explicit_false(val, held):
 
 
 def test_check_journal_is_in_the_default_checks_last():
-    assert ee.DEFAULT_CHECKS[-1] is ee.check_journal
+    # entry-holds Batch A1 appended check_trend after it: the journal check is still
+    # the last of the checks that existed before the trend hold
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_journal
+    assert ee.DEFAULT_CHECKS[-1] is ee.check_trend
     assert "trades_unread" in ee._ABSTENTION_CHECKS
     assert "tone_unread" in ee._ABSTENTION_CHECKS and "macro_unread" in ee._ABSTENTION_CHECKS
 
@@ -539,7 +542,8 @@ def test_banner_bear_day_keeps_protect_and_adds_the_journal_block():
 def test_banner_without_the_new_argument_is_unchanged_for_old_callers():
     b = ee.watchlist_banner(_BULL, _MAP_OK, [])
     assert set(b) == {"protect", "unread", "macro_unread", "trades_unread",
-                      "earnings_unknown", "tone_line", "notes"}
+                      "earnings_unknown", "trend", "tone_line", "notes"}
+    assert b["trend"] is None                       # not wired: nothing said
 
 
 def test_email_footer_only_on_an_explicit_false():

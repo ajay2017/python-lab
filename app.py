@@ -138,6 +138,9 @@ from stock_analyzer import tone_freshness    # buy-check C4b: Grow Today's hold 
 from stock_analyzer import macro_read        # buy-check C4m: an unreadable macro calendar holds new buys
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
+from stock_analyzer import trend_hold          # entry-holds Batch A1: the S&P 500 trend holds new entries (G-37 / G-37g)
+from stock_analyzer import market_trend_fetch   # entry-holds Batch A1: the ONE network read of the market trend (shared with the cron)
+from stock_analyzer import corr_add_unread      # entry-holds Batch A1: wording for a correlation map that couldn't be built
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
 from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
@@ -2877,7 +2880,8 @@ def _redeploy_buy_check(ticker, bundle, *, lane, held_rows, port_df, port_risk,
         trades_read=trades is not None, sold_today=tickers_sold_on(trades, _today),
         held=redeploy_buy_check.held_tickers(held_rows, port_df),
         beta_fit=redeploy_buy_check.beta_fit_inputs(port_risk, held_rows, port_df),
-        news_items=_news, today=_today, grow_item=grow_item, lane=lane)
+        news_items=_news, today=_today, grow_item=grow_item, lane=lane,
+        trend_state=_trend_state_now())
 
 
 def _budget_strict_allocations():
@@ -5014,25 +5018,12 @@ def _fetch_sector_returns() -> pd.DataFrame | None:
 # ── Market and sector trend (🌐 Macro; docs/plans/market-sector-trend.md) ────
 @st.cache_data(ttl=3600, show_spinner=False)
 def _trend_result_ok(as_of_iso: str) -> dict:
-    """One batch download of the indices + sector funds up to the as-of close, then
-    market_trend.compute_trend. RAISES on an empty download or an unreadable
-    result, so st.cache_data never stores a failure for the hour."""
-    import yfinance as yf
-    from stock_analyzer.data import _retry
-    as_of = date.fromisoformat(as_of_iso)
-    raw = _retry(
-        yf.download, market_trend.trend_symbols(),
-        start=market_trend.history_start(as_of).isoformat(),
-        end=(as_of + timedelta(days=1)).isoformat(),  # end is exclusive: no partial bar for today
-        auto_adjust=True, progress=False, threads=True,
-    )
-    if raw is None or raw.empty:
-        raise RuntimeError("empty download")
-    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
-    res = market_trend.compute_trend(close, as_of=as_of)
-    if res is None:
-        raise RuntimeError("trend not computable from the download")
-    return res
+    """The shared market-trend fetch (`market_trend_fetch.fetch`: one batch download of the
+    indices + sector funds up to the as-of close, then market_trend.compute_trend), cached
+    for the hour. RAISES on an empty download or an unreadable result, so st.cache_data
+    never stores a failure. One source for the dock tiles, 🌐 Macro, the banner and the
+    entry hold (entry-holds Batch A1)."""
+    return market_trend_fetch.fetch(date.fromisoformat(as_of_iso))
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -5044,6 +5035,16 @@ def _cached_market_trend(as_of_iso: str) -> dict | None:
     except Exception as _e:
         print(f"[market_trend] trend read failed for {as_of_iso}: {type(_e).__name__}: {_e}")
         return None
+
+
+def _trend_state_now() -> dict:
+    """The S&P 500 trend state every entry surface reads (entry-holds Batch A1):
+    `trend_hold.state_from` over the cached trend of the last completed session. No cache
+    of its own (`_cached_market_trend` is the one); a failed read is the `unknown` state,
+    never a clear. Render-only plumbing: the decision is `stock_analyzer/trend_hold.py`."""
+    _now = _now_et()   # one clock read: two could straddle midnight (Opus review A1)
+    return trend_hold.state_from(
+        _cached_market_trend(market_trend.as_of_session(_now).isoformat()), _now)
 
 
 _TREND_RED = "#ef4444"
@@ -7754,7 +7755,11 @@ if page == "🏠 Home":
     # price history this signature already covers (the risk build is memoised WITH the
     # Brief), so they are not added to it; the schema version below invalidates a Brief
     # memoised before the G-06 holds existed.
-    _SYNTH_SCHEMA_VER = 47  # bumped: a deterioration EXIT outranks a composite Sell on one name (the EXIT card carries sell_also and the Sell reason), the Brief result carries split_withheld and its builds withhold the deterioration signals of a name Home's split detector flags, and the held bundles carry peak_basis so a card on a fallback peak says so (sell-cards Batch 3: DetExitUnderSell, SplitFlagApp, LadderPeakJournal); was 46: the sector Hard Cap card's trim is sized on a cash basis (trim_target_dollar / trim_target_pp are the amount that brings the sector to the warn level even if the proceeds stay as cash) and its flag carries sector_value and trim_basis (SectorTrimCashDenom); was 45: Grow Today carries earnings_unknown_picks and holds a pick or add whose next earnings date can't be confirmed (a Yahoo date that has passed with no FMP confirmation, a failed read, or a saved copy), and a held name with an unconfirmed date may carry an earnings_unconfirmed Review caption on the Brief (buy-check C3b, StaleEarningsDate); was 44: Grow Today entry_hold may be trades_unread (the trade journal couldn't be read) and the Brief reads the strict journal, whose readability joins the memo signature (buy-check C5-B, SoldTodayLeak); was 43: Grow Today carries fit_unpriced_picks and holds a pick or add whose sector a holding that couldn't be priced understates, and the memo signature carries the unpriced-holdings map (buy-check C5 A1 + A2, partial-book hold); was 42: the risk-off trim skips only full exits (risk_off_pool.full_exit_names), a kept risk-off card carries a same-name beside line and trim_shares, and a same-name non-news Watch carries covered_by (brief-consolidation C2, RiskOffTrimShift; H6 reversed); was 41: the macro pre-event trim skips a name only when its own Act Today sale covers the trim, its why names the skipped names / a smaller or unsized same-name sell, and the macro Affected list counts only real sales (brief-consolidation C3, MacroTrimDefer); was 40: a sector Hard Cap card is its own Act Today card beside a same-name stop breach / Sell / deterioration / critical-news card (never merged as risk_flags), and its flag carries sector / sector_members (brief-consolidation C1, SectorCapCardMerged; F-22a reversed by the owner); was 39: the synth signature carries the per-leg regime read, since the Brief's risk_off_unchecked (regime_unread / both_unread) depends on which of the SPY-trend and VIX legs were read (sell-check-unread C6, RegimeOneLegMeasured); was 38: Grow Today entry_hold may now be macro_unread (the macro calendar couldn't be read) and the bundle's _macro_events may be None (buy-check C4m, G-07 / G-34); was 37: Grow Today carries entry_hold (None, or the strings of a hold) and holds every pick, ETF pick and add when the market move can't be read or isn't today's session; a bear message names the session (buy-check C4b, G-34 / G-23); was 36: new Grow Today picks carry atr, the ATR their stop was built from (IntradayBelowStop, beta-gate C4); was 35: Grow Today carries scan_hold and sizes no pick off a saved scan that isn't today's post-open scan (ScanCacheAnyAge, beta-gate C3); was 34: Grow Today carries beta_blocked_picks / beta_unknown_picks / beta_blocked_adds and holds a high-beta buy on a high-beta book (G-06, beta-gate C2); was 33: the Tune-up beta card carries subject / trim_shares and beta / Sharpe cards are settled on Home against the Act Today view, not filtered at build (BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim (profit-lock, earnings-week, weak-large, the deterioration floor under a Sell) folds into the Act Today card's min_trim, which now carries reason_key (BriefSkipSizeBlind); was 31: the Brief result carries breach_alternates and act_today_view restores a recovered breach's suppressed per-name cards (BriefBreachRestore); was 30: single-name Tune-up cards carry subject / trim_shares, the Act deterioration trim carries trim_shares, and a Tune-up deferral to an Act Today sell is size-aware (DeferSizeBlind); was 29: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: the Brief result carries risk_off_unchecked (RiskOffUnchecked, RiskListwiseYoung C4); was 27: port_risk carries "coverage" and the book risk series leaves young holdings out (RiskListwiseYoung C2); was 26: a same-name DETERIORATION_WATCH beside a Brief Act trim carries covered_by (U6 sibling); was 25: the Brief Review list keeps one Act trim per name (U6: losers become covered_by Watch / stop-only cards, brief_trim_merge); was 24: the Brief result carries portfolio_tuneup_deferred and a single-name Tune-up card may carry earnings_note (EW C3); was 23: Signals trim actions carry floor_pct / earnings_note and in-window trims fire at any P&L (EW C2); was 22: the memo signature carries the cash and positions-snapshot stamps (U7 C3: the Brief's sizes depend on the lower of the journal and Robinhood net capital); was 21: held-position stop (finding #26 C3) replaces the old ATR / ratchet stop engine and the memo signature carries held_sig; was 20: Signals trim actions carry target_weight / basis / earnings_days (earnings-week trim unification); was 19: Grow Today carries room_blocked_adds and room-capped add sizing (S-D C1, G-31); was 18: Grow Today carries entry_held_adds / card_blocked_adds and per-add review_news_note / entry checks (shared-entry chunk 7); was 17: bundle also carries _brief_news_rescore_status (held-news coverage chunk 1) so the "news filter couldn't check N" caption describes the list the Brief actually used; was 16: Home's Grow Today now renders overflow_picks/flat_day_held/unevaluated_leads/adds_paused and no longer the retired buy_candidates list (grow-today-owns-buys P3); was 15: div_recs may now carry PAIR_RISK_WITHHELD recs (audit A-H2) in place of a PAIR_RISK on a thin sample; was 14: bundle also carries _rag_record_label (the RECORD-grade sibling the weekly thesis persists, distinct from the screen-only _rag_label)
+    # Entry-holds Batch A1: the S&P 500 trend state, read ONCE per Home run, folded into the
+    # memo signature below and passed to BOTH Brief builds (a trend flip, or a failed read
+    # that later succeeds, rebuilds the Brief: Grow Today's entry hold depends on it).
+    _brief_trend_state = _trend_state_now()
+    _SYNTH_SCHEMA_VER = 48  # bumped: Grow Today may be held by the S&P 500 trend (entry_hold check trend / trend_unread, the would-be picks and adds move to trend_held_picks / trend_held_adds / trend_held_other, and trend_hold / trend_read are always present), an add is held as corr_unread when a correlation map the app built came back None, and the memo signature carries the trend state (entry-holds Batch A1: G-37g, CorrNoneProceeds); was 47: a deterioration EXIT outranks a composite Sell on one name (the EXIT card carries sell_also and the Sell reason), the Brief result carries split_withheld and its builds withhold the deterioration signals of a name Home's split detector flags, and the held bundles carry peak_basis so a card on a fallback peak says so (sell-cards Batch 3: DetExitUnderSell, SplitFlagApp, LadderPeakJournal); was 46: the sector Hard Cap card's trim is sized on a cash basis (trim_target_dollar / trim_target_pp are the amount that brings the sector to the warn level even if the proceeds stay as cash) and its flag carries sector_value and trim_basis (SectorTrimCashDenom); was 45: Grow Today carries earnings_unknown_picks and holds a pick or add whose next earnings date can't be confirmed (a Yahoo date that has passed with no FMP confirmation, a failed read, or a saved copy), and a held name with an unconfirmed date may carry an earnings_unconfirmed Review caption on the Brief (buy-check C3b, StaleEarningsDate); was 44: Grow Today entry_hold may be trades_unread (the trade journal couldn't be read) and the Brief reads the strict journal, whose readability joins the memo signature (buy-check C5-B, SoldTodayLeak); was 43: Grow Today carries fit_unpriced_picks and holds a pick or add whose sector a holding that couldn't be priced understates, and the memo signature carries the unpriced-holdings map (buy-check C5 A1 + A2, partial-book hold); was 42: the risk-off trim skips only full exits (risk_off_pool.full_exit_names), a kept risk-off card carries a same-name beside line and trim_shares, and a same-name non-news Watch carries covered_by (brief-consolidation C2, RiskOffTrimShift; H6 reversed); was 41: the macro pre-event trim skips a name only when its own Act Today sale covers the trim, its why names the skipped names / a smaller or unsized same-name sell, and the macro Affected list counts only real sales (brief-consolidation C3, MacroTrimDefer); was 40: a sector Hard Cap card is its own Act Today card beside a same-name stop breach / Sell / deterioration / critical-news card (never merged as risk_flags), and its flag carries sector / sector_members (brief-consolidation C1, SectorCapCardMerged; F-22a reversed by the owner); was 39: the synth signature carries the per-leg regime read, since the Brief's risk_off_unchecked (regime_unread / both_unread) depends on which of the SPY-trend and VIX legs were read (sell-check-unread C6, RegimeOneLegMeasured); was 38: Grow Today entry_hold may now be macro_unread (the macro calendar couldn't be read) and the bundle's _macro_events may be None (buy-check C4m, G-07 / G-34); was 37: Grow Today carries entry_hold (None, or the strings of a hold) and holds every pick, ETF pick and add when the market move can't be read or isn't today's session; a bear message names the session (buy-check C4b, G-34 / G-23); was 36: new Grow Today picks carry atr, the ATR their stop was built from (IntradayBelowStop, beta-gate C4); was 35: Grow Today carries scan_hold and sizes no pick off a saved scan that isn't today's post-open scan (ScanCacheAnyAge, beta-gate C3); was 34: Grow Today carries beta_blocked_picks / beta_unknown_picks / beta_blocked_adds and holds a high-beta buy on a high-beta book (G-06, beta-gate C2); was 33: the Tune-up beta card carries subject / trim_shares and beta / Sharpe cards are settled on Home against the Act Today view, not filtered at build (BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim (profit-lock, earnings-week, weak-large, the deterioration floor under a Sell) folds into the Act Today card's min_trim, which now carries reason_key (BriefSkipSizeBlind); was 31: the Brief result carries breach_alternates and act_today_view restores a recovered breach's suppressed per-name cards (BriefBreachRestore); was 30: single-name Tune-up cards carry subject / trim_shares, the Act deterioration trim carries trim_shares, and a Tune-up deferral to an Act Today sell is size-aware (DeferSizeBlind); was 29: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: the Brief result carries risk_off_unchecked (RiskOffUnchecked, RiskListwiseYoung C4); was 27: port_risk carries "coverage" and the book risk series leaves young holdings out (RiskListwiseYoung C2); was 26: a same-name DETERIORATION_WATCH beside a Brief Act trim carries covered_by (U6 sibling); was 25: the Brief Review list keeps one Act trim per name (U6: losers become covered_by Watch / stop-only cards, brief_trim_merge); was 24: the Brief result carries portfolio_tuneup_deferred and a single-name Tune-up card may carry earnings_note (EW C3); was 23: Signals trim actions carry floor_pct / earnings_note and in-window trims fire at any P&L (EW C2); was 22: the memo signature carries the cash and positions-snapshot stamps (U7 C3: the Brief's sizes depend on the lower of the journal and Robinhood net capital); was 21: held-position stop (finding #26 C3) replaces the old ATR / ratchet stop engine and the memo signature carries held_sig; was 20: Signals trim actions carry target_weight / basis / earnings_days (earnings-week trim unification); was 19: Grow Today carries room_blocked_adds and room-capped add sizing (S-D C1, G-31); was 18: Grow Today carries entry_held_adds / card_blocked_adds and per-add review_news_note / entry checks (shared-entry chunk 7); was 17: bundle also carries _brief_news_rescore_status (held-news coverage chunk 1) so the "news filter couldn't check N" caption describes the list the Brief actually used; was 16: Home's Grow Today now renders overflow_picks/flat_day_held/unevaluated_leads/adds_paused and no longer the retired buy_candidates list (grow-today-owns-buys P3); was 15: div_recs may now carry PAIR_RISK_WITHHELD recs (audit A-H2) in place of a PAIR_RISK on a thin sample; was 14: bundle also carries _rag_record_label (the RECORD-grade sibling the weekly thesis persists, distinct from the screen-only _rag_label)
     # C6 review (blocking): _cached_spy raises on a failed Yahoo read (st.cache_data
     # doesn't cache exceptions), so it is guarded here; a failed fetch reads as an
     # unread trend leg in the signature instead of crashing every Home run.
@@ -7815,6 +7820,9 @@ if page == "🏠 Home":
         # The names whose deterioration signals are withheld for an unaccounted split: a
         # new flag, or the owner's Dismiss, rebuilds the Brief (SplitFlagApp).
         tuple(sorted(_split_flagged_names)),
+        # The S&P 500 trend state (as-of session, hold / clear / unknown, label): a flip or
+        # a read that failed and later succeeded rebuilds the Brief (entry-holds Batch A1).
+        trend_hold.signature(_brief_trend_state),
     )
     _synth_cache = st.session_state.get("_home_synth_cache")
     # A price move can breach an UNCHANGED stop, which the signature cannot see:
@@ -7986,6 +7994,10 @@ if page == "🏠 Home":
                     scan_state      = _scan_decision,
                     # SplitFlagApp: Home's split detector (honours Dismiss).
                     split_flagged   = _split_flagged_names,
+                    # Entry-holds Batch A1: the S&P 500 trend hold, and the correlation maps
+                    # above were built here (a None map holds an add: CorrNoneProceeds).
+                    trend_state     = _brief_trend_state,
+                    corr_gate_wired = True,
                 )
                 # Update snapshot so next HIT reads fresh fetched_at values
                 st.session_state["_home_synth_cache"]["bundle"]["_grow_composites"] = _grow_composites
@@ -8429,6 +8441,9 @@ if page == "🏠 Home":
                 scan_state      = _scan_decision,
                 # SplitFlagApp: Home's split detector (honours Dismiss).
                 split_flagged   = _split_flagged_names,
+                # Entry-holds Batch A1 (see the memo-hit build above).
+                trend_state     = _brief_trend_state,
+                corr_gate_wired = True,
             )
             # Stamp the build time in ET — surfaced as "Built at HH:MM ET" on
             # the Brief header so the user can see how fresh the data is.
@@ -9297,9 +9312,8 @@ if page == "🏠 Home":
                 # anything (banner and gate reading one shared object, but
                 # honest about this one couldn't-verify edge).
                 st.warning(
-                    _cluster_header +
-                    "Couldn't verify which, if any, add-to-winner suggestions this pauses — "
-                    "review the cluster directly in 🧩 Intelligence → 🧬 Structural Scan."
+                    _cluster_header
+                    + corr_add_unread.structural_unverified_text(_cluster_add_blocks)
                 )
             if _cb_thin_tickers and _cb_blocked_tickers:
                 # Mixed (the tag is book-wide today, so this cannot happen yet):
@@ -9344,7 +9358,11 @@ if page == "🏠 Home":
             # D4 fail-open: couldn't check this render (corr_df/baseline
             # unavailable) — distinct from "checked, nothing new" ([]), which
             # renders nothing at all. Never collapsed into a false all-clear.
-            st.caption("🧬 (couldn't check for new correlation pauses this run)")
+            # Entry-holds Batch A1: on a bull day the add-to-winner suggestions are HELD
+            # while the correlation maps can't be built (CorrNoneProceeds).
+            st.caption(corr_add_unread.unchecked_caption(
+                "cluster",
+                (_market_context if isinstance(_market_context, dict) else {}).get("tone")))
 
     # Next 3 HIGH-impact events for the Command Center strip (future only)
     _cc_catalysts = ([] if _macro_events is None else [
@@ -10987,6 +11005,32 @@ if page == "🏠 Home":
             st.markdown(f"**{_hold_reasons.FLAT_HELD_HEADER}**")
             st.markdown("\n".join(_lines))
 
+    def _render_grow_trend_held(grow: dict):
+        """Entry-holds Batch A1: the names the S&P 500 trend held today (the would-be new
+        picks, ETF picks and adds Grow Today moved to `trend_held_picks` / `trend_held_adds`).
+        Names only: no size, no trade button, a ▶ Analyze pointer. The text is
+        `trend_hold.banner` over the Brief's own trend state (no second read)."""
+        _th_names: list[str] = []
+        for _th_key in ("trend_held_picks", "trend_held_adds"):
+            _th_items = grow.get(_th_key)
+            for _th_it in (_th_items if isinstance(_th_items, list) else []):
+                _th_tk = str(_th_it.get("ticker", "")).strip() if isinstance(_th_it, dict) else ""
+                if _th_tk and _th_tk not in _th_names:
+                    _th_names.append(_th_tk)
+        if not _th_names:
+            return
+        _th_b = trend_hold.banner(grow.get("trend_hold"), _th_names)
+        if _th_b is None:
+            return
+        with st.container(border=True):
+            st.markdown(f"**{_th_b['title']}**".replace("$", "\\$"))
+            st.caption(_th_b["body"].replace("$", "\\$"))
+            for _th_tk in _th_names:
+                if st.button(f"▶ Analyze {_th_tk}", key=f"_gt_trend_{_th_tk}", width="content"):
+                    st.session_state["_pending_page"]    = "📈 Analysis"
+                    st.session_state["_analysis_ticker"] = _th_tk
+                    st.rerun()
+
     def _render_grow_today(grow: dict, tone: str):
         if not grow:
             return
@@ -11130,6 +11174,8 @@ if page == "🏠 Home":
             _eh_jr_retry = journal_read.retry_caption(_entry_hold_ui)
             if _eh_jr_retry is not None:
                 st.caption(_eh_jr_retry)
+            # Entry-holds Batch A1: the S&P 500 trend hold lists the names it held.
+            _render_grow_trend_held(grow)
             _render_grow_pacing_disclosures(grow, tone)
             return
 
@@ -12477,7 +12523,7 @@ if page == "🏠 Home":
                 unsafe_allow_html=True,
             )
         elif not cluster_gate_checked and tone != "bear":
-            st.caption("🧬 (couldn't check for new correlation pauses this run)")
+            st.caption(corr_add_unread.unchecked_caption("cluster", tone))
 
         # Standing danger-tier correlated pair (G-26, owner decisions
         # 2026-10-08) — UNLIKE G-25 above, this is NOT acknowledge/override-
@@ -12535,7 +12581,7 @@ if page == "🏠 Home":
                 st.session_state["_pending_page"] = "📡 Signals & Advice"
                 st.rerun()
         elif not pair_gate_checked and tone != "bear":
-            st.caption("🔗 (couldn't check for correlated-pair add pauses this run)")
+            st.caption(corr_add_unread.unchecked_caption("pair", tone))
 
         # Disclosure-only G-25/G-26 follow-on (docs/plans/pair-add-gate.md) —
         # the fail-open blind spot here is entirely PARTNER-SIDE: an
@@ -27824,7 +27870,12 @@ elif page == "📈 Analysis":
                       "source": None, "as_of": None, "why": "live_failed",
                       "home_read_at": None}
     _an_home_state = _entry_elig.HOME_NOT_TODAY
-    _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None}
+    # Entry-holds Batch A1: the S&P 500 trend state, read whenever the page runs (a held
+    # Buy's ADD size is held by the trend too, so it is needed even when no not-held Buy
+    # needs the rest of the check).
+    _an_trend_state = _trend_state_now()
+    _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
+                   "trend_state": _an_trend_state}
     # SoldTodayLeak (C5-B): the names sold today, from the STRICT journal read (None =
     # couldn't be read -> the entry check holds, `trades_unread`; the session frame
     # reads a failed load as "nothing sold"). Read once, only when a not-held Buy
@@ -27896,10 +27947,11 @@ elif page == "📈 Analysis":
         try:
             _an_run_ctx = _entry_elig.watchlist_run_ctx(
                 _an_tone_state, _an_macro_events, _today_et(), _now_et(),
-                trades_read=_an_sold is not None)
+                trades_read=_an_sold is not None, trend_state=_an_trend_state)
         except Exception:
             _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
-                           "trades_read": _an_sold is not None}
+                           "trades_read": _an_sold is not None,
+                           "trend_state": _an_trend_state}
     _an_entry = {}
     _an_sctx_by = {}
     for _t, _r in results.items():
@@ -27995,7 +28047,8 @@ elif page == "📈 Analysis":
     if len(results) == 1:
         _an_strip_t = next(iter(results))
         _an_strip_b = _entry_elig.analysis_hold_banner(
-            _an_entry[_an_strip_t], _an_tone_state, _an_home_state)
+            _an_entry[_an_strip_t], _an_tone_state, _an_home_state,
+            trend_state=_an_trend_state)
         if _an_strip_b is not None:
             st.markdown(
                 "<div style='padding:12px;border-radius:8px;background:#f59e0b18;"
@@ -29423,7 +29476,8 @@ elif page == "📈 Analysis":
                     # today keeps its verdict and gets no size. Visible, never
                     # silent; the wording is built in entry_eligibility.
                     _da_banner = _entry_elig.analysis_hold_banner(
-                        _da_entry, _an_tone_state, _an_home_state)
+                        _da_entry, _an_tone_state, _an_home_state,
+                        trend_state=_an_trend_state)
                     if _da_banner is not None:
                         st.markdown(
                             "<div style='padding:12px;border-radius:8px;background:#f59e0b18;"
@@ -29628,7 +29682,8 @@ elif page == "📈 Analysis":
                             unsafe_allow_html=True,
                         )
                     # Shared entry check tiles (chunk 6) -- only when the check ran.
-                    _gate_extra = _entry_elig.analysis_gate_tiles(_da_entry)
+                    _gate_extra = _entry_elig.analysis_gate_tiles(
+                        _da_entry, trend_state=_an_trend_state)
                     if _gate_extra:
                         for _gcol_w, _gx in zip(st.columns(len(_gate_extra)), _gate_extra):
                             if _gx["state"] is True:
@@ -31727,13 +31782,17 @@ elif page == "📋 Watchlist":
             _wl_home_events, _wl_home_is_today, _wl_live_events)
     except Exception:
         _wl_macro_events_final = None
+    # Entry-holds Batch A1: the S&P 500 trend state (hold / clear / unknown), the same read
+    # as Home and Analysis; an unreadable trend holds every name as `trend_unread`.
+    _wl_trend_state = _trend_state_now()
     try:
         _wl_run_ctx = _entry_elig.watchlist_run_ctx(
             _wl_tone_state, _wl_macro_events_final, _today_et(), _now_et(),
-            trades_read=_wl_trades_read)
+            trades_read=_wl_trades_read, trend_state=_wl_trend_state)
     except Exception:
         # Unreadable macro events -> "couldn't run" on every card, tone kept.
         _wl_run_ctx = {"tone_state": _wl_tone_state, "macro_map": None,
+                       "trend_state": _wl_trend_state,
                        "trades_read": _wl_trades_read}
 
     # ── Build recommendations ─────────────────────────────────────────────────
@@ -31860,6 +31919,9 @@ elif page == "📋 Watchlist":
                 # A held name can't be a deferred NEW entry: no G-28/G-29 row
                 # (the cron passes the same set — chunk 5).
                 held_tickers=_wl_held,
+                # Entry-holds Batch A1: a pre-open visit writes no G-37 row (the 09:45 cron
+                # owns the day's row); G-28 / G-29 are untouched.
+                now_et=_now_et(),
             )
             if _wl_gl_rows:
                 _wl_gate_ledger_save_result = db.save_gate_suppressions(_wl_gl_rows)
@@ -31898,7 +31960,7 @@ elif page == "📋 Watchlist":
     _wl_banner = _entry_elig.watchlist_banner(
         _wl_run_ctx.get("tone_state"), _wl_run_ctx.get("macro_map"), _wl_recs,
         home_state=_wl_home_state, exclude=_wl_held | _wl_sold_today,
-        trades_read=_wl_trades_read)
+        trend_state=_wl_trend_state, trades_read=_wl_trades_read)
     if _wl_banner["protect"] is not None:
         _wl_pm = _wl_banner["protect"]
         st.markdown(
@@ -31945,6 +32007,18 @@ elif page == "📋 Watchlist":
             f"border-left:4px solid #f59e0b;margin:6px 0 2px'>"
             f"<span style='color:#fcd34d;font-weight:700'>⏸ {_safe_html(_wl_tu['title'])}</span><br>"
             f"<span style='color:#eee;font-size:0.9em'>{_safe_html(_wl_tu['body'])}</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    if _wl_banner["trend"] is not None:
+        # Entry-holds Batch A1: the S&P 500 trend label is Weakening / Falling (or couldn't
+        # be read): every new entry is HELD. Distinct from Protect Mode (the one-day tone).
+        _wl_tr = _wl_banner["trend"]
+        st.markdown(
+            f"<div style='padding:10px 14px;background:#2d1a05;border-radius:6px;"
+            f"border-left:4px solid #f59e0b;margin:6px 0 2px'>"
+            f"<span style='color:#fcd34d;font-weight:700'>{_safe_html(_wl_tr['title'])}</span><br>"
+            f"<span style='color:#eee;font-size:0.9em'>{_safe_html(_wl_tr['body'])}</span>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -48102,6 +48176,8 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 **Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and the three emails each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first — Grow Today, then the Watchlist, then Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*; once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day: a Grow Today pick reads *"Sized in Grow Today today — see 🏠 Home"* on the Watchlist, and Analysis matches the Watchlist's size once you've opened the Watchlist today (and again after logging a trade) — until then it says it doesn't yet count the Watchlist's Ready-to-Enter names. Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). The three emails use the same tightened basis and carry no such line. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. The three emails carry the same note.
 
 **Shared new-entry check (since 2026-10-16).** 📋 Watchlist, its morning Ready-to-Enter email and 📈 Analysis now apply the same entry checks Grow Today uses: no new entry on a bear day, ahead of a HIGH-impact macro release in the stock's sector, on negative news, or on stale data (Analysis also holds off with earnings within 7 days). A Watchlist name that would be READY TO ENTER but fails one shows as **⏸ HELD TODAY**, right under Enter Now, with the reason and what would clear it — but no share size and no Log BUY. On a bear day a Protect Mode banner explains it and says where the market read came from. The email never sends or budgets a held name, and its footer states the market tone it used. On Analysis, a held-back Buy keeps its verdict but shows *Not an entry today* and no size; Hold and Sell verdicts never show a share count. If a check couldn't run, the page says so. **Where the market read comes from (since 2026-11-27).** These pages reuse 🏠 Home's read of the S&P 500 only while it is under 30 minutes old and from the same session (a read taken before the 9:30 AM ET open stops counting at the open); otherwise they read the S&P 500 live and say so. If the macro-event calendar can't be read, the same three hold every new entry as **Held: macro calendar couldn't be read** (a banner on the Watchlist, no size on Analysis, a footer line in the email); a FRED outage alone does not count. If neither read works, 📋 Watchlist, 📈 Analysis and the 09:45 Watchlist email hold every new entry as **Held: market move couldn't be read** (they never treat a market that can't be read as a flat day), the Watchlist shows a banner naming the names that would otherwise be Ready, and Analysis offers no size; both re-check every time you open the page. 🏠 Grow Today and the 9:45 / 11:30 pick emails hold the same way (since 2026-11-27, see below). On a bull or flat day a line under the summary shows the tone and when it was read. A name whose sector the app can't map (since 2026-11-04) is held as **Held: sector unknown (macro check)** while a sector-specific release is near, and clears when the release is out or the ticker gets a sector on the app's curated map that the event doesn't affect; an ETF is held on any sector-specific release, the same rule Grow Today uses for ETF picks. Since 2026-11-26 a name is also held when the sector-concentration or portfolio-beta check couldn't run. If 🏠 Home hasn't built your holdings this session (or you've logged a trade since it did), the Watchlist builds them itself from your current holdings at the last loaded prices and says so in a blue line; if that build fails, every Enter Now on the page is held with one warning. If a holding couldn't be priced (on 🏠 Home's frame or this page's own), an amber line names it and every Enter Now in its sector is held, because the sector's weight reads low until it can be priced (if the app can't tell its sector, every sector is held); it re-checks each time the page loads. When your portfolio's beta couldn't be computed, only a name whose own beta is above the limit or couldn't be read is held.
+
+**📉 Trend hold (since 2026-11-30).** While the S&P 500's trend label (the one on the dock and 🌐 Macro) reads **Weakening** or **Falling** for the last completed session, the app holds every new entry: 🏠 Grow Today's new picks, ETF picks and adds, 📋 Watchlist's Enter Now, the add size on 📈 Analysis for a Buy you already hold, and the redeploy headlines. A banner "📉 Trend hold — S&P 500 is Weakening (as of …)" names the stocks that would otherwise be Ready; they're listed with no size and no Log BUY, and no new buy goes out by email on those days (the 9:45 / 11:30 pick emails and the Watchlist email). It clears on the first day after an S&P 500 close that reads Steady or Rising. Because it reads the previous session's close, a turn in the market lifts it the next day, not the same afternoon. If the trend can't be read at all, entries are held too ("Market trend couldn't be read — new entries held"), re-checked every time you open the page. A before-the-open or market-closed hold still comes first, and its banner gains the trend reason; on a bear day 🏠 Grow Today shows its Protect Mode banner only, while 📋 Watchlist shows its trend box beside Protect Mode. The app records what it held so the scheduled reviews can check whether the hold helped. **Adds when correlation can't be checked (since 2026-11-30):** on 🏠 Home, if the correlation map behind the cluster and pair add pauses couldn't be built or read reliably, an add is held ("Correlation pauses couldn't be checked this run …") instead of going ahead with a caption.
 
 **What it deliberately does *not* do:** it does **not** scan the entire market. A thin micro-cap up 300% on the day — the kind a broker's *"all stocks > 20% today"* filter shows — won't appear here by design: the app screens *liquid, quality* names and stays a medium-term advisor, not a squeeze-chaser. To check any specific ticker yourself, use **🔍 Research a Stock** on Home or the **📈 Analysis** page — type a company name ("microsoft") instead of a ticker and it resolves the most likely match, disclosing which symbol it picked (and any other close-scoring match, e.g. GOOGL vs GOOG) rather than silently substituting one.
 """

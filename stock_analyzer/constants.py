@@ -724,10 +724,14 @@ MACRO_LEGACY_TLT_RET_PCT = 3.0   # |TLT 3mo return| beyond this = rising/falling
 MACRO_LEGACY_SPY_RET_PCT = 5.0   # |SPY 3mo return| beyond this = bull/bear trend signal
 RISK_OFF_TRIM_PCT       = 25.0   # suggested modest reduction per named position (or tighten the stop instead).
 
-# ── Market and sector trend (display only; docs/plans/market-sector-trend.md) ──
+# ── Market and sector trend (docs/plans/market-sector-trend.md) ──
 # Labels the S&P 500, the Nasdaq and every sector fund Rising / Weakening /
-# Falling / Steady for DISPLAY. Changes no pick, size or gate. The index 200-day
-# leg reuses RISK_OFF_TREND_MA above (no separate constant).
+# Falling / Steady. Sector and Nasdaq labels are display only. Since 2026-11-30 the
+# S&P 500 label feeds the LIVE trend hold (rule A, stock_analyzer/trend_hold.py,
+# G-37 / G-37g): it holds every new entry while it reads Weakening / Falling, so a
+# change to any TREND_* value is an investment-policy decision AND needs an
+# ENTRY_REGIME_RULE_VERSION bump. The index 200-day leg reuses RISK_OFF_TREND_MA
+# above (no separate constant).
 TREND_MA_SESSIONS             = 50     # "50-day average" (owner 2026-11-21).
 TREND_RETURN_SESSIONS         = 20     # "4-week" = 4 x 5 NYSE sessions; counted in sessions so a holiday doesn't shorten the window.
 TREND_LAG_SPX_PTS             = 3.0    # Falling's relative leg: 4-week return trails the S&P 500's by MORE than this many points (owner).
@@ -737,10 +741,11 @@ TREND_HIGH_LOOKBACK_SESSIONS  = 252    # 52-week high = standard trading-year se
 TREND_CORRECTION_PCT          = -10.0  # index rows only: this far (or more) below the 52-week closing high reads "correction" (owner).
 TREND_BEAR_PCT                = -20.0  # index rows only: this far (or more) below the 52-week closing high reads "bear market" (owner).
 
-# ── Entry regime check (MEASURE ONLY; docs/plans/entry-regime-check.md §3) ──
+# ── Entry regime check (docs/plans/entry-regime-check.md §3) ──
 # Pre-registered 2026-11-22 (owner-approved with the rules). Read by
-# stock_analyzer/entry_regime.py, which is shadow-only: no decision reads it
-# until the plan's go-live criteria (§4) are met. Rule C reuses RISK_OFF_VIX_LEVEL /
+# stock_analyzer/entry_regime.py. Rule A is LIVE since 2026-11-30 (Batch A1): its
+# verdict is the trend hold every buy surface applies (stock_analyzer/trend_hold.py,
+# G-37 / G-37g); rules B and C stay measure-only (the readout). Rule C reuses RISK_OFF_VIX_LEVEL /
 # RISK_OFF_TREND_MA above (no separate constant).
 ENTRY_REGIME_RULE_VERSION        = 1   # bump on ANY change to a rule definition (in entry_regime.py), to a TREND_* / RISK_OFF_* value the rules depend on, or to market_trend's label logic (precedent: COMPOSITE_WEIGHTS_VERSION); recorded on every shadow row.
 ENTRY_REGIME_HOLD_SPX_LABELS     = ("weakening", "falling")             # rule A (primary): the S&P 500 F-319 trend label is one of these = hold.

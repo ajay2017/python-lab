@@ -54,7 +54,7 @@ gate's state.
   banner and Grow Today never contradict each other; a floor would reopen exactly
   that contradiction for small clusters. Zero new `constants.py` values in this
   feature — `CORR_HIGH_PAIRS_THRESHOLD` is reused as-is.
-- **D4 — fails OPEN on a baseline-data outage, with a visible caption.** Adds
+- **D4 — fails OPEN on a baseline-data outage, with a visible caption.** **Reversed 2026-11-30 (Batch A1, CorrNoneProceeds, owner Q5 of `docs/plans/entry-holds-batch-a.md`):** on 🏠 Home (`corr_gate_wired=True`), a G-25 or G-26 map that couldn't be built now HOLDS the add (`corr_add_unread.decide`, check `corr_unread`, no ledger row) instead of letting it proceed with a caption; the cron, which never builds the maps, is unchanged. Adds
   proceed normally, captioned "couldn't check." The hard ceilings (G-04 single-name,
   the sector cap) are unaffected by this gate's own health and stay fully live.
 - **D5 — Phase 1 covers only the two Brief add-lanes** (`_grow_today`'s bull-day

@@ -275,7 +275,7 @@ def test_home_wiring():
 def test_status_carried_in_synth_bundle():
     assert re.search(r'"_brief_news_rescore_status":\s*st\.session_state\.get\("_brief_news_rescore_status"\)', _APP)
     assert '_b.get("_brief_news_rescore_status")' in _APP
-    assert re.search(r"_SYNTH_SCHEMA_VER = 47\b", _APP)  # 46 -> 47 by sell-cards Batch 3
+    assert re.search(r"_SYNTH_SCHEMA_VER = 48\b", _APP)  # 47 -> 48 by entry-holds Batch A1
 
 
 # ── review fix-first round ─────────────────────────────────────────────────

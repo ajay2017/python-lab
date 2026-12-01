@@ -98,7 +98,7 @@ New pure module `stock_analyzer/pair_add_gate.py` (joined `_GATE_FILES`):
 
 | function | contract |
 |---|---|
-| `add_block_map(corr_df, risk_pairs, div_recs, held_tickers)` | `None` = couldn't check · `{}` = checked, clean · populated = firing |
+| `add_block_map(corr_df, risk_pairs, div_recs, held_tickers)` | `None` = couldn't check · `{}` = checked, clean · populated = firing (the fail-open reading of `None`, inherited from cluster-add-gate.md D4, is reversed 2026-11-30 by Batch A1: on 🏠 Home a `None` map holds the add, check `corr_unread`) |
 | `describe_reason(entry)` | ≤300 chars, one clause per partner type, always ends "This pause adds no recommendation of its own." |
 | `split_scan_liftable(cluster_blocks, pair_blocks)` | splits G-25's banner list into scan-liftable vs. also-pair-blocked |
 | `buy_lane_only(pair_blocked_adds, buy_lane_skips)` | `None` passes through |

@@ -121,6 +121,8 @@ from stock_analyzer import scan_freshness
 from stock_analyzer import tone_freshness
 from stock_analyzer import macro_read
 from stock_analyzer import journal_read
+from stock_analyzer import trend_hold
+from stock_analyzer import corr_add_unread
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.text_fmt import share_word
 from stock_analyzer import g32_shadow
@@ -885,7 +887,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 beta_fit: dict | None = None,
                 scan_state: dict | None = None,
                 macro_unread: bool = False,
-                trades_unread: bool = False) -> dict:
+                trades_unread: bool = False,
+                corr_gate_wired: bool = False) -> dict:
     """
     Build growth-oriented action list calibrated to today's market tone.
 
@@ -911,6 +914,15 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                          macro hold and before the not-today hold. The default
                          False changes nothing; `build_daily_briefing` is the one
                          production caller.
+    corr_gate_wired: entry-holds Batch A1 (CorrNoneProceeds, owner Q5 2026-11-29). True =
+                         the caller built the G-26 / G-25 correlation maps (🏠 Home): a
+                         ``pair_add_blocks`` or ``cluster_add_blocks`` of None then means
+                         "couldn't be built" and HOLDS the add (``"CORR_UNREAD"`` in
+                         `_add_block_gate`: `entry_held_adds`, check "corr_unread", no gate
+                         id, no ledger row; `corr_add_unread.decide`). The default False
+                         (the cron, which has never built the maps, every direct caller and
+                         test) leaves a None map as "not wired": the add proceeds, byte-
+                         identical to before. Must be exactly True to arm.
     act_today  : output of _act_today — tickers flagged here are excluded.
     review_list: output of _review_list — tickers flagged here (e.g. earnings-
                  overweight or weak-large-position TRIM_TO_TARGET) are ALSO
@@ -1310,7 +1322,10 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         "G-06" (beta-gate C2, after ENTRY: high book beta AND high ticker beta),
         "CORR_UNMEASURED" (CorrYoung C3b, after G-06: the correlation couldn't
         be measured, either a thin G-26 / G-25 entry, which then does NOT bind
-        as the gate, or a left-out ticker, Q2; a hold, no ledger row) or
+        as the gate, or a left-out ticker, Q2; a hold, no ledger row),
+        "CORR_UNREAD" (entry-holds Batch A1, right after CORR_UNMEASURED: the caller
+        built the correlation maps (`corr_gate_wired`) and a G-26 / G-25 map came back
+        None, so the pauses never ran; a hold, no ledger row) or
         "BETA_UNKNOWN" (beta-gate C2: the portfolio beta couldn't be
         checked and the unread leg could bind; a hold, no ledger row) or
         "FIT_UNPRICED" (buy-check C5, last: a holding in this name's sector
@@ -1357,6 +1372,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             return "G-06"
         if _corr_unmeasured(_tu) is not None:
             return "CORR_UNMEASURED"
+        if corr_add_unread.decide(pair_add_blocks, cluster_add_blocks, corr_gate_wired) is not None:
+            return "CORR_UNREAD"
         if _bd is not None and _bd["state"] == beta_fit_gate.STATE_UNKNOWN:
             return "BETA_UNKNOWN"
         if _unpriced_decision(str(_r.get("Sector", "")), "add") is not None:
@@ -3020,6 +3037,33 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                         "counterfactual": True,
                         "gate_value":     _cu["gate_value"],
                         "gate_threshold": _cu["gate_threshold"],
+                        "price":          _f(row.get("Price"), None),
+                        "composite_score": _f(row.get("Score"), None),
+                        "momentum_score":  None,
+                    })
+                    continue
+                # CORR_UNREAD (entry-holds Batch A1, CorrNoneProceeds) -- right after
+                # CORR_UNMEASURED: the correlation maps were wired but one came back
+                # None, so the G-26 / G-25 pauses never ran. A hold, not a finding:
+                # entry_held_adds with no gate id (so no ledger row).
+                if _gate == "CORR_UNREAD":
+                    _cr = corr_add_unread.decide(pair_add_blocks, cluster_add_blocks,
+                                                 corr_gate_wired)
+                    entry_held_adds.append({
+                        "ticker":    ticker,
+                        "score":     scr,
+                        "pnl_pct":   _f(row.get("P&L (%)")),
+                        "gap":       gap,
+                        "sector":    sector,
+                        "check":     corr_add_unread.CHECK_UNREAD,
+                        "reason":    _cr["reason"],
+                        "clears_when": _cr["clears_when"],
+                        "holds":     [],
+                        "unchecked": [],
+                        "gate_id":        None,
+                        "counterfactual": True,
+                        "gate_value":     None,
+                        "gate_threshold": None,
                         "price":          _f(row.get("Price"), None),
                         "composite_score": _f(row.get("Score"), None),
                         "momentum_score":  None,
@@ -4996,6 +5040,8 @@ def build_daily_briefing(
     scan_state: dict | None = None,
     trades_unread: bool = False,
     split_flagged: set | None = None,
+    trend_state: dict | None = None,
+    corr_gate_wired: bool = False,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5081,6 +5127,19 @@ def build_daily_briefing(
                      say so (`split_detector.split_withheld_message`). A composite Sell on
                      such a name still shows its Sell card. None (the default, the cron
                      and every caller before Batch 3) withholds nothing.
+
+    trend_state:     optional (entry-holds Batch A1) `trend_hold.state_from`'s result.
+                     Applied as a FINAL pass over the fully evaluated Grow Today
+                     (`trend_hold.apply_to_grow`): while the S&P 500 trend label reads
+                     Weakening or Falling (or couldn't be read) every new pick, ETF pick
+                     and add is held (`entry_hold.check` "trend" / "trend_unread"; the
+                     would-be calls move to `trend_held_picks` / `trend_held_adds`).
+                     None (the default: not wired, tests, any caller before A1) changes
+                     nothing but adds the always-present `trend_*` keys.
+    corr_gate_wired: optional (entry-holds Batch A1, CorrNoneProceeds) passed straight
+                     through to _grow_today (see its docstring): True arms the hold on an
+                     add whose G-26 / G-25 correlation map is None. The default False
+                     (the cron, tests) leaves every output byte-identical.
 
     Returns dict with: act_today, review_list, grow_today, portfolio_tuneup,
     split_withheld (sorted tickers, always present).
@@ -5253,7 +5312,17 @@ def build_daily_briefing(
                          corr_unchecked=corr_unchecked,
                          corr_coverage=corr_coverage,
                          beta_fit=beta_fit,
-                         scan_state=scan_state)
+                         scan_state=scan_state,
+                         corr_gate_wired=corr_gate_wired)
+    # Entry-holds Batch A1: the S&P 500 trend hold, a final pass over the fully
+    # evaluated Grow Today (never an early return, so there is something to ledger).
+    # An add card has no price of its own: a held add takes its held row's Price, as the
+    # G-06g add rows do (`_f(row.get("Price"), None)`).
+    _held_prices = {}
+    if port_df is not None:
+        for _, _pr in port_df.iterrows():
+            _held_prices[str(_pr["Ticker"]).upper()] = _f(_pr.get("Price"), None)
+    grow = trend_hold.apply_to_grow(grow, trend_state, add_prices=_held_prices)
     # EW C3: a single-name card on a name the Brief SELLS defers to that sell (with a
     # visible caption via `portfolio_tuneup_deferred`); never raw reduce_call keys.
     # DeferSizeBlind: only to a sell that COVERS the card's own trim (sell_cover).

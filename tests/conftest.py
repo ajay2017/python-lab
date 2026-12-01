@@ -159,6 +159,26 @@ def _no_real_risk_free_fetch(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clear_market_trend_read(monkeypatch):
+    """Entry-holds Batch A1: the headless engine reads the S&P 500 trend through
+    `market_trend_fetch.fetch_or_none` (one network read per run). With the network
+    guard above that read would fail, and a failed read is the `unknown` state (it HOLDS
+    every entry), so every pre-A1 morning-picks / Watchlist test would turn into a held
+    day. Stub the network leaf, `fetch`, to a clear (Steady) S&P 500 result for whatever
+    session is asked for (`fetch_or_none` stays real, so its own failure handling is
+    still testable): the trend hold stays out of the way unless a test patches the read
+    itself (monkeypatch stacks; `mock.patch` on the same name wins inside its block)."""
+    from stock_analyzer import market_trend_fetch
+
+    def _steady(as_of):
+        return {"as_of": as_of, "sectors": [], "not_checked": [],
+                "indices": [{"symbol": "^GSPC", "label": "steady", "reason": "stubbed"},
+                            {"symbol": "^IXIC", "label": "steady", "reason": "stubbed"}]}
+
+    monkeypatch.setattr(market_trend_fetch, "fetch", _steady)
+
+
+@pytest.fixture(autouse=True)
 def _clear_llm_model_env(monkeypatch):
     """N13: a DRISHTA_LLM_MODEL_* variable in the developer's shell must never
     change which model a test resolves."""

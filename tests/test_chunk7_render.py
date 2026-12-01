@@ -50,7 +50,7 @@ def test_grow_shown_lists_both_new_keys():
 
 
 def test_schema_version_bumped_to_23():
-    assert re.search(r"_SYNTH_SCHEMA_VER = 47\b", _SRC)  # 46 -> 47 by sell-cards Batch 3
+    assert re.search(r"_SYNTH_SCHEMA_VER = 48\b", _SRC)  # 47 -> 48 by entry-holds Batch A1
 
 
 def test_no_direct_nav_page_assignment_added():

@@ -128,6 +128,13 @@ def add_block_map(
     trust (e.g. an entirely-NaN matrix from a short/non-overlapping holding
     history, n_obs==0), so detect_new_clusters having found nothing must not
     be read as "checked, no new cluster."
+    D4 REVERSAL, 2026-11-30 (entry-holds Batch A1, CorrNoneProceeds): this function's
+    contract is unchanged, but its None is no longer allowed to let an add proceed.
+    When the caller says the maps were wired (`build_daily_briefing(
+    corr_gate_wired=True)`), a None map HOLDS the add in Grow Today
+    (`corr_add_unread.decide`, check "corr_unread", no ledger row). A caller that
+    doesn't pass the flag (the cron, which never builds the maps) keeps the old
+    "not wired" reading.
     {} if new_clusters is [] or nothing held is on a new pair's endpoints.
 
     corr_coverage is optional and additive -- portfolio.correlation_coverage()'s

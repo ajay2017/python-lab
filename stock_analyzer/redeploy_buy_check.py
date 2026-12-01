@@ -19,7 +19,8 @@ CLOSED on a missing / mismatched one.
 
 LEG ORDER (the order of `holds`): bundle_missing, grow_held, already_held,
 sold_today, the shared `entry_eligibility.entry_check` legs (stale, macro, news,
-earnings, journal), the G-06 beta read, the unpriced-sector hold. `binding` is the
+earnings, journal, then the S&P 500 trend when `trend_state` is passed: entry-holds
+Batch A1), the G-06 beta read, the unpriced-sector hold. `binding` is the
 first hold that is NOT an abstention (a check that couldn't run), else the first hold,
 so a real policy hold is never hidden behind "couldn't check". The unpriced-sector
 hold and the "couldn't check" kinds are abstentions: no gate id, no ledger row.
@@ -34,6 +35,7 @@ from __future__ import annotations
 from stock_analyzer import buy_check_state, entry_eligibility, journal_read, macro_read
 from stock_analyzer import macro_sector_gate, sector_fit, sector_unpriced
 from stock_analyzer import beta_fit_gate
+from stock_analyzer import trend_hold
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import PORTFOLIO_BETA_CEILING, TICKER_BETA_CRITICAL
 
@@ -325,11 +327,18 @@ def _entry_leg(tk, hold, sector, news_ctx, macro_map, is_etf) -> dict:
     if check == journal_read.CHECK_UNREAD:
         return _leg(check, f"Your trade journal couldn't be read, so the app can't tell "
                            f"whether you sold {tk} today.", clears, reason=reason)
+    if check == trend_hold.CHECK_TREND:
+        return _leg(check, f"The market trend holds new entries: {reason}.", clears,
+                    reason=reason)
+    if check == trend_hold.CHECK_UNREAD:
+        return _leg(check, "The S&P 500 trend couldn't be read, so the app can't tell "
+                           "whether it is Weakening or Falling.", clears, reason=reason)
     return _leg(str(check), reason or "A buy check held it", clears, reason=reason)
 
 
 def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
-           beta_fit, news_items, today, grow_item=None, lane="pick") -> dict:
+           beta_fit, news_items, today, grow_item=None, lane="pick",
+           trend_state=None) -> dict:
     """The one buy check for a redeploy headline's candidate.
 
     ``ticker`` the candidate; ``bundle`` its data bundle (None = not loaded: a
@@ -343,7 +352,9 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
     `curate_news_items` list (None = the read raised; news that couldn't be checked does
     not hold); ``today`` the ET date; ``grow_item`` `grow_ticker_hold(...)` for this name;
     ``lane`` "pick" (Home) or "watchlist" (Signals), which only words the unpriced
-    sector's clear condition.
+    sector's clear condition; ``trend_state`` `trend_hold.state_from`'s result (entry-
+    holds Batch A1): a hold holds the name (`trend`), an unknown one holds it as the
+    abstention `trend_unread`, a clear one and None (not wired) hold nothing.
 
     Returns ``{"ticker", "state": "pass"|"held", "binding", "holds", "unchecked",
     "sentence", "clears_when"}``. Each hold / `binding` is ``{"check", "reason",
@@ -411,9 +422,10 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
             bundle=bundle if b_ok else None, tone_state=None, sector=sector,
             macro_map=macro_map, news=news_ctx, earnings_days=earn_days, ticker=tk,
             news_read_failed=news_items is None, trades_read=journal_ok,
+            trend_state=trend_state,
             checks=(entry_eligibility.check_stale, entry_eligibility.check_macro,
                     entry_eligibility.check_news, entry_eligibility.check_earnings,
-                    entry_eligibility.check_journal))
+                    entry_eligibility.check_journal, entry_eligibility.check_trend))
         is_etf = b_ok and bundle.get("asset_type") == ASSET_TYPE_ETF
         for h in res["holds"]:
             _add(_entry_leg(tk, h, sector, news_ctx, macro_map, is_etf))

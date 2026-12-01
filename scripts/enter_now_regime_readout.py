@@ -27,6 +27,15 @@ only). Rules B / C, the Nasdaq label and any other cut are exploratory. Hold rat
 hold/clear flips are printed per rule. With more than one --rec-types, a type other than
 enter_now gets only the headline and the rule A split.
 
+Live-held calls (entry-holds Batch A1, 2026-11-30): once the S&P 500 trend hold is live, a day
+rule A holds writes no Enter Now / new-pick recommendation row, so the hold cell would
+starve. The `gate_suppressions` rows G-37 (a Watchlist ENTER_NOW the trend held) and G-37g's
+`new_pick` lane (a Grow Today new pick / ETF pick it held) are therefore unioned with the
+recommendation rows as `enter_now` / `new_pick` calls before the dedupe
+(`enter_now_readout.ledger_held_calls`): rec_date is the hold's ET date, already_held reads
+"unknown", alpha stays close-to-close from that date's close. The header prints "live-held
+calls: N (first dated ...)" and how many of them this readout's own rule A did not call a hold.
+
 Known approximations (marked, not guessed):
   * One call = one (TICKER, rec_date, rec_type); the earliest-surfaced row wins. Rows with no
     ticker or no parseable rec_date are dropped (counted in the header).
@@ -89,6 +98,7 @@ HEADLINE_HORIZON = GATE_LEDGER_HORIZON_TRADING_DAYS
 
 CSV_COLUMNS = (
     "ticker", "rec_date", "prior_session", "alpha_10", "alpha_30", "regime_armed",
+    "held_live",
     "regime_legs", "spx_label", "spx_drawdown", "sector_label", "day_tone_approx",
     "already_held", "episode_id",
     # extras: context for reading a row (composite_score is CSV-only, never summarised)
@@ -308,7 +318,15 @@ def main() -> int:
         raise SystemExit("Could not read recommendations from Supabase. Nothing was computed.")
     loaded = recs[recs["rec_type"].isin(rec_types)] if len(recs) else recs
     rows = loaded.to_dict("records")
-    calls = eno.dedupe_calls(rows, by_rec_type=True)
+    # Live-held calls (A1-8): the trend hold's G-37 / G-37g ledger rows stand in for the
+    # recommendation rows a held day never writes. An unreadable ledger adds none, said so.
+    gs_rows = db.load_gate_suppressions()
+    if gs_rows is None:
+        print("gate_suppressions couldn't be read: live-held calls are NOT in this readout.",
+              file=sys.stderr)
+    held_calls = [c for c in eno.ledger_held_calls(gs_rows)
+                  if c["rec_type"] in rec_types and (since is None or c["rec_date"] >= since)]
+    calls = eno.dedupe_calls(rows + held_calls, by_rec_type=True)
     if not calls:
         print(f"No {'/'.join(rec_types)} calls found ({len(rows)} rows loaded). Nothing to read.")
         return 0
@@ -369,6 +387,8 @@ def main() -> int:
     first, last = calls[0]["rec_date"], calls[-1]["rec_date"]
     print(f"Entry-regime readout over {', '.join(rec_types)} calls (read-only), run {today}")
     print(f"rec_date range {first} .. {last}")
+    for line in eno.live_held_lines(graded):
+        print(line)
     print(f"rows loaded {len(rows)}, calls after dedupe to one per (ticker, date, rec_type) "
           f"{len(calls)} ({len(rows) - len(calls)} duplicate or unusable rows dropped)")
     print("APPROXIMATIONS: market state read at the prior session's close; day-move tone is the "

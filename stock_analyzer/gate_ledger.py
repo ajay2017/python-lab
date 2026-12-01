@@ -34,7 +34,11 @@ this file continues to cover them.
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from stock_analyzer.constants import MARKET_TONE_BEAR_PCT
+from stock_analyzer.market_time import ET
+from stock_analyzer.trade_entry_checks import session_hours
 
 # Bucket name → lane label.
 _BUCKET_LANES: dict[str, str] = {
@@ -80,6 +84,14 @@ _BUCKET_LANES: dict[str, str] = {
     # `entry_held_adds` item with check "earnings_unknown": no gate id, no ledger row.
     "beta_blocked_picks":        "new_pick",
     "beta_blocked_adds":         "add_winner",
+    # G-37g (entry-holds Batch A1, 2026-11-30): the S&P 500 trend hold on Grow Today.
+    # `trend_hold.apply_to_grow` moves the would-be new picks (ETF picks included) and
+    # adds out of `new_picks` / `add_positions` into these two buckets, with the item's
+    # gate_id "G-37g" ONLY for a hold (a `trend_unread` abstention carries None: skipped
+    # above). `trend_held_other` (overflow / flat-day names) is deliberately NOT listed:
+    # a pacing / flat-day hold is not a would-have-been call (pinned in the tests).
+    "trend_held_picks":          "new_pick",
+    "trend_held_adds":           "add_winner",
 }
 
 # Readout-definitions batch 2 (G06LaneMerged, 2026-11-28): Grow Today's beta holds
@@ -89,7 +101,14 @@ _BUCKET_LANES: dict[str, str] = {
 _BUCKET_GATE_ID: dict[str, str] = {
     "beta_blocked_picks": "G-06g",
     "beta_blocked_adds":  "G-06g",
+    "trend_held_picks":   "G-37g",
+    "trend_held_adds":    "G-37g",
 }
+
+# `entry_hold.check` values of a Grow Today hold that is a FINAL PASS over a fully
+# evaluated day (trend_hold.apply_to_grow): the gates all ran, so the ledger rows of
+# the other buckets stand. Every other entry_hold is an early return with no decision.
+_FULL_EVALUATION_HOLD_CHECKS = ("trend", "trend_unread")
 
 _MAX_REASON_LEN = 300
 
@@ -131,7 +150,10 @@ def build_suppression_rows(
     # be read, or isn't today's session) made no gate decision at all, so there is
     # nothing to ledger -- not even a G-23 row, whatever `tone` the caller passes
     # (a failed read is not a bear read).
-    if isinstance(grow.get("entry_hold"), dict):
+    # Entry-holds Batch A1: the trend hold is the one exception -- a final pass over a
+    # fully evaluated day, so its buckets (G-37g) and every other bucket still ledger.
+    if (isinstance(grow.get("entry_hold"), dict)
+            and grow["entry_hold"].get("check") not in _FULL_EVALUATION_HOLD_CHECKS):
         return []
 
     # Bear day: the add + pick lane early-returns before any bucket is built,
@@ -240,6 +262,9 @@ _WATCHLIST_KIND: dict[str, str] = {
     # set a suppression_kind, so they never ledger (D3).
     "entry_macro": "G-28",
     "entry_tone":  "G-29",
+    # Entry-holds Batch A1 (2026-11-30): the S&P 500 trend hold, written ONLY when the
+    # trend is the sole hold on the card (watchlist_advisor._hold_suppression_kind).
+    "entry_trend": "G-37",
 }
 
 # Short, fixed reason text per suppression_kind — the watchlist card itself
@@ -251,6 +276,7 @@ _WATCHLIST_REASON: dict[str, str] = {
     "rr":     "ENTER_NOW without a validated R:R — downgraded to NEAR_ENTRY.",
     "entry_macro": "Imminent HIGH macro event in the sector — Watchlist ENTER_NOW held today.",
     "entry_tone":  "Bear-day market tone — Watchlist ENTER_NOW deferred today.",
+    "entry_trend": "S&P 500 trend Weakening or Falling — Watchlist ENTER_NOW held today.",
 }
 
 # Action each ledgered kind rides on: the three fit gates downgrade to
@@ -258,11 +284,14 @@ _WATCHLIST_REASON: dict[str, str] = {
 _WATCHLIST_ACTION: dict[str, str] = {
     "entry_macro": "ENTRY_HELD",
     "entry_tone":  "ENTRY_HELD",
+    "entry_trend": "ENTRY_HELD",
 }
 
 # The two entry-check kinds describe a deferred NEW entry, so a ticker already in
 # the portfolio can never be one (chunk 5, lead decision: measurement integrity).
-# `held_tickers` filters ONLY these kinds; G-05/06/13 are untouched.
+# `held_tickers` filters ONLY these kinds; G-05/06/13 are untouched. `entry_trend` is
+# deliberately NOT here (owner ruling 6, entry-holds Batch A1): the trend hold keeps a
+# held ticker's row so the entry-regime readout's hold cell is not thinned by it.
 _ENTRY_HOLD_KINDS = ("entry_macro", "entry_tone")
 
 # Short wording for the email's "(deferred yesterday — <reason>)" note, keyed by the
@@ -270,6 +299,7 @@ _ENTRY_HOLD_KINDS = ("entry_macro", "entry_tone")
 WATCHLIST_HOLD_LABELS: dict[str, str] = {
     _WATCHLIST_KIND["entry_macro"]: "macro event",
     _WATCHLIST_KIND["entry_tone"]:  "market risk-off",
+    _WATCHLIST_KIND["entry_trend"]: "market trend",
 }
 
 
@@ -280,9 +310,19 @@ def build_watchlist_suppression_rows(
     source: str,
     sector_by_ticker: "dict | None" = None,
     held_tickers: "set | list | None" = None,
+    now_et: "datetime | None" = None,
 ) -> "list[dict]":
-    """Build G-05/G-06/G-13 (NEAR_ENTRY downgrades) and G-28/G-29 (ENTRY_HELD
+    """Build G-05/G-06/G-13 (NEAR_ENTRY downgrades) and G-28/G-29/G-37 (ENTRY_HELD
     holds) rows from Watchlist recommendation cards.
+
+    `now_et` (tz-aware, the caller's ET clock; entry-holds Batch A1, the
+    WatchlistPreOpenFirstWriter precedent): on an NYSE trading day, before that day's
+    open, a G-37 (`entry_trend`) row is NOT written -- a pre-open page visit built its
+    card from the prior session's data and the 09:45 cron owns the day's row. Only
+    `entry_trend` is dropped; G-28 / G-29 and the fit kinds are untouched (named
+    siblings of the same pre-open gap). At or after the open, on a weekend or a holiday,
+    and for None (every other caller) nothing changes. A naive `now_et` is a caller bug
+    and raises ValueError.
 
     `held_tickers` (optional): tickers already in the portfolio. G-28/G-29 rows
     are NOT written for them -- a held name cannot be a deferred NEW entry, and
@@ -312,12 +352,22 @@ def build_watchlist_suppression_rows(
     sector_by_ticker = sector_by_ticker or {}
     _held = {str(t).strip().upper() for t in (held_tickers or []) if str(t).strip()}
 
+    _pre_open = False
+    if now_et is not None:
+        if not isinstance(now_et, datetime) or now_et.tzinfo is None:
+            raise ValueError("now_et must be a timezone-aware datetime")
+        _now = now_et.astimezone(ET)
+        _hours = session_hours(_now.date())
+        _pre_open = _hours is not None and _now < _hours[0]
+
     rows: list[dict] = []
     for card in recs:
         kind = card.get("suppression_kind")
         if not kind:
             continue
         if card.get("action") != _WATCHLIST_ACTION.get(kind, "NEAR_ENTRY"):
+            continue
+        if kind == "entry_trend" and _pre_open:
             continue
         gate_id = _WATCHLIST_KIND.get(kind)
         if gate_id is None:

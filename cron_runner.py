@@ -103,6 +103,7 @@ from stock_analyzer import stop_basis_notice as _stop_basis_notice
 from stock_analyzer import journal_read
 from stock_analyzer import llm
 from stock_analyzer import macro_read
+from stock_analyzer import trend_hold
 from stock_analyzer import news_feed
 from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
@@ -488,7 +489,29 @@ def _entry_hold_text(hold) -> str:
     if hold == journal_read.CHECK_UNREAD:
         # buy-check C5 chunk B: the trade journal couldn't be read.
         return "trade journal couldn't be read — new picks held (G-34)"
+    if hold == trend_hold.CHECK_TREND:
+        # entry-holds Batch A1: the S&P 500 trend label is a hold label (G-37g on Grow Today).
+        return f"S&P 500 trend is {trend_hold.HOLD_LABELS_TEXT} — new picks held (G-37g)"
+    if hold == trend_hold.CHECK_UNREAD:
+        # entry-holds Batch A1: the S&P 500 trend couldn't be read (an abstention).
+        return "S&P 500 trend couldn't be read — new picks held (G-34)"
     return "the market read isn't today's session — new picks held (G-34)"
+
+
+def _entry_trend_line(payload) -> "str | None":
+    """The scan / intraday log line for the run's S&P 500 trend (entry-holds Batch A1):
+    "entry trend: state=hold label=weakening as_of=2026-11-23", from
+    `payload["diag"]["trend_hold"]` (the `trend_hold.state_from` dict), else None (a
+    payload with no trend read, or a malformed one). Pure; never raises."""
+    try:
+        d = payload.get("diag") if isinstance(payload, dict) else None
+        t = d.get("trend_hold") if isinstance(d, dict) else None
+        if not isinstance(t, dict):
+            return None
+        return (f"entry trend: state={t.get('state') or 'n/a'} "
+                f"label={t.get('spx_label') or 'n/a'} as_of={t.get('as_of') or 'n/a'}")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _tone_unread_failure(payload) -> "str | None":
@@ -557,7 +580,7 @@ def _watchlist_checks_held_line(payload) -> "str | None":
     """The scan-log line for names the Watchlist HELD because a buy check couldn't
     run (entry-fail-closed C2a): "watchlist: N held, a check couldn't run
     (fit_unknown: X, Y; beta_unknown: Z; fit_unpriced: U; tone_unread: W; macro_unread: V;
-    trades_unread: T; earnings_unknown: E)", or None when there is nothing to say (no
+    trades_unread: T; earnings_unknown: E; trend_unread: R)", or None when there is nothing to say (no
     `checks_held` in the payload, or none held). Pure; never raises (a malformed
     payload reads as None)."""
     try:
@@ -567,7 +590,7 @@ def _watchlist_checks_held_line(payload) -> "str | None":
         parts, n = [], 0
         for kind in ("fit_unknown", "beta_unknown", sector_unpriced.CHECK,
                      "tone_unread", macro_read.CHECK_UNREAD, journal_read.CHECK_UNREAD,
-                     "earnings_unknown"):
+                     "earnings_unknown", trend_hold.CHECK_UNREAD):
             raw = ch.get(kind)
             tickers = [str(t) for t in raw] if isinstance(raw, (list, tuple)) else []
             if tickers:
@@ -2954,6 +2977,16 @@ def _run_scan(now_et, force: bool) -> int:
     if _journal_fail:
         _log(f"JOURNAL UNREAD — {_journal_fail}")
         failures.append(_journal_fail)
+    # Entry-holds Batch A1: the run's S&P 500 trend (one log line) and, when it couldn't be
+    # read, a failed lane too (like the macro calendar). A hold is not a failure, and a
+    # trend-held day sends no pick / Watchlist email because its lists are empty (Q4).
+    _trend_line = _entry_trend_line(payload)
+    if _trend_line:
+        _log(_trend_line)
+    _trend_fail = trend_hold.failure_line(payload, _wle_run)
+    if _trend_fail:
+        _log(f"TREND UNREAD — {_trend_fail}")
+        failures.append(_trend_fail)
 
     # ── Watchlist "Ready to Enter" proactive email ──────────────────────────
     # ENTER_NOW verdicts are otherwise only discoverable by opening 📋 Watchlist
@@ -3122,6 +3155,15 @@ def _run_intraday(now_et, force: bool) -> int:
     if _id_journal_fail:
         _log(f"JOURNAL UNREAD — {_id_journal_fail}")
         _id_failures.append(_id_journal_fail)
+    # Entry-holds Batch A1: the run's S&P 500 trend (log line) and an unreadable one is a
+    # failed lane, like the macro calendar.
+    _id_trend_line = _entry_trend_line(payload)
+    if _id_trend_line:
+        _log(_id_trend_line)
+    _id_trend_fail = trend_hold.failure_line(payload)
+    if _id_trend_fail:
+        _log(f"TREND UNREAD — {_id_trend_fail}")
+        _id_failures.append(_id_trend_fail)
     picks = payload.get("picks", [])
     go_picks = [
         p for p in picks

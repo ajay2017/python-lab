@@ -2,8 +2,8 @@
 docs/plans/entry-fail-closed-c3-spec.md, with the owner's 2026-11-27 amendments).
 
 Yahoo serves a past earnings date for weeks after a report (NVDA 11-17 and TGT 11-18
-were still on file on 11-27) and a wrong one now and then (CRWD showed 11-23 against
-the real 12-01). Every reader used to take whatever the bundle's `earnings` said, so a
+were still on file on 11-27), so a date on file may be a past report rather than the
+next one. Every reader used to take whatever the bundle's `earnings` said, so a
 past date read as "no risk ahead". `resolve` is called ONCE, in the producer
 (`bundle_loader.load_bundle`), from Yahoo's dates plus the FMP calendar cross-check
 (`earnings_xcheck`), and every reader sees the same answer.

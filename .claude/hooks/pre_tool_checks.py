@@ -1399,6 +1399,18 @@ _GATE_FILES = {
     # Analysis hold; a wrong call reads "couldn't read the journal" as "nothing sold
     # today" and suggests buying back a name sold this morning, or holds every buy.
     "stock_analyzer/journal_read.py",
+    # Added 2026-11-30 (entry-holds Batch A1, docs/plans/entry-holds-batch-a.md A1-2):
+    # when the S&P 500 trend label (Weakening / Falling at the last completed close, rule A
+    # of the entry-regime check) holds every new entry -- the per-name hold, Grow Today's
+    # final pass that moves the would-be picks / adds into the G-37g buckets, the banner,
+    # the failure line and the memo signature; a wrong call lets a buy through into a
+    # falling market, holds every buy on a good day, or reads an unreadable trend as clear.
+    "stock_analyzer/trend_hold.py",
+    # Added 2026-11-30 (entry-holds Batch A1, A1-6): when an unbuildable G-26 / G-25
+    # correlation map holds an add-to-winner (only when the caller says the maps were
+    # wired); a wrong call lets an add through with its correlation pauses never run (the
+    # old D4 fail-open), or holds every cron add whose maps were never built.
+    "stock_analyzer/corr_add_unread.py",
     # Added 2026-11-27 (buy-check C5 chunk A, docs/plans/entry-fail-closed-c5-spec.md):
     # when a partly priced book holds a new buy (an unpriced holding's sector, or every
     # classified sector when its sector can't be named) and the wording every surface

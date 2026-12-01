@@ -1,12 +1,12 @@
-"""Market and sector trend labels (display only; docs/plans/market-sector-trend.md).
+"""Market and sector trend labels (docs/plans/market-sector-trend.md).
 
 Labels the S&P 500, the Nasdaq and every `portfolio.SECTOR_ETF` fund Rising /
-Weakening / Falling / Steady from CLOSES UP TO an as-of session. It changes no
-pick, size, stop or gate: the label is shown beside a named fund or index and
-no decision reads it back. Its one non-display consumer is the measure-only
-`entry_regime` (a shadow record, docs/plans/entry-regime-check.md); no decision
-reads that either. A change to the label logic here changes entry_regime's
-rules A and B: bump ENTRY_REGIME_RULE_VERSION with it.
+Weakening / Falling / Steady from CLOSES UP TO an as-of session. Sector and
+Nasdaq labels are display only. Since 2026-11-30 the S&P 500 label feeds a LIVE
+decision: `entry_regime` rule A, read through `trend_hold.py`, holds every new
+entry while it reads Weakening / Falling (G-37 / G-37g, entry-holds Batch A1).
+A change to the label logic here is therefore an investment-policy change and
+changes entry_regime's rules A and B: bump ENTRY_REGIME_RULE_VERSION with it.
 
 Pure: no streamlit, no network, no DB. Every threshold comparison lives here
 (cut-offs are in `constants.py`: the `TREND_*` block plus the shared

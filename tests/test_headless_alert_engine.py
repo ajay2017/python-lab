@@ -1078,6 +1078,11 @@ _APP_ONLY_BRIEF_KWARGS = {
     "corr_coverage",
     # Disclosure-only: echoed into grow_today["corr_unchecked"] for a caption.
     "corr_unchecked",
+    # Entry-holds Batch A1 (CorrNoneProceeds): True arms the hold on an ADD-TO-WINNER whose
+    # G-26 / G-25 map the app built and came back None. The cron never builds those maps
+    # (its None means "not wired", not "failed") and emails only new_picks, so it must stay
+    # False there: it cannot change the email.
+    "corr_gate_wired",
     # F-226 personalized-discovery badge (personalized_match); display only.
     "winner_profile",
     # Disclosure-only (news-feed-restore 3b): adds a `news_feed_disclosure` key

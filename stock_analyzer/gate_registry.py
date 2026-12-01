@@ -43,4 +43,9 @@ GATE_IDS: dict[str, str] = {
     # holds got their own id so the Watchlist downgrade (G-06) and the Grow Today hold
     # are graded as the separate populations they are.
     "G-06g": "Portfolio β + ticker β both breached → Grow Today new pick / add held",
+    # Entry-holds Batch A1 (2026-11-30): the S&P 500 trend label (Weakening / Falling at the
+    # last completed close) holds new entries. The Watchlist id and Grow Today's lettered id
+    # are graded as the separate populations they are (the G-06 / G-06g precedent).
+    "G-37": "S&P 500 trend Weakening or Falling → Watchlist ENTER_NOW held",
+    "G-37g": "S&P 500 trend Weakening or Falling → Grow Today new pick / ETF pick / add held",
 }

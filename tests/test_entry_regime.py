@@ -452,6 +452,8 @@ def test_entry_regime_module_is_pure():
 _ENTRY_REGIME_IMPORT_ALLOWLIST = {
     "stock_analyzer/entry_regime.py",
     "stock_analyzer/enter_now_readout.py",   # C2: measure-only readout
+    # entry-holds Batch A1 (2026-11-30): rule A is now wired live through trend_hold
+    "stock_analyzer/trend_hold.py",
 }
 
 

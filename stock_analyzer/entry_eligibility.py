@@ -20,6 +20,7 @@ from stock_analyzer import journal_read as _jr
 from stock_analyzer import macro_read as _mr
 from stock_analyzer import macro_sector_gate as _msg
 from stock_analyzer import tone_freshness as _tf
+from stock_analyzer import trend_hold as _th
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.news_feed import (
     NEWS_STATUS_CACHED, NEWS_STATUS_ERROR, NEWS_STATUS_NONE,
@@ -367,10 +368,26 @@ def check_journal(ctx):
     return None
 
 
-# stale -> tone -> macro -> news -> earnings -> journal. A future check is one
+def check_trend(ctx):
+    """Entry-holds Batch A1 (docs/plans/entry-holds-batch-a.md A1-3): the S&P 500 trend
+    holds the name while its last completed session's label reads Weakening or Falling
+    (``trend_hold``; rule A of the entry-regime check). ``ctx["trend_state"]`` None /
+    absent = not wired = no hold (the ``check_journal`` precedent); ``clear`` holds
+    nothing; ``unknown`` holds as the abstention ``trend_unread`` (no gate id). A
+    ``trend`` hold carries the calling surface's ``gate_ids["trend"]`` (G-37 on the
+    Watchlist). Appended LAST to ``DEFAULT_CHECKS``: every other hold binds first."""
+    h = _th.entry_hold(ctx.get("trend_state"))
+    if h is None:
+        return None
+    if h["check"] == _th.CHECK_TREND:
+        h = {**h, "gate_id": _gid(ctx, "trend")}
+    return h
+
+
+# stale -> tone -> macro -> news -> earnings -> journal -> trend. A future check is one
 # function above plus one entry here.
 DEFAULT_CHECKS = (check_stale, check_tone, check_macro, check_news, check_earnings,
-                  check_journal)
+                  check_journal, check_trend)
 
 DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 
@@ -378,7 +395,7 @@ DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 # gate. When a policy hold fires on the same name it binds instead, so the
 # ledgered gate row (G-28 etc.) is never lost behind an abstention.
 _ABSTENTION_CHECKS = frozenset({"tone_unread", _mr.CHECK_UNREAD, _jr.CHECK_UNREAD,
-                                _bcs.CHECK_EARNINGS_UNKNOWN})
+                                _bcs.CHECK_EARNINGS_UNKNOWN, _th.CHECK_UNREAD})
 
 
 def _binding_hold(holds):
@@ -392,7 +409,8 @@ def _binding_hold(holds):
 
 def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
                 news=None, earnings_days=None, gate_ids=None, checks=None,
-                ticker=None, news_read_failed=False, trades_read=None) -> dict:
+                ticker=None, news_read_failed=False, trades_read=None,
+                trend_state=None) -> dict:
     """Run every check; never returns None.
 
     Returns ``eligible``/``holds``/``binding`` plus ``unchecked`` (checks that
@@ -406,13 +424,16 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     calendar couldn't be read: a HOLD, ``macro_unread``). ``trades_read`` is False
     when the surface's strict read of the trade journal failed (a HOLD,
     ``trades_unread``: the app can't tell whether the name was sold today); None
-    (not wired) and True hold nothing.
+    (not wired) and True hold nothing. ``trend_state`` is ``trend_hold.state_from``'s
+    result: ``hold`` holds the name (``trend``, ledger id from ``gate_ids["trend"]``),
+    ``unknown`` holds it as the abstention ``trend_unread``, ``clear`` and None (not
+    wired) hold nothing.
     """
     ctx = {
         "bundle": bundle, "tone_state": tone_state, "sector": sector,
         "macro_map": macro_map, "news": news, "earnings_days": earnings_days,
         "gate_ids": gate_ids, "ticker": ticker, "news_read_failed": news_read_failed,
-        "trades_read": trades_read,
+        "trades_read": trades_read, "trend_state": trend_state,
     }
     holds: list = []
     unchecked: list = []
@@ -468,15 +489,18 @@ def pick_macro_events(home_events, home_is_today, live_events):
 
 
 def watchlist_run_ctx(tone_state, macro_events, today: date, now_et,
-                      trades_read=None) -> dict:
+                      trades_read=None, trend_state=None) -> dict:
     """The per-run part of an ``entry_ctx``: the tone state (from
     ``resolve_tone_state``), the macro block map (None when the events
     couldn't be loaded -> check_macro holds every name, ``macro_unread``) and
     ``trades_read`` (False when the surface's strict trade-journal read failed ->
-    check_journal holds every name, ``trades_unread``; None = not wired)."""
+    check_journal holds every name, ``trades_unread``; None = not wired) and
+    ``trend_state`` (``trend_hold.state_from``'s result: hold / unknown hold every name,
+    ``trend`` / ``trend_unread``; None = not wired, no hold)."""
     return {"tone_state": tone_state,
             "macro_map": macro_block_map(macro_events, today, now_et),
-            "trades_read": trades_read}
+            "trades_read": trades_read,
+            "trend_state": trend_state}
 
 
 def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items) -> dict:
@@ -491,6 +515,7 @@ def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items) -> dict:
         "tone_state": run_ctx.get("tone_state"),
         "macro_map": run_ctx.get("macro_map"),
         "trades_read": run_ctx.get("trades_read"),
+        "trend_state": run_ctx.get("trend_state"),
         "news": news_ctx_from_items(news_items),
         "news_read_failed": news_items is None,
         "sector": sector if classified else None,
@@ -608,13 +633,13 @@ def _tickers_held_only_by(recs, check, exclude) -> list:
 
 
 def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
-                     trades_read=None) -> dict:
+                     trades_read=None, trend_state=None) -> dict:
     """What the top of the Actionable view says.
 
     ``{"protect": None | {"title", "body", "source"},
     "unread": None | {"title", "body"}, "macro_unread": None | {"title", "body"},
     "trades_unread": None | {"title", "body"},
-    "earnings_unknown": None | {"title", "body"},
+    "earnings_unknown": None | {"title", "body"}, "trend": None | {"title", "body"},
     "tone_line": str | None, "notes": [str, ...]}``.
     ``protect`` is set on a bear tone; "matching 🏠 Home" is said ONLY when the
     tone really came from Home's Brief. ``unread`` is set when the market move
@@ -633,14 +658,20 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
     the trade journal couldn't be read, so the app can't tell which names were sold
     today; new entries are HELD). ONE list across the unread blocks: the first
     active block in the order tone -> macro -> journal lists the names held only by
-    the union of the unread checks; the later blocks carry no list. ``notes`` is
-    kept for future run-level disclosures (none today)."""
+    the union of the unread checks; the later blocks carry no list. ``trend`` (entry-holds
+    Batch A1) is set while ``trend_state`` is a hold (the S&P 500 trend label reads
+    Weakening or Falling: names held ONLY by the ``trend`` check) or unknown (the trend
+    couldn't be read: an abstention that joins the unread union above, so its own block
+    lists names only when no earlier unread block is active); None = clear or not wired.
+    ``notes`` is kept for future run-level disclosures (none today)."""
     notes: list = []
     macro_unread = None
     trades_unread = None
     protect = None
     unread = None
     _jr_unread = trades_read is False
+    _tr_status = _th.status(trend_state)
+    _tr_unread = _tr_status == "unknown"
     ts = tone_state if isinstance(tone_state, dict) else {}
     if not ts.get("available"):
         _macro_too = _mr.map_unread(macro_map)
@@ -649,6 +680,8 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
             _unread_checks.add(_mr.CHECK_UNREAD)
         if _jr_unread:
             _unread_checks.add(_jr.CHECK_UNREAD)
+        if _tr_unread:
+            _unread_checks.add(_th.CHECK_UNREAD)
         tickers = _tickers_held_only_by(recs, _unread_checks, exclude)
         n = len(tickers)
         unread = {
@@ -678,6 +711,8 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
         _m_checks = {_mr.CHECK_UNREAD}
         if _jr_unread:
             _m_checks.add(_jr.CHECK_UNREAD)
+        if _tr_unread:
+            _m_checks.add(_th.CHECK_UNREAD)
         _mtickers = [] if _both else _tickers_held_only_by(recs, _m_checks, exclude)
         _mn = len(_mtickers)
         macro_unread = {
@@ -690,8 +725,11 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
                        "open this page."),
         }
     if _jr_unread:
+        _j_checks = {_jr.CHECK_UNREAD}
+        if _tr_unread:
+            _j_checks.add(_th.CHECK_UNREAD)
         _jtickers = ([] if (unread is not None or macro_unread is not None)
-                     else _tickers_held_only_by(recs, {_jr.CHECK_UNREAD}, exclude))
+                     else _tickers_held_only_by(recs, _j_checks, exclude))
         _jn = len(_jtickers)
         trades_unread = {
             "title": "Trade journal couldn't be read — new entries held",
@@ -702,6 +740,14 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
                        "you sold today. Clears when the trade journal can be read — "
                        "re-checked every time you open this page."),
         }
+    trend = None
+    if _tr_status == "hold":
+        trend = _th.banner(trend_state, _tickers_held_only_by(recs, _th.CHECK_TREND, exclude))
+    elif _tr_unread:
+        _earlier = (unread is not None or macro_unread is not None
+                    or trades_unread is not None)
+        trend = _th.banner(trend_state, [] if _earlier else _tickers_held_only_by(
+            recs, {_th.CHECK_UNREAD}, exclude))
     earnings_unknown = None
     _etickers = _tickers_held_only_by(recs, _bcs.CHECK_EARNINGS_UNKNOWN, exclude)
     if _etickers:
@@ -718,6 +764,7 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
         }
     return {"protect": protect, "unread": unread, "macro_unread": macro_unread,
             "trades_unread": trades_unread, "earnings_unknown": earnings_unknown,
+            "trend": trend,
             "tone_line": None if protect is not None else tone_line(ts, home_state),
             "notes": notes}
 
@@ -850,6 +897,10 @@ HELD_KIND_LABELS = {
     "beta_unknown": "portfolio beta couldn't be checked",
     # buy-check C3b: the next earnings date couldn't be confirmed
     "earnings_unknown": "earnings date unconfirmed",
+    # entry-holds Batch A1: the S&P 500 trend label reads Weakening / Falling (G-37),
+    # or the trend couldn't be read
+    "trend": "market trend",
+    "trend_unread": "market trend couldn't be read",
 }
 
 
@@ -871,7 +922,9 @@ def email_footer_lines(entry_run) -> "list[str]":
     ``entry_run`` is ``{"tone_state": <resolve_tone_state result>,
     "macro_available": bool}`` (what ``compute_watchlist_entries`` returns), or
     None / malformed -> no lines (an old caller says nothing rather than
-    guessing). RUN-level lines only: one for the tone the run used -- or that it
+    guessing). An optional ``entry_run["trend_state"]`` (``trend_hold.state_from``'s
+    result) adds one line: the S&P 500 trend hold, "couldn't be read", or the clear read;
+    an absent / None one adds nothing. RUN-level lines only: one for the tone the run used -- or that it
     couldn't be read -- and one if the macro calendar was unavailable. A check
     that couldn't run for a single name (no headlines) is that card's
     ``entry_unchecked`` note (an unknown sector is a hold, not a note), which the email prints under the name.  The caller escapes before building HTML.
@@ -895,6 +948,18 @@ def email_footer_lines(entry_run) -> "list[str]":
         # buy-check C5 chunk B: only an explicit False (the strict journal read
         # failed); an old payload without the key says nothing.
         lines.append("Trade journal couldn't be read — no name is listed as Ready to Enter this run.")
+    _tst = entry_run.get("trend_state")
+    _tstat = _th.status(_tst)
+    if _tstat == "hold":
+        lines.append(f"Market trend: the S&P 500 is {_tst.get('label_text') or 'Weakening or Falling'} "
+                     f"(as of {_tst.get('close_text') or 'the last completed session'}) "
+                     "— no name is listed as Ready to Enter this run.")
+    elif _tstat == "unknown":
+        lines.append("Market trend couldn't be read — no name is listed as Ready to Enter this run.")
+    elif _tstat == "clear":
+        lines.append(f"Market trend: the S&P 500 is {_tst.get('label_text') or 'not Weakening or Falling'} "
+                     f"(as of {_tst.get('close_text') or 'the last completed session'}) "
+                     "— no trend hold.")
     return lines
 
 
@@ -907,13 +972,18 @@ def email_footer_lines(entry_run) -> "list[str]":
 _ANALYSIS_BUY_LABELS = ("Buy", "Strong Buy")
 
 
-def analysis_entry_hold(*, basis, label, held, entry=None, check_crashed=False) -> dict:
+def analysis_entry_hold(*, basis, label, held, entry=None, check_crashed=False,
+                        trend_hold=None) -> dict:
     """``{offer_size, hold, holds, unchecked, passed, reason_if_no_size,
-    entry_checked, crashed}``.
+    entry_checked, crashed}`` (plus ``trend_held`` True on a held Buy the S&P 500 trend
+    holds).
 
     * withheld / unknown verdict basis -> no size.
     * any non-Buy verdict (held or not) -> no size (S-A); no entry check needed.
-    * held Buy (an add) -> size offered, unchanged (D5 gap); no check applied.
+    * held Buy (an add) -> size offered, unchanged (D5 gap); no check applied. EXCEPT
+      ``trend_hold`` (``trend_hold.entry_hold``'s hold dict, entry-holds Batch A1, owner
+      Q3): a trend hold withholds the add size too (``hold`` / ``holds`` carry it,
+      ``entry_checked`` stays False: none of the other checks ran for a held name).
     * not-held Buy -> ``entry`` (an ``entry_check`` result) decides; any hold,
       a crashed check or a missing result -> no size (fail CLOSED).
     """
@@ -927,6 +997,12 @@ def analysis_entry_hold(*, basis, label, held, entry=None, check_crashed=False) 
                                     else "no size without a verdict")
         return out
     if held:
+        if isinstance(trend_hold, dict):
+            out["hold"] = trend_hold
+            out["holds"] = [trend_hold]
+            out["reason_if_no_size"] = trend_hold.get("reason") or "held by the market trend"
+            out["trend_held"] = True
+            return out
         out["offer_size"] = True
         return out
     out["entry_checked"] = True
@@ -967,6 +1043,9 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
     needs_check = analysis_needs_check(basis, label, held)
     entry = None
     crashed = False
+    # Entry-holds Batch A1 (owner Q3): a held Buy's ADD size is held by the trend too.
+    _trend_hold = (_th.entry_hold(run_ctx.get("trend_state"))
+                   if held and isinstance(run_ctx, dict) else None)
     if needs_check:
         try:
             tctx = watchlist_ticker_ctx(run_ctx, sector=sector, classified=classified,
@@ -977,18 +1056,46 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                 earnings_days=_days_until(earnings, today) if earnings else None,
                 ticker=ticker, news_read_failed=tctx["news_read_failed"],
                 trades_read=tctx["trades_read"],
+                trend_state=tctx["trend_state"],
             )
         except Exception:
             entry, crashed = None, True
     return analysis_entry_hold(basis=basis, label=label, held=held,
-                               entry=entry, check_crashed=crashed)
+                               entry=entry, check_crashed=crashed,
+                               trend_hold=_trend_hold)
 
 
-def analysis_gate_tiles(decision) -> "list[dict]":
+def _trend_tile(decision, trend_state, crashed=False) -> dict:
+    """The "Market trend" tile (entry-holds Batch A1): False on a trend / trend_unread
+    hold, True on a clear read, None when the check crashed."""
+    holds = decision.get("holds")
+    hold = next((h for h in ([] if holds is None else holds)
+                 if isinstance(h, dict) and h.get("check") in (_th.CHECK_TREND, _th.CHECK_UNREAD)),
+                None)
+    if crashed:
+        return {"label": "Market trend", "state": None, "detail": "not checked"}
+    if hold is not None:
+        return {"label": "Market trend", "state": False,
+                "detail": str(hold.get("reason") or "held")}
+    ts = trend_state if isinstance(trend_state, dict) else {}
+    return {"label": "Market trend", "state": True,
+            "detail": (f"S&P 500 reads {ts.get('label_text')}" if ts.get("label_text")
+                       else "S&P 500 trend isn't Weakening or Falling")}
+
+
+def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
     """The four extra Gate-checks tiles (Market tone / Macro / News / Data
     fresh): ``{label, state, detail}`` with state True (passed), False (held)
-    or None (not checked).  Empty when the entry check did not run."""
-    if not isinstance(decision, dict) or not decision.get("entry_checked"):
+    or None (not checked).  Empty when the entry check did not run.
+
+    ``trend_state`` (``trend_hold.state_from``'s result; entry-holds Batch A1) adds a
+    fifth "Market trend" tile when it is wired (not None); a held Buy whose add size the
+    trend holds (``trend_held``) shows that tile alone."""
+    if not isinstance(decision, dict):
+        return []
+    if not decision.get("entry_checked"):
+        if decision.get("trend_held") is True and _th.status(trend_state) is not None:
+            return [_trend_tile(decision, trend_state)]
         return []
     holds = decision.get("holds")
     holds = [] if holds is None else holds
@@ -1030,14 +1137,22 @@ def analysis_gate_tiles(decision) -> "list[dict]":
                     detail = (f"Above the negative-news bar ({n} headline"
                               f"{'s' if n != 1 else ''}, avg {c:+.2f})")
             tiles.append({"label": label, "state": True, "detail": detail})
+    if _th.status(trend_state) is not None:
+        tiles.append(_trend_tile(decision, trend_state, crashed=crashed))
     return tiles
 
 
-def analysis_hold_banner(decision, tone_state=None, home_state=None) -> "dict | None":
+def analysis_hold_banner(decision, tone_state=None, home_state=None,
+                         trend_state=None) -> "dict | None":
     """The banner above the Trade Plan of a held-back not-held Buy:
     ``{title, body, source}`` or None when nothing was held back.  "Same call
-    as 🏠 Home" is said only when the tone really came from Home's Brief."""
-    if (not isinstance(decision, dict) or not decision.get("entry_checked")
+    as 🏠 Home" is said only when the tone really came from Home's Brief.
+    ``trend_state`` words the source line of a trend / trend_unread hold; a held Buy
+    whose add size the trend holds (``trend_held``) gets the same banner, titled "Not an
+    add today"."""
+    _trend_held = isinstance(decision, dict) and decision.get("trend_held") is True
+    if (not isinstance(decision, dict)
+            or (not decision.get("entry_checked") and not _trend_held)
             or decision.get("offer_size")):
         return None
     binding = decision.get("hold")
@@ -1050,6 +1165,8 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None) -> "dict | 
         }
     reason = binding.get("reason") or "held by the entry check"
     lead = "deferred: " if binding.get("check") == "tone" else "held: "
+    _noun = "an add" if _trend_held else "an entry"
+    _is_trend = binding.get("check") in (_th.CHECK_TREND, _th.CHECK_UNREAD)
     _tone_check = binding.get("check") in ("tone", "tone_unread")
     ts = tone_state if isinstance(tone_state, dict) else {}
     # 🏠 Home is named only when the binding hold IS the tone and the tone
@@ -1058,6 +1175,8 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None) -> "dict | 
     same = ("📋 Watchlist and 🏠 Home apply the same check."
             if (binding.get("check") == "tone" and ts.get("available")
                 and ts.get("source") == "home")
+            else "📋 Watchlist and 🏠 Grow Today apply the same check."
+            if binding.get("check") == _th.CHECK_TREND
             else (binding.get("same_check") or "📋 Watchlist applies the same check."))
     all_holds = decision.get("holds")
     all_holds = [] if all_holds is None else all_holds
@@ -1070,10 +1189,11 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None) -> "dict | 
     if clears:
         body += f" Clears when: {clears}."
     return {
-        "title": f"Not an entry today — {lead}{reason}",
+        "title": f"Not {_noun} today — {lead}{reason}",
         "body": body,
         "source": (_tf.unread_detail(ts) if binding.get("check") == "tone_unread"
-                   else tone_source_line(ts, home_state) if _tone_check else None),
+                   else tone_source_line(ts, home_state) if _tone_check
+                   else _th.source_line(trend_state) if _is_trend else None),
     }
 
 

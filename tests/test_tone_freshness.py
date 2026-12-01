@@ -490,8 +490,9 @@ def test_entry_check_binding_precedence():
     # outranks a policy hold on the same name, so the G-29 / G-28 rows are kept);
     # SoldTodayLeak (C5-B): an unread trade journal is the third
     # buy-check C3b: an unconfirmed earnings date is the fourth
+    # entry-holds Batch A1: an unreadable S&P 500 trend is the fifth
     assert ee._ABSTENTION_CHECKS == frozenset(
-        {"tone_unread", "macro_unread", "trades_unread", "earnings_unknown"})
+        {"tone_unread", "macro_unread", "trades_unread", "earnings_unknown", "trend_unread"})
     r = ee.entry_check(bundle={}, tone_state=flat, sector="Tech", macro_map=None,
                        news=news)
     assert [h["check"] for h in r["holds"]] == ["macro_unread", "news"]

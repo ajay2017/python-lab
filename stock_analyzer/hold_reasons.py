@@ -13,6 +13,7 @@ from __future__ import annotations
 from stock_analyzer.journal_read import CHECK_UNREAD as _TRADES_UNREAD
 from stock_analyzer.macro_read import CHECK_UNREAD as _MACRO_UNREAD
 from stock_analyzer.tone_freshness import CLEARS_READ_AGAIN
+from stock_analyzer.trend_hold import CHECK_TREND as _TREND, CHECK_UNREAD as _TREND_UNREAD
 from stock_analyzer.constants import (
     COMPOSITE_BUY_FLAT_DAY,
     DAILY_NEW_POSITION_BUDGET_PCT,
@@ -106,8 +107,22 @@ def adds_paused_label(tone, n, hold=None) -> str:
             # buy-check C5 chunk B: the trade journal couldn't be read (checked
             # before the not-today wording: a merged hold's clears_when names the open).
             return f"Adds held — trade journal couldn't be read ({n})"
+        if hold.get("check") == _TREND_UNREAD:
+            # entry-holds Batch A1: the S&P 500 trend couldn't be read (checked before the
+            # not-today wording: a merged hold's clears_when may name the open).
+            return f"Adds held — market trend couldn't be read ({n})"
+        if hold.get("check") == _TREND:
+            # entry-holds Batch A1: held by the S&P 500 trend until a close reads Steady or
+            # Rising; never "until the market opens" (the open doesn't clear it).
+            return f"Adds held — market trend ({n})"
         if hold.get("check") == "tone_unread":
             return f"Adds held — market move couldn't be read ({n})"
+        if hold.get("also_check") in (_TREND, _TREND_UNREAD):
+            # an early-return hold (not-today) the S&P 500 trend also holds
+            # (`trend_hold.apply_to_grow`): the open alone doesn't clear it.
+            return (f"Adds held — market trend couldn't be read ({n})"
+                    if hold.get("also_check") == _TREND_UNREAD
+                    else f"Adds held — market trend ({n})")
         if hold.get("clears_when") == CLEARS_READ_AGAIN:
             # a read from another day, not a pre-open / closed-day one
             return f"Adds held — the market move isn't today's ({n})"

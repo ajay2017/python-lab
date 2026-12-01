@@ -245,6 +245,87 @@ def group_episodes(calls: list[dict], gap_sessions: int = EPISODE_GAP_SESSIONS) 
     return eps
 
 
+# ── live-held calls (entry-holds Batch A1, A1-8) ─────────────────────────────
+
+# Once the S&P 500 trend hold is live (docs/plans/entry-holds-batch-a.md) a day the rule
+# holds writes NO Enter Now / new-pick recommendation row, so the rule A "hold" cell would
+# starve. The ledger keeps the would-have-been call instead: a G-37 row (a Watchlist
+# ENTER_NOW the trend held) is an `enter_now` call; a G-37g row in the `new_pick` lane (a
+# Grow Today new pick or ETF pick the trend held) is a `new_pick` call (exploratory, not
+# pre-registered). A G-37g `add_winner` row is an add, never a call. gate -> (lane, rec_type).
+_HELD_GATES = {"G-37": ("downgrade", "enter_now"), "G-37g": ("new_pick", "new_pick")}
+
+
+def _held_date(row: dict) -> date | None:
+    """The hold's ET calendar date: the row's `rec_date` (the ET day it was written for),
+    else the ET date of `suppressed_at` (an aware stamp is converted to ET first)."""
+    d = _to_date(row.get("rec_date"))
+    if d is not None:
+        return d
+    v = row.get("suppressed_at")
+    if v is None:
+        return None
+    try:
+        ts = pd.Timestamp(v)
+        if pd.isna(ts):
+            return None
+        if ts.tzinfo is not None:
+            ts = ts.tz_convert("America/New_York")
+        return ts.date()
+    except Exception:
+        return None
+
+
+def ledger_held_calls(gs_rows) -> list[dict]:
+    """Call rows (the `recommendations` row shape the readout reads) for the trend-held
+    would-be calls in `gate_suppressions` rows (G-37, and G-37g's new_pick lane).
+
+    `rec_date` is the hold's ET date; `price_at_surface` is the row's `price_at_suppress`
+    (a pre-amendment reference line only: alpha stays close-to-close from the rec_date
+    close); `held_live` is True and `already_held` is "unknown" (the ledger doesn't know);
+    `surfaced_at` is the row's `suppressed_at` (so a real recommendation row for the same
+    name and day, surfaced earlier, wins `dedupe_calls`); `id` is None. A row with another
+    gate id or lane, no ticker or no date is skipped. None / junk -> []. Inputs untouched."""
+    out: list[dict] = []
+    for r in (gs_rows if isinstance(gs_rows, (list, tuple)) else []):
+        if not isinstance(r, dict):
+            continue
+        spec = _HELD_GATES.get(r.get("gate_id"))
+        if spec is None or r.get("lane") != spec[0]:
+            continue
+        tk = _norm_ticker(r.get("ticker"))
+        d = _held_date(r)
+        if not tk or d is None:
+            continue
+        out.append({
+            "id": None, "ticker": tk, "rec_date": d, "rec_type": spec[1],
+            "surfaced_at": r.get("suppressed_at"),
+            "price_at_surface": r.get("price_at_suppress"),
+            "composite_score": r.get("composite_score"),
+            "sector": r.get("sector"),
+            "already_held": UNKNOWN, "held_live": True,
+            "gate_id": r.get("gate_id"), "source": r.get("source"),
+        })
+    return out
+
+
+def live_held_lines(calls: list[dict]) -> list[str]:
+    """The readout's live-held summary: "live-held calls: N (first dated YYYY-MM-DD)" and
+    the rule A mismatch count, over the classified calls (`held_live` True). A mismatch
+    is a held call whose own rule A read from the readout's trend (`rule_a`, at the
+    prior session) is not "hold": the live read and the readout disagree, which says the
+    app held on a trend the readout can't reproduce. No live-held calls -> one line."""
+    held = [c for c in calls if isinstance(c, dict) and c.get("held_live") is True]
+    if not held:
+        return ["live-held calls: 0"]
+    first = min(c["rec_date"] for c in held)
+    bad = [c for c in held if c.get("rule_a") != "hold"]
+    return [f"live-held calls: {len(held)} (first dated {first.isoformat()})",
+            f"rule A mismatches among live-held calls: {len(bad)} of {len(held)} "
+            "(the live hold read the trend as Weakening / Falling; this readout's rule A "
+            "did not say hold)"]
+
+
 # ── summaries ────────────────────────────────────────────────────────────────
 
 def summarise(cells: dict[str, list[float]], min_calls: int) -> list[dict]:

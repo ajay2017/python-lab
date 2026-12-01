@@ -83,18 +83,35 @@ def test_the_three_trend_functions_are_module_level():
         _module_func(name)
 
 
+def _shared_fetch_func():
+    """`market_trend_fetch.fetch`: the body of app.py's `_trend_result_ok` moved there
+    (entry-holds Batch A1, A1-1) so the app, the cron and the trend hold read ONE source."""
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parent.parent / "stock_analyzer"
+           / "market_trend_fetch.py").read_text(encoding="utf-8")
+    return next(n for n in ast.walk(ast.parse(src))
+                if isinstance(n, ast.FunctionDef) and n.name == "fetch")
+
+
 def test_trend_result_ok_reads_the_module_and_never_the_heatmap_fetch():
-    calls = _qualified_calls(_module_func("_trend_result_ok"))
+    # the app wrapper is a thin call over the shared fetch ...
+    app_calls = _qualified_calls(_module_func("_trend_result_ok"))
+    assert "market_trend_fetch.fetch" in app_calls
+    assert "_fetch_sector_returns" not in app_calls
+    # ... and the shared fetch reads the module and never the heatmap fetch
+    calls = _qualified_calls(_shared_fetch_func())
     assert "market_trend.trend_symbols" in calls
     assert "market_trend.compute_trend" in calls
     assert "_fetch_sector_returns" not in calls
 
 
 def test_trend_result_ok_raises_so_a_failure_is_never_cached():
-    fn = _module_func("_trend_result_ok")
+    fn = _shared_fetch_func()
     assert any(isinstance(n, ast.Raise) for n in ast.walk(fn))
     assert not any(isinstance(n, ast.Try) for n in ast.walk(fn)), (
         "a try/except here would turn a failure into a cacheable value")
+    # the app wrapper adds no try/except of its own (st.cache_data stores only a return)
+    assert not any(isinstance(n, ast.Try) for n in ast.walk(_module_func("_trend_result_ok")))
 
 
 def test_cached_market_trend_calls_the_raising_fetch_inside_a_try():

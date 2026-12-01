@@ -41,6 +41,9 @@ from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import news_feed
 from stock_analyzer import macro_read
+from stock_analyzer import market_trend
+from stock_analyzer import market_trend_fetch
+from stock_analyzer import trend_hold
 from stock_analyzer import buy_check_state as _buy_check_state
 from stock_analyzer import margin as _margin_mod
 from stock_analyzer.bundle_loader import load_bundle
@@ -767,6 +770,21 @@ def _read_market_context() -> dict:
     }
 
 
+def _read_trend_state() -> dict:
+    """ONE S&P 500 trend read for a run (entry-holds Batch A1): the shared network fetch
+    (`market_trend_fetch.fetch_or_none`) for the last completed session before now, run
+    through `trend_hold.state_from`. Its own try: a fetch that raises or returns None is
+    the `unknown` state (a `trend_unread` hold and a red lane), never a crash and never
+    a clear. The state's values are strings / None, so it rides in `diag` and the
+    entry context as is. Never raises."""
+    now = datetime.now(_ET)
+    try:
+        result = market_trend_fetch.fetch_or_none(market_trend.as_of_session(now))
+    except Exception:
+        result = None
+    return trend_hold.state_from(result, now)
+
+
 def compute_morning_picks(today: date | None = None, scanner_results=None,
                            ctx: dict | None = None) -> dict:
     """Return {"picks": [...new_picks...], "built_at": <ET iso>, "errors": [...]}.
@@ -885,6 +903,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         ))
     except Exception as e:
         errors.append(f"macro calendar failed: {e}")
+
+    # Entry-holds Batch A1: the S&P 500 trend, read ONCE per run. The SAME state feeds
+    # build_daily_briefing, `entry_context` (so the Watchlist email of a scan run reads
+    # it too) and `diag["trend_hold"]` (the cron's failure line and log line).
+    trend_state = _read_trend_state()
 
     # U7 C4: Robinhood's own positions snapshot and the price map the book was
     # valued at, read ONCE here (hoisted from the drift block below) so the
@@ -1009,6 +1032,7 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             trades_df=ctx.get("trades_df"),
             trades_unread=(ctx.get("trades_read") is False),
             beta_fit=_beta_fit,
+            trend_state=trend_state,
         )
     except Exception as e:
         return {"picks": [], "built_at": built_at,
@@ -1016,7 +1040,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
                 # The tone/macro reads were already made: the Watchlist email
                 # still shares them (one tone read per run).
                 "entry_context": {"market_context": market_context,
-                                  "macro_events": macro_events}}
+                                  "macro_events": macro_events,
+                                  "trend_state": trend_state}}
 
     # build_daily_briefing's tone/new_picks/etc. live nested under "grow_today"
     # (app.py always reads it that way) -- NOT at the top level of `brief`.
@@ -1072,6 +1097,10 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         # "tone_not_today" / "macro_unread" / "trades_unread") when Grow Today
         # held every entry, else None.
         "entry_hold":       _hold.get("check") if isinstance(_hold, dict) else None,
+        # Entry-holds Batch A1: the run's S&P 500 trend state (hold / clear / unknown, the
+        # `trend_hold.state_from` dict). Read by `trend_hold.failure_line` and the cron's
+        # "entry trend:" log line; an unknown state reddens the lane.
+        "trend_hold":       trend_state,
         # SoldTodayLeak (C5-B): the run's strict journal read (False = unread). A bear
         # day returns before Grow Today's journal hold (entry_hold None), so the cron's
         # failure line reads this too.
@@ -1124,7 +1153,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             # run -- use the SAME reads. `macro_events` None = couldn't be
             # built (unread: a HOLD), [] = checked, none. Additive.
             "entry_context": {"market_context": market_context,
-                              "macro_events": macro_events},
+                              "macro_events": macro_events,
+                              "trend_state": trend_state},
             # Buy-check C5 (chunk A), additive: the fit state this run's Grow Today
             # was built with ({"state", "unpriced_sectors", "unpriced"}), so the pick
             # email can say a partly priced book held names in the unpriced sector.
@@ -1149,7 +1179,7 @@ def _prior_trading_day(d: date) -> date:
 
 def _live_entry_context(today: date, port_df) -> dict:
     """A live `entry_context` for a caller that did not get one from
-    compute_morning_picks (shape: {"market_context", "macro_events"}).
+    compute_morning_picks (shape: {"market_context", "macro_events", "trend_state"}).
 
     Same sentinel semantics as compute_morning_picks: an unreadable index ->
     tone_available False (the check reports "couldn't run", it is not skipped);
@@ -1170,7 +1200,8 @@ def _live_entry_context(today: date, port_df) -> dict:
         )
     except Exception:
         macro_events = None
-    return {"market_context": mc, "macro_events": macro_events}
+    return {"market_context": mc, "macro_events": macro_events,
+            "trend_state": _read_trend_state()}
 
 
 def earnings_states_summary(state_map: dict, reason_map: "dict | None" = None) -> dict:
@@ -1213,13 +1244,14 @@ def compute_watchlist_entries(
     "beta_read": bool, "fit_state": {"state", "unpriced_sectors", "unpriced"},
     "checks_held": {"fit_unknown": [...], "beta_unknown": [...], "fit_unpriced": [...],
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
-    "earnings_unknown": [...]},
-    "entry_run": {"tone_state", "macro_available", "trades_available"},
+    "earnings_unknown": [...], "trend_unread": [...]},
+    "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
     "gate_ledger_rows": [...]}.
 
     `entry_context` (shared-entry-check chunk 5): compute_morning_picks'
-    `entry_context` -- {"market_context", "macro_events"} -- so both emails of
-    a scan run use ONE tone read. None (any other caller) does NOT skip the
+    `entry_context` -- {"market_context", "macro_events", "trend_state"} -- so both
+    emails of a scan run use ONE tone read and ONE trend read (entry-holds Batch A1; a
+    supplied context without a "trend_state" key is not wired: no trend hold). None (any other caller) does NOT skip the
     check: `_live_entry_context` makes its own live read with the same sentinel
     semantics (tone unreadable -> unchecked, macro unreadable -> None).
     The shared entry check HOLDS a would-be ENTER_NOW (ENTRY_HELD): a held card
@@ -1440,16 +1472,18 @@ def compute_watchlist_entries(
     try:
         _entry_run_ctx = watchlist_run_ctx(
             _ec_tone, entry_context.get("macro_events"), today, datetime.now(_ET),
-            trades_read=_trades_read)
+            trades_read=_trades_read, trend_state=entry_context.get("trend_state"))
     except Exception as e:
         # Unreadable macro events -> "couldn't run" on every card, tone kept (and the
         # journal read, which is independent of the macro build, kept too).
         errors.append(f"entry check macro failed: {e}")
         _entry_run_ctx = {"tone_state": _ec_tone, "macro_map": None,
-                          "trades_read": _trades_read}
+                          "trades_read": _trades_read,
+                          "trend_state": entry_context.get("trend_state")}
     _entry_run = {"tone_state": _ec_tone,
                   "macro_available": not macro_read.map_unread(_entry_run_ctx.get("macro_map")),
-                  "trades_available": _trades_read}
+                  "trades_available": _trades_read,
+                  "trend_state": _entry_run_ctx.get("trend_state")}
 
     # ── Per-ticker: bundle load → portfolio_ctx → build_watchlist_recommendation ──
     qualifying: list[dict] = []
@@ -1814,7 +1848,7 @@ def compute_watchlist_entries(
     # confirmed (`earnings_unknown`, ENTRY_HELD like the unread checks). Log only (Q8).
     _checks_held = {"fit_unknown": [], "beta_unknown": [], "fit_unpriced": [],
                     "tone_unread": [], "macro_unread": [], "trades_unread": [],
-                    "earnings_unknown": []}
+                    "earnings_unknown": [], "trend_unread": []}
     try:
         for _c in all_cards:
             _k = _c.get("suppression_kind")
@@ -1835,6 +1869,9 @@ def compute_watchlist_entries(
             elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "earnings_unknown"
                     and _tk and _tk not in held_set):
                 _checks_held["earnings_unknown"].append(_tk)
+            elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "trend_unread"
+                    and _tk and _tk not in held_set):
+                _checks_held["trend_unread"].append(_tk)
     except Exception as e:
         errors.append(f"held-checks summary failed ({e})")
 

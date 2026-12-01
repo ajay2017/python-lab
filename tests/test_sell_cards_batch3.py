@@ -526,7 +526,7 @@ def test_app_passes_the_split_set_to_both_brief_builds_the_annotation_and_the_ch
 def test_app_synth_signature_carries_the_split_set_and_the_schema_version_moved():
     seg = _APP[_APP.index("_synth_sig = ("):_APP.index("_synth_cache = st.session_state.get(\"_home_synth_cache\")")]
     assert "tuple(sorted(_split_flagged_names))" in seg and "_SYNTH_SCHEMA_VER" in seg
-    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: a deterioration EXIT outranks", _APP)
+    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: .*?; was 47: a deterioration EXIT outranks", _APP)
     assert m and int(m.group(1)) >= 47
 
 

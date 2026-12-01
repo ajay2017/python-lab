@@ -169,7 +169,10 @@ def test_enrich_and_grade_missing_rec_date_close_is_unpriceable_but_keeps_the_le
 def test_g06g_is_registered_and_g06_is_untouched():
     assert "G-06g" in gate_registry.GATE_IDS and "G-06" in gate_registry.GATE_IDS
     assert gate_registry.GATE_IDS["G-06g"] != gate_registry.GATE_IDS["G-06"]
-    assert list(gate_registry.GATE_IDS)[-1] == "G-06g"      # append-only
+    # append-only: G-06g keeps its place; ids added later (G-37 / G-37g, entry-holds
+    # Batch A1) come after it
+    ids = list(gate_registry.GATE_IDS)
+    assert ids[ids.index("G-06g") + 1:] == ["G-37", "G-37g"]
 
 
 def _beta_item(ticker, gate_id="G-06"):

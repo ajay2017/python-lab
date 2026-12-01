@@ -64,6 +64,14 @@ def add_block_map(corr_df, risk_pairs, div_recs, held_tickers, corr_coverage=Non
              DID fire is always returned, never downgraded
              (couldn't check this render -- fail-open: the caller must treat
              this as "couldn't verify," never as "checked, clean").
+             FAIL-OPEN REVERSAL, 2026-11-30 (cluster-add-gate.md D4, inherited here;
+             entry-holds Batch A1, CorrNoneProceeds): this
+             function's contract is unchanged, but its None is no longer allowed to
+             let an add proceed. When the caller says the maps were wired
+             (`build_daily_briefing(corr_gate_wired=True)`), a None map HOLDS the add
+             in Grow Today (`corr_add_unread.decide`, check "corr_unread", no ledger
+             row). A caller that doesn't pass the flag (the cron, which never builds
+             the maps) keeps the old "not wired" reading.
     {}    -- checked; risk_pairs has no danger-tier pair with both legs held.
     dict  -- checked; this is firing.
 

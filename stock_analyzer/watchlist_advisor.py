@@ -885,13 +885,17 @@ def _build_watchlist_recommendation(
                     macro_map=entry_ctx.get("macro_map"),
                     news=entry_ctx.get("news"),
                     earnings_days=earn_days,
-                    gate_ids={"tone": "G-29", "macro": "G-28"},
+                    gate_ids={"tone": "G-29", "macro": "G-28", "trend": "G-37"},
                     ticker=ticker,
                     news_read_failed=entry_ctx.get("news_read_failed", False),
                     # Buy-check C5 chunk B: False = the surface's strict journal read
                     # failed (a `trades_unread` abstention; no ledger row, so no
                     # _HOLD_SUPPRESSION_KIND entry). None = not wired: no hold.
                     trades_read=entry_ctx.get("trades_read"),
+                    # Entry-holds Batch A1: the S&P 500 trend hold (G-37 when it is the
+                    # sole hold; `trend_unread` is an abstention, no row). None = not
+                    # wired: no hold.
+                    trend_state=entry_ctx.get("trend_state"),
                 )
             except Exception:
                 _chk = None   # fail CLOSED: _entry_held_card builds check_failed
@@ -1361,7 +1365,19 @@ _G13_NO_RR_LENS = (
     "the entry, so institutional desks wait rather than size a position off price alone."
 )
 
-_HOLD_SUPPRESSION_KIND = {"tone": "entry_tone", "macro": "entry_macro"}
+_HOLD_SUPPRESSION_KIND = {"tone": "entry_tone", "macro": "entry_macro",
+                          "trend": "entry_trend"}
+
+
+def _hold_suppression_kind(kind, holds) -> "str | None":
+    """The ledger kind of an ENTRY_HELD card. G-28 / G-29 follow the binding hold; the
+    trend hold (G-37) is ledgered ONLY when every hold on the card is the trend (the sole
+    hold), so the hold cell equals the would-have-been Enter Now population: a name also
+    held by an abstention or a policy hold writes no G-37 row."""
+    sk = _HOLD_SUPPRESSION_KIND.get(kind)
+    if kind == "trend" and not all(h.get("check") == "trend" for h in holds):
+        return None
+    return sk
 
 
 def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
@@ -1436,7 +1452,7 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
             "right on its own numbers but held by the market, the calendar, the news or "
             "the data is deferred, not rejected — it is re-checked every time."
         ),
-        suppression_kind=_HOLD_SUPPRESSION_KIND.get(kind),
+        suppression_kind=_hold_suppression_kind(kind, holds),
         gate_value=binding.get("gate_value"),
         gate_threshold=binding.get("gate_threshold"),
         portfolio_caution=portfolio_caution,

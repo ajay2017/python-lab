@@ -1,4 +1,4 @@
-"""Entry regime check: the pre-registered market-trend rules (MEASURE ONLY).
+"""Entry regime check: the pre-registered market-trend rules (rule A LIVE since 2026-11-30).
 
 docs/plans/entry-regime-check.md (EnterNowInProtect step 2). Three rules say
 whether the market's TREND, not its one-day move, would hold new entries:
@@ -15,11 +15,12 @@ is NEVER "clear". The inputs are the LAST COMPLETED session's closes
 module never reads an intraday or live value, and a bar dated after the as-of
 session changes nothing.
 
-Nothing here is wired into a decision. No pick, size, stop, gate or card reads a
-verdict; a test pins that no decision module imports this one. The readout
-(`scripts/enter_now_regime_readout.py`, C2) and the daily shadow row (C3) are
-the only intended consumers, until the plan's go-live criteria (section 4) are
-met and a fresh design wires it.
+Rule A is LIVE since 2026-11-30 (entry-holds Batch A1, docs/plans/entry-holds-batch-a.md):
+its verdict is the trend hold every buy surface applies, read ONLY through
+`stock_analyzer/trend_hold.py` (G-37 / G-37g). A test pins that no other decision
+module imports this one (the allowlist names `trend_hold.py`). Rules B and C stay
+measure-only: the readout (`scripts/enter_now_regime_readout.py`) is their one
+consumer. The daily shadow row (C3) was retired with A1.
 
 Pure: no streamlit, no network, no DB, no `exit_advisor`. Rule values live in
 `constants.py`; bump `ENTRY_REGIME_RULE_VERSION` when a rule definition, or a

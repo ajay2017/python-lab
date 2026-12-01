@@ -323,6 +323,9 @@ _GATE_MODULES = [
     "stock_analyzer.entry_eligibility",
     "stock_analyzer.broker_frame",
     "stock_analyzer.effective_capital",
+    # entry-holds Batch A1 (2026-11-30): the two new gate modules (decision-bearing, pure)
+    "stock_analyzer.trend_hold",
+    "stock_analyzer.corr_add_unread",
 ]
 
 
