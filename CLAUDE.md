@@ -222,6 +222,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
    - ThesisReviewNoToday
    - EmailBodyBgStripped
    - BuyWindowSplit Part 0
+   - GrowReadyUnsized (+ ScorecardBudgetDash): Grow Today calls unsized picks "ready to enter" (logged 11-30, exact fix in the bug register)
 2. Batch A1 entry holds ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)), then A2. The trend hold likely binds from day one: tell the owner before deploy.
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
 4. LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 1 (after A2) / Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
