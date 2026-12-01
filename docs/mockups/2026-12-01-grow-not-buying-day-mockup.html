@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup — Grow Today on a day it isn't buying (round b)</title>
+<style>
+  body { background:#0e1117; color:#e5e7eb; font-family:-apple-system,Segoe UI,Roboto,sans-serif; margin:24px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:#94a3b8; font-size:13px; margin-bottom:20px; line-height:1.5; }
+  .day { margin:30px 0 8px; font-size:15px; font-weight:700; color:#cbd5e1; border-bottom:1px solid #334155; padding-bottom:6px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  .col h3 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; margin:6px 0 10px; }
+  .before h3 { color:#f87171; } .after h3 { color:#4ade80; }
+  .panel { background:#111827; border:1px solid #1f2937; border-radius:8px; padding:12px 14px; }
+  .hero { background:#14532d; border:1px solid #22c55e; border-radius:8px; padding:10px 14px; margin-bottom:10px; }
+  .hero .t { font-weight:700; font-size:15px; }
+  .hero .m { color:#d1fae5; font-size:12px; margin-top:4px; }
+  .hero .hl { margin-top:8px; font-size:12.5px; color:#fde68a; border-top:1px solid #166534; padding-top:6px; }
+  .actions { background:#0f172a; border:1px solid #1f2937; border-radius:8px; padding:8px 12px; font-size:13px; margin-bottom:10px; }
+  .gh { background:#1c1917; border-left:3px solid #f59e0b; border-radius:6px; padding:8px 12px; margin:6px 0; }
+  .gh .t { font-weight:700; font-size:14px; } .gh .r { color:#fca5a5; font-size:12px; margin-top:3px; }
+  .ghg { background:#052e16; border-left:3px solid #22c55e; border-radius:6px; padding:8px 12px; margin:6px 0; }
+  .ghg .t { font-weight:700; font-size:14px; } .ghg .r { color:#86efac; font-size:12px; margin-top:3px; }
+  .info { background:#172554; border-radius:6px; padding:9px 12px; color:#93c5fd; font-size:13px; margin:8px 0; line-height:1.45; }
+  .box { border:1px solid #334155; border-radius:6px; padding:8px 12px; margin:8px 0; }
+  .banner { background:#166534; border-radius:6px; padding:8px 12px; font-size:13px; margin:8px 0; }
+  .banner.muted { background:#1f2937; color:#cbd5e1; border:1px solid #334155; }
+  .sub2 { font-weight:700; font-size:13px; margin:14px 0 6px; color:#cbd5e1; }
+  .card { background:#0b1220; border-left:3px solid #22c55e; border-radius:6px; padding:9px 12px; margin:7px 0; }
+  .card.add { border-left-color:#3b82f6; }
+  .card.grey { opacity:.55; filter:grayscale(.75); border-left-color:#64748b; }
+  .tk { font-weight:700; } .muted { color:#94a3b8; font-size:12px; margin-top:3px; }
+  .ol { color:#4ade80; font-size:12px; margin-top:4px; }
+  .ol.amber { color:#fbbf24; } .ol.grey { color:#cbd5e1; }
+  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; margin-left:6px; background:#14532d; color:#86efac; }
+  .chipheld { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; background:#3f3f46; color:#fde68a; margin-right:6px; opacity:1; }
+  .btn { display:inline-block; border:1px solid #475569; border-radius:6px; padding:3px 10px; font-size:12px; margin-top:6px; margin-right:6px; }
+  .btn.x { text-decoration:line-through; color:#64748b; border-color:#334155; }
+  .bud { color:#cbd5e1; font-size:12px; margin-top:6px; }
+  details { background:#0b1220; border:1px solid #1f2937; border-radius:6px; padding:7px 12px; margin:8px 0; font-size:13px; }
+  details summary { cursor:pointer; color:#cbd5e1; }
+  .cap { color:#94a3b8; font-size:12px; margin-top:6px; }
+  .new { color:#4ade80; font-size:10px; font-weight:700; margin-left:6px; }
+  .gone { color:#f87171; font-size:10px; font-weight:700; margin-left:6px; }
+  .note { background:#172033; border:1px solid #334155; border-radius:6px; padding:10px 14px; font-size:12.5px; color:#cbd5e1; margin-top:22px; line-height:1.55; }
+</style>
+</head>
+<body>
+<h1>Grow Today on a day it isn't buying — mockup (round b, static)</h1>
+<div class="sub">Plan: <code>docs/plans/grow-not-buying-day.md</code>. Left = today's app. Right = after round (b). Tickers and numbers are from the owner's 11-30 / 12-01 screenshots (TER, APP) plus illustrative ones; wording on the right is the plan's proposed text. <span class="new">NEW</span> marks new elements, <span class="gone">GONE</span> removed ones. Nothing is built yet.</div>
+
+<!-- ───────── 1. TREND-HOLD DAY, MARKET OPEN ───────── -->
+<div class="day">1 · Trend-hold day, after 9:45 (S&amp;P 500 trend Falling) — TrendHeldCardsGreyed + HeroToneVsTrendHold + one trend box</div>
+<div class="cols">
+  <div class="col before"><h3>Today</h3><div class="panel">
+    <div class="hero"><div class="t">📈 Growth Mode — Markets Up</div><div class="m">S&amp;P 500 +0.65% · Nasdaq +1.45% · Leading: Semiconductors</div></div>
+    <div class="actions">Today's actions: 0 Act Today · Grow Today held · 6 monitoring</div>
+    <div class="gh"><div class="t">📈 Grow Today (held)</div><div class="r">New entries are held while the S&amp;P 500's trend label is Weakening or Falling…</div></div>
+    <div class="info">⏸ 📉 Trend hold — S&amp;P 500 is Falling (as of Mon Nov 30 close)</div>
+    <div class="box">
+      <b>📉 Trend hold — S&amp;P 500 is Falling (as of Mon Nov 30 close)</b>
+      <div class="cap">New entries are held while the S&amp;P 500's trend label is Weakening or Falling (…). 3 names would otherwise be Ready: TER, APP, NVDA. Clears on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
+      <span class="btn">▶ Analyze TER</span><span class="btn">▶ Analyze APP</span><span class="btn">▶ Analyze NVDA</span>
+    </div>
+    <div class="cap">(overflow / flat-day names: not shown at all)</div>
+  </div></div>
+
+  <div class="col after"><h3>After round (b)</h3><div class="panel">
+    <div class="hero"><div class="t">📈 Growth Mode — Markets Up</div><div class="m">S&amp;P 500 +0.65% · Nasdaq +1.45% · Leading: Semiconductors</div>
+      <div class="hl">New entries held: S&amp;P 500 trend is Falling (as of Mon Nov 30 close).<span class="new">NEW</span></div></div>
+    <div class="actions">Today's actions: 0 Act Today · Grow Today held · 6 monitoring</div>
+    <div class="gh"><div class="t">📈 Grow Today (held)</div><div class="r">New entries are held while the S&amp;P 500's trend label is Weakening or Falling…</div></div>
+    <div class="info">⏸ 📉 Trend hold — S&amp;P 500 is Falling (as of Mon Nov 30 close). New entries are held … Clears on the first day after an S&amp;P 500 close that reads Steady or Rising.<br><span class="cap">(one banner; the duplicate bordered box is <span class="gone">GONE</span>)</span></div>
+
+    <div class="sub2">Would otherwise be today's picks (2) — no size, not buy calls <span class="new">NEW</span></div>
+    <div class="card grey"><span class="chipheld">📉 Held — market trend</span><span class="tk">TER</span> <span class="muted">Composite 79/100 (Strong Buy) · Semiconductors</span>
+      <div><span class="badge">🔥 +6.1% today</span><span class="badge">✅ Go — All Signals Agree</span><span class="badge">✅ High Conviction</span></div>
+      <div class="ol grey">→ Breakout today · Score: Strong Buy (79/100) — technical momentum and full-score analysis agree. Not a buy today: the S&amp;P 500 trend is Falling (as of Mon Nov 30 close).</div>
+      <div class="muted">💡 Up +6.1% today — breakout outside your core universe. RSI in ideal entry zone. Sector leading the market today.</div>
+      <span class="btn">▶ Analyze TER</span><span class="btn x">size · Log BUY · ⚔️ Debate</span>
+    </div>
+    <div class="card grey"><span class="chipheld">📉 Held — market trend</span><span class="tk">APP</span> <span class="muted">Composite 67/100 (Buy) · AI &amp; Data</span>
+      <div><span class="badge">🔥 +5.3% today</span><span class="badge">✅ Go — All Signals Agree</span></div>
+      <div class="ol grey">→ Breakout today · Score: Buy (67/100) — … Not a buy today: the S&amp;P 500 trend is Falling (as of Mon Nov 30 close).</div>
+      <div class="muted">⚠️ Entry R:R 1.2:1 is below the 2:1 bar …</div>
+      <span class="btn">▶ Analyze APP</span>
+    </div>
+    <div class="sub2">Would otherwise be today's adds (1) — no size, not buy calls <span class="new">NEW</span></div>
+    <div class="card add grey"><span class="chipheld">📉 Held — market trend</span><span class="tk">NVDA</span> <span class="muted">Score 72 · Semiconductors</span>
+      <div class="ol grey">→ Add to winner … Not a buy today: the S&amp;P 500 trend is Falling (as of Mon Nov 30 close).</div>
+      <span class="btn">▶ Analyze NVDA</span>
+    </div>
+    <details><summary>📋 More names that cleared today (2) — over today's limit <span class="new">NEW: shown again</span></summary><div class="muted">CSGP · WCC (normal overflow rows, as on a buying day)</div></details>
+  </div></div>
+</div>
+
+<!-- ───────── 2. BUYING DAY, BUDGET USED ───────── -->
+<div class="day">2 · Buying day, but the daily new-position budget is used (no sizes) — GrowReadyUnsized + ScorecardBudgetDash</div>
+<div class="cols">
+  <div class="col before"><h3>Today (owner screenshot 11-30)</h3><div class="panel">
+    <div class="actions">Today's actions: 0 Act Today · 2 Grow Today · 6 monitoring</div>
+    <div class="ghg"><div class="t">📈 Grow Today (2 setups)</div><div class="r">Cleared all 5 portfolio checks — vetted for entry. Entry R:R isn't one of these checks yet; see each card.</div></div>
+    <div class="banner"><b>🆕 New Positions to Initiate</b><br><span style="font-size:12px">Composite score, sector diversity, concentration limits, macro event check, and act-today conflicts all cleared. The app considers these ready to enter within your sizing rules.</span></div>
+    <div class="cap">Each size is at most that idea's own maximum, not a portfolio plan …</div>
+    <div class="card"><span class="tk">TER</span> <span class="muted">Composite 79/100 (Strong Buy)</span>
+      <div class="ol">→ Breakout today · Score: Strong Buy (79/100) — … Cleared to act within position-sizing rules.</div>
+      <div class="bud">📐 One of today's picks — not sized: today's new-position budget (40% of net capital) is already used. Resets tomorrow if it still qualifies.</div></div>
+    <div class="cap">📈 Analysis → Summary Scorecard → Shares: <b>—</b></div>
+  </div></div>
+
+  <div class="col after"><h3>After round (b)</h3><div class="panel">
+    <div class="actions">Today's actions: 0 Act Today · 2 Grow Today (none sized) <span class="new">NEW</span> · 6 monitoring</div>
+    <div class="ghg"><div class="t">📈 Grow Today (2 setups)</div><div class="r">Cleared all 5 portfolio checks, but none has a size today (today's new-position budget (40% of net capital) is already used). Entry R:R isn't one of these checks yet; see each card. <span class="new">NEW</span></div></div>
+    <div class="banner muted"><b>🆕 New Positions to Initiate</b><br><span style="font-size:12px">Composite score, sector diversity, concentration limits, macro event check, and act-today conflicts all cleared. None has a size today (today's new-position budget (40% of net capital) is already used); listed for reference, not as an entry today. <span class="new">NEW · muted</span></span></div>
+    <div class="cap">("Each size is at most…" caption hidden: no pick is sized) <span class="gone">GONE today</span></div>
+    <div class="card"><span class="tk">TER</span> <span class="muted">Composite 79/100 (Strong Buy)</span>
+      <div class="ol amber">→ Breakout today · Score: Strong Buy (79/100) — … Cleared every check, but not sized today: today's new-position budget (40% of net capital) is already used. <span class="new">NEW</span></div>
+      <div class="bud">📐 One of today's picks — not sized: today's new-position budget (40% of net capital) is already used. Resets tomorrow if it still qualifies.</div></div>
+    <div class="cap">📈 Analysis → Summary Scorecard → Shares: <b>— (no size today: budget used)</b> <span class="new">NEW</span></div>
+    <div class="cap">Partly sized day (e.g. 1 of 3): header adds " 2 of 3 not sized today."; banner keeps "ready to enter…" and adds " 2 of 3 have no size today; each card says why."</div>
+  </div></div>
+</div>
+
+<!-- ───────── 3. AFTER THE CLOSE ───────── -->
+<div class="day">3 · Trading day after the 4:00 PM close (owner 11-30 8:51 PM case) — AfterCloseNoHold</div>
+<div class="cols">
+  <div class="col before"><h3>Today (owner screenshot 11-30, 8:51 PM ET)</h3><div class="panel">
+    <div class="ghg"><div class="t">📈 Grow Today (2 setups)</div><div class="r">Cleared all 5 portfolio checks — vetted for entry.</div></div>
+    <div class="banner"><b>🆕 New Positions to Initiate</b><br><span style="font-size:12px">… The app considers these ready to enter within your sizing rules.</span></div>
+    <div class="card"><span class="tk">APP</span> <span class="muted">Composite 67/100 (Buy)</span><div class="muted">⏱ First surfaced: 8:44 PM ET</div></div>
+    <div class="cap">Nothing can be bought until tomorrow's open; the 8:00 AM visit then holds the same card.</div>
+  </div></div>
+
+  <div class="col after"><h3>After round (b)</h3><div class="panel">
+    <div class="hero"><div class="t">📈 Growth Mode — Markets Up</div><div class="m">S&amp;P 500 +0.65% (today's close)</div>
+      <div class="hl">New entries held: today's session has closed. The S&amp;P 500 trend also holds them (Falling, as of Mon Nov 30 close). <span class="new">NEW</span></div></div>
+    <div class="gh"><div class="t">📈 Grow Today (held)</div><div class="r">New picks and adds are held: today's session has closed. <span class="new">NEW</span></div></div>
+    <div class="info">⏸ No new picks, ETF picks or adds yet: today's session has closed. They return on Wed Dec 2 after the open. Also held by the market trend: the S&amp;P 500 read Falling (as of Mon Nov 30 close); that hold clears on the first day after an S&amp;P 500 close that reads Steady or Rising. <span class="new">NEW</span></div>
+    <details><summary>Momentum leads — not checked today (48)</summary><div class="muted">leads only, no evaluated cards (same as before the open, owner fix (a))</div></details>
+    <div class="cap">No new "⏱ First surfaced" after 4:00 PM; no recommendation or ledger rows written by an evening visit. The Home brief also rebuilds once at the close, so the hero shows the closing move.</div>
+  </div></div>
+</div>
+
+<div class="note"><b>Not changing:</b> the hold rules themselves (rule A, the budget, the pre-open hold), sells / protective calls, the 📋 Watchlist and 📈 Analysis after-close behaviour (Q1: that waits for BuyWindowSplit 2d), the scan's own freshness, and the bear-day Protect Mode banner on Grow Today (Q3 adds only a trend caption under it). Greyed cards never show a share size, a Log BUY or a Debate button. Partly-sized and all-sized buying days look as they do today apart from the count line.</div>
+</body>
+</html>
