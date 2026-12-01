@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 
 import cron_runner as cr
-from stock_analyzer import daily_briefing, gate_ledger, hold_reasons, sizing_path
+from stock_analyzer import daily_briefing, entry_day_view, gate_ledger, hold_reasons, sizing_path
 from stock_analyzer import tone_freshness as tf
 from stock_analyzer.constants import COMPOSITE_BUY
 from stock_analyzer.daily_briefing import _grow_today, build_daily_briefing
@@ -170,17 +170,26 @@ def test_grow_count_text_says_held_never_zero():
 def test_grow_header_view_held_bull_flat_bear():
     held = tf.grow_header_view(
         {"entry_hold": {"check": "tone_unread", "reason": "x"}, "new_picks": [1]}, "bull")
-    assert held["held"] is True and held["count"] == " (held)" and held["show_cleared"] is False
+    assert held["held"] is True and held["count"] == " (held)"
     assert "held" in held["subtitle"]
     bull = tf.grow_header_view({"new_picks": [1], "add_positions": []}, "bull")
-    assert bull == {"held": False, "count": " (1 setup)", "subtitle": "", "show_cleared": True,
-                    "cleared_text": "Cleared all 5 portfolio checks — vetted for entry."}
+    assert bull == {"held": False, "count": " (1 setup)", "subtitle": ""}
+    # round (b) C2: the "Cleared all 5 portfolio checks" line moved to entry_day_view
+    sized = {"new_picks": [{"ticker": "A", "sizing": {"shares": 3},
+                            "entry_rr": {"rr": 2.5, "state": "ok", "why": "ok"}}],
+             "add_positions": []}
+    assert entry_day_view.day_state(sized, tone="bull")["header"] == (
+        "Cleared all 5 portfolio checks — vetted for entry.")
+    assert entry_day_view.day_state(
+        {"entry_hold": {"check": "tone_unread", "reason": "x"}, "new_picks": [1]},
+        tone="bull")["header"] is None
     assert tf.grow_header_view({"new_picks": [1, 2]}, "flat")["count"] == " (2 setups)"
     assert "elevated caution" in tf.grow_header_view({}, "flat")["subtitle"]
     assert "protect capital" in tf.grow_header_view({}, "bear")["subtitle"]
     assert tf.grow_header_view({}, "flat")["count"] == ""
     # GrowClearedNoPicks (2026-11-30): no setup, no "Cleared all 5 portfolio checks".
-    assert tf.grow_header_view(None, "bull")["show_cleared"] is False
+    assert entry_day_view.day_state(None, tone="bull")["header"] is None
+    assert entry_day_view.day_state({"new_picks": []}, tone="bull")["header"] is None
 
 
 @pytest.mark.parametrize("ctx", [

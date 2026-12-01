@@ -136,6 +136,7 @@ from stock_analyzer import scan_freshness    # beta-gate C3: the one rule for wh
 from stock_analyzer import session_label     # buy-check C4b: which session "now" belongs to (the Brief memo signature)
 from stock_analyzer import session_phase     # round (b) C1: pre-open / open / after-close / closed-day (the memo signature + the Home rerun watchdog)
 from stock_analyzer import tone_freshness    # buy-check C4b: Grow Today's hold + the pure tone / header views
+from stock_analyzer import entry_day_view    # round (b) C2: says whether a Grow Today pick has a size today (header, banner, one-liner, count, scorecard)
 from stock_analyzer import macro_read        # buy-check C4m: an unreadable macro calendar holds new buys
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
@@ -10373,6 +10374,12 @@ if page == "🏠 Home":
     _db_tuneup = _db_tuneup_td["cards"]
     _db_tuneup_driver_notes = _db_tuneup_td["notes"]
     _db_tone   = _market_context.get("tone", "flat")
+    # Round (b) C2: whether Grow Today's picks have a size today, said once per render from
+    # the post-budget Grow Today (no cache) and passed to Today's Actions and Grow Today.
+    _db_bud_cache = st.session_state.get("_new_position_budget_cache")
+    _grow_day = entry_day_view.day_state(
+        _db_grow, tone=_db_tone,
+        called=isinstance(_db_bud_cache, dict) and _db_bud_cache.get("state") == "called")
     # F-5: publish market tone so the Trade Journal thesis-draft can add regime
     # context (best-effort; degrades to no regime if Home hasn't rendered yet).
     # Buy-check C4b: None (never a made-up "flat") when the market read failed, so
@@ -10484,7 +10491,7 @@ if page == "🏠 Home":
             # the defensive column below — never the raw act_today/review_list lists —
             # so the card can't contradict the section headers.
             _act_n      = _act_view["n_active"]
-            _grow_txt   = tone_freshness.grow_count_text(_db_grow)
+            _grow_txt   = _grow_day["count_text"] or tone_freshness.grow_count_text(_db_grow)
             _aware_n    = len(_act_view["aware"])
             _resolved_n = len(_resolved_breaches)
             _tuneup_n   = len(_db_tuneup)
@@ -11059,7 +11066,7 @@ if page == "🏠 Home":
                     st.session_state["_analysis_ticker"] = _th_tk
                     st.rerun()
 
-    def _render_grow_today(grow: dict, tone: str):
+    def _render_grow_today(grow: dict, tone: str, day: dict):
         if not grow:
             return
         # Daily new-position budget (docs/plans/daily-new-position-budget.md):
@@ -11160,8 +11167,10 @@ if page == "🏠 Home":
                     else "#ef4444" if tone == "bear" else "#4b5563")
         _g_count = _g_view["count"]
         _g_subtitle = _g_view["subtitle"]
-        # GrowRrUndisclosed (b) / GrowClearedNoPicks: the cleared line's text comes from the view.
-        _g_cleared_html = _safe_html(_g_view["cleared_text"]) if _g_view["cleared_text"] else ""
+        # GrowReadyUnsized / GrowRrUndisclosed (b) / GrowClearedNoPicks: the "cleared" line
+        # (and whether the picks have a size today) comes from `entry_day_view`.
+        _g_header = day["header"]
+        _g_cleared_html = _safe_html(_g_header) if _g_header else ""
 
         st.markdown(
             f"<div style='background:{_g_bg};border-left:4px solid {_g_bdr};"
@@ -11173,7 +11182,7 @@ if page == "🏠 Home":
             + (f"<div style='color:#fca5a5;font-size:0.78em;margin-top:4px'>{_safe_html(_g_subtitle)}</div>"
                if _g_subtitle else "")
             + (f"<div style='color:#86efac;font-size:0.78em;margin-top:4px'>{_g_cleared_html}</div>"
-               if _g_view["cleared_text"] else "")
+               if _g_header else "")
             + f"</div>",
             unsafe_allow_html=True,
         )
@@ -11539,27 +11548,35 @@ if page == "🏠 Home":
 
         # New picks
         if new_picks:
+            # GrowReadyUnsized: the banner text (and whether the picks have a size today)
+            # comes from `entry_day_view`; muted slate when no pick is sized (Q10).
+            _pb = day["picks_banner"]
+            _pb_text = _pb["text"] if _pb else ""
+            _pb_bg, _pb_bdr, _pb_fg = (("#1f2937", "#6b7280", "#9ca3af")
+                                       if (_pb and _pb["muted"]) else
+                                       ("#15803d", "#4ade80", "#bbf7d0"))
             st.markdown(
-                "<div style='background:#15803d;border-left:4px solid #4ade80;"
+                f"<div style='background:{_safe_html(_pb_bg)};"
+                f"border-left:4px solid {_safe_html(_pb_bdr)};"
                 "border-radius:8px;padding:10px 16px;margin-bottom:8px'>"
                 "<span style='font-size:1em;font-weight:700;color:#f9fafb'>"
                 "🆕 New Positions to Initiate</span>"
-                "<div style='color:#bbf7d0;font-size:0.82em;margin-top:4px'>"
-                "Composite score, sector diversity, concentration limits, macro event "
-                "check, and act-today conflicts all cleared. "
-                "The app considers these ready to enter within your sizing rules."
+                f"<div style='color:{_safe_html(_pb_fg)};font-size:0.82em;margin-top:4px'>"
+                f"{_safe_html(_pb_text)}"
                 "</div></div>",
                 unsafe_allow_html=True,
             )
             # Per-idea maximum note — the suggested size is a per-idea maximum,
             # not a portfolio plan. N is derived from SINGLE_NAME_CEILING, never
             # hardcoded, so this stays accurate if the policy constant changes.
-            st.caption(
-                f"Each size is at most that idea's own maximum, not a portfolio plan — "
-                f"at {int(SINGLE_NAME_CEILING)}% each, a book funds "
-                f"~{int(100 / SINGLE_NAME_CEILING)} concurrent full positions; "
-                f"today's new-position budget below limits the total."
-            )
+            # Only when a pick actually has a size (GrowReadyUnsized).
+            if day["show_per_idea_caption"]:
+                st.caption(
+                    f"Each size is at most that idea's own maximum, not a portfolio plan — "
+                    f"at {int(SINGLE_NAME_CEILING)}% each, a book funds "
+                    f"~{int(100 / SINGLE_NAME_CEILING)} concurrent full positions; "
+                    f"today's new-position budget below limits the total."
+                )
             _budget_status_captions()
             # One freshness per number (beta-gate C3): holdings are live, but a pick's
             # size comes from the scan's prices; say which scan.
@@ -11650,7 +11667,9 @@ if page == "🏠 Home":
             # Falls back to the legacy verdict_* fields if the engine didn't run.
             _vc         = _reconciled.get("color") or _gx.get("verdict_color", "#22c55e")
             _vl         = _reconciled.get("label") or _gx.get("verdict_label", "")
-            _v_one      = _reconciled.get("one_liner") or _gx.get("verdict_one_liner", "")
+            # GrowReadyUnsized: a pick with no size reads "Cleared every check, but not
+            # sized today: …" instead of "Cleared to act within position-sizing rules."
+            _v_one      = entry_day_view.card_one_liner(_gp, day)
             _sz         = _gp.get("sizing")
             # Explicit dict check, not `or {}` — that idiom is the
             # offline-sentinel-collapse antipattern the recurring-defect gate
@@ -12939,7 +12958,7 @@ if page == "🏠 Home":
     _db_col_left, _db_col_right = st.columns([1, 1])
 
     with _db_col_right:
-        _render_grow_today(_db_grow, _db_tone)
+        _render_grow_today(_db_grow, _db_tone, _grow_day)
 
     with _db_col_left:
         # ── Act vs Awareness split (calm advisor 2B) ────────────────────
@@ -28295,7 +28314,13 @@ elif page == "📈 Analysis":
         elif _an_entry[ticker]["entry_checked"] and not _an_entry[ticker]["offer_size"]:
             _sc_shares = _entry_elig.analysis_shares_label(_an_entry[ticker])
         else:
-            _sc_shares = "—"
+            # ScorecardBudgetDash: a name offered a size but given none says why when the
+            # budget is the reason (used up / margin-called / couldn't be checked).
+            _sc_bres = _an_bplan["results"].get(str(ticker).upper())
+            _sc_shares = entry_day_view.scorecard_no_size_text(
+                _sc_bres.get("status") if (isinstance(_sc_bres, dict)
+                                           and _an_entry[ticker]["offer_size"]) else None,
+                _an_bplan["state"] == "called")
 
         # "P&L / Entry Cost" column — held: P&L; not held: entry cost.
         # Held branch already self-labels with " P&L"; mirror that on the
@@ -48192,6 +48217,8 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 **When the trade journal can't be read (since 2026-11-28).** Grow Today never suggests buying back a name you sold today, and it learns which names those are from your trade journal. If the journal itself couldn't be read, it can't tell, so it holds **every** new pick, ETF pick and add for the day (the header reads *(held)* and the banner says the journal couldn't be read) rather than assume you sold nothing. 🏠 Home re-reads the journal each time it reloads, so the picks return on the first reload that can read it. A bear day keeps its own protection message, and the 9:45 and 11:30 emails send no pick on such a run and report it as failed (red status plus a failure email).
 
 **Entry R:R on a Grow Today card (since 2026-11-30).** Grow Today doesn't hold a pick or add for a poor reward-to-risk yet: its 2:1 R:R rule is still being measured before it is enforced. Until then a card says so when its entry R:R (price, stop and base target, the same read 📈 Analysis uses, as of this Grow Today build; Analysis re-reads the price, so a name near 2:1 can differ there later in the day) is below 2:1 — an amber *"⚠️ Entry R:R 0.6:1 is below the 2:1 bar 📋 Watchlist and 📈 Analysis apply …"* — or has no upside to its target; a grey line says when it couldn't be measured. When any card shows such a line, the header's *"Cleared all 5 portfolio checks"* adds *"Entry R:R isn't one of these checks yet; see each card."* On a day with no picks or adds that header line doesn't show at all.
+
+**A pick with no size today (since 2026-12-01).** A pick can clear every check and still get no share count, for example when today's new-position budget is already used. Grow Today then says so instead of calling it ready: the header says the picks cleared the checks but none has a size today, with the reason; the 🆕 New Positions banner turns grey and says the list is for reference, not an entry today; the → verdict line on each card says it isn't sized today and, when the app knows, why; Today's Actions reads *"2 Grow Today (none sized)"*; and the Shares cell of 📈 Analysis's Summary Scorecard reads *"— (no size today: budget used)"* instead of a bare dash. When only some picks are sized, the header and banner count the others (*"2 of 3 not sized today"*), and Today's Actions reads *"3 Grow Today (1 sized)"*. On a day no pick has a size, the "each size is at most that idea's own maximum" note doesn't show. Nothing about which names are picked, held or sized changes; this only stops the page from calling an unsized pick ready.
 
 **Portfolio beta (since 2026-11-26).** When your book's beta is above 1.4 and a candidate's own beta is above 1.8, Grow Today doesn't open it: it shows under **"⛔ Portfolio beta"** with both numbers and no size, the same hold the 📋 Watchlist applies, and it clears when the book's beta is back at or under 1.4. An add to a high-beta name you hold is paused the same way. If one of the two betas couldn't be read and the other is already over its line, the name shows under **"⏸ Beta couldn't be checked"** instead of being sized: a reason to pause, not a green light. Neither appears in the morning or 11:30 emails. **A holding that couldn't be priced (since 2026-11-27).** If one of your holdings has no price today, its sector's weight reads low, so Grow Today holds every new pick and add in that sector under **"⏸ Sector weight incomplete"** (or in every sector when the app can't tell the holding's sector), naming the holding and what clears it; both emails carry one line about it. A real sector-cap breach still shows as its own suppression first.
 

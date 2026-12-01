@@ -328,6 +328,8 @@ _GATE_MODULES = [
     "stock_analyzer.corr_add_unread",
     # round (b) C1 (2026-12-01): the trading-day phase Grow Today's after-close hold reads
     "stock_analyzer.session_phase",
+    # round (b) C2 (2026-12-01): the statement layer over Grow Today's sizes
+    "stock_analyzer.entry_day_view",
 ]
 
 

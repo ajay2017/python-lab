@@ -35,6 +35,11 @@ _BUY_WORDS  = ("Strong Buy", "Buy")
 _SELL_WORDS = ("Sell", "Strong Sell", "Avoid", "Weak")
 _HOLD_WORDS = ("Hold",)
 
+# The closing sentence of a "go" one-liner. Exported (round (b) C2, 2026-12-01) so
+# `entry_day_view.card_one_liner` can swap it, at render time only, on a Grow Today pick
+# that has no size today. The reconciler's output is unchanged.
+GO_TAIL = "Cleared to act within position-sizing rules."
+
 
 def _composite_class(composite_signal: str | None, composite_score: float | None) -> str:
     """
@@ -243,13 +248,13 @@ def reconcile_signals(
         if momentum_available:
             one_liner = (
                 f"{mom_str} · {comp_str} — technical momentum and full-score analysis agree. "
-                "Cleared to act within position-sizing rules."
+                + GO_TAIL
             )
         else:
             one_liner = (
                 f"{comp_str} — full multi-factor analysis confirms this add; "
                 "there is no separate scanner momentum reading for a position you already hold. "
-                "Cleared to act within position-sizing rules."
+                + GO_TAIL
             )
         return {
             "verdict":   "go",

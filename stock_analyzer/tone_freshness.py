@@ -19,7 +19,6 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from stock_analyzer import grow_rr_note
 from stock_analyzer import session_label
 from stock_analyzer import session_phase
 from stock_analyzer.data import is_trading_day
@@ -425,41 +424,24 @@ def grow_count_text(grow) -> str:
 
 
 def grow_header_view(grow, tone) -> dict:
-    """``{"held", "count", "subtitle", "show_cleared", "cleared_text"}`` for the Grow
-    Today header.
+    """``{"held", "count", "subtitle"}`` for the Grow Today header.
 
     ``count`` is the header suffix (" (held)", " (3 setups)" or ""); ``subtitle``
-    the tone line (a hold names itself instead of any tone line);
-    ``show_cleared`` whether "Cleared all 5 portfolio checks" may print (a bull
-    tone with at least one setup, never on a held day: GrowClearedNoPicks, owner
-    2026-11-27, nothing is vetted on a no-setup day). ``cleared_text`` is that line
-    (None unless ``show_cleared``); GrowRrUndisclosed (b): it adds that entry R:R
-    isn't one of the five checks yet when any pick or add card carries a
-    ``grow_rr_note`` (non-dict items count toward the setups but carry no note)."""
+    the tone line (a hold names itself instead of any tone line).  The "cleared every
+    check" line is NOT here any more: round (b) C2 moved it to
+    ``entry_day_view.day_state(...)["header"]`` (it says whether the picks have a size
+    today; GrowClearedNoPicks and GrowRrUndisclosed (b) moved with it)."""
     g = grow if isinstance(grow, dict) else {}
     hold = g.get("entry_hold")
     if isinstance(hold, dict):
         why = hold.get("reason") or "the market move isn't usable"
         return {"held": True, "count": " (held)",
-                "subtitle": f"New picks and adds are held: {why}.",
-                "show_cleared": False, "cleared_text": None}
+                "subtitle": f"New picks and adds are held: {why}."}
     n = _count_setups(g)
     count = f" ({n} setup{'' if n == 1 else 's'})" if n else ""
     subtitle = ("Defer new entries — protect capital, reduce exposure." if tone == "bear" else
                 "High-conviction only — elevated caution in effect." if tone == "flat" else "")
-    show_cleared = tone == "bull" and n > 0
-    cleared_text = None
-    if show_cleared:
-        cleared_text = "Cleared all 5 portfolio checks — vetted for entry."
-        for k in ("new_picks", "add_positions"):
-            v = g.get(k)
-            if isinstance(v, (list, tuple)) and any(
-                    isinstance(it, dict) and grow_rr_note.card_note(it.get("entry_rr")) is not None
-                    for it in v):
-                cleared_text += " Entry R:R isn't one of these checks yet; see each card."
-                break
-    return {"held": False, "count": count, "subtitle": subtitle,
-            "show_cleared": show_cleared, "cleared_text": cleared_text}
+    return {"held": False, "count": count, "subtitle": subtitle}
 
 
 def tone_card_view(market_context, now_et) -> dict:

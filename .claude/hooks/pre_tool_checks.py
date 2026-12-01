@@ -1536,6 +1536,13 @@ _GATE_FILES = {
     # is rebuilt in the next; a wrong call lets Grow Today call entries after the close, or
     # holds them during the session.
     "stock_analyzer/session_phase.py",
+    # Added 2026-12-01 (round (b) C2, docs/plans/grow-not-buying-day.md section 1.1 / 1.3 /
+    # 1.7): the statement layer over the post-budget Grow Today: whether the header, the New
+    # Positions banner, a pick's one-liner, Today's Actions' count and the Analysis scorecard
+    # say a pick has a size today (the risk footer's sized rule), and the crash path reads
+    # "unknown", never "ready".  It decides no hold; a wrong call tells the owner a pick with
+    # no share count is "vetted for entry" and "ready to enter".
+    "stock_analyzer/entry_day_view.py",
     # Added 2026-10-02 (review M4, owner decision): this hook is the single
     # choke-point enforcing every gate above -- Critical #2 (the push-gate
     # marker bug) shipped here and took 3 implementation rounds to fully

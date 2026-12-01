@@ -20,6 +20,7 @@ import pytest
 
 from stock_analyzer import constants as C
 from stock_analyzer import g32_shadow
+from stock_analyzer import entry_day_view as edv
 from stock_analyzer import grow_rr_note as grn
 from stock_analyzer import tone_freshness as tf
 
@@ -92,26 +93,30 @@ def test_card_note_never_mutates_its_input():
     assert m == snap
 
 
-# ═══ the header (tone_freshness.grow_header_view) ════════════════════════════
+# ═══ the header (round (b) C2: moved from tone_freshness.grow_header_view to
+#     entry_day_view.day_state(...)["header"]; the items here carry a size, so the line is the
+#     "vetted" one: the none-sized / partial wordings are tests/test_grow_unsized_c2.py) ═══
 
 _CLEARED = "Cleared all 5 portfolio checks — vetted for entry."
 _SUFFIX = " Entry R:R isn't one of these checks yet; see each card."
 
 
 def _item(rr):
-    return {"ticker": "X", "entry_rr": rr}
+    return {"ticker": "X", "entry_rr": rr, "sizing": {"shares": 5}}
+
+
+def _header(g, tone):
+    return edv.day_state(g, tone=tone)["header"]
 
 
 def test_cleared_line_needs_a_setup_on_a_bull_day():          # GrowClearedNoPicks
     for g in (None, {}, {"new_picks": [], "add_positions": []}):
-        v = tf.grow_header_view(g, "bull")
-        assert v["show_cleared"] is False and v["cleared_text"] is None
+        assert _header(g, "bull") is None
 
 
 def test_cleared_line_with_clean_setups_has_no_suffix():
     ok = {"rr": 2.5, "state": "ok", "why": "ok"}
-    v = tf.grow_header_view({"new_picks": [_item(ok)], "add_positions": [_item(ok)]}, "bull")
-    assert v["show_cleared"] is True and v["cleared_text"] == _CLEARED
+    assert _header({"new_picks": [_item(ok)], "add_positions": [_item(ok)]}, "bull") == _CLEARED
 
 
 @pytest.mark.parametrize("bad", [{"rr": 0.6, "state": "ok"}, {"rr": -1, "state": "no_upside"},
@@ -120,25 +125,25 @@ def test_cleared_line_says_rr_isnt_checked_when_a_card_has_a_note(bad):
     ok = {"rr": 2.5, "state": "ok", "why": "ok"}
     for g in ({"new_picks": [_item(ok), _item(bad)]},
               {"new_picks": [_item(ok)], "add_positions": [_item(bad)]}):
-        v = tf.grow_header_view(g, "bull")
-        assert v["cleared_text"] == _CLEARED + _SUFFIX
+        assert _header(g, "bull") == _CLEARED + _SUFFIX
 
 
 @pytest.mark.parametrize("tone", ["flat", "bear", None])
 def test_no_cleared_line_off_a_bull_day(tone):
-    v = tf.grow_header_view({"new_picks": [_item({"rr": 0.6, "state": "ok"})]}, tone)
-    assert v["show_cleared"] is False and v["cleared_text"] is None
+    assert _header({"new_picks": [_item({"rr": 0.6, "state": "ok"})]}, tone) is None
 
 
 def test_no_cleared_line_on_a_held_day():
-    v = tf.grow_header_view({"entry_hold": {"reason": "x"},
-                             "new_picks": [_item({"rr": 0.6, "state": "ok"})]}, "bull")
-    assert v["held"] is True and v["show_cleared"] is False and v["cleared_text"] is None
+    g = {"entry_hold": {"reason": "x"}, "new_picks": [_item({"rr": 0.6, "state": "ok"})]}
+    assert _header(g, "bull") is None
+    assert tf.grow_header_view(g, "bull")["held"] is True
 
 
 def test_non_dict_items_count_but_carry_no_note():
-    v = tf.grow_header_view({"new_picks": [1], "add_positions": []}, "bull")
-    assert v["show_cleared"] is True and v["cleared_text"] == _CLEARED
+    # a non-dict item is a setup (it counts) but carries no R:R note and no size
+    h = _header({"new_picks": [1], "add_positions": []}, "bull")
+    assert h == "Cleared all 5 portfolio checks, but none has a size today."
+    assert _SUFFIX not in h
 
 
 # ═══ display only: the G-32 shadow population is unchanged ═══════════════════
@@ -150,6 +155,7 @@ def test_the_shadow_rows_are_identical_after_the_header_and_notes():
                             "entry_rr": {"rr": None, "state": "unknown", "why": "no_bundle"}}]}
     before = g32_shadow.build_shadow_rows(copy.deepcopy(g), "2026-11-30", "app")
     tf.grow_header_view(g, "bull")
+    edv.day_state(g, tone="bull")
     for it in g["new_picks"] + g["add_positions"]:
         grn.card_note(it["entry_rr"])
     assert g32_shadow.build_shadow_rows(g, "2026-11-30", "app") == before
@@ -176,8 +182,8 @@ def test_the_add_card_renders_the_note():
 
 def test_the_header_renders_the_cleared_text_escaped():
     blk = _after("_g_view  = tone_freshness.grow_header_view(grow, tone)", 2500)
-    assert '_safe_html(_g_view["cleared_text"])' in blk
-    assert 'if _g_view["cleared_text"]' in blk
+    assert '_safe_html(_g_header)' in blk and '_g_header = day["header"]' in blk
+    assert 'if _g_header' in blk
     assert "Cleared all 5 portfolio checks — vetted for entry.</div>" not in blk
 
 
