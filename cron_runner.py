@@ -2625,6 +2625,11 @@ def _run_scan(now_et, force: bool) -> int:
              "(buy-list email unaffected).")
         _wle_payload = None
         _wle_entries = []
+        # WatchlistComputeGreen (2026-11-30): a crashed run is not a quiet "nothing
+        # newly actionable" day -- it fails the lane (red heartbeat + failure email).
+        failures.append(f"watchlist_entries_crashed -- {type(_wle_err).__name__}: "
+                        f"{str(_wle_err)[:120]} -- no Watchlist email this run, and the "
+                        "Enter Now capture may not have run")
 
     # ── Daily new-position budget (cap the SUM of a day's new buys) ─────────
     # EMAILED = the sizes this run pushes: the #1 pick (the only Go pick whose
@@ -3013,6 +3018,10 @@ def _run_scan(now_et, force: bool) -> int:
     except Exception as _wle_err:
         _log(f"watchlist-entries: FAILED — {str(_wle_err)[:120]} — continuing "
              "(buy-list email unaffected).")
+        # WatchlistComputeGreen: same contract for the email block.
+        failures.append(f"watchlist_entries_email_crashed -- {type(_wle_err).__name__}: "
+                        f"{str(_wle_err)[:120]} -- the Watchlist entries email may not "
+                        "have gone out")
 
     # One news-outage line per lane run however many payloads saw it (D-4); the
     # emails above have already gone out.

@@ -728,10 +728,12 @@ def test_scan_ledger_compat_note_is_not_a_failure_and_clean_run_is_green(monkeyp
     assert all(call == [] for call in gl_calls)
 
 
-def test_scan_watchlist_computation_crash_leaves_the_lane_and_ledger_alone(monkeypatch):
+def test_scan_watchlist_computation_crash_fails_the_lane_and_leaves_the_ledger_alone(monkeypatch):
+    # WatchlistComputeGreen (2026-11-30): the crash fails the lane (rc 1) instead of
+    # passing for a quiet morning; it still writes no Watchlist ledger row.
     rc, sent, _w, gl_calls, *_ = _scan(monkeypatch, morning=_morning_payload(),
                                        wle=None, wle_raises=True)
-    assert rc == 0
+    assert rc == 1
     assert all(call == [] for call in gl_calls)
 
 

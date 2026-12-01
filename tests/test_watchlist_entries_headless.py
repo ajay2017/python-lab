@@ -1055,15 +1055,21 @@ def test_watchlist_entries_dedup_suppresses_same_set_same_day(monkeypatch):
 
 
 def test_watchlist_entries_failure_never_aborts_the_scan_lane(monkeypatch):
-    """Isolation: a fault computing watchlist entries must not affect the
-    already-completed buy-list section (rc still 0, no exception)."""
+    """Isolation: a fault computing watchlist entries must not abort the lane or
+    the already-completed buy-list section (no exception). WatchlistComputeGreen
+    (2026-11-30): it is no longer a green run either -- the lane returns 1 with a
+    `watchlist_entries_crashed` failure (red heartbeat + failure email), so a
+    crashed run can't pass for a day with nothing newly Ready."""
     def _boom(**_k):
         raise RuntimeError("watchlist entries blew up")
 
     rc, sent, saved, handled = _run_scan_to_watchlist_entries(
         monkeypatch, wle_side_effect=_boom,
     )
-    assert rc == 0
+    import cron_runner as cr
+    assert rc == 1
+    assert "watchlist_entries_crashed" in cr._LAST_LANE_FAILURE_DETAIL
+    assert "watchlist-entries" not in sent
 
 
 # ── Sold-today exclusion (2026-10-11 audit follow-up to B-H1) ────────────────

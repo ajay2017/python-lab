@@ -121,7 +121,8 @@ _OMIT = object()   # pass as grow= to leave the "grow" key out of the payload
 
 
 def _run_scan(monkeypatch, *, cache_ok=True, rec_result=None, rec_raises=False,
-              gl_result=None, gl_raises=False, grow={}, rec_log=None, of_result=None):
+              gl_result=None, gl_raises=False, grow={}, rec_log=None, of_result=None,
+              wle=None, extra=None):
     from datetime import date as _date
     from stock_analyzer import reference_data as rd
     from stock_analyzer import scanner as real_scanner
@@ -161,11 +162,13 @@ def _run_scan(monkeypatch, *, cache_ok=True, rec_result=None, rec_raises=False,
 
     monkeypatch.setattr(cr.db, "load_exit_signals", lambda **_k: pd.DataFrame())
     monkeypatch.setattr(cr, "compute_watchlist_entries",
-                        lambda **_k: {"entries": [], "built_at": "x", "errors": [],
-                                      "reason": None, "gate_degraded": False})
+                        wle or (lambda **_k: {"entries": [], "built_at": "x", "errors": [],
+                                              "reason": None, "gate_degraded": False}))
     monkeypatch.setattr(cr, "_send_email", lambda *_a, **_k: True)
     monkeypatch.setattr(cr.db, "load_alert_state", lambda *_a, **_k: None)
     monkeypatch.setattr(cr.db, "save_alert_state", lambda *_a, **_k: True)
+    if extra is not None:
+        extra(monkeypatch)
     notified = _spy_notify(monkeypatch)
     rc = cr._run_scan(cr.datetime.now(cr._ET), force=True)
     return rc, notified
@@ -197,6 +200,50 @@ def test_scan_write_failure_fails_the_lane(monkeypatch, kwargs, key):
     assert rc == 1
     assert key in cr._LAST_LANE_FAILURE_DETAIL
     assert notified == [("scan", cr._LAST_LANE_FAILURE_DETAIL)]
+
+
+
+# ── WatchlistComputeGreen (2026-11-30, docs/bug-register.md) ─────────────────
+# A crash in the 09:45 Watchlist computation (or its email block) used to log
+# "continuing (buy-list email unaffected)" and leave the lane green: no Watchlist
+# email, no Enter Now capture, no failure email, and a day with no Ready names
+# looked the same as a crashed run. It is now a lane failure (red heartbeat +
+# failure email), the buy-list email still going out first.
+
+def _boom(**_k):
+    raise RuntimeError("watchlist compute boom")
+
+
+def test_scan_watchlist_compute_crash_fails_the_lane(monkeypatch):
+    rc, notified = _run_scan(monkeypatch, wle=_boom)
+    assert rc == 1
+    d = cr._LAST_LANE_FAILURE_DETAIL
+    assert "watchlist_entries_crashed" in d
+    assert "RuntimeError: watchlist compute boom" in d
+    assert "no Watchlist email" in d
+    assert notified == [("scan", d)]
+
+
+def test_scan_watchlist_email_block_crash_fails_the_lane(monkeypatch):
+    def _one_entry(**_k):
+        return {"entries": [{"ticker": "AAPL"}], "built_at": "x", "errors": [],
+                "reason": None, "gate_degraded": False}
+
+    def _patch(mp):
+        def _dedup_boom(*_a, **_k):
+            raise RuntimeError("dedup boom")
+        mp.setattr(cr, "_dedup_state_or_log", _dedup_boom)
+    rc, notified = _run_scan(monkeypatch, wle=_one_entry, extra=_patch)
+    assert rc == 1
+    d = cr._LAST_LANE_FAILURE_DETAIL
+    assert "watchlist_entries_email_crashed" in d
+    assert "RuntimeError: dedup boom" in d
+    assert notified == [("scan", d)]
+
+
+def test_scan_watchlist_nothing_new_is_still_green(monkeypatch):
+    rc, notified = _run_scan(monkeypatch)
+    assert rc == 0 and notified == []
 
 
 # ── thesis ───────────────────────────────────────────────────────────────────

@@ -243,7 +243,9 @@ def test_written_allocation_rows_carry_source_basis_and_frozen_pct(monkeypatch):
 
 def test_watchlist_failure_still_allocates_and_emails_the_picks(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)], wl_raises=True)
-    assert s.rc == 0
+    # WatchlistComputeGreen (2026-11-30): the crash now fails the lane (rc 1, failure
+    # email); the picks are still allocated and emailed first.
+    assert s.rc == 1
     assert "watchlist-entries" not in s.emails
     assert "24 shares" in s.emails["morning-action"]
     assert [r["ticker"] for r in s.written] == ["AAA"]
