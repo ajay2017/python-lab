@@ -218,7 +218,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
    - ~~FmpXcheckRailway~~ shipped 2026-11-30 `b25411fd` (live check: 12-01 09:45 scan log reads "earnings cross-check: ok")
    - WatchlistComputeGreen
    - ~~AnalysisHoldVsActTrim~~ + ~~AnalysisHeldWordClash~~ shipped 2026-11-30 `00cf78bd`
-   - ~~ReallocateUnsized~~ + GrowRrUndisclosed (c) shipped 2026-11-30 `f39544ca`; GrowRrUndisclosed (b), the Grow Today card note, next
+   - ~~ReallocateUnsized + GrowRrUndisclosed~~ shipped 2026-11-30 (`f39544ca` pointer, `dafdd2f8` card note + GrowClearedNoPicks)
    - ThesisReviewNoToday
    - EmailBodyBgStripped
    - BuyWindowSplit Part 0
