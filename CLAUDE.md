@@ -213,7 +213,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 
 **Last reconciled 2026-11-30.** Before acting on any item, `git log` it: items have been listed as open after they shipped. Full per-item detail: [docs/queue.md](docs/queue.md) (2026-11-30 verbatim snapshot of the old list, plus older snapshots); open bugs, one row each with exact fixes: [docs/bug-register.md](docs/bug-register.md); live checks still to see: [docs/live-checks.md](docs/live-checks.md).
 
-**Next (owner re-ranked by impact 2026-11-30 ~9 PM ET): (a) Batch A1 entry holds (item 2) → (b) GrowReadyUnsized + AfterCloseNoHold as one round (owner chose (a): hold Grow Today after the close like pre-open; planner first) → (c) the low rows ThesisReviewNoToday, EmailBodyBgStripped, BuyWindowSplit Part 0 as a tidy batch.** **Next session also: Signal calibration** ([docs/plans/signal-calibration.md](docs/plans/signal-calibration.md), Opus planner PROCEED WITH CHANGES 2026-11-30, not built): owner runs the Phase 0 read-only SQL (`docs/sql/readonly-signal-calibration-p0.sql`) and answers U1–U10; the lead commits the §7 pre-registration before any readout. Default slots (U9): Phase 2a retro readout right after A1 (for the ~12-15 sitting), Phase 1 capture between AfterCloseNoHold and A2, Phase 2 lenses after A2. No `COMPOSITE_WEIGHTS` change before ~mid-2027.
+**Next (owner re-ranked by impact 2026-11-30 ~9 PM ET): (a) ~~Batch A1 entry holds~~ shipped 2026-11-30 `82e7a30c` (A2 next in item 2's order) → (b) GrowReadyUnsized + AfterCloseNoHold as one round (owner chose (a): hold Grow Today after the close like pre-open; planner first) → (c) the low rows ThesisReviewNoToday, EmailBodyBgStripped, BuyWindowSplit Part 0 as a tidy batch.** **Next session also: Signal calibration** ([docs/plans/signal-calibration.md](docs/plans/signal-calibration.md), Opus planner PROCEED WITH CHANGES 2026-11-30, not built): owner runs the Phase 0 read-only SQL (`docs/sql/readonly-signal-calibration-p0.sql`) and answers U1–U10; the lead commits the §7 pre-registration before any readout. Default slots (U9): Phase 2a retro readout right after A1 (for the ~12-15 sitting), Phase 1 capture between AfterCloseNoHold and A2, Phase 2 lenses after A2. No `COMPOSITE_WEIGHTS` change before ~mid-2027.
 
 **Next (owner order 2026-11-30):**
 1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
@@ -225,7 +225,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
    - EmailBodyBgStripped
    - BuyWindowSplit Part 0
    - GrowReadyUnsized (+ ScorecardBudgetDash): Grow Today calls unsized picks "ready to enter" (logged 11-30, exact fix in the bug register)
-2. Batch A1 entry holds ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)), then A2. The trend hold likely binds from day one: tell the owner before deploy.
+2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then A2 ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
 4. LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 1 (after A2) / Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
 
