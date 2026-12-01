@@ -395,6 +395,7 @@ from stock_analyzer import coord_freshness
 from stock_analyzer import held_trim_owner
 from stock_analyzer import act_sell_mention
 from stock_analyzer import realloc_targets  # ReallocateUnsized: sized + 2:1 R:R Home reallocation targets
+from stock_analyzer import grow_rr_note   # GrowRrUndisclosed (b): per-card entry R:R note on Grow Today
 from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
 from stock_analyzer import sell_card_owner
@@ -11087,6 +11088,8 @@ if page == "🏠 Home":
                     else "#ef4444" if tone == "bear" else "#4b5563")
         _g_count = _g_view["count"]
         _g_subtitle = _g_view["subtitle"]
+        # GrowRrUndisclosed (b) / GrowClearedNoPicks: the cleared line's text comes from the view.
+        _g_cleared_html = _safe_html(_g_view["cleared_text"]) if _g_view["cleared_text"] else ""
 
         st.markdown(
             f"<div style='background:{_g_bg};border-left:4px solid {_g_bdr};"
@@ -11097,9 +11100,8 @@ if page == "🏠 Home":
                if lead_secs_ui and tone == "bull" and not _g_held else "")
             + (f"<div style='color:#fca5a5;font-size:0.78em;margin-top:4px'>{_safe_html(_g_subtitle)}</div>"
                if _g_subtitle else "")
-            + (f"<div style='color:#86efac;font-size:0.78em;margin-top:4px'>"
-               f"Cleared all 5 portfolio checks — vetted for entry.</div>"
-               if _g_view["show_cleared"] else "")
+            + (f"<div style='color:#86efac;font-size:0.78em;margin-top:4px'>{_g_cleared_html}</div>"
+               if _g_view["cleared_text"] else "")
             + f"</div>",
             unsafe_allow_html=True,
         )
@@ -11830,6 +11832,14 @@ if page == "🏠 Home":
             _bud_note = _budget_view.card_note(_sz, "pick", called=_bud_called)
             if _bud_note is not None:
                 st.caption("📐 " + _bud_note)
+            # GrowRrUndisclosed (b): until G-32 is enforced the card says when its entry
+            # R:R is below the 2:1 bar (display only).
+            _rr_note = grow_rr_note.card_note(_gp.get("entry_rr"))
+            if _rr_note is not None:
+                if _rr_note["kind"] == "warning":
+                    st.warning(_rr_note["text"])
+                else:
+                    st.caption(_rr_note["text"])
             _ac_cov = _ac_cov_map.get(str(_gp["ticker"]).upper())
             if _ac_cov and (_ac_cov.get("consensus_rating") or _ac_cov.get("avg_pt") is not None):
                 _ac_parts = []
@@ -12181,6 +12191,14 @@ if page == "🏠 Home":
             _bud_note = _budget_view.card_note(_sz, "add", called=_bud_called)
             if _bud_note is not None:
                 st.caption("📐 " + _bud_note)
+            # GrowRrUndisclosed (b): until G-32 is enforced the card says when its entry
+            # R:R is below the 2:1 bar (display only).
+            _rr_note_a = grow_rr_note.card_note(_ga.get("entry_rr"))
+            if _rr_note_a is not None:
+                if _rr_note_a["kind"] == "warning":
+                    st.warning(_rr_note_a["text"])
+                else:
+                    st.caption(_rr_note_a["text"])
             if _ga.get("sector_elevated_warning"):
                 st.caption(f"⚠️ {_ga['sector_elevated_warning']}")
             # Chunk 7: a news check that RAN and cleared says so (same wording as
@@ -48070,6 +48088,8 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 **When the macro calendar can't be read (since 2026-11-27).** If the calendar of CPI, jobs and Fed releases itself couldn't be built, Grow Today can't tell whether a release is due in the next 3 days, so it holds **every** new pick, ETF pick and add for the day (the header reads *(held)* and the banner says the macro-event calendar couldn't be read) rather than assume none is. **🔄 Refresh macro** re-reads the calendar, and the Brief also rebuilds on its own every 30 minutes in pre-market and market hours. A bear day keeps its own protection message. The 9:45 and 11:30 emails send no pick on such a run and the run is reported as failed (red status plus a failure email), the same as an unread market. A FRED outage alone does not count: the hand-checked release dates are the source for this check, so a FRED failure leaves the calendar readable. This is rare: it needs a fault inside the calendar build, not an ordinary data outage. The stop, deterioration and risk-off cards in 🔴 Act Today are not held, but the Brief's pre-event macro cards are quiet while the calendar can't be read.
 
 **When the trade journal can't be read (since 2026-11-28).** Grow Today never suggests buying back a name you sold today, and it learns which names those are from your trade journal. If the journal itself couldn't be read, it can't tell, so it holds **every** new pick, ETF pick and add for the day (the header reads *(held)* and the banner says the journal couldn't be read) rather than assume you sold nothing. 🏠 Home re-reads the journal each time it reloads, so the picks return on the first reload that can read it. A bear day keeps its own protection message, and the 9:45 and 11:30 emails send no pick on such a run and report it as failed (red status plus a failure email).
+
+**Entry R:R on a Grow Today card (since 2026-11-30).** Grow Today doesn't hold a pick or add for a poor reward-to-risk yet: its 2:1 R:R rule is still being measured before it is enforced. Until then a card says so when its entry R:R (price, stop and base target, the same read 📈 Analysis uses, as of this Grow Today build; Analysis re-reads the price, so a name near 2:1 can differ there later in the day) is below 2:1 — an amber *"⚠️ Entry R:R 0.6:1 is below the 2:1 bar 📋 Watchlist and 📈 Analysis apply …"* — or has no upside to its target; a grey line says when it couldn't be measured. When any card shows such a line, the header's *"Cleared all 5 portfolio checks"* adds *"Entry R:R isn't one of these checks yet; see each card."* On a day with no picks or adds that header line doesn't show at all.
 
 **Portfolio beta (since 2026-11-26).** When your book's beta is above 1.4 and a candidate's own beta is above 1.8, Grow Today doesn't open it: it shows under **"⛔ Portfolio beta"** with both numbers and no size, the same hold the 📋 Watchlist applies, and it clears when the book's beta is back at or under 1.4. An add to a high-beta name you hold is paused the same way. If one of the two betas couldn't be read and the other is already over its line, the name shows under **"⏸ Beta couldn't be checked"** instead of being sized: a reason to pause, not a green light. Neither appears in the morning or 11:30 emails. **A holding that couldn't be priced (since 2026-11-27).** If one of your holdings has no price today, its sector's weight reads low, so Grow Today holds every new pick and add in that sector under **"⏸ Sector weight incomplete"** (or in every sector when the app can't tell the holding's sector), naming the holding and what clears it; both emails carry one line about it. A real sector-cap breach still shows as its own suppression first.
 

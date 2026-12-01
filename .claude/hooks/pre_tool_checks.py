@@ -1512,6 +1512,11 @@ _GATE_FILES = {
     "stock_analyzer/earnings_xcheck.py",
     # Added 2026-11-30 (ReallocateUnsized, docs/plans/2026-11-30-fix-specs.md §3): decides which Grow Today names the 🏠 Act Today weak-large trim card names as a reallocation target (sized today and entry R:R at or above RR_ENTRY_MIN); a wrong call names a buy the app won't size or that fails the 2:1 bar.
     "stock_analyzer/realloc_targets.py",
+    # Added 2026-11-30 (GrowRrUndisclosed (b), docs/plans/2026-11-30-fix-specs.md §8; Opus
+    # review): decides against RR_ENTRY_MIN whether a 🏠 Grow Today buy card says its entry
+    # R:R is below the 2:1 bar, and feeds tone_freshness.grow_header_view's header line; a
+    # wrong call hides a poor-R:R warning on a buy or puts one on a good entry.
+    "stock_analyzer/grow_rr_note.py",
     # Added 2026-10-02 (review M4, owner decision): this hook is the single
     # choke-point enforcing every gate above -- Critical #2 (the push-gate
     # marker bug) shipped here and took 3 implementation rounds to fully

@@ -171,12 +171,14 @@ def test_grow_header_view_held_bull_flat_bear():
     assert held["held"] is True and held["count"] == " (held)" and held["show_cleared"] is False
     assert "held" in held["subtitle"]
     bull = tf.grow_header_view({"new_picks": [1], "add_positions": []}, "bull")
-    assert bull == {"held": False, "count": " (1 setup)", "subtitle": "", "show_cleared": True}
+    assert bull == {"held": False, "count": " (1 setup)", "subtitle": "", "show_cleared": True,
+                    "cleared_text": "Cleared all 5 portfolio checks — vetted for entry."}
     assert tf.grow_header_view({"new_picks": [1, 2]}, "flat")["count"] == " (2 setups)"
     assert "elevated caution" in tf.grow_header_view({}, "flat")["subtitle"]
     assert "protect capital" in tf.grow_header_view({}, "bear")["subtitle"]
     assert tf.grow_header_view({}, "flat")["count"] == ""
-    assert tf.grow_header_view(None, "bull")["show_cleared"] is True
+    # GrowClearedNoPicks (2026-11-30): no setup, no "Cleared all 5 portfolio checks".
+    assert tf.grow_header_view(None, "bull")["show_cleared"] is False
 
 
 @pytest.mark.parametrize("ctx", [
