@@ -34690,7 +34690,8 @@ elif page == "📒 Trade Journal":
                         except Exception:
                             _b = None
                     if _b is None:
-                        _draft_inputs = _ta_auth.build_authoring_inputs()
+                        _draft_inputs = _ta_auth.build_authoring_inputs(
+                            as_of=_today_et().isoformat())
                     else:
                         # Shared extractor — same bundle-key handling as the F-1
                         # review path, so authoring and review can't drift.
@@ -34703,7 +34704,9 @@ elif page == "📒 Trade Journal":
                                 "band":      (_b.get("rec") or {}).get("label"),
                             },
                             fundamentals=_ev["fundamentals"],
-                            catalyst={"next_earnings_date": _b.get("earnings")},
+                            # ThesisReviewNoToday: the resolved earnings date (a passed
+                            # or unconfirmed one reads as a note), not Yahoo's raw date.
+                            catalyst=_ta_auth.authoring_catalyst(_b, _today_et()),
                             news_headlines=_ev["news_headlines"],
                             technical=_ev["technical"],
                             regime={
@@ -34711,6 +34714,7 @@ elif page == "📒 Trade Journal":
                                 "bear": "market trending down",
                                 "flat": "mixed / range-bound market",
                             }.get(st.session_state.get("_market_tone_cache")),
+                            as_of=_today_et().isoformat(),
                         )
                     _draft_res = _ta_auth.draft_thesis(_tj_tk_draft, _draft_inputs, _ai_key_draft)
                 if _draft_res and _draft_res.get("draft"):
@@ -49511,6 +49515,8 @@ elif page == "🧠 AI Insights":
                                     fundamentals=_ev["fundamentals"],
                                     news_headlines=_ev["news_headlines"],
                                     analyst_consensus=_ac_consensus,
+                                    as_of=_today_et().isoformat(),
+                                    earnings=_ta.earnings_view(_held_bundle, _today_et()),
                                 )
                                 # DQ-TSLA duplicate-press guard: same ticker + same evidence hash
                                 # already reviewed today (saved row, or this session's last save when

@@ -82,6 +82,10 @@ _SAMPLE_THESIS = ("I own SAMPLE because its subscription revenue keeps growing "
                   "above 15% a year while margins widen, so I expect the "
                   "earnings power to compound for several years.")
 _SAMPLE_THESIS_EVIDENCE = {
+    # ThesisReviewNoToday: a FIXED date and calendar line (never today's), so the
+    # sample prompt, and the golden built from the same formatter, stay stable.
+    "as_of": "2026-10-12",
+    "earnings": {"date_text": "2026-10-28", "urgency": "soon", "note": None},
     "technical": {"above_sma50": False, "rsi": 41.0, "momentum_1m_pct": -6.3},
     "fundamentals": {"revenue_growth": 11.2, "profit_margin": 18.4,
                      "earnings_trend": "decelerating"},

@@ -230,6 +230,7 @@ def test_build_review_inputs_all_none_defaults():
     assert result == {
         "technical": {}, "fundamentals": {}, "news_headlines": [],
         "last_earnings": {}, "analyst_consensus": {},
+        "as_of": None, "earnings": {},
     }
 
 
@@ -392,6 +393,7 @@ def test_build_authoring_inputs_all_none_defaults():
     assert result == {
         "company_name": None, "sector": None, "engine": {}, "fundamentals": {},
         "catalyst": {}, "news_headlines": [], "technical": {}, "regime": None,
+        "as_of": None,
     }
 
 

@@ -3425,6 +3425,8 @@ def _run_thesis(now_et, force: bool) -> int:
                 fundamentals=ev["fundamentals"],
                 news_headlines=ev["news_headlines"],
                 analyst_consensus=_ac_cons_cron,
+                as_of=today.isoformat(),
+                earnings=_ta.earnings_view(held_data.get(ticker, {}), today),
             ),
         })
 

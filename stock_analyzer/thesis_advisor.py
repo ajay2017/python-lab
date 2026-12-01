@@ -22,7 +22,7 @@ import hashlib
 import json
 from datetime import date, datetime, timezone
 
-from stock_analyzer import llm
+from stock_analyzer import earnings_date, llm
 from stock_analyzer.constants import (
     LLM_REQUEST_TIMEOUT_SEC,
     COMPOSITE_STRONG_BUY,
@@ -51,6 +51,7 @@ Rules:
 - WEAKENING: some evidence contradicts; not yet decisive. Use this when signals are mixed.
 - BROKEN: evidence materially contradicts the key condition the investor stated, or the core premise has clearly reversed.
 - Be conservative: default to WEAKENING when uncertain. BROKEN requires a clear, specific contradiction.
+- Dates: compare every date named in the thesis or the evidence with today's date. A date before today has passed: never call it upcoming; say whether the evidence shows the event happened. If the earnings calendar line says the next date is unconfirmed, say that rather than naming a date.
 - Do not recommend buying, selling, or any portfolio action. Observation only.
 - Do not add disclaimers. Plain language. No bullet points. Prose only.
 - End your response with exactly one verdict line on its own:
@@ -59,12 +60,70 @@ Rules:
     Verdict: BROKEN"""
 
 
+_NEXT_DATE_URGENCIES = ("imminent", "soon", "ahead")
+
+
+def earnings_view(bundle, today) -> "dict | None":
+    """{"date_text", "urgency", "note"} from the bundle's resolved earnings
+    (`earnings_date.display(earnings_date.raw_resolved(bundle), today)`) for the review
+    prompt's earnings-calendar line; None when the bundle carries no resolution or the
+    read fails (the prompt then prints no line). Never raises."""
+    try:
+        res = earnings_date.raw_resolved(bundle)
+        if res is None:
+            return None
+        v = earnings_date.display(res, today)
+        return {"date_text": v["date_text"], "urgency": v["urgency"], "note": v["note"]}
+    except Exception:
+        return None
+
+
+def authoring_catalyst(bundle, today) -> "dict | None":
+    """The draft prompt's catalyst dict from the same resolution: `next_earnings_date`
+    is set only for a real upcoming date (never Yahoo's raw date, never one that has
+    passed); `note` carries the reported / unconfirmed line. None when unresolved.
+    Never raises."""
+    try:
+        v = earnings_view(bundle, today)
+        if v is None:
+            return None
+        nxt = v["date_text"] if v["urgency"] in _NEXT_DATE_URGENCIES else None
+        return {"next_earnings_date": nxt, "note": v["note"]}
+    except Exception:
+        return None
+
+
+def _earnings_calendar_text(earnings) -> "str | None":
+    """The text after 'Earnings calendar:' for the review prompt, or None for no line.
+    'next report <date>' only for a real upcoming date; a passed / failed read says the
+    next date is unconfirmed (the system prompt's Dates rule keys on that word)."""
+    if not isinstance(earnings, dict):
+        return None
+    urgency, note = earnings.get("urgency"), earnings.get("note")
+    dt = earnings.get("date_text")
+    if urgency in _NEXT_DATE_URGENCIES and dt and dt not in ("—", "-"):
+        return f"next report {dt}."
+    if urgency == "unconfirmed" and note:
+        return f"next date unconfirmed ({note})."
+    if urgency in ("reported", "none") and note:
+        return f"{note}."
+    return None
+
+
 def _format_prompt(ticker: str, user_thesis: str, inputs: dict) -> str:
     lines = [
         f"Ticker: {ticker}",
         f"\nOriginal investment thesis:\n\"{user_thesis}\"",
         "\nCurrent evidence:",
     ]
+
+    # ThesisReviewNoToday: today's date first, so a date named in the thesis can be
+    # compared with it; the earnings-calendar line carries the resolved state.
+    if inputs.get("as_of"):
+        lines.append(f"Today's date: {inputs['as_of']} (US Eastern).")
+    _cal = _earnings_calendar_text(inputs.get("earnings"))
+    if _cal:
+        lines.append(f"Earnings calendar: {_cal}")
 
     tech = inputs.get("technical", {})
     if tech:
@@ -164,6 +223,8 @@ def build_review_inputs(
     news_headlines: list[str] | None = None,
     last_earnings: dict | None = None,
     analyst_consensus: dict | None = None,
+    as_of: str | None = None,
+    earnings: dict | None = None,
 ) -> dict:
     """
     Assemble the structured evidence package passed to review_thesis().
@@ -178,6 +239,8 @@ def build_review_inputs(
     analyst_consensus keys (all optional):
         consensus_rating (str), avg_pt (float), n_firms (int), as_of (str),
         thesis (list[str]) — newest saved coverage row from analyst_coverage table
+    as_of: today's ET date (ISO string); None prints no date line
+    earnings: earnings_view() output (date_text / urgency / note); None prints no line
     """
     return {
         "technical":         technical         or {},
@@ -185,6 +248,8 @@ def build_review_inputs(
         "news_headlines":    news_headlines     or [],
         "last_earnings":     last_earnings      or {},
         "analyst_consensus": analyst_consensus  or {},
+        "as_of":             as_of,
+        "earnings":          earnings           or {},
     }
 
 
@@ -458,6 +523,7 @@ Rules:
 - No price targets. No probabilities or odds of success. No buy/sell/hold language. No gate or score values.
 - Plain language. No preamble, no disclaimer, no bullet points. Prose only.
 - Keep it under 500 characters.
+- Today's date is given; name a catalyst date only if it is today or later.
 - End with exactly one sentence starting "Breaks if "."""
 
 
@@ -469,6 +535,8 @@ def _format_authoring_prompt(ticker: str, inputs: dict) -> str:
         lines.append(f"Sector: {inputs['sector']}")
 
     lines.append("\nEvidence available:")
+    if inputs.get("as_of"):
+        lines.append(f"Today's date: {inputs['as_of']} (US Eastern).")
 
     eng = inputs.get("engine", {})
     if eng:
@@ -542,6 +610,7 @@ def build_authoring_inputs(
     news_headlines: list[str] | None = None,
     technical: dict | None = None,
     regime: str | None = None,
+    as_of: str | None = None,
 ) -> dict:
     """
     Assemble the structured evidence package passed to draft_thesis().
@@ -557,8 +626,10 @@ def build_authoring_inputs(
     technical keys (all optional, labelled to the LLM as entry timing only):
         above_sma50 (bool), rsi (float), momentum_1m_pct (float)
     regime: short market-regime tag string
+    as_of: today's ET date (ISO string); None prints no date line
     """
     return {
+        "as_of":          as_of,
         "company_name":   company_name,
         "sector":         sector,
         "engine":         engine         or {},
