@@ -377,6 +377,21 @@ def _fmt_first_emailed(iso) -> str:
         return ""
 
 
+def _dark_shell(inner_html: str) -> str:
+    """Wrap a dark-themed email's content in a full-width table cell carrying the
+    page background. Yahoo / Gmail strip or override <body> styling (the
+    db-outage email's docstring explains), leaving near-white text on white;
+    `bgcolor` on a table cell survives where <body> styles don't."""
+    return (
+        '<!DOCTYPE html><html><body style="margin:0;padding:0;background:#0c0a09">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'bgcolor="#0c0a09" style="background:#0c0a09"><tr><td style="padding:20px">'
+        '<div style="max-width:640px;margin:0 auto">'
+        + inner_html +
+        '</div></td></tr></table></body></html>'
+    )
+
+
 def render_alert_email(
     alerts: list[dict],
     built_at: str,
@@ -607,7 +622,7 @@ def render_alert_email(
                   if resend_reason is not None else
                   "You receive this only when the set changes.")
 
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
         <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;font-weight:700;margin-bottom:4px">
           DRISHTA · Protective Alerts
@@ -627,7 +642,7 @@ def render_alert_email(
           unaccounted stock split, not a protective action. {_send_rule}
         </div>
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
@@ -636,7 +651,7 @@ def render_test_email(n_alerts: int, built_at: str) -> tuple[str, str]:
     without waiting for a real protective trigger. Includes today's computed count
     so it also confirms the engine ran."""
     subject = "DRISHTA · alerts pipeline test — delivery OK"
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif">
         <div style="color:#f9fafb;font-size:18px;font-weight:700">DRISHTA · Pipeline Test</div>
         <div style="color:#22c55e;font-size:14px;margin-top:10px">
@@ -653,7 +668,7 @@ def render_test_email(n_alerts: int, built_at: str) -> tuple[str, str]:
           Sent by a manual test run · built {_html.escape(_fmt_built_at(built_at))} ET. No action needed.
         </div>
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
@@ -756,7 +771,7 @@ def render_pullback_email(pb: dict, built_at: str) -> tuple[str, str]:
                      + (f" ({_html.escape(str(sev))})." if sev else "."))
     exposed_line = ("Most exposed: " + _html.escape(", ".join(exposed))) if exposed else ""
 
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif">
         <div style="color:#f9fafb;font-size:18px;font-weight:700">DRISHTA · Pullback Today</div>
         <div style="border-left:4px solid #f87171;background:#1c1917;border-radius:0 6px 6px 0;
@@ -777,7 +792,7 @@ def render_pullback_email(pb: dict, built_at: str) -> tuple[str, str]:
           Sent once per qualifying down-day · built {_html.escape(_fmt_built_at(built_at))} ET.
         </div>
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
@@ -843,7 +858,7 @@ def render_buy_picks_email(picks: list[dict], built_at: str) -> tuple[str, str]:
           {_cap_note}
         </div>""")
 
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
         <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;font-weight:700;margin-bottom:4px">
           DRISHTA · New Positions to Initiate
@@ -861,7 +876,7 @@ def render_buy_picks_email(picks: list[dict], built_at: str) -> tuple[str, str]:
           set of setups changes; silence means nothing cleared the bar.
         </div>
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
@@ -1127,7 +1142,7 @@ def render_daily_action_email(
                         if exits_rechecked else
                         "Exit signals\n          shown above are from the 8am premarket run;")
 
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
         <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;
                     font-weight:700;margin-bottom:2px">DRISHTA · Morning Action Brief</div>
@@ -1148,7 +1163,7 @@ def render_daily_action_email(
         </div>
         {_budget_save_failed_footer(budget)}
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
@@ -1282,7 +1297,7 @@ def render_intraday_entry_email(
             '<div style="font-family:Arial,Helvetica,sans-serif;color:#fbbf24;font-size:12px;'
             'margin:10px 0 0 0">' + "<br>".join(_ex_lines) + "</div>")
 
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
         <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;
                     font-weight:700;margin-bottom:2px">DRISHTA · Intraday Entry Window</div>
@@ -1306,7 +1321,7 @@ def render_intraday_entry_email(
           Advisory only — you place the trade. Original morning entry zone shown for reference.
         </div>
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
@@ -1619,7 +1634,7 @@ def render_watchlist_entries_email(
         for ln in email_footer_lines(entry_run)
     )
 
-    body = f"""<!DOCTYPE html><html><body style="background:#0c0a09;padding:20px;margin:0">
+    body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
         <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;font-weight:700;margin-bottom:4px">
           DRISHTA · Watchlist Ready to Enter
@@ -1643,7 +1658,7 @@ def render_watchlist_entries_email(
           {_entry_footer_html}
         </div>
       </div>
-    </body></html>"""
+    """)
     return subject, body
 
 
