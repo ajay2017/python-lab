@@ -213,6 +213,8 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 
 **Last reconciled 2026-11-30.** Before acting on any item, `git log` it: items have been listed as open after they shipped. Full per-item detail: [docs/queue.md](docs/queue.md) (2026-11-30 verbatim snapshot of the old list, plus older snapshots); open bugs, one row each with exact fixes: [docs/bug-register.md](docs/bug-register.md); live checks still to see: [docs/live-checks.md](docs/live-checks.md).
 
+**Next (owner re-ranked by impact 2026-11-30 ~9 PM ET): (a) Batch A1 entry holds (item 2) → (b) GrowReadyUnsized + AfterCloseNoHold as one round (owner chose (a): hold Grow Today after the close like pre-open; planner first) → (c) the low rows ThesisReviewNoToday, EmailBodyBgStripped, BuyWindowSplit Part 0 as a tidy batch.**
+
 **Next (owner order 2026-11-30):**
 1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
    - ~~FmpXcheckRailway~~ shipped 2026-11-30 `b25411fd` (live check: 12-01 09:45 scan log reads "earnings cross-check: ok")
