@@ -326,6 +326,8 @@ _GATE_MODULES = [
     # entry-holds Batch A1 (2026-11-30): the two new gate modules (decision-bearing, pure)
     "stock_analyzer.trend_hold",
     "stock_analyzer.corr_add_unread",
+    # round (b) C1 (2026-12-01): the trading-day phase Grow Today's after-close hold reads
+    "stock_analyzer.session_phase",
 ]
 
 

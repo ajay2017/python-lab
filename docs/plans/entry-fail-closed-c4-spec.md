@@ -69,7 +69,7 @@ No existing constant changes value; the only new one is U1's alias.
 | Pre-open: Home 08:00, page 08:20 | same session, 20 min | Home's read, labelled "the last session's move (Wed Nov 25)" |
 | Home 09:20, page 09:35 | other_session | live (today's) |
 | Home 10:00, page 14:00 | aged | live; "Home's read from 10:00 AM ET is over 30 minutes old" |
-| Home 15:00, page 16:30 (after close) | aged | live = the closing move |
+| Home 15:00, page 16:30 (after close) | aged | live = the closing move (**amended 2026-12-01, round (b) C1:** the tone read is still the closing move, but 🏠 Grow Today is now held after the close like pre-open, `tone_not_today` phase `after_close`; 📋 Watchlist / 📈 Analysis unchanged until BuyWindowSplit 2d) |
 | Sat: Home 10:00, page 10:20 / 10:31 | same session (Fri) | Home's read / live (still Friday's move) |
 | Thanksgiving Thu 11-26 | session Wed 11-25 | as the weekend |
 | Fri 11-27 early close: Home 12:50, page 13:10 | same session, 20 min | Home's read |

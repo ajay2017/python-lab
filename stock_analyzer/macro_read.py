@@ -63,6 +63,7 @@ def grow_hold(tone_hold=None) -> dict:
     reason = unread_reason()
     clears = "when the macro calendar is read again"
     session = None
+    extra = {}
     tail = ""
     if isinstance(tone_hold, dict) and tone_hold.get("check") == _tf.CHECK_NOT_TODAY:
         t_clears = tone_hold.get("clears_when")
@@ -70,6 +71,8 @@ def grow_hold(tone_hold=None) -> dict:
             tail = f", and {t_clears}"
             clears = f"{clears}{tail}"
         session = tone_hold.get("session")
+        if tone_hold.get("phase"):
+            extra = {"phase": tone_hold["phase"]}      # round (b) C1: which time condition
     return {
         "check": CHECK_UNREAD,
         "reason": reason,
@@ -78,6 +81,7 @@ def grow_hold(tone_hold=None) -> dict:
                    f"Today can't tell whether a CPI, jobs or Fed release is due in "
                    f"the next {MACRO_IMMINENT_DAYS} days. They return {clears}."),
         "session": session,
+        **extra,
     }
 
 

@@ -1529,6 +1529,13 @@ _GATE_FILES = {
     # R:R is below the 2:1 bar, and feeds tone_freshness.grow_header_view's header line; a
     # wrong call hides a poor-R:R warning on a buy or puts one on a good entry.
     "stock_analyzer/grow_rr_note.py",
+    # Added 2026-12-01 (round (b) C1, docs/plans/grow-not-buying-day.md section 1.1): the ONE
+    # definition of pre-open / open / after-close / closed-day (open from SESSION_OPEN, close
+    # from trade_entry_checks.session_hours) that Grow Today's after-close hold
+    # (tone_freshness._not_today_hold) agrees with, and when a Home Brief built in one phase
+    # is rebuilt in the next; a wrong call lets Grow Today call entries after the close, or
+    # holds them during the session.
+    "stock_analyzer/session_phase.py",
     # Added 2026-10-02 (review M4, owner decision): this hook is the single
     # choke-point enforcing every gate above -- Critical #2 (the push-gate
     # marker bug) shipped here and took 3 implementation rounds to fully

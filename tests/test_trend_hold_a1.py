@@ -731,7 +731,7 @@ def test_grow_hold_banner_and_clears_text():
     assert "Clears on the first day after an S&P 500 close that reads Steady or Rising." in h["banner"]
     assert th.grow_hold(CLEAR_S) is None and th.grow_hold(None) is None
     u = th.grow_hold(UNKNOWN_S)
-    assert u["check"] == "trend_unread" and "re-checked every time you open this page" in u["banner"]
+    assert u["check"] == "trend_unread" and "re-checked within a few minutes when you open this page" in u["banner"]
 
 
 def test_banner_titles_bodies_and_name_counts():
@@ -748,7 +748,7 @@ def test_banner_titles_bodies_and_name_counts():
     assert u["title"] == "Market trend couldn't be read — new entries held"
     assert "2 names would otherwise be Ready: AAA, BBB." in u["body"]
     assert u["body"].endswith("Clears when the S&P 500 trend can be read — re-checked "
-                              "every time you open this page.")
+                              "within a few minutes when you open this page.")
     assert th.banner(CLEAR_S, ["AAA"]) is None and th.banner(None, ["AAA"]) is None
 
 

@@ -148,7 +148,9 @@ def test_hold_is_json_safe_strings_only(ctx, day):
     h = tf.grow_entry_hold(ctx, day)
     assert json.loads(json.dumps(h)) == h
     assert all(v is None or isinstance(v, str) for v in h.values())
-    assert set(h) == {"check", "reason", "clears_when", "banner", "session"}
+    base = {"check", "reason", "clears_when", "banner", "session"}
+    # round (b) C1: a tone_not_today hold also carries its `phase`
+    assert set(h) == (base | {"phase"} if h["check"] == "tone_not_today" else base)
 
 
 def test_grow_entry_hold_never_raises_and_fails_closed():
@@ -753,7 +755,8 @@ def test_pin_synth_signature_carries_the_session_and_schema_has_the_c4b_reason()
     # C4m bumped the version to 38 and prepended its reason; C4b's reason stays in the line.
     assert "was 37: Grow Today carries entry_hold" in _APP_SRC
     sig = _APP_SRC[_APP_SRC.index("_synth_sig = ("):][:2600]
-    assert "session_label.price_move_session(_now_et())" in sig
+    # round (b) C1: one clock (`_sig_now = _now_et()`, just above) feeds both time terms
+    assert "session_label.price_move_session(_sig_now)" in sig
 
 
 def test_pin_pacing_disclosures_pass_the_hold_to_the_labels():
@@ -803,7 +806,11 @@ def test_redeploy_hold_saturday_thanksgiving_and_after_hours():
     assert "market is closed today" in sat["reason"] and sat["clears_when"] == "on Mon Nov 30 after the open"
     tg = tf.redeploy_grow_hold(None, _ts(_et(2026, 11, 26, 11, 0)), date(2026, 11, 26))
     assert "Wed Nov 25" in tg["reason"]
-    assert tf.redeploy_grow_hold(None, _ts(_et(2026, 11, 25, 16, 30)), date(2026, 11, 25)) is None
+    # round (b) C1 (AfterCloseNoHold): a read from after the close is no longer free to act on
+    ac = tf.redeploy_grow_hold(None, _ts(_et(2026, 11, 25, 16, 30)), date(2026, 11, 25))
+    assert ac["check"] == "tone_not_today" and ac["phase"] == "after_close"
+    assert ac["clears_when"] == "on Fri Nov 27 after the open"
+    assert tf.redeploy_grow_hold(None, _ts(_et(2026, 11, 25, 15, 59, 59)), date(2026, 11, 25)) is None
 
 
 def test_redeploy_hold_reuses_the_same_wording_as_grow_entry_hold():
@@ -901,9 +908,18 @@ def test_adds_held_label_for_the_other_day_variant_is_not_the_opens_wording():
     assert hold_reasons.adds_paused_label("flat", 2, pre) == "Adds held until the market opens (2)"
 
 
-def test_same_day_after_close_and_early_close_afternoon_are_not_held():
-    assert tf.grow_entry_hold(_mc(_et(2026, 11, 25, 16, 30)), date(2026, 11, 25)) is None
-    assert tf.grow_entry_hold(_mc(_et(2026, 11, 27, 13, 10)), date(2026, 11, 27)) is None
+def test_same_day_after_close_and_early_close_afternoon_are_held():
+    # AfterCloseNoHold (round (b) C1, owner fix (a) 2026-11-30) reversed the old "not held
+    # after the close" pin: a read from a session that has closed is held like a pre-open one.
+    h = tf.grow_entry_hold(_mc(_et(2026, 11, 25, 16, 30)), date(2026, 11, 25))
+    assert h["check"] == "tone_not_today" and h["phase"] == "after_close"
+    assert h["clears_when"] == "on Fri Nov 27 after the open"
+    h = tf.grow_entry_hold(_mc(_et(2026, 11, 27, 13, 10)), date(2026, 11, 27))
+    assert h["check"] == "tone_not_today" and h["phase"] == "after_close"
+    assert h["clears_when"] == "on Mon Nov 30 after the open"
+    # the session itself (before the close) is still free to act on
+    assert tf.grow_entry_hold(_mc(_et(2026, 11, 25, 15, 59, 59)), date(2026, 11, 25)) is None
+    assert tf.grow_entry_hold(_mc(_et(2026, 11, 27, 12, 59, 59)), date(2026, 11, 27)) is None
 
 
 def test_preopen_bear_read_takes_the_bear_branch_and_still_writes_its_g23_row():
@@ -929,7 +945,11 @@ def test_stale_not_today_home_hold_is_dropped_when_the_page_has_a_post_open_read
     assert _HOME_NOT_TODAY["check"] == "tone_not_today"
     assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 25, 10, 0)), _D) is None
     assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 25, 9, 30, 0)), _D) is None
-    assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 25, 16, 30)), _D) is None
+    assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 25, 15, 59, 59)), _D) is None
+    # round (b) C1: from the close on, the page's own after-close hold replaces the stale
+    # pre-open Home hold (its "after the 9:30 AM ET open" is no longer true)
+    late = tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 25, 16, 30)), _D)
+    assert late["phase"] == "after_close" and late["clears_when"] == "on Fri Nov 27 after the open"
 
 
 def test_not_today_home_hold_stands_against_a_pre_open_or_unusable_page_read():
@@ -939,8 +959,11 @@ def test_not_today_home_hold_stands_against_a_pre_open_or_unusable_page_read():
     assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, None, _D) is _HOME_NOT_TODAY
     assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(datetime(2026, 11, 25, 10, 0)),
                                  _D) is _HOME_NOT_TODAY
-    # a post-open read of ANOTHER day is not "a post-open read of today"
-    assert tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 24, 15, 0)), _D) is _HOME_NOT_TODAY
+    # a post-open read of ANOTHER day is not "a post-open read of today": the page's own
+    # hold (round (b) C1: phase earlier_day, differs from Home's pre_open) says so
+    other = tf.redeploy_grow_hold(_HOME_NOT_TODAY, _ts(_et(2026, 11, 24, 15, 0)), _D)
+    assert other["check"] == "tone_not_today" and other["phase"] == "earlier_day"
+    assert other["clears_when"] == tf.CLEARS_READ_AGAIN
 
 
 def test_home_tone_unread_hold_always_passes_through():

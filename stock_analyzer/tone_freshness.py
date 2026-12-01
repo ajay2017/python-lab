@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 from stock_analyzer import grow_rr_note
 from stock_analyzer import session_label
+from stock_analyzer import session_phase
 from stock_analyzer.data import is_trading_day
 from stock_analyzer.constants import TONE_HOME_READ_MAX_AGE_MINUTES
 
@@ -226,9 +227,19 @@ def tone_unread(market_context) -> bool:
     return False
 
 
-def _unread_hold() -> dict:
+def _unread_hold(also=None) -> dict:
+    """The `tone_unread` hold.  ``also`` is the time hold (`_not_today_hold`) that would
+    ALSO hold the day (before the open, on a closed day, or after the close): its clears
+    are merged ("once the S&P 500 read succeeds, and on Wed Dec 2 after the open") so the
+    banner never says the picks return the moment the read succeeds when they wouldn't.
+    The unread hold still binds; a merged one also carries the time hold's ``phase``."""
     reason = unread_reason()
     clears = "once the S&P 500 read succeeds"
+    extra = {}
+    if (isinstance(also, dict) and also.get("check") == CHECK_NOT_TODAY
+            and also.get("phase") in _MERGED_PHASES and also.get("clears_when")):
+        clears = f"{clears}, and {also['clears_when']}"
+        extra = {"phase": also["phase"]}
     return {
         "check": CHECK_UNREAD,
         "reason": reason,
@@ -236,22 +247,53 @@ def _unread_hold() -> dict:
         "banner": (f"⏸ New picks, ETF picks and adds are held: {reason}, so Grow "
                    f"Today can't tell a flat day from a falling one. They return {clears}."),
         "session": None,
+        **extra,
     }
 
 
 CLEARS_READ_AGAIN = "when the market move is read again"
 
+# `phase` on a `tone_not_today` hold (round (b) C1): which time condition holds the day.
+PHASE_PRE_OPEN = "pre_open"
+PHASE_AFTER_CLOSE = "after_close"
+PHASE_CLOSED_DAY = "closed_day"
+PHASE_EARLIER_DAY = "earlier_day"
+# The phases whose clears an unread hold merges ("earlier_day" clears are just "read again").
+_MERGED_PHASES = (PHASE_PRE_OPEN, PHASE_AFTER_CLOSE, PHASE_CLOSED_DAY)
 
-def _not_today_hold(read_et, today_d) -> "dict | None":
+
+def _not_today_hold(read_et, today_d, now_et=None) -> "dict | None":
     """The `tone_not_today` hold for a read taken at `read_et` (an aware ET
     datetime) when the Brief is for `today_d`, or None when the read is from
-    today's own session.  ONE wording helper for Grow Today's hold and the
-    redeploy headline's deferral (`redeploy_grow_hold`)."""
+    today's own session and today's session hasn't closed.  ONE wording helper
+    for Grow Today's hold and the redeploy headline's deferral (`redeploy_grow_hold`).
+
+    AfterCloseNoHold (owner fix (a), 2026-11-30): a read from today's session is held
+    from the session close on (`session_phase.session_close`: 16:00 ET, or the half-day
+    close), exactly as before the open.  The close is judged on `now_et` when it is an
+    aware datetime, else on the read's own time (the cron and Home stamp the read at
+    build time).  Every hold carries a ``phase``.  RAISES when the calendar can't give
+    today's close: the callers fail CLOSED."""
     is_today, sess = session_label.price_move_session(read_et)
     if is_today and sess == today_d:
-        return None
+        t = now_et.astimezone(_ET) if _aware(now_et) else read_et
+        if t < session_phase.session_close(today_d):
+            return None
+        nxt = _next_session_after(today_d)
+        reason = "today's session has closed"
+        clears = (f"on {_day_text(nxt)} after the open" if nxt is not None
+                  else "at the next session's open")
+        return {
+            "check": CHECK_NOT_TODAY,
+            "reason": reason,
+            "clears_when": clears,
+            "banner": f"⏸ No new picks, ETF picks or adds yet: {reason}. They return {clears}.",
+            "session": sess.isoformat(),
+            "phase": PHASE_AFTER_CLOSE,
+        }
     sess_text = _day_text(sess) if isinstance(sess, date) else "an earlier session"
     read_day = read_et.date()
+    phase = PHASE_EARLIER_DAY
     if read_day != today_d:
         # A read dated before (or, across a midnight-straddling build, after)
         # `today`: its move is another day's, whatever the clock says now.
@@ -262,7 +304,9 @@ def _not_today_hold(read_et, today_d) -> "dict | None":
     elif is_trading_day(today_d):
         reason = f"today's session hasn't opened yet — the latest move is {sess_text}'s"
         clears = f"after the {_open_text()} open"
+        phase = PHASE_PRE_OPEN
     else:
+        phase = PHASE_CLOSED_DAY
         nxt = _next_session_after(today_d)
         reason = f"the market is closed today — the latest move is {sess_text}'s"
         clears = (f"on {_day_text(nxt)} after the open" if nxt is not None
@@ -273,10 +317,11 @@ def _not_today_hold(read_et, today_d) -> "dict | None":
         "clears_when": clears,
         "banner": f"⏸ No new picks, ETF picks or adds yet: {reason}. They return {clears}.",
         "session": sess.isoformat() if isinstance(sess, date) else None,
+        "phase": phase,
     }
 
 
-def redeploy_grow_hold(home_grow_hold, tone_state, today) -> "dict | None":
+def redeploy_grow_hold(home_grow_hold, tone_state, today, now_et=None) -> "dict | None":
     """The Grow Today hold the redeploy headline defers to (owner rule #14: the
     headline defers to Grow Today).  `home_grow_hold` (🏠 Home's Brief
     `grow_today["entry_hold"]`) when it is a dict; else, when `tone_state` is an
@@ -284,13 +329,18 @@ def redeploy_grow_hold(home_grow_hold, tone_state, today) -> "dict | None":
     the same `tone_not_today` hold Grow Today would make from that read; else None
     (an unavailable tone has its own "couldn't be read" wording).
 
-    A STALE Home hold is dropped: a `tone_not_today` hold from a pre-open /
-    closed-day Home build is ignored when the page's own tone read is a post-open
-    read of today's session (`price_move_session(as_of) == (True, today)`), because
-    its "returns after the open" is no longer true (📡 Signals reads a cached Home
-    Brief).  A Home `tone_unread` hold always passes through.  On 🏠 Home itself the
-    hold and `tone_state` come from the same build, so a not-today hold never meets
-    a post-open read and behaviour there is unchanged.  No clock; never raises."""
+    The headline judges "now", not only its tone read (round (b) C1, `now_et`: an aware
+    datetime, else the page read's own time): the page's own time hold ``own =
+    _not_today_hold(page_read, today, now_et)`` meets a Home `tone_not_today` hold.
+    ``own`` None (a post-open read before the close) drops a STALE Home hold, because its
+    "returns after the open" is no longer true (📡 Signals reads a cached Home Brief);
+    ``own`` in a different phase than Home's (a cached pre-open Home hold seen after the
+    close) replaces it, so the wording is today's; the same phase keeps Home's (it may
+    carry the trend ``also_check``).  A Home `tone_unread` hold always passes through,
+    and with no Home hold ``own`` is the answer.  On 🏠 Home itself the hold and
+    `tone_state` come from the same build, so the phases agree and behaviour there is
+    unchanged.  No clock; never raises, and an exception FAILS CLOSED (an unread-style
+    hold, never None)."""
     try:
         today_d = today.date() if isinstance(today, datetime) else today
         as_of = tone_state.get("as_of") if isinstance(tone_state, dict) else None
@@ -300,38 +350,59 @@ def redeploy_grow_hold(home_grow_hold, tone_state, today) -> "dict | None":
             and _aware(as_of) else None
         )
         if isinstance(home_grow_hold, dict):
-            if (home_grow_hold.get("check") == CHECK_NOT_TODAY and page_read is not None
-                    and session_label.price_move_session(page_read) == (True, today_d)):
-                return None
+            if home_grow_hold.get("check") == CHECK_NOT_TODAY and page_read is not None:
+                own = _not_today_hold(page_read, today_d, now_et)
+                if own is None:
+                    return None
+                if own.get("phase") != home_grow_hold.get("phase"):
+                    return own
             return home_grow_hold
         if page_read is None:
             return None
-        return _not_today_hold(page_read, today_d)
+        return _not_today_hold(page_read, today_d, now_et)
     except Exception:
-        return None
+        return _unread_hold()
 
 
-def grow_entry_hold(market_context, today) -> "dict | None":
+def grow_entry_hold(market_context, today, now_et=None) -> "dict | None":
     """``None`` when Grow Today may call new entries, else a JSON-safe dict of
-    strings ``{"check", "reason", "clears_when", "banner", "session"}``.
+    strings ``{"check", "reason", "clears_when", "banner", "session"}`` (a
+    ``tone_not_today`` hold, or an unread one that merged a time hold's clears, also
+    carries ``"phase"``).
 
     ``tone_unread``: the S&P 500 read failed (or is unusable): never a flat day.
     ``tone_not_today`` (owner U2, 2026-11-27): the read's price-move session is
     not today's, i.e. a pre-open build, a weekend / holiday, or a read from an
     earlier day: the move it carries is another session's, so ETF picks and adds
     (the scan's picks are held by the scan-freshness gate) wait for today's open.
-    A context with no ``tone_available`` and no ``tone_read_at`` key (legacy /
-    tests) is not held.  ``today`` is a date; no clock is read here.  Never raises
-    and fails CLOSED: a context it can't judge is an unread one."""
+    ``tone_not_today`` also holds from the session close on (AfterCloseNoHold, owner fix
+    (a) 2026-11-30; phase ``after_close``), judged on ``now_et`` when given, else on the
+    read's own time (the cron and Home set ``tone_read_at`` at build time).  A context
+    with no ``tone_available`` and no ``tone_read_at`` key (legacy / tests) is not held.
+    ``today`` is a date; no clock is read here.  Never raises and fails CLOSED: a context
+    it can't judge is an unread one."""
     try:
         today_d = today.date() if isinstance(today, datetime) else today
         if tone_unread(market_context):
-            return _unread_hold()
+            return _unread_hold(also=_time_hold_for_unread(market_context, today_d, now_et))
         if "tone_read_at" not in market_context:
             return None            # legacy context: no read time to judge
-        return _not_today_hold(market_context["tone_read_at"].astimezone(_ET), today_d)
+        return _not_today_hold(market_context["tone_read_at"].astimezone(_ET), today_d, now_et)
     except Exception:
         return _unread_hold()
+
+
+def _time_hold_for_unread(market_context, today_d, now_et) -> "dict | None":
+    """The time hold an UNREAD context would also be under, for `_unread_hold(also=)`:
+    only when the context carries an aware ``tone_read_at`` (the app's failed-read path
+    sets one; its except path doesn't, so no merge there).  None on any trouble."""
+    try:
+        read_at = market_context.get("tone_read_at") if isinstance(market_context, dict) else None
+        if not _aware(read_at):
+            return None
+        return _not_today_hold(read_at.astimezone(_ET), today_d, now_et)
+    except Exception:
+        return None
 
 
 # ── Pure view builders (app.py renders what they return) ─────────────────────

@@ -57,7 +57,9 @@ _CLEAR_TEXT = " or ".join(l.capitalize() for l in ("steady", "rising")
                           if l not in ENTRY_REGIME_HOLD_SPX_LABELS)
 
 _CLEARS_HOLD = f"on the first day after an S&P 500 close that reads {_CLEAR_TEXT}"
-_CLEARS_UNREAD = "the S&P 500 trend can be read — re-checked every time you open this page"
+# "within a few minutes": the page reads the trend through a 5-minute cache (Q9 fold, round (b) C1).
+_CLEARS_UNREAD = ("the S&P 500 trend can be read — re-checked within a few minutes "
+                  "when you open this page")
 _UNREAD_REASON = "the S&P 500 trend couldn't be read"
 
 
@@ -199,11 +201,19 @@ def grow_hold(trend_state) -> "dict | None":
     return None
 
 
-def also_clause(trend_state) -> "str | None":
+def also_clause(trend_state, after_close: bool = False) -> "str | None":
     """The sentence appended to an early-return day's banner (the day is already held
     by tone / macro / journal): the trend hold outlasts that hold, so the banner must
-    not promise a return at the open. None unless hold / unknown."""
+    not promise a return at the open. None unless hold / unknown.
+
+    ``after_close`` (the day is held because the session has closed, round (b) C1): the
+    next session's trend check reads TODAY's close (``market_trend.as_of_session``), so
+    "stay held after this clears" would be a forecast; the variant states the read as
+    it stands and when THAT hold clears, never what tomorrow will say."""
     st = _state_of(trend_state)
+    if st == STATE_HOLD and after_close:
+        return (f"Also held by the market trend: the S&P 500 read {_label(trend_state)} "
+                f"(as of {_close(trend_state)}); that hold clears {_CLEARS_HOLD}.")
     if st == STATE_HOLD:
         return (f"Also held by the market trend: the S&P 500 is {_label(trend_state)} "
                 f"(as of {_close(trend_state)}), so new entries stay held after this "
@@ -317,7 +327,8 @@ def apply_to_grow(grow, trend_state, add_prices=None) -> "dict | None":
     if isinstance(eh, dict) or grow.get("tone") == "bear":
         if isinstance(eh, dict):
             merged = dict(eh)
-            clause, extra = also_clause(trend_state), also_clears(trend_state)
+            clause = also_clause(trend_state, after_close=eh.get("phase") == "after_close")
+            extra = also_clears(trend_state)
             base_banner = eh.get("banner")
             merged["banner"] = f"{base_banner} {clause}" if base_banner else clause
             base_clears = eh.get("clears_when")

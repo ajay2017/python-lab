@@ -50,11 +50,14 @@ def grow_hold(tone_hold=None) -> dict:
     and the session is copied."""
     clears = "when the trade journal can be read again"
     session = None
+    extra = {}
     if isinstance(tone_hold, dict) and tone_hold.get("check") == _tf.CHECK_NOT_TODAY:
         t_clears = tone_hold.get("clears_when")
         if t_clears:
             clears = f"{clears}, and {t_clears}"
         session = tone_hold.get("session")
+        if tone_hold.get("phase"):
+            extra = {"phase": tone_hold["phase"]}      # round (b) C1: which time condition
     return {
         "check": CHECK_UNREAD,
         "reason": _GROW_REASON,
@@ -63,6 +66,7 @@ def grow_hold(tone_hold=None) -> dict:
                    f"Today can't tell which names you sold today (it never suggests "
                    f"buying one back the same day). They return {clears}."),
         "session": session,
+        **extra,
     }
 
 

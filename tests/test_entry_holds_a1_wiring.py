@@ -452,11 +452,12 @@ def test_pin_trend_result_ok_is_a_thin_cache_wrapper_over_the_shared_fetch():
     assert "market_trend_fetch.fetch(" not in cached
 
 
-def test_pin_synth_signature_carries_the_trend_and_the_schema_is_48():
+def test_pin_synth_signature_carries_the_trend_and_the_schema_is_49():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 48  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 49  # bumped: ")   # 48 -> 49 by round (b) C1
     assert "trend" in line and "; was 47: a deterioration EXIT outranks" in line
+    assert "; was 48: Grow Today may be held by the S&P 500 trend" in line
     sig = _APP[_APP.index("    _synth_sig = ("):]
     sig = sig[:sig.index("\n    )\n")]
     assert "trend_hold.signature(_brief_trend_state)" in sig
