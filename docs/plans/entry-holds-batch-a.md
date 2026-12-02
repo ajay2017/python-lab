@@ -125,6 +125,50 @@ Leverage part decision-bearing; wash note awareness; no `_SYNTH_SCHEMA_VER` bump
   - The Q7 criterion is committed in a plan note before the first run.
 - **A2-5 docs (Opus lead):** `requirements.md` G-38, F-326 / F-327, W-06; architecture constants row; `coordination-caches.md` budget cache fields; review-policy reasons for `leverage_stopgap.py` / `rebuy_after_loss_readout.py`; User Guide; shipped-log; bug-register (ReentryWashSale note + readout shipped, hold pending; LeverageLimits notes the stopgap); constants_doc check.
 
+## A2b build spec (lead, 2026-12-02; for the implementer, build after the close)
+
+Two commits, tests first in each:
+
+1. `feat(journal): note a wash-sale re-buy on every buy surface` (A2-3). Awareness only. The new module is not in `_GATE_FILES`. But it touches `app.py` cards, `notify.py` and `cron_runner.py` email builds, so check the staged set against `_GATE_FILES` and get an Opus review if any member is staged.
+2. `feat(readout): add the re-buy-after-loss readout` (A2-4). `stock_analyzer/rebuy_after_loss_readout.py` joins `_GATE_FILES` at creation (same reason as `enter_now_readout`), so this needs an Opus review. Add its one-line reason to `docs/review-policy.md` in the same commit.
+
+F-IDs: F-330 (wash-sale note), F-331 (re-buy readout); W-06 in `requirements.md` §2A.4 after W-05 (~line 155). The Opus lead writes these docs, not the doc-writer.
+
+**A2-3 `stock_analyzer/wash_sale_note.py`** (pure; no streamlit / db / network import):
+- `loss_sales(trades_df, ticker, buy_date) -> list[dict] | None`: `None` when `trades_df` is None. Build `tax_report.build_realized_lot_ledger(trades_df, year)` for each tax year that `[buy_date − TAX_WASH_SALE_DAYS, buy_date]` touches (a Dec 15 sale and a Jan 10 buy need both years). Keep rows for `ticker` with `buy_date − TAX_WASH_SALE_DAYS ≤ sell_date ≤ buy_date` (inclusive calendar days) and `sell_date ≤ today_et()`. A row with `gain < 0` is a loss; a row with `gain is None` is `unknown_cost`. Gains are dropped.
+  - Dates are ET (`market_time.today_et`; trade dates as `db.load_trades` normalizes them).
+  - **Do not copy `tax_advisor.wash_sale_risk` / `wash_sale_violation_after_harvest`.** They take a UTC `.date()` of `traded_at` (UtcDateSlice sibling, tax_advisor.py ~437 and ~489). Name them in the commit body and add them to the UtcDateSlice row; don't fix them in this commit.
+- `effective_buy_date(now_et) -> date`: today if `data.is_trading_day(today)`, else the next trading day.
+- `note(ticker, sales, *, mask=False) -> str | None`: None when `sales` is empty or None. Text: "⚠️ Wash sale: you sold {TK} at a loss on {date(s)} ({N} shares, −$Y). Buying it by {latest loss-sale date + 30 days} defers up to $Y of that loss: it moves into the new shares' cost basis and counts when you sell them, not now."
+  - `unknown_cost` variant: the same without the $ figures, saying the cost is unknown.
+  - `mask=True` (Hide values) drops $ and share counts.
+  - Plain text: no `**`, and no bare `$…$` pair (callers escape for markdown / HTML at the sink).
+- **Surfaces:** compute at render / email build time, never inside the Home synthesis memo (no `_SYNTH_SCHEMA_VER` bump). Shown as a caption under the card's existing notes:
+  - Grow Today pick cards: app.py `for _gp in new_picks` loop (~11756), beside `grow_rr_note.card_note` (~12025).
+  - Grow Today add cards: the `for _ga in add_pos` loop (~12279), beside `grow_rr_note` (~12384).
+  - 📋 Watchlist ENTER_NOW cards: beside `rr_target_note` (~32571).
+  - 📈 Analysis BUY Trade Plan: beside the `_ps_bud_note` caption (~29960).
+  - 🧾 Trade Journal BUY confirm: beside `budget_view.buy_preview` (~33979). Use the trade's own ET date, not `effective_buy_date`.
+  - Emails: a `wash_notes: dict[str, str] | None = None` kwarg on `notify.render_daily_action_email` (~912, the 09:45 morning email; cron ~2949), `render_watchlist_entries_email` (~1388; cron ~3031) and `render_intraday_entry_email` (~1179; cron ~3245). None keeps the output byte-identical. Escape with `util.safe_html` at the sink; not masked. Cron reads trades with `db.load_trades_or_none()`; None → no notes, never a failure.
+  - Not on 📡 Signals' Diversification ADD list or the redeploy headline (Q8).
+
+**A2-4 readout:**
+- `stock_analyzer/rebuy_after_loss_readout.py`, pure:
+  - Assign each journal BUY (not SPLIT) a cell: `rebuy_after_loss` / `other_buy` / `unknown_cost`, with `gain_only` as a sub-flag of `other_buy`. Use `wash_sale_note.loss_sales` with the buy's own ET date.
+  - Episodes via `enter_now_readout.group_episodes` (gap `EPISODE_GAP_SESSIONS`).
+  - Map the cells onto `enter_now_readout.go_live_check` with `rule_field="cell"`: "hold" = `rebuy_after_loss`, "clear" = `other_buy`. That reuses the four pre-registered criteria verbatim (section "Pre-registration … (Q7)" above). Never re-implement them.
+  - Print the deferred-loss $ per cell and the `gain_only` / `unknown_cost` counts as exploratory lines.
+- `scripts/rebuy_after_loss_readout.py`: `db.set_readonly(True)` first, no writes, no LLM. Alpha via `predictive_analytics.forward_alpha_at_horizon(..., anchor="close")` at `GATE_LEDGER_HORIZON_TRADING_DAYS` and `ENTRY_REGIME_GO_LIVE_EARLY_HORIZON`, wired as in `scripts/enter_now_regime_readout.py` (~312-363).
+  - The verdict prints only for the full population. `--since` prints figures with "no verdict (not the pre-registered population)".
+  - The header names the next counted read (~2027-02-15) and says a verdict on any other date is informational.
+
+**Tests (write first, see "Tests the build must include" A2 → wash note / readout):** add these on top of that list:
+- a Dec 31 21:00 ET sale stored as a Jan 1 UTC timestamp counts as Dec 31;
+- a Saturday Grow Today visit dates the buy Monday, and a holiday Friday rolls to the next session;
+- each email renderer is byte-identical with `wash_notes=None`;
+- the readout's cell mapping feeds `go_live_check` unchanged (pin `rule_field="cell"`, "hold" / "clear");
+- the script imports no write path (AST: `set_readonly(True)` before any `db.` read).
+
 ## Risks and coordination
 
 - **Duplicate deciders:** Protect Mode (G-29 / G-23) binds first; the trend binds only when nothing else holds, so no existing ledger series changes. The dock, 🌐 Macro and the gate read one `_cached_market_trend(as_of)`.
