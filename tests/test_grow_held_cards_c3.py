@@ -339,7 +339,8 @@ def test_hero_line_from_the_real_hold_builders(label, hold):
 
 
 @pytest.mark.parametrize("trend_state,clause", [
-    (HOLD_F, "also holds them (Falling, as of Mon Nov 30 close)."),
+    (HOLD_F, "also holds them (Falling, as of Mon Nov 30 close; today's close is read "
+             "tomorrow)."),
     (UNKNOWN, "couldn't be read, which also holds them."),
 ])
 def test_hero_line_real_after_close_hold_plus_trend_via_apply_to_grow(trend_state, clause):
@@ -375,7 +376,8 @@ def test_hero_line_after_close_plus_trend_matches_the_mockup():
     day = edv.day_state(g, tone="bull")
     assert day["hold_kind"] == "after_close" and day["also_trend"] is True
     assert day["hero_line"] == ("New entries held: today's session has closed. The S&P 500 "
-                                "trend also holds them (Falling, as of Mon Nov 30 close).")
+                                "trend also holds them (Falling, as of Mon Nov 30 close; "
+                                "today's close is read tomorrow).")
 
 
 def test_hero_line_pre_open_plus_unread_trend():
@@ -719,13 +721,14 @@ def test_pin_the_held_path_uses_the_disclosure_copy_and_one_box():
     i_bear = render.index("if bear_msg:")
     block = render[i_hold:i_bear]
     assert "entry_day_view.display_grow_for_disclosures(grow)" in block
-    assert "_render_grow_flat_held(_disp)" in block
+    flat_call = "_render_grow_flat_held(_disp, held_note=trend_hold.flat_held_note("
+    assert flat_call in block
     call = "_render_grow_overflow(_disp, held_note=trend_hold.overflow_footer("
     assert call in block
     assert "_render_grow_pacing_disclosures(_disp, tone)" in block
     assert block.count("st.info(") == 1             # the ONE trend box
     assert block.index("st.info(") < block.index("_render_grow_trend_held(grow)")
-    assert block.index("_render_grow_trend_held(grow)") < block.index("_render_grow_flat_held(_disp)")
+    assert block.index("_render_grow_trend_held(grow)") < block.index(flat_call)
     assert block.index(call) < block.index("_render_grow_pacing_disclosures(_disp, tone)")
 
 

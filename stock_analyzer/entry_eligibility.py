@@ -633,7 +633,7 @@ def _tickers_held_only_by(recs, check, exclude) -> list:
 
 
 def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
-                     trades_read=None, trend_state=None) -> dict:
+                     trades_read=None, trend_state=None, after_close: bool = False) -> dict:
     """What the top of the Actionable view says.
 
     ``{"protect": None | {"title", "body", "source"},
@@ -663,6 +663,8 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
     Weakening or Falling: names held ONLY by the ``trend`` check) or unknown (the trend
     couldn't be read: an abstention that joins the unread union above, so its own block
     lists names only when no earlier unread block is active); None = clear or not wired.
+    ``after_close`` (TrendAsOfEveningWording; display only): the page is read after the
+    session's close, so a trend hold's body says today's close is read tomorrow.
     ``notes`` is kept for future run-level disclosures (none today)."""
     notes: list = []
     macro_unread = None
@@ -742,7 +744,8 @@ def watchlist_banner(tone_state, macro_map, recs, home_state=None, exclude=(),
         }
     trend = None
     if _tr_status == "hold":
-        trend = _th.banner(trend_state, _tickers_held_only_by(recs, _th.CHECK_TREND, exclude))
+        trend = _th.banner(trend_state, _tickers_held_only_by(recs, _th.CHECK_TREND, exclude),
+                           after_close=after_close)
     elif _tr_unread:
         _earlier = (unread is not None or macro_unread is not None
                     or trades_unread is not None)

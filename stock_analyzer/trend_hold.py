@@ -61,6 +61,11 @@ _CLEARS_HOLD = f"on the first day after an S&P 500 close that reads {_CLEAR_TEXT
 _CLEARS_UNREAD = ("the S&P 500 trend can be read — re-checked within a few minutes "
                   "when you open this page")
 _UNREAD_REASON = "the S&P 500 trend couldn't be read"
+# After the close the trend read is still the session BEFORE today (by design: one read
+# all day), so an evening "as of Mon Nov 30 close" says when today's close is read.
+# TrendAsOfEveningWording (2026-12-01). The one place this fragment is typed.
+_AFTER_CLOSE_READ = "today's close is read tomorrow"
+_AFTER_CLOSE_SENTENCE = f"{_AFTER_CLOSE_READ[0].upper()}{_AFTER_CLOSE_READ[1:]}."
 
 
 # ── the state ────────────────────────────────────────────────────────────────
@@ -213,7 +218,8 @@ def also_clause(trend_state, after_close: bool = False) -> "str | None":
     st = _state_of(trend_state)
     if st == STATE_HOLD and after_close:
         return (f"Also held by the market trend: the S&P 500 read {_label(trend_state)} "
-                f"(as of {_close(trend_state)}); that hold clears {_CLEARS_HOLD}.")
+                f"(as of {_close(trend_state)}; {_AFTER_CLOSE_READ}); that hold clears "
+                f"{_CLEARS_HOLD}.")
     if st == STATE_HOLD:
         return (f"Also held by the market trend: the S&P 500 is {_label(trend_state)} "
                 f"(as of {_close(trend_state)}), so new entries stay held after this "
@@ -268,15 +274,19 @@ def card_hold_sentence(trend_state) -> "str | None":
     return None
 
 
-def hero_clause(trend_state, lead: bool = False) -> "str | None":
+def hero_clause(trend_state, lead: bool = False, after_close: bool = False) -> "str | None":
     """The trend sentence in the hero tone card: appended to another hold's reason
     (``lead`` False: "... also holds them") or leading a bear day's line (``lead`` True:
-    "... also holds new entries"). None unless hold / unknown."""
+    "... also holds new entries"). None unless hold / unknown.
+
+    ``after_close`` (an after-close day, TrendAsOfEveningWording): a hold adds
+    ``_AFTER_CLOSE_READ`` inside the as-of parentheses."""
     st = _state_of(trend_state)
     tail = "new entries" if lead else "them"
     if st == STATE_HOLD:
+        late = f"; {_AFTER_CLOSE_READ}" if after_close else ""
         return (f"The S&P 500 trend also holds {tail} ({_label(trend_state)}, as of "
-                f"{_close(trend_state)}).")
+                f"{_close(trend_state)}{late}).")
     if st == STATE_UNKNOWN:
         return f"The S&P 500 trend couldn't be read, which also holds {tail}."
     return None
@@ -314,6 +324,24 @@ def overflow_footer(trend_state) -> "str | None":
         return ("Same checks as the picks above, held back by pacing; today the S&P 500 "
                 "trend couldn't be read, which also holds them. No share size — not a "
                 "second buy list.")
+    return None
+
+
+# HeldFlatOverflowHeaders (round (b) C3 review): on a trend-hold day the overflow box's
+# header can't say "Also cleared every check" (the trend is a check they did not clear),
+# and the flat-day box says the trend also holds those names. Never says "Ready".
+HELD_OVERFLOW_HEADER = ("✔ Cleared every check except the market trend — not one of "
+                        "today's would-be picks")
+
+
+def flat_held_note(trend_state) -> "str | None":
+    """The line under Grow Today's flat-day box on a day the trend also holds; None
+    unless hold / unknown (clear / not wired keep the buying-day wording)."""
+    st = _state_of(trend_state)
+    if st == STATE_HOLD:
+        return "Today the S&P 500 trend also holds these names, whatever the flat-day bar says."
+    if st == STATE_UNKNOWN:
+        return "Today the S&P 500 trend couldn't be read, which also holds these names."
     return None
 
 
@@ -495,9 +523,11 @@ def failure_line(payload=None, entry_run=None) -> "str | None":
         return None
 
 
-def banner(trend_state, held_names) -> "dict | None":
+def banner(trend_state, held_names, after_close: bool = False) -> "dict | None":
     """The 📋 Watchlist's ``{"title", "body"}`` trend block, else None (clear / not
-    wired). ``held_names`` are the names held ONLY by this check (the caller decides)."""
+    wired). ``held_names`` are the names held ONLY by this check (the caller decides).
+    ``after_close`` (TrendAsOfEveningWording): a hold's body gains
+    ``_AFTER_CLOSE_SENTENCE`` before "Clears ..."."""
     st = _state_of(trend_state)
     if st is None or st == STATE_CLEAR:
         return None
@@ -508,11 +538,12 @@ def banner(trend_state, held_names) -> "dict | None":
     if st == STATE_HOLD:
         spx = trend_state.get("spx_reason")
         why = f" ({spx})" if spx else ""
+        late = f"{_AFTER_CLOSE_SENTENCE} " if after_close else ""
         return {
             "title": f"📉 Trend hold — S&P 500 is {_label(trend_state)} "
                      f"(as of {_close(trend_state)})",
             "body": (f"New entries are held while the S&P 500's trend label is "
-                     f"{_HOLD_TEXT}{why}. {lead}Clears {_CLEARS_HOLD}."),
+                     f"{_HOLD_TEXT}{why}. {lead}{late}Clears {_CLEARS_HOLD}."),
         }
     return {
         "title": "Market trend couldn't be read — new entries held",

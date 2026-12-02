@@ -140,6 +140,7 @@ from stock_analyzer import entry_day_view    # round (b) C2: says whether a Grow
 from stock_analyzer import macro_read        # buy-check C4m: an unreadable macro calendar holds new buys
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
+from stock_analyzer import watchlist_offline   # WatchlistOfflineMislabel: which cross-check is offline, named plainly (Watchlist banner / Analysis note)
 from stock_analyzer import trend_hold          # entry-holds Batch A1: the S&P 500 trend holds new entries (G-37 / G-37g)
 from stock_analyzer import market_trend_fetch   # entry-holds Batch A1: the ONE network read of the market trend (shared with the cron)
 from stock_analyzer import corr_add_unread      # entry-holds Batch A1: wording for a correlation map that couldn't be built
@@ -8271,7 +8272,11 @@ if page == "🏠 Home":
                 "tone_read_at":    _now_et(),
             }
         except Exception:
-            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "tone_available": False}
+            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "tone_available": False,
+                               # ToneExceptNoReadAt: the read time of this FAILED read, so the
+                               # tone_unread hold can merge the time clears; the failed
+                               # tone_available still reads as unread everywhere.
+                               "tone_read_at": _now_et()}
 
         # Auto-fetch composite scores for top scanner picks so Grow Today conviction
         # labels are accurate without requiring a manual Refresh Signals click.
@@ -8469,7 +8474,8 @@ if page == "🏠 Home":
             # caption false after a brief crash (shared-entry-check chunk-2
             # follow-up 5). Fall back only when it never became a dict.
             if not isinstance(_market_context, dict):
-                _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "tone_available": False}
+                _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "tone_available": False,
+                                     "tone_read_at": _now_et()}   # ToneExceptNoReadAt (sibling)
 
         # Daily new-position budget post-pass — BEFORE the rec-log capture below,
         # so the app-written new_pick / add_winner rows carry the budget-adjusted
@@ -10981,7 +10987,8 @@ if page == "🏠 Home":
         check and lost only to pacing. Unsized, no trade button; a ▶ Analyze
         pointer only. The Watchlist tag states membership, never ENTER_NOW.
         ``held_note`` (a trend-hold day, round (b) C3 review): replaces the buying-day
-        footer and Watchlist tag, which say "only by pacing" / "check Ready to Enter"."""
+        footer and Watchlist tag, which say "only by pacing" / "check Ready to Enter", and
+        (HeldFlatOverflowHeaders) the header, which says "Also cleared every check"."""
         _held_note = held_note if isinstance(held_note, str) and held_note else None
         _ov = grow.get("overflow_picks")
         if not isinstance(_ov, list) or not _ov:
@@ -10993,7 +11000,7 @@ if page == "🏠 Home":
         with st.container(border=True):
             st.markdown(
                 "<div style='font-size:0.86em;font-weight:700;color:#e5e7eb'>"
-                f"{_safe_html(_hold_reasons.OVERFLOW_HEADER)}</div>",
+                f"{_safe_html(trend_hold.HELD_OVERFLOW_HEADER if _held_note else _hold_reasons.OVERFLOW_HEADER)}</div>",
                 unsafe_allow_html=True,
             )
             _ov_reasons: list[str] = []
@@ -11018,9 +11025,11 @@ if page == "🏠 Home":
                     _ov_reasons.append(_o_rt)
             st.caption(" ".join(_ov_reasons + [_held_note or _hold_reasons.FOOTER]))
 
-    def _render_grow_flat_held(grow: dict):
+    def _render_grow_flat_held(grow: dict, held_note=None):
         """Flat-day box: curated names held back because their verdict isn't
-        fully confirmed, each with WHY and (when derivable) what would clear it."""
+        fully confirmed, each with WHY and (when derivable) what would clear it.
+        ``held_note`` (a trend-hold day, HeldFlatOverflowHeaders): one caption under the
+        header saying the S&P 500 trend also holds these names."""
         _fh = grow.get("flat_day_held")
         if not isinstance(_fh, list) or not _fh:
             return
@@ -11049,6 +11058,8 @@ if page == "🏠 Home":
             return
         with st.container(border=True):
             st.markdown(f"**{_hold_reasons.FLAT_HELD_HEADER}**")
+            if isinstance(held_note, str) and held_note:
+                st.caption(held_note.replace("$", "\\$"))
             st.markdown("\n".join(_lines))
 
     def _render_grow_trend_held(grow: dict):
@@ -11282,7 +11293,7 @@ if page == "🏠 Home":
             # parked come back under their own headers (a render-only copy).
             _disp = entry_day_view.display_grow_for_disclosures(grow)
             _render_grow_trend_held(grow)
-            _render_grow_flat_held(_disp)
+            _render_grow_flat_held(_disp, held_note=trend_hold.flat_held_note(grow.get("trend_hold")))
             _render_grow_overflow(_disp, held_note=trend_hold.overflow_footer(grow.get("trend_hold")))
             _render_grow_pacing_disclosures(_disp, tone)
             return
@@ -29944,11 +29955,13 @@ elif page == "📈 Analysis":
                         # an already-elevated portfolio beta materially higher
                         _sa_port_risk = st.session_state.get("_port_risk_cache") or {}
                         if not _sa_port_risk:
-                            st.info(
-                                "ℹ️ **Portfolio context unavailable** — visit the Portfolio page first "
-                                "to enable beta-envelope checks on this Trade Plan. The size/stop suggestions "
-                                "below are based on the stock alone, not on how it fits your existing book."
-                            )
+                            _wo_note = watchlist_offline.analysis_context_note(
+                                port_risk=_sa_port_risk,
+                                risk_coverage=watchlist_offline.todays_risk_coverage(
+                                    _get_or_offline(st.session_state, "_home_synth_cache"),
+                                    _today_et().isoformat(), epoch=_coord_epoch()))
+                            if _wo_note is not None:
+                                st.info(_wo_note)
                         _sa_port_beta = _sa_port_risk.get("beta")
                         _sa_tick_beta = (r.get("risk_metrics") or {}).get("beta")
                         if _sa_tick_beta and _sa_port_beta:
@@ -31770,13 +31783,6 @@ elif page == "📋 Watchlist":
         _wl_port_df if _wl_fit_source != watchlist_fit_source.SOURCE_FLAT else None)
     _wl_high_alerts = st.session_state.get("_risk_high_alerts_cache", []) or []
     _wl_grow_sectors_raw = st.session_state.get("_grow_today_sectors_cache")
-    _wl_brief_offline = (
-        st.session_state.get("_daily_brief_offline", False)
-        or _wl_grow_sectors_raw is None
-        # Risk Advisor crashed → its cache is None (not []), so the active-risk-alert
-        # caution can't run; surface it rather than silently fail-open (M1).
-        or st.session_state.get("_risk_high_alerts_cache") is None
-    )
     _wl_grow_sectors = set(_wl_grow_sectors_raw or [])
     # {sector: {tickers}} of today's Grow Today picks, so the sector soft-caution
     # can skip the case where the pick in that sector is THIS ticker (nothing to
@@ -31789,12 +31795,18 @@ elif page == "📋 Watchlist":
     _wl_gt_sector_tickers = _budget_view.grow_sector_tickers(
         _get_or_offline(_wl_syn_b, "grow_today"))
 
-    if _wl_brief_offline:
+    # WatchlistOfflineMislabel: name the cause that is actually offline (Brief / Grow
+    # sectors / Risk Advisor, incl. an unmeasurable book), not one merged "Brief offline".
+    _wl_offline = watchlist_offline.decide(
+        brief_offline=st.session_state.get("_daily_brief_offline", False),
+        grow_sectors=_wl_grow_sectors_raw,
+        risk_high_alerts=st.session_state.get("_risk_high_alerts_cache"),
+        risk_coverage=watchlist_offline.todays_risk_coverage(
+            _wl_syn, _today_et().isoformat(), epoch=_coord_epoch()))
+    if _wl_offline is not None:
         st.warning(
-            "⚠ **Today's Brief offline** — sector-overlap and active-risk-alert gates "
-            "on Ready-to-Enter recommendations cannot run. The Watchlist will still show "
-            "stock-level signals, but coordination with Grow Today / Risk Advisor is "
-            "currently disabled. Visit the Portfolio page first to rebuild the briefing."
+            f"**{_wl_offline['title']}** — "
+            + " ".join(_wl_offline["lines"]).replace("$", "\\$")
         )
 
     # entry-fail-closed C2b: the sector (G-05) and beta (G-06) checks no longer fail
@@ -32092,7 +32104,8 @@ elif page == "📋 Watchlist":
     _wl_banner = _entry_elig.watchlist_banner(
         _wl_run_ctx.get("tone_state"), _wl_run_ctx.get("macro_map"), _wl_recs,
         home_state=_wl_home_state, exclude=_wl_held | _wl_sold_today,
-        trend_state=_wl_trend_state, trades_read=_wl_trades_read)
+        trend_state=_wl_trend_state, trades_read=_wl_trades_read,
+        after_close=session_phase.phase(_now_et()).get("phase") == session_phase.AFTER_CLOSE)
     if _wl_banner["protect"] is not None:
         _wl_pm = _wl_banner["protect"]
         st.markdown(
@@ -48305,7 +48318,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **Portfolio beta (since 2026-11-26).** When your book's beta is above 1.4 and a candidate's own beta is above 1.8, Grow Today doesn't open it: it shows under **"⛔ Portfolio beta"** with both numbers and no size, the same hold the 📋 Watchlist applies, and it clears when the book's beta is back at or under 1.4. An add to a high-beta name you hold is paused the same way. If one of the two betas couldn't be read and the other is already over its line, the name shows under **"⏸ Beta couldn't be checked"** instead of being sized: a reason to pause, not a green light. Neither appears in the morning or 11:30 emails. **A holding that couldn't be priced (since 2026-11-27).** If one of your holdings has no price today, its sector's weight reads low, so Grow Today holds every new pick and add in that sector under **"⏸ Sector weight incomplete"** (or in every sector when the app can't tell the holding's sector), naming the holding and what clears it; both emails carry one line about it. A real sector-cap breach still shows as its own suppression first.
 
-**Grow Today is the only place the app issues a buy.** (Until 2026-10-15 a separate "More Buy Candidates" list showed scanner names labelled "BUY — Scanner Pick" on momentum alone; most of them had a composite below the Buy bar, so it was retired.) Below the sized picks you may see these, none with a share size or a trade button — open any of them with ▶ Analyze:
+**Two places issue buys: Grow Today and 📋 Watchlist's Ready to Enter** (corrected 2026-12-01; this section used to say Grow Today was the only one). They share the one daily new-position budget (and the same entry checks, below), but Grow Today's daily pick limits don't bind the Watchlist. At 9:45 AM the scan run sizes the top Grow Today Go pick and every newly Ready to Enter name its Watchlist email carries together, highest composite first, and sends them in its two morning emails; each emailed size stays reserved for the rest of the day whether or not you buy it, so a morning Watchlist email can leave a later Grow Today pick with no size. A later round will merge the two into one buy window. (Until 2026-10-15 a separate "More Buy Candidates" list showed scanner names labelled "BUY — Scanner Pick" on momentum alone; most of them had a composite below the Buy bar, so it was retired.) Below the sized picks you may see these, none with a share size or a trade button — open any of them with ▶ Analyze:
 - **"✔ Also cleared every check — not one of today's picks"** — names that passed every check but were held back only by pacing: the daily pick limit, the one-per-sector slot or the breakout limit (the reason is named). A 📋 tag shows when the name is on your Watchlist.
 - **"⏸ Mixed market — held back by today's higher bar"** — names held back on a flat day, with their composite and, where it can be known, what would clear them (e.g. after earnings).
 - **"Momentum leads — not checked today"** (collapsed) — hot names Grow Today didn't evaluate today, so they carry no verdict.

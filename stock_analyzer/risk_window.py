@@ -460,6 +460,7 @@ def _coverage_note(coverage: dict) -> str | None:
         return None
 
     # unmeasured
+    # watchlist_offline appends these notes only when they start with "Portfolio risk can't be measured"; keep that opener.
     share = coverage.get("unmeasured_pct")
     if left_out and all(x.get("reason") == "no_prices" for x in left_out):
         # A price outage, not young holdings: don't blame a "limit".

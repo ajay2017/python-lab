@@ -393,8 +393,9 @@ def grow_entry_hold(market_context, today, now_et=None) -> "dict | None":
 
 def _time_hold_for_unread(market_context, today_d, now_et) -> "dict | None":
     """The time hold an UNREAD context would also be under, for `_unread_hold(also=)`:
-    only when the context carries an aware ``tone_read_at`` (the app's failed-read path
-    sets one; its except path doesn't, so no merge there).  None on any trouble."""
+    only when the context carries an aware ``tone_read_at`` (both app fallbacks, the failed
+    read and the except path, set one since ToneExceptNoReadAt, 2026-12-01, so the merge
+    applies on both).  None on any trouble."""
     try:
         read_at = market_context.get("tone_read_at") if isinstance(market_context, dict) else None
         if not _aware(read_at):

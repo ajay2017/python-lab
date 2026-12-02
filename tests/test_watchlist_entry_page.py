@@ -750,7 +750,7 @@ def test_app_stamps_the_tone_read_time_on_the_market_context_and_uses_it():
 
 def test_app_banner_gets_home_state_exclusions_and_footer_helper():
     assert "home_state=_wl_home_state, exclude=_wl_held | _wl_sold_today," in WL
-    assert "trades_read=_wl_trades_read)" in WL
+    assert "trades_read=_wl_trades_read," in WL           # + after_close= (TrendAsOfEveningWording)
     # SoldTodayLeak (C5-B): the sold-today set comes from the strict journal read.
     assert "_wl_trades = _budget_strict_trades()" in WL
     assert "_wl_sold_today_raw = tickers_sold_on(_wl_trades, _today_et())" in WL

@@ -408,8 +408,8 @@ def test_trend_clause_after_close_never_forecasts():
     out = th.apply_to_grow(_grow_with(after), HOLD_F)
     b = out["entry_hold"]["banner"]
     assert b.startswith(after["banner"])
-    assert ("Also held by the market trend: the S&P 500 read Falling (as of Mon Nov 30 close); "
-            "that hold clears on the first day after an S&P 500 close that reads Steady or "
+    assert ("Also held by the market trend: the S&P 500 read Falling (as of Mon Nov 30 close; "
+            "today's close is read tomorrow); that hold clears on the first day after an S&P 500 close that reads Steady or "
             "Rising.") in b
     assert "stay held after this clears" not in b
     assert out["entry_hold"]["phase"] == "after_close"

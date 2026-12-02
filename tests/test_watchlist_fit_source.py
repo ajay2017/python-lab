@@ -377,8 +377,9 @@ def test_the_fails_open_text_and_the_old_beta_banner_are_gone_from_the_page():
     assert "_wl_gate_blind" not in page
     assert "Portfolio beta unavailable this session" not in page
     assert "Also off: the sector ceiling check" not in page
-    # the rest of the Brief-offline banner stays
-    assert "Today's Brief offline" in page
+    # the rest of the offline banner stays (its wording moved to watchlist_offline.decide,
+    # WatchlistOfflineMislabel)
+    assert "watchlist_offline.decide(" in page
 
 
 def test_the_self_built_frame_never_reaches_session_state_or_a_cache_stamp():

@@ -173,7 +173,8 @@ def _held_hero_line(grow, out) -> "str | None":
     reason = out["hold_reason"]
     line = f"New entries held: {reason}." if reason else "New entries held."
     if out["also_trend"]:
-        clause = trend_hold.hero_clause(grow.get("trend_hold"))
+        clause = trend_hold.hero_clause(grow.get("trend_hold"),
+                                        after_close=out["hold_kind"] == "after_close")
         if clause is not None:
             line += " " + clause
     return line
