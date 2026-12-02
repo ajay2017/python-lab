@@ -30,13 +30,25 @@
 
 Owner answers: Q7 on 2026-11-29, plus two clarifications on 2026-12-02 before any code was written (AskUserQuestion): include rule A's median criterion, and count the verdict only at fixed checkpoints. This note fixes the test before any figure is seen. Changing it after the first run would be post-hoc and needs a fresh pre-registration.
 
+*Amended 2026-12-02, same day, still before the readout exists or has run.* An independent Opus planner check (Opus 5.5, verdict AMEND BEFORE FIRST RUN) found four definitional defects, now fixed below: episodes didn't break at a sale; same-day ordering; a priceless sale read as a loss; two-way cell precedence. It also found no stopping rule. The owner chose the stopping rule, the sunset and the split rule (AskUserQuestion, 2026-12-02). The planner's estimates, order of magnitude:
+- One read passes falsely about 10–12% of the time if episodes are independent, and about 18–19% if re-buys cluster in a few sell-off windows. More episodes don't fix the clustered case.
+- Criterion 3 is nearly implied by criterion 2 (kept for parity with rule A, not as an extra safeguard).
+- The floors may already be met on 2026 history.
+
 - **Population:** every journal BUY (not SPLIT), dated by the trade's own ET date. A back-dated buy keeps its own date.
-- **Cells (disjoint):**
-  - `rebuy_after_loss`: a FIFO lot of the same ticker was sold at a loss (`gain < 0`, from `tax_report.build_realized_lot_ledger`) 0 to `TAX_WASH_SALE_DAYS` (30) calendar days before the buy's date, inclusive.
-  - `other_buy`: every other BUY, including re-buys after gain-only sales.
-  - `rebuy_after_gain_only` is printed as an exploratory sub-cell of `other_buy`, never decisive.
-  - A buy whose only candidate sale has `gain is None` (cost unknown) is counted in neither decisive cell. It is printed as `unknown_cost`.
-- **Episodes:** buys on one ticker no more than `enter_now_readout.EPISODE_GAP_SESSIONS` (3) NYSE sessions apart form one episode. It is graded from its first buy and takes that buy's cell.
+- **Cells (disjoint; precedence in this order):**
+  - `rebuy_after_loss`: at least one FIFO lot of the same ticker closed at `gain < 0` (from `tax_report.build_realized_lot_ledger`) by a SELL dated 0 to `TAX_WASH_SALE_DAYS` (30) calendar days before the buy (inclusive), whatever that sale's net gain.
+    - On the buy's own date, a loss sale counts only if its `traded_at` is earlier than the buy's.
+    - When either row has no time of day, it counts, and the readout prints the number of such same-day pairs.
+  - `unknown_cost`: no loss lot in the window, but at least one lot with `gain is None`, or one closed by a SELL with no price, in the window.
+    - The ledger reads a priceless SELL as proceeds 0, which would fabricate a loss (tax_report.py ~148), so such a lot is never a loss here.
+    - Counted in neither decisive cell; printed as its own count.
+  - `other_buy`: every other BUY. `rebuy_after_gain_only` (the window holds gain lots only) is printed as an exploratory sub-cell of it, never decisive.
+- **Episodes:** buys on one ticker no more than `enter_now_readout.EPISODE_GAP_SESSIONS` (3) NYSE sessions apart form one episode, with two exceptions:
+  - any SELL of that ticker between two buys ends the episode;
+  - a buy in `rebuy_after_loss` always starts a new episode.
+
+  An episode is graded from its first buy and takes that buy's cell. This is a pre-split before `group_episodes`, never an edit to it: rule A's pre-registered episodes must not change.
 - **Outcome:** alpha vs SPY close to close, both legs from the close of the first buy's date (the next NYSE session's close if that date isn't a trading day), at 30 NYSE sessions (`GATE_LEDGER_HORIZON_TRADING_DAYS`) and at 10 (`ENTRY_REGIME_GO_LIVE_EARLY_HORIZON`).
 - **Criteria, all four must hold** (mirror of `entry-regime-check.md` §4, including its 2026-11-22 criterion-4 clarification):
   1. Each decisive cell has at least `GATE_LEDGER_FIRM_CALLS` (15) episodes and at least `GATE_LEDGER_MIN_TICKERS` (5) distinct tickers at 30 sessions.
@@ -45,9 +57,29 @@ Owner answers: Q7 on 2026-11-29, plus two clarifications on 2026-12-02 before an
   4. At 10 sessions, `rebuy_after_loss`'s beat-SPY share is below `other_buy`'s (direction only, no margin), with both cells meeting the criterion-1 floors at 10 sessions.
 
   If a floor isn't met, the verdict is "not enough data" and there is no hold.
-- **When the verdict counts:** the script may print its figures at any time, but a verdict counts only at pre-set reads. The first is the ~2027-02-15 strategic review. After that, one read at each calendar quarter-end (Mar 31, Jun 30, Sep 30, Dec 31), each listed under CLAUDE.md "Dated gates" before it is run. The verdict is printed only for the pre-registered population above (no date filter, episode gap 3).
-- **A pass does not switch anything on.** It licenses designing a re-buy hold: planner, then the owner's decision, then an Opus-reviewed build. The readout wires no hold. The wash-sale note (A2-3) is awareness only and does not depend on this verdict.
-- Reported alongside, not decisive: the deferred-loss $ per cell, absolute returns, and the winners a hold would have missed.
+- **When the verdict counts, and when the question closes** (owner 2026-12-02):
+  - The script may print its figures at any time. A verdict counts only at pre-set reads: the ~2027-02-15 strategic review, then each calendar quarter-end. Each read is listed under CLAUDE.md "Dated gates" before it is run.
+  - **The first counted read at which criterion 1 is met is the decision read.**
+  - If all four criteria are MET there, the pass must be confirmed at the next counted read (all four MET again on the cumulative sample) before it licenses a design.
+  - If any criterion is NOT MET at the decision read or at the confirming read, the question closes: no further counted reads. Reopening it needs a fresh pre-registration with its own wait.
+  - If criterion 1 is still unmet at the 2027-12-31 read, the question closes as "not enough data" (no hold).
+  - Below the floors the printer says "NOT ENOUGH DATA", never "NOT MET". (`go_live_check`'s `overall` reads "NOT MET" on thin data; branch on `data_sufficient`.) Otherwise a short sample would close the question by mistake.
+  - The verdict is printed only for the pre-registered population above (no date filter, episode gap 3).
+- **A pass does not switch anything on.** It licenses designing a re-buy hold: planner, then the owner's decision, then an Opus-reviewed build. The readout wires no hold. The wash-sale note (A2-3) is awareness only and does not depend on this verdict. A hold designed from a pass extends the existing recent-trade checks (`entry_eligibility.check_journal` sold-today, G-24's add cooldown), not a parallel one. Its window gets its own constant, not `TAX_WASH_SALE_DAYS`.
+- **Reported alongside, not decisive.** These are pre-registered so the design step weighs them as planned, not picked after the fact:
+  - the deferred-loss $ per cell; absolute returns; the winners a hold would have missed;
+  - each cell split by rule A's verdict at the buy date (`entry_regime`), by `trigger_type` (app-prompted vs self-initiated), by stock vs ETF, and by new position vs add;
+  - the number of distinct calendar months, and the largest single ticker's share, in each cell;
+  - criterion 2's gap with the most frequent ticker dropped from `rebuy_after_loss`;
+  - days since the loss sale split 0–`ADD_WINNER_COOLDOWN_DAYS` (10) vs 11–30 (exploratory);
+  - the realized P&L of the lots each episode opened;
+  - unpriceable episodes per cell;
+  - the figures split at the population events below.
+
+  **Owner 2026-12-02: a design licensed by a pass must address any of these splits that reverses the gap's sign.** It is not a veto.
+- *Population events (dated footnotes; the criteria above are unchanged):*
+  - *2026-11-30: rule A went live* (A1 `82e7a30c`). Fewer app-prompted buys on falling-trend days changes `other_buy`'s mix.
+  - *A2-3 wash-sale note ships* (date added when pushed). Later re-buys are made despite a warning.
 
 No new owner value beyond the 3.0× stopgap. Constant: `NEW_BUY_LEVERAGE_STOPGAP_X = 3.0` (gate; strict `>`).
 
@@ -135,7 +167,7 @@ Two commits, tests first in each:
 F-IDs: F-330 (wash-sale note), F-331 (re-buy readout); W-06 in `requirements.md` §2A.4 after W-05 (~line 155). The Opus lead writes these docs, not the doc-writer.
 
 **A2-3 `stock_analyzer/wash_sale_note.py`** (pure; no streamlit / db / network import):
-- `loss_sales(trades_df, ticker, buy_date) -> list[dict] | None`: `None` when `trades_df` is None. Build `tax_report.build_realized_lot_ledger(trades_df, year)` for each tax year that `[buy_date − TAX_WASH_SALE_DAYS, buy_date]` touches (a Dec 15 sale and a Jan 10 buy need both years). Keep rows for `ticker` with `buy_date − TAX_WASH_SALE_DAYS ≤ sell_date ≤ buy_date` (inclusive calendar days) and `sell_date ≤ today_et()`. A row with `gain < 0` is a loss; a row with `gain is None` is `unknown_cost`. Gains are dropped.
+- `loss_sales(trades_df, ticker, buy_date) -> list[dict] | None`: `None` when `trades_df` is None. Build `tax_report.build_realized_lot_ledger(trades_df, year)` for each tax year that `[buy_date − TAX_WASH_SALE_DAYS, buy_date]` touches (a Dec 15 sale and a Jan 10 buy need both years). Keep rows for `ticker` with `buy_date − TAX_WASH_SALE_DAYS ≤ sell_date ≤ buy_date` (inclusive calendar days) and `sell_date ≤ today_et()`. A row with `gain < 0` is a loss; a row with `gain is None`, or one closed by a SELL with no price (the ledger's `or 0.0` at tax_report.py ~148 would fabricate a loss), is `unknown_cost`. Gains are dropped.
   - Dates are ET (`market_time.today_et`; trade dates as `db.load_trades` normalizes them).
   - **Do not copy `tax_advisor.wash_sale_risk` / `wash_sale_violation_after_harvest`.** They take a UTC `.date()` of `traded_at` (UtcDateSlice sibling, tax_advisor.py ~437 and ~489). Name them in the commit body and add them to the UtcDateSlice row; don't fix them in this commit.
 - `effective_buy_date(now_et) -> date`: today if `data.is_trading_day(today)`, else the next trading day.
@@ -154,8 +186,12 @@ F-IDs: F-330 (wash-sale note), F-331 (re-buy readout); W-06 in `requirements.md`
 
 **A2-4 readout:**
 - `stock_analyzer/rebuy_after_loss_readout.py`, pure:
-  - Assign each journal BUY (not SPLIT) a cell: `rebuy_after_loss` / `other_buy` / `unknown_cost`, with `gain_only` as a sub-flag of `other_buy`. Use `wash_sale_note.loss_sales` with the buy's own ET date.
-  - Episodes via `enter_now_readout.group_episodes` (gap `EPISODE_GAP_SESSIONS`).
+  - Assign each journal BUY (not SPLIT) a cell per the amended pre-registration: precedence `rebuy_after_loss` → `unknown_cost` → `other_buy` (+ `gain_only` flag), with the same-day `traded_at` ordering rule and the same-day-pair count.
+    - Cell assignment needs the GAIN rows too, so read the ledger rows directly or add a raw variant beside `wash_sale_note.loss_sales`. `loss_sales` alone (losses + unknown only) can't produce `gain_only`.
+    - A lot closed by a priceless SELL is `unknown_cost`, never a loss.
+  - Episodes: first pre-split each ticker's buys at every SELL of that ticker and at every `rebuy_after_loss` buy, then run `enter_now_readout.group_episodes` (gap `EPISODE_GAP_SESSIONS`) within each segment. Never edit `group_episodes` (rule A's episodes must stay byte-identical).
+  - Verdict printing per the stopping rule: "NOT ENOUGH DATA" whenever `data_sufficient` is False (never `overall`'s "NOT MET"). A NOT MET with the floors met prints that it closes the question. A first MET prints "pass, needs the confirming read".
+  - Print the pre-registered "reported alongside" splits as exploratory lines.
   - Map the cells onto `enter_now_readout.go_live_check` with `rule_field="cell"`: "hold" = `rebuy_after_loss`, "clear" = `other_buy`. That reuses the four pre-registered criteria verbatim (section "Pre-registration … (Q7)" above). Never re-implement them.
   - Print the deferred-loss $ per cell and the `gain_only` / `unknown_cost` counts as exploratory lines.
 - `scripts/rebuy_after_loss_readout.py`: `db.set_readonly(True)` first, no writes, no LLM. Alpha via `predictive_analytics.forward_alpha_at_horizon(..., anchor="close")` at `GATE_LEDGER_HORIZON_TRADING_DAYS` and `ENTRY_REGIME_GO_LIVE_EARLY_HORIZON`, wired as in `scripts/enter_now_regime_readout.py` (~312-363).
@@ -167,7 +203,14 @@ F-IDs: F-330 (wash-sale note), F-331 (re-buy readout); W-06 in `requirements.md`
 - a Saturday Grow Today visit dates the buy Monday, and a holiday Friday rolls to the next session;
 - each email renderer is byte-identical with `wash_notes=None`;
 - the readout's cell mapping feeds `go_live_check` unchanged (pin `rule_field="cell"`, "hold" / "clear");
-- the script imports no write path (AST: `set_readonly(True)` before any `db.` read).
+- the script imports no write path (AST: `set_readonly(True)` before any `db.` read);
+- from the 12-02 planner check:
+  - buy Mon → loss sale Tue → buy Wed gives two episodes, the second `rebuy_after_loss`, and rule A's `group_episodes` output is byte-identical;
+  - a same-date loss sale timed after the buy → `other_buy`; timed before → rebuy; no time of day → rebuy, and the same-day-pair count goes up;
+  - a priceless loss SELL → `unknown_cost`;
+  - one gain lot + one unknown-cost lot → `unknown_cost`; a loss lot + a gain lot → rebuy; a mixed-lot sale with a net gain but one losing lot → rebuy;
+  - below the floors the printed verdict is "NOT ENOUGH DATA", never "NOT MET"; NOT MET with the floors met prints the closing line;
+  - `--since` or a non-default gap prints no verdict.
 
 ## Risks and coordination
 
