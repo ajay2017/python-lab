@@ -213,7 +213,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 
 **Last reconciled 2026-11-30.** Before acting on any item, `git log` it: items have been listed as open after they shipped. Full per-item detail: [docs/queue.md](docs/queue.md) (2026-11-30 verbatim snapshot of the old list, plus older snapshots); open bugs, one row each with exact fixes: [docs/bug-register.md](docs/bug-register.md); live checks still to see: [docs/live-checks.md](docs/live-checks.md).
 
-**Next (owner re-ranked by impact 2026-11-30 ~9 PM ET): (a) ~~Batch A1 entry holds~~ shipped 2026-11-30 `82e7a30c` (A2 next in item 2's order) → (b) ~~round (b)~~ COMPLETE 2026-12-01 (`docs/plans/grow-not-buying-day.md`: C1 `a09f9cd7`, C2 `0ca886a2`, C3 `49a9219a`; open legs in docs/live-checks.md) → (c) the tidy batch: ThesisReviewNoToday, EmailBodyBgStripped, BuyWindowSplit Part 0, plus WatchlistOfflineMislabel, HeldFlatOverflowHeaders, TrendAsOfEveningWording (owner 12-01).** **Next session also: Signal calibration** ([docs/plans/signal-calibration.md](docs/plans/signal-calibration.md), Opus planner PROCEED WITH CHANGES 2026-11-30, not built): owner runs the Phase 0 read-only SQL (`docs/sql/readonly-signal-calibration-p0.sql`) and answers U1–U10; the lead commits the §7 pre-registration before any readout. Default slots (U9): Phase 2a retro readout right after A1 (for the ~12-15 sitting), Phase 1 capture between AfterCloseNoHold and A2, Phase 2 lenses after A2. No `COMPOSITE_WEIGHTS` change before ~mid-2027.
+**Next (owner re-ranked by impact 2026-11-30 ~9 PM ET): (a) ~~Batch A1 entry holds~~ shipped 2026-11-30 `82e7a30c` (A2 next in item 2's order) → (b) ~~round (b)~~ COMPLETE 2026-12-01 (`docs/plans/grow-not-buying-day.md`: C1 `a09f9cd7`, C2 `0ca886a2`, C3 `49a9219a`; open legs in docs/live-checks.md) → (c) ~~the tidy batch~~ SHIPPED 2026-12-01 (`87975a60` email, `95689523` thesis, `d623da52` Watchlist offline banner + held-day headers + after-close trend wording + ToneExceptNoReadAt + BuyWindowSplit Part 0 User Guide).** **Next session also: Signal calibration** ([docs/plans/signal-calibration.md](docs/plans/signal-calibration.md), Opus planner PROCEED WITH CHANGES 2026-11-30, not built): owner runs the Phase 0 read-only SQL (`docs/sql/readonly-signal-calibration-p0.sql`) and answers U1–U10; the lead commits the §7 pre-registration before any readout. Default slots (U9): Phase 2a retro readout right after A1 (for the ~12-15 sitting), Phase 1 capture between AfterCloseNoHold and A2, Phase 2 lenses after A2. No `COMPOSITE_WEIGHTS` change before ~mid-2027.
 
 **Next (owner order 2026-11-30):**
 1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
@@ -221,9 +221,9 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
    - ~~WatchlistComputeGreen~~ shipped 2026-11-30 `a8e1d4f9` (siblings: WatchlistQuietFailures, logged)
    - ~~AnalysisHoldVsActTrim~~ + ~~AnalysisHeldWordClash~~ shipped 2026-11-30 `00cf78bd`
    - ~~ReallocateUnsized + GrowRrUndisclosed~~ shipped 2026-11-30 (`f39544ca` pointer, `dafdd2f8` card note + GrowClearedNoPicks)
-   - ThesisReviewNoToday
-   - EmailBodyBgStripped
-   - BuyWindowSplit Part 0
+   - ~~ThesisReviewNoToday~~ shipped 2026-12-01 `95689523`
+   - ~~EmailBodyBgStripped~~ shipped 2026-12-01 `87975a60` (Yahoo inbox check owed)
+   - ~~BuyWindowSplit Part 0~~ done 2026-12-01 (`d623da52` + docs)
    - ~~GrowReadyUnsized (+ ScorecardBudgetDash)~~ shipped 2026-12-01 `0ca886a2` (round (b) C2)
 2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then A2 ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).

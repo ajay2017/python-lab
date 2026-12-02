@@ -116,7 +116,7 @@ python-lab/
     ├── reference_shelf.py          Shelf-life auditor for hand-maintained reference tables (awareness-only proprioception)
     ├── scanner.py                  Market scanner (curated ~73-ticker universe + Watchlist extension); scan_movers() 1-day-gainer pass
     ├── discovery_universe.py       Broad ~200-name discovery universe (by sector) for movers; discovery_tickers() flatten/dedup
-    ├── daily_briefing.py           Daily briefing engine (Act Today / Grow Today + Movers / Review; since F-305 Grow Today owns every buy — overflow_picks / flat_day_held / unevaluated_leads / adds_paused); structured directives + per-ticker consolidation
+    ├── daily_briefing.py           Daily briefing engine (Act Today / Grow Today + Movers / Review; since F-305 Grow Today owns the scanner picks and adds; 📋 Watchlist's Ready to Enter is a second buy lane sharing the F-306 budget (BuyWindowSplit Part 0, 2026-12-01) — overflow_picks / flat_day_held / unevaluated_leads / adds_paused); structured directives + per-ticker consolidation
     ├── decision_bucket.py          Brief defensive-item bucketing: Act Today vs Monitoring/Awareness split (calm-advisor, pure)
     ├── summary_view.py             🧾 Summary cockpit view-helpers (pure, no Streamlit/DB): book_safety (5-state drift + never-green-without-evidence),
     │                               quote_change_pct (single quote reader), movers_window (today vs last session), top_movers, score_tone (reuses the
