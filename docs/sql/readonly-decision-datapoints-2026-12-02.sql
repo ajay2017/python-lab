@@ -163,3 +163,29 @@ select kind, count(*) n_episodes, count(distinct tk) n_tickers,
        count(*) filter (where first_sell is null) no_sell_yet,
        min(start_d) first_d, max(start_d) last_d
 from ep group by 1 order by 1;
+
+-- D4b the EXIT / RISK_OFF / TRIM episodes not acted on within 3 days (added 2026-12-02
+-- after D4). signal_days = how many days the call fired between its start and the first
+-- sell (or today): high = it kept firing unanswered; 1-2 = a blip that cleared.
+with t as (
+  select upper(ticker) tk, upper(action) act,
+    case when to_char(traded_at at time zone 'UTC','HH24:MI:SS.US')='00:00:00.000000'
+          and (broker_txn_id is not null or notes ilike '%Robinhood import%' or notes ilike '%RH text import%'
+               or notes ilike '%RH screenshot%')
+         then (traded_at at time zone 'UTC')::date else (traded_at at time zone 'America/New_York')::date end et_date
+  from trades),
+sig as (
+  select upper(ticker) tk, signal_type kind, signal_date d,
+    lag(signal_date) over (partition by upper(ticker), signal_type order by signal_date) prev
+  from exit_signals where signal_type in ('TRIM', 'EXIT', 'RISK_OFF')),
+ep as (
+  select tk, kind, d start_d,
+    (select min(t.et_date) from t where t.tk = sig.tk and t.act = 'SELL' and t.et_date >= sig.d) first_sell
+  from sig where prev is null or d - prev > 5)
+select ep.kind, ep.tk, ep.start_d, ep.first_sell, ep.first_sell - ep.start_d days_to_sell,
+  (select count(*) from exit_signals e where upper(e.ticker) = ep.tk and e.signal_type = ep.kind
+     and e.signal_date between ep.start_d and coalesce(ep.first_sell, current_date)) signal_days,
+  (select max(e.signal_date) from exit_signals e where upper(e.ticker) = ep.tk and e.signal_type = ep.kind
+     and e.signal_date between ep.start_d and coalesce(ep.first_sell, current_date)) last_signal
+from ep where ep.first_sell is null or ep.first_sell - ep.start_d > 3
+order by ep.start_d;
