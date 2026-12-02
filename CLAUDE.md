@@ -225,7 +225,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
    - ~~EmailBodyBgStripped~~ shipped 2026-12-01 `87975a60` (Yahoo inbox check owed)
    - ~~BuyWindowSplit Part 0~~ done 2026-12-01 (`d623da52` + docs)
    - ~~GrowReadyUnsized (+ ScorecardBudgetDash)~~ shipped 2026-12-01 `0ca886a2` (round (b) C2)
-2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then A2 ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
+2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then ~~A2a~~ 3.0× leverage stopgap shipped 2026-12-01 `7867ed08` (G-38; owner leverage 2.2×, doesn't bind); **A2b next** (wash-sale note + re-buy readout; commit the Q7 criterion note before the readout's first run) ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
 4. LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 1 (after A2) / Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
 
