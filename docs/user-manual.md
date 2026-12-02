@@ -301,7 +301,8 @@ Emails delivered via Resend with per-ET-day idempotency + DST safety (F-143/F-14
 
 Advisory-only LLM surfaces (`architecture.md §12`), each with a hard boundary: **it never tunes a gate or originates a call.** Tiered by cost:
 
-- **Haiku (fast track):** extraction & scoring — Ideas Inbox fact extraction (F-154), sentiment rescore (Phase 2b), thesis-red-team counter-evidence (F-196).
+- **Haiku (fast track):** scoring — sentiment rescore (Phase 2b), thesis-red-team counter-evidence (F-196).
+- **Extract role:** Ideas Inbox fact extraction (F-154) and the pre-earnings playbook run on the `extract` role (code default Sonnet 4.6 in `llm.py`; switchable below).
 - **Claude (deep track):** reflection & narrative — thesis authoring/review (F-5/F-151), weekly debrief (F-152), monthly report (F-153), Portfolio Q&A (F-225, retrospective — narrates history, never a live session reader), multi-agent debate (F-197).
 
 Every Claude call names a role and goes through `stock_analyzer/llm.py`; the model per role is a code default, except `fast` / `deep` / `extract`, which ⚙️ App Settings → 🤖 AI models can switch after a passing test (F-313). Per-request timeout `LLM_REQUEST_TIMEOUT_SEC` (=30s); a timeout just yields the offline/None fallback. Monthly report suppresses narration below `MONTHLY_REPORT_MIN_GRADED` (=5) matured entries rather than commenting on 1–2 data points.
