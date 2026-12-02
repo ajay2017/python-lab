@@ -1,6 +1,6 @@
 # Entry holds — batch A (spec)
 
-**Status:** **A2a SHIPPED 2026-12-01 (`7867ed08`; 3.0× leverage stopgap, G-38 / F-329; Opus SHIP + confirming SHIP). Next: A2b (A2-3 wash-sale note, A2-4 re-buy readout + the Q7 criterion note before its first run); note the A2-5 F-IDs F-326 / F-327 were taken by round (b), use the next free ones.** **A1 SHIPPED 2026-11-30 (`82e7a30c`; Opus FIX-FIRST → SHIP, 0 blocking).** Earlier next: A2 (3.0× leverage stopgap, wash-sale note, re-buy readout + the Q7 criterion note before its first run). Earlier status: DESIGNED 2026-11-29 (planner, Opus 5.5 `claude-opus-5-5`, verified at HEAD `357b4a5f`): **PROCEED WITH CHANGES.** Not built. **Owner answered Q1–Q8 on 2026-11-29: every recommended default** (table below); the spec is final. Origin: `docs/reviews/2026-11-29-decision-posture-review.md` §6–§7 (owner rulings 1–4). Next: implementer builds A1 → Opus reviewer → commit; then A2 the same way.
+**Status:** **A2a SHIPPED 2026-12-01 (`7867ed08`; 3.0× leverage stopgap, G-38 / F-329; Opus SHIP + confirming SHIP). Q7 criterion note COMMITTED 2026-12-02 (section "Pre-registration: re-buy-after-loss hold criterion (Q7)" below; owner clarified it includes the median criterion and fixed checkpoints). Next: A2b (A2-3 wash-sale note, A2-4 re-buy readout); note the A2-5 F-IDs F-326 / F-327 were taken by round (b), use the next free ones.** **A1 SHIPPED 2026-11-30 (`82e7a30c`; Opus FIX-FIRST → SHIP, 0 blocking).** Earlier next: A2 (3.0× leverage stopgap, wash-sale note, re-buy readout + the Q7 criterion note before its first run). Earlier status: DESIGNED 2026-11-29 (planner, Opus 5.5 `claude-opus-5-5`, verified at HEAD `357b4a5f`): **PROCEED WITH CHANGES.** Not built. **Owner answered Q1–Q8 on 2026-11-29: every recommended default** (table below); the spec is final. Origin: `docs/reviews/2026-11-29-decision-posture-review.md` §6–§7 (owner rulings 1–4). Next: implementer builds A1 → Opus reviewer → commit; then A2 the same way.
 
 **Planner's changes to the batch as proposed:**
 1. Two commits, not one: **A1** (trend hold + CorrNone) and **A2** (leverage stopgap + wash-sale note + re-buy readout). A1 alone is about Batch 4's size (~25 files); A2 is on a different path (budget + journal).
@@ -25,6 +25,29 @@
 | Q8 | Wash note on 📡 Signals' Diversification ADD list / redeploy headline? | Not shown (one-line headlines, no size); the 🧾 Trade Journal BUY confirm is the backstop |
 
 **Owner answers 2026-11-29 (AskUserQuestion): Q1–Q8 = the recommended default in every row.** Q1: retire when the hold cell isn't worse than the pass cell at a read with both floors met; "not enough data" keeps it live. Q2: ETF picks held. Q3: adds held. Q4: no pick / Watchlist email on trend-hold days. Q5: either map None holds. Q6: sizes only. Q7: mirror rule A (≥ 15 pp, per episode, 30 sessions, same sign at 10). Q8: no wash note on Signals' ADD list / the redeploy headline.
+
+## Pre-registration: re-buy-after-loss hold criterion (Q7), committed 2026-12-02, before the readout exists or has run
+
+Owner answers: Q7 on 2026-11-29, plus two clarifications on 2026-12-02 before any code was written (AskUserQuestion): include rule A's median criterion, and count the verdict only at fixed checkpoints. This note fixes the test before any figure is seen. Changing it after the first run would be post-hoc and needs a fresh pre-registration.
+
+- **Population:** every journal BUY (not SPLIT), dated by the trade's own ET date. A back-dated buy keeps its own date.
+- **Cells (disjoint):**
+  - `rebuy_after_loss`: a FIFO lot of the same ticker was sold at a loss (`gain < 0`, from `tax_report.build_realized_lot_ledger`) 0 to `TAX_WASH_SALE_DAYS` (30) calendar days before the buy's date, inclusive.
+  - `other_buy`: every other BUY, including re-buys after gain-only sales.
+  - `rebuy_after_gain_only` is printed as an exploratory sub-cell of `other_buy`, never decisive.
+  - A buy whose only candidate sale has `gain is None` (cost unknown) is counted in neither decisive cell. It is printed as `unknown_cost`.
+- **Episodes:** buys on one ticker no more than `enter_now_readout.EPISODE_GAP_SESSIONS` (3) NYSE sessions apart form one episode. It is graded from its first buy and takes that buy's cell.
+- **Outcome:** alpha vs SPY close to close, both legs from the close of the first buy's date (the next NYSE session's close if that date isn't a trading day), at 30 NYSE sessions (`GATE_LEDGER_HORIZON_TRADING_DAYS`) and at 10 (`ENTRY_REGIME_GO_LIVE_EARLY_HORIZON`).
+- **Criteria, all four must hold** (mirror of `entry-regime-check.md` §4, including its 2026-11-22 criterion-4 clarification):
+  1. Each decisive cell has at least `GATE_LEDGER_FIRM_CALLS` (15) episodes and at least `GATE_LEDGER_MIN_TICKERS` (5) distinct tickers at 30 sessions.
+  2. At 30 sessions, `rebuy_after_loss`'s per-episode beat-SPY share is at least `ENTRY_REGIME_GO_LIVE_MARGIN_PP` (15) percentage points below `other_buy`'s.
+  3. At 30 sessions, `rebuy_after_loss`'s median alpha is below 0.
+  4. At 10 sessions, `rebuy_after_loss`'s beat-SPY share is below `other_buy`'s (direction only, no margin), with both cells meeting the criterion-1 floors at 10 sessions.
+
+  If a floor isn't met, the verdict is "not enough data" and there is no hold.
+- **When the verdict counts:** the script may print its figures at any time, but a verdict counts only at pre-set reads. The first is the ~2027-02-15 strategic review. After that, one read at each calendar quarter-end (Mar 31, Jun 30, Sep 30, Dec 31), each listed under CLAUDE.md "Dated gates" before it is run. The verdict is printed only for the pre-registered population above (no date filter, episode gap 3).
+- **A pass does not switch anything on.** It licenses designing a re-buy hold: planner, then the owner's decision, then an Opus-reviewed build. The readout wires no hold. The wash-sale note (A2-3) is awareness only and does not depend on this verdict.
+- Reported alongside, not decisive: the deferred-loss $ per cell, absolute returns, and the winners a hold would have missed.
 
 No new owner value beyond the 3.0× stopgap. Constant: `NEW_BUY_LEVERAGE_STOPGAP_X = 3.0` (gate; strict `>`).
 

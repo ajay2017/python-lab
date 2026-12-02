@@ -229,7 +229,7 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
 4. LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 1 (after A2) / Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
 
-**Dated gates (don't build early):** entry-regime reads ~2026-12-15 / ~2027-01-07 · G-32 shadow readout ~early Dec · gate ledger look ~2026-12-10 · TrendVsLeading ≈ 2027-01-15 · sector-weights tripwire ~2027-02-10 · strategic review ~2027-02-15 · MacroCoverageExpiredOpen before 2027-07-31. Full list: docs/queue.md "Waiting for a date or data".
+**Dated gates (don't build early):** entry-regime reads ~2026-12-15 / ~2027-01-07 · G-32 shadow readout ~early Dec · gate ledger look ~2026-12-10 · TrendVsLeading ≈ 2027-01-15 · sector-weights tripwire ~2027-02-10 · strategic review ~2027-02-15 (also the first re-buy-after-loss readout verdict, then quarter-ends; `docs/plans/entry-holds-batch-a.md` Q7 pre-registration) · MacroCoverageExpiredOpen before 2027-07-31. Full list: docs/queue.md "Waiting for a date or data".
 
 **Paused until a fresh owner go:** broker fill record, HomeLayout, Hide values phase B, HookLoad step 3, ETF negative-news Skip.
 
