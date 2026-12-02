@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer import budget_view, daily_budget, grow_rr_note, score_text
+from stock_analyzer import budget_view, daily_budget, grow_rr_note, hold_reasons, score_text
+from stock_analyzer import leverage_stopgap
 from stock_analyzer import journal_read, macro_read, tone_freshness, trend_hold
 from stock_analyzer.signal_reconciliation import GO_TAIL
 
@@ -452,12 +453,16 @@ def display_grow_for_disclosures(grow):
 
 # ── the Analysis scorecard "—" ───────────────────────────────────────────────
 
-def scorecard_no_size_text(status, called) -> str:
+def scorecard_no_size_text(status, called, called_by=None) -> str:
     """The Shares cell of a not-held Analysis scorecard row that has no size: "—", plus
     the reason when ``budget_view``'s per-ticker ``status`` says the budget is why (used up,
-    net capital at or below zero, or couldn't be checked).  Any other status is a bare "—"."""
+    net capital at or below zero, held by the leverage stopgap (``called_by`` "leverage",
+    entry-holds A2), or couldn't be checked).  Any other status is a bare "—"."""
     if status == daily_budget.BUDGET_EXHAUSTED:
-        why = daily_budget.CALLED_REASON if called else "budget used"
+        if called and called_by == leverage_stopgap.CALLED_BY:
+            why = hold_reasons.leverage_unsized_why()
+        else:
+            why = daily_budget.CALLED_REASON if called else "budget used"
         return f"— (no size today: {why})"
     if status == daily_budget.BUDGET_UNKNOWN:
         return "— (no size today: budget couldn't be checked)"

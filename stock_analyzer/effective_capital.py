@@ -29,7 +29,7 @@ import math
 
 import numpy as np
 
-from stock_analyzer import broker_frame, daily_budget, sync_timing
+from stock_analyzer import broker_frame, daily_budget, leverage_stopgap, sync_timing
 from stock_analyzer.constants import BROKER_FRAME_PAIR_MAX_MINUTES
 from stock_analyzer.daily_pnl import _is_split
 
@@ -56,14 +56,19 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
     Robinhood's positions. The ONLY budget-basis entry point for `budget_view`
     (its three sites) and the cron's `_run_daily_budget`. Returns the
     `budget_basis` dict plus {source, gap, checked, journal_net, frame_state,
-    frame_adjust} (`broker_frame.reconcile_budget_basis`)."""
+    frame_adjust} (`broker_frame.reconcile_budget_basis`), then the 3.0x leverage
+    stopgap (`leverage_stopgap.apply`, entry-holds A2): a basis whose account
+    leverage is over `NEW_BUY_LEVERAGE_STOPGAP_X` comes back state "called" with
+    `called_by` "leverage" (+ `leverage`, `leverage_max`); an unmeasurable
+    leverage comes back "unknown". The app and the cron read the same result."""
     bi = inputs if isinstance(inputs, dict) else {}
     basis = daily_budget.budget_basis(
         bi.get("gross_book"), bi.get("net_capital"),
         bi.get("basis_state") or "unknown", bi.get("cash_balance"),
         bi.get("cash_as_of"), trades_df, day, now)
-    return broker_frame.reconcile_budget_basis(
+    basis = broker_frame.reconcile_budget_basis(
         basis, bi.get("gross_book"), bi.get("cash_balance"), bi.get("broker_frame"))
+    return leverage_stopgap.apply(basis, bi.get("gross_book"))
 
 
 def split_tickers_since(trades_df, captured_at) -> frozenset:
@@ -140,13 +145,18 @@ def resolve(gross_book, cash_rec, journal_net, journal_state, snapshot,
 
 
 def broker_fields(basis) -> dict:
-    """The three fields the budget cache / dict / plan summary carry, from a
-    `reconciled_basis` result. Primitives only (the budget dict is persisted and
+    """The fields the budget cache / dict / plan summary carry, from a
+    `reconciled_basis` result: the Robinhood check's three, plus the leverage
+    stopgap's `called_by` ("leverage" or None) / `leverage` / `leverage_max`
+    (entry-holds A2). Primitives only (the budget dict is persisted and
     emailed): no Timestamp, no frame."""
     b = basis if isinstance(basis, dict) else {}
     return {
         "basis_source": b.get("source") or "journal",
         "broker_gap": b.get("gap"),
+        "called_by": b.get("called_by"),
+        "leverage": b.get("leverage"),
+        "leverage_max": b.get("leverage_max"),
         "broker_rec": {k: b.get(k) for k in (
             "state", "source", "gap", "checked", "journal_net", "frame_state",
             "frame_adjust")},

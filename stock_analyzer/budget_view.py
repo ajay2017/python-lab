@@ -41,6 +41,7 @@ import pandas as pd
 
 from stock_analyzer import (
     act_today_view, broker_frame, daily_budget, effective_capital, hold_reasons,
+    leverage_stopgap,
 )
 from stock_analyzer.constants import (
     DAILY_NEW_POSITION_BUDGET_PCT,
@@ -72,6 +73,7 @@ def rec_budget_state(sz) -> "str | None":
     if not isinstance(sz, dict):
         return None
     for flag, code in (("budget_unknown", hold_reasons.BUDGET_UNKNOWN),
+                       ("budget_leverage_held", hold_reasons.BUDGET_LEVERAGE_HELD),
                        ("budget_exhausted", hold_reasons.BUDGET_EXHAUSTED),
                        ("budget_capped", hold_reasons.BUDGET_PARTIAL),
                        ("budget_reserved", hold_reasons.BUDGET_RESERVED)):
@@ -251,9 +253,14 @@ def card_note(sz, kind, called=False) -> "str | None":
     """Note text for a (budget-adjusted) sizing dict, or None when the budget
     left it alone. `kind` is "pick" (a new-position card: an exhausted pick
     reads "One of today's picks -- not sized...") or "add" (an add-to-winner:
-    plain "Not sized..."); `called` is the cache's margin-called state."""
+    plain "Not sized..."); `called` is the cache's margin-called state. A sizing the
+    3.0x leverage stopgap held (`budget_leverage_held`) reads as leverage whatever
+    `called` says (entry-holds A2)."""
     if not isinstance(sz, dict):
         return None
+    if sz.get("budget_leverage_held"):
+        return hold_reasons.budget_note(
+            hold_reasons.BUDGET_LEVERAGE_HELD, {"why": sz.get("budget_reason")})
     if sz.get("budget_unknown"):
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_UNKNOWN, {"why": sz.get("budget_reason")})
@@ -268,6 +275,19 @@ def card_note(sz, kind, called=False) -> "str | None":
     if sz.get("budget_reserved"):
         return hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED)
     return None
+
+
+def leverage_banner(cache) -> "str | None":
+    """The "⛔ New-position sizes held: account leverage is ..." banner when the 3.0x
+    leverage stopgap holds today's sizes (`cache` = the Home budget cache or a
+    `plan_downstream` summary, both carrying `called_by` / `leverage` /
+    `leverage_max` / `basis_source`); None for anything else (a clear book, a net
+    capital at or below zero, an unknown or missing cache). No dollar amounts."""
+    if (not isinstance(cache, dict) or cache.get("state") != "called"
+            or cache.get("called_by") != leverage_stopgap.CALLED_BY):
+        return None
+    return hold_reasons.leverage_banner_text(
+        cache.get("leverage"), cache.get("basis_source"), cache.get("leverage_max"))
 
 
 def status_line_text(cache, mask=False, list_label="this list") -> "str | None":
@@ -343,6 +363,9 @@ _ACT_RISK_PREFIX = "⚠️ Resolve Act Today risk alerts before acting. "
 
 def _unsized_why(sz, called=False) -> str:
     if isinstance(sz, dict):
+        # entry-holds A2: a leverage hold is never "net capital is at or below zero".
+        if sz.get("budget_leverage_held"):
+            return hold_reasons.leverage_unsized_why()
         # Same wording logic as the cards: a margin-called budget exhaustion and
         # a capital_infeasible with no one-share % both mean net capital <= 0.
         if sz.get("capital_infeasible") and sz.get("one_share_capital_pct") is None:
@@ -512,9 +535,15 @@ def _ps_result(status, ps=None, note=None):
     return {"status": status, "ps": ps, "note": note}
 
 
-def _exhausted_note(called):
-    return hold_reasons.budget_note(
-        hold_reasons.BUDGET_EXHAUSTED, {"is_pick": False, "called": bool(called)})
+def _exhausted_note(called, entry=None):
+    """`entry` = the `allocate` per_ticker entry (or the Watchlist's copy of it): a
+    `called_by` "leverage" on it makes the note read as the leverage hold, with the
+    budget's own reason (entry-holds A2)."""
+    ctx = {"is_pick": False, "called": bool(called)}
+    if isinstance(entry, dict) and entry.get("called_by"):
+        ctx["called_by"] = entry.get("called_by")
+        ctx["why"] = entry.get("reason")
+    return hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, ctx)
 
 
 def _unknown_note(why):
@@ -533,10 +562,11 @@ def _from_entry(ps, entry, called):
     if status == daily_budget.BUDGET_UNKNOWN:
         return _ps_result(status, None, _unknown_note(entry.get("reason")))
     if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called))
+        return _ps_result(status, None, _exhausted_note(called, entry))
     sh = int(entry.get("shares") or 0)
     if sh < 1:  # defensive: never show a zero-share "size"
-        return _ps_result(daily_budget.BUDGET_EXHAUSTED, None, _exhausted_note(called))
+        return _ps_result(daily_budget.BUDGET_EXHAUSTED, None,
+                          _exhausted_note(called, entry))
     out = scale_ps(ps, sh)
     if status == daily_budget.BUDGET_PARTIAL:
         f255 = int(ps["shares"])
@@ -567,7 +597,7 @@ def _gt_result(ps, entry, called, mirror):
                 f"allows {shown}")
         return _ps_result("grow_today_mirror", out, note)
     if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called))
+        return _ps_result(status, None, _exhausted_note(called, entry))
     if status == daily_budget.BUDGET_UNKNOWN:
         return _ps_result(status, None, _unknown_note(entry.get("reason")))
     return _ps_result(daily_budget.PASSTHROUGH, dict(ps))
@@ -587,7 +617,7 @@ def _wl_result(ps, wl_entry, called):
                 f"Watchlist shows {int(wl_sh)}; this page's own sizing allows {shown}")
         return _ps_result("watchlist_mirror", out, note)
     if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called))
+        return _ps_result(status, None, _exhausted_note(called, wl_entry))
     if status == daily_budget.BUDGET_UNKNOWN:
         return _ps_result(status, None, _unknown_note("the Watchlist couldn't size it"))
     # Not reachable via _plan (it only routes the statuses above here); if it is
@@ -757,6 +787,10 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     "status": r.get("status"),
                     "shares": wps.get("shares") if isinstance(wps, dict) else None,
                     "dollars": wps.get("total_cost") if isinstance(wps, dict) else None,
+                    # entry-holds A2: the re-run plan's own basis names a leverage hold
+                    "called_by": (basis.get("called_by")
+                                  if basis.get("state") == "called" else None),
+                    "reason": basis.get("reason"),
                 }
     # Real emailed allocation + no logged buy: its size is the locked one, even
     # for a Grow Today ticker (the email may have landed after Home rendered).
@@ -899,6 +933,14 @@ def buy_preview(inputs, trades_df, pending_dollars, today, now,
         logged = daily_budget.buys_on_et_day(trades_df, today)
         basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
         b = _num(basis.get("basis"))
+        if (basis.get("state") == "called"
+                and basis.get("called_by") == leverage_stopgap.CALLED_BY):
+            # entry-holds A2: sizes are held by the leverage stopgap -- say so (never
+            # "couldn't be checked": the figure is known); the entry itself is not blocked.
+            return {"state": "leverage",
+                    "text": hold_reasons.leverage_preview_text(
+                        basis.get("leverage"), basis.get("source"),
+                        basis.get("leverage_max"))}
         if pend is None or pend < 0:
             why = "this entry's cost couldn't be read"
         elif logged is None:

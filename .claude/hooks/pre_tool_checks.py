@@ -1543,6 +1543,13 @@ _GATE_FILES = {
     # "unknown", never "ready".  It decides no hold; a wrong call tells the owner a pick with
     # no share count is "vetted for entry" and "ready to enter".
     "stock_analyzer/entry_day_view.py",
+    # Added 2026-12-01 (entry-holds Batch A2, docs/plans/entry-holds-batch-a.md A2-1; owner
+    # 2026-11-29 posture-review Q5 / batch-A Q6): the 3.0x leverage stopgap -- when account leverage (gross book /
+    # the budget's net-capital basis, strict >) holds every new-position SIZE through the
+    # daily budget's "called" state (the BUY call still shows, without a size), and what an
+    # unmeasurable leverage reads as; a wrong call sizes a buy into an over-levered book,
+    # holds every size on a normal one, or reads an unmeasurable ratio as clear.
+    "stock_analyzer/leverage_stopgap.py",
     # Added 2026-10-02 (review M4, owner decision): this hook is the single
     # choke-point enforcing every gate above -- Critical #2 (the push-gate
     # marker bug) shipped here and took 3 implementation rounds to fully

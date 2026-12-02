@@ -173,6 +173,10 @@ DAILY_NEW_POSITION_BUDGET_PCT = 40.0  # Owner decision 2026-10-15. Caps the SUM 
 # what's left, highest composite first, and read "not sized" once spent -- never
 # dropped. ADDITIVE to NET_CAPITAL_POSITION_CAP_PCT / SINGLE_NAME_CEILING; never trims
 # a holding; not a leverage gate (sizing only). Investment-policy value.
+NEW_BUY_LEVERAGE_STOPGAP_X = 3.0  # GATE, not awareness-only, unlike the LEVERAGE_* block;
+# owner 2026-11-29 posture-review Q5 (value) / batch-A Q6 (sizes only); strict >; replaced by LeverageLimits. Above this account leverage
+# (gross book / the budget's net-capital basis) every new-position SIZE is held (the BUY call
+# still shows, without a size). Binds sizes only (Q6); never touches a sell, a stop or a call.
 BROKER_FRAME_PAIR_MAX_MINUTES = 10  # Owner decision 2026-11-14 (U3,
 # docs/plans/net-capital-broker-frame.md). The broker position snapshot and the
 # account-cash record are treated as ONE broker sync only when their stamps are within

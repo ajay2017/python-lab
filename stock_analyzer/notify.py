@@ -20,7 +20,7 @@ from stock_analyzer.constants import (
     NET_CAPITAL_POSITION_CAP_PCT,
     SINGLE_NAME_CEILING,
 )
-from stock_analyzer import broker_frame, hold_reasons
+from stock_analyzer import broker_frame, hold_reasons, leverage_stopgap
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
 from stock_analyzer.sizing_path import room_note as _room_note
@@ -73,7 +73,12 @@ def _budget_notes(sz: dict, budget: "dict | None" = None, is_pick: bool = True) 
                   if sz.get("budget_uncapped_shares") is not None else "?")}))
     if sz.get("budget_reserved"):
         texts.append(hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED))
-    if sz.get("budget_exhausted"):
+    if sz.get("budget_leverage_held"):
+        # entry-holds A2: the 3.0x leverage stopgap held the size; reads as leverage,
+        # never as net capital at or below zero (the sizing carries the reason).
+        texts.append(hold_reasons.budget_note(
+            hold_reasons.BUDGET_LEVERAGE_HELD, {"why": sz.get("budget_reason")}))
+    elif sz.get("budget_exhausted"):
         # A Watchlist "Ready to Enter" name is not "one of today's picks".
         texts.append(hold_reasons.budget_note(
             hold_reasons.BUDGET_EXHAUSTED,
@@ -104,6 +109,10 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
                 budget.get("broker_rec"), NET_CAPITAL_BROKER_GAP_NOTE_PCT))
         if budget.get("over_line_pct") is not None:
             lines.append(hold_reasons.budget_over_line(budget.get("over_line_pct")))
+    elif state == "called" and budget.get("called_by") == leverage_stopgap.CALLED_BY:
+        # entry-holds A2: the same banner the app shows (one voice, no $ to mask).
+        lines.append(hold_reasons.leverage_banner_text(
+            budget.get("leverage"), budget.get("basis_source"), budget.get("leverage_max")))
     elif state == "called":
         lines.append(hold_reasons.budget_note(
             hold_reasons.BUDGET_EXHAUSTED, {"called": True}))

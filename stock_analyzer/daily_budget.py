@@ -36,7 +36,7 @@ from stock_analyzer.constants import (
     ACCOUNT_CASH_STALE_DAYS,
     DAILY_NEW_POSITION_BUDGET_PCT,
 )
-from stock_analyzer import sync_timing
+from stock_analyzer import leverage_stopgap, sync_timing
 from stock_analyzer.sold_today import _et_trade_dates
 
 # Stamped on every budget-processed sizing (version 4 = adds the daily budget;
@@ -266,7 +266,9 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
     {"state", "budget", "used_logged", "used_allocated", "used_list", "left",
      "pct_used", "per_ticker": {ticker: {"status", "shares", "dollars",
      "uncapped_shares", "reason"}}}.
-    `state`: "ok" | "unknown" | "called".
+    `state`: "ok" | "unknown" | "called". A "called" state names its cause in
+    `called_by` ("leverage" = the 3.0x stopgap, `leverage_stopgap`; None = net
+    capital at or below zero); each per_ticker entry of a called state copies it.
     """
     # One candidate per ticker, deterministically: the smaller F-255 size wins
     # (a no-size marker beats any size), then the sort key -- input order never matters.
@@ -300,9 +302,15 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
 
     per: dict = {}
 
-    def _entry(status, shares=None, dollars=None, uncapped=None, why=None):
-        return {"status": status, "shares": shares, "dollars": dollars,
-                "uncapped_shares": uncapped, "reason": why}
+    def _entry(status, shares=None, dollars=None, uncapped=None, why=None,
+               called_by=None):
+        out = {"status": status, "shares": shares, "dollars": dollars,
+               "uncapped_shares": uncapped, "reason": why}
+        if called_by is not None:
+            out["called_by"] = called_by
+        return out
+
+    called_by = br.get("called_by") if state == "called" else None
 
     if state != "ok":
         for c in cands:
@@ -312,13 +320,17 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
             if _is_marker(c.get("sizing")):
                 per[tk] = _entry(PASSTHROUGH)
             elif state == "called":
-                per[tk] = _entry(BUDGET_EXHAUSTED, why=reason or CALLED_REASON)
+                per[tk] = _entry(BUDGET_EXHAUSTED, why=reason or CALLED_REASON,
+                                 called_by=called_by)
             else:
                 per[tk] = _entry(BUDGET_UNKNOWN, why=reason)
-        return {"state": state, "budget": 0.0 if state == "called" else None,
-                "used_logged": 0.0, "used_allocated": 0.0, "used_list": 0.0,
-                "left": 0.0 if state == "called" else None, "pct_used": None,
-                "reason": reason, "per_ticker": per}
+        out = {"state": state, "budget": 0.0 if state == "called" else None,
+               "used_logged": 0.0, "used_allocated": 0.0, "used_list": 0.0,
+               "left": 0.0 if state == "called" else None, "pct_used": None,
+               "reason": reason, "per_ticker": per}
+        if called_by is not None:
+            out["called_by"] = called_by
+        return out
 
     basis = float(br["basis"])
     budget = basis * DAILY_NEW_POSITION_BUDGET_PCT / 100.0
@@ -390,7 +402,10 @@ def apply_to_sizing(sizing, entry) -> dict:
     """New sizing dict reflecting an `allocate` per_ticker entry (input never
     mutated). Existing no-size marker convention: exhausted/unknown carry NO
     `shares` key; partial carries budget_capped + budget_uncapped_shares
-    (mirroring ceiling_capped)."""
+    (mirroring ceiling_capped). A budget_exhausted entry the leverage stopgap
+    called (`called_by` "leverage") also carries `budget_leverage_held` and the
+    entry's reason as `budget_reason`, so every wording site can say leverage
+    (entry-holds A2); `budget_exhausted` stays set so no consumer re-branches."""
     base = dict(sizing) if isinstance(sizing, dict) else {}
     status = (entry or {}).get("status")
     if not base or status in (None, PASSTHROUGH):
@@ -401,6 +416,9 @@ def apply_to_sizing(sizing, entry) -> dict:
         out = {k: v for k, v in base.items() if k not in _SIZE_KEYS}
         out[status] = True
         if status == BUDGET_UNKNOWN:
+            out["budget_reason"] = entry.get("reason")
+        elif entry.get("called_by") == leverage_stopgap.CALLED_BY:
+            out["budget_leverage_held"] = True
             out["budget_reason"] = entry.get("reason")
         out["sizing_version"] = BUDGET_SIZING_VERSION
         return out

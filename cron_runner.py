@@ -167,6 +167,7 @@ def _rec_budget_state(sz) -> "str | None":
     if not isinstance(sz, dict):
         return None
     for _flag, _code in (("budget_unknown", hold_reasons.BUDGET_UNKNOWN),
+                         ("budget_leverage_held", hold_reasons.BUDGET_LEVERAGE_HELD),
                          ("budget_exhausted", hold_reasons.BUDGET_EXHAUSTED),
                          ("budget_capped", hold_reasons.BUDGET_PARTIAL),
                          ("budget_reserved", hold_reasons.BUDGET_RESERVED)):

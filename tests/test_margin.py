@@ -330,6 +330,8 @@ _GATE_MODULES = [
     "stock_analyzer.session_phase",
     # round (b) C2 (2026-12-01): the statement layer over Grow Today's sizes
     "stock_analyzer.entry_day_view",
+    # entry-holds Batch A2 (2026-12-01): the 3.0x leverage stopgap (decision-bearing, pure)
+    "stock_analyzer.leverage_stopgap",
 ]
 
 
