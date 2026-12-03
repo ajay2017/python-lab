@@ -768,7 +768,8 @@ class TestRiskBundleHappyPath:
 
         assert set(bundle) == {
             "port_risk", "fragility", "highbeta_share",
-            "risk_advisor_recs", "risk_high_alerts", "h_rets", "risk_coverage",
+            "risk_advisor_recs", "risk_high_alerts", "concentration_recs", "h_rets",
+            "risk_coverage",
         }
         assert bundle["port_risk"] == {"beta": 1.1, "sharpe": 0.8}
         assert bundle["fragility"] == {"severity": "elevated"}

@@ -113,6 +113,7 @@ from stock_analyzer import held_trim_owner
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import act_trim_fold
 from stock_analyzer import breach_recovery
+from stock_analyzer import concentration_recs as concentration_recs_mod
 from stock_analyzer import beta_fit_gate
 from stock_analyzer import sector_unpriced
 from stock_analyzer import buy_check_state
@@ -3849,6 +3850,12 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             # Absent on a legacy memoized flag -> the card is not netted.
             _flag["sector_value"]       = rec.get("sector_value")
             _flag["trim_basis"]         = rec.get("trim_basis")
+            # Additive (sell-check 3C U2 / L1): the sector's members with no composite
+            # score (not in the trim order) and the plain-text note that says so. A legacy
+            # rec without them reads [] / None.
+            _tu_raw = rec.get("trim_unscored")
+            _flag["trim_unscored"]      = _tu_raw if isinstance(_tu_raw, list) else []
+            _flag["trim_unscored_note"] = rec.get("trim_unscored_note")
         items.append({
             "priority": "high",
             "icon":     "⚠️",
@@ -5043,6 +5050,7 @@ def build_daily_briefing(
     split_flagged: set | None = None,
     trend_state: dict | None = None,
     corr_gate_wired: bool = False,
+    concentration_recs: list | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5142,14 +5150,34 @@ def build_daily_briefing(
                      add whose G-26 / G-25 correlation map is None. The default False
                      (the cron, tests) leaves every output byte-identical.
 
+    concentration_recs: optional (sell-check 3C, C2a) `concentration_recs.build` / `.filter_full`
+                     output (the sector Hard Cap / Elevated, single-name ceiling and
+                     unclassified cards). Read ONLY when `risk_recs` is None (the portfolio
+                     risk couldn't be measured or built): the effective list is then this
+                     one, for every internal use of `risk_recs` (Act Today, Portfolio
+                     Tune-up, the breach-alternate pass, Grow Today's trim targets).
+                     `risk_recs` not None, `[]` included (the cron's path), wins and this
+                     is ignored. None (the default) changes nothing. Never a partial list
+                     published into `_risk_advisor_recs_cache`.
+
     Returns dict with: act_today, review_list, grow_today, portfolio_tuneup,
-    split_withheld (sorted tickers, always present).
+    split_withheld (sorted tickers, always present), tuneup_unchecked_note (always
+    present; None unless the full risk advisor list is None while holdings exist).
     Grow Today owns every new-position and add-to-winner suggestion (the
     scanner-only "More Buy Candidates" lane was retired
     2026-10-15 -- docs/plans/grow-today-owns-buys.md).
     """
     ctx    = market_context or {"tone": "flat", "sp500_pct": 0, "nasdaq_pct": 0, "leading_sectors": [],
                               "tone_available": False}
+
+    # Sell-check 3C (C2a): when the full risk advisor list is None (portfolio risk
+    # unmeasured / not built) the concentration-only list stands in for every internal use
+    # of it. `risk_recs` not None (the cron's `[]` too) is used as given, untouched.
+    _tuneup_note = concentration_recs_mod.tuneup_note(
+        risk_recs, concentration_recs,
+        risk_coverage, port_df is not None and not getattr(port_df, "empty", True))
+    if risk_recs is None:
+        risk_recs = concentration_recs
 
     # Build a unified earnings_lookup from held_data + grow_composites so the
     # earnings-risk check in _cross_reference applies to non-held new picks too.
@@ -5349,6 +5377,10 @@ def build_daily_briefing(
                "grow_today": grow, "portfolio_tuneup": tuneup,
                "portfolio_tuneup_deferred": _tuneup_deferred,
                "risk_off_unchecked": _ro_unchecked,
+               # Sell-check 3C: why the risk-metric Tune-up checks are off (None when the
+               # full advisor list exists or there are no holdings); Home shows it as a
+               # caption beside the Tune-up block. Always present.
+               "tuneup_unchecked_note": _tuneup_note,
                # SplitFlagApp: the names whose deterioration signals were withheld
                # (always present, sorted); Home discloses them, never silently.
                "split_withheld": sorted(_split_flagged & {str(t).upper() for t in _held_tickers(port_df)}),

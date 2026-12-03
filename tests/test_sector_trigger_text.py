@@ -191,6 +191,6 @@ def test_one_name_sector_makes_no_plural_claim():
 
 def test_risk_advisor_rec_names_its_sector():
     import inspect
-    from stock_analyzer import risk_advisor
-    src = inspect.getsource(risk_advisor)
+    from stock_analyzer import concentration_recs   # the sector rec moved here (sell-check 3C C1)
+    src = inspect.getsource(concentration_recs)
     assert '"sector":   top_sec' in src

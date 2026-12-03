@@ -529,8 +529,10 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "act_today", "review_list", "grow_today", "portfolio_tuneup",
         "portfolio_tuneup_deferred", "risk_off_unchecked", "news_flags",
         "breach_alternates", "earnings_unconfirmed", "split_withheld",
+        "tuneup_unchecked_note",
     }
     assert brief["split_withheld"] == []             # nothing flagged: always present, empty
+    assert brief["tuneup_unchecked_note"] is None    # the cron's risk_recs=[]: nothing is off
     assert brief["portfolio_tuneup_deferred"] == {}
     assert brief["breach_alternates"] == {}          # no breach, no second pass
     grow_only_keys = (

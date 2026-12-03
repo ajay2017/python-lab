@@ -12,12 +12,9 @@ import math
 import numpy as np
 import pandas as pd
 
-from collections import defaultdict
-
 from stock_analyzer import trim_sizing as _trim_sizing
-from stock_analyzer import sector_trim_size as _sector_trim_size
+from stock_analyzer import concentration_recs as _concentration_recs
 from stock_analyzer.beta_repair import dollars_to_target_trim, expected_beta_after_trim
-from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer.constants import (
     DEFENSIVE_DIVERSIFIER_MIN_PCT,
     DEFENSIVE_DIVERSIFIER_MAX_PCT,
@@ -30,18 +27,13 @@ from stock_analyzer.constants import (
     PORTFOLIO_DRAWDOWN_OK_MIN,
     PORTFOLIO_VOL_HIGH_PCT,
     PORTFOLIO_VOL_MEDIUM_PCT,
-    SECTOR_CEILING,
-    SECTOR_ELEVATED,
     SHARPE_DRAG_MIN_WEIGHT_PCT,
     SHARPE_DRAG_RELATIVE_MAX,
     SHARPE_HIGH_RISK_MAX,
     SHARPE_MEDIUM_RISK_MAX,
     SHARPE_STRONG_MIN,
-    SINGLE_NAME_CEILING,
     TAIL_RATIO_ACTION_MIN,
     TAIL_RATIO_HIGH_MIN,
-    WEAK_CONVICTION_SCORE,
-    UNCLASSIFIED_SECTOR,
 )
 
 
@@ -109,27 +101,9 @@ def build_risk_advisor_recommendations(
 
     recs: list[dict] = []
 
-    # Same-day BUY tickers — see trades_df docstring note above.
-    _bought_today: set[str] = set()
-    if trades_df is not None and not trades_df.empty:
-        _today = _today_et()
-        for _, _tr in trades_df.iterrows():
-            if str(_tr.get("action", "") or "").upper() != "BUY":
-                continue
-            _ta = _tr.get("traded_at")
-            if _ta is None:
-                continue
-            # traded_at is a Supabase timestamptz (UTC) — must convert to ET
-            # before taking the calendar date, or a buy filled after ~8pm ET
-            # rolls into "tomorrow" in UTC and silently isn't excluded (the
-            # exact whiplash this check exists to prevent). utc=True handles
-            # both a raw ISO string and an already-parsed Timestamp.
-            _ta_ts = pd.to_datetime(_ta, utc=True, errors="coerce")
-            if pd.isna(_ta_ts):
-                continue
-            _ta_date = _ta_ts.tz_convert("America/New_York").date()
-            if _ta_date == _today:
-                _bought_today.add(str(_tr.get("ticker", "")).upper())
+    # Same-day BUY tickers — see trades_df docstring note above. The predicate lives in
+    # concentration_recs (shared with the sector rec's trim_candidates exclusion).
+    _bought_today = _concentration_recs.bought_today_tickers(trades_df)
 
     # Use None-preserving coercion for every metric that gates a recommendation.
     # Coercing missing data to 0.0 produces confidently-wrong HIGH-priority
@@ -152,19 +126,6 @@ def build_risk_advisor_recommendations(
     if portfolio_value is None or portfolio_value <= 0:
         return None
     pv = portfolio_value
-
-    # ── Concentration-rec basis: whatever `gate_denom` the caller passes ───────
-    # This is a basis-agnostic seam: the recs scale weights by _acct_f = pv/gate_denom
-    # and size trims off _gd. CURRENT POLICY (2026-07-09, reqs G-19): app.py passes
-    # gate_denom = invested equity, so _acct_f = 1.0, _gd = pv → the recs are pure
-    # EQUITY-basis (no scaling). The seam is retained so the basis stays a one-line
-    # policy choice at the call site (a prior 2026-06-26 policy passed net capital
-    # here to tighten under margin; reversed — do not re-tighten without a policy
-    # discussion). Only the two concentration recs use it — beta/Sharpe recs keep
-    # equity weight (a different risk dimension).
-    _acct_f     = (pv / gate_denom) if (gate_denom and 0 < gate_denom < pv) else 1.0
-    _acct_basis = _acct_f > 1.0
-    _gd         = gate_denom if _acct_basis else pv   # denominator for trim-$ math
 
     # ── Per-ticker risk lookup ────────────────────────────────────────────────
     tr_map: dict[str, dict] = {}
@@ -716,345 +677,15 @@ def build_risk_advisor_recommendations(
                 ),
             })
 
-    # ── 6. SECTOR CONCENTRATION ──────────────────────────────────────────────
-    # Same thresholds Trade Review uses for sector-mix flagging and Grow Today
-    # uses for add-to-winner suppression — Risk Advisor now also surfaces them
-    # as a first-class portfolio risk so the user gets a coherent story.
-    sector_weights: dict[str, float]      = defaultdict(float)
-    sector_holdings: dict[str, list[dict]] = defaultdict(list)
-    for t, tr in tr_map.items():
-        sec = tr.get("sector") or "Other"
-        sector_weights[sec]  += tr["weight"]
-        sector_holdings[sec].append({
-            "ticker":       t,
-            "weight":       tr["weight"],
-            "market_value": tr["market_value"],
-            "price":        tr["price"],
-            "pnl_pct":      tr["pnl_pct"],
-            "score_raw":    tr["score_raw"],   # None-preserving; for conviction rank
-        })
-
-    # The "Other" catch-all is not a real correlated sector — it's the bucket
-    # unclassified holdings land in. A hard-cap "breach" on it is a classification
-    # artifact, and "trim Other / redeploy" is incoherent advice. Exclude it from
-    # the concentration scan (top-sector pick AND redeploy targets); surface it
-    # separately as a data-hygiene note so the gap is visible, not silent.
-    real_sector_weights = {
-        s: w for s, w in sector_weights.items() if s != UNCLASSIFIED_SECTOR
-    }
-    other_wt = sector_weights.get(UNCLASSIFIED_SECTOR, 0.0)
-    if other_wt >= SECTOR_ELEVATED:
-        other_names = sorted(
-            sector_holdings[UNCLASSIFIED_SECTOR], key=lambda h: -h["weight"]
-        )
-        other_str = ", ".join(h["ticker"] for h in other_names[:6])
-        if len(other_names) > 6:
-            other_str += f" +{len(other_names) - 6} more"
-        recs.append({
-            "priority": "LOW",
-            "type":     "unclassified_holdings",
-            "title":    f"{other_wt:.1f}% Unclassified — Sector Tags Pending",
-            "problem": (
-                f"**{other_wt:.1f}% of your portfolio ({other_str})** has no sector "
-                "classification, so it sits in the catch-all \"Other\" bucket. "
-                "These names are excluded from sector concentration caps until "
-                "they're tagged — a real sector overweight could hide here."
-            ),
-            "recommendation": (
-                "These holdings need a sector mapping before concentration caps "
-                "can cover them. They are NOT a real sector, so no trim is implied "
-                "— this is a data-quality note, not a risk action."
-            ),
-        })
-
-    if real_sector_weights:
-        top_sec, _top_wt_eq = max(real_sector_weights.items(), key=lambda x: x[1])
-        # Account-basis (tighter-of-both): == equity weight when there's no margin.
-        top_wt = _top_wt_eq * _acct_f
-        if top_wt >= SECTOR_CEILING:
-            sec_priority = "HIGH"
-        elif top_wt >= SECTOR_ELEVATED:
-            sec_priority = "MEDIUM"
-        else:
-            sec_priority = None
-
-        if sec_priority:
-            sec_top_holdings = sorted(
-                sector_holdings[top_sec],
-                key=lambda h: -h["weight"],
-            )[:3]
-            root_tickers = [
-                {
-                    "ticker":       h["ticker"],
-                    "value":        round(h["weight"] * _acct_f, 1),
-                    "weight":       h["weight"] * _acct_f,
-                    "market_value": h["market_value"],
-                    "label":        f"{h['weight'] * _acct_f:.1f}% weight  ·  P&L {h['pnl_pct']:+.1f}%",
-                }
-                for h in sec_top_holdings
-            ]
-            top_names_str = "  ·  ".join(
-                f"**{h['ticker']}** ({h['weight'] * _acct_f:.1f}%)"
-                for h in sec_top_holdings
-            )
-            # SectorTrimCashDenom: the trim is sized on a CASH basis (the sector is at
-            # or under SECTOR_ELEVATED after the sale even if the proceeds are not
-            # redeployed), not on the old reinvest basis. S = the top sector's market
-            # value (the same members as `sector_members`). The equity basis (today)
-            # shrinks the denominator with the sale; the dormant net-capital basis does
-            # not. X is None when it can't be sized: the card still fires on its weight
-            # with no dollar figure (basis-only list), NEVER on the smaller reinvest number.
-            sector_value = float(sum(
-                _f(h["market_value"]) for h in sector_holdings[top_sec]
-            ))
-            trim_x = _sector_trim_size.cash_trim_dollars(
-                sector_value, _gd, SECTOR_ELEVATED, denom_shrinks=not _acct_basis
-            )
-            trim_dollar = math.ceil(trim_x) if trim_x is not None else None
-            # Share of today's invested holdings (not a weight move: kept as cash the
-            # sector's weight falls by less than this).
-            trim_pp = round(trim_x / _gd * 100.0, 1) if trim_x is not None else None
-            trim_basis = "cash_net_capital" if _acct_basis else "cash_equity"
-            if trim_dollar is not None:
-                _trim_phrase = (
-                    f"by approximately **${trim_dollar:,.0f} "
-                    f"({trim_pp:.1f}% of your invested holdings)** to bring the sector "
-                    f"under the {SECTOR_ELEVATED:.0f}% warn level, even if you keep the cash."
-                )
-                _outcome_phrase = (
-                    f"Selling about **${trim_dollar:,.0f}** of {top_sec} brings it from "
-                    f"{top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% of what stays invested even if "
-                    f"you keep the cash, cutting your single-sector exposure by that amount. "
-                    f"Sector-shock loss in a -10% {top_sec} move drops "
-                    f"by ≈${round(trim_dollar * 0.10):,.0f}."
-                )
-            else:
-                _trim_phrase = (
-                    f"to bring the sector under the {SECTOR_ELEVATED:.0f}% warn level "
-                    "(the dollar size couldn't be computed)."
-                )
-                _outcome_phrase = (
-                    f"Bringing {top_sec} from {top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% "
-                    "cuts your single-sector exposure; the dollar size couldn't be computed."
-                )
-            # Other sectors with low weight — natural redeployment targets (also
-            # account-basis so the redeploy figures match the top-sector number).
-            under_sectors = sorted(
-                [(s, w * _acct_f) for s, w in real_sector_weights.items()
-                 if s != top_sec and w * _acct_f < SECTOR_ELEVATED],
-                key=lambda x: x[1],
-            )[:3]
-            under_str = (
-                "  ·  ".join(f"{s} ({w:.1f}%)" for s, w in under_sectors)
-                if under_sectors else "no under-represented sectors detected"
-            )
-            # Structured redeploy targets (render layer scores real tickers per
-            # sector via the diversification helpers). Account-basis weights match
-            # the top-sector figure above.
-            redeploy_sectors = [
-                {"sector": s, "weight": round(w, 1)} for s, w in under_sectors
-            ]
-            # Conviction-ranked trim order — the concrete backing for the copy's
-            # "trim the lowest-conviction names first." Ranked by composite ASCENDING;
-            # names with no real composite (score_raw is None) are EXCLUDED so a
-            # missing score can't masquerade as lowest conviction. Account-basis
-            # weight, consistent with root_tickers.
-            _trim_eligible = sorted(
-                (h for h in sector_holdings[top_sec] if h["score_raw"] is not None),
-                key=lambda h: h["score_raw"],
-            )
-            # Same-day BUY names are held back from the trim plan (see trades_df
-            # docstring note) — surfaced separately in trim_excluded_recent so a
-            # resulting shortfall is explained, not silent.
-            trim_candidates = [
-                {
-                    "ticker":       h["ticker"],
-                    "score":        round(float(h["score_raw"]), 0),
-                    "weight":       round(h["weight"] * _acct_f, 1),
-                    "pnl_pct":      round(h["pnl_pct"], 1),
-                    "market_value": h["market_value"],   # for greedy trim allocation
-                    "price":        h["price"],
-                }
-                for h in _trim_eligible
-                if h["ticker"].upper() not in _bought_today
-            ]
-            trim_excluded_recent = [
-                {
-                    "ticker":       h["ticker"],
-                    "score":        round(float(h["score_raw"]), 0),
-                    "weight":       round(h["weight"] * _acct_f, 1),
-                    "market_value": h["market_value"],
-                }
-                for h in _trim_eligible
-                if h["ticker"].upper() in _bought_today
-            ]
-
-            # Additive (brief-consolidation C1): EVERY holding in the sector (not just
-            # the top 3 / the trim-eligible), so the Act card can tell which of them
-            # today's Act Today call already sells. Sorted by ticker (stable order).
-            sector_members = [
-                {"ticker": h["ticker"], "market_value": h["market_value"]}
-                for h in sorted(sector_holdings[top_sec], key=lambda h: str(h["ticker"]))
-            ]
-
-            recs.append({
-                "priority": sec_priority,
-                "type":     "sector_concentration",
-                "sector_members": sector_members,
-                # Additive (SecTrig 2026-11-03): the sector this rec is about, so
-                # the Signals REDUCE card can defer to it without parsing `title`.
-                "sector":   top_sec,
-                "title": (
-                    f"{top_sec} {top_wt:.1f}% — "
-                    + ("Hard Cap Breach" if sec_priority == "HIGH"
-                       else "Elevated Sector Concentration")
-                ),
-                "problem": (
-                    f"**{top_wt:.1f}% of your portfolio sits in {top_sec}** — "
-                    f"{'above' if sec_priority == 'HIGH' else 'approaching'} the "
-                    f"{SECTOR_CEILING:.0f}% institutional sector ceiling "
-                    f"(elevated warn level {SECTOR_ELEVATED:.0f}%)."
-                    + f" A single sector-wide shock (regulatory action, earnings cycle, "
-                    f"macro regime change) hits roughly **${top_wt / 100.0 * _gd:,.0f}** of "
-                    f"capital at once — diversification breaks down precisely when you need it."
-                ),
-                "root_cause": f"Largest {top_sec} positions: {top_names_str}.",
-                "root_tickers": root_tickers,
-                # Rebalance-plan payload (render layer, app.py _render_act_card):
-                # trim_candidates = conviction-ranked names to trim first;
-                # redeploy_sectors = under-represented targets to score buy names in.
-                # trim_target_* = the headline directive's target ($/pp + denom),
-                # so the render's greedy allocation adds up to the same figure.
-                "trim_candidates":    trim_candidates,
-                "trim_excluded_recent": trim_excluded_recent,
-                "redeploy_sectors":   redeploy_sectors,
-                "trim_target_pp":     trim_pp,
-                "trim_target_dollar": trim_dollar,
-                "trim_target_denom":  _gd,
-                # Additive (SectorTrimCashDenom): S and the basis the trim was sized
-                # on, so `sector_cap_cover` nets a same-day exit on the same basis.
-                "sector_value":       sector_value,
-                "trim_basis":         trim_basis,
-                "recommendation": (
-                    f"Trim {top_sec} exposure {_trim_phrase} If you redeploy, "
-                    f"under-represented sectors: {under_str}. Trim the lowest-conviction "
-                    f"{top_sec} names first — keep your best ideas, prune the marginal ones."
-                ),
-                "expected_outcome": _outcome_phrase,
-                "institutional_lens": (
-                    "Sector concentration is the most under-priced risk in retail portfolios. "
-                    "Single-stock risk gets attention via the 15% single-name ceiling, but "
-                    "five names in the same sector creates the same correlated-loss exposure "
-                    "without tripping any single-name alarm. Institutional mandates cap sector "
-                    f"exposure at {SECTOR_CEILING:.0f}% precisely because correlations within "
-                    "a sector spike to 0.7-0.9 in stress, while inter-sector correlations stay "
-                    "near 0.4 — diversification across sectors is what actually pays off when "
-                    "things go wrong."
-                ),
-            })
-
-    # ── Single-name concentration (conviction-INDEPENDENT overweight) ──────────
-    # The weak-large flag (daily_briefing) catches overweight + WEAK names
-    # (score < WEAK_CONVICTION_SCORE). It misses overweight + STRONG names — a
-    # high-conviction name at 23% trips no alarm today, yet the 15% single-name
-    # cap is a RISK limit, not a conviction call. Fill exactly that gap (score ≥
-    # WEAK_CONVICTION_SCORE so we never double-surface with weak-large). MEDIUM →
-    # Portfolio Tune-up (structural/standing, not Act-Today churn).
-    #
-    # Trigger uses `score_raw` (None-preserving), NOT `score` (`_f()`-coerced).
-    # A withheld/NaN composite (fundamentals unavailable, or an ETF with no cost
-    # data) must also fire this card — the 15% ceiling is a pure RISK limit and
-    # doesn't depend on conviction being measurable at all. Using the coerced
-    # `score` here would read a withheld NaN as 0.0, which is BELOW
-    # WEAK_CONVICTION_SCORE and would fail-open (never fire) for an oversized
-    # holding mid-data-outage — exactly the fail-open this fix closes (2026-10-02
-    # audit H3). The sibling weak-large card (daily_briefing.py) skips withheld
-    # rows entirely via "Score Available", so a withheld oversized holding now
-    # fires on exactly this one card, never both.
-    for t, tr in tr_map.items():
-        w = tr["weight"] * _acct_f        # account-basis (== equity when no margin)
-        score = tr["score"]
-        score_raw = tr["score_raw"]
-        _conviction_unmeasured = score_raw is None
-        if w >= SINGLE_NAME_CEILING and (score_raw is None or score_raw >= WEAK_CONVICTION_SCORE):
-            excess_pp     = w - SINGLE_NAME_CEILING
-            excess_dollar = round(excess_pp / 100.0 * _gd)
-            # Under one share: no trade is sized (owner decision 2026-10-23).
-            # Unknown / non-positive price keeps the trim wording (fail toward
-            # the current behaviour).
-            _px = tr["price"]
-            # DeferSizeBlind: the card's own whole-share size, so a surface can compare it
-            # with an Act Today sell. 0 exactly when `_trim_sized` is False; None = unknown
-            # (no usable price): an unknown size never fully defers to an Act sell.
-            # Floored from the UNROUNDED excess (BriefSkipSizeBlind B-C3 review): the
-            # whole-dollar `excess_dollar` above is for display only; flooring it could
-            # read one share short and let a smaller Act sell "cover" the card.
-            _trim_shares = (int(math.floor(excess_pp / 100.0 * _gd / _px + 1e-9))
-                            if (_px and _px > 0) else None)
-            _trim_sized = not (_px and _px > 0 and _trim_shares == 0)
-            _conviction_clause = (
-                "Conviction is unmeasured (fundamentals unavailable — a data "
-                "outage or an ETF with no cost data); this is still a SIZE limit."
-                if _conviction_unmeasured else
-                f"Conviction is fine (score {score:.0f}); this is a SIZE limit."
-            )
-            _conviction_root_cause = (
-                "conviction unmeasured"
-                if _conviction_unmeasured else
-                f"score {score:.0f}"
-            )
-            _conviction_label = (
-                "conviction unmeasured"
-                if _conviction_unmeasured else
-                f"score {score:.0f}"
-            )
-            recs.append({
-                "priority": "MEDIUM",
-                "type":     "single_name_concentration",
-                "title":    f"{t} {w:.1f}% — Single-Name Overweight",
-                "problem": (
-                    f"**{t} is {w:.1f}% of your book** — above the "
-                    f"{SINGLE_NAME_CEILING:.0f}% single-name ceiling. {_conviction_clause}"
-                    + f" At this weight one bad "
-                    f"print or downgrade on a single name can swing the whole portfolio — "
-                    f"roughly **${w / 100.0 * _gd:,.0f}** rides on {t} alone."
-                ),
-                "root_cause": f"{t} weight {w:.1f}% ({_conviction_root_cause} — a size issue, not a quality one).",
-                "root_tickers": [{
-                    "ticker":       t,
-                    "value":        round(w, 1),
-                    "weight":       w,
-                    "market_value": tr["market_value"],
-                    "label":        f"{w:.1f}% weight  ·  {_conviction_label}",
-                }],
-                "trim_sized": _trim_sized,
-                "trim_shares": _trim_shares,
-                "recommendation": (
-                    (
-                        f"Trim **{t}** by ≈**{excess_pp:.0f}pp (≈${excess_dollar:,.0f})** back toward the "
-                        f"{SINGLE_NAME_CEILING:.0f}% ceiling. Keep the thesis — just cap the size so a "
-                        "single name can't dominate the outcome."
-                    ) if _trim_sized else (
-                        f"**{t}** is over the {SINGLE_NAME_CEILING:.0f}% ceiling by less than one "
-                        f"share (≈${excess_dollar:,.0f}), so the ceiling alone sizes no trim. "
-                        "Don't add to it."
-                    )
-                ),
-                "expected_outcome": (
-                    (
-                        f"Bringing {t} from {w:.1f}% to {SINGLE_NAME_CEILING:.0f}% frees "
-                        f"≈${excess_dollar:,.0f} to diversify and bounds single-name shock."
-                    ) if _trim_sized else (
-                        f"The ceiling alone sizes no trade; {t}'s weight drifts back under it as "
-                        "the rest of the book grows or the price falls."
-                    )
-                ),
-                "institutional_lens": (
-                    "The single-name ceiling is a risk limit INDEPENDENT of conviction. Funds "
-                    "cap position size precisely so that being wrong on one name — however "
-                    "high-conviction — can't blow up the book. Sizing is risk management; "
-                    "conviction is idea generation. They are separate disciplines."
-                ),
-            })
+    # ── 6. CONCENTRATION: unclassified note, sector cap, single-name ceiling ──
+    # Moved verbatim to stock_analyzer/concentration_recs.py (sell-check 3C C1) so the
+    # same cards can run when portfolio risk is unmeasured; they were these sections, in
+    # this position, so a measured book's list is unchanged.
+    _conc = _concentration_recs.build(
+        port_df, held_data, portfolio_value,
+        gate_denom=gate_denom, trades_df=trades_df,
+    )
+    if _conc:
+        recs.extend(_conc)
 
     return recs

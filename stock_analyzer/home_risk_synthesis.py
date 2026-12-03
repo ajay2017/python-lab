@@ -70,6 +70,7 @@ from stock_analyzer.constants import DIVERSIFY_WELL_PCT, DIVERSIFY_MODERATE_PCT
 from stock_analyzer.risk import compute_portfolio_risk_metrics
 from stock_analyzer.stress_test import SCENARIOS, run_scenario, assess_fragility
 from stock_analyzer.concentration import high_beta_share
+from stock_analyzer import concentration_recs as _concentration_recs
 from stock_analyzer.risk_advisor import build_risk_advisor_recommendations
 
 # Display strings for classify_risk_banner's new neutral fourth state — NOT
@@ -223,8 +224,9 @@ def build_risk_bundle(
     as a plain argument rather than reaching into session_state.
 
     Returns a dict with keys `port_risk`, `fragility`, `highbeta_share`,
-    `risk_advisor_recs`, `risk_high_alerts`, `h_rets`, `risk_coverage` — the caller republishes
-    the first five into the matching `_*_cache` session_state keys. `h_rets`
+    `risk_advisor_recs`, `risk_high_alerts`, `concentration_recs`, `h_rets`,
+    `risk_coverage` — the caller republishes the first five into the matching `_*_cache`
+    session_state keys (`concentration_recs` is wired by sell-check 3C C2b). `h_rets`
     is passed straight through (it is also a parameter) so the bundle stays
     the single source of truth for what this call computed, matching the
     `_home_synth_cache` memo bundle's own shape.
@@ -317,12 +319,34 @@ def build_risk_bundle(
         _risk_advisor_recs = None
         _risk_high_alerts = None
 
+    # Concentration recs (sell-check 3C, C2a): the sector Hard Cap / Elevated, single-name
+    # ceiling and unclassified cards need only weights, sectors, scores, prices, trades and
+    # the portfolio value, never beta or returns, so they run when the risk metrics could
+    # not be measured. With the full list this is its filtered slice (guaranteed identical
+    # to a fresh build); without it, a build of its own in its own try. None on a failure
+    # or an unbuildable book (offline sentinel, not []). `risk_advisor_recs` /
+    # `risk_high_alerts` above stay None when unmeasured: never publish a partial list
+    # into them (the Watchlist caution, the Overview cross-check and the nav badge read
+    # those and must keep saying "can't run").
+    try:
+        if _risk_advisor_recs is not None:
+            _concentration = _concentration_recs.filter_full(_risk_advisor_recs)
+        else:
+            _concentration = _concentration_recs.build(
+                port_df, held_data, total_val,
+                gate_denom=gate_denom,
+                trades_df=trades_df,
+            )
+    except Exception:
+        _concentration = None
+
     return {
         "port_risk": _port_risk,
         "fragility": _fragility,
         "highbeta_share": _highbeta_share,
         "risk_advisor_recs": _risk_advisor_recs,
         "risk_high_alerts": _risk_high_alerts,
+        "concentration_recs": _concentration,
         "h_rets": h_rets,
         # Coverage of THIS risk build (None when it was never filled): the
         # Brief's RiskOffUnchecked disclosure reads it, never a gate.

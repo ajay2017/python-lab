@@ -1634,6 +1634,12 @@ _GATE_FILES = {
     # a strong trend is capped below the Buy line and when the Journal BUY confirm says the
     # app does not rate the name a Buy; a decision surface from day one.
     "stock_analyzer/pillar_ceiling.py",
+    # Added 2026-12-03 (sell-check 3C C1, docs/plans/sell-check-unread-3c.md): the sector Hard
+    # Cap / Elevated, single-name ceiling and unclassified cards, moved out of risk_advisor.py
+    # so they are decided without the portfolio risk metrics (and the "Tune-up checks are off"
+    # note and the unscored-member lines); a wrong call drops a size limit while risk is
+    # unmeasured, or fires a cap card on the wrong weight.
+    "stock_analyzer/concentration_recs.py",
 }
 
 
