@@ -408,6 +408,7 @@ from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
 from stock_analyzer import sell_card_owner
 from stock_analyzer import sector_cap_cover
+from stock_analyzer import concentration_recs
 from stock_analyzer import tuneup_cover
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import home_risk_synthesis
@@ -7793,7 +7794,7 @@ if page == "🏠 Home":
     # memo signature below and passed to BOTH Brief builds (a trend flip, or a failed read
     # that later succeeds, rebuilds the Brief: Grow Today's entry hold depends on it).
     _brief_trend_state = _trend_state_now()
-    _SYNTH_SCHEMA_VER = 50  # bumped: Grow Today carries trend_held_pick_cards / trend_held_add_cards (the trend-held picks and adds minus sizing, for the greyed held cards; [] on every other path) (round (b) C3, TrendHeldCardsGreyed); was 49: Grow Today's entry_hold also holds from the session close on (a tone_not_today hold, phase after_close, the clears naming the next session), every tone_not_today / macro_unread / trades_unread hold carries a phase, an unread hold may merge a time hold's clears, the trend clause on an after-close day is the no-forecast variant, and the memo signature carries the session phase (round (b) C1, AfterCloseNoHold, HomeToneAfterClose); was 48: Grow Today may be held by the S&P 500 trend (entry_hold check trend / trend_unread, the would-be picks and adds move to trend_held_picks / trend_held_adds / trend_held_other, and trend_hold / trend_read are always present), an add is held as corr_unread when a correlation map the app built came back None, and the memo signature carries the trend state (entry-holds Batch A1: G-37g, CorrNoneProceeds); was 47: a deterioration EXIT outranks a composite Sell on one name (the EXIT card carries sell_also and the Sell reason), the Brief result carries split_withheld and its builds withhold the deterioration signals of a name Home's split detector flags, and the held bundles carry peak_basis so a card on a fallback peak says so (sell-cards Batch 3: DetExitUnderSell, SplitFlagApp, LadderPeakJournal); was 46: the sector Hard Cap card's trim is sized on a cash basis (trim_target_dollar / trim_target_pp are the amount that brings the sector to the warn level even if the proceeds stay as cash) and its flag carries sector_value and trim_basis (SectorTrimCashDenom); was 45: Grow Today carries earnings_unknown_picks and holds a pick or add whose next earnings date can't be confirmed (a Yahoo date that has passed with no FMP confirmation, a failed read, or a saved copy), and a held name with an unconfirmed date may carry an earnings_unconfirmed Review caption on the Brief (buy-check C3b, StaleEarningsDate); was 44: Grow Today entry_hold may be trades_unread (the trade journal couldn't be read) and the Brief reads the strict journal, whose readability joins the memo signature (buy-check C5-B, SoldTodayLeak); was 43: Grow Today carries fit_unpriced_picks and holds a pick or add whose sector a holding that couldn't be priced understates, and the memo signature carries the unpriced-holdings map (buy-check C5 A1 + A2, partial-book hold); was 42: the risk-off trim skips only full exits (risk_off_pool.full_exit_names), a kept risk-off card carries a same-name beside line and trim_shares, and a same-name non-news Watch carries covered_by (brief-consolidation C2, RiskOffTrimShift; H6 reversed); was 41: the macro pre-event trim skips a name only when its own Act Today sale covers the trim, its why names the skipped names / a smaller or unsized same-name sell, and the macro Affected list counts only real sales (brief-consolidation C3, MacroTrimDefer); was 40: a sector Hard Cap card is its own Act Today card beside a same-name stop breach / Sell / deterioration / critical-news card (never merged as risk_flags), and its flag carries sector / sector_members (brief-consolidation C1, SectorCapCardMerged; F-22a reversed by the owner); was 39: the synth signature carries the per-leg regime read, since the Brief's risk_off_unchecked (regime_unread / both_unread) depends on which of the SPY-trend and VIX legs were read (sell-check-unread C6, RegimeOneLegMeasured); was 38: Grow Today entry_hold may now be macro_unread (the macro calendar couldn't be read) and the bundle's _macro_events may be None (buy-check C4m, G-07 / G-34); was 37: Grow Today carries entry_hold (None, or the strings of a hold) and holds every pick, ETF pick and add when the market move can't be read or isn't today's session; a bear message names the session (buy-check C4b, G-34 / G-23); was 36: new Grow Today picks carry atr, the ATR their stop was built from (IntradayBelowStop, beta-gate C4); was 35: Grow Today carries scan_hold and sizes no pick off a saved scan that isn't today's post-open scan (ScanCacheAnyAge, beta-gate C3); was 34: Grow Today carries beta_blocked_picks / beta_unknown_picks / beta_blocked_adds and holds a high-beta buy on a high-beta book (G-06, beta-gate C2); was 33: the Tune-up beta card carries subject / trim_shares and beta / Sharpe cards are settled on Home against the Act Today view, not filtered at build (BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim (profit-lock, earnings-week, weak-large, the deterioration floor under a Sell) folds into the Act Today card's min_trim, which now carries reason_key (BriefSkipSizeBlind); was 31: the Brief result carries breach_alternates and act_today_view restores a recovered breach's suppressed per-name cards (BriefBreachRestore); was 30: single-name Tune-up cards carry subject / trim_shares, the Act deterioration trim carries trim_shares, and a Tune-up deferral to an Act Today sell is size-aware (DeferSizeBlind); was 29: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: the Brief result carries risk_off_unchecked (RiskOffUnchecked, RiskListwiseYoung C4); was 27: port_risk carries "coverage" and the book risk series leaves young holdings out (RiskListwiseYoung C2); was 26: a same-name DETERIORATION_WATCH beside a Brief Act trim carries covered_by (U6 sibling); was 25: the Brief Review list keeps one Act trim per name (U6: losers become covered_by Watch / stop-only cards, brief_trim_merge); was 24: the Brief result carries portfolio_tuneup_deferred and a single-name Tune-up card may carry earnings_note (EW C3); was 23: Signals trim actions carry floor_pct / earnings_note and in-window trims fire at any P&L (EW C2); was 22: the memo signature carries the cash and positions-snapshot stamps (U7 C3: the Brief's sizes depend on the lower of the journal and Robinhood net capital); was 21: held-position stop (finding #26 C3) replaces the old ATR / ratchet stop engine and the memo signature carries held_sig; was 20: Signals trim actions carry target_weight / basis / earnings_days (earnings-week trim unification); was 19: Grow Today carries room_blocked_adds and room-capped add sizing (S-D C1, G-31); was 18: Grow Today carries entry_held_adds / card_blocked_adds and per-add review_news_note / entry checks (shared-entry chunk 7); was 17: bundle also carries _brief_news_rescore_status (held-news coverage chunk 1) so the "news filter couldn't check N" caption describes the list the Brief actually used; was 16: Home's Grow Today now renders overflow_picks/flat_day_held/unevaluated_leads/adds_paused and no longer the retired buy_candidates list (grow-today-owns-buys P3); was 15: div_recs may now carry PAIR_RISK_WITHHELD recs (audit A-H2) in place of a PAIR_RISK on a thin sample; was 14: bundle also carries _rag_record_label (the RECORD-grade sibling the weekly thesis persists, distinct from the screen-only _rag_label)
+    _SYNTH_SCHEMA_VER = 51  # bumped: the memo bundle carries _concentration_recs (the sector and single-name size-limit cards built without the risk metrics, None when they could not be built) and the Brief result carries tuneup_unchecked_note, so a Brief built while portfolio risk was unmeasured is not served from a bundle that lacks them (sell-check 3C C2b, ConcTrimsRiskNone); was 50: Grow Today carries trend_held_pick_cards / trend_held_add_cards (the trend-held picks and adds minus sizing, for the greyed held cards; [] on every other path) (round (b) C3, TrendHeldCardsGreyed); was 49: Grow Today's entry_hold also holds from the session close on (a tone_not_today hold, phase after_close, the clears naming the next session), every tone_not_today / macro_unread / trades_unread hold carries a phase, an unread hold may merge a time hold's clears, the trend clause on an after-close day is the no-forecast variant, and the memo signature carries the session phase (round (b) C1, AfterCloseNoHold, HomeToneAfterClose); was 48: Grow Today may be held by the S&P 500 trend (entry_hold check trend / trend_unread, the would-be picks and adds move to trend_held_picks / trend_held_adds / trend_held_other, and trend_hold / trend_read are always present), an add is held as corr_unread when a correlation map the app built came back None, and the memo signature carries the trend state (entry-holds Batch A1: G-37g, CorrNoneProceeds); was 47: a deterioration EXIT outranks a composite Sell on one name (the EXIT card carries sell_also and the Sell reason), the Brief result carries split_withheld and its builds withhold the deterioration signals of a name Home's split detector flags, and the held bundles carry peak_basis so a card on a fallback peak says so (sell-cards Batch 3: DetExitUnderSell, SplitFlagApp, LadderPeakJournal); was 46: the sector Hard Cap card's trim is sized on a cash basis (trim_target_dollar / trim_target_pp are the amount that brings the sector to the warn level even if the proceeds stay as cash) and its flag carries sector_value and trim_basis (SectorTrimCashDenom); was 45: Grow Today carries earnings_unknown_picks and holds a pick or add whose next earnings date can't be confirmed (a Yahoo date that has passed with no FMP confirmation, a failed read, or a saved copy), and a held name with an unconfirmed date may carry an earnings_unconfirmed Review caption on the Brief (buy-check C3b, StaleEarningsDate); was 44: Grow Today entry_hold may be trades_unread (the trade journal couldn't be read) and the Brief reads the strict journal, whose readability joins the memo signature (buy-check C5-B, SoldTodayLeak); was 43: Grow Today carries fit_unpriced_picks and holds a pick or add whose sector a holding that couldn't be priced understates, and the memo signature carries the unpriced-holdings map (buy-check C5 A1 + A2, partial-book hold); was 42: the risk-off trim skips only full exits (risk_off_pool.full_exit_names), a kept risk-off card carries a same-name beside line and trim_shares, and a same-name non-news Watch carries covered_by (brief-consolidation C2, RiskOffTrimShift; H6 reversed); was 41: the macro pre-event trim skips a name only when its own Act Today sale covers the trim, its why names the skipped names / a smaller or unsized same-name sell, and the macro Affected list counts only real sales (brief-consolidation C3, MacroTrimDefer); was 40: a sector Hard Cap card is its own Act Today card beside a same-name stop breach / Sell / deterioration / critical-news card (never merged as risk_flags), and its flag carries sector / sector_members (brief-consolidation C1, SectorCapCardMerged; F-22a reversed by the owner); was 39: the synth signature carries the per-leg regime read, since the Brief's risk_off_unchecked (regime_unread / both_unread) depends on which of the SPY-trend and VIX legs were read (sell-check-unread C6, RegimeOneLegMeasured); was 38: Grow Today entry_hold may now be macro_unread (the macro calendar couldn't be read) and the bundle's _macro_events may be None (buy-check C4m, G-07 / G-34); was 37: Grow Today carries entry_hold (None, or the strings of a hold) and holds every pick, ETF pick and add when the market move can't be read or isn't today's session; a bear message names the session (buy-check C4b, G-34 / G-23); was 36: new Grow Today picks carry atr, the ATR their stop was built from (IntradayBelowStop, beta-gate C4); was 35: Grow Today carries scan_hold and sizes no pick off a saved scan that isn't today's post-open scan (ScanCacheAnyAge, beta-gate C3); was 34: Grow Today carries beta_blocked_picks / beta_unknown_picks / beta_blocked_adds and holds a high-beta buy on a high-beta book (G-06, beta-gate C2); was 33: the Tune-up beta card carries subject / trim_shares and beta / Sharpe cards are settled on Home against the Act Today view, not filtered at build (BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim (profit-lock, earnings-week, weak-large, the deterioration floor under a Sell) folds into the Act Today card's min_trim, which now carries reason_key (BriefSkipSizeBlind); was 31: the Brief result carries breach_alternates and act_today_view restores a recovered breach's suppressed per-name cards (BriefBreachRestore); was 30: single-name Tune-up cards carry subject / trim_shares, the Act deterioration trim carries trim_shares, and a Tune-up deferral to an Act Today sell is size-aware (DeferSizeBlind); was 29: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: the Brief result carries risk_off_unchecked (RiskOffUnchecked, RiskListwiseYoung C4); was 27: port_risk carries "coverage" and the book risk series leaves young holdings out (RiskListwiseYoung C2); was 26: a same-name DETERIORATION_WATCH beside a Brief Act trim carries covered_by (U6 sibling); was 25: the Brief Review list keeps one Act trim per name (U6: losers become covered_by Watch / stop-only cards, brief_trim_merge); was 24: the Brief result carries portfolio_tuneup_deferred and a single-name Tune-up card may carry earnings_note (EW C3); was 23: Signals trim actions carry floor_pct / earnings_note and in-window trims fire at any P&L (EW C2); was 22: the memo signature carries the cash and positions-snapshot stamps (U7 C3: the Brief's sizes depend on the lower of the journal and Robinhood net capital); was 21: held-position stop (finding #26 C3) replaces the old ATR / ratchet stop engine and the memo signature carries held_sig; was 20: Signals trim actions carry target_weight / basis / earnings_days (earnings-week trim unification); was 19: Grow Today carries room_blocked_adds and room-capped add sizing (S-D C1, G-31); was 18: Grow Today carries entry_held_adds / card_blocked_adds and per-add review_news_note / entry checks (shared-entry chunk 7); was 17: bundle also carries _brief_news_rescore_status (held-news coverage chunk 1) so the "news filter couldn't check N" caption describes the list the Brief actually used; was 16: Home's Grow Today now renders overflow_picks/flat_day_held/unevaluated_leads/adds_paused and no longer the retired buy_candidates list (grow-today-owns-buys P3); was 15: div_recs may now carry PAIR_RISK_WITHHELD recs (audit A-H2) in place of a PAIR_RISK on a thin sample; was 14: bundle also carries _rag_record_label (the RECORD-grade sibling the weekly thesis persists, distinct from the screen-only _rag_label)
     # C6 review (blocking): _cached_spy raises on a failed Yahoo read (st.cache_data
     # doesn't cache exceptions), so it is guarded here; a failed fetch reads as an
     # unread trend leg in the signature instead of crashing every Home run.
@@ -7906,6 +7907,9 @@ if page == "🏠 Home":
         # unknown (the RiskOffUnchecked note then leaves its coverage clause out).
         _risk_coverage     = _b.get("risk_coverage")
         _risk_advisor_recs = _b["_risk_advisor_recs"]
+        # Sell-check 3C C2b: the concentration-only list (None = couldn't be built, never
+        # []). `.get()`: a bundle memoized before the schema bump lacks the key.
+        _concentration_recs = _b.get("_concentration_recs")
         _rag_label         = _b["_rag_label"]
         _rag_color         = _b["_rag_color"]
         _macro_events      = _b["_macro_events"]
@@ -7940,6 +7944,7 @@ if page == "🏠 Home":
         st.session_state["_highbeta_share"]           = _b["_highbeta_share"]
         st.session_state["_risk_high_alerts_cache"]   = _b["_risk_high_alerts_cache"]
         st.session_state["_risk_advisor_recs_cache"]  = _risk_advisor_recs
+        st.session_state["_concentration_recs_cache"] = _concentration_recs
         # Published for the standalone Signals & Advice / Risk Analysis pages.
         st.session_state["_alert_list_cache"]         = alert_list
         st.session_state["_actions_cache"]            = actions
@@ -7991,6 +7996,7 @@ if page == "🏠 Home":
                     port_df         = port_df,
                     alert_list      = alert_list,
                     risk_recs       = _risk_advisor_recs,
+                    concentration_recs = _concentration_recs,
                     news_items      = curate_brief_news(
                         held_data, _grow_composites,
                         held_news=st.session_state.get("_brief_held_news"),
@@ -8197,6 +8203,9 @@ if page == "🏠 Home":
         # Coverage of THIS risk build, filled even when _port_risk is None.
         _risk_coverage     = _rb["risk_coverage"]
         _risk_advisor_recs = _rb["risk_advisor_recs"]
+        # Sell-check 3C C2b: the size-limit cards that need no risk metrics (None = the
+        # build failed). The Brief uses it when `_risk_advisor_recs` is None.
+        _concentration_recs = _rb["concentration_recs"]
         h_rets             = _rb["h_rets"]
         st.session_state["_port_risk_cache"]         = _port_risk  # available to Analysis page
         st.session_state["_fragility_cache"]         = _fragility
@@ -8205,6 +8214,7 @@ if page == "🏠 Home":
         # Full recommendation list — published for the standalone Portfolio
         # Allocation page (which reads this instead of recomputing).
         st.session_state["_risk_advisor_recs_cache"] = _risk_advisor_recs
+        st.session_state["_concentration_recs_cache"] = _concentration_recs
 
 
         _rag_label, _rag_color = home_risk_synthesis.classify_risk_banner(
@@ -8443,6 +8453,7 @@ if page == "🏠 Home":
                 port_df         = port_df,
                 alert_list      = alert_list,
                 risk_recs       = _risk_advisor_recs,
+                concentration_recs = _concentration_recs,
                 # Held news under its own cap + every candidate's own
                 # headlines (B-M7): the SAME helper the cron's build uses.
                 news_items      = curate_brief_news(
@@ -9044,6 +9055,7 @@ if page == "🏠 Home":
                 "risk_coverage": _risk_coverage,   # travels WITH _port_risk
                 "_highbeta_share": st.session_state.get("_highbeta_share"),
                 "_risk_advisor_recs": _risk_advisor_recs,
+                "_concentration_recs": _concentration_recs,
                 "_rag_label": _rag_label, "_rag_color": _rag_color,
                 # Record-grade sibling of _rag_label -- what the weekly
                 # thesis may PERSIST, not what the chip displays. Home never
@@ -10390,6 +10402,9 @@ if page == "🏠 Home":
     _db_review = _daily_brief["review_list"]
     _db_grow   = _daily_brief.get("grow_today", {})
     _db_tuneup = _daily_brief.get("portfolio_tuneup", []) or []
+    # Sell-check 3C C2b: which Tune-up checks did not run (None = all ran; an older
+    # memoized Brief lacks the key). Shown whether or not there are Tune-up cards.
+    _db_tuneup_note = _daily_brief.get("tuneup_unchecked_note")
     # EW C3: single-name Tune-up cards deferred to a Brief sell ({TICKER: {"text",
     # "card"}}); an older memoized Brief without the key reads {} (nothing
     # extra). The deferral is settled against `_act_view` (the post-demotion Act
@@ -10549,7 +10564,7 @@ if page == "🏠 Home":
                 f"{'🔴' if _act_n > 0 else '⚪'} {_act_n} Act Today<br>"
                 f"📈 {_grow_txt}<br>"
                 f"🟡 {_aware_n} monitoring · {_resolved_n} resolved breaches<br>"
-                f"🔧 {_tuneup_n} Portfolio Tune-up"
+                f"🔧 {concentration_recs.tuneup_count_text(_tuneup_n, _db_tuneup_note)}"
                 f"</div>"
                 f"</div>",
                 unsafe_allow_html=True,
@@ -13303,6 +13318,14 @@ if page == "🏠 Home":
                     f"<div style='color:#d1d5db;font-size:0.8em;margin-top:6px'>"
                     f"{_md_bold(_sc['line'])}</div>"
                 )
+            # Sell-check 3C C2b: members with no score are not in the trim order; say so
+            # (text decided in concentration_recs.build). Plain text, escaped at this sink.
+            _tu_note = _rebal_flag.get("trim_unscored_note") if _rebal_flag is not None else None
+            if isinstance(_tu_note, str) and _tu_note:
+                _body += (
+                    f"<div style='color:#d1d5db;font-size:0.8em;margin-top:6px'>"
+                    f"{_safe_html(_tu_note)}</div>"
+                )
             # Back-compat: anything without the new fields still shows reason.
             if not _body and _db_item.get("reason"):
                 _body = (
@@ -14624,6 +14647,11 @@ if page == "🏠 Home":
                 "These lift risk-adjusted quality over time — act on them when you're "
                 "rebalancing or have fresh capital, not on the clock."
             )
+        # Sell-check 3C C2b: say which Tune-up checks did not run, with or without cards
+        # (plain text; "$" escaped so a figure in the note can't open LaTeX). An empty
+        # Tune-up list with this note is never read as an all-clear.
+        if isinstance(_db_tuneup_note, str) and _db_tuneup_note:
+            st.caption(_db_tuneup_note.replace("$", chr(92) + "$"))
         # EW C3: never a silent drop. A single-name card deferred to an Act Today
         # sell says so here, even when every Tune-up card was deferred.
         for _tud_t in sorted(_db_tuneup_deferred_texts):

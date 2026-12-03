@@ -51,7 +51,8 @@ _APP = os.path.join(_REPO, "app.py")
 _KEYS: tuple[str, ...] = (
     "_last_port_df", "_port_df_enriched", "_last_held_data", "_last_held_tickers",
     "_portfolio_value", "_port_risk_cache", "_fragility_cache", "_highbeta_share",
-    "_risk_high_alerts_cache", "_risk_advisor_recs_cache", "_alert_list_cache",
+    "_risk_high_alerts_cache", "_risk_advisor_recs_cache", "_concentration_recs_cache",
+    "_alert_list_cache",
     "_actions_cache", "_div_recs_cache", "_corr_df_cache", "_div_score_cache",
     "_avg_corr_cache", "_risk_pairs_cache", "_div_label_cache", "_corr_coverage_cache",
     "_grow_today_sectors_cache", "_grow_composites", "_grow_composites_coverage",

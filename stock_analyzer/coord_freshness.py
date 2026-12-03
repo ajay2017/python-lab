@@ -154,6 +154,11 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
         "producer": "home", "tier": TIER_DECISION,
         "why": "risk-advisor recommendations incl. TRIM calls; read by 🔗 Risk Analysis and 🥧 Portfolio Overview",
     },
+    "_concentration_recs_cache": {
+        "producer": "home", "tier": TIER_DECISION,
+        "why": "sector Hard Cap / single-name cards; 📡 Signals' REDUCE band and 🔗 Risk "
+               "Analysis' plan when the full recs are None",
+    },
     "_dpnl_cache": {
         "producer": "home", "tier": TIER_DECISION,
         "why": "Tier-B day P&L; 🧾 Summary renders it rather than recomputing, so a stale value shows as today's number",
@@ -421,6 +426,7 @@ _DIMENSION_LABELS = {
     "_div_recs_cache": "diversification",
     "_risk_high_alerts_cache": "portfolio alerts",
     "_risk_advisor_recs_cache": "risk recommendations",
+    "_concentration_recs_cache": "concentration checks",
     "_dpnl_cache": "today's P&L",
     "_grow_today_sectors_cache": "leading sectors",
     "_mirror_orphans": "Investor Mirror",
@@ -496,12 +502,13 @@ SURFACE_KEYS: dict[str, tuple] = {
     # book, and its Act Today mention fails closed when `_reduce_calls` is stale (the
     # unverified caption is the disclosure), so a "from before your last trade … can
     # SUPPRESS" warning there would be false (Opus review 2026-11-25).
-    "aa":    ("_actions_cache", "_alert_list_cache", "_div_recs_cache", "_grow_composites",
+    "aa":    ("_actions_cache", "_alert_list_cache", "_concentration_recs_cache",
+              "_div_recs_cache", "_grow_composites",
               "_reduce_calls", "_risk_advisor_recs_cache"),
     "ra":    ("_avg_corr_cache", "_corr_coverage_cache", "_corr_df_cache", "_div_label_cache",
               "_div_score_cache", "_fragility_cache", "_leverage_cache", "_pi_factor_tilt_cache",
               "_port_risk_cache", "_reduce_calls", "_risk_advisor_recs_cache",
-              "_risk_pairs_cache", "_corr_unchecked_cache"),
+              "_risk_pairs_cache", "_corr_unchecked_cache", "_concentration_recs_cache"),
     "pi":    ("_corr_df_cache", "_pi_factor_tilt_cache"),
     "pa":    ("_acct_gate_cache", "_brief_news_flags_cache", "_div_recs_cache",
               "_reduce_calls", "_risk_advisor_recs_cache"),

@@ -50,7 +50,7 @@ def test_grow_shown_lists_both_new_keys():
 
 
 def test_schema_version_bumped_to_23():
-    assert re.search(r"_SYNTH_SCHEMA_VER = 50\b", _SRC)  # 49 -> 50 by round (b) C3 (48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
+    assert re.search(r"_SYNTH_SCHEMA_VER = 51\b", _SRC)  # 50 -> 51 by sell-check 3C C2b (49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
 
 
 def test_no_direct_nav_page_assignment_added():

@@ -1101,6 +1101,13 @@ _APP_ONLY_BRIEF_KWARGS = {
     # itself (`split_detector.detect_split_adjustment`, `compute_protective_alerts`). The
     # cron's own Brief build is the HeadlessBriefSplit sibling in the bug register.
     "split_flagged",
+    # Sell-check 3C C2b (ConcTrimsRiskNone, F-333): the concentration-only list Home
+    # builds while portfolio risk is unmeasured. build_daily_briefing reads it only when
+    # risk_recs is None; the cron passes risk_recs=[] (headless_alert_engine ~1007), so
+    # it would be ignored there, and Grow Today's _trim_targets reads only beta / sharpe
+    # recs, so it cannot change the new_picks email. (The cron emails never carry the
+    # cap cards at all: a known plan finding, cron_runner ~2797.)
+    "concentration_recs",
 }
 
 

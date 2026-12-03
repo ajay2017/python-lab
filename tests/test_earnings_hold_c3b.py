@@ -857,7 +857,7 @@ def test_a_late_logged_trade_has_no_bearing():
 
 def test_the_schema_version_history_keeps_the_earnings_hold_note():
     # SectorTrimCashDenom bumped 45 -> 46; the hold's note sits in the "was 45:" clause.
-    m = re.search(r"_SYNTH_SCHEMA_VER = 50  # bumped: .*?; was 49: [^;]*; was 48: [^;]*; was 47: [^;]*; was 46: [^;]*; was 45: ([^;]*); was 44:", APP)
+    m = re.search(r"_SYNTH_SCHEMA_VER = 51  # bumped: .*?; was 49: [^;]*; was 48: [^;]*; was 47: [^;]*; was 46: [^;]*; was 45: ([^;]*); was 44:", APP)
     assert m and "earnings_unknown_picks" in m.group(1)
 
 

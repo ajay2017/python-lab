@@ -602,3 +602,16 @@ def tuneup_note(risk_recs, conc_recs, risk_coverage, has_holdings) -> str | None
         return f"🔧 The {_TUNEUP_METRICS} are off: {why} {_TUNEUP_SIZE_LIMITS}"
     return (f"🔧 The {_TUNEUP_METRICS} couldn't run: the portfolio risk metrics couldn't be "
             f"computed in this build. {_TUNEUP_SIZE_LIMITS}")
+
+
+def tuneup_count_text(n_cards, note) -> str:
+    """The Tune-up count line of Home's "Today's Actions" card (no icon, plain text).
+
+    "N Portfolio Tune-up", with "(some checks off)" appended when `note` (the Brief's
+    `tuneup_unchecked_note`) is a non-empty string: a count of 0 beside checks that did
+    not run must never read as an all-clear (sell-check 3C, C2b).
+    """
+    base = f"{n_cards} Portfolio Tune-up"
+    if isinstance(note, str) and note:
+        return f"{base} (some checks off)"
+    return base
