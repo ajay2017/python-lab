@@ -427,6 +427,23 @@ def _scaling_ratio(fn=None):
 # the old per-row scalar parse 10.3-15.4x. 8 sits between with margin both ways.
 _PER_ROW_RATIO_LIMIT = 8
 
+# TradeTimeRatioFlake (2026-11-26 .. 12-02): idle the fast path now reads
+# 6.1-6.5x, and under the 5-worker pre-commit suite one measurement can cross 8.
+# A measurement only fails the guard if every one of up to this many attempts
+# does. A real per-row regression reads 10-15x on every attempt, so it still fails.
+_RATIO_ATTEMPTS = 3
+
+
+def _best_of_attempts(measure, limit, attempts=_RATIO_ATTEMPTS):
+    """Lowest of up to `attempts` fresh measurements, stopping at the first
+    one under `limit` (contention only ever inflates a timing ratio)."""
+    best = float("inf")
+    for _ in range(attempts):
+        best = min(best, measure())
+        if best < limit:
+            break
+    return best
+
 
 def test_normalize_is_not_quadratic_on_a_realistic_journal():
     """Runs inside load_trades_or_none (~44 call sites). A per-row scalar parse
@@ -440,10 +457,13 @@ def test_normalize_is_not_quadratic_on_a_realistic_journal():
     Guard (1) is skipped when CI is set: GitHub's shared runner under
     `-n auto` measured the unchanged fast path at 8.5-10.7x (from 2026-10-29),
     inside the old per-row band, so there it can't tell good from bad. The
-    local pre-commit hook still enforces both; guard (2) runs everywhere."""
+    local pre-commit hook still enforces both; guard (2) runs everywhere.
+
+    Each guard takes the best of up to `_RATIO_ATTEMPTS` fresh measurements
+    (TradeTimeRatioFlake): load from parallel workers only inflates a ratio."""
     if not os.environ.get("CI"):
-        assert _cost_ratio() < _PER_ROW_RATIO_LIMIT
-    assert _scaling_ratio() < 8
+        assert _best_of_attempts(_cost_ratio, _PER_ROW_RATIO_LIMIT) < _PER_ROW_RATIO_LIMIT
+    assert _best_of_attempts(_scaling_ratio, 8) < 8
 
 
 def test_pd_na_broker_id_is_not_read_as_provenance():
