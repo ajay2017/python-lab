@@ -1620,6 +1620,15 @@ _GATE_FILES = {
     # Added 2026-11-04 (MacroGap C2): decides blocked / clear / unknown / unchecked
     # for an entry against the macro block set, and words the unknown-sector hold.
     "stock_analyzer/macro_sector_gate.py",
+    # Added 2026-12-02 (entry-holds A2-4, docs/plans/entry-holds-batch-a.md Q7): holds the
+    # per-lot loss / unknown_cost rule (`lot_kind`) the wash-sale note speaks and the
+    # pre-registered re-buy-after-loss readout judges on; an unreviewed edit could change
+    # which buys fall in the hold cell after the pre-registration, so it is gated.
+    "stock_analyzer/wash_sale_note.py",
+    # Added 2026-12-02 (entry-holds A2-4): assigns the cells, episodes and verdict wording of
+    # the pre-registered re-buy-after-loss test (like enter_now_readout); gated so the
+    # criteria cannot drift unreviewed.
+    "stock_analyzer/rebuy_after_loss_readout.py",
 }
 
 

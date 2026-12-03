@@ -78,9 +78,13 @@ def loss_sales(trades_df, ticker, buy_date: date, *, today: date | None = None) 
         today = today_et()
     start = buy_date - timedelta(days=TAX_WASH_SALE_DAYS)
     # FIFO replay is per ticker, so replaying only this name gives the same lots.
-    own = trades_df[trades_df["ticker"].astype(str).str.upper() == tk]
+    # strip + upper: a padded / lower-case journal ticker must not hide a loss lot, and
+    # mixed spellings of one name must replay as one ledger.
+    norm = trades_df["ticker"].astype(str).str.strip().str.upper()
+    own = trades_df[norm == tk].copy()
     if own.empty:
         return []
+    own["ticker"] = tk
 
     agg: dict[tuple, dict] = {}
     for year in range(start.year, buy_date.year + 1):

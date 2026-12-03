@@ -90,7 +90,7 @@ The deterministic gates are the safety net; **the paid agents are for judgment o
 - **Prices per million tokens, input / output:** Opus 5.5 $4/$20; Sonnet 5.5 $2/$10; Haiku 5.5 $0.10/$0.50. Limit (owner 2026-11-07): the $190/month enterprise plan's usage meter, which resets about every 5 hours; only usage above 100% of it costs extra. `scripts/session_cost.py`'s API-equivalent $ is a yardstick, not a budget (memory `project_weekly_token_budget`).
 
 **When the `reviewer` is required:** `constants.py`, any gate, a scoring/recommendation formula, cross-feature coordination, DB-write / data-integrity, or a new user-facing decision surface.
-- **Mechanically enforced through `_GATE_FILES` in `.claude/hooks/pre_tool_checks.py`, which is the authoritative list** (150 files on 2026-12-01; the count history is in [docs/review-policy.md](docs/review-policy.md)). Print it:
+- **Mechanically enforced through `_GATE_FILES` in `.claude/hooks/pre_tool_checks.py`, which is the authoritative list** (152 files on 2026-12-02; the count history is in [docs/review-policy.md](docs/review-policy.md)). Print it:
   ```
   python -c "import sys; sys.path.insert(0,'.claude/hooks'); import pre_tool_checks as p; print(sorted(p._GATE_FILES))"
   ```
@@ -225,11 +225,11 @@ Only #1 is mechanically guarded; #2–#8 are the author's checklist. Run all eig
    - ~~EmailBodyBgStripped~~ shipped 2026-12-01 `87975a60` (Yahoo inbox check owed)
    - ~~BuyWindowSplit Part 0~~ done 2026-12-01 (`d623da52` + docs)
    - ~~GrowReadyUnsized (+ ScorecardBudgetDash)~~ shipped 2026-12-01 `0ca886a2` (round (b) C2)
-2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then ~~A2a~~ 3.0× leverage stopgap shipped 2026-12-01 `7867ed08` (G-38; owner leverage 2.2×, doesn't bind); **A2b next** (wash-sale note + re-buy readout; commit the Q7 criterion note before the readout's first run) ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
+2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then ~~A2a~~ 3.0× leverage stopgap shipped 2026-12-01 `7867ed08` (G-38; owner leverage 2.2×, doesn't bind); ~~A2b~~ shipped 2026-12-02 (wash-sale note `ade028a0`, F-330; re-buy readout F-331, first counted read `--counted-read 2027-02-15`) ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
 3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
 4. LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 1 (after A2) / Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
 
-**Dated gates (don't build early):** entry-regime reads ~2026-12-15 / ~2027-01-07 · G-32 shadow readout ~early Dec · gate ledger look ~2026-12-10 · TrendVsLeading ≈ 2027-01-15 · sector-weights tripwire ~2027-02-10 · strategic review ~2027-02-15 (also the first re-buy-after-loss readout verdict, then quarter-ends; `docs/plans/entry-holds-batch-a.md` Q7 pre-registration) · MacroCoverageExpiredOpen before 2027-07-31. Full list: docs/queue.md "Waiting for a date or data".
+**Dated gates (don't build early):** entry-regime reads ~2026-12-15 / ~2027-01-07 · G-32 shadow readout ~early Dec · gate ledger look ~2026-12-10 · TrendVsLeading ≈ 2027-01-15 · sector-weights tripwire ~2027-02-10 · strategic review ~2027-02-15 (also the first re-buy-after-loss readout verdict; counted reads `--counted-read` 2027-02-15 (a holiday: run on or after it), 2027-03-31, 2027-06-30, 2027-09-30, 2027-12-31 sunset, while the question is open; `docs/plans/entry-holds-batch-a.md` Q7 pre-registration) · MacroCoverageExpiredOpen before 2027-07-31. Full list: docs/queue.md "Waiting for a date or data".
 
 **Paused until a fresh owner go:** broker fill record, HomeLayout, Hide values phase B, HookLoad step 3, ETF negative-news Skip.
 

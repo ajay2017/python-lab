@@ -655,6 +655,21 @@ def test_loss_sales_uses_lot_kind(monkeypatch):
     assert seen
 
 
+def test_loss_sales_finds_lots_whatever_the_journal_ticker_whitespace_and_case():
+    # a padded / lower-case journal ticker must not hide the loss lot (same normalisation as
+    # the A2-4 readout); mixed spellings of one name replay as ONE FIFO ledger.
+    base = _loss_journal(date(2026, 6, 1))
+    want = wsn.loss_sales(base, "AAA", date(2026, 6, 10), today=_TODAY)
+    assert len(want) == 1
+    for raw in (" AAA", "aaa ", " Aaa"):
+        df = base.copy()
+        df["ticker"] = raw
+        assert wsn.loss_sales(df, "AAA", date(2026, 6, 10), today=_TODAY) == want
+    mixed = base.copy()
+    mixed["ticker"] = [" AAA", "AAA"]
+    assert wsn.loss_sales(mixed, "aaa", date(2026, 6, 10), today=_TODAY) == want
+
+
 # ── time-context matrix ─────────────────────────────────────────────────────
 
 def test_after_the_close_on_a_trading_day_dates_the_buy_today():
