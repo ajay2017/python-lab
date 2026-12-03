@@ -71,7 +71,9 @@ def test_boundaries_used_equals_budget_and_one_share_edges():
     # left = price - 0.01 -> exhausted; left = price -> exactly 1 share
     r = db.allocate(OK, {"X": 3900.01}, {}, [_c("AAA", 80, 5, 100)])
     assert r["per_ticker"]["AAA"]["status"] == "budget_exhausted"
-    r = db.allocate(OK, {"X": 3900.0}, {}, [_c("AAA", 80, 5, 100)])
+    # 1 of 5 shares is under the 25% remainder floor (tests/test_budget_floor.py);
+    # 1 of 4 is exactly the floor, so the one-share edge is still offered.
+    r = db.allocate(OK, {"X": 3900.0}, {}, [_c("AAA", 80, 4, 100)])
     assert (r["per_ticker"]["AAA"]["status"], r["per_ticker"]["AAA"]["shares"]) == ("budget_partial", 1)
 
 

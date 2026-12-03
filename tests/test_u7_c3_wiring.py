@@ -275,9 +275,9 @@ def test_synth_sig_carries_both_stamps_and_the_schema_is_22():
     assert re.search(r"_SYNTH_SCHEMA_VER = 50\b", _APP)  # 49 -> 50 by round (b) C3 (48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
 
 
-def test_sizing_versions_are_6():
-    assert daily_budget.BUDGET_SIZING_VERSION == 6
-    assert daily_briefing.SIZING_FORMULA_VERSION == 6
+def test_sizing_versions_are_7():
+    assert daily_budget.BUDGET_SIZING_VERSION == 7
+    assert daily_briefing.SIZING_FORMULA_VERSION == 7
 
 
 # ---------------------------------------------------------------- account page

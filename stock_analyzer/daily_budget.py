@@ -15,6 +15,11 @@ invariant, tests/test_margin.py _GATE_MODULES) -- callers resolve
 Three-state conventions: None = "couldn't check" (never collapsed to {}).
 A budget that cannot be checked withholds every budget-consuming SIZE
 (status budget_unknown); the BUY call itself is never touched.
+Remainder floor (BuyWindowSplit 1a): a budget-cut size (budget_partial) under
+BUDGET_PARTIAL_MIN_FRACTION of its F-255 size is not offered -- status
+budget_exhausted with `exhausted_by` "remainder_floor" -- and spends nothing, so
+the room passes to the next candidate. Inclusive; never applied to a full size,
+a one-share F-255 size or a locked (emailed) allocation.
 
 Candidate dict (input to `allocate`):
     {"ticker": str, "composite": float|None, "momentum": float|None,
@@ -34,6 +39,7 @@ import pandas as pd
 
 from stock_analyzer.constants import (
     ACCOUNT_CASH_STALE_DAYS,
+    BUDGET_PARTIAL_MIN_FRACTION,
     DAILY_NEW_POSITION_BUDGET_PCT,
 )
 from stock_analyzer import leverage_stopgap, sync_timing
@@ -47,13 +53,18 @@ from stock_analyzer.sold_today import _et_trade_dates
 # Version 6 (U7 C3): the F-306 budget basis is the LOWER of the journal figure and
 # Robinhood's positions snapshot (broker_frame), so budget_allocations.basis_dollars
 # and a stored rec_shares can be lower than the journal alone gives.
-BUDGET_SIZING_VERSION = 6
+# Version 7 (BuyWindowSplit 1a, 2026-12-03): a budget-cut size under BUDGET_PARTIAL_MIN_FRACTION
+# of its F-255 size is no size, and its room passes to the next candidate, so a stored
+# rec_shares can be None where v6 stored a sliver and a later name can be larger.
+BUDGET_SIZING_VERSION = 7
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"
 BUDGET_RESERVED = "budget_reserved"
 BUDGET_EXHAUSTED = "budget_exhausted"
 BUDGET_UNKNOWN = "budget_unknown"
+# `exhausted_by` value on a budget_exhausted entry the remainder floor cut (1a).
+EXHAUSTED_BY_FLOOR = "remainder_floor"
 PASSTHROUGH = "passthrough"
 
 CALLED_REASON = "net capital is at or below zero"
@@ -378,6 +389,13 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
         if sh < 1:
             per[tk] = _entry(BUDGET_EXHAUSTED)
             continue
+        if sh < f255_sh and sh + 1e-9 < BUDGET_PARTIAL_MIN_FRACTION * f255_sh:
+            # Remainder floor (BuyWindowSplit 1a): too small a sliver to offer.
+            # Spends nothing, so the room stays in `left` for the next candidate.
+            per[tk] = _entry(BUDGET_EXHAUSTED, uncapped=f255_sh)
+            per[tk]["exhausted_by"] = EXHAUSTED_BY_FLOOR
+            per[tk]["floor_shares"] = sh
+            continue
         spent = sh * price
         left = max(0.0, left - spent)
         used_list += spent
@@ -405,7 +423,10 @@ def apply_to_sizing(sizing, entry) -> dict:
     (mirroring ceiling_capped). A budget_exhausted entry the leverage stopgap
     called (`called_by` "leverage") also carries `budget_leverage_held` and the
     entry's reason as `budget_reason`, so every wording site can say leverage
-    (entry-holds A2); `budget_exhausted` stays set so no consumer re-branches."""
+    (entry-holds A2); `budget_exhausted` stays set so no consumer re-branches.
+    A budget_exhausted entry cut by the remainder floor (`exhausted_by`
+    "remainder_floor") likewise carries `budget_floor_held`, `budget_floor_shares`
+    (what the room would have bought) and `budget_full_shares` (its F-255 size)."""
     base = dict(sizing) if isinstance(sizing, dict) else {}
     status = (entry or {}).get("status")
     if not base or status in (None, PASSTHROUGH):
@@ -420,6 +441,10 @@ def apply_to_sizing(sizing, entry) -> dict:
         elif entry.get("called_by") == leverage_stopgap.CALLED_BY:
             out["budget_leverage_held"] = True
             out["budget_reason"] = entry.get("reason")
+        elif entry.get("exhausted_by") == EXHAUSTED_BY_FLOOR:
+            out["budget_floor_held"] = True
+            out["budget_floor_shares"] = entry.get("floor_shares")
+            out["budget_full_shares"] = entry.get("uncapped_shares")
         out["sizing_version"] = BUDGET_SIZING_VERSION
         return out
     old = base.get("shares")

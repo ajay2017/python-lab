@@ -147,7 +147,9 @@ def test_a_trade_logged_since_home_rendered_counts():
     assert _sh(_plan([_ask("WLA", 80)], cache, trades=early), "WLA") == 6
     # a buy AFTER the cash record also lowers the basis (lag correction): 3,600
     # budget - 2,400 - 1,000 = 200 -> 2 shares. Both directions shrink the size.
-    assert _sh(_plan([_ask("WLA", 80)], cache, trades=_buy("NEWB", 10, 100.0)),
+    # (An 8-share ask: 2 of 8 is exactly the 25% remainder floor, so it is offered;
+    # 2 of 24 would now be no size -- tests/test_budget_floor.py.)
+    assert _sh(_plan([_ask("WLA", 80, shares=8)], cache, trades=_buy("NEWB", 10, 100.0)),
                "WLA") == 2
 
 
@@ -570,7 +572,9 @@ def _an_plan(asks, cache, wl, epoch=7, **kw):
 # ---- B1: Analysis counts the Watchlist's asks
 def _b1_world():
     cache = _gt_cache([("GT1", 90, 16)])              # GT takes 1,600 -> 2,400 left
-    wl_plan, wl = _wl_pub([_ask("W1", 90, shares=20), _ask("W2", 80, shares=24)], cache)
+    # W2 is 16 shares: the 400 left buys 4 = exactly the 25% remainder floor (24 would be
+    # 4 of 24, under it, and not offered).
+    wl_plan, wl = _wl_pub([_ask("W1", 90, shares=20), _ask("W2", 80, shares=16)], cache)
     return cache, wl_plan, wl
 
 
@@ -609,10 +613,10 @@ def test_b1_a_stale_watchlist_plan_is_not_trusted():
     cache, wl_plan, wl = _b1_world()
     for bad in (dict(wl, day="2026-10-15"), dict(wl, epoch=6), None,
                 {"day": wl["day"], "epoch": 7, "asks": None}):
-        r = _an_plan([_ask("W2", 80, shares=24)], cache, bad)["results"]["W2"]
+        r = _an_plan([_ask("W2", 80, shares=16)], cache, bad)["results"]["W2"]
         assert r["caveat"] == bv.WL_MISSING_NOTE, bad     # own size + disclosure
         assert r["status"] != "watchlist_mirror"
-    ok = _an_plan([_ask("W2", 80, shares=24)], cache, wl)["results"]["W2"]
+    ok = _an_plan([_ask("W2", 80, shares=16)], cache, wl)["results"]["W2"]
     assert ok["status"] == "watchlist_mirror"            # control: fresh is used
 
 
@@ -894,7 +898,8 @@ INPUTS_8K = dict(INPUTS, net_capital=8000.0)               # budget 3,200 (was 4
 
 def _r3_world():
     cache = _gt_cache([("GT1", 90, 16)])                   # GT takes 1,600
-    asks = [_ask("W1", 90, shares=20), _ask("W2", 80, shares=24)]
+    # W2 is 16 shares so the 400 left (4 shares) is exactly the 25% remainder floor.
+    asks = [_ask("W1", 90, shares=20), _ask("W2", 80, shares=16)]
     return cache, asks, bv.wl_plan_cache(asks, TODAY, 7)
 
 
@@ -929,7 +934,8 @@ def test_r3_a_grow_today_pick_resized_with_the_same_status_frees_dollars():
     new_cache = _gt_cache([("GT1", 90, 20)])               # GT1 SIZED 20 (2,000)
     assert (old_cache["per_ticker"]["GT1"]["status"]
             == new_cache["per_ticker"]["GT1"]["status"] == "sized")
-    asks = [_ask("W1", 90, shares=18), _ask("W2", 80, shares=24)]
+    # W2 is 8 shares: the 200 left after W1 (2 shares) is exactly the 25% remainder floor.
+    asks = [_ask("W1", 90, shares=18), _ask("W2", 80, shares=8)]
     wl = bv.wl_plan_cache(asks, TODAY, 7)
     before = _plan(asks, old_cache)                        # 1,600 left
     assert (_sh(before, "W1"), _sh(before, "W2")) == (16, None)

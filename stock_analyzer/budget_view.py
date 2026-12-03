@@ -255,7 +255,8 @@ def card_note(sz, kind, called=False) -> "str | None":
     reads "One of today's picks -- not sized...") or "add" (an add-to-winner:
     plain "Not sized..."); `called` is the cache's margin-called state. A sizing the
     3.0x leverage stopgap held (`budget_leverage_held`) reads as leverage whatever
-    `called` says (entry-holds A2)."""
+    `called` says (entry-holds A2). A sizing the remainder floor cut
+    (`budget_floor_held`, BuyWindowSplit 1a) reads "buys only n of its m shares"."""
     if not isinstance(sz, dict):
         return None
     if sz.get("budget_leverage_held"):
@@ -264,6 +265,12 @@ def card_note(sz, kind, called=False) -> "str | None":
     if sz.get("budget_unknown"):
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_UNKNOWN, {"why": sz.get("budget_reason")})
+    if sz.get("budget_floor_held"):
+        # BuyWindowSplit 1a: the remainder floor (a `called` context still wins in budget_note).
+        return hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, {
+            "floor": True, "n": sz.get("budget_floor_shares"),
+            "m": sz.get("budget_full_shares"), "is_pick": kind == "pick",
+            "called": bool(called)})
     if sz.get("budget_exhausted"):
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_EXHAUSTED,
@@ -370,6 +377,9 @@ def _unsized_why(sz, called=False) -> str:
         # a capital_infeasible with no one-share % both mean net capital <= 0.
         if sz.get("capital_infeasible") and sz.get("one_share_capital_pct") is None:
             return _CALLED_WHY
+        # BuyWindowSplit 1a: the remainder floor (a called context keeps its own reason).
+        if sz.get("budget_floor_held") and not called:
+            return hold_reasons.floor_unsized_why()
         if called and sz.get("budget_exhausted"):
             return _CALLED_WHY
         for flag, phrase in _UNSIZED_WHY:
@@ -531,18 +541,33 @@ def scale_ps(ps, new_shares) -> dict:
     return out
 
 
-def _ps_result(status, ps=None, note=None):
-    return {"status": status, "ps": ps, "note": note}
+def _ps_result(status, ps=None, note=None, entry=None):
+    """One result dict. A result with no floor keeps exactly {status, ps, note}; when
+    the source `entry` was cut by the remainder floor (BuyWindowSplit 1a) the result
+    also carries `exhausted_by`, `floor_shares` and `uncapped_shares` from it, so a
+    consumer one step downstream (Analysis mirroring the Watchlist, the scorecard
+    cell) can still say the floor."""
+    out = {"status": status, "ps": ps, "note": note}
+    if isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_FLOOR:
+        out["exhausted_by"] = daily_budget.EXHAUSTED_BY_FLOOR
+        out["floor_shares"] = entry.get("floor_shares")
+        out["uncapped_shares"] = entry.get("uncapped_shares")
+    return out
 
 
 def _exhausted_note(called, entry=None):
     """`entry` = the `allocate` per_ticker entry (or the Watchlist's copy of it): a
     `called_by` "leverage" on it makes the note read as the leverage hold, with the
-    budget's own reason (entry-holds A2)."""
+    budget's own reason (entry-holds A2); an `exhausted_by` "remainder_floor" makes it
+    read as the floor, with the shares the room would have bought (BuyWindowSplit 1a)."""
     ctx = {"is_pick": False, "called": bool(called)}
     if isinstance(entry, dict) and entry.get("called_by"):
         ctx["called_by"] = entry.get("called_by")
         ctx["why"] = entry.get("reason")
+    elif isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_FLOOR:
+        ctx["floor"] = True
+        ctx["n"] = entry.get("floor_shares")
+        ctx["m"] = entry.get("uncapped_shares")
     return hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, ctx)
 
 
@@ -562,11 +587,11 @@ def _from_entry(ps, entry, called):
     if status == daily_budget.BUDGET_UNKNOWN:
         return _ps_result(status, None, _unknown_note(entry.get("reason")))
     if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called, entry))
+        return _ps_result(status, None, _exhausted_note(called, entry), entry)
     sh = int(entry.get("shares") or 0)
     if sh < 1:  # defensive: never show a zero-share "size"
         return _ps_result(daily_budget.BUDGET_EXHAUSTED, None,
-                          _exhausted_note(called, entry))
+                          _exhausted_note(called, entry), entry)
     out = scale_ps(ps, sh)
     if status == daily_budget.BUDGET_PARTIAL:
         f255 = int(ps["shares"])
@@ -597,7 +622,7 @@ def _gt_result(ps, entry, called, mirror):
                 f"allows {shown}")
         return _ps_result("grow_today_mirror", out, note)
     if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called, entry))
+        return _ps_result(status, None, _exhausted_note(called, entry), entry)
     if status == daily_budget.BUDGET_UNKNOWN:
         return _ps_result(status, None, _unknown_note(entry.get("reason")))
     return _ps_result(daily_budget.PASSTHROUGH, dict(ps))
@@ -617,7 +642,7 @@ def _wl_result(ps, wl_entry, called):
                 f"Watchlist shows {int(wl_sh)}; this page's own sizing allows {shown}")
         return _ps_result("watchlist_mirror", out, note)
     if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called, wl_entry))
+        return _ps_result(status, None, _exhausted_note(called, wl_entry), wl_entry)
     if status == daily_budget.BUDGET_UNKNOWN:
         return _ps_result(status, None, _unknown_note("the Watchlist couldn't size it"))
     # Not reachable via _plan (it only routes the statuses above here); if it is
@@ -792,6 +817,11 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                                   if basis.get("state") == "called" else None),
                     "reason": basis.get("reason"),
                 }
+                if r.get("exhausted_by") == daily_budget.EXHAUSTED_BY_FLOOR:
+                    # BuyWindowSplit 1a: Analysis says the floor for a name the Watchlist cut.
+                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
+                                       floor_shares=r.get("floor_shares"),
+                                       uncapped_shares=r.get("uncapped_shares"))
     # Real emailed allocation + no logged buy: its size is the locked one, even
     # for a Grow Today ticker (the email may have landed after Home rendered).
     real_alloc = {str(k).upper() for k in (allocs or {})}

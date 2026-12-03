@@ -173,6 +173,12 @@ DAILY_NEW_POSITION_BUDGET_PCT = 40.0  # Owner decision 2026-10-15. Caps the SUM 
 # what's left, highest composite first, and read "not sized" once spent -- never
 # dropped. ADDITIVE to NET_CAPITAL_POSITION_CAP_PCT / SINGLE_NAME_CEILING; never trims
 # a holding; not a leverage gate (sizing only). Investment-policy value.
+BUDGET_PARTIAL_MIN_FRACTION = 0.25  # Owner decision 2026-11-30 (BuyWindowSplit Q3). A
+# budget-cut size (BUDGET_PARTIAL) smaller than this fraction of its full F-255 size is
+# not offered (budget_exhausted, exhausted_by "remainder_floor") and the room passes to
+# the next candidate. Inclusive: exactly this fraction is still offered. Never applies to
+# a full size, a one-share F-255 size or a locked (already emailed) allocation.
+# docs/plans/one-buy-window.md Part 1a. Investment-policy value.
 NEW_BUY_LEVERAGE_STOPGAP_X = 3.0  # GATE, not awareness-only, unlike the LEVERAGE_* block;
 # owner 2026-11-29 posture-review Q5 (value) / batch-A Q6 (sizes only); strict >; replaced by LeverageLimits. Above this account leverage
 # (gross book / the budget's net-capital basis) every new-position SIZE is held (the BUY call

@@ -620,7 +620,7 @@ def test_morning_card_exhausted_keeps_the_pick_wording():
 # ── 10. versioning + row hygiene + crash fallback ───────────────────────────
 
 def test_sizing_formula_version_matches_the_budget_version():
-    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 6
+    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 7
 
 
 def test_non_budget_row_keeps_its_pre_budget_key_set():

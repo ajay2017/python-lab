@@ -16,6 +16,7 @@ from stock_analyzer.macro_read import CHECK_UNREAD as _MACRO_UNREAD
 from stock_analyzer.tone_freshness import CLEARS_READ_AGAIN
 from stock_analyzer.trend_hold import CHECK_TREND as _TREND, CHECK_UNREAD as _TREND_UNREAD
 from stock_analyzer.constants import (
+    BUDGET_PARTIAL_MIN_FRACTION,
     COMPOSITE_BUY_FLAT_DAY,
     DAILY_NEW_POSITION_BUDGET_PCT,
     GROW_MAX_PICKS_BULL,
@@ -217,6 +218,16 @@ def leverage_preview_text(leverage, basis_source, leverage_max=None) -> str:
             "This entry is not blocked.")
 
 
+def _floor_pct() -> str:
+    return f"{BUDGET_PARTIAL_MIN_FRACTION * 100:g}"
+
+
+def floor_unsized_why() -> str:
+    """The short no-size reason for a name the remainder floor cut (risk footer, day
+    view, scorecard cell): the percentage from the constant, never typed."""
+    return f"what's left of today's budget buys under {_floor_pct()}% of its full size"
+
+
 def _leverage_note(ctx) -> str:
     why = str(ctx.get("why") or "").strip()
     if not why:
@@ -229,7 +240,9 @@ def budget_note(status, ctx=None) -> str:
     """Per-item note for a budget status; "" for any other status. A leverage hold
     (`BUDGET_LEVERAGE_HELD`, or `BUDGET_EXHAUSTED` with `called_by` "leverage") reads
     as leverage, never as net capital at or below zero; `ctx["why"]` is the budget's
-    own reason sentence (with the measured figure) when the caller has it."""
+    own reason sentence (with the measured figure) when the caller has it. A
+    `BUDGET_EXHAUSTED` with `ctx["floor"]` (the remainder floor) reads as "buys only
+    n of its m shares", after the called branch."""
     ctx = ctx if isinstance(ctx, dict) else {}
     if status == BUDGET_LEVERAGE_HELD or (
             status == BUDGET_EXHAUSTED and ctx.get("called_by") == leverage_stopgap.CALLED_BY):
@@ -240,6 +253,17 @@ def budget_note(status, ctx=None) -> str:
     if status == BUDGET_EXHAUSTED and ctx.get("called"):
         return ("Not sized: net capital is at or below zero, so there is no "
                 "new-position budget today.")
+    if status == BUDGET_EXHAUSTED and ctx.get("floor"):
+        # BuyWindowSplit 1a: the room left buys only a sliver of the F-255 size.
+        n, m, pct = ctx.get("n"), ctx.get("m"), _floor_pct()
+        n = "?" if n is None else n
+        m = "?" if m is None else m
+        if ctx.get("is_pick") is False:
+            return (f"Not sized: what's left of today's budget buys only {n} of its "
+                    f"{m} shares, under {pct}% of its full size. Resets tomorrow.")
+        return (f"One of today's picks — not sized: what's left of today's budget "
+                f"buys only {n} of its {m} shares, under {pct}% of its full size. "
+                f"Resets tomorrow if it still qualifies.")
     if status == BUDGET_EXHAUSTED and ctx.get("is_pick") is False:
         return (f"Not sized: today's new-position budget "
                 f"({DAILY_NEW_POSITION_BUDGET_PCT:g}% of net capital) is already "
