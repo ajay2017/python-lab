@@ -141,6 +141,22 @@ def _budget_save_failed_footer(budget: "dict | None") -> str:
     )
 
 
+def _wash_note_html(wash_notes: "dict[str, str] | None", ticker) -> str:
+    """One amber line under a pick's card when the name was sold at a loss inside the
+    wash-sale window (`wash_sale_note.note`, built by the cron lane). `wash_notes` is
+    {TICKER: plain-text note}; None / empty / no entry for `ticker` renders "" so every
+    caller without a note stays byte-identical. Escaped here, at the HTML sink; the
+    email is never masked (the Hide values toggle is an app-session setting)."""
+    if not wash_notes:
+        return ""
+    want = str(ticker or "").strip().upper()
+    text = next((v for k, v in wash_notes.items() if str(k).strip().upper() == want), None)
+    if not text:
+        return ""
+    from stock_analyzer.util import safe_html as _sh
+    return f'<div style="color:#fbbf24;font-size:12px;margin-top:4px">{_sh(text)}</div>'
+
+
 def _sizing_cap_note(sz: dict, budget: "dict | None" = None, is_pick: bool = True) -> str:
     """Budget markers (if any) followed by the concentration-cap disclosure
     row. `budget=None` keeps every pre-budget caller byte-identical."""
@@ -922,6 +938,7 @@ def render_daily_action_email(
     book_unpriced_line: "str | None" = None,
     exits_rechecked: bool = False,
     exits_partial: bool = False,
+    wash_notes: "dict[str, str] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -964,6 +981,9 @@ def render_daily_action_email(
     one disclosure line ("the list above may be incomplete") and the footer says the
     checks are partial instead of "from the 8am premarket run" / "re-checked at this
     run's prices". False (the default) renders exactly as before.
+    `wash_notes` (entry-holds A2-3): {TICKER: wash-sale note text} from
+    `wash_sale_note`, one amber line under the #1 pick and under any other setup named
+    in it. Awareness only; None / empty renders exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -1087,7 +1107,7 @@ def render_daily_action_email(
       {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-bottom:3px">→ {act_str}</div>' if act_str else ''}
       {f'<div style="color:#fbbf24;font-size:12px;margin-bottom:4px">⚠️ {guard}</div>' if guard else ''}
       {f'<div style="color:#a8a29e;font-size:12px">{thesis}</div>' if thesis else ''}
-      {_cap_note}
+      {_cap_note}{_wash_note_html(wash_notes, top_pick.get("ticker"))}
     </div>"""
 
     # ── Section 3: other setups (compact) ────────────────────────────────────
@@ -1104,6 +1124,7 @@ def render_daily_action_email(
                 + (f"&nbsp;—&nbsp;composite {float(c2):.0f}" if c2 is not None else "")
                 + (f"&nbsp;·&nbsp;<span style='color:#9ca3af'>{s2}</span>" if s2 else "")
                 + "</div>"
+                + _wash_note_html(wash_notes, p.get("ticker"))
             )
         other_html = f"""
         <div style="border-top:1px solid #292524;margin-top:14px;padding-top:10px;
@@ -1185,6 +1206,7 @@ def render_intraday_entry_email(
     budget: "dict | None" = None,
     excluded: "list[dict] | None" = None,
     book_unpriced_line: "str | None" = None,
+    wash_notes: "dict[str, str] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the intraday pullback entry-window email.
 
@@ -1200,6 +1222,8 @@ def render_intraday_entry_email(
     None — see `_macro_coverage_banner` for when it renders.
     `book_unpriced_line` (IntradayNoUnpricedLine) -- `sector_unpriced.email_line`,
     rendered as in the 09:45 emails; None / empty (the default) renders nothing.
+    `wash_notes` (entry-holds A2-3): {TICKER: wash-sale note text}; one amber line under
+    each entry named in it. None / empty renders exactly as before.
     """
     n = len(entries)
     top = entries[0]
@@ -1264,7 +1288,7 @@ def render_intraday_entry_email(
           <div style="color:#fbbf24;font-size:12px;margin-top:3px">
             ⚠️ Price moves fast — verify live before acting.
           </div>
-          {_cap_note}
+          {_cap_note}{_wash_note_html(wash_notes, e.get("ticker"))}
         </div>""")
 
     spy_line = ""
@@ -1390,6 +1414,7 @@ def render_watchlist_entries_email(
     budget: "dict | None" = None, entry_run: "dict | None" = None,
     fit_read: bool = True, beta_read: bool = True,
     unpriced_line: "str | None" = None,
+    wash_notes: "dict[str, str] | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the Watchlist "Ready to Enter" proactive
     email — the headless counterpart to opening 📋 Watchlist and seeing an
@@ -1413,6 +1438,8 @@ def render_watchlist_entries_email(
     the book couldn't be priced this run. ONE amber box carries it: shown even when
     `fit_read` / `beta_read` are True, and appended to the degraded box's body (never a
     second box) when that box is also showing. None renders exactly as before.
+    `wash_notes` (entry-holds A2-3): {TICKER: wash-sale note text}; one amber line under
+    each card named in it. None / empty renders exactly as before.
 
     Mirrors render_buy_picks_email's structure/style: dark cards, subject
     convention, footer disclaimer. The card's own `summary` prose is advisor
@@ -1625,7 +1652,7 @@ def render_watchlist_entries_email(
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{zone_str}</div>' if zone_str else ''}
           {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{econ_str}</div>' if econ_str else ''}
-          {sizing_html}
+          {sizing_html}{_wash_note_html(wash_notes, e.get("ticker"))}
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{summary}</div>' if summary else ''}
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(str(det_warning))}</div>' if det_warning else ''}
           {f'<div style="color:#78716c;font-size:11px;margin-top:4px">News checked: {_html.escape(pass_txt)}</div>' if pass_txt else ''}

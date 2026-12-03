@@ -402,6 +402,7 @@ from stock_analyzer import held_trim_owner
 from stock_analyzer import act_sell_mention
 from stock_analyzer import realloc_targets  # ReallocateUnsized: sized + 2:1 R:R Home reallocation targets
 from stock_analyzer import grow_rr_note   # GrowRrUndisclosed (b): per-card entry R:R note on Grow Today
+from stock_analyzer import wash_sale_note   # entry-holds A2-3: wash-sale re-buy note on every buy surface
 from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
 from stock_analyzer import sell_card_owner
@@ -2805,6 +2806,35 @@ def _budget_strict_trades():
     if _df is not None:
         st.session_state["_budget_trades_cache"] = {"key": _key, "df": _df}
     return _df
+
+
+def _wash_note_caption(ticker, buy_date=None, *, report_unavailable: bool = False) -> None:
+    """Entry-holds A2-3: one caption when `ticker` was sold at a loss inside the
+    wash-sale window before the buy. Awareness only; rendered, never part of the Home
+    synthesis memo. `buy_date` is the trade's own ET date on the Journal confirm; every
+    other surface dates the buy by `effective_buy_date` (the next session on a weekend
+    or holiday visit). The journal read is the strict one (`_budget_strict_trades`):
+    unreadable -> no note, never a note built from an empty frame. Hide values drops
+    the dollar and share figures. Any failure just shows no note, except where
+    `report_unavailable` is set (the Journal BUY confirm only): there an unreadable
+    journal or a failed check says so."""
+    _wn_down = "Wash-sale check couldn't run (the trade journal couldn't be read)."
+    try:
+        _wn_tdf = _budget_strict_trades()
+        if _wn_tdf is None:
+            if report_unavailable:
+                st.caption(_wn_down)
+            return
+        _wn_bd = buy_date if buy_date is not None else wash_sale_note.effective_buy_date(_now_et())
+        _wn_txt = wash_sale_note.note(
+            ticker, wash_sale_note.loss_sales(_wn_tdf, ticker, _wn_bd),
+            mask=bool(st.session_state.get("_privacy", True)))
+        if _wn_txt:
+            st.caption(wash_sale_note.markdown_safe(_wn_txt))
+    except Exception:
+        if report_unavailable:
+            st.caption(_wn_down)
+        return
 
 
 def _memo_grow_kw(memo) -> dict:
@@ -12028,6 +12058,8 @@ if page == "🏠 Home":
                     st.warning(_rr_note["text"])
                 else:
                     st.caption(_rr_note["text"])
+            # Entry-holds A2-3: a re-buy within 30 days of a loss sale defers that loss.
+            _wash_note_caption(_gp.get("ticker"))
             _ac_cov = _ac_cov_map.get(str(_gp["ticker"]).upper())
             if _ac_cov and (_ac_cov.get("consensus_rating") or _ac_cov.get("avg_pt") is not None):
                 _ac_parts = []
@@ -12387,6 +12419,8 @@ if page == "🏠 Home":
                     st.warning(_rr_note_a["text"])
                 else:
                     st.caption(_rr_note_a["text"])
+            # Entry-holds A2-3: an add within 30 days of a loss sale also defers that loss.
+            _wash_note_caption(_ga.get("ticker"))
             if _ga.get("sector_elevated_warning"):
                 st.caption(f"⚠️ {_ga['sector_elevated_warning']}")
             # Chunk 7: a news check that RAN and cleared says so (same wording as
@@ -29888,6 +29922,12 @@ elif page == "📈 Analysis":
                             st.session_state["_pending_page"] = "🏠 Home"
                             st.rerun()
 
+                    # Entry-holds A2-3: a buy within 30 days of a loss sale defers that loss.
+                    # Only where a buy size is offered (`offer_size`): a trend-held / paused / unsized
+                    # add, a held-back Buy and a breached / reduce-called position get none.
+                    if _da_entry.get("offer_size") and not _stop_breached and not _under_reduce:
+                        _wash_note_caption(ticker)
+
                     # Add-on sizing is suppressed on a breached held position OR one
                     # under a Brief Reduce/Exit call — you don't size up a position
                     # your own rules say to trim/exit.
@@ -32571,6 +32611,9 @@ elif page == "📋 Watchlist":
             _wl_rr_note = _wr.get("rr_target_note")
             if isinstance(_wl_rr_note, str) and _wl_rr_note:
                 st.caption("🎯 " + _wl_rr_note + (" — the R:R above is built from it." if _rr else ""))
+            # Entry-holds A2-3: only on a card that says "enter now".
+            if _action == "ENTER_NOW":
+                _wash_note_caption(_ticker)
 
             # Summary banner (ENTRY_HELD shows held_label in its own header below)
             _wl_title = str(_wr.get("title") or "")
@@ -33986,6 +34029,13 @@ elif page == "📒 Trade Journal":
                                 "(the budget check failed) — this entry is not blocked."}
         if _pb_prev["text"]:
             st.caption(_pb_prev["text"].replace("$", "\\$"))
+        # Entry-holds A2-3: wash-sale re-buy note, dated by the trade's OWN ET date (a
+        # back-dated buy keeps its date); no readable date falls back to today (ET), the
+        # date the saved row will carry. The only surface that says when the check couldn't run.
+        _wash_note_caption(
+            _pb_ticker,
+            wash_sale_note.trade_date_et(_pending_buy.get("traded_at")) or _today_et(),
+            report_unavailable=True)
         # Held-today awareness (shared new-entry check): today's Watchlist plan
         # says this name is held back from a new entry. Never blocks or alters
         # the trade; None (cache not built / not today's / not held) says nothing.
@@ -48270,7 +48320,7 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 
 **Position badges:** 🌱 Settling (recently opened — given room before routine nudges), 📈 Winning (meaningful unrealised gain), ⚠️ At Risk (close to its stop), ⛔ Exit (a stop card on a name Act Today already says to sell). A name gets one Act Today card: when an Act Today Sell or deterioration trim on a holding sells less than one of its Review trims (earnings week, a low score, a profit-lock) or, for a Sell, than the deterioration trim's 25% floor, the Act card carries the larger size as an "At minimum, …" line and says what it also covers; and when two Review trims would hit the same holding (earnings week, a low score, a profit-lock, a pre-event macro trim), the one that sells the most shares stays in Act Today, and the others move to Monitoring reading "covered by today's Act Today trim of X; no separate trade" (the Act card says what it also covers); an early-deterioration 👁️ Watch on that holding reads the same, keeping its Why and Trigger for the shares you keep. A raise-stop card shows only when the new stop is at least 1% of price above your current one. A **↔ Steady vs yesterday** chip means the signal is unchanged from yesterday — continuity, not a fresh call.
 
-**🧾 Tax note on exit cards:** when an Act Today **EXIT** or Review Before Close **TRIM** lands on a position that's within ~30 days of long-term-capital-gains eligibility, the card shows an amber note flagging how soon it turns long-term and that waiting can cut the tax rate *if* you'd be selling at a gain. It's **context only — the recommendation itself doesn't change**. Separately, logging a **SELL at a loss** within 30 days of a recent buy on the same ticker surfaces a **wash-sale** heads-up on the confirm step (the sale isn't blocked). For the full per-position picture, see the 💰 Tax Efficiency Advisor.
+**🧾 Tax note on exit cards:** when an Act Today **EXIT** or Review Before Close **TRIM** lands on a position that's within ~30 days of long-term-capital-gains eligibility, the card shows an amber note flagging how soon it turns long-term and that waiting can cut the tax rate *if* you'd be selling at a gain. It's **context only — the recommendation itself doesn't change**. Separately, logging a **SELL at a loss** within 30 days of a recent buy on the same ticker surfaces a **wash-sale** heads-up on the confirm step (the sale isn't blocked). The other way round, a **buy** of a name you sold at a loss in the last 30 days shows a **⚠️ Wash sale** caption on 🏠 Grow Today pick and add cards, 📋 Watchlist Ready to Enter cards, the 📈 Analysis buy plan (where a size is offered), the 🧾 Trade Journal BUY confirm and the pick emails: buying it moves that loss into the new shares' cost basis instead of counting it now, and the caption names the loss, the shares and the date the 30-day window runs through. A sale with no recorded price or cost is named as "result isn't recorded", never counted as a loss. It's **awareness only — the buy and its size don't change**; 🙈 Hide values drops the \\$ and share figures. For the full per-position picture, see the 💰 Tax Efficiency Advisor.
 
 **Freshness:** the "📌 Built at HH:MM ET" chip auto-refreshes the Brief roughly every 30 minutes on its own during market hours — you don't need to click "Refresh Signals" just to keep it current. It re-checks whatever's already scanned rather than running a brand-new scan, so it won't pick up a stock that was never scanned in the first place (see *how the app finds candidates* below).
 """

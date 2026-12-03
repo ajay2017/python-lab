@@ -112,6 +112,7 @@ from stock_analyzer import risk_window
 from stock_analyzer import scan_freshness as _scan_freshness
 from stock_analyzer import sector_unpriced
 from stock_analyzer import tone_freshness as _tone_freshness
+from stock_analyzer import wash_sale_note
 from stock_analyzer.notify import (
     render_alert_email, render_test_email, render_pullback_email,
     render_daily_action_email, render_intraday_entry_email, send_email_resend,
@@ -2448,6 +2449,29 @@ def _mature_earnings_predictions(now_et) -> dict:
     }
 
 
+def _wash_notes_for_email(tickers, now_et) -> "dict[str, str] | None":
+    """{TICKER: wash-sale note} for the names an email is about to recommend (entry-holds
+    A2-3). Awareness only, so it can never fail a lane: an unreadable journal, or any
+    exception, gives None (the email goes out without the notes) and one log line.
+    Also None when no name has a note, so the caller forwards `wash_notes` only when
+    there is something to say (a note-free run renders byte-identically). The buy is
+    dated by `wash_sale_note.effective_buy_date` (the next session when run on a
+    non-trading day); the note is never masked in an email."""
+    names = [t for t in dict.fromkeys(str(x or "").strip().upper() for x in (tickers or [])) if t]
+    if not names:
+        return None
+    try:
+        trades = db.load_trades_or_none()
+        if trades is None:
+            _log("wash-sale note: the trade journal could not be read — emailing without wash notes.")
+            return None
+        return wash_sale_note.notes_for_tickers(
+            trades, names, wash_sale_note.effective_buy_date(now_et)) or None
+    except Exception as _wn_err:
+        _log(f"wash-sale note: FAILED — {str(_wn_err)[:120]} — emailing without wash notes.")
+        return None
+
+
 def _resolve_exit_alerts_for_email(today_str: str) -> tuple[list[dict], bool]:
     """Fetch today's EXIT/TRIM signals for the morning-action email.
 
@@ -2934,6 +2958,12 @@ def _run_scan(now_et, force: bool) -> int:
             # A box that lists exits but couldn't vouch for the whole check says so.
             if exit_alerts and exit_check_unavailable:
                 _unpriced_kw["exits_partial"] = True
+            # Entry-holds A2-3: a wash-sale note under each emailed name sold at a loss in
+            # the last 30 days; forwarded ONLY when there is one.
+            _wash = _wash_notes_for_email(
+                [top_pick.get("ticker")] + [p.get("ticker") for p in other_picks], now_et)
+            if _wash:
+                _unpriced_kw["wash_notes"] = _wash
             subject, html = render_daily_action_email(
                 top_pick=top_pick,
                 exit_alerts=exit_alerts,
@@ -3028,6 +3058,10 @@ def _run_scan(now_et, force: bool) -> int:
                 _wle_book_unpriced = sector_unpriced.email_line(_wle_payload.get("fit_state"))
                 if _wle_book_unpriced:
                     _wle_leg_kwargs["unpriced_line"] = _wle_book_unpriced
+                # Entry-holds A2-3: forwarded only when a name has a wash-sale note.
+                _wle_wash = _wash_notes_for_email([c.get("ticker") for c in _wle_entries], now_et)
+                if _wle_wash:
+                    _wle_leg_kwargs["wash_notes"] = _wle_wash
                 _wle_subject, _wle_html = render_watchlist_entries_email(
                     entries=_wle_entries,
                     built_at=_wle_payload.get("built_at", today_str),
@@ -3242,6 +3276,10 @@ def _run_intraday(now_et, force: bool) -> int:
             _id_unpriced = sector_unpriced.email_line(payload.get("fit_state"))
             if _id_unpriced:
                 _id_unpriced_kw["book_unpriced_line"] = _id_unpriced
+            # Entry-holds A2-3: forwarded only when an entry has a wash-sale note.
+            _id_wash = _wash_notes_for_email([e.get("ticker") for e in entries], now_et)
+            if _id_wash:
+                _id_unpriced_kw["wash_notes"] = _id_wash
             subject, html = render_intraday_entry_email(
                 entries=entries,
                 spy_drop=spy_drop_pct,
