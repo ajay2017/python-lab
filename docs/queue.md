@@ -5,6 +5,27 @@
 **How to use this file:** `CLAUDE.md` → "What's queued" is the one-line index of what is open, waiting, or parked. This file holds each item's full history, as last written in `CLAUDE.md` on 2026-10-22. Older entries are kept, including closed and struck-through ones, so their reasoning ("don't re-propose because…") stays findable. When an item changes, update its one-liner in `CLAUDE.md` and add the detail here (newest status at the top of the item), or in its plan doc.
 
 
+## CLAUDE.md Next lists, 2026-12-03 (verbatim, moved out of CLAUDE.md)
+
+*Moved word for word on 2026-12-03 when the owner agreed a new order (docs/bug-register.md "Order agreed 2026-12-03").*
+
+**Next (owner re-ranked by impact 2026-11-30 ~9 PM ET): (a) ~~Batch A1 entry holds~~ shipped 2026-11-30 `82e7a30c` (A2 next in item 2's order) → (b) ~~round (b)~~ COMPLETE 2026-12-01 (`docs/plans/grow-not-buying-day.md`: C1 `a09f9cd7`, C2 `0ca886a2`, C3 `49a9219a`; open legs in docs/live-checks.md) → (c) ~~the tidy batch~~ SHIPPED 2026-12-01 (`87975a60` email, `95689523` thesis, `d623da52` Watchlist offline banner + held-day headers + after-close trend wording + ToneExceptNoReadAt + BuyWindowSplit Part 0 User Guide).** **Next session also: Signal calibration** ([docs/plans/signal-calibration.md](docs/plans/signal-calibration.md), Opus planner PROCEED WITH CHANGES 2026-11-30, not built): owner runs the Phase 0 read-only SQL (`docs/sql/readonly-signal-calibration-p0.sql`) and answers U1–U10; the lead commits the §7 pre-registration before any readout. Default slots (U9): Phase 2a retro readout right after A1 (for the ~12-15 sitting), Phase 1 capture between AfterCloseNoHold and A2, Phase 2 lenses after A2. No `COMPOSITE_WEIGHTS` change before ~mid-2027.
+
+**Next (owner order 2026-11-30):**
+1. Tonight's fixes, specced in [docs/plans/2026-11-30-fix-specs.md](docs/plans/2026-11-30-fix-specs.md):
+   - ~~FmpXcheckRailway~~ shipped 2026-11-30 `b25411fd` (live check: 12-01 09:45 scan log reads "earnings cross-check: ok")
+   - ~~WatchlistComputeGreen~~ shipped 2026-11-30 `a8e1d4f9` (siblings: WatchlistQuietFailures, logged)
+   - ~~AnalysisHoldVsActTrim~~ + ~~AnalysisHeldWordClash~~ shipped 2026-11-30 `00cf78bd`
+   - ~~ReallocateUnsized + GrowRrUndisclosed~~ shipped 2026-11-30 (`f39544ca` pointer, `dafdd2f8` card note + GrowClearedNoPicks)
+   - ~~ThesisReviewNoToday~~ shipped 2026-12-01 `95689523`
+   - ~~EmailBodyBgStripped~~ shipped 2026-12-01 `87975a60` (Yahoo inbox check owed)
+   - ~~BuyWindowSplit Part 0~~ done 2026-12-01 (`d623da52` + docs)
+   - ~~GrowReadyUnsized (+ ScorecardBudgetDash)~~ shipped 2026-12-01 `0ca886a2` (round (b) C2)
+2. ~~Batch A1~~ shipped 2026-11-30 `82e7a30c` (owner told the trend hold likely binds from day one); then ~~A2a~~ 3.0× leverage stopgap shipped 2026-12-01 `7867ed08` (G-38; owner leverage 2.2×, doesn't bind); ~~A2b~~ shipped 2026-12-02 (wash-sale note `ade028a0`, F-330; re-buy readout F-331, first counted read `--counted-read 2027-02-15`) ([docs/plans/entry-holds-batch-a.md](docs/plans/entry-holds-batch-a.md)).
+3. decision-consistency Phase 1 ([docs/plans/decision-consistency.md](docs/plans/decision-consistency.md); planner first).
+4. BuyWindowSplit Part 1 (owner moved it ahead 2026-12-02; re-specced `09b2ac9d`, owner U1–U10 answered): ~~1a-i remainder floor~~ shipped 2026-12-03 `d1082a75` → 1a-ii held-by line → 1c one morning email (static mock first) → 1b "Not buying today" (owner applies the `released_at` DDL first) → LeverageLimits buy leg B → Batch 5b OvernightCaches → BuyWindowSplit Part 2 (after B) ([docs/plans/one-buy-window.md](docs/plans/one-buy-window.md)) → LeverageLimits sell leg C.
+
+
 ## CLAUDE.md "What's queued", 2026-11-30 (verbatim, moved out of CLAUDE.md)
 
 *Moved word for word on 2026-11-30 to cut CLAUDE.md from ~113 KB to ~20 KB (the always-loaded file is re-read on every request and subagent turn). "Live checks pending" went to [live-checks.md](live-checks.md). CLAUDE.md keeps a short index (next items, dated gates, paused list) and points here. Newer status is written here, at the top of this section, or in the item's own plan / bug-register row.*
