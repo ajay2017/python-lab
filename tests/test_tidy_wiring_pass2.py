@@ -61,10 +61,11 @@ def test_the_decide_call_takes_the_three_cause_inputs_and_the_old_flag_is_gone()
 
 
 def test_both_coverage_call_sites_pass_the_coordination_epoch():
+    # Watchlist, Analysis and (since sell-check 3C C3) 🔗 Risk Analysis' banner / plan.
     calls = [n for n in ast.walk(_tree())
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "todays_risk_coverage"]
-    assert len(calls) == 2
+    assert len(calls) == 3
     for c in calls:
         assert [ast.unparse(k.value) for k in c.keywords if k.arg == "epoch"] == ["_coord_epoch()"]
 

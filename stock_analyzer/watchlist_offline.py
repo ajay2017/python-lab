@@ -1,5 +1,7 @@
 """Which "cross-check is offline" cause the 📋 Watchlist / 📈 Analysis banners name
-(WatchlistOfflineMislabel, docs/bug-register.md; owner screenshots 2026-12-01).
+(WatchlistOfflineMislabel, docs/bug-register.md; owner screenshots 2026-12-01), plus the
+🔗 Risk Analysis dashboard banner / Risk Action Plan view and the list 📡 Signals' sector
+REDUCE card reads while portfolio risk is unmeasured (sell-check 3C, C3).
 
 The Watchlist folded three causes into one flag and one banner ("Today's Brief offline ...
 open a page that no longer exists"): the Brief failed (``_daily_brief_offline``), Grow Today's
@@ -125,3 +127,132 @@ def analysis_context_note(*, port_risk, risk_coverage) -> "str | None":
         return NOTE_ANALYSIS_UNAVAILABLE
     except Exception:
         return NOTE_ANALYSIS_UNAVAILABLE
+
+
+# ── 🔗 Risk Analysis / 📡 Signals while portfolio risk is unmeasured (sell-check 3C, C3) ──────
+# `concentration_recs` builds the sector / single-name size-limit cards without the risk
+# metrics, so an unmeasured book (a young holding above PORTFOLIO_RISK_UNMEASURED_MAX_PCT)
+# no longer reads as "everything is offline" on these two pages.
+_DASH_METRICS = ("risk metrics (beta, volatility, Sharpe/Sortino, VaR, drawdown), the "
+                 "Market-Risk Posture gauge, Cross-Asset Pulse, and the Beta Contribution chart")
+_RA_CONC_TYPES = ("sector_concentration", "single_name_concentration")
+_PLAN_ONLY_SIZE = "Only the size-limit checks are shown: "
+_PLAN_CARDS_OFF = "beta, Sharpe, volatility, drawdown and tail-risk cards"
+# Appended when the size-limit list holds no sector / single-name card. Not an all-clear:
+# a large holding with a low score is outside the single-name card (concentration_recs
+# emits it only for an unscored or not-weak name) and is flagged on Home's Brief instead,
+# and the unclassified rec exists only for an "Other" bucket at the Elevated level.
+PLAN_NO_CARD_SENTENCE = (" The size-limit checks raised no sector or single-name card here. A "
+                         "large holding with a low score is flagged on 🏠 Home's Brief instead.")
+# The "Well Managed" tile's help while the plan is size-limit-only.
+PLAN_WELL_MANAGED_HELP_SIZE_ONLY = ("Size-limit checks only: beta, Sharpe, volatility, "
+                                    "drawdown and tail risk weren't checked")
+PLAN_UNAVAILABLE = ("⚠️ Risk Action Plan unavailable this session (couldn't compute portfolio "
+                    "risk metrics) — revisit 🏠 Home to rebuild the Brief.")
+
+
+def _unmeasured_why(risk_coverage) -> str:
+    """``risk_window.coverage_note`` for an unmeasured book when it opens with the unmeasured
+    sentence, else the generic reason (a malformed dict's fallback note would contradict the
+    line it is dropped into)."""
+    try:
+        note = risk_window.coverage_note(risk_coverage)
+    except Exception:
+        note = None
+    if isinstance(note, str) and note.startswith(_UNMEASURED_NOTE_OPENS):
+        return note
+    return "Portfolio risk can't be measured right now."
+
+
+def risk_dashboard_banner(port_risk_state, risk_coverage) -> dict:
+    """``{"text", "show_live_note"}`` for the 🔗 Risk Analysis Dashboard when ``_port_risk_cache``
+    is falsy. ``port_risk_state`` is ``_coord_cache_state("_port_risk_cache")``: "missing" (Home
+    not visited this session) or anything else (the build failed). ``risk_coverage`` is the Home
+    build's coverage dict.
+
+    An unmeasured book (Home's own build says so) is not a failure: the banner says so, names
+    the reason, says the size checks still run, and ``show_live_note`` is False (the page's own
+    recomputed "Checked now on this page" caption would repeat it). The missing / failed
+    wordings are unchanged. Plain text; the text carries ``**`` for ``st.warning``. Never raises.
+    """
+    try:
+        if _unmeasured(risk_coverage):
+            return {
+                "text": (
+                    "⚠ **Portfolio Risk Dashboard not shown** — "
+                    f"{_unmeasured_why(risk_coverage)} The risk metrics (beta, volatility, "
+                    "Sharpe/Sortino, VaR, drawdown), the Market-Risk Posture gauge, "
+                    "Cross-Asset Pulse and the Beta Contribution chart need the whole book "
+                    "measured, so they aren't shown while it can't be. Sector and single-name "
+                    "size checks don't need them and still run."),
+                "show_live_note": False,
+            }
+    except Exception:
+        pass
+    tail = (". Open the 🏠 Home page once to load them, then re-check."
+            if port_risk_state == "missing" else
+            " — the last computation attempt failed. Re-check after revisiting 🏠 Home.")
+    return {
+        "text": ("⚠ **Portfolio Risk Dashboard unavailable** — " + _DASH_METRICS
+                 + " could not be computed this session" + tail),
+        "show_live_note": True,
+    }
+
+
+def risk_action_plan_view(full, conc, risk_coverage) -> dict:
+    """``{"recs", "note"}`` for the 🔗 Risk Analysis Risk Action Plan.
+
+    ``full``: ``_risk_advisor_recs_cache`` (None = the advisor could not run, ``[]`` = ran and
+    clean). ``conc``: ``_concentration_recs_cache`` (the size-limit cards alone; same None
+    semantics). ``risk_coverage``: Home's coverage dict or None.
+
+      - ``full`` is a list: ``recs = full``, ``note`` None (unchanged behaviour).
+      - ``full`` None, ``conc`` a list: ``recs = conc`` and a note saying only the size-limit
+        checks are shown and why (unmeasured book vs a failed build). When ``conc`` holds no
+        sector or single-name card, the note adds ``PLAN_NO_CARD_SENTENCE`` (deliberately not a
+        "nothing is over the limit" claim: weak-conviction large names are handled elsewhere).
+      - both None: ``recs`` None and ``note`` is the unavailable wording.
+
+    Plain text, no ``$``. Never raises (a garbage input reads as "unavailable").
+    """
+    try:
+        if isinstance(full, list):
+            return {"recs": full, "note": None}
+        if not isinstance(conc, list):
+            return {"recs": None, "note": PLAN_UNAVAILABLE}
+        if _unmeasured(risk_coverage):
+            why = (f"{_unmeasured_why(risk_coverage)} The {_PLAN_CARDS_OFF} need the whole "
+                   "book measured.")
+        else:
+            why = ("the portfolio risk metrics couldn't be computed in 🏠 Home's last build. "
+                   f"Revisit 🏠 Home to retry the {_PLAN_CARDS_OFF}.")
+        note = _PLAN_ONLY_SIZE + why
+        has_breach = any(isinstance(r, dict) and r.get("type") in _RA_CONC_TYPES for r in conc)
+        if not has_breach:
+            note += PLAN_NO_CARD_SENTENCE
+        return {"recs": conc, "note": note}
+    except Exception:
+        return {"recs": None, "note": PLAN_UNAVAILABLE}
+
+
+def steady_card_caption(rec) -> "str | None":
+    """The text inside a Risk Action Plan STEADY expander: the rec's ``institutional_lens``,
+    else its ``recommendation`` (the unclassified-holdings LOW rec has no lens: it used to
+    KeyError), else None (render nothing). Never raises."""
+    try:
+        if not isinstance(rec, dict):
+            return None
+        for key in ("institutional_lens", "recommendation"):
+            v = rec.get(key)
+            if isinstance(v, str) and v:
+                return v
+        return None
+    except Exception:
+        return None
+
+
+def signals_sector_recs(full, conc):
+    """The list 📡 Signals' sector REDUCE card hands ``sector_trigger_text.card_state``: the
+    full Risk Advisor list when it exists (``[]`` included), else the size-limit list, else
+    None (neither could be read: the card says so). Never collapses None to ``[]``."""
+    return full if full is not None else conc

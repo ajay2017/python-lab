@@ -19098,7 +19098,12 @@ elif page == "📡 Signals & Advice":
                 st.subheader("🔻 Concentration")
                 # SecTrig: the sector card defers to the Risk Advisor's own rec
                 # (the detector Today's Brief uses); None = couldn't check.
-                _sec_risk_recs = _get_or_offline(st.session_state, "_risk_advisor_recs_cache")
+                # Sell-check 3C C3: while the full advisor list is None (portfolio risk
+                # unmeasured), the size-limit list stands in, so this card follows Home's
+                # Hard Cap / Elevated card instead of reading "couldn't be read".
+                _sec_risk_recs = watchlist_offline.signals_sector_recs(
+                    _get_or_offline(st.session_state, "_risk_advisor_recs_cache"),
+                    _get_or_offline(st.session_state, "_concentration_recs_cache"))
                 for rec in reduce_recs:
                     if rec["type"] == "REDUCE":
                         with st.container(border=True):
@@ -19587,6 +19592,11 @@ elif page == "🔗 Risk Analysis":
     _port_risk          = st.session_state.get("_port_risk_cache") or {}
     _risk_advisor_recs_raw = st.session_state.get("_risk_advisor_recs_cache")
     _risk_advisor_recs  = _risk_advisor_recs_raw or []
+    # Sell-check 3C C3: Home's risk coverage ("unmeasured" = a young holding above the cap),
+    # so the dashboard banner and the Action Plan name the real cause, not "unavailable".
+    _ra_risk_cov = watchlist_offline.todays_risk_coverage(
+        _get_or_offline(st.session_state, "_home_synth_cache"),
+        _today_et().isoformat(), epoch=_coord_epoch())
     corr_df             = st.session_state.get("_corr_df_cache")
     div_score           = st.session_state.get("_div_score_cache")
     avg_corr            = st.session_state.get("_avg_corr_cache")
@@ -20061,24 +20071,19 @@ elif page == "🔗 Risk Analysis":
             # silently missing four sections. `_port_risk_cache`'s producer
             # publishes None on failure, never {}, so falsy here always means
             # "not computed", never "computed, nothing to show".
-            _pr_state = _coord_cache_state("_port_risk_cache")
-            st.warning(
-                "⚠ **Portfolio Risk Dashboard unavailable** — risk metrics "
-                "(beta, volatility, Sharpe/Sortino, VaR, drawdown), the "
-                "Market-Risk Posture gauge, Cross-Asset Pulse, and the Beta "
-                "Contribution chart could not be computed this session"
-                + (". Open the 🏠 Home page once to load them, then re-check."
-                   if _pr_state == "missing" else
-                   " — the last computation attempt failed. Re-check after "
-                   "revisiting 🏠 Home.")
-            )
+            # Sell-check 3C C3: the wording (unmeasured book vs missing vs failed) is
+            # decided in watchlist_offline.risk_dashboard_banner.
+            _ra_banner = watchlist_offline.risk_dashboard_banner(
+                _coord_cache_state("_port_risk_cache"), _ra_risk_cov)
+            st.warning(_ra_banner["text"])
             # Why, when the reason is a young / unpriced holding. Computed here on
-            # this page, so labelled: its freshness differs from Home's build.
+            # this page, so labelled: its freshness differs from Home's build. Skipped
+            # when the banner already names the reason from Home's own build.
             try:
                 _ra_live_series, _ra_live_cov = risk_window.book_returns(port_df, held_data)
             except Exception:
                 _ra_live_series, _ra_live_cov = True, None   # skip the note
-            if _ra_live_series is None:
+            if _ra_banner["show_live_note"] and _ra_live_series is None:
                 _ra_live_note = risk_window.display_note(_ra_live_cov)
                 if _ra_live_note is not None:
                     st.caption("Checked now on this page (not 🏠 Home's risk build): " + _ra_live_note)
@@ -20317,27 +20322,37 @@ elif page == "🔗 Risk Analysis":
 
     with _ra_tab_action:
         # ── Risk Action Plan ──────────────────────────────────────────────────
-        if _risk_advisor_recs_raw is None:
-            st.warning(
-                "⚠️ Risk Action Plan unavailable this session (couldn't compute "
-                "portfolio risk metrics) — revisit 🏠 Home to rebuild the Brief."
-            )
-        elif _risk_advisor_recs:
+        # Sell-check 3C C3: with the full advisor list None (portfolio risk unmeasured or the
+        # build failed), the size-limit cards from _concentration_recs_cache are still shown,
+        # with a note saying why only they are (watchlist_offline.risk_action_plan_view).
+        _ra_plan = watchlist_offline.risk_action_plan_view(
+            _risk_advisor_recs_raw,
+            _get_or_offline(st.session_state, "_concentration_recs_cache"),
+            _ra_risk_cov)
+        _ra_plan_recs = _ra_plan["recs"]
+        if _ra_plan_recs is None:
+            st.warning(_ra_plan["note"])
+        elif _ra_plan_recs:
             st.divider()
             st.subheader("📋 Risk Action Plan")
-            st.caption(
-                "Synthesises your 7 portfolio risk metrics into ranked, evidence-backed actions. "
-                "Each card shows the problem with dollar impact, which specific tickers are driving it, "
-                "an exact recommendation, and the institutional perspective behind it."
-            )
+            if _ra_plan["note"]:
+                st.warning(_ra_plan["note"])
+            else:
+                st.caption(
+                    "Synthesises your 7 portfolio risk metrics into ranked, evidence-backed actions. "
+                    "Each card shows the problem with dollar impact, which specific tickers are driving it, "
+                    "an exact recommendation, and the institutional perspective behind it."
+                )
 
-            with st.expander(
-                f"ℹ️ Why portfolio beta target is {PORTFOLIO_BETA_ELEVATED:.1f} (soft) / "
-                f"{PORTFOLIO_BETA_CEILING:.1f} (hard)?",
-                expanded=False,
-            ):
-                st.markdown(
-                    f"""
+            # Size-limit-only mode: the beta-target explainer would describe a check that did not run.
+            if not _ra_plan["note"]:
+                with st.expander(
+                    f"ℹ️ Why portfolio beta target is {PORTFOLIO_BETA_ELEVATED:.1f} (soft) / "
+                    f"{PORTFOLIO_BETA_CEILING:.1f} (hard)?",
+                    expanded=False,
+                ):
+                    st.markdown(
+                        f"""
     **Two thresholds, both static:**
 
     | Threshold | Value | Meaning |
@@ -20354,7 +20369,7 @@ elif page == "🔗 Risk Analysis":
 
     The app deliberately keeps target beta fixed across regimes. In risk-off conditions, the response is to **trim harder toward the same target**, not to lower the target itself. A moving target makes it impossible to evaluate whether trades improved the risk profile. Investment policy, not market-timing.
     """
-                )
+                    )
 
             # Priority -> canonical display tier (2026-08-04 UX audit CA1).
             # risk_advisor.py's own literals (HIGH/MEDIUM/OK/LOW) are untouched
@@ -20365,20 +20380,23 @@ elif page == "🔗 Risk Analysis":
             # full amber card instead of the compact green one it should get.
             _PRIORITY_TIER = {"HIGH": ACT_NOW, "MEDIUM": _SEV_WATCH, "OK": STEADY, "LOW": STEADY}
 
-            _n_high = sum(1 for r in _risk_advisor_recs if r["priority"] == "HIGH")
-            _n_med  = sum(1 for r in _risk_advisor_recs if r["priority"] == "MEDIUM")
-            _n_ok   = sum(1 for r in _risk_advisor_recs if _PRIORITY_TIER[r["priority"]] == STEADY)
+            _n_high = sum(1 for r in _ra_plan_recs if r["priority"] == "HIGH")
+            _n_med  = sum(1 for r in _ra_plan_recs if r["priority"] == "MEDIUM")
+            _n_ok   = sum(1 for r in _ra_plan_recs if _PRIORITY_TIER[r["priority"]] == STEADY)
 
             _rac1, _rac2, _rac3 = st.columns(3)
             _rac1.metric("🔴 Act Today",        _n_high, help="Requires attention this week")
             _rac2.metric("🟡 Watch",             _n_med,  help="Review before next rebalance")
-            _rac3.metric("✅ Well Managed",      _n_ok,   help="No action needed — reinforce the discipline")
+            _rac3.metric("✅ Well Managed",      _n_ok,
+                         help=(watchlist_offline.PLAN_WELL_MANAGED_HELP_SIZE_ONLY
+                               if _ra_plan["note"] else
+                               "No action needed — reinforce the discipline"))
 
             st.markdown("")
 
             # Sort: Act Now → Watch → Steady
             _sorted_recs = sorted(
-                _risk_advisor_recs,
+                _ra_plan_recs,
                 key=lambda x: SEVERITY_RANK[_PRIORITY_TIER[x["priority"]]],
             )
 
@@ -20390,7 +20408,12 @@ elif page == "🔗 Risk Analysis":
                 # ── Steady cards — compact, collapsed ────────────────────────
                 if _tier == STEADY:
                     with st.expander(f"✅  {_rec['title']}", expanded=False):
-                        st.caption(_rec["institutional_lens"])
+                        # The unclassified-holdings rec has no institutional_lens
+                        # (RiskAnalysisUnclassifiedKeyError): the helper falls back to its
+                        # own recommendation, else None (nothing extra to show).
+                        _steady_cap = watchlist_offline.steady_card_caption(_rec)
+                        if _steady_cap:
+                            st.caption(_steady_cap)
                     continue
 
                 # ── Act Now / Watch action cards ─────────────────────────────
@@ -20453,6 +20476,14 @@ elif page == "🔗 Risk Analysis":
                                 "Risk Analysis single-name Act Today cross-check failed: %s",
                                 _sn_err, exc_info=True)
 
+                    # Sell-check 3C C3: the Hard Cap card names members with no score (they
+                    # are not in the trim order), as Home's card does. Text decided in
+                    # concentration_recs.build; plain text, st.caption is not an HTML sink.
+                    if _rtype == "sector_concentration":
+                        _ra_tu_note = _rec.get("trim_unscored_note")
+                        if isinstance(_ra_tu_note, str) and _ra_tu_note:
+                            st.caption(_ra_tu_note)
+
                     _left, _right = st.columns([1, 1])
 
                     # Left — root cause + offending tickers
@@ -20478,8 +20509,8 @@ elif page == "🔗 Risk Analysis":
                                 st.markdown(
                                     f"<div style='background:#111;border-radius:4px;"
                                     f"padding:6px 10px;margin-top:4px;font-size:0.82em'>"
-                                    f"<b style='color:#fff'>{_rt['ticker']}</b>&nbsp;&nbsp;"
-                                    f"<span style='color:{_vc}'>{_rt['label']}</span>"
+                                    f"<b style='color:#fff'>{_safe_html(_rt['ticker'])}</b>&nbsp;&nbsp;"
+                                    f"<span style='color:{_vc}'>{_safe_html(_rt['label'])}</span>"
                                     f"</div>",
                                     unsafe_allow_html=True,
                                 )
@@ -21058,6 +21089,10 @@ elif page == "🔗 Risk Analysis":
                                                 st.session_state["_pending_page"]    = "📈 Analysis"
                                                 st.session_state["_analysis_ticker"] = _bd_t
                                                 st.rerun()
+        elif _ra_plan["note"]:
+            # The size-limit list is empty: say only those checks ran, and that none is
+            # at the Elevated / ceiling level (the module builds the whole sentence).
+            st.warning(_ra_plan["note"])
 
         # ── Regime Fit — Concept D regime-conditional position targets ────────
         # Diagnostic only: never gates/resizes/suppresses anything. Read-only
