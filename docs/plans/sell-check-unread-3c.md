@@ -1,6 +1,6 @@
 # Sell-check-unread batch 3C: sell checks that go quiet while portfolio risk is unmeasured
 
-**Status:** DESIGNED 2026-12-03 (Opus planner `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**, read at HEAD `818b6a06`). Owner questions U1–U8 below are open. Not built. Batch (1) of the owner's 2026-12-03 order (`docs/bug-register.md` "Order agreed 2026-12-03"). Parent: `docs/plans/sell-check-unread-3a-3b.md` §5 (named the 3C interfaces; this spec departs from one, see YoungUnprotected).
+**Status:** DESIGNED 2026-12-03 (Opus planner `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**, read at HEAD `818b6a06`). **Owner took every default U1–U8 on 2026-12-03** and asked the lead to add any safeguard that avoids a negative impact: see "Lead additions" (L1–L5) below; they are part of the spec. Not built. Batch (1) of the owner's 2026-12-03 order (`docs/bug-register.md` "Order agreed 2026-12-03"). Parent: `docs/plans/sell-check-unread-3a-3b.md` §5 (named the 3C interfaces; this spec departs from one, see YoungUnprotected).
 
 Lead checks against the code before filing (2026-12-03): the DetSpyFail-Home crash path (`app.py` ~8076-8082 calls `_cached_spy("6mo")` in the Home memo-miss branch with no guard; the provider orchestrator re-raises on failure) and the Risk Analysis `institutional_lens` KeyError (`risk_advisor.py` ~753-768 has no such key; `app.py` ~20365 indexes it) were both confirmed.
 
@@ -30,6 +30,14 @@ The 35% sector cap and the 15% single-name cap are pure weight arithmetic. Suppr
 - **U7 (SignalsClearOnUnchecked):** fold in. Signals' green "well-balanced" becomes amber when the Brief lists an unchecked sell check. Recommended: **yes** (one function; C4a's notice module produces the list).
 - **U8 (RiskNoPriceShare):** **don't fold.** Recommended default for the owner-call sitting: restate Q3 as "disclose, don't count" (an unpriced name's last weight is another freshness; after U1 an unmeasured book no longer hides any cap).
 - RegimeReadoutPartial: not folded (pre-registered; decided at the ~12-15 read).
+
+## Lead additions (2026-12-03, after the owner took U1–U8; part of the spec)
+
+- **L1 (with U2, C1 / C2a; disclosure only, no sizing change):** when the sector's unscored members are what take it over `SECTOR_CEILING` (sector weight minus their weight is under the cap), the card adds "Without ANT the sector is at {x:.1f}%, under the {SECTOR_CEILING:g}% cap: ANT (score withheld) is what puts it over." so the owner is not steered into selling scored names to make room for an unscored new listing. Computed in `concentration_recs` (the app never compares); test both sides of the boundary.
+- **L2 (C2a test): no flicker across the 10% line.** Until ANT is counted (~12-18) its weight can move across `PORTFOLIO_RISK_UNMEASURED_MAX_PCT` day to day. Test: the same holdings built with `port_risk` measured and with it None give an identical Act Today Hard Cap card, Elevated card and single-name Tune-up card (Brief level, not only `filter(full) == build(...)`); only `tuneup_unchecked_note` differs.
+- **L3 (C1): the move is provably a no-op for a measured book.** Besides the fixture grid, the existing Brief golden / fixture tests must pass with only the `_SYNTH_SCHEMA_VER` change; grep tests for every pin of the moved functions' import paths (`risk_advisor.` monkeypatches) before handing off.
+- **L4 (C4b): a guarded read returns None and is never cached as a failure.** The try wraps the call to `_cached_spy` (outside the `st.cache_data` function), so a transient Yahoo failure retries on the next run; log the exception type once per run.
+- **L5 live checks** (add to `docs/live-checks.md` when each chunk ships): (i) after C2b, while ANT is above 10%: 🏠 Home 🔧 Tune-up shows the "Tune-up checks are off … size limits are still checked" note and any sector ≥ 25% / name ≥ 15% card; 🔗 Risk Analysis reads "Portfolio Risk Dashboard not shown" with the size-limit plan; (ii) the first measured day (ANT's 20th return ~12-18, or ANT under 10%): the note disappears, beta cards return, and a G-06 buy hold or a beta Tune-up card may appear from ANT's weight (expected, not a regression); (iii) after C5, the premarket log has a "young coverage:" line every run.
 
 ## Chunks (one commit each, in build order)
 
