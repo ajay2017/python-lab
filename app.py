@@ -403,6 +403,7 @@ from stock_analyzer import act_sell_mention
 from stock_analyzer import realloc_targets  # ReallocateUnsized: sized + 2:1 R:R Home reallocation targets
 from stock_analyzer import grow_rr_note   # GrowRrUndisclosed (b): per-card entry R:R note on Grow Today
 from stock_analyzer import wash_sale_note   # entry-holds A2-3: wash-sale re-buy note on every buy surface
+from stock_analyzer import pillar_ceiling   # MomentumNoFundamentalsLabel + JournalOffPlanBuy: why a strong trend isn't a Buy
 from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
 from stock_analyzer import sell_card_owner
@@ -27183,6 +27184,13 @@ elif page == "🔍 Market Scanner":
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+                    try:
+                        _sc_cap_txt = pillar_ceiling.trend_cap_note(
+                            _sc_composites.get(row["Ticker"]))
+                        if _sc_cap_txt:
+                            st.caption(_sc_cap_txt)
+                    except Exception:
+                        pass
                     if st.button(
                         f"▶ Analyze",
                         key=f"_sc_top_analyze_{row['Ticker']}",
@@ -28791,6 +28799,13 @@ elif page == "📈 Analysis":
                     )
 
                 if not _da_etf_ok:
+                    # MomentumNoFundamentalsLabel: why a strong trend isn't a Buy.
+                    try:
+                        _da_cap_txt = pillar_ceiling.trend_cap_note(r)
+                        if _da_cap_txt:
+                            st.caption(_da_cap_txt)
+                    except Exception:
+                        pass
                     # ── Upgrade / Downgrade trigger computation ───────────────────────────
                     # Pure display — reads pillar scores already in `r`; no scoring changes.
                     # numeric_or, not `or` — a pillar that genuinely scored 0.0 is the
@@ -32614,6 +32629,14 @@ elif page == "📋 Watchlist":
             # Entry-holds A2-3: only on a card that says "enter now".
             if _action == "ENTER_NOW":
                 _wash_note_caption(_ticker)
+            # MomentumNoFundamentalsLabel: any action; the cards carry no pillars, so the
+            # in-scope bundle is read.
+            try:
+                _wl_cap_txt = pillar_ceiling.trend_cap_note(_wl_data.get(_ticker))
+                if _wl_cap_txt:
+                    st.caption(_wl_cap_txt)
+            except Exception:
+                pass
 
             # Summary banner (ENTRY_HELD shows held_label in its own header below)
             _wl_title = str(_wr.get("title") or "")
@@ -34036,6 +34059,23 @@ elif page == "📒 Trade Journal":
             _pb_ticker,
             wash_sale_note.trade_date_et(_pending_buy.get("traded_at")) or _today_et(),
             report_unavailable=True)
+        # JournalOffPlanBuy: says when the app doesn't rate this name a Buy at its current
+        # reading. Awareness only: nothing is pre-selected below. One source, the cached
+        # load_all 📈 Analysis uses; a failed load reads "unread".
+        try:
+            try:
+                _pb_bundle = load_all(_pb_ticker, period="6mo")
+            except Exception:
+                _pb_bundle = None
+            _pb_off = pillar_ceiling.off_plan_buy_note(
+                _pb_ticker, _pb_bundle,
+                read_at_et_label=pillar_ceiling.read_label_for(_pb_bundle),
+                trade_date=wash_sale_note.trade_date_et(_pending_buy.get("traded_at"))
+                or _today_et())
+            if _pb_off:
+                st.caption(_pb_off["text"])
+        except Exception:
+            pass
         # Held-today awareness (shared new-entry check): today's Watchlist plan
         # says this name is held back from a new entry. Never blocks or alters
         # the trade; None (cache not built / not today's / not held) says nothing.
@@ -48408,6 +48448,8 @@ Every stock gets a **Composite score (0–100)** blending four factors:
 - **Sentiment — 10%** (news tone)
 
 A composite of **65 or higher** clears the Buy threshold. Momentum alone is *not* enough — a hot breakout (high momentum) is **skipped** if the full composite says Hold/Sell ("composite contradicts momentum").
+
+**Why a strong chart can still read Hold.** Technical and Sentiment are only 35% of the composite between them, so a stock with weak Business Quality and Valuation can't reach 65 however hard it runs: even with Technical and Sentiment at 100, the most it can score is 35 + 0.35 × Business Quality + 0.30 × Valuation. When Technical is 65 or more but that ceiling is under 65, 📈 Analysis, 📋 Watchlist cards and the Market Scanner Top Picks say so: "Price trend strong (Technical …), but the app doesn't buy this by design: business quality … and valuation … cap the composite at …, under the Buy line (65)." Logging a BUY of a stock whose current composite is under 65 shows that reading on the 🧾 Trade Journal confirm, with the time it was read (and, for a back-dated trade, that it is today's rating). It is information only: nothing about the trade or what's saved changes.
 
 **The bar for a *new* entry moves with the market tape.** Composite ≥ 65 is the Buy gate on every day new picks run; what moves with the market is the scanner **momentum** bar and how many picks you get:
 

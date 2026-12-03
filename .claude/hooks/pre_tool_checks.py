@@ -1629,6 +1629,11 @@ _GATE_FILES = {
     # the pre-registered re-buy-after-loss test (like enter_now_readout); gated so the
     # criteria cannot drift unreviewed.
     "stock_analyzer/rebuy_after_loss_readout.py",
+    # Added 2026-12-02 (MomentumNoFundamentalsLabel + JournalOffPlanBuy): decides, against
+    # COMPOSITE_BUY and COMPOSITE_WEIGHTS, when Analysis / Watchlist / the Market Scanner say
+    # a strong trend is capped below the Buy line and when the Journal BUY confirm says the
+    # app does not rate the name a Buy; a decision surface from day one.
+    "stock_analyzer/pillar_ceiling.py",
 }
 
 
