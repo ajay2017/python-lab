@@ -38,7 +38,7 @@ See docs/plans/forward-portfolio-simulator.md.
 
 from __future__ import annotations
 
-from stock_analyzer import exit_advisor, risk_off_pool, stress_test
+from stock_analyzer import exit_advisor, regime_read, risk_off_pool, stress_test
 from stock_analyzer.constants import (
     DETERIORATION_CONFIRM_DAYS,
     DETERIORATION_TREND_MA,
@@ -426,6 +426,45 @@ def _survivors(positions, which, held_data):
     }
 
 
+def risk_off_unknown_text(ro) -> str | None:
+    """Caption for an overlay that is NOT armed only because a regime leg wasn't read.
+
+    A tripped leg arms the overlay, so "not armed" plus an unread leg means "can't
+    tell", never "would not arm". None unless `ro` is a dict with `available` True,
+    `armed` falsy and a non-empty `regime_unread` list (a missing / malformed
+    `regime_unread` keeps the old behaviour). Never raises.
+    """
+    try:
+        if not isinstance(ro, dict) or ro.get("available") is not True or ro.get("armed"):
+            return None
+        unread = ro.get("regime_unread")
+        if not isinstance(unread, list) or not unread:
+            return None
+        trend_unread, vix_unread = "trend" in unread, "vix" in unread
+        if not (trend_unread or vix_unread):
+            return None
+        ma = exit_advisor.RISK_OFF_TREND_MA
+        threshold = f"{exit_advisor.RISK_OFF_VIX_LEVEL:g}"
+        short = ro.get("regime_unread_why") == "short_history"
+        head = "🛡️ Risk-off overlay: **unknown** — "
+        tail = "so whether it would arm in this scenario is unknown (not “it would not”)."
+        if trend_unread and vix_unread:
+            hist = ("a long enough S&P 500 history" if short
+                    else "the S&P 500's 1-year history")
+            return f"{head}neither VIX nor {hist} could be read this session, {tail}"
+        if vix_unread:
+            return (
+                f"{head}VIX couldn't be read this session, and a VIX reading of "
+                f"{threshold} or more would trip the regime leg on its own, {tail} "
+                f"The shocked S&P 500 is not below its {ma}-day average."
+            )
+        lead = (f"the S&P 500's history was too short for the {ma}-day check" if short
+                else "the S&P 500's 1-year history couldn't be read")
+        return f"{head}{lead} this session, {tail} Today's VIX is below {threshold}."
+    except Exception:
+        return None
+
+
 def simulate(
     scenario,
     port_df,
@@ -507,10 +546,21 @@ def simulate(
         isinstance(fragility, dict)
         and fragility.get("severity") in ("calm", "caution", "fragile")
     )
+    # Which regime legs couldn't be read (sell-check-unread C7, ForwardSimRegimePartial).
+    # `risk_off_regime` degrades an unread leg to "not tripped", so "not armed" with a
+    # leg unread is "can't tell", not "calm" (see `risk_off_unknown_text`). Always
+    # computed: `read_regime` never raises and handles a None frame.
+    _regime = regime_read.read_regime(
+        shocked_spy, vix_level,
+        trend_ma=exit_advisor.RISK_OFF_TREND_MA,
+        vix_threshold=exit_advisor.RISK_OFF_VIX_LEVEL,
+    )
     risk_off = {
         "available": shocked_spy is not None,
         "fragility_available": frag_ok,
         "armed": False, "reasons": [], "cards": [],
+        "regime_unread": list(_regime["unread"]),
+        "regime_unread_why": _regime["trend_unread_why"],
     }
     if shocked_spy is not None:
         armed, reasons = exit_advisor.risk_off_regime(

@@ -17187,13 +17187,8 @@ elif page == "🧾 Summary":
             )
             st.markdown("**🔗 Risk Posture**")
             if _sm_posture is not None:
-                # Display-only override: exit_advisor's "Steady" tier icon is 🛡️,
-                # which collides with the risk-off de-risk TRIM card's own 🛡️
-                # (2026-08-04 UX audit CA10) — ☀️ here instead, producer untouched.
-                _sm_posture_icon = (
-                    "❔" if _sm_posture["regime_state"] != "measured"
-                    else ("☀️" if _sm_posture["score"] == 0 else _sm_posture["emoji"])
-                )
+                # ❔ unless the regime is measured; the ☀️ override rationale lives in regime_read.posture_icon.
+                _sm_posture_icon = regime_read.posture_icon(_sm_posture)
                 st.markdown(
                     f"<div style='font-size:1.15em;font-weight:600'>{_sm_posture_icon} "
                     f"{_safe_html(_sm_posture['label'])}</div>"
@@ -19932,7 +19927,8 @@ elif page == "🔗 Risk Analysis":
                     "offline). No reading is shown rather than a falsely-calm one."
                 )
             else:
-                _pcolor = {0: "#22c55e", 1: "#22c55e", 2: "#f59e0b", 3: "#ef4444"}[_posture["score"]]
+                # Grey (not green) when the regime is only partly known / not measured: regime_read.posture_color.
+                _pcolor = regime_read.posture_color(_posture)
                 _pg1, _pg2 = st.columns([1, 2])
                 with _pg1:
                     _pfig = go.Figure(go.Indicator(
@@ -19955,10 +19951,8 @@ elif page == "🔗 Risk Analysis":
                     )
                     st.plotly_chart(_pfig, width="stretch")
                 with _pg2:
-                    # Display-only override: exit_advisor's "Steady" tier icon is
-                    # 🛡️, which collides with the risk-off de-risk TRIM card's own
-                    # 🛡️ (2026-08-04 UX audit CA10) — ☀️ here, producer untouched.
-                    _posture_icon = "☀️" if _posture["score"] == 0 else _posture["emoji"]
+                    # ❔ unless the regime is measured; the ☀️ override rationale lives in regime_read.posture_icon.
+                    _posture_icon = regime_read.posture_icon(_posture)
                     st.markdown(
                         f"<div style='font-size:1.3em;font-weight:700;color:{_pcolor}'>"
                         f"{_posture_icon} {_posture['label']}</div>",
@@ -22250,15 +22244,20 @@ elif page == "🔗 Risk Analysis":
 
             # ── Risk-off overlay ─────────────────────────────────────────────
             _fs_ro = _fs_out["risk_off"]
+            _fs_ro_unknown = _fsim.risk_off_unknown_text(_fs_ro)
             if not _fs_ro["available"]:
                 st.caption(
                     "🛡️ Risk-off overlay: **unavailable** — no SPY history loaded this "
                     "session, so whether it would arm is unknown (not “it would not”)."
                 )
+            elif _fs_ro_unknown:
+                # Not armed only because a regime leg (VIX, or a long-enough S&P 500
+                # history) wasn't read: can't tell, so never "would not arm".
+                st.caption(_fs_ro_unknown)
             elif not _fs_ro["armed"]:
                 # Checked BEFORE fragility: the overlay needs regime AND
-                # fragility, so a regime leg that doesn't trip settles the
-                # question on its own — withholding an answer we actually have
+                # fragility, so a regime leg that is READ and doesn't trip settles
+                # the question on its own — withholding an answer we actually have
                 # would be over-caution dressed as honesty.
                 st.caption("🛡️ Risk-off overlay: would not arm in this scenario.")
             elif not _fs_ro["fragility_available"]:

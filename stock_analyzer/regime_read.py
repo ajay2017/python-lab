@@ -122,6 +122,53 @@ def posture_regime_state(read) -> str:
     return ("measured", "partial", "not_measured")[_unread_count(read)]
 
 
+_UNKNOWN_ICON = "❔"
+_UNKNOWN_COLOR = "#9ca3af"   # neutral grey: "not known", never a green / amber / red read
+_POSTURE_COLORS = {0: "#22c55e", 1: "#22c55e", 2: "#f59e0b", 3: "#ef4444"}
+
+
+def _measured_posture(posture) -> bool:
+    """True only for a posture dict whose `regime_state` is exactly "measured"."""
+    try:
+        return isinstance(posture, dict) and posture.get("regime_state") == "measured"
+    except Exception:
+        return False
+
+
+def posture_icon(posture) -> str:
+    """Icon for the Market-Risk Posture label (Summary and Risk Analysis share it).
+
+    "❔" unless the market regime was "measured": a partly known or unmeasured regime
+    must not wear a sunny Steady icon. When measured, score 0 shows ☀️ and any other
+    score shows the posture's own emoji. The ☀️ override exists because exit_advisor's
+    Steady tier icon is 🛡️, which collides with the risk-off de-risk TRIM card's own 🛡️
+    (2026-08-04 UX audit CA10); the producer is left untouched. Never raises.
+    """
+    try:
+        if not _measured_posture(posture):
+            return _UNKNOWN_ICON
+        if posture.get("score") == 0:
+            return "☀️"
+        emoji = posture.get("emoji")
+        return emoji if isinstance(emoji, str) and emoji else _UNKNOWN_ICON
+    except Exception:
+        return _UNKNOWN_ICON
+
+
+def posture_color(posture) -> str:
+    """Gauge-bar / label colour for the Market-Risk Posture: grey unless the regime was
+    "measured" and the score is a real 0-3. Never raises."""
+    try:
+        if not _measured_posture(posture):
+            return _UNKNOWN_COLOR
+        score = posture.get("score")
+        if isinstance(score, bool) or not isinstance(score, int):
+            return _UNKNOWN_COLOR
+        return _POSTURE_COLORS.get(score, _UNKNOWN_COLOR)
+    except Exception:
+        return _UNKNOWN_COLOR
+
+
 def signature(read) -> tuple:
     """(trend leg, vix leg); ("unread", "unread") for a non-dict."""
     return (_leg(read, "trend"), _leg(read, "vix"))

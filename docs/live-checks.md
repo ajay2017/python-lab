@@ -7,6 +7,10 @@
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
 - **User Guide check-up additions (`cd9cf1fc`, 2026-12-03):** 🚀 Start Here → Daily workflow step 2 says to read any banner above 'Nothing to act on' first, plus a new step 6 'Glance at your safety numbers'; new sections '📈 Weekly growth check — is the book growing, and why?' and '🟢 The first buying day after a hold lifts'; ⚙️ How It Works → Reading Today's Brief news line reads 'or at least 5 names return no headlines' (the 5 is `NEWS_FEED_OUTAGE_MIN_TICKERS`); 'Portfolio vs Shadow ($)' shows a plain $ (not \$).
+- **Sell-check 3C C7, posture icon + forward sim (2026-12-04):**
+  - **Normal day (both regime legs read):** 🔗 Risk Analysis Market-Risk Posture unchanged (☀️ Steady on a green gauge for a calm book and calm market; amber / red as before); 🧾 Summary unchanged.
+  - **A day VIX or the S&P 500 history can't be read:** 🔗 Risk Analysis shows ❔ and a grey gauge bar and label (no longer ☀️ on green), matching 🧾 Summary's ❔; the "⚠ VIX couldn't be read…" caption still shows under it. While ANT keeps portfolio risk unmeasured (to about 12-18) the C3 banner hides the Dashboard's posture gauge, so this leg can only be seen once risk is measured again.
+  - **Forward sim (🔗 Risk Analysis → 🧯 After My Rules tab) on such a day:** the overlay line reads "🛡️ Risk-off overlay: **unknown** — VIX couldn't be read this session, … (not “it would not”)." instead of "would not arm in this scenario." Bold renders as bold, not literal `**`.
 - **Sell-check 3C C6, Signals + AI snapshot (2026-12-03):**
   - **Normal day:** nothing changes. 📡 Signals still shows its green "✅ No signal-driven actions needed" / "✅ No active alerts — portfolio is within normal parameters." and the snapshot card still reads "No trades today per the Brief."
   - **A day a sell check couldn't fully run** (Home's header reads "⚠️ Act Today — … couldn't … run"):
