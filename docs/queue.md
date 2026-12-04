@@ -5,6 +5,24 @@
 **How to use this file:** `CLAUDE.md` → "What's queued" is the one-line index of what is open, waiting, or parked. This file holds each item's full history, as last written in `CLAUDE.md` on 2026-10-22. Older entries are kept, including closed and struck-through ones, so their reasoning ("don't re-propose because…") stays findable. When an item changes, update its one-liner in `CLAUDE.md` and add the detail here (newest status at the top of the item), or in its plan doc.
 
 
+## Owner decisions 2026-12-04: young listings and the book risk window
+
+*From a read-only analysis session (lead, Opus 5.5) while batch 3C C7–C9 shipped in another session. The owner asked why ANT (first close 2026-11-19, 14.3% of the book on 12-03) blanks book risk and how a future new listing can avoid it, then compared three paths: A, keep what is built; B, fix the shrinking window below; C, the full two-part (2b) with an assumed beta. Owner: "go ahead with items 1-4 and that order", then "accept all" for the planner's four questions.*
+
+1. **YoungWindowShrink, the fix (order slot (1a): after 3C C9, before (1b) SellInputsNotice; deploy by the evening of 2026-12-17).** The defect, the rule and the four accepted questions are in docs/bug-register.md row YoungWindowShrink. In short: today, once ANT has 20 returns while above 10%, the book's risk window silently shrinks to ANT's age and reads "full". The fix keeps the full window and judges `PORTFOLIO_RISK_UNMEASURED_MAX_PCT` (10.0, unchanged) on the unmeasured share averaged across the window, with a window-opening rule. ANT at 14.3% then stays unmeasured until about its 39th return (~2027-01-19), and is measured on a true 6-month window after that.
+2. **(2b) YoungListingPolicy, reduced** to: a 🧾 Trade Journal / 📈 Analysis buy-time warning (advisory, like the A2-3 wash-sale note) when a buy would stop portfolio risk being measured, "portfolio risk stops being measured until about {date}"; plus StressBetaFallbackSilent's on-screen note naming the holdings 🔥 Stress Testing shocked at a fallback beta. Planner first. Slot unchanged: after BuyWindowSplit Part 1.
+3. **Assumed beta / two-part book risk (the old (2b) leg (b)): PARKED.** Reopen only if (a) a risk-off day comes while a young holding above 10% keeps portfolio risk unmeasured, or (b) the owner starts sizing new listings above 10% routinely.
+4. **3C live check L5(ii)** (docs/plans/sell-check-unread-3c.md, docs/live-checks.md) gets reworded with the fix: the beta-based cards come back when portfolio risk is measured again, not on 12-18.
+
+**Why the owner chose B:**
+- **Honest, disclosed blindness for about four more weeks** beats one-month numbers labelled as six-month ones. A one-month beta is about 2.5× noisier and can be wrong in either direction, and it would be saved to `portfolio_risk_snapshots` as a normal row.
+- **What stays on while unmeasured:** high-beta buys fail closed (G-06's `beta_unknown` hold); the sector and single-name size limits are still checked (3C); the 3C notices say which sell checks couldn't run.
+- **Why not C:** an assumed beta could name a sell, or loosen a G-06 hold, on a number nobody measured.
+- **The owner can end the blind period sooner** by trimming ANT to 10% or less: if nothing else is left out, it is then measured as soon as the trim lands (before 20 returns, as a left-out name under the cap; after 20, on the averaged window).
+
+**Order after this decision:** 3C C7 → C8 → C9 (done 2026-12-04) → (1a) YoungWindowShrink → (1b) SellInputsNotice → (2) BuyWindowSplit Part 1 → (2b) reduced → the rest of the 2026-12-03 order, unchanged.
+
+
 ## CLAUDE.md Next lists, 2026-12-03 (verbatim, moved out of CLAUDE.md)
 
 *Moved word for word on 2026-12-03 when the owner agreed a new order (docs/bug-register.md "Order agreed 2026-12-03").*
@@ -138,6 +156,7 @@
 
 ### Parked or declined — don't re-propose without the stated trigger (reasons in docs/queue.md)
 
+- **Assumed beta for a young listing** (YoungListingPolicy leg (b); added 2026-12-04, owner): parked. Trigger: a risk-off day while a young holding above 10% keeps portfolio risk unmeasured, or the owner starts sizing new listings above 10% routinely. Reasons: "Owner decisions 2026-12-04" at the top of this file.
 - **Deterioration-ladder retune:** don't. A1's negative Defense verdict is one high-beta pocket, not the ladder; any change must be a narrow beta-aware qualifier, gated on the ledger and a W6 re-run.
 - **Margin option (c),** recalibrating the gate denominator to net capital: parked. Trigger: over-cap list grows instead of resolving, or a re-ask.
 - **Robinhood Agentic trading:** parked until a funded Agentic account exists.
