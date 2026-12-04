@@ -5054,6 +5054,7 @@ def build_daily_briefing(
     corr_gate_wired: bool = False,
     concentration_recs: list | None = None,
     benchmark_stale: list | None = None,
+    sell_inputs: dict | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5167,10 +5168,21 @@ def build_daily_briefing(
                      `vix_level` must already be the EFFECTIVE inputs from that call (a
                      stale clear leg dropped). Echoed as the result's `benchmark_stale`
                      for `sell_check_notice`; it changes no card. None (the default) = none.
+    sell_inputs:     optional ((1b) SellInputsNotice) what the caller knows about the sell
+                     checks' inputs, {"manual_stops_unread": bool, "stopless": [{ticker, reason,
+                     bars, need}], "unpriced": dict | {} | None, "spy_6mo_stale": {last_bar,
+                     sessions_old} | None}. Echoed unchanged as the result's `sell_inputs` for
+                     `sell_check_notice` to word; it changes no card and is read by no gate.
+                     None (the default: not wired, the cron, tests) = nothing is said for those
+                     four inputs.
 
     Returns dict with: act_today, review_list, grow_today, portfolio_tuneup,
     split_withheld (sorted tickers, always present), tuneup_unchecked_note (always
-    present; None unless the full risk advisor list is None while holdings exist).
+    present; None unless the full risk advisor list is None while holdings exist),
+    sell_inputs (the kwarg, echoed; None when not wired), premortem_unread (always present;
+    True when the trade journal couldn't be read (`trades_unread`, or a `trades_df` that can't be
+    parsed) while the book has holdings, so the Pre-Mortem triggers were not checked: False
+    otherwise, incl. the legacy `trades_df=None, trades_unread=False` shape).
     Grow Today owns every new-position and add-to-winner suggestion (the
     scanner-only "More Buy Candidates" lane was retired
     2026-10-15 -- docs/plans/grow-today-owns-buys.md).
@@ -5227,6 +5239,11 @@ def build_daily_briefing(
     _sold_today: set[str] = set() if _sold_today_or_none is None else _sold_today_or_none
     _trades_unread = bool(trades_unread) or (
         trades_df is not None and _sold_today_or_none is None)
+    # (1b) K4: the same unread journal also blinds the Pre-Mortem triggers
+    # (`detect_premortem_triggers` returns [] on a missing / empty frame). Only worth saying with
+    # holdings: an empty book has no commitments to check.
+    _premortem_unread = bool(
+        _trades_unread and port_df is not None and not getattr(port_df, "empty", True))
 
     # ONE recency window for both news checks (the same `news_window_start(today)`
     # Home's LLM rescore uses -- docs/plans/held-news-coverage.md D-A).
@@ -5404,6 +5421,14 @@ def build_daily_briefing(
                # for `sell_check_notice` to word; `spy_trend_df` / `vix_level` here are
                # already the effective inputs. None when the caller passed none.
                "benchmark_stale": benchmark_stale,
+               # (1b) SellInputsNotice: what the caller knows about the sell checks' inputs
+               # (unpriced holdings, unread manual stops, stopless holdings, an old 6-month S&P
+               # 500 frame), passed straight through for `sell_check_notice` to word. None =
+               # not wired. Display only: no card or gate reads it.
+               "sell_inputs": sell_inputs,
+               # (1b) K4: the trade journal couldn't be read, so the Pre-Mortem triggers weren't
+               # checked (see `_premortem_unread`). Always present.
+               "premortem_unread": _premortem_unread,
                # Whether the de-risk check produced trim cards (the settled `_risk_off` list is
                # non-empty). `sell_check_notice` words a KEPT stale leg as its own item only
                # then ("before acting on a de-risk trim" needs a trim). Always present; a Brief

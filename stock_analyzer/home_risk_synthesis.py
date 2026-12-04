@@ -72,6 +72,7 @@ from stock_analyzer.stress_test import SCENARIOS, run_scenario, assess_fragility
 from stock_analyzer.concentration import high_beta_share
 from stock_analyzer import concentration_recs as _concentration_recs
 from stock_analyzer.risk_advisor import build_risk_advisor_recommendations
+from stock_analyzer import sell_check_notice as _sell_check_notice
 
 # Display strings for classify_risk_banner's new neutral fourth state — NOT
 # decision thresholds, so these deliberately do NOT live in constants.py
@@ -508,3 +509,25 @@ def risk_banner_record_label(
     if n_danger > 0:
         return "Action Required"
     return None
+
+
+def chip_after_sell_checks(label, color, its, *, brief_offline) -> "tuple[str, str]":
+    """The risk chip as DISPLAYED on Home, stepped down for an unchecked sell side (sell-inputs
+    notice, RiskChipAllClearUnchecked; owner U2). `label` / `color` are `classify_risk_banner`'s
+    result; `its` is `sell_check_notice.items(Brief)` (None = no Brief read); `brief_offline` is
+    True when the Brief is offline / not built.
+
+    "All Clear" is an affirmative claim, and it would sit above a header saying a sell check
+    couldn't run (or the Brief couldn't be built at all). It becomes the neutral "Check Incomplete"
+    state when the Brief is offline, `its` is None, or `sell_check_notice.header_short(its)` has
+    something to say. Every other label passes through untouched. Render-time only: never feed the
+    result to `risk_banner_record_label` or the memo bundle (records withhold on their own rule).
+    Never raises."""
+    try:
+        if label == "All Clear" and (
+                brief_offline or its is None
+                or _sell_check_notice.header_short(its) is not None):
+            return RISK_BANNER_INCOMPLETE_LABEL, RISK_BANNER_INCOMPLETE_COLOR
+    except Exception:
+        pass
+    return label, color

@@ -17,6 +17,10 @@ The rule (U6, zero tolerance against an existing anchor, no new constant):
   data is the cautious direction, and a tripped leg may not be silently un-armed.
 * An undated input (a frame without a DatetimeIndex, a VIX with no date) is never flagged.
 
+(1b) SellInputsNotice adds a separate, disclose-only read of the S&P 500 6-month history the
+deterioration (lagging-the-market) exits use: `frame_age` / `exit_note`. It is not a regime leg
+(`_LEGS` is untouched), changes no exit and drops no input; it only says the frame was old.
+
 Arming never changes: `exit_advisor.risk_off_regime(effective)[0]` equals
 `risk_off_regime(raw)[0]` for every input. A clear leg contributes nothing to arming, so
 dropping it cannot arm or disarm; a tripped leg is never dropped.
@@ -136,28 +140,39 @@ def _fmt_date(d) -> str:
     return f"{d:%a %b} {d.day}"
 
 
-def _sentence(e, icon: bool) -> str:
+def _age_phrase(n: int) -> str:
+    return f"{n} trading session{'' if n == 1 else 's'} old"
+
+
+def _sentence(e, icon: bool, trims_armed: bool = True) -> str:
     n = e["sessions_old"]
-    age = f"{n} trading session{'' if n == 1 else 's'} old"
-    when = f"{_LEG_NAME[e['leg']]}'s last close is from {_fmt_date(e['last_bar'])} ({age})"
+    when = (f"{_LEG_NAME[e['leg']]}'s last close is from {_fmt_date(e['last_bar'])} "
+            f"({_age_phrase(n)})")
     if e.get("kept"):
+        # A kept leg joined to a risk_off item (no de-risk trim exists there) points at the
+        # owner's own trim; the standalone benchmark item (trims exist) keeps "acting on".
+        tail = ("acting on a de-risk trim." if trims_armed
+                else "trimming your highest-beta holdings yourself.")
         body = (f"{when} and reads risk-off: check today's {_LEG_TODAY[e['leg']]} before "
-                "acting on a de-risk trim.")
+                f"{tail}")
     else:
         body = (f"{when}, so it isn't counted as clear today: the risk-off de-risk check "
                 "treats it as unread.")
     return (_ICON if icon else "") + body
 
 
-def note(stale, *, icon: bool = True):
+def note(stale, *, icon: bool = True, trims_armed: bool = True):
     """One sentence per stale leg, joined with a space; None for an empty or bad list.
 
-    `icon=False` drops the leading warning sign (for a surface that adds its own)."""
+    `icon=False` drops the leading warning sign (for a surface that adds its own).
+    `trims_armed=False` is the variant for a KEPT leg's note joined to a risk_off item, where
+    no de-risk trim card exists: it ends "before trimming your highest-beta holdings yourself"
+    instead of "before acting on a de-risk trim". A dropped leg's sentence is unchanged."""
     try:
         good = _usable(stale)
         if not good:
             return None
-        return " ".join(_sentence(e, icon) for e in good)
+        return " ".join(_sentence(e, icon, trims_armed) for e in good)
     except Exception:
         return None
 
@@ -181,5 +196,39 @@ def kept_short(stale):
             return None
         names = [_LEG_SHORT[leg] for leg in _LEGS if any(e["leg"] == leg for e in kept)]
         return f"de-risk check read old {' and '.join(names)} data"
+    except Exception:
+        return None
+
+
+def frame_age(frame, *, today):
+    """How old the S&P 500 6-month history's last bar is (the deterioration exit check's
+    relative-strength leg), as {"last_bar": date, "sessions_old": int} with sessions_old >= 1,
+    or None when the frame is fresh, undated (no DatetimeIndex), empty or unusable, or `today` is
+    bad. Same rule as the regime legs (`protective_coverage.last_bar_session` against
+    `sessions_old`, zero tolerance, no new constant); never a regime leg. Never raises."""
+    try:
+        last_bar = protective_coverage.last_bar_session(frame)
+        age = sessions_old(last_bar, today)
+        if not age:
+            return None
+        return {"last_bar": last_bar, "sessions_old": int(age)}
+    except Exception:
+        return None
+
+
+def exit_note(age):
+    """The deterioration-exit disclosure for a `frame_age` result (plain text, no leading
+    warning sign: every surface adds its own); None for anything that isn't one."""
+    try:
+        if not isinstance(age, dict):
+            return None
+        last_bar, n = age.get("last_bar"), age.get("sessions_old")
+        if (not isinstance(last_bar, date) or not isinstance(n, int)
+                or isinstance(n, bool) or n < 1):
+            return None
+        return (f"The S&P 500's last close in the exit check's 6-month history is from "
+                f"{_fmt_date(last_bar)} ({_age_phrase(n)}), so the lagging-the-market exits "
+                "compared today's prices with an old S&P 500 close: a deterioration trim or "
+                "exit may be missing or wrong today. Check the S&P 500 before acting on one.")
     except Exception:
         return None

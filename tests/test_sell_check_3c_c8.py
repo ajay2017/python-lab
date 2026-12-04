@@ -320,7 +320,8 @@ def test_a_kept_leg_with_a_real_beta_unmeasured_disclosure_is_one_item_not_two()
     its = sell_check_notice.items({"risk_off_unchecked": ro, "benchmark_stale": stale})
     assert len(its) == 1 and its[0]["kind"] == "risk_off"
     assert its[0]["short"] == ro["short"]
-    assert its[0]["text"] == ro["text"] + " " + ba.note(stale, icon=False)
+    assert its[0]["text"] == ro["text"] + " " + ba.note(stale, icon=False, trims_armed=False)
+    assert its[0]["text"].endswith("before trimming your highest-beta holdings yourself.")
     assert sell_check_notice.header_short(its) == ro["short"]
 
 
@@ -329,7 +330,8 @@ def test_dropped_plus_kept_plus_a_risk_off_item_is_one_item():
     its = sell_check_notice.items({"risk_off_unchecked": dict(_RO), "benchmark_stale": stale,
                                    "risk_off_armed": True})
     assert len(its) == 1 and its[0]["kind"] == "risk_off"
-    assert its[0]["text"] == _RO["text"] + " " + ba.note(_VIX_DROPPED + _SPY_KEPT, icon=False)
+    assert its[0]["text"] == _RO["text"] + " " + ba.note(
+        _VIX_DROPPED + _SPY_KEPT, icon=False, trims_armed=False)
     assert sell_check_notice.header_short(its) == _RO["short"]
 
 
@@ -364,7 +366,8 @@ def test_kept_plus_deterioration_is_two_items_in_order():
     its = sell_check_notice.items({"deterioration_basis": "depth_only", "benchmark_stale": _SPY_KEPT,
                                    "risk_off_armed": True})
     assert [i["kind"] for i in its] == ["deterioration_depth_only", "benchmark_stale"]
-    assert sell_check_notice.header_short(its) == "2 sell checks couldn't fully run"
+    # (1b, U6) one couldn't run, one read old data: the mixed wording
+    assert sell_check_notice.header_short(its) == "1 sell check couldn't fully run, 1 read old data"
 
 
 def test_items_order_is_depth_only_then_risk_off_with_the_note_inside_the_risk_off_text():
@@ -375,7 +378,7 @@ def test_items_order_is_depth_only_then_risk_off_with_the_note_inside_the_risk_o
         "risk_off_armed": True,
     })
     assert [i["kind"] for i in its] == ["deterioration_depth_only", "risk_off"]
-    assert its[1]["text"].endswith(ba.note(_SPY_KEPT, icon=False))
+    assert its[1]["text"].endswith(ba.note(_SPY_KEPT, icon=False, trims_armed=False))
     assert sell_check_notice.header_short(its) == "2 sell checks couldn't fully run"
 
 

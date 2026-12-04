@@ -22,6 +22,8 @@ the composite-withheld notice read ONE decision:
       (a failed build, no price history), None for "auto".
   split_stop_rows(held_stops, manual_stops) -> {"none": [...], "manual": [...],
       "approx": [(ticker, label, note), ...]}   (the Home stop warning's parts)
+  stopless(held_stops, manual_stops) -> [{"ticker", "reason", "bars", "need"}]
+      (the "none" rows only: what `sell_check_notice` words as "has no stop")
   plain_notes(held_stops, manual_stops) -> [str]  (the pre-market email footer)
   none_notice_markdown / manual_notice_markdown   (Home, `\\$` escaped)
   validate_manual_stop(price, current_price) -> (ok, message, pct_below)
@@ -159,6 +161,20 @@ def split_stop_rows(held_stops, manual_stops) -> dict:
         else:
             out[row["kind"]].append(row)
     return out
+
+
+def stopless(held_stops, manual_stops) -> list[dict]:
+    """[{"ticker", "reason", "bars", "need"}] for every holding with no stop at all: the
+    "none" rows of `split_stop_rows`, the same ones Home's stop warning renders (sell-check
+    notice K3). `reason` is "short_history" or "other"; `bars` / `need` are the result's own
+    counts (None when it carries none). `manual_stops` None (unread) reads as `{}`, so every
+    holding without an automatic stop is listed. [] for nothing or on any error."""
+    try:
+        return [{"ticker": r["ticker"], "reason": r["reason"], "bars": r["bars"],
+                 "need": r["need"]}
+                for r in split_stop_rows(held_stops, manual_stops)["none"]]
+    except Exception:
+        return []
 
 
 # ── Home text (markdown) ─────────────────────────────────────────────────────

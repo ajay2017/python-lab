@@ -36,9 +36,13 @@ PAUSED_REASON = ("Today's Brief couldn't be built this run, so the AI Snapshot i
                  "Brief loads.")
 NO_TRADES = "No trades today per the Brief."
 # 3C C6 (SnapshotUnchecked): the empty Act Today text when a sell check couldn't run.
-NO_TRADES_UNCHECKED = ("No trades today per the Brief, but this is not an all-clear: "
-                       "some sell checks couldn't run (listed below).")
-UNCHECKED_TITLE = "Checks that couldn't run"
+# (1b) the phrase ("couldn't run" / "couldn't run or read old data") comes from
+# `sell_check_notice.snapshot_phrase(items)`; the constants below are its "couldn't run" form.
+_NO_TRADES_UNCHECKED_FMT = ("No trades today per the Brief, but this is not an all-clear: "
+                            "some sell checks {phrase} (listed below).")
+_UNCHECKED_TITLE_FMT = "Checks that {phrase}"
+NO_TRADES_UNCHECKED = _NO_TRADES_UNCHECKED_FMT.format(phrase="couldn't run")
+UNCHECKED_TITLE = _UNCHECKED_TITLE_FMT.format(phrase="couldn't run")
 RESOLVED_CALL = "stop breach resolved — live price back above the stop; monitor"
 _AWARE_CAP = 12
 _WHY_CAP = 160
@@ -284,10 +288,13 @@ def section_html(view: dict, unchecked=None) -> str:
 
     miss = sell_check_notice.texts(unchecked)
     miss_html = ""
+    empty_act = NO_TRADES
     if miss:
-        miss_html = (f"<p><strong>{e(UNCHECKED_TITLE)}</strong></p><ul>"
+        phrase = sell_check_notice.snapshot_phrase(unchecked)
+        empty_act = _NO_TRADES_UNCHECKED_FMT.format(phrase=phrase)
+        miss_html = (f"<p><strong>{e(_UNCHECKED_TITLE_FMT.format(phrase=phrase))}</strong></p><ul>"
                      + "".join(f"<li>{e(t)}</li>" for t in miss) + "</ul>")
-    return (h + block("Act Today", "act", NO_TRADES_UNCHECKED if miss else NO_TRADES)
+    return (h + block("Act Today", "act", empty_act)
             + miss_html
             + block("Monitoring / Awareness", "aware", "none", _AWARE_CAP)
             + block("Grow Today", "grow", "no new picks or adds today"))
