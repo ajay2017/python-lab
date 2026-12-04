@@ -32,6 +32,7 @@ from stock_analyzer import risk_off_pool as _risk_off_pool
 from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
+from stock_analyzer import young_coverage
 from stock_analyzer import split_detector
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import stop_breach_text as _stop_breach_text
@@ -652,6 +653,15 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     risk_off_unchecked = _risk_off_check.derisk_unchecked(
         fragility, spy_1y, vix, coverage=ctx.get("risk_coverage"))
 
+    # Sell-check 3C C5 (YoungUnprotected): held names the deterioration exit / de-risk trim
+    # skipped for too little history. Disclosure only: never an alert, a failure or a
+    # fingerprint item. None = couldn't be assessed (the log says "not checked").
+    try:
+        young = young_coverage.assess(held_data, port_df)
+        young_armed = young_coverage.derisk_armed(fragility, spy_1y, vix)
+    except Exception:
+        young, young_armed = None, False
+
     # Sell-cards Batch 3 (SellSizeJournalShares, BrokerOnlyUnprotected): the Robinhood
     # count beside each card and the Robinhood-only positions, from the SAME verdict 🏠 Home
     # shows (`decide_drift_banner`'s filtered diff; never a re-diff). Isolated: a snapshot /
@@ -745,6 +755,11 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         "regime_read": regime,
         "fragility_severity": (fragility.get("severity")
                                if isinstance(fragility, dict) else None),
+        # Additive (sell-check 3C C5, YoungUnprotected): `young_coverage.assess` result
+        # (None = couldn't be assessed) and whether the de-risk check is armed. The
+        # premarket lane prints the footer lines and a log line; never a failure.
+        "young_coverage": young,
+        "young_coverage_armed": young_armed,
     }
 
 

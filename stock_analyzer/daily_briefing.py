@@ -92,6 +92,7 @@ from stock_analyzer.position_lifecycle import classify_position_state
 from stock_analyzer.sector_fit import gate_sector
 from stock_analyzer import exit_advisor
 from stock_analyzer import risk_off_check
+from stock_analyzer import young_coverage
 from stock_analyzer import protective_coverage
 from stock_analyzer import decision_bucket
 from stock_analyzer.predictive_analytics import divergence_at_entry
@@ -5272,6 +5273,12 @@ def build_daily_briefing(
             fragility, spy_trend_df, vix_level, coverage=risk_coverage)
         if port_df is not None and not getattr(port_df, "empty", True) else None
     )
+    # Sell-check 3C C5 (YoungUnprotected, U5): while the de-risk check is armed, the held
+    # names whose beta is unmeasured (a young listing) were never ranked for the trim.
+    # Disclosure only: never changes a card. None when not armed or nobody is unranked.
+    _ro_unranked = young_coverage.risk_off_unranked_text(
+        young_coverage.assess(held_data, port_df),
+        young_coverage.derisk_armed(fragility, spy_trend_df, vix_level))
     if _risk_off:
         # Where a risk-off TRIM lands, the same name's news WATCH is redundant:
         # drop it and carry its headline on the risk-off card (same `why` note
@@ -5378,6 +5385,9 @@ def build_daily_briefing(
                "grow_today": grow, "portfolio_tuneup": tuneup,
                "portfolio_tuneup_deferred": _tuneup_deferred,
                "risk_off_unchecked": _ro_unchecked,
+               # Sell-check 3C C5 (YoungUnprotected): the "not ranked for today's de-risk
+               # trim" caption text, or None (not armed / nobody unranked). Always present.
+               "risk_off_unranked": _ro_unranked,
                # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the

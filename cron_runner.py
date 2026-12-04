@@ -108,6 +108,7 @@ from stock_analyzer import news_feed
 from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
+from stock_analyzer import young_coverage
 from stock_analyzer import risk_window
 from stock_analyzer import scan_freshness as _scan_freshness
 from stock_analyzer import sector_unpriced
@@ -830,6 +831,16 @@ def _run_premarket(now_et, force: bool) -> int:
         _footer_lines.extend(protective_coverage.email_lines(
             payload.get("coverage"), lane="premarket",
             deterioration_basis=payload.get("deterioration_basis")))
+    # Sell-check 3C C5 (YoungUnprotected, U4): the held names the deterioration exit and the
+    # de-risk trim can't assess for lack of history. A standing condition, not a failure:
+    # footer lines (only ever sent with an email that goes for another reason) and one log
+    # line every run. NEVER a `_footer_items` entry (that feeds the fingerprint and the
+    # send decision), never a lane failure. An older payload without the key logs nothing.
+    if "young_coverage" in payload:
+        _young = payload.get("young_coverage")
+        _log(young_coverage.log_line(_young))
+        _footer_lines.extend(young_coverage.email_lines(
+            _young, payload.get("young_coverage_armed")))
     # RiskListwiseYoung C2: how much of the book the risk series covered. One log
     # line every run; the footer note only when the beta could not be measured.
     _risk_cov = payload.get("risk_coverage")

@@ -534,10 +534,10 @@ def test_synth_sig_carries_the_deterioration_basis_of_the_guarded_6mo_read():
     assert "deterioration_basis(_home_spy_6mo)" in src
 
 
-def test_synth_schema_is_52_and_names_the_basis():
+def test_synth_schema_names_the_basis_in_the_bumped_or_was_52_part():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 52  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 53  # bumped: ")
     assert "deterioration_basis" in line.split("; was 51:")[0]
     assert "; was 51: the memo bundle carries _concentration_recs" in line
 

@@ -6,6 +6,12 @@
 
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
+- **Sell-check 3C C5, young holdings (2026-12-03, plan L5 (iii)):**
+  - **Railway `cron-premarket` log:** a "young coverage: deterioration_unassessed=ANT(N/50) beta_unmeasured=ANT(M/20)" line on every run that scans. A run that returns early (no bundles, empty book, price outage) has no such line.
+  - **The next premarket email that sends for another reason:** its footer carries "ANT: N sessions of price history, fewer than the 50 the deterioration exit check needs, so no trend-break or lagging-the-market exit can fire on it yet."
+  - **ANT alone never sends an email, re-sends one or turns the lane red.**
+  - **🏠 Home, only on a day the de-risk check is armed** (caution / fragile book AND risk-off regime): under Act Today, "🛡️ Not ranked for today's de-risk trim: ANT (M daily returns; a beta needs 20). Review it yourself alongside the de-risk cards."
+  - **Counts:** Home may count today's partial bar where the 08:00 email doesn't, so they can differ by one.
 - **Sell-check 3C C4a + C4b + the two 3C cosmetic fixes (2026-12-03):** Normal-day Tune-up leg VERIFIED live 2026-12-03 ~8:20 PM ET (owner screenshot after the `e9e7b9e4` redeploy): "🔧 Portfolio Tune-up (0) · standing quality — not time-sensitive" heading, then "🔧 The beta, Sharpe, volatility, drawdown and tail-risk Tune-up checks are off because portfolio risk can't be measured: ANT (14.3% of the book: 8 trading days since its first close, 20 needed) leaves out 14.3% of the book, more than the 10% limit. The sector and single-name size limits are still checked." (one colon; the 9 → 8 count = row AntReturnCountDrift). Risk Action Plan leg VERIFIED the same evening (owner screenshot): "Only the size-limit checks are shown because portfolio risk can't be measured: ANT (14.3% of the book: 8 trading days since its first close, 20 needed) leaves out 14.3% of the book, more than the 10% limit. The beta, Sharpe, volatility, drawdown and tail-risk cards need the whole book measured. The size-limit checks raised no sector or single-name card here. A large holding with a low score is flagged on 🏠 Home's Brief instead." (one colon); with 🙈 Hide values on, 🧭 Regime Fit's margin debit reads ••••••. Still to see: a failed S&P read day.
   - **Normal day (the only one likely to be seen):** nothing new on 🏠 Home, except two wording changes.
     - The Tune-up note now sits under a "🔧 Portfolio Tune-up (0) · standing quality — not time-sensitive" heading.

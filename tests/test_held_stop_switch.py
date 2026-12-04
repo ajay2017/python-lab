@@ -128,7 +128,7 @@ def test_no_old_stop_engine_left_in_app():
 def test_synth_sig_has_held_sig_and_hit_test_uses_brief_breached_set():
     m = re.search(r"_synth_sig = \((.*?)\n    \)\n", _APP, re.S)
     assert m and "held_sig(" in m.group(1)
-    assert "_SYNTH_SCHEMA_VER = 52" in _APP   # 51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
+    assert "_SYNTH_SCHEMA_VER = 53" in _APP   # 52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
     hit = re.search(r"_breached_now = .*?_synth_hit = \(.*?\)\n", _APP, re.S)
     assert hit and "brief_breached_set(" in hit.group(0)
     assert "_breached_now - _breached_at_build" in hit.group(0)

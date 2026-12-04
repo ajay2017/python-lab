@@ -529,8 +529,9 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "act_today", "review_list", "grow_today", "portfolio_tuneup",
         "portfolio_tuneup_deferred", "risk_off_unchecked", "news_flags",
         "breach_alternates", "earnings_unconfirmed", "split_withheld",
-        "tuneup_unchecked_note", "deterioration_basis",
+        "tuneup_unchecked_note", "deterioration_basis", "risk_off_unranked",
     }
+    assert brief["risk_off_unranked"] is None         # not armed, nobody unranked (3C C5)
     assert brief["deterioration_basis"] == "depth_only"   # no S&P 500 history passed (3C C4b)
     assert brief["split_withheld"] == []             # nothing flagged: always present, empty
     assert brief["tuneup_unchecked_note"] is None    # the cron's risk_recs=[]: nothing is off

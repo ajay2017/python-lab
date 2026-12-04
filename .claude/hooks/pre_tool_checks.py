@@ -1645,6 +1645,12 @@ _GATE_FILES = {
     # check) and steps every all-clear down (Home header, Summary, dock, Signals, AI snapshot);
     # a wrong call reads an unchecked sell check as "nothing to act on".
     "stock_analyzer/sell_check_notice.py",
+    # Added 2026-12-03 (sell-check 3C C5, docs/plans/sell-check-unread-3c.md): names the held
+    # positions the deterioration exit and the risk-off de-risk trim can't assess for too little
+    # history, and words the disclosure (premarket email footer, log line, Brief caption); a
+    # wrong call leaves a young holding unprotected with no word, or sends an email on a
+    # standing condition.
+    "stock_analyzer/young_coverage.py",
 }
 
 
