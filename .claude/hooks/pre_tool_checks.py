@@ -1656,6 +1656,12 @@ _GATE_FILES = {
     # is dropped to unread, a stale tripped leg is kept); a wrong call lets a stale series read
     # "calm" into the de-risk check, or hides a tripped leg.
     "stock_analyzer/benchmark_age.py",
+    # Added 2026-12-04 (sell-check 3C C9, docs/plans/sell-check-unread-3c.md; joined as planned
+    # after C3 built its decisions here): decides the 🔗 Risk Analysis Dashboard banner (an
+    # unmeasured book is not a failure), the 📋 Action Plan size-limit fallback and its "no card"
+    # sentence, and the 📡 Signals sector band and Watchlist offline wording; a wrong call reads
+    # an unchecked size limit as clear, or a by-design unmeasured book as a failed build.
+    "stock_analyzer/watchlist_offline.py",
 }
 
 

@@ -591,4 +591,7 @@ def test_dock_digest_publish_passes_the_brief_value():
 
 def test_user_guide_names_the_unchecked_header_and_every_surface():
     assert "Act Today — de-risk check couldn't run" in _APP
-    assert "🧾 Summary and the dock line say the same instead of an all-clear" in _APP
+    # 3C C9: the sentence now also names 📡 Signals and the 🧠 AI snapshot (F-334).
+    assert ("🧾 Summary, the dock line, 📡 Signals and the 🧠 AI snapshot say the same "
+            "instead of an all-clear") in _APP
+    assert "Act Today — exit check couldn't fully run" in _APP
