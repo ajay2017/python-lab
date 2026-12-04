@@ -158,18 +158,21 @@ def test_aligned_beta_window_is_the_books_window_with_a_young_holding():
 def test_coverage_log_text_full_partial_unmeasured_and_not_built():
     port, held = _book()
     _, full = risk_window.book_returns(port, held)
-    assert risk_window.coverage_log_text(full).startswith("portfolio risk coverage: state=full left_out=none")
+    assert risk_window.coverage_log_text(full).startswith(
+        "portfolio risk coverage: state=full left_out=none late=none")
 
     port, held = _book(young_closes=12, young_pct=3.6)
     _, part = risk_window.book_returns(port, held)
     txt = risk_window.coverage_log_text(part)
     assert "state=partial" in txt and "YNG:short_history:11:3.6" in txt
+    assert "late=none" in txt
     assert f"window={part['window_returns']}" in txt
 
     port, held = _book(young_closes=12, young_pct=15.0)
     _, un = risk_window.book_returns(port, held)
     txt = risk_window.coverage_log_text(un)
     assert "state=unmeasured" in txt and "YNG:short_history:11:15.0" in txt
+    assert "late=none" in txt
 
     for bad in (None, {}, "x", 5):
         assert risk_window.coverage_log_text(bad) == "portfolio risk coverage: not built"
@@ -177,6 +180,56 @@ def test_coverage_log_text_full_partial_unmeasured_and_not_built():
     assert risk_window.coverage_log_text({"state": "partial", "left_out": [5]}) \
         == "portfolio risk coverage: not built"
     assert "left_out=X:?:None:?" not in risk_window.coverage_log_text({"state": "partial"})
+
+
+def _late_book(late_closes, late_pct=15.0):
+    rest = 100.0 - late_pct
+    port = _port([("AAA", rest * 0.6), ("BBB", rest * 0.4), ("LATE", late_pct)])
+    held = _held(AAA=_frame(N_BOOK, 1), BBB=_frame(N_BOOK, 2),
+                 LATE=_frame(late_closes, 5))
+    return port, held
+
+
+def test_coverage_log_text_names_a_late_starter_and_its_missing_days():
+    # LATE 15% with 30 closes: 96 of 125 returns missing -> unmeasured (None).
+    port, held = _late_book(30)
+    s, un = risk_window.book_returns(port, held)
+    assert s is None
+    txt = risk_window.coverage_log_text(un)
+    assert "late=LATE:15.0:96/125" in txt
+    assert "window=0" in txt and "state=unmeasured" in txt
+    assert txt.index("left_out=") < txt.index("late=") < txt.index("unmeasured_pct=")
+
+    # 43 closes: published, still named (83 of 125 missing).
+    port, held = _late_book(43)
+    s, part = risk_window.book_returns(port, held)
+    assert s is not None
+    assert "late=LATE:15.0:83/125" in risk_window.coverage_log_text(part)
+
+
+def test_coverage_log_text_survives_a_malformed_late_detail():
+    port, held = _late_book(43)
+    _, part = risk_window.book_returns(port, held)
+    for bad in ("x", [], [{"ticker": "OTHER"}], [5], None):
+        txt = risk_window.coverage_log_text({**part, "late_detail": bad})
+        assert txt != "portfolio risk coverage: not built"
+        assert "state=partial" in txt and "late=LATE" in txt      # falls back to the tickers
+    # a malformed late_start never turns the line into "not built" either
+    txt = risk_window.coverage_log_text({**part, "late_start": 5, "late_detail": None})
+    assert txt != "portfolio risk coverage: not built" and "late=?" in txt
+
+
+# 8b. the ANT bug through both builders ---------------------------------------
+def test_ant_21_bar_book_is_unmeasured_through_both_builders():
+    # 9 names x 130 closes + ANT 14.3% with 21 closes: used to build a 20-day book
+    # that read "full" with no note.
+    from tests.test_risk_window import _ant_book
+    port, held = _ant_book(21)
+    cov: dict = {}
+    assert risk.compute_portfolio_risk_metrics(port, held, coverage_out=cov) is None
+    assert cov["state"] == "unmeasured"
+    assert cov["late_start"] == ["ANT"]
+    assert portfolio.portfolio_return_series(port, held) is None
 
 
 def test_session_closes_normalises_stamps_and_drops_nan():

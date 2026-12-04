@@ -12,10 +12,18 @@ metric of the book to that name's few days. This module is the one decision:
   * Book return on day t = sum(w_i * r_i,t) / sum(w_i) over the counted holdings
     that have a return on t. Interior gaps are forward-filled (a halted name),
     as today; nothing is filled before a holding's first close.
-  * A day is KEPT only when that day's unmeasured weight (left out + counted but
-    not trading yet) is <= max_unmeasured_pct (inclusive). Fewer than min_days
-    kept days, or nothing counted -> None (the existing offline contract; never
-    an empty dict or an all-None dict).
+  * A day is KEPT when its unmeasured weight (left out + counted but not trading
+    yet) is <= max_unmeasured_pct (inclusive), or when the counted weight already
+    trading on it is at least the counted weight not trading yet (the window opens
+    there, so a frame that starts a session or two early on a minority of the book
+    does not open it). The book is measured only when the unmeasured share
+    AVERAGED over the kept days (the left-out share on every day, plus each late
+    starter's weight x its missing days / kept days) is <= max_unmeasured_pct
+    (inclusive). Fewer than min_days kept days, an average above the cap, or
+    nothing counted -> None (the existing offline contract; never an empty dict
+    or an all-None dict). Residual: a late block of more than half the counted weight
+    still cuts the window to its own age (docs/bug-register.md,
+    YoungWindowShrink "Case C").
 
 Pure: pandas / numpy / constants only. No clock (it counts rows in the frames it
 is given), no streamlit, no db. Never raises on bad input: it returns
@@ -160,6 +168,8 @@ def _coverage(
     max_unmeasured_pct: float,
     unmeasured_pct: float | None,
     late_start: list[str] | None = None,
+    late_detail: list[dict] | None = None,
+    averaged_over: int = 0,
 ) -> dict:
     return {
         "state": state,
@@ -173,6 +183,11 @@ def _coverage(
         "max_unmeasured_pct": max_unmeasured_pct,
         "unmeasured_pct": unmeasured_pct,
         "late_start": late_start or [],
+        # Per late starter, in late_start order: {"ticker", "weight_pct",
+        # "n_returns", "missing_returns"}; averaged_over = the kept returns the
+        # share was averaged over (0 = none were judged).
+        "late_detail": late_detail or [],
+        "averaged_over": averaged_over,
     }
 
 
@@ -208,6 +223,9 @@ def book_returns(
                 "left_out": [{"ticker", "reason": "short_history" | "no_prices",
                               "n_returns", "weight_pct"}],
                 "left_out_weight_pct", "window_returns", ...extra keys}.
+    Extra keys: "unmeasured_pct" (the share the cap was judged against: the
+    left-out weight plus each late starter's weight x its missing kept days /
+    kept days), "late_start", "late_detail" and "averaged_over" (see _coverage).
     "unmeasured" whenever the series is None. "partial" when something is left
     out or a counted holding was not trading yet on some kept day; "full" when
     every holding is counted and spans every kept day (then the series equals the
@@ -229,11 +247,12 @@ def book_returns(
 
 
 def _book_returns(port_df, held_data, min_returns, max_unmeasured_pct, min_days):
-    def _none(left_out, unmeasured_pct=None, late=None):
+    def _none(left_out, unmeasured_pct=None, late=None, late_detail=None, averaged_over=0):
         return None, _coverage(
             "unmeasured", left_out, 0,
             min_returns=min_returns, max_unmeasured_pct=max_unmeasured_pct,
             unmeasured_pct=unmeasured_pct, late_start=late,
+            late_detail=late_detail, averaged_over=averaged_over,
         )
 
     if (
@@ -290,15 +309,32 @@ def _book_returns(port_df, held_data, min_returns, max_unmeasured_pct, min_days)
     avail = rets.notna()
     avail_w = avail.mul(wp, axis=1).sum(axis=1)
     unmeasured_day = static_pct + (total_counted - avail_w)
-    kept = (unmeasured_day <= max_unmeasured_pct + _SHARE_EPS) & (avail_w > 0)
-    best_share = float(unmeasured_day.min())
-
+    # Availability only grows (ffill after a first close, nothing before it), so both
+    # tests hold on a trailing run and the window is one unbroken span.
+    within_cap = unmeasured_day <= max_unmeasured_pct + _SHARE_EPS        # the per-day keep
+    # The window-opening test is a structural rule (owner-approved 2026-12-04), not a
+    # tunable; if it ever becomes one it belongs in constants.py.
+    most_trading = avail_w + _SHARE_EPS >= total_counted - avail_w         # the window opens
+    kept = (within_cap | most_trading) & (avail_w > 0)
     n_kept = int(kept.sum())
-    if n_kept < min_days:
-        return _none(left_out, unmeasured_pct=best_share)
+    avail_k = avail[kept]
+    missing = {t: int((~avail_k[t]).sum()) for t in counted}               # row order
+    late = [t for t in counted if missing[t] > 0]
+    late_detail = [
+        {"ticker": t, "weight_pct": float(wp[t]),
+         "n_returns": max(len(counted[t]) - 1, 0),
+         "missing_returns": missing[t]}
+        for t in late
+    ]
+    share = float(static_pct) + (
+        sum(float(wp[t]) * missing[t] for t in late) / n_kept if n_kept else 0.0
+    )
+    if n_kept < min_days or share > max_unmeasured_pct + _SHARE_EPS:
+        return _none(left_out, unmeasured_pct=share, late=late,
+                     late_detail=late_detail, averaged_over=n_kept)
 
     rets = rets[kept]
-    avail = avail[kept]
+    avail = avail_k
     avail_w = avail_w[kept]
 
     # Normalised weights over the counted set, summed in port_df order: the same
@@ -315,16 +351,70 @@ def _book_returns(port_df, held_data, min_returns, max_unmeasured_pct, min_days)
     series = full.where(all_avail, partial)
     series.name = None
 
-    late = [t for t in counted if not bool(avail[t].all())]
     state = "partial" if (left_out or late) else "full"
     return series, _coverage(
         state, left_out, int(len(series)),
         min_returns=min_returns, max_unmeasured_pct=max_unmeasured_pct,
-        unmeasured_pct=float(unmeasured_day[kept].max()), late_start=late,
+        unmeasured_pct=share, late_start=late,
+        late_detail=late_detail, averaged_over=n_kept,
     )
 
 
 # ── disclosure text ──────────────────────────────────────────────────────────
+def _days(n: int) -> str:
+    return f"{n} trading day{'' if n == 1 else 's'}"
+
+
+def _join(parts: list[str]) -> str:
+    if len(parts) <= 1:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _over_cap_1dp(share, cap):
+    """A share already known to be above the cap, ready to print with :.1f. A value
+    just above the cap would round to the cap itself ("10.0% ... more than the 10%
+    limit"), so it is rounded UP to the next tenth instead (same idea as
+    risk_off_check._floor_1dp: a number never prints as the threshold it exceeds)."""
+    if round(share, 1) <= cap:
+        return math.ceil(share * 10) / 10
+    return share
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _late_items(coverage: dict, late) -> tuple[list[dict], int] | None:
+    """(validated late_detail items, averaged_over) when late_detail is well formed
+    and names exactly the late_start tickers in order; None otherwise, and then
+    callers keep the older wording. Never raises."""
+    try:
+        if not isinstance(late, list) or not late:
+            return None
+        detail = coverage.get("late_detail")
+        if not isinstance(detail, list) or not detail:
+            return None
+        if not all(isinstance(d, dict) for d in detail):
+            return None
+        if [d.get("ticker") for d in detail] != list(late):
+            return None
+        averaged = coverage.get("averaged_over")
+        if not _is_int(averaged) or averaged <= 0:
+            return None
+        for d in detail:
+            w = d.get("weight_pct")
+            if isinstance(w, bool) or not isinstance(w, (int, float)) or not math.isfinite(w):
+                return None
+            if not _is_int(d.get("n_returns")) or d["n_returns"] < 0:
+                return None
+            if not _is_int(d.get("missing_returns")) or d["missing_returns"] < 0:
+                return None
+        return detail, averaged
+    except Exception:
+        return None
+
+
 def holdings_phrase(items: list[dict], *, need, with_size: bool = True) -> str:
     """Plain-text names of left-out holdings, one phrase shared by every screen
     that discloses them (this module's risk note and corr_window's correlation
@@ -348,9 +438,7 @@ def holdings_phrase(items: list[dict], *, need, with_size: bool = True) -> str:
             share = f"{w:.1f}% of the book" if w is not None else "size unknown"
         inner = ": ".join(t for t in (share, detail) if t is not None)
         parts.append(f"{x.get('ticker')} ({inner})" if inner else f"{x.get('ticker')}")
-    if len(parts) <= 1:
-        return "".join(parts)
-    return ", ".join(parts[:-1]) + " and " + parts[-1]
+    return _join(parts)
 
 
 def _join_tickers(items: list[dict]) -> str:
@@ -361,10 +449,31 @@ def _join_tickers(items: list[dict]) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def _late_log_token(coverage: dict) -> str:
+    """The late= token: TICKER:weight_pct:missing/averaged_over per late starter,
+    "none" when there is none, the bare tickers when late_detail is unusable, "?"
+    when even late_start cannot be read. Never raises."""
+    try:
+        late = coverage.get("late_start")
+        items = _late_items(coverage, late)
+        if items is not None:
+            detail, averaged = items
+            return ",".join(
+                f"{d['ticker']}:{d['weight_pct']:.1f}:{d['missing_returns']}/{averaged}"
+                for d in detail
+            )
+        if not late:
+            return "none"
+        return ",".join(str(t) for t in late)
+    except Exception:
+        return "?"
+
+
 def coverage_log_text(coverage) -> str:
     """One cron log line for a coverage dict (premarket and EOD print the same
-    text): state, who was left out (TICKER:reason:n_returns:weight_pct), the worst
-    kept-day unmeasured share and the window length. Never raises; a missing or
+    text): state, who was left out (TICKER:reason:n_returns:weight_pct), the late
+    starters (TICKER:weight_pct:missing/window days), the unmeasured share
+    averaged over the window and the window length. Never raises; a missing or
     malformed coverage reads 'not built'."""
     if not isinstance(coverage, dict) or not coverage:
         return "portfolio risk coverage: not built"
@@ -380,6 +489,7 @@ def coverage_log_text(coverage) -> str:
         stxt = "n/a" if share is None else f"{share:.1f}"
         return (
             f"portfolio risk coverage: state={coverage.get('state')} left_out={left} "
+            f"late={_late_log_token(coverage)} "
             f"unmeasured_pct={stxt} window={coverage.get('window_returns')}"
         )
     except Exception:
@@ -432,6 +542,23 @@ def _coverage_note(coverage: dict) -> str | None:
     raw_late = coverage.get("late_start")
     late = raw_late if raw_late is not None else []
 
+    late_items = _late_items(coverage, late)
+    if late_items is not None:
+        late_detail, window = late_items
+        # (ticker, weight, n) -> phrases; "unmeasured" quotes the size, "partial" does not.
+        unmeasured_phrases = [
+            f"{d['ticker']} ({d['weight_pct']:.1f}% of the book: {_days(d['n_returns'])} "
+            f"since its first close, of the window's {window})"
+            for d in late_detail
+        ]
+        partial_phrases = [
+            f"{d['ticker']} (not trading yet: {_days(d['n_returns'])} "
+            f"since its first close, of the window's {window})"
+            for d in late_detail
+        ]
+    else:
+        unmeasured_phrases = partial_phrases = []
+
     if state == "partial":
         if left_out:
             text = (
@@ -441,12 +568,21 @@ def _coverage_note(coverage: dict) -> str | None:
                 f"Portfolio risk measured without {holdings_phrase(left_out, need=need)}; "
                 "their weight is spread over the other holdings."
             )
-            if late:
+            if late and late_items is not None:
+                text += f" Early days are also measured without {_join(partial_phrases)}."
+            elif late:
                 text += (
                     f" Early days are also measured without {', '.join(late)} "
                     "(not trading yet)."
                 )
             return text
+        if late and late_items is not None:
+            return (
+                f"Early days of the portfolio risk window are measured without "
+                f"{_join(partial_phrases)}; "
+                + ("its" if len(partial_phrases) == 1 else "their")
+                + " weight is spread over the other holdings."
+            )
         if late:
             return (
                 f"Early days of the portfolio risk window are measured without "
@@ -462,6 +598,27 @@ def _coverage_note(coverage: dict) -> str | None:
     # unmeasured
     # watchlist_offline appends these notes only when they start with "Portfolio risk can't be measured"; keep that opener.
     share = coverage.get("unmeasured_pct")
+    static = coverage.get("left_out_weight_pct")
+    static_over = (
+        not isinstance(static, bool)
+        and isinstance(static, (int, float))
+        and math.isfinite(static)
+        and static > cap
+    )
+    if late and share is not None and share > cap and late_items is not None and not static_over:
+        # A zero-weight late starter adds nothing to the share; don't name it.
+        late_parts = [
+            phrase for phrase, d in zip(unmeasured_phrases, late_items[0])
+            if d["weight_pct"] != 0
+        ]
+        if late_parts:
+            parts = [holdings_phrase([x], need=need) for x in left_out] + late_parts
+            verb = "leaves" if len(parts) == 1 else "leave"
+            return (
+                f"Portfolio risk can't be measured: {_join(parts)} {verb} out "
+                f"{_over_cap_1dp(share, cap):.1f}% of the book on average across the window, more than the "
+                f"{cap:g}% limit."
+            )
     if left_out and all(x.get("reason") == "no_prices" for x in left_out):
         # A price outage, not young holdings: don't blame a "limit".
         return (
@@ -469,12 +626,13 @@ def _coverage_note(coverage: dict) -> str | None:
             f"{_join_tickers(left_out)} (market data offline?)."
         )
     if left_out and share is not None and share > cap:
+        shown = _over_cap_1dp(static if static_over else share, cap)   # the left-out share alone, as before
         return (
             f"Portfolio risk can't be measured: {holdings_phrase(left_out, need=need)} "
-            f"leave out {share:.1f}% of the book, more than the {cap:g}% limit."
+            f"leave out {shown:.1f}% of the book, more than the {cap:g}% limit."
             if len(left_out) > 1 else
             f"Portfolio risk can't be measured: {holdings_phrase(left_out, need=need)} "
-            f"leaves out {share:.1f}% of the book, more than the {cap:g}% limit."
+            f"leaves out {shown:.1f}% of the book, more than the {cap:g}% limit."
         )
     if left_out:
         return (

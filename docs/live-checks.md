@@ -6,6 +6,10 @@
 
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
+- **YoungWindowShrink, the book risk window keeps its length (2026-12-04; F-321; row YoungWindowShrink):**
+  - **Every premarket / EOD run:** the Railway log line "portfolio risk coverage: …" carries a `late=` token. While ANT has fewer than 20 returns it normally reads `late=none` (ANT is listed under `left_out=` as short_history); a name listed there has a price history that starts later than the rest (e.g. one session late from the provider), which is expected and not a regression.
+  - **From ANT's 20th return (expected from the 12-18 open; the intraday bar counts):** the line reads `state=unmeasured … late=ANT:<weight>:<missing>/<window> … window=0`, not `state=full … window=20`. 🔗 Risk Analysis still reads "Portfolio Risk Dashboard not shown", now with "Portfolio risk can't be measured: ANT (<w>% of the book: <n> trading days since its first close, of the window's <W>) leaves out <x>% of the book on average across the window, more than the 10% limit." No dashboard with a 20-day beta.
+  - **First measured day** (ANT at or under 10% of the book, or the averaged share at or under 10%, about 2027-01-19 at 14.3%): the note reads "Early days of the portfolio risk window are measured without ANT (not trading yet: <n> trading days since its first close, of the window's <W>); its weight is spread over the other holdings." The dashboard returns, and the log reads `state=partial` with a window of about 125.
 - **User Guide check-up additions (`cd9cf1fc`, 2026-12-03):** 🚀 Start Here → Daily workflow step 2 says to read any banner above 'Nothing to act on' first, plus a new step 6 'Glance at your safety numbers'; new sections '📈 Weekly growth check — is the book growing, and why?' and '🟢 The first buying day after a hold lifts'; ⚙️ How It Works → Reading Today's Brief news line reads 'or at least 5 names return no headlines' (the 5 is `NEWS_FEED_OUTAGE_MIN_TICKERS`); 'Portfolio vs Shadow ($)' shows a plain $ (not \$).
 - **Sell-check 3C C8, benchmark bar age (2026-12-04):**
   - **Every premarket run:** the cron log carries a `benchmark age:` line; on a normal weekday it reads fresh (Monday 8:00 with Friday's bars is fresh too). No email is sent because of it alone.
@@ -13,7 +17,7 @@
   - **A day Yahoo serves a VIX or S&P 500 bar older than the previous trading day:** if it reads calm, Home's header says the de-risk check couldn't fully run and the warning names the bar's date ("… last close is from …, so it isn't counted as clear today …"); Summary / Risk Analysis show the same note as a caption under the posture. If it reads risk-off, the trims still show and a line says to check today's value. Rare; may never be seen.
 - **Sell-check 3C C7, posture icon + forward sim (2026-12-04):**
   - **Normal day (both regime legs read):** 🔗 Risk Analysis Market-Risk Posture unchanged (☀️ Steady on a green gauge for a calm book and calm market; amber / red as before); 🧾 Summary unchanged.
-  - **A day VIX or the S&P 500 history can't be read:** 🔗 Risk Analysis shows ❔ and a grey gauge bar and label (no longer ☀️ on green), matching 🧾 Summary's ❔; the "⚠ VIX couldn't be read…" caption still shows under it. While ANT keeps portfolio risk unmeasured (to about 12-18) the C3 banner hides the Dashboard's posture gauge, so this leg can only be seen once risk is measured again.
+  - **A day VIX or the S&P 500 history can't be read:** 🔗 Risk Analysis shows ❔ and a grey gauge bar and label (no longer ☀️ on green), matching 🧾 Summary's ❔; the "⚠ VIX couldn't be read…" caption still shows under it. While ANT keeps portfolio risk unmeasured (about 2027-01-19 at 14.3% since YoungWindowShrink; was ~12-18) the C3 banner hides the Dashboard's posture gauge, so this leg can only be seen once risk is measured again.
   - **Forward sim (🔗 Risk Analysis → 🧯 After My Rules tab) on such a day:** the overlay line reads "🛡️ Risk-off overlay: **unknown** — VIX couldn't be read this session, … (not “it would not”)." instead of "would not arm in this scenario." Bold renders as bold, not literal `**`.
 - **Sell-check 3C C6, Signals + AI snapshot (2026-12-03):**
   - **Normal day:** nothing changes. 📡 Signals still shows its green "✅ No signal-driven actions needed" / "✅ No active alerts — portfolio is within normal parameters." and the snapshot card still reads "No trades today per the Brief."
@@ -50,7 +54,7 @@
     - With no sector or single-name card, the note ends "The size-limit checks raised no sector or single-name card here. A large holding with a low score is flagged on 🏠 Home's Brief instead."
   - **📡 Signals:** the sector card shows the same band as Home's card, never "couldn't be read this session" while Home shows the card.
   - No literal `**`, and no `$` rendered as LaTeX.
-  - **First measured day (~12-18):** the full plan, caption and expander return.
+  - **First measured day** (ANT at or under 10% of the book, or about 2027-01-19 at 14.3% since YoungWindowShrink; was ~12-18): the full plan, caption and expander return.
   - **Known:**
     - After a trade logged since Home's build, the page says "couldn't be computed" (row RaStaleEpochWording).
     - The plan's Hard Cap card has no sector-cap cover line (row RaSectorCapCoverParity).

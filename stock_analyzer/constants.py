@@ -27,8 +27,13 @@ PORTFOLIO_BETA_CEILING  = 1.4    # hard breach above this — institutional ceil
 # (beta_vs_market, pearson_corr_vs_benchmark, the book beta),
 # portfolio.correlation_to_portfolio and beta_repair.aligned_beta; value-neutral.
 # PORTFOLIO_RISK_UNMEASURED_MAX_PCT: the most of the book (% of weight) that may be
-# left out of the book's risk series on a day before portfolio risk reads
-# unknown (None). Inclusive at the cap. Beta is understated by about
+# left out of the book's risk series, on average across the window, before
+# portfolio risk reads unknown (None): a left-out holding counts on every day, and
+# a holding not trading yet counts its weight on each day of the window before its
+# first daily return.
+# Until the YoungWindowShrink fix (owner decision 2026-12-04) it was compared day by
+# day, which dropped those days and shrank the window; the value is unchanged.
+# Inclusive at the cap. Beta is understated by about
 # share x (young beta - rest beta), so this is the owner's call (policy, 10 chosen).
 # PORTFOLIO_RISK_MIN_DAYS: the fewest kept daily returns any book risk series may
 # have (risk_window.book_returns); same value as the old literal in
