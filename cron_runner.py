@@ -856,6 +856,28 @@ def _run_premarket(now_et, force: bool) -> int:
             "; ".join(f"{e['leg']} last bar {e['last_bar']} ({e['sessions_old']} sessions old, "
                       f"{'kept' if e['kept'] else 'dropped'})" for e in _bm_dropped + _bm_kept)
             or "fresh"))
+    # (1b) SellInputsNotice C4 (U3, DetSpy6moBarAge): the S&P 500 6-month history the deterioration
+    # exits read was last updated before the previous trading session. Disclosure only: the exits
+    # are unchanged. One log line every run (a separate line with its own prefix, so the line above
+    # and its substring tests are unchanged), the footer note only when stale. NEVER a lane failure, NEVER a `_footer_items` entry, and never
+    # a reason to send an email (the footer only rides an email sent for another reason). An older
+    # payload without the key logs nothing and adds no footer. The log names what it could not
+    # measure (depth-only basis, or no dated last bar) instead of calling it fresh; a failed
+    # exit check gets no footer (its exits never ran, and the lane is already red for it).
+    if "spy_6mo_age" in payload:
+        _spy6_age = payload.get("spy_6mo_age")
+        _spy6_note = benchmark_age.exit_note(_spy6_age)
+        _spy6_failed = payload.get("deterioration_error") is not None   # same test as lane_failures
+        if _spy6_note:
+            _spy6_log = (f"last bar {_spy6_age['last_bar']} ({_spy6_age['sessions_old']} sessions old)"
+                         + ("; exit check failed, no footer" if _spy6_failed else ""))
+        elif payload.get("deterioration_basis") == "depth_only":
+            _spy6_log = "n/a (depth-only)"
+        else:
+            _spy6_log = "fresh or undated"
+        _log("6-month S&P age: " + _spy6_log)
+        if _spy6_note and not _spy6_failed:
+            _footer_lines.append("⚠ " + _spy6_note)
     # RiskListwiseYoung C2: how much of the book the risk series covered. One log
     # line every run; the footer note only when the beta could not be measured.
     _risk_cov = payload.get("risk_coverage")

@@ -186,6 +186,15 @@ def _build_context(today: date) -> dict:
     except Exception:
         spy_6mo = None
         errors.append("SPY 6mo fetch failed")
+    # (1b) SellInputsNotice C4 (U3, DetSpy6moBarAge): how old the S&P 500 6-month history's last bar
+    # is, for the deterioration (lagging-the-market) exits. Disclosure only: no exit changes. Only
+    # when the check ran on the full basis (depth-only never reads the frame's relative strength,
+    # so the age is moot there); None = fresh / undated / missing / depth-only. Never raises.
+    try:
+        spy_6mo_age = (benchmark_age.frame_age(spy_6mo, today=today)
+                       if protective_coverage.deterioration_basis(spy_6mo) == "full" else None)
+    except Exception:
+        spy_6mo_age = None
     try:
         spy_1y = fetch_spy("1y")
     except Exception:
@@ -334,6 +343,7 @@ def _build_context(today: date) -> dict:
     return {"ok": True, "errors": errors, "port_df": port_df, "held_data": held_data,
             "fragility": fragility, "spy_6mo": spy_6mo, "spy_1y": spy_1y, "vix": vix,
             "benchmark_stale": benchmark_stale,
+            "spy_6mo_age": spy_6mo_age,
             # Raw (not int()-truncated) frames, already loaded above at zero extra
             # cost — added 2026-08-24 so compute_morning_picks can compute a
             # broker-drift verdict via broker_sync.decide_drift_banner, which
@@ -785,6 +795,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         # too old to count (`[]` = fresh), already applied to the inputs above. The
         # premarket lane logs it and footers `benchmark_age.note`.
         "benchmark_stale": ctx.get("benchmark_stale"),
+        # Additive ((1b) SellInputsNotice C4, DetSpy6moBarAge): `benchmark_age.frame_age` of the
+        # S&P 500 6-month history the deterioration exits read (None = fresh / undated / depth-only).
+        # The premarket lane logs it and footers `benchmark_age.exit_note`; never a failure.
+        "spy_6mo_age": ctx.get("spy_6mo_age"),
     }
 
 
