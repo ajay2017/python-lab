@@ -77,7 +77,7 @@
 
 A normal day is short:
 
-1. **Open `🏠 Home`.** Read the market-tone header, the freshness chip, and the **Today's Brief**. If it says "✅ you're set for today," first read any banner above it: manual stops couldn't be read, No stop yet, holdings skipped, or news feed. Each one means a check didn't run on some holding, so for that holding the header isn't an all-clear. With no banner, you're done — that's the app working, not a gap.
+1. **Open `🏠 Home`.** Read the market-tone header, the freshness chip, and the **Today's Brief**. If a sell check couldn't run or read old data, a warning under the Act Today header names it, and on a day with no Act Today card the header itself turns amber ("⚠️ Act Today — …": a check that couldn't fully run, an unread manual-stops table, a holding with no stop, a holding left out of today's figures, an old S&P 500 history behind the exit check, an unread trade journal; F-334); a risk chip that would read All Clear reads Check Incomplete instead (Monitor and Action Required are unchanged). That is not an all-clear, so check the named holdings at your broker. If it says "✅ you're set for today," still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done — that's the app working, not a gap.
 2. **Act Today (defense)** — the urgent column. Genuine same-day trade decisions: a stop breach, a deterioration TRIM/EXIT, a critical-news flag. Each item carries a concrete directive (trim X%, raise stop to $Y).
 3. **Grow Today (offense)** — new-position setups, market-tone-aware (fewer or none on flat/bear days by design).
 4. **Review Before Close** — non-urgent housekeeping/awareness (approaching stops, weak large positions).

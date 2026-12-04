@@ -1,6 +1,8 @@
 # (1b) SellInputsNotice: one "not an all-clear" line for every failed sell input
 
-**Status:** DESIGNED 2026-12-04 (Opus planner `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**, read at HEAD `d1046a03`). **Owner took every default U1–U7 on 2026-12-04.** Build waits until YoungWindowShrink (the other session's fix, owner order 2026-12-04: 3C C9 → YoungWindowShrink → (1b)) has landed, because both touch `app.py` and the commit hook. None of (1b) depends on YoungWindowShrink. Not built yet.
+**Status:** SHIPPED 2026-12-04, C1–C5: C1+C2 `3e1c1db1`, C3 `47dcbe85`, C4 `399a76b1`, C5 docs; every chunk Opus-reviewed, final SHIP, 0 blocking. C4 review notes applied: the cron log reads "6-month S&P age: …" ("n/a (depth-only)" / "fresh or undated" when not measured), and no footer line when the deterioration engine raised. Siblings logged: ChipBrokerOnlyGreen, HeldStopBasisJournalUnread. Earlier status, kept below.
+
+**Earlier status:** DESIGNED 2026-12-04 (Opus planner `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**, read at HEAD `d1046a03`). **Owner took every default U1–U7 on 2026-12-04.** Build waits until YoungWindowShrink (the other session's fix, owner order 2026-12-04: 3C C9 → YoungWindowShrink → (1b)) has landed, because both touch `app.py` and the commit hook. None of (1b) depends on YoungWindowShrink. Not built yet.
 
 Source rows (docs/bug-register.md): SellInputsNotice, RiskChipAllClearUnchecked, KeptStaleCountedUnrun, DetSpy6moBarAge, PremortemUnread / PremortemJournalFail. Builds on sell-check batch 3C (`docs/plans/sell-check-unread-3c.md`; F-334).
 
