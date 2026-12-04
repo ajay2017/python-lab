@@ -92,7 +92,7 @@ def test_k1_several_names_sorted_and_plural():
     assert its[0]["short"] == "3 holdings couldn't be checked"
     assert its[0]["text"] == (
         "ANT, BBB and CCC were left out of today's portfolio figures (no price from any "
-        "provider, or its shares or cost on record can't be used), so their stop, exit and "
+        "provider, or their shares or cost on record can't be used), so their stop, exit and "
         "de-risk checks didn't run and the sector and single-name size limits were measured "
         "without them. Check them at your broker before relying on today's calls.")
 
@@ -455,9 +455,8 @@ def test_snapshot_context_empty_text_and_title_unchanged_without_stale():
     its = [_it("risk_off")]
     html = sc.section_html(view, its)
     assert ("No trades today per the Brief, but this is not an all-clear: some sell checks "
-            "couldn&#x27;t run (listed below).") in html or (
-        "some sell checks couldn't run (listed below)." in html)
-    assert "Checks that couldn&#x27;t run</strong>" in html or "Checks that couldn't run</strong>" in html
+            "couldn&#x27;t run (listed below).") in html
+    assert "<strong>Checks that couldn&#x27;t run</strong>" in html
     assert "read old data" not in html
     assert sc.NO_TRADES_UNCHECKED == ("No trades today per the Brief, but this is not an "
                                       "all-clear: some sell checks couldn't run (listed below).")
@@ -572,7 +571,8 @@ def test_frame_age_matrix(today, last_bar, expected):
 def test_frame_age_skips_a_trailing_nan_close():
     f = _frame(date(2026, 12, 3), nan_last=True)
     out = ba.frame_age(f, today=date(2026, 12, 4))
-    assert out is None or out["last_bar"] == f.index[-2].date()
+    assert out == {"last_bar": date(2026, 12, 2), "sessions_old": 1}
+    assert f.index[-2].date() == date(2026, 12, 2)
     f2 = _frame(date(2026, 12, 2), nan_last=True)       # last clean close is Tue 12-01
     assert ba.frame_age(f2, today=date(2026, 12, 4)) == {
         "last_bar": f2.index[-2].date(), "sessions_old": 2}

@@ -1108,6 +1108,13 @@ _APP_ONLY_BRIEF_KWARGS = {
     # recs, so it cannot change the new_picks email. (The cron emails never carry the
     # cap cards at all: a known plan finding, cron_runner ~2797.)
     "concentration_recs",
+    # (1b) SellInputsNotice C3: the four sell inputs Home read (manual stops unread, holdings with
+    # no stop, unpriced holdings, a stale 6-month S&P 500 frame), echoed as the result key
+    # `sell_inputs` for the "not an all-clear" lines. The cron doesn't build these inputs (unread
+    # manual stops and unpriced holdings are already lane failures there, a holding with no stop
+    # is a footer line; the stale 6-month S&P 500 footer lands in (1b) C4), and every kind is display-only: no
+    # card, size or arming reads it, so it cannot change what the cron emails.
+    "sell_inputs",
 }
 
 

@@ -145,7 +145,8 @@ def _unpriced_item(si):
         return None, set()
     one = len(names) == 1
     text = (f"{_join(names)} {'was' if one else 'were'} left out of today's portfolio figures "
-            "(no price from any provider, or its shares or cost on record can't be used), so "
+            f"(no price from any provider, or {'its' if one else 'their'} shares or cost on "
+            "record can't be used), so "
             f"{'its' if one else 'their'} stop, exit and de-risk checks didn't run and the sector "
             "and single-name size limits were measured without "
             f"{'it' if one else 'them'}. Check {'it' if one else 'them'} at your broker before "
@@ -346,16 +347,29 @@ def heading(its):
     return short[0].upper() + short[1:]
 
 
-def _says(short: str, n: int) -> str:
-    """"the exit check couldn't fully run" for one item; "2 sell checks ..." for more."""
-    return f"the {short}" if n == 1 else short
+# A single item whose short already starts with its subject ("ANT has no stop", "ANT couldn't be
+# checked", "2 holdings couldn't be checked") reads without a leading "the". The unconfirmed K1
+# ("holding check couldn't be confirmed") is a check name and keeps it.
+_BARE_SHORT_KINDS = frozenset({KIND_UNPRICED, KIND_NO_STOP})
+
+
+def _says(short: str, n: int, kind=None) -> str:
+    """"the exit check couldn't fully run" for one item; "ANT has no stop" for a K1 / K3 short
+    (no "the"); "2 sell checks ..." for more."""
+    if n != 1 or (kind in _BARE_SHORT_KINDS and short != UNPRICED_NOT_CONFIRMED_SHORT):
+        return short
+    return f"the {short}"
 
 
 def _brief_says(its) -> str:
-    """"the exit check couldn't fully run" / "2 sell checks couldn't fully run": the one
-    phrase the Signals headline and its no-alerts line share. "" with nothing to say."""
+    """"the exit check couldn't fully run" / "ANT has no stop" / "2 sell checks couldn't fully
+    run": the one phrase the Signals headline and its no-alerts line share. "" with nothing to
+    say."""
     short = header_short(its)
-    return _says(short, len(_clean(its))) if short else ""
+    if not short:
+        return ""
+    good = _clean(its)
+    return _says(short, len(good), good[0].get("kind") if len(good) == 1 else None)
 
 
 def warning_lines(its) -> list:
@@ -379,7 +393,7 @@ def no_trade_caption(its):
     short = header_short(its)
     if short is None:
         return None
-    return f"{_NO_TRADE}{_says(short, len(_clean(its)))} (see above)."
+    return f"{_NO_TRADE}{_brief_says(its)} (see above)."
 
 
 def signals_head(head, its, brief_state):

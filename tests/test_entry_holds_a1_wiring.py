@@ -455,7 +455,7 @@ def test_pin_trend_result_ok_is_a_thin_cache_wrapper_over_the_shared_fetch():
 def test_pin_synth_signature_carries_the_trend_and_the_schema_is_50():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 54  # bumped: ")   # 53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 was C1)
+    assert line.startswith("_SYNTH_SCHEMA_VER = 55  # bumped: ")   # 54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 was C1)
     assert "trend" in line and "; was 47: a deterioration EXIT outranks" in line
     assert "; was 48: Grow Today may be held by the S&P 500 trend" in line
     sig = _APP[_APP.index("    _synth_sig = ("):]
