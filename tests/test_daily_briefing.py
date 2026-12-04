@@ -530,6 +530,7 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "portfolio_tuneup_deferred", "risk_off_unchecked", "news_flags",
         "breach_alternates", "earnings_unconfirmed", "split_withheld",
         "tuneup_unchecked_note", "deterioration_basis", "risk_off_unranked",
+        "benchmark_stale", "risk_off_armed",
     }
     assert brief["risk_off_unranked"] is None         # not armed, nobody unranked (3C C5)
     assert brief["deterioration_basis"] == "depth_only"   # no S&P 500 history passed (3C C4b)

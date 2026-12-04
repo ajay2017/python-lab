@@ -763,7 +763,7 @@ def test_pin_unsized_card_go_colour_and_banner_none_green():
 
 
 def test_pin_schema_version_is_50_and_names_the_card_keys():
-    m = re.search(r"^\s*_SYNTH_SCHEMA_VER = 53  # bumped: (.*)$", APP, re.M)
+    m = re.search(r"^\s*_SYNTH_SCHEMA_VER = 54  # bumped: (.*)$", APP, re.M)
     assert m
     line = m.group(1)
     assert "trend_held_pick_cards / trend_held_add_cards" in line

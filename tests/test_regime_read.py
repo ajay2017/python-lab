@@ -368,7 +368,8 @@ def test_app_wiring_c6_summary_and_risk_analysis_use_the_per_leg_read():
     assert app.count("risk_off_regime as _sm_ro_regime") == 1
     assert app.count("risk_off_regime as _ro_regime") == 1
     # The Home memo signature carries the per-leg read (and the schema moved with it).
-    assert "regime_read.signature(regime_read.read_regime(_synth_regime_spy, _cached_vix()))" in app
+    # C8 (BenchmarkBarAge): the signature reads the effective inputs (a stale clear leg dropped).
+    assert 'regime_read.signature(regime_read.read_regime(_regime_eff["spy"], _regime_eff["vix"]))' in app
     # C6 review (blocking): _cached_spy raises on a failed Yahoo read, so every SPY
     # fetch feeding the signature or a regime read sits inside a try (AST check).
     import ast

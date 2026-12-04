@@ -26,11 +26,13 @@ no HTML), so every line is safe in `st.warning` / `st.caption`.
 """
 from __future__ import annotations
 
+from stock_analyzer import benchmark_age
 from stock_analyzer import protective_coverage
 from stock_analyzer import risk_off_check
 
 KIND_DETERIORATION = "deterioration_depth_only"
 KIND_RISK_OFF = "risk_off"
+KIND_BENCHMARK = "benchmark_stale"
 
 DEPTH_ONLY_SHORT = "exit check couldn't fully run"
 _MANY_SHORT = "{n} sell checks couldn't fully run"
@@ -64,9 +66,23 @@ def _risk_off_item(value):
     return {"kind": KIND_RISK_OFF, "short": short, "text": text}
 
 
+def _benchmark_item(kept):
+    """The "de-risk check read old data" item (sell-check 3C C8, BenchmarkBarAge): the KEPT stale
+    legs only (a stale leg that reads risk-off, so the check ran and armed on an old bar), or
+    None when there are none. The text has no leading warning sign: every surface adds its own."""
+    short = benchmark_age.kept_short(kept)
+    text = benchmark_age.note(kept, icon=False)
+    if short is None or text is None:
+        return None
+    return {"kind": KIND_BENCHMARK, "short": short, "text": text}
+
+
 def items(daily_brief):
     """[{"kind", "short", "text"}] of the sell checks that couldn't fully run, in the
-    order deterioration_depth_only then risk_off; [] when the Brief lists none; None
+    order deterioration_depth_only, risk_off, then benchmark_stale. A stale VIX / S&P 500 leg
+    is worded INSIDE the risk_off item's text when that item exists (dropped or kept); it gets
+    its own benchmark_stale item only when a kept (tripped) leg produced de-risk trims
+    (the Brief's `risk_off_armed`) and there is no risk_off item; [] when the Brief lists none; None
     when `daily_brief` is not a dict (no Brief to read: the caller's own offline /
     not-built wording applies, never an all-clear from here)."""
     try:
@@ -77,8 +93,23 @@ def items(daily_brief):
             out.append({"kind": KIND_DETERIORATION, "short": DEPTH_ONLY_SHORT,
                         "text": _depth_only_text()})
         ro = _risk_off_item(daily_brief.get("risk_off_unchecked"))
+        dropped, kept = benchmark_age.split(daily_brief.get("benchmark_stale"))
         if ro is not None:
+            # The de-risk check's own item is the one place a stale benchmark leg is worded: a
+            # DROPPED clear leg is exactly why a leg reads unread, and a KEPT tripped leg is why
+            # the regime armed (so a beta-unmeasured disclosure exists). The note joins its text
+            # (short unchanged), so the header never counts one sell check twice.
+            note = benchmark_age.note(dropped + kept, icon=False)
+            if note:
+                ro = {**ro, "text": ro["text"] + " " + note}
             out.append(ro)
+        elif kept and daily_brief.get("risk_off_armed") is True:
+            # No risk_off disclosure, but the check ran and produced trims on an old bar: its own
+            # item. A calm book (no trim exists) and a Brief memoised before the key existed say
+            # nothing; a dropped leg with no risk_off item impaired no sell check.
+            bm = _benchmark_item(kept)
+            if bm is not None:
+                out.append(bm)
         return out
     except Exception:
         return None

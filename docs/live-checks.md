@@ -7,6 +7,10 @@
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
 - **User Guide check-up additions (`cd9cf1fc`, 2026-12-03):** 🚀 Start Here → Daily workflow step 2 says to read any banner above 'Nothing to act on' first, plus a new step 6 'Glance at your safety numbers'; new sections '📈 Weekly growth check — is the book growing, and why?' and '🟢 The first buying day after a hold lifts'; ⚙️ How It Works → Reading Today's Brief news line reads 'or at least 5 names return no headlines' (the 5 is `NEWS_FEED_OUTAGE_MIN_TICKERS`); 'Portfolio vs Shadow ($)' shows a plain $ (not \$).
+- **Sell-check 3C C8, benchmark bar age (2026-12-04):**
+  - **Every premarket run:** the cron log carries a `benchmark age:` line; on a normal weekday it reads fresh (Monday 8:00 with Friday's bars is fresh too). No email is sent because of it alone.
+  - **Normal day:** nothing visible changes on 🏠 Home, 🧾 Summary or 🔗 Risk Analysis.
+  - **A day Yahoo serves a VIX or S&P 500 bar older than the previous trading day:** if it reads calm, Home's header says the de-risk check couldn't fully run and the warning names the bar's date ("… last close is from …, so it isn't counted as clear today …"); Summary / Risk Analysis show the same note as a caption under the posture. If it reads risk-off, the trims still show and a line says to check today's value. Rare; may never be seen.
 - **Sell-check 3C C7, posture icon + forward sim (2026-12-04):**
   - **Normal day (both regime legs read):** 🔗 Risk Analysis Market-Risk Posture unchanged (☀️ Steady on a green gauge for a calm book and calm market; amber / red as before); 🧾 Summary unchanged.
   - **A day VIX or the S&P 500 history can't be read:** 🔗 Risk Analysis shows ❔ and a grey gauge bar and label (no longer ☀️ on green), matching 🧾 Summary's ❔; the "⚠ VIX couldn't be read…" caption still shows under it. While ANT keeps portfolio risk unmeasured (to about 12-18) the C3 banner hides the Dashboard's posture gauge, so this leg can only be seen once risk is measured again.

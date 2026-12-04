@@ -541,7 +541,7 @@ def test_young_coverage_is_a_gate_file():
 def test_synth_schema_is_53_and_keeps_the_c4b_clause_under_was_52():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 53  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 54  # bumped: ")
     assert "risk_off_unranked" in line.split("; was 52:")[0]
     assert "; was 52: the Brief result carries deterioration_basis" in line
     assert "; was 51: the memo bundle carries _concentration_recs" in line

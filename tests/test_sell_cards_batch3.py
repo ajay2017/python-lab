@@ -409,7 +409,7 @@ def _ctx_for(trades, lots=None, lots_raise=False):
          patch.object(hae.db, "load_held_stop_carry_or_none", return_value={}), \
          patch.object(hae, "fetch_risk_free_rate", return_value=0.045), \
          patch.object(hae, "fetch_spy", return_value=pd.DataFrame({"Close": [1.0, 2.0]})), \
-         patch.object(hae, "_vix_level", return_value=16.0), \
+         patch.object(hae, "_vix_read", return_value=(16.0, None)), \
          patch.object(hae, "load_bundle", return_value={"financials": {}}), \
          patch.object(hae, "_build_open_lots", side_effect=_lots), \
          patch.object(hae.exit_advisor, "material_add_window_days", return_value=None), \

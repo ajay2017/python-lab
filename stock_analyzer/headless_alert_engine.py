@@ -33,6 +33,7 @@ from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
 from stock_analyzer import young_coverage
+from stock_analyzer import benchmark_age
 from stock_analyzer import split_detector
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import stop_breach_text as _stop_breach_text
@@ -102,15 +103,27 @@ def _f(v, default=None):
     return default if math.isnan(f) else f
 
 
-def _vix_level() -> float | None:
+def _vix_read() -> tuple:
+    """(latest VIX close, ET session date of that bar | None). (None, None) on any failure.
+
+    The date is the last NON-NaN close's session (`protective_coverage.last_bar_session`);
+    None for a frame without dates. Sell-check 3C C8 (BenchmarkBarAge): the regime reads the
+    bar's age, not only its value."""
     try:
         v = fetch_vix("1mo")
         if v is None or getattr(v, "empty", True) or "Close" not in v.columns:
-            return None
+            return None, None
         c = v["Close"].dropna()
-        return float(c.iloc[-1]) if not c.empty else None
+        if c.empty:
+            return None, None
+        return float(c.iloc[-1]), protective_coverage.last_bar_session(v)
     except Exception:
-        return None
+        return None, None
+
+
+def _vix_level() -> float | None:
+    """The latest VIX close only (`_vix_read()[0]`)."""
+    return _vix_read()[0]
 
 
 def _build_context(today: date) -> dict:
@@ -178,7 +191,14 @@ def _build_context(today: date) -> dict:
     except Exception:
         spy_1y = None
         errors.append("SPY 1y fetch failed")
-    vix = _vix_level()
+    vix, vix_last_bar = _vix_read()
+    # Sell-check 3C C8 (BenchmarkBarAge, U6): a leg whose last bar is older than the previous
+    # trading session and reads CLEAR is dropped (None = unread); a stale TRIPPED leg is kept.
+    # `spy_1y` / `vix` below are used ONLY for the risk-off regime (assess_risk_off_derisk,
+    # derisk_unchecked, young_coverage.derisk_armed, read_regime, the picks Brief), so every
+    # consumer gets the same effective inputs. Never raises; arming never changes.
+    _eff = benchmark_age.regime_inputs(spy_1y, vix, vix_last_bar, today=today)
+    spy_1y, vix, benchmark_stale = _eff["spy"], _eff["vix"], _eff["stale"]
 
     held_tickers = [
         str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()
@@ -313,6 +333,7 @@ def _build_context(today: date) -> dict:
 
     return {"ok": True, "errors": errors, "port_df": port_df, "held_data": held_data,
             "fragility": fragility, "spy_6mo": spy_6mo, "spy_1y": spy_1y, "vix": vix,
+            "benchmark_stale": benchmark_stale,
             # Raw (not int()-truncated) frames, already loaded above at zero extra
             # cost — added 2026-08-24 so compute_morning_picks can compute a
             # broker-drift verdict via broker_sync.decide_drift_banner, which
@@ -760,6 +781,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         # premarket lane prints the footer lines and a log line; never a failure.
         "young_coverage": young,
         "young_coverage_armed": young_armed,
+        # Additive (sell-check 3C C8, BenchmarkBarAge): the regime legs whose last bar was
+        # too old to count (`[]` = fresh), already applied to the inputs above. The
+        # premarket lane logs it and footers `benchmark_age.note`.
+        "benchmark_stale": ctx.get("benchmark_stale"),
     }
 
 
@@ -1024,6 +1049,9 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             portfolio_value=portfolio_value, today=today, market_context=market_context,
             grow_composites=grow_composites, movers=[], spy_df=spy_6mo,
             fragility=fragility, spy_trend_df=spy_1y, vix_level=vix,
+            # Sell-check 3C C8: the picks email never reads the key; passed so the kwarg
+            # stays in parity with the app's Brief build.
+            benchmark_stale=ctx.get("benchmark_stale"),
             # RiskOffUnchecked (C4): the same coverage the protective lane words its
             # note from; this brief's disclosure key is never read by the picks email.
             risk_coverage=ctx.get("risk_coverage"),

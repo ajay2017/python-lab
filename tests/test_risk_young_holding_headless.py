@@ -57,7 +57,7 @@ def _build_ctx(young_pct):
          patch(_H + "db.load_manual_stops_or_none", return_value={}), \
          patch(_H + "fetch_risk_free_rate", return_value=0.045), \
          patch(_H + "fetch_spy", return_value=spy), \
-         patch(_H + "_vix_level", return_value=16.0), \
+         patch(_H + "_vix_read", return_value=(16.0, None)), \
          patch(_H + "load_bundle", side_effect=lambda t, *a, **k: dict(bundles[t])), \
          patch(_H + "_build_open_lots", return_value=[]), \
          patch("stock_analyzer.exit_advisor.material_add_window_days", return_value=None), \

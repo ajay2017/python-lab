@@ -109,6 +109,7 @@ from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
 from stock_analyzer import young_coverage
+from stock_analyzer import benchmark_age
 from stock_analyzer import risk_window
 from stock_analyzer import scan_freshness as _scan_freshness
 from stock_analyzer import sector_unpriced
@@ -841,6 +842,20 @@ def _run_premarket(now_et, force: bool) -> int:
         _log(young_coverage.log_line(_young))
         _footer_lines.extend(young_coverage.email_lines(
             _young, payload.get("young_coverage_armed")))
+    # Sell-check 3C C8 (BenchmarkBarAge, U6): a VIX / S&P 500 bar older than the previous
+    # trading session never reads as a CLEAR regime leg (the engine already dropped it; a
+    # tripped one is kept). One log line every run ("fresh" when none), from the well-formed
+    # entries only (a malformed one can't crash the lane). The footer note and the failure-line
+    # suffix come with the de-risk disclosure below. NEVER a `_footer_items` entry
+    # (fingerprint / send decision). An older payload without the key logs nothing.
+    _bm_stale, _bm_dropped, _bm_kept = None, [], []
+    if "benchmark_stale" in payload:
+        _bm_stale = payload.get("benchmark_stale")
+        _bm_dropped, _bm_kept = benchmark_age.split(_bm_stale)
+        _log("benchmark age: " + (
+            "; ".join(f"{e['leg']} last bar {e['last_bar']} ({e['sessions_old']} sessions old, "
+                      f"{'kept' if e['kept'] else 'dropped'})" for e in _bm_dropped + _bm_kept)
+            or "fresh"))
     # RiskListwiseYoung C2: how much of the book the risk series covered. One log
     # line every run; the footer note only when the beta could not be measured.
     _risk_cov = payload.get("risk_coverage")
@@ -862,7 +877,18 @@ def _run_premarket(now_et, force: bool) -> int:
         _ro_text = str(_ro_unchecked.get("text") or "")
         _log("RISK-OFF DE-RISK NOT CHECKED: " + _ro_text)
         _footer_lines.append(_ro_text)
-        failures.append("risk_off_unchecked -- " + _ro_text)
+        # A leg dropped for age is why the check reads it as unread: say so on the failure line
+        # (otherwise "VIX couldn't be read" when it was read but old).
+        _bm_drop_note = benchmark_age.note(_bm_dropped, icon=False)
+        failures.append("risk_off_unchecked -- " + _ro_text
+                        + (" " + _bm_drop_note if _bm_drop_note else ""))
+    # The stale-bar note rides the footer only where it matters: a de-risk disclosure above, or
+    # a risk-off trim in this run's alerts (a calm book with a stale bar says nothing).
+    _bm_note = benchmark_age.note(_bm_dropped + _bm_kept)
+    if _bm_note is not None and (
+            isinstance(_ro_unchecked, dict)
+            or any(a.get("kind") == "risk_off_derisk" for a in alerts if isinstance(a, dict))):
+        _footer_lines.append(_bm_note)
     _log(f"computed {len(alerts)} protective alert(s): "
          + (", ".join(f"{a.get('kind')}/{a.get('ticker')}" for a in alerts) or "(none)"))
     # A dead news feed (docs/plans/news-feed-restore.md, D-4): the lane still does

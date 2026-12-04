@@ -157,6 +157,11 @@ def _last_bar(df):
         return None
 
 
+# Public name for the same function (benchmark_age, sell-check 3C C8, reads the S&P 500
+# frame's last bar through it rather than copying the rule).
+last_bar_session = _last_bar
+
+
 # ---------------------------------------------------------------------- public
 
 def expected_session(today: date, *, lane: str):

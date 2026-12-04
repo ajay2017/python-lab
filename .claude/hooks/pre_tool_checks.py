@@ -1651,6 +1651,11 @@ _GATE_FILES = {
     # wrong call leaves a young holding unprotected with no word, or sends an email on a
     # standing condition.
     "stock_analyzer/young_coverage.py",
+    # Added 2026-12-04 (sell-check 3C C8, BenchmarkBarAge, docs/plans/sell-check-unread-3c.md):
+    # decides when a VIX / S&P 500 bar is too old to clear the risk-off regime (a stale clear leg
+    # is dropped to unread, a stale tripped leg is kept); a wrong call lets a stale series read
+    # "calm" into the de-risk check, or hides a tripped leg.
+    "stock_analyzer/benchmark_age.py",
 }
 
 

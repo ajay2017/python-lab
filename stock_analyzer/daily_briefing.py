@@ -5053,6 +5053,7 @@ def build_daily_briefing(
     trend_state: dict | None = None,
     corr_gate_wired: bool = False,
     concentration_recs: list | None = None,
+    benchmark_stale: list | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5161,6 +5162,11 @@ def build_daily_briefing(
                      `risk_recs` not None, `[]` included (the cron's path), wins and this
                      is ignored. None (the default) changes nothing. Never a partial list
                      published into `_risk_advisor_recs_cache`.
+    benchmark_stale: optional (sell-check 3C C8, BenchmarkBarAge) the stale regime legs
+                     from `benchmark_age.regime_inputs(...)["stale"]`. `spy_trend_df` /
+                     `vix_level` must already be the EFFECTIVE inputs from that call (a
+                     stale clear leg dropped). Echoed as the result's `benchmark_stale`
+                     for `sell_check_notice`; it changes no card. None (the default) = none.
 
     Returns dict with: act_today, review_list, grow_today, portfolio_tuneup,
     split_withheld (sorted tickers, always present), tuneup_unchecked_note (always
@@ -5393,6 +5399,16 @@ def build_daily_briefing(
                # "depth_only" (drawdown depth alone was judged). Always present; the
                # `sell_check_notice` module words it. Same predicate the cron reports.
                "deterioration_basis": protective_coverage.deterioration_basis(spy_df),
+               # Sell-check 3C C8 (BenchmarkBarAge): the stale regime legs
+               # (`benchmark_age.regime_inputs(...)["stale"]`), passed straight through
+               # for `sell_check_notice` to word; `spy_trend_df` / `vix_level` here are
+               # already the effective inputs. None when the caller passed none.
+               "benchmark_stale": benchmark_stale,
+               # Whether the de-risk check produced trim cards (the settled `_risk_off` list is
+               # non-empty). `sell_check_notice` words a KEPT stale leg as its own item only
+               # then ("before acting on a de-risk trim" needs a trim). Always present; a Brief
+               # memoised before the key reads as not armed.
+               "risk_off_armed": bool(_risk_off),
                # Sell-check 3C: why the risk-metric Tune-up checks are off (None when the
                # full advisor list exists or there are no holdings); Home shows it as a
                # caption beside the Tune-up block. Always present.

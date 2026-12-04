@@ -506,7 +506,7 @@ def _ctx_carry(carry, trades, held_stops, bundles):
                          else {"return_value": carry})) as ld, \
          patch.object(hae, "fetch_risk_free_rate", return_value=0.045), \
          patch.object(hae, "fetch_spy", return_value=pd.DataFrame({"Close": [1.0, 2.0]})), \
-         patch.object(hae, "_vix_level", return_value=16.0), \
+         patch.object(hae, "_vix_read", return_value=(16.0, None)), \
          patch.object(hae, "load_bundle", side_effect=lambda t, *a, **k: dict(bundles[t])), \
          patch.object(hae, "_build_open_lots", return_value=[]), \
          patch.object(hae.exit_advisor, "material_add_window_days", return_value=None), \

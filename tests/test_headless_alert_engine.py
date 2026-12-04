@@ -231,8 +231,8 @@ def _run_build_context(cfg):
          patch("stock_analyzer.headless_alert_engine.fetch_spy",
                side_effect=cfg.get("fetch_spy_side_effect") or
                [cfg["fetch_spy_6mo"], cfg["fetch_spy_1y"]]), \
-         patch("stock_analyzer.headless_alert_engine._vix_level",
-               return_value=cfg["vix_level"]), \
+         patch("stock_analyzer.headless_alert_engine._vix_read",
+               return_value=(cfg["vix_level"], None)), \
          patch("stock_analyzer.headless_alert_engine.load_bundle",
                return_value=cfg["load_bundle"], side_effect=cfg.get("load_bundle_side_effect")), \
          patch("stock_analyzer.headless_alert_engine._build_open_lots",
