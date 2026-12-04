@@ -7,6 +7,13 @@
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
 - **User Guide check-up additions (`cd9cf1fc`, 2026-12-03):** 🚀 Start Here → Daily workflow step 2 says to read any banner above 'Nothing to act on' first, plus a new step 6 'Glance at your safety numbers'; new sections '📈 Weekly growth check — is the book growing, and why?' and '🟢 The first buying day after a hold lifts'; ⚙️ How It Works → Reading Today's Brief news line reads 'or at least 5 names return no headlines' (the 5 is `NEWS_FEED_OUTAGE_MIN_TICKERS`); 'Portfolio vs Shadow ($)' shows a plain $ (not \$).
+- **Sell-check 3C C6, Signals + AI snapshot (2026-12-03):**
+  - **Normal day:** nothing changes. 📡 Signals still shows its green "✅ No signal-driven actions needed" / "✅ No active alerts — portfolio is within normal parameters." and the snapshot card still reads "No trades today per the Brief."
+  - **A day a sell check couldn't fully run** (Home's header reads "⚠️ Act Today — … couldn't … run"):
+    - The Signals headline is amber: "⚠️ No signal-driven actions, but this is not an all-clear: today's Brief says the {short} (see 🏠 Home)."
+    - The no-alerts line is blue, not green. Under the amber head it reads "No active alerts from today's signals; see the amber line above for the sell checks that couldn't run." On a day with a sized add (no amber head) it reads "No active alerts from today's signals, but this is not an all-clear: today's Brief says the … (see 🏠 Home)."
+    - The AI snapshot card says "No trades today per the Brief, but this is not an all-clear: some sell checks couldn't run (listed below)." followed by "Checks that couldn't run", and the narrative says so.
+    - No literal `**`, no `$` as LaTeX.
 - **Sell-check 3C C5, young holdings (2026-12-03, plan L5 (iii)):**
   - **Railway `cron-premarket` log:** a "young coverage: deterioration_unassessed=ANT(N/50) beta_unmeasured=ANT(M/20)" line on every run that scans. A run that returns early (no bundles, empty book, price outage) has no such line.
   - **The next premarket email that sends for another reason:** its footer carries "ANT: N sessions of price history, fewer than the 50 the deterioration exit check needs, so no trend-break or lagging-the-market exit can fire on it yet."

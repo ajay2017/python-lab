@@ -24,6 +24,7 @@ import hashlib
 import re
 from typing import Callable
 
+from stock_analyzer import sell_check_notice
 from stock_analyzer.util import safe_text
 
 HEADER = "## TODAY'S BRIEF (the app's decisions — context only, do not change or add to them)"
@@ -34,6 +35,10 @@ PAUSED_REASON = ("Today's Brief couldn't be built this run, so the AI Snapshot i
                  "paused — it can't say which calls the app made. Reload once the "
                  "Brief loads.")
 NO_TRADES = "No trades today per the Brief."
+# 3C C6 (SnapshotUnchecked): the empty Act Today text when a sell check couldn't run.
+NO_TRADES_UNCHECKED = ("No trades today per the Brief, but this is not an all-clear: "
+                       "some sell checks couldn't run (listed below).")
+UNCHECKED_TITLE = "Checks that couldn't run"
 RESOLVED_CALL = "stop breach resolved — live price back above the stop; monitor"
 _AWARE_CAP = 12
 _WHY_CAP = 160
@@ -206,8 +211,9 @@ def _fmt(r: dict) -> str:
     return line + (f" (why: {r['why']})" if r.get("why") else "")
 
 
-def brief_calls_lines(act_view, daily_brief, fmt_action) -> list[str]:
-    """The Brief's calls as prompt CONTEXT lines."""
+def brief_calls_lines(act_view, daily_brief, fmt_action, unchecked=None) -> list[str]:
+    """The Brief's calls as prompt CONTEXT lines. `unchecked` = `sell_check_notice.items(
+    daily_brief)` (None / [] = nothing to add; an offline Brief never carries it)."""
     view = brief_calls_view(act_view, daily_brief, fmt_action)
     if view["state"] == "offline":
         return [HEADER, "Today's Brief could not be built this run — "
@@ -216,6 +222,7 @@ def brief_calls_lines(act_view, daily_brief, fmt_action) -> list[str]:
     lines = [HEADER, "Act Today:"]
     act = [_fmt(r) for r in rows if r["section"] == "act"]
     lines += act or ["- none (no trades today)"]
+    lines += sell_check_notice.snapshot_lines(unchecked)
     lines.append("Monitoring / Awareness:")
     aware = [_fmt(r) for r in rows if r["section"] == "aware"]
     if aware:
@@ -229,20 +236,28 @@ def brief_calls_lines(act_view, daily_brief, fmt_action) -> list[str]:
     return lines
 
 
-def calls_hash(view: dict) -> str:
-    """Short hash of subject + call only (not why), for the stale-narrative note."""
+def calls_hash(view: dict, unchecked=None) -> str:
+    """Short hash of subject + call only (not why), for the stale-narrative note. The
+    `unchecked` item texts join the payload when there are any, so a cached narrative is
+    flagged stale when a sell check starts / stops being unchecked (no items: the hash
+    is exactly what it was before 3C C6)."""
     try:
         if view.get("state") == "offline":
             payload = "offline"
         else:
             payload = "\n".join(f"{r['section']}|{r['subject']}|{r.get('core', r['call'])}" for r in view["rows"])
+            extra = sell_check_notice.texts(unchecked)
+            if extra:
+                payload += "\nunchecked|" + "|".join(extra)
         return hashlib.md5(payload.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
     except Exception:
         return "unknown"
 
 
-def section_html(view: dict) -> str:
-    """The card's deterministic action list (HTML; every cell escaped)."""
+def section_html(view: dict, unchecked=None) -> str:
+    """The card's deterministic action list (HTML; every cell escaped). `unchecked` =
+    `sell_check_notice.items(...)`: when non-empty the empty Act Today text says it is
+    not an all-clear and a "Checks that couldn't run" block follows Act Today."""
     e = safe_text
     h = f"<h2>{SECTION_TITLE}</h2>"
     if not isinstance(view, dict) or view.get("state") == "offline":
@@ -267,7 +282,13 @@ def section_html(view: dict) -> str:
             out += f"<li>… and {extra} more</li>"
         return out + "</ul>"
 
-    return (h + block("Act Today", "act", NO_TRADES)
+    miss = sell_check_notice.texts(unchecked)
+    miss_html = ""
+    if miss:
+        miss_html = (f"<p><strong>{e(UNCHECKED_TITLE)}</strong></p><ul>"
+                     + "".join(f"<li>{e(t)}</li>" for t in miss) + "</ul>")
+    return (h + block("Act Today", "act", NO_TRADES_UNCHECKED if miss else NO_TRADES)
+            + miss_html
             + block("Monitoring / Awareness", "aware", "none", _AWARE_CAP)
             + block("Grow Today", "grow", "no new picks or adds today"))
 

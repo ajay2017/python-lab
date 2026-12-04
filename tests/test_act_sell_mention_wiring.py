@@ -419,7 +419,11 @@ def test_signals_no_alerts_branch_reads_the_shared_note():
     at = src.index("elif not alert_list:")
     seg = src[at:at + 600]
     assert "act_sell_mention.signals_no_alerts_note(_sa_sells)" in seg
-    assert '(st.info if _sa_na_kind == "info" else st.success)(_sa_na_text)' in seg
+    # 3C C6: the shared note goes through sell_check_notice.no_alerts_note, which keeps the
+    # base tone (success / info) and steps the green one down to neutral (st.info).
+    assert ("sell_check_notice.no_alerts_note(\n                (_sa_na_kind, _sa_na_text), "
+            '_sa_sc_items, _sa_head["kind"])') in seg
+    assert '(st.success if _sa_na["tone"] == "success" else st.info)(_sa_na["text"])' in seg
     assert 'st.success("✅ No active alerts' not in seg
 
 

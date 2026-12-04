@@ -15356,8 +15356,13 @@ if page == "🏠 Home":
     # it was written against and say so when they have since changed.
     from stock_analyzer import snapshot_context as _snap_ctx
     _snap_view = _snap_ctx.brief_calls_view(_act_view, _daily_brief, _fmt_action)
-    _snap_brief_lines = _snap_ctx.brief_calls_lines(_act_view, _daily_brief, _fmt_action)
-    _snap_hash = _snap_ctx.calls_hash(_snap_view)
+    # 3C C6: the sell checks that couldn't run today (None = no Brief to read; the view
+    # is offline then and never reads as an all-clear). Same items on the prompt, the
+    # hash (a cached narrative goes stale when they change) and the card.
+    _snap_unchecked = sell_check_notice.items(_daily_brief)
+    _snap_brief_lines = _snap_ctx.brief_calls_lines(
+        _act_view, _daily_brief, _fmt_action, unchecked=_snap_unchecked)
+    _snap_hash = _snap_ctx.calls_hash(_snap_view, unchecked=_snap_unchecked)
     _snap_ok, _snap_why_not = _snap_ctx.generate_allowed(_act_view)
     _brief_cache_key = f"_ai_snapshot__{_sel_provider}__{_sel_model_key}"
     _brief_cached    = st.session_state.get(_brief_cache_key)
@@ -15550,7 +15555,7 @@ if page == "🏠 Home":
 
         # The action list is the Brief's own, copied fresh each render (never
         # cached, never written by the LLM): it goes second, after the summary.
-        _sec_html = _snap_ctx.section_html(_snap_view)
+        _sec_html = _snap_ctx.section_html(_snap_view, unchecked=_snap_unchecked)
         _md_heads = [m.start() for m in _re.finditer(r"(?m)^## ", _brief_cached)]
         if len(_md_heads) >= 2:
             _body_html = (_md_to_html(_brief_cached[:_md_heads[1]]) + _sec_html
@@ -18227,6 +18232,7 @@ elif page == "📡 Signals & Advice":
     with _sa_tab1:
         # Defaults for the offline path (nothing below renders alerts then).
         _sa_bstate, _sa_active_br, _sa_resolved = "not_built", frozenset(), frozenset()
+        _sa_sc_items = None      # 3C C6: sell_check_notice.items(Brief); one read, two uses
         # U6b: the Act Today sells, verified for today's book. None = couldn't check
         # (never an empty set); computed once, independent of `_sa_offline`.
         _sa_sells = _verified_act_today_sells()
@@ -18243,7 +18249,7 @@ elif page == "📡 Signals & Advice":
             _sa_bundle = _sa_synth.get("bundle") if isinstance(_sa_synth, dict) else None
             if not isinstance(_sa_bundle, dict):
                 _sa_bundle = {}
-            _sa_brief  = _sa_bundle.get("_daily_brief")
+            _sa_brief  = _get_or_offline(_sa_bundle, "_daily_brief")
             _sa_boff   = _sa_bundle.get("_daily_brief_offline", False)
             _sa_view   = act_today_view(
                 daily_brief      = _sa_brief,
@@ -18267,10 +18273,16 @@ elif page == "📡 Signals & Advice":
                 {str(_a_al.get("ticker") or "").strip().upper()
                  for _a_al in alert_list if _a_al.get("breached")} & set(_sa_active_br))
             _sa_head = _sa_mention["head"]
+            # 3C C6 (U7): a green all-clear steps down to amber when the Brief lists a
+            # sell check that couldn't run (a None Brief / items never clears).
+            _sa_sc_items = sell_check_notice.items(_sa_brief)
+            _sa_head = sell_check_notice.signals_head(_sa_head, _sa_sc_items, _sa_bstate)
             if _sa_head["kind"] == "act":
                 st.error(_sa_head["text"])
             elif _sa_head["kind"] == "attention":
                 st.warning(_sa_head["text"])
+            elif _sa_head["kind"] == "unchecked":
+                st.warning(_sa_head["text"])      # 3C C6: not an all-clear, so never green
             elif _sa_head["kind"] == "clear":
                 st.success(_sa_head["text"])
             elif _sa_head["kind"] == "act_elsewhere":
@@ -18297,7 +18309,10 @@ elif page == "📡 Signals & Advice":
         elif not alert_list:
             # EWSiblings (25): never a green all-clear under a named Act Today sell.
             _sa_na_kind, _sa_na_text = act_sell_mention.signals_no_alerts_note(_sa_sells)
-            (st.info if _sa_na_kind == "info" else st.success)(_sa_na_text)
+            # 3C C6: with an unchecked sell check the green line steps down to neutral.
+            _sa_na = sell_check_notice.no_alerts_note(
+                (_sa_na_kind, _sa_na_text), _sa_sc_items, _sa_head["kind"])
+            (st.success if _sa_na["tone"] == "success" else st.info)(_sa_na["text"])
         else:
             _CAT_LABELS = {
                 "stop":          "🛑 Stop Loss",

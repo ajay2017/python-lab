@@ -116,6 +116,13 @@ def _says(short: str, n: int) -> str:
     return f"the {short}" if n == 1 else short
 
 
+def _brief_says(its) -> str:
+    """"the exit check couldn't fully run" / "2 sell checks couldn't fully run": the one
+    phrase the Signals headline and its no-alerts line share. "" with nothing to say."""
+    short = header_short(its)
+    return _says(short, len(_clean(its))) if short else ""
+
+
 def warning_lines(its) -> list:
     """Home's st.warning lines under the Act Today header: one per item."""
     return ["⚠️ " + i["text"] for i in _clean(its)]
@@ -154,16 +161,56 @@ def signals_head(head, its, brief_state):
         if short is None:
             return head
         text = ("⚠️ No signal-driven actions, but this is not an all-clear: today's Brief "
-                f"says {_says(short, len(_clean(its)))} (see 🏠 Home).")
+                f"says {_brief_says(its)} (see 🏠 Home).")
         return {"kind": "unchecked", "text": text, "note": head.get("note")}
     except Exception:
         return head
 
 
+_NO_ALERTS_NEUTRAL = ("No active alerts from today's signals; see the amber line above for "
+                      "the sell checks that couldn't run.")
+_NO_ALERTS_SELF = ("No active alerts from today's signals, but this is not an all-clear: "
+                   "today's Brief says {says} (see 🏠 Home).")
+
+
+def no_alerts_note(base_note, its, head_kind) -> dict:
+    """{"text", "tone"} for 📡 Signals' no-alerts line (3C C6).
+
+    `base_note` = `act_sell_mention.signals_no_alerts_note(...)`, a (kind, text) tuple
+    with kind "success" (the green "within normal parameters" all-clear) or "info" (a
+    live Act Today sell). `head_kind` = the Signals headline's kind AFTER `signals_head`.
+    With usable `its` the green line steps down to a neutral one (tone "neutral"):
+
+    * head kind "unchecked": the amber headline is drawn above, so the line points at it;
+    * any other kind (incl. None / unknown; e.g. "none" on a day with a sized add, which
+      draws no headline): a self-contained line that says the check itself, worded from
+      the same phrase `signals_head` uses.
+
+    Every other case returns the base note unchanged: tone "success" for the green one
+    with no usable items, "info" for the Act Today sell line (already not green, and it
+    names the sell). A base_note that isn't a (kind, text) pair never raises: a string
+    is returned as the green note, anything else as empty text."""
+    try:
+        kind, text = base_note
+    except Exception:
+        return {"text": base_note if isinstance(base_note, str) else "", "tone": "success"}
+    tone = "info" if kind == "info" else "success"
+    if tone == "success" and _clean(its):
+        if head_kind == "unchecked":
+            return {"text": _NO_ALERTS_NEUTRAL, "tone": "neutral"}
+        return {"text": _NO_ALERTS_SELF.format(says=_brief_says(its)), "tone": "neutral"}
+    return {"text": text, "tone": tone}
+
+
+def texts(its) -> list:
+    """The item texts, in order (the AI snapshot card's list); [] for None / nothing."""
+    return [i["text"] for i in _clean(its)]
+
+
 def snapshot_lines(its) -> list:
     """The AI snapshot prompt block: a header line then "- {text}" per item; [] when
     nothing couldn't run."""
-    good = _clean(its)
+    good = texts(its)
     if not good:
         return []
-    return [_SNAPSHOT_HEAD] + ["- " + i["text"] for i in good]
+    return [_SNAPSHOT_HEAD] + ["- " + t for t in good]
