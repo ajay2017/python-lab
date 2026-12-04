@@ -6,7 +6,7 @@
 
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
-- **YoungWindowShrink, the book risk window keeps its length (2026-12-04; F-321; row YoungWindowShrink):**
+- **YoungWindowShrink, the book risk window keeps its length (`b64c7e05`, 2026-12-04; F-321; row YoungWindowShrink):**
   - **Every premarket / EOD run:** the Railway log line "portfolio risk coverage: …" carries a `late=` token. While ANT has fewer than 20 returns it normally reads `late=none` (ANT is listed under `left_out=` as short_history); a name listed there has a price history that starts later than the rest (e.g. one session late from the provider), which is expected and not a regression.
   - **From ANT's 20th return (expected from the 12-18 open; the intraday bar counts):** the line reads `state=unmeasured … late=ANT:<weight>:<missing>/<window> … window=0`, not `state=full … window=20`. 🔗 Risk Analysis still reads "Portfolio Risk Dashboard not shown", now with "Portfolio risk can't be measured: ANT (<w>% of the book: <n> trading days since its first close, of the window's <W>) leaves out <x>% of the book on average across the window, more than the 10% limit." No dashboard with a 20-day beta.
   - **First measured day** (ANT at or under 10% of the book, or the averaged share at or under 10%, about 2027-01-19 at 14.3%): the note reads "Early days of the portfolio risk window are measured without ANT (not trading yet: <n> trading days since its first close, of the window's <W>); its weight is spread over the other holdings." The dashboard returns, and the log reads `state=partial` with a window of about 125.
