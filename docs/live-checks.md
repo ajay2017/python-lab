@@ -6,6 +6,7 @@
 
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
+- **User Guide check-up additions (`cd9cf1fc`, 2026-12-03):** 🚀 Start Here → Daily workflow step 2 says to read any banner above 'Nothing to act on' first, plus a new step 6 'Glance at your safety numbers'; new sections '📈 Weekly growth check — is the book growing, and why?' and '🟢 The first buying day after a hold lifts'; ⚙️ How It Works → Reading Today's Brief news line reads 'or at least 5 names return no headlines' (the 5 is `NEWS_FEED_OUTAGE_MIN_TICKERS`); 'Portfolio vs Shadow ($)' shows a plain $ (not \$).
 - **Sell-check 3C C5, young holdings (2026-12-03, plan L5 (iii)):**
   - **Railway `cron-premarket` log:** a "young coverage: deterioration_unassessed=ANT(N/50) beta_unmeasured=ANT(M/20)" line on every run that scans. A run that returns early (no bundles, empty book, price outage) has no such line.
   - **The next premarket email that sends for another reason:** its footer carries "ANT: N sessions of price history, fewer than the 50 the deterioration exit check needs, so no trend-break or lagging-the-market exit can fire on it yet."
