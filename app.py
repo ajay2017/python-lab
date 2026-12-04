@@ -48441,7 +48441,7 @@ Once your trades are logged and reconciled (see *First run* above), your daily r
 
 1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there.
 
-2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If the lane reads *"✅ Nothing to act on — you're set for today"*, you're done with decisions. Everything else is monitoring or standing quality work.
+2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If the lane reads *"✅ Nothing to act on — you're set for today"*, first read any banner above it: manual stops couldn't be read, No stop yet, holdings skipped, or news feed. Each one means a check didn't run on some holding, so for that holding the header isn't an all-clear. With no banner, you're done with decisions. Everything else is monitoring or standing quality work.
 
 3. **Check the 👁️ Monitoring lane** for early-warning items (a deterioration Watch, a macro event approaching, mild news). No action required — just awareness so you're not surprised later.
 
@@ -48449,11 +48449,43 @@ Once your trades are logged and reconciled (see *First run* above), your daily r
 
 5. **Log any trades you make.** If you acted on a Brief call — or made any trade independently — record it in 📒 Trade Journal before your next session. Stale holdings data is the one thing that makes the Brief confidently wrong.
 
+6. **Glance at your safety numbers (1 minute).**
+   - **Leverage:** 🧾 Summary → Book Safety. Grey means *not verified*, not safe.
+   - **Stops:** 🥧 Portfolio Overview → Position Detail & Protective Stops. A "—" in Stop means nothing protects that holding.
+   - **Journal vs Robinhood:** Home's note. "Not checked" or "not re-checked since" isn't a clean match.
+
 *On most days, steps 1–2 take under five minutes. The app is designed to be quiet when there's nothing real to do.*
 """
             )
 
+        with st.expander("📈 Weekly growth check — is the book growing, and why?", expanded=False):
+            st.markdown(
+                """
+About 10 minutes, once a week:
+
+1. **Am I following the app's buys?** 📜 Recommendations History → Summary, Date range "All time": compare Avg acted outcome with Avg missed outcome. Deeper read: 📊 Predictive Analytics → ⚖️ Discretion Value. A buy counts as acted only if it's logged with the Trigger "Recommendation" on the same day as the call.
+
+2. **Am I holding winners?** 🥧 Portfolio Overview → 💰 Tax → Held (days).
+
+3. **Is every loser protected?** 🥧 Portfolio Overview → Position Detail & Protective Stops, sorted by P&L (%): every losing holding should show a Stop.
+
+4. **Could a bad week force a margin call?** 💰 Account → 💳 Capital vs Margin → If You Paid Down Debt. Turn on 👁 Show values, set Shock size to a bad week's drop, and leave paydown at 0.
+
+5. **Is borrowing paying?** 🧾 Summary → 🧭 Is this account earning extra? → How this is worked out → Borrowed money.
+
+6. **Am I beating the index?** The same card's headline (vs SPY). For QQQ: 🎯 My Edge → 📐 Benchmark Mirror → Portfolio vs Shadow (\\$).
+"""
+            )
+
+        with st.expander("🟢 The first buying day after a hold lifts", expanded=False):
+            st.markdown(
+                """
+Check leverage before and after. If the email and Home disagree on an add or a size, follow Home. A Scanner "Go" or Research "Normal Entry Conditions" isn't a sized buy.
+"""
+            )
+
     with _ug_tab2:
+        from stock_analyzer.constants import NEWS_FEED_OUTAGE_MIN_TICKERS as _UG_NEWS_MIN
         with st.expander("🏠 Reading Today's Brief", expanded=False):
             st.markdown(
                 """
@@ -48473,8 +48505,10 @@ The Home brief is split into **offense** (left) and **defense** (right).
 
 The footer line beneath the cards states **risk, not capital** — "if every stop hits, the N sized setups above lose ~$X in total" adds up what each *sized* card loses at its stop, after the caps and today's budget, and names any setup that carries no size and why. It is not the cash to deploy.
 
-📰 If the news feed is down or partly down for a run, a warning above the Brief says so — for the names it lists, the critical-news and warning-news checks and Grow Today's negative-news Skip didn't run, so "no news" there doesn't mean the name is quiet.
-
+"""
+                + f"""📰 If the news feed is down, or at least {_UG_NEWS_MIN} names return no headlines, a warning above the Brief says so — for the names it lists, the critical-news and warning-news checks and Grow Today's negative-news Skip didn't run, so "no news" there doesn't mean the name is quiet. When fewer names return no headlines, no warning appears.
+"""
+                + """
 **Right — three lanes, by urgency:**
 - **🔴 Act Today (decisions only)** — genuine trade decisions for *today*: a stop breached, a sell signal, a **deterioration trim or exit** on a position that's rolling over (see *loss protection* below), a sized trim, breaking critical news (two or more tier-1/2 headlines at or below −0.25 on a holding since midnight ET of the previous trading day — every holding is checked, and the card names the window, e.g. "since Fri Oct 16"). If there's nothing here you'll see **"✅ Nothing to act on — you're set for today."** One exception: when the risk-off de-risk check couldn't run, the header reads **"⚠️ Act Today — de-risk check couldn't run"** and a warning says the de-risk trim wasn't (fully) considered and why. That happens on a risk-off day when your portfolio beta couldn't be measured (for example a holding too new to measure is a large part of your book), and also on a day the market regime itself couldn't be read (VIX or the S&P 500's 1-year history didn't load) while your book is more volatile than the market or its beta is unmeasured; a book that moves roughly with the market gets no warning, because the de-risk check can't arm on it. 🧾 Summary and the dock line say the same instead of an all-clear, and the pre-market run emails it (in the alert email's footer, or as a failure email when there is no alert). **Stop-breach cards are re-evaluated against the live intraday price on every render** — the Brief is memoized on portfolio composition (not price), so a breach can fire from yesterday's close even when the live price has already recovered. When the live price is more than 0.5% above the stop, the card is demoted to an amber **"⚠️ Stop Breach — Resolved"** section below Act Today rather than staying in the action lane; when live price data is not yet available the card stays in Act Today with a note to verify the current price before acting. **Tickers you sell during a session are immediately suppressed from Grow Today** — so an exit call you acted on won't re-appear as a BUY recommendation in the same session. **One sell card per name** (since 2026-11-29): a stop breach beats a deterioration exit, which beats a sell signal, which beats a deterioration trim; when a sell signal and a deterioration exit hit the same name you see the exit card, with "The composite signal is also Sell …" added to its Why. **When Robinhood's share count differs from your journal's**, a sell card keeps the journal count and adds a dated "Robinhood showed N shares …" line (sell every share you hold on an exit; fix the journal for a trim); a position only Robinhood holds gets a "⚠️ Not protected" line above Act Today, because no stop or exit check runs on shares the journal doesn't have; on a day with no other call the header turns amber ("⚠️ Act Today — Robinhood position not protected") instead of saying you're set. **If the trade journal couldn't be read**, a deterioration card says its peak may be from before you bought. A holding flagged for an unaccounted split has its deterioration signal withheld, with a note.
 - **⚠️ Stop Breach — Resolved** (appears between Act Today and Monitoring when present) — a stop-breach signal from overnight's close that the live intraday price has since cleared. Not a directive to act — the breach resolved — but kept visible for one session as context. An Analyze link bridges to the full signal picture for the name. If the breach had hidden other calls on that name (a sell signal, a deterioration trim or exit, critical news, an earnings-week or low-score trim), they come back in Act Today or Monitoring once the stop recovers, each with a "↩️ Shown because …" line, and the Resolved card says the name still has its own Act Today call.

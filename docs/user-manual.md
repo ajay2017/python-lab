@@ -77,13 +77,30 @@
 
 A normal day is short:
 
-1. **Open `🏠 Home`.** Read the market-tone header, the freshness chip, and the **Today's Brief**. If it says "✅ you're set for today," you're done — that's the app working, not a gap.
+1. **Open `🏠 Home`.** Read the market-tone header, the freshness chip, and the **Today's Brief**. If it says "✅ you're set for today," first read any banner above it: manual stops couldn't be read, No stop yet, holdings skipped, or news feed. Each one means a check didn't run on some holding, so for that holding the header isn't an all-clear. With no banner, you're done — that's the app working, not a gap.
 2. **Act Today (defense)** — the urgent column. Genuine same-day trade decisions: a stop breach, a deterioration TRIM/EXIT, a critical-news flag. Each item carries a concrete directive (trim X%, raise stop to $Y).
 3. **Grow Today (offense)** — new-position setups, market-tone-aware (fewer or none on flat/bear days by design).
 4. **Review Before Close** — non-urgent housekeeping/awareness (approaching stops, weak large positions).
 5. Drill into anything via the **Analyze** buttons → `📈 Analysis`, or open a specialized page (Risk, Macro, My Edge) only when you want depth.
+6. **Glance at your safety numbers (1 minute).**
+   - **Leverage:** `🧾 Summary` → Book Safety. Grey means *not verified*, not safe.
+   - **Stops:** `🥧 Portfolio Overview` → Position Detail & Protective Stops. A "—" in Stop means nothing protects that holding.
+   - **Journal vs Robinhood:** Home's note. "Not checked" or "not re-checked since" isn't a clean match.
 
-Pre-market and end-of-day, the **email cron** may have already sent you a protective alert, a morning buy-list, or a watchlist entry alert — the app and the emails share one engine, so they never contradict.
+Pre-market and end-of-day, the **email cron** may have already sent you a protective alert, a morning buy-list, or a watchlist entry alert. The app and the emails share one engine, but they can differ on an add or a size: when they do, follow Home.
+
+### Weekly growth check (about 10 minutes)
+
+1. **Am I following the app's buys?** `📜 Recommendations History` → Summary, Date range "All time": compare Avg acted outcome with Avg missed outcome. Deeper read: `📊 Predictive Analytics` → ⚖️ Discretion Value. A buy counts as acted only if it's logged with the Trigger "Recommendation" on the same day as the call.
+2. **Am I holding winners?** `🥧 Portfolio Overview` → 💰 Tax → Held (days).
+3. **Is every loser protected?** `🥧 Portfolio Overview` → Position Detail & Protective Stops, sorted by P&L (%): every losing holding should show a Stop.
+4. **Could a bad week force a margin call?** `💰 Account` → 💳 Capital vs Margin → If You Paid Down Debt. Turn on 👁 Show values, set Shock size to a bad week's drop, and leave paydown at 0.
+5. **Is borrowing paying?** `🧾 Summary` → 🧭 Is this account earning extra? → How this is worked out → Borrowed money.
+6. **Am I beating the index?** The same card's headline (vs SPY). For QQQ: `🎯 My Edge` → 📐 Benchmark Mirror → Portfolio vs Shadow ($).
+
+### The first buying day after a hold lifts
+
+Check leverage before and after. If the email and Home disagree on an add or a size, follow Home. A Scanner "Go" or Research "Normal Entry Conditions" isn't a sized buy.
 
 ## I.3 Page-by-page tour
 
