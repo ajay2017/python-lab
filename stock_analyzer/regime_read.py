@@ -139,11 +139,22 @@ def log_text(read) -> str:
     return f"risk-off regime: state={state} trend={trend} vix={vix}"
 
 
+def _why(read):
+    """`trend_unread_why` from `read`, None when it isn't a usable dict."""
+    try:
+        return read.get("trend_unread_why") if isinstance(read, dict) else None
+    except Exception:
+        return None
+
+
 def unread_phrase(read):
     """Short noun phrase for the unread leg(s), None when nothing is unread."""
     trend_unread = _leg(read, "trend") == UNREAD
     vix_unread = _leg(read, "vix") == UNREAD
     if trend_unread and vix_unread:
+        if _why(read) == "short_history":
+            # The history was read but is too short: "neither ... history" would be false.
+            return "neither VIX nor a long enough S&P 500 history"
         return "neither VIX nor the S&P 500's 1-year history"
     if vix_unread:
         return "VIX"
@@ -173,6 +184,12 @@ def display_line(read, *, trend_ma=RISK_OFF_TREND_MA, vix_threshold=RISK_OFF_VIX
         avg = f"{trend_ma}-day"
         threshold = f"{vix_threshold:g}"
         tail = "Treat the regime as unknown, not calm."
+        if trend == UNREAD and vix == UNREAD and _why(read) == "short_history":
+            return (
+                "⚠ VIX couldn't be read and the S&P 500's history was too short for the "
+                f"{avg} check this session, so the market regime is unknown. The book "
+                "half of this posture is shown; no risk-off action is armed on missing data."
+            )
         if trend == UNREAD and vix == UNREAD:
             return (
                 "⚠ Neither VIX nor the S&P 500's 1-year history could be read this "

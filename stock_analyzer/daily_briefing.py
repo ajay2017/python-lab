@@ -92,6 +92,7 @@ from stock_analyzer.position_lifecycle import classify_position_state
 from stock_analyzer.sector_fit import gate_sector
 from stock_analyzer import exit_advisor
 from stock_analyzer import risk_off_check
+from stock_analyzer import protective_coverage
 from stock_analyzer import decision_bucket
 from stock_analyzer.predictive_analytics import divergence_at_entry
 from stock_analyzer.personalized_discovery import score_candidate_match
@@ -5377,6 +5378,11 @@ def build_daily_briefing(
                "grow_today": grow, "portfolio_tuneup": tuneup,
                "portfolio_tuneup_deferred": _tuneup_deferred,
                "risk_off_unchecked": _ro_unchecked,
+               # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
+               # the deterioration check's relative-strength leg needs was readable, else
+               # "depth_only" (drawdown depth alone was judged). Always present; the
+               # `sell_check_notice` module words it. Same predicate the cron reports.
+               "deterioration_basis": protective_coverage.deterioration_basis(spy_df),
                # Sell-check 3C: why the risk-metric Tune-up checks are off (None when the
                # full advisor list exists or there are no holdings); Home shows it as a
                # caption beside the Tune-up block. Always present.

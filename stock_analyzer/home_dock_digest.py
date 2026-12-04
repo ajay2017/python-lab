@@ -54,6 +54,7 @@ def build_digest(
     no_holdings: bool = False,
     risk_off_unchecked=None,
     broker_only_n=None,
+    unchecked_short=None,
 ) -> dict:
     """What 🏠 Home knew when a build finished.
 
@@ -69,6 +70,12 @@ def build_digest(
     `text` when the risk-off de-risk check couldn't run, else None): it is stored
     as a bool, and a `clear` Act Today with it set is never worded as an
     all-clear (RiskOffUnchecked, RiskListwiseYoung C4).
+    `unchecked_short` is `sell_check_notice.header_short(...)` for the Brief: the one
+    line for a sell check that couldn't fully run (the de-risk check, or the
+    deterioration check running on drawdown depth alone), a plain non-empty string or
+    None. When set, a `clear` Act Today prints it instead of "nothing to act on"
+    (3C C4b). A digest memoised before it existed has no key and keeps the
+    `risk_off_unchecked` text.
     `broker_only_n` is how many Robinhood-only positions (no journal shares, so no
     stop / deterioration / risk-off check) Home's broker check found: an int >= 0
     when the check ran, None when it couldn't (BrokerOnlySummaryDock). It is
@@ -95,6 +102,8 @@ def build_digest(
         "n_act": n_act,
         "risk_off_unchecked": (
             isinstance(risk_off_unchecked, dict) and bool(risk_off_unchecked.get("text"))),
+        "unchecked_short": (unchecked_short.strip() if isinstance(unchecked_short, str)
+                            and unchecked_short.strip() else None),
         "broker_only_n": _as_count(broker_only_n),
         "notices_tier": tier,
         "notices_headline": headline,
@@ -145,15 +154,18 @@ def _broker_only_text(n: int) -> str:
 
 
 def _act_text(act: str, n_act, derisk_unchecked: bool = False,
-              broker_only_n: int | None = None) -> str:
+              broker_only_n: int | None = None, unchecked_short: str | None = None) -> str:
     if act == ACT:
         return f"🔴 {n_act} Act Today"
     if act == OFFLINE:
         return "Act Today was NOT checked (the Brief couldn't be built)"
     if act == NO_HOLDINGS:
         return "no holdings yet"
+    if unchecked_short:
+        # Nothing to act on, but not an all-clear: a sell check couldn't fully run.
+        return "⚠️ " + unchecked_short
     if derisk_unchecked:
-        # Nothing to act on, but not an all-clear: the risk-off check didn't run.
+        # A digest memoised before C4b: the risk-off check didn't run.
         return "⚠️ de-risk check couldn't run"
     if broker_only_n is not None and broker_only_n > 0:
         # No trade call, but Robinhood shares the journal lacks have no checks on them.
@@ -197,14 +209,19 @@ def digest_line(digest, freshness, now_et_dt) -> dict:
 
     # `is True`: a memoised pre-C4 digest has no key, and only a real bool counts.
     derisk_unchecked = digest.get("risk_off_unchecked") is True
+    # C4b: the one-line short for any sell check that couldn't fully run; a memoised
+    # digest without the key (or a non-string) reads as before.
+    short = digest.get("unchecked_short")
+    short = short if isinstance(short, str) and short.strip() else None
+    unchecked = derisk_unchecked or short is not None
     # `_as_count`: a memoised digest without the key (or a non-int) reads as before.
     broker_only_n = _as_count(digest.get("broker_only_n"))
     text = (f"🏠 Home at {time_label}: "
-            f"{_act_text(act, n_act, derisk_unchecked, broker_only_n)}"
+            f"{_act_text(act, n_act, derisk_unchecked, broker_only_n, short)}"
             + _notices_text(digest.get("notices_headline")))
 
     tier = {ACT: "error", OFFLINE: "warning"}.get(act, "info")
-    if act == CLEAR and derisk_unchecked:
+    if act == CLEAR and unchecked:
         tier = "warning"   # attention, not red: no trade call is pending
     elif act == CLEAR and broker_only_n is not None and broker_only_n > 0:
         tier = "warning"   # same: unprotected Robinhood shares, no trade call pending

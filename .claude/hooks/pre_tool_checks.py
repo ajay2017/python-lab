@@ -1640,6 +1640,11 @@ _GATE_FILES = {
     # note and the unscored-member lines); a wrong call drops a size limit while risk is
     # unmeasured, or fires a cap card on the wrong weight.
     "stock_analyzer/concentration_recs.py",
+    # Added 2026-12-03 (sell-check 3C C4a, docs/plans/sell-check-unread-3c.md): decides which of
+    # today's sell checks couldn't fully run (the de-risk check, the depth-only deterioration
+    # check) and steps every all-clear down (Home header, Summary, dock, Signals, AI snapshot);
+    # a wrong call reads an unchecked sell check as "nothing to act on".
+    "stock_analyzer/sell_check_notice.py",
 }
 
 

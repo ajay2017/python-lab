@@ -124,10 +124,14 @@ def test_plan_partial_unmeasured_shows_the_size_limit_cards_and_the_reason():
     conc = [_sector(), _single()]
     v = wo.risk_action_plan_view(None, conc, UNMEASURED)
     assert v["recs"] is conc
+    from stock_analyzer.concentration_recs import coverage_reason
+    # RaPlanNoteDoubleColon: the coverage note's opener is dropped, one lead-in colon
     assert v["note"] == (
-        "Only the size-limit checks are shown: " + risk_window.coverage_note(UNMEASURED)
+        "Only the size-limit checks are shown because portfolio risk can't be measured: "
+        + coverage_reason(risk_window.coverage_note(UNMEASURED))
         + " The beta, Sharpe, volatility, drawdown and tail-risk cards need the whole book "
         "measured.")
+    assert ": Portfolio risk can't be measured" not in v["note"]
     assert NO_CARD not in v["note"]      # there are cards, so no "no card" sentence
 
 
@@ -142,6 +146,31 @@ def test_plan_partial_build_failed_wording():
             "volatility, drawdown and tail-risk cards.")
 
 
+def test_plan_note_never_prints_the_double_colon_for_any_unmeasured_note(monkeypatch):
+    # RaPlanNoteDoubleColon: both real openers ("... measured:" and "... measured yet:")
+    for note, reason in (
+        ("Portfolio risk can't be measured: ANT (14.3% of the book: 9 days) leaves out x.",
+         "ANT (14.3% of the book: 9 days) leaves out x."),
+        ("Portfolio risk can't be measured yet: not enough price history across the book.",
+         "not enough price history across the book."),
+    ):
+        monkeypatch.setattr(wo.risk_window, "coverage_note", lambda cov, _n=note: _n)
+        v = wo.risk_action_plan_view(None, [_sector()], UNMEASURED)
+        assert v["note"] == (
+            "Only the size-limit checks are shown because portfolio risk can't be measured"
+            f": {reason} The beta, Sharpe, volatility, drawdown and tail-risk cards need "
+            "the whole book measured.")
+        assert ": Portfolio risk can't be measured" not in v["note"]
+        assert "measured:" not in v["note"].split(": ", 1)[1].split("(")[0]
+
+
+def test_plan_dashboard_banner_keeps_its_em_dash_and_the_full_coverage_note():
+    # the banner is deliberately unchanged: "— {coverage_note}", not the plan's lead-in
+    b = wo.risk_dashboard_banner("offline", UNMEASURED)["text"]
+    assert b.startswith("⚠ **Portfolio Risk Dashboard not shown** — "
+                        + risk_window.coverage_note(UNMEASURED))
+
+
 NO_CARD = (" The size-limit checks raised no sector or single-name card here. A large holding "
            "with a low score is flagged on 🏠 Home's Brief instead.")
 
@@ -154,7 +183,7 @@ def test_plan_without_a_sector_or_single_name_card_says_so_without_an_all_clear(
         for cov in (UNMEASURED, None):
             v = wo.risk_action_plan_view(None, conc, cov)
             assert v["recs"] == conc
-            assert v["note"].startswith("Only the size-limit checks are shown: ")
+            assert v["note"].startswith("Only the size-limit checks are shown")
             assert v["note"].endswith(NO_CARD)
 
 

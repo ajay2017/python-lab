@@ -18,6 +18,7 @@ sink). Compares no constant; it reads the coverage dict's ``state`` and the exis
 from __future__ import annotations
 
 from stock_analyzer import risk_window
+from stock_analyzer.concentration_recs import coverage_reason
 from stock_analyzer.util import get_or_offline
 
 _STATE_UNMEASURED = "unmeasured"
@@ -137,6 +138,8 @@ _DASH_METRICS = ("risk metrics (beta, volatility, Sharpe/Sortino, VaR, drawdown)
                  "Market-Risk Posture gauge, Cross-Asset Pulse, and the Beta Contribution chart")
 _RA_CONC_TYPES = ("sector_concentration", "single_name_concentration")
 _PLAN_ONLY_SIZE = "Only the size-limit checks are shown: "
+_PLAN_ONLY_SIZE_BECAUSE = ("Only the size-limit checks are shown because portfolio risk "
+                           "can't be measured: ")
 _PLAN_CARDS_OFF = "beta, Sharpe, volatility, drawdown and tail-risk cards"
 # Appended when the size-limit list holds no sector / single-name card. Not an all-clear:
 # a large holding with a low score is outside the single-name card (concentration_recs
@@ -149,6 +152,14 @@ PLAN_WELL_MANAGED_HELP_SIZE_ONLY = ("Size-limit checks only: beta, Sharpe, volat
                                     "drawdown and tail risk weren't checked")
 PLAN_UNAVAILABLE = ("⚠️ Risk Action Plan unavailable this session (couldn't compute portfolio "
                     "risk metrics) — revisit 🏠 Home to rebuild the Brief.")
+
+
+def _coverage_note_text(risk_coverage):
+    """``risk_window.coverage_note`` or None when it raises."""
+    try:
+        return risk_window.coverage_note(risk_coverage)
+    except Exception:
+        return None
 
 
 def _unmeasured_why(risk_coverage) -> str:
@@ -220,13 +231,21 @@ def risk_action_plan_view(full, conc, risk_coverage) -> dict:
             return {"recs": full, "note": None}
         if not isinstance(conc, list):
             return {"recs": None, "note": PLAN_UNAVAILABLE}
+        lead = _PLAN_ONLY_SIZE
         if _unmeasured(risk_coverage):
-            why = (f"{_unmeasured_why(risk_coverage)} The {_PLAN_CARDS_OFF} need the whole "
-                   "book measured.")
+            # The coverage note's own opener is dropped (RaPlanNoteDoubleColon): the lead-in
+            # says "can't be measured" and the reason follows its single colon.
+            reason = coverage_reason(_coverage_note_text(risk_coverage))
+            if reason is not None:
+                lead = _PLAN_ONLY_SIZE_BECAUSE
+                why = f"{reason} The {_PLAN_CARDS_OFF} need the whole book measured."
+            else:
+                why = (f"{_unmeasured_why(risk_coverage)} The {_PLAN_CARDS_OFF} need the "
+                       "whole book measured.")
         else:
             why = ("the portfolio risk metrics couldn't be computed in 🏠 Home's last build. "
                    f"Revisit 🏠 Home to retry the {_PLAN_CARDS_OFF}.")
-        note = _PLAN_ONLY_SIZE + why
+        note = lead + why
         has_breach = any(isinstance(r, dict) and r.get("type") in _RA_CONC_TYPES for r in conc)
         if not has_breach:
             note += PLAN_NO_CARD_SENTENCE

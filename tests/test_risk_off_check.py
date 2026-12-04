@@ -156,6 +156,7 @@ def test_beta_unmeasured_text_is_byte_identical_to_the_pre_change_string():
             f"S&P 500 is below its {RISK_OFF_TREND_MA}-day average (downtrend)), but your "
             "portfolio beta couldn't be measured, so no de-risk trim was considered "
             "today. Review your highest-beta holdings yourself before adding risk."),
+        "short": "de-risk check couldn't run",      # additive, 3C C4a
     }
     both = derisk_unchecked(None, _spy(True), _HIGH_VIX)
     assert both["text"].startswith(
@@ -209,7 +210,7 @@ def test_regime_unread_text_trend_unread_short_history_says_so():
 
 
 @pytest.mark.parametrize("sev", ["caution", "fragile"])
-@pytest.mark.parametrize("regime", ["both_unread_no_data", "both_unread_short"])
+@pytest.mark.parametrize("regime", ["both_unread_no_data"])   # the short-history case has its own wording (3C C4a): tests/test_sell_check_3c_c4.py
 def test_regime_unread_text_both_legs_unread(sev, regime):
     r = _d({"severity": sev}, regime)
     assert r["kind"] == "regime_unread"
@@ -365,7 +366,8 @@ def test_a_raising_regime_read_returns_the_loud_both_unread_dict(monkeypatch):
             "Risk-off de-risk check couldn't run: your portfolio beta couldn't be "
             "measured, and the market regime couldn't be read either, so the check "
             "had nothing to go on today. "
-            "Review your highest-beta holdings yourself before adding risk.")}
+            "Review your highest-beta holdings yourself before adding risk."),
+            "short": "de-risk check couldn't run"}      # additive, 3C C4a
 
 
 def test_a_raising_exit_advisor_leg_reads_as_unread_not_calm(monkeypatch):
@@ -531,18 +533,22 @@ def test_every_app_build_daily_briefing_call_passes_the_risk_coverage():
 
 
 def test_home_renders_the_warning_from_the_brief_key_without_a_constants_comparison():
-    i = _APP.index('_ro_unchk = (_daily_brief or {}).get("risk_off_unchecked")')
+    # 3C C4a / C4b: the header, warning and caption read `sell_check_notice` (the one
+    # decision for every sell check that couldn't fully run), not the raw Brief key.
+    i = _APP.index("_sc_items = sell_check_notice.items(_daily_brief)")
     # 6000: sell-cards Batch 3 (2026-11-29) added the Robinhood-only header / box branches
     # between the risk-off header and the calm box; the order checked below is unchanged.
     block = _APP[i:i + 6000]
     # The header never says "you're set" on an unchecked day ...
-    j_label = block.index('''_act_label  = "⚠️ Act Today — de-risk check couldn't run"''')
+    j_label = block.index('''_act_label  = "⚠️ Act Today — " + _sc_short''')
     j_set = block.index('''_act_label  = "✅ Act Today — you're set"''')
     assert j_label < j_set
     # ... the warning renders as plain text (no raw HTML) ...
-    assert 'st.warning("⚠️ " + str(_ro_unchk["text"]))' in block
-    # ... and the empty-Act case shows the not-an-all-clear caption before the calm box.
-    j_cap = block.index("No trade calls today, but this is not an all-clear")
+    assert "for _sc_line in sell_check_notice.warning_lines(_sc_items):" in block
+    assert "st.warning(_sc_line)" in block
+    # ... and the empty-Act case shows the not-an-all-clear caption (its text lives in
+    # `sell_check_notice.no_trade_caption`) before the calm box.
+    j_cap = block.index("sell_check_notice.no_trade_caption(_sc_items)")
     j_calm = block.index("Nothing to act on — you're set for today.")
     assert j_cap < j_calm
 
@@ -564,14 +570,15 @@ def test_the_module_is_a_gate_file():
 
 # ── fix round: Summary / dock / Home-memo wiring (source pins) ────────────────
 def test_summary_replaces_the_green_clear_and_the_zone4_no_protective_calls():
-    i = _APP.index('_sm_ro_unchk = (_sm_daily_brief or {}).get("risk_off_unchecked")')
+    i = _APP.index("_sm_sc_items = sell_check_notice.items(_sm_daily_brief)")
     block = _APP[i:i + 3200]
-    assert 'No trade calls today, but this is not an all-clear: ' in block
+    # the not-an-all-clear prefix is `sell_check_notice.summary_lines` (3C C4a)
+    assert "sell_check_notice.summary_lines(" in block
     assert 'st.warning(' in block
     # the warning branch comes before the green "you're clear" container
     assert block.index("pass   # the warning above replaces") < block.index('key="sm_act_clear"')
     # Zone 4's evidence-based green is guarded by the same flag
-    j = _APP.index("# RiskOffUnchecked (C4): the Brief was built but its risk-off")
+    j = _APP.index("# RiskOffUnchecked (C4) / 3C C4b: the Brief was built but a sell check")
     assert j < _APP.index("No protective calls</div>")
 
 

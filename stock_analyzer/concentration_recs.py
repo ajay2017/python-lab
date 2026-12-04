@@ -572,6 +572,24 @@ _TUNEUP_METRICS = "beta, Sharpe, volatility, drawdown and tail-risk Tune-up chec
 _TUNEUP_SIZE_LIMITS = "The sector and single-name size limits are still checked."
 
 
+def coverage_reason(note) -> str | None:
+    """The reason in a `risk_window.coverage_note` for an unmeasured book, without its opener.
+
+    `coverage_note` opens "Portfolio risk can't be measured:" or "Portfolio risk can't be
+    measured yet:" and then gives the reason; a sentence that already says "can't be
+    measured" must not be pasted behind a lead-in that says it too (RaPlanNoteDoubleColon).
+    Returns the text after the opener and its colon, stripped; None when `note` isn't a
+    str, doesn't start with the opener (the malformed-dict generic note), or has nothing
+    after it. Never raises.
+    """
+    if not isinstance(note, str):
+        return None
+    for opener in (_UNMEASURED_NOTE_OPENS + " yet:", _UNMEASURED_NOTE_OPENS + ":"):
+        if note.startswith(opener):
+            return note[len(opener):].strip() or None
+    return None
+
+
 def tuneup_note(risk_recs, conc_recs, risk_coverage, has_holdings) -> str | None:
     """The one-line "Tune-up checks are off" disclosure for Portfolio Tune-up, or None.
 
@@ -595,11 +613,12 @@ def tuneup_note(risk_recs, conc_recs, risk_coverage, has_holdings) -> str | None
             note = risk_window.coverage_note(risk_coverage)
         except Exception:
             note = None
-        if isinstance(note, str) and note.startswith(_UNMEASURED_NOTE_OPENS):
-            why = note
-        else:
-            why = "portfolio risk can't be measured right now."
-        return f"🔧 The {_TUNEUP_METRICS} are off: {why} {_TUNEUP_SIZE_LIMITS}"
+        reason = coverage_reason(note)
+        if reason is not None:
+            return (f"🔧 The {_TUNEUP_METRICS} are off because portfolio risk can't be "
+                    f"measured: {reason} {_TUNEUP_SIZE_LIMITS}")
+        return (f"🔧 The {_TUNEUP_METRICS} are off: portfolio risk can't be measured right "
+                f"now. {_TUNEUP_SIZE_LIMITS}")
     return (f"🔧 The {_TUNEUP_METRICS} couldn't run: the portfolio risk metrics couldn't be "
             f"computed in this build. {_TUNEUP_SIZE_LIMITS}")
 

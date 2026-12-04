@@ -39,6 +39,11 @@ from stock_analyzer.constants import RISK_OFF_TREND_MA, RISK_OFF_VIX_LEVEL
 
 _ADVICE = "Review your highest-beta holdings yourself before adding risk."
 
+# The one-line "short" every surface that can't fit the full text prints (Home header,
+# dock; `sell_check_notice` reads it). A legacy dict with no "short" reads SHORT_NOT.
+SHORT_FULLY = "de-risk check couldn't fully run"
+SHORT_NOT = "de-risk check couldn't run"
+
 # The book half, in the words the Risk Posture dial already uses for these bands.
 _BOOK_PHRASE = {
     "caution": "more volatile than the market",
@@ -82,6 +87,16 @@ def _regime_unread_text(read, book_phrase, trend_ma, vix_threshold) -> str:
     trend_unread = "trend" in read["unread"]
     vix_unread = "vix" in read["unread"]
     book = f"Your book is {book_phrase}, so "
+    if trend_unread and vix_unread and read.get("trend_unread_why") == "short_history":
+        # The S&P history WAS read but is too short for the average: "neither ... could
+        # be read" would be false (3C C4a, RegimeDisplayTidy 3).
+        return (
+            "Risk-off de-risk check couldn't run: VIX couldn't be read and the S&P "
+            f"500's history was too short for the {avg} check today, so the market "
+            "regime is unknown. "
+            + book + f"either signal (VIX at {threshold} or more, or the S&P 500 "
+            f"below its {avg} average) would have armed a de-risk trim. " + _ADVICE
+        )
     if trend_unread and vix_unread:
         return (
             "Risk-off de-risk check couldn't run: neither VIX nor the S&P 500's "
@@ -123,7 +138,9 @@ def derisk_unchecked(
 ) -> dict | None:
     """None when the de-risk check ran or could not have fired. Else
     {"kind": "beta_unmeasured" | "regime_unread" | "both_unread",
-     "reasons": [str], "text": plain text (no `$`, no markdown)}.
+     "reasons": [str], "text": plain text (no `$`, no markdown),
+     "short": "de-risk check couldn't fully run" (a regime_unread with ONE leg unread)
+              | "de-risk check couldn't run" (every other case)}.
 
     Book severity: "caution" / "fragile" = a book that could arm; "calm" = can't
     arm (None); anything else (None, {}, {"severity": "ok"}, a non-dict) = the book
@@ -155,6 +172,7 @@ def derisk_unchecked(
                 "reasons": [str(r) for r in read["reasons"]],
                 "text": _regime_unread_text(
                     read, _BOOK_PHRASE[severity], trend_ma, vix_threshold),
+                "short": SHORT_FULLY if len(read["unread"]) == 1 else SHORT_NOT,
             }
         reasons = [str(r) for r in read["reasons"]]
         if state == "risk_off":
@@ -171,7 +189,7 @@ def derisk_unchecked(
         note = _coverage_note(coverage)
         if note is not None:
             text += " " + note
-        return {"kind": kind, "reasons": reasons, "text": text}
+        return {"kind": kind, "reasons": reasons, "text": text, "short": SHORT_NOT}
     except Exception:
         return {"kind": "both_unread", "reasons": [],
-                "text": _both_unread_text("the market regime")}
+                "text": _both_unread_text("the market regime"), "short": SHORT_NOT}

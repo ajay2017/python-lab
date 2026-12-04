@@ -425,9 +425,59 @@ def test_tuneup_note_unmeasured_uses_the_coverage_note():
     cr = _cr()
     cn = risk_window.coverage_note(_COV_UNMEASURED)
     assert cn.startswith("Portfolio risk can't be measured")
+    reason = cr.coverage_reason(cn)
+    # RaPlanNoteDoubleColon: the note's own opener is dropped, one colon, one "can't be measured"
     assert cr.tuneup_note(None, [], _COV_UNMEASURED, True) == (
-        "🔧 The beta, Sharpe, volatility, drawdown and tail-risk Tune-up checks are off: "
-        f"{cn} The sector and single-name size limits are still checked.")
+        "🔧 The beta, Sharpe, volatility, drawdown and tail-risk Tune-up checks are off "
+        f"because portfolio risk can't be measured: {reason} "
+        "The sector and single-name size limits are still checked.")
+    assert ": Portfolio risk can't be measured" not in cr.tuneup_note(
+        None, [], _COV_UNMEASURED, True)
+
+
+_OPEN = "Portfolio risk can't be measured"
+
+
+def test_coverage_reason_strips_each_opener_variant():
+    cr = _cr()
+    assert cr.coverage_reason(f"{_OPEN}: ANT leaves out 14.3% of the book.") == (
+        "ANT leaves out 14.3% of the book.")
+    assert cr.coverage_reason(f"{_OPEN} yet: not enough price history across the book.") == (
+        "not enough price history across the book.")
+    # the reason's own colons survive; only the opener's colon goes
+    assert cr.coverage_reason(f"{_OPEN}: ANT (14.3% of the book: 9 days) leaves out x.") == (
+        "ANT (14.3% of the book: 9 days) leaves out x.")
+
+
+def test_coverage_reason_none_for_a_non_str_another_opener_or_an_empty_remainder():
+    cr = _cr()
+    for junk in (None, 5, [], {}, b"x"):
+        assert cr.coverage_reason(junk) is None
+    assert cr.coverage_reason("Portfolio risk was measured without some holdings.") is None
+    assert cr.coverage_reason("") is None
+    assert cr.coverage_reason(f"{_OPEN}:") is None
+    assert cr.coverage_reason(f"{_OPEN} yet:   ") is None
+    assert cr.coverage_reason(f"{_OPEN} right now.") is None     # no colon, no opener match
+
+
+def test_coverage_reason_reads_every_real_unmeasured_note():
+    cr = _cr()
+    base = {"state": "unmeasured", "min_returns": 20, "max_unmeasured_pct": 10.0,
+            "unmeasured_pct": 18.0}
+    young = [{"ticker": "ANT", "reason": "short_history", "n_returns": 10, "weight_pct": 18.0}]
+    covs = [
+        dict(base, left_out=young),                                              # over the limit
+        dict(base, left_out=young, unmeasured_pct=5.0),                          # "yet" + left out
+        dict(base, left_out=[]),                                                 # "yet", bare
+        dict(base, left_out=[{"ticker": "ANT", "reason": "no_prices", "weight_pct": 5.0}]),
+    ]
+    for cov in covs:
+        note = risk_window.coverage_note(cov)
+        reason = cr.coverage_reason(note)
+        assert reason and not reason.startswith(_OPEN) and not reason.startswith(":")
+        out = cr.tuneup_note(None, [], cov, True)
+        assert ": Portfolio risk can't be measured" not in out
+        assert out.count(":") == 1 + reason.count(":")     # the leading lead-in colon only
 
 
 def test_tuneup_note_unmeasured_without_a_usable_coverage_note_falls_back():

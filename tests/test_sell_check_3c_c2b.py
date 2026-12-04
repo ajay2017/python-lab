@@ -145,6 +145,41 @@ def test_note_caption_is_guarded_on_the_note_being_a_string():
     assert "_db_tuneup_note" in _APP[j:j + 200]
 
 
+def test_zero_card_path_renders_the_tuneup_heading_above_the_note_caption():
+    """TuneupNoteOrphaned: with no cards the note caption has no heading of its own and
+    would read as part of the monitoring card above it."""
+    tree = _tree()
+    block = _tuneup_if()
+    heads = [n for n in ast.walk(tree) if isinstance(n, ast.If)
+             and "not _db_tuneup" in ast.unparse(n.test)
+             and "🔧 Portfolio Tune-up (0)" in ast.unparse(n)]
+    assert len(heads) == 1
+    head = heads[0]
+    test = ast.unparse(head.test)
+    # guarded on there being no cards AND a non-empty string note
+    assert "not _db_tuneup" in test and "isinstance(_db_tuneup_note, str)" in test
+    assert test.endswith("_db_tuneup_note")
+    # it sits after the cards block and BEFORE the note caption
+    cap = [c for c in _calls(tree, "caption") if "_db_tuneup_note" in ast.unparse(c)][0]
+    assert block.end_lineno < head.lineno <= head.end_lineno < cap.lineno
+    # the heading markup is the cards path's (same container and title styling), static text
+    cards_src = ast.unparse(block)
+    for frag in ("background:#1e293b;border-left:4px solid #64748b;",
+                 "🔧 Portfolio Tune-up (", "standing quality — not time-sensitive"):
+        assert frag in cards_src and frag in ast.unparse(head)
+    assert not any(isinstance(n, ast.JoinedStr) for n in ast.walk(head)), (
+        "a static heading: nothing is interpolated into the HTML sink")
+
+
+def test_no_heading_is_rendered_without_a_note_or_with_cards():
+    src = _APP
+    i = src.index("not _db_tuneup and isinstance(_db_tuneup_note, str) and _db_tuneup_note:")
+    # exactly one zero-card heading site, and the cards path's own heading is unchanged
+    assert src.count("🔧 Portfolio Tune-up (0)") == 1
+    assert src.count('f"🔧 Portfolio Tune-up ({len(_db_tuneup)})</span>"') == 1
+    assert i < src.index("if isinstance(_db_tuneup_note, str) and _db_tuneup_note:")
+
+
 def test_empty_tuneup_with_a_note_renders_no_all_clear_line():
     """Today's empty Tune-up state renders nothing at all. The only count that could read
     as a clear is the Today's Actions chip ("0 Portfolio Tune-up"); with the note set it
@@ -189,11 +224,13 @@ def test_the_unscored_note_is_never_interpolated_unescaped():
 
 
 # ═════════════════════ schema bump ══════════════════════════════════════════════════
-def test_synth_schema_is_51_and_names_the_concentration_list():
+def test_synth_schema_is_52_and_keeps_the_concentration_clause_under_was_51():
+    # 51 -> 52 by sell-check 3C C4b: the C2b clause now sits in the "was 51:" part.
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 51  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 52  # bumped: ")
     assert "concentration" in line.split("; was 50:")[0]
+    assert "; was 51: the memo bundle carries _concentration_recs" in line
     assert "; was 50: Grow Today carries trend_held_pick_cards" in line
 
 

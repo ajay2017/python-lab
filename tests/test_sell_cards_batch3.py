@@ -572,8 +572,8 @@ def test_app_replaces_the_green_set_box_when_only_robinhood_only_positions_remai
 
 
 def test_app_act_header_is_never_the_green_set_header_beside_robinhood_only_positions():
-    seg = _APP[_APP.index("_ro_unchk_on = isinstance(_ro_unchk, dict)"):
-               _APP.index("_act_label}</span>")]
+    _start = _APP.index("_ro_unchk_on = _sc_short is not None")
+    seg = _APP[_start:_APP.index("_safe_html(_act_label)}</span>", _start)]
     i_off = seg.index("if _db_offline:")
     i_act = seg.index("elif _active_act_bucket:")
     i_ro = seg.index("elif _ro_unchk_on:")
