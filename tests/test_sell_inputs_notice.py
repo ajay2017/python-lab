@@ -229,7 +229,11 @@ def test_k4_item():
         "kind": "premortem_unread", "short": "pre-commitment check couldn't run",
         "text": ("The trade journal couldn't be read, so the exit commitments you wrote at each "
                  "buy (the Pre-Mortem triggers) weren't checked today: one that fired would show "
-                 "no card. Refresh the page; if this stays, check your own exit levels.")}]
+                 "no card. The automatic stops couldn't be checked against your buys either: "
+                 "each holding's stop stays at or above yesterday's saved stop where that still "
+                 "applies, otherwise a simpler stop from the last close; one with no usable "
+                 "price history has none (listed separately). Refresh the page; if this stays, "
+                 "check your own exit levels.")}]
 
 
 def test_k4_needs_true_exactly():

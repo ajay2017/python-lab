@@ -6325,6 +6325,37 @@ def load_account_cash() -> dict | None:
         return None
 
 
+def load_account_cash_or_none() -> "dict | None":
+    """Three-state account-cash read: None = couldn't read (no DB / query failed / a row
+    whose `cash_balance` is missing or not a finite number -- garbage is not "no row");
+    {} = read fine, no cash row set yet; else {"cash_balance", "note", "updated_at"}
+    exactly as `load_account_cash` (which is unchanged and still collapses all of these to
+    None). Same query. Never raises."""
+    if not has_db():
+        return None
+    try:
+        rows = (
+            _client().table("account_cash")
+            .select("cash_balance,note,updated_at")
+            .eq("id", 1).limit(1).execute().data
+        )
+        if rows is None:
+            return None
+        if not rows:
+            return {}
+        row = rows[0]
+        bal = float(row.get("cash_balance"))
+        if not math.isfinite(bal):
+            return None
+        return {
+            "cash_balance": bal,
+            "note":         row.get("note"),
+            "updated_at":   row.get("updated_at"),
+        }
+    except Exception:
+        return None
+
+
 def save_account_cash(cash_balance: float, note: str | None = None) -> bool:
     """Upsert the single account-cash row (id=1). USER data → honours the
     read-only viewer guard. Best-effort; swallows failures."""

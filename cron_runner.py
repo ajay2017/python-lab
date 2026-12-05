@@ -107,6 +107,7 @@ from stock_analyzer import macro_read
 from stock_analyzer import morning_email
 from stock_analyzer import trend_hold
 from stock_analyzer import news_feed
+from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
@@ -1027,6 +1028,9 @@ def _run_premarket(now_et, force: bool) -> int:
     # toward TRIM. Silently skips when exit_signals has < 2 days of WATCH history
     # for a ticker; fills in naturally as data accumulates post-2026-07-21 launch.
     velocity_alerts: list[dict] = []
+    # R1-A (VelocityUnread): computed BEFORE the try so a failed read / crash below can say
+    # how many WATCH names lost their acceleration check (none = no alert was possible).
+    _watch_tickers = watchlist_lane_checks.watch_tickers(payload.get("all_deterioration_signals"))
     try:
         from stock_analyzer.exit_velocity import find_accelerating_watches
         from stock_analyzer.constants import (
@@ -1041,13 +1045,12 @@ def _run_premarket(now_et, force: bool) -> int:
         # never a false one) -- this is an observability fix, not a
         # fail-open/fail-closed behavior change.
         _signals_hist = db.load_exit_signals_or_none(days_back=EXIT_VELOCITY_LOOKBACK_DAYS)
-        _watch_tickers = [
-            d.get("ticker") for d in payload.get("all_deterioration_signals", [])
-            if d.get("tier") == "WATCH" and d.get("ticker")
-        ]
         if _signals_hist is None:
             _log("velocity check: exit-signals history read failed -- skipping "
                  "(may miss a real acceleration alert this run).")
+            _vf = watchlist_lane_checks.velocity_failure(_watch_tickers, True)
+            if _vf:
+                failures.append(_vf)
         elif _watch_tickers and not _signals_hist.empty:
             velocity_alerts = find_accelerating_watches(
                 _signals_hist, _watch_tickers,
@@ -1064,6 +1067,9 @@ def _run_premarket(now_et, force: bool) -> int:
             _log("velocity check: no WATCH tickers or insufficient history — skip.")
     except Exception as _ve:
         _log(f"velocity check failed: {str(_ve)[:80]} — continuing without.")
+        _vf = watchlist_lane_checks.velocity_failure(_watch_tickers, False, _ve)
+        if _vf:
+            failures.append(_vf)
 
     # D1: tickers whose deterioration signals were withheld this run (an
     # unaccounted split makes their cost basis unreliable). Must be treated
@@ -2769,6 +2775,11 @@ def _run_scan(now_et, force: bool) -> int:
     # 1c: how the Watchlist part ended (ok / crashed / db_unavailable / transitions_unchecked);
     # the one morning email says so in an amber box instead of going quiet about it.
     _wl_state = morning_email.watchlist_state(_wle_payload, _wle_crashed)
+    # R1-A (WatchlistQuietFailures): a check that couldn't be read and held Ready names out of
+    # the email, or an Enter Now baseline that didn't save, fails the lane (red heartbeat +
+    # failure email), like the crash line above. It changes no email: `failures` is read only
+    # by the lane's failure notice.
+    failures.extend(watchlist_lane_checks.lane_failures(_wle_payload, _wle_crashed))
 
     # ── Daily new-position budget (cap the SUM of a day's new buys) ─────────
     # EMAILED = the sizes this run pushes: the #1 pick (the only Go pick whose

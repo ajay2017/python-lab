@@ -66,7 +66,9 @@ def test_all_cached_run_discloses_partial():
     d = nf.brief_news_disclosure(st)
     assert d["level"] == "partial" and "(A, B, C, D, E, …)" in d["text"]
     few = nf.feed_state({t: {"news_status": "cached"} for t in "ABCD"})
-    assert nf.brief_news_disclosure(few) is None
+    # NewsPartialUnderFive: 1-4 unavailable names now get their own partial line
+    # (tests/test_news_partial_few.py pins the text).
+    assert nf.brief_news_disclosure(few)["level"] == "partial"
 
 
 def test_home_feed_state_merges_and_never_raises():

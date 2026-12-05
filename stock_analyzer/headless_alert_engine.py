@@ -1305,7 +1305,15 @@ def compute_watchlist_entries(
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
     "earnings_unknown": [...], "trend_unread": [...]},
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
-    "gate_ledger_rows": [...]}.
+    "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
+    "enter_now_capture_error": str | None}.
+
+    `entries_unchecked` (R1-A): the reads that failed and held the whole email-eligible set
+    out this run, in the fixed order "prior_ready_list", "sell_calls", "trades" ([] = all
+    read; None = the checks never ran, an early return). `n_ready_new` = the Ready names that
+    would have been emailed had every check read (not held, not a scanner-Go pick, not under a
+    protective call or sold today where those reads worked); `enter_now_capture_error` = why today's Enter Now baseline did not save.
+    The cron fails the lane on them (`watchlist_lane_checks.lane_failures`).
 
     `entry_context` (shared-entry-check chunk 5): compute_morning_picks'
     `entry_context` -- {"market_context", "macro_events", "trend_state"} -- so both
@@ -1405,12 +1413,15 @@ def compute_watchlist_entries(
         return {"entries": None, "built_at": built_at,
                 "errors": errors or ["watchlist could not be read from Supabase"],
                 "reason": "db_unavailable", "gate_degraded": False,
-                "still_ready": None}
+                "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
+                "enter_now_capture_error": None}
     watchlist = [str(t).strip().upper() for t in watchlist if str(t).strip()]
     if not watchlist:
         return {"entries": [], "built_at": built_at, "errors": [], "reason": None,
                 "gate_degraded": False, "still_ready": [],
-                "earnings_states": earnings_states_summary({})}
+                "earnings_states": earnings_states_summary({}),
+                "entries_unchecked": None, "n_ready_new": 0,
+                "enter_now_capture_error": None}
 
     # Held-ticker set — read directly, decoupled from the heavier bundle/
     # port_df build below. D-C's held-exclusion is a hard invariant (a wrong
@@ -1426,7 +1437,8 @@ def compute_watchlist_entries(
     if holdings_df is None:
         return {"entries": None, "built_at": built_at, "errors": errors,
                 "reason": "db_unavailable", "gate_degraded": False,
-                "still_ready": None}
+                "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
+                "enter_now_capture_error": None}
     held_set = (
         {str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()}
         if not holdings_df.empty and "Ticker" in holdings_df.columns else set()
@@ -1743,6 +1755,7 @@ def compute_watchlist_entries(
     # above), so grading coverage doesn't depend on a Watchlist visit on
     # cron-only days, and tomorrow's transition diff always has today's
     # baseline regardless of what's emailed today.
+    _capture_error: "str | None" = None
     try:
         # bundle_map is load-bearing here, not a nicety: save_recommendations
         # upserts ON CONFLICT DO NOTHING with no UPDATE path anywhere, so the
@@ -1755,8 +1768,10 @@ def compute_watchlist_entries(
             _save_result = db.save_recommendations(_rows)
             if _save_result.get("error"):
                 errors.append(f"enter_now rec-log save error: {_save_result['error']}")
+                _capture_error = str(_save_result["error"])
     except Exception as e:
         errors.append(f"enter_now rec-log capture failed: {e}")
+        _capture_error = str(e) or type(e).__name__
 
     # D-B: transition-only — diff the EMAIL-ELIGIBLE set (not the raw capture
     # set) against the prior trading day's recorded enter_now set. A failed
@@ -1964,9 +1979,35 @@ def compute_watchlist_entries(
             _still_ready = None
             errors.append(f"still-ready list failed ({e})")
 
+    # WatchlistQuietFailures: typed so the cron fails the lane without parsing `errors`.
+    # `entries_unchecked` = the reads that failed and held the WHOLE email-eligible set out
+    # (fixed order); `n_ready_new` = the Ready names that would have been emailed had every
+    # check read (see the docstring), i.e. what a failed check can have held out. Additive; changes no send or capture decision.
+    # NOTE the "trades" code cannot fire in production: an unreadable journal makes
+    # `sold_today` None AND `trades_read` False, so the shared entry check holds every name
+    # (ENTRY_HELD / trades_unread), `qualifying` is empty and `_n_ready_new` is 0; the lane is
+    # already reddened by `journal_read.failure_line`. Kept as a backstop, not live coverage.
+    _entries_unchecked = [code for code, failed in (
+        ("prior_ready_list", prior_tickers is None),
+        ("sell_calls", protective_check_failed),
+        ("trades", sold_today is None),
+    ) if failed]
+    # `n_ready_new` = the Ready names that WOULD have been emailed had every check read:
+    # not held, not a scanner-Go pick, not under a protective call (when that read worked),
+    # not sold today (when that read worked). A name another rule already kept out is not
+    # something a failed check held out.
+    _n_ready_new = sum(
+        1 for c in qualifying
+        if (_tk := str(c.get("ticker", "")).upper()) not in held_set
+        and _tk not in scanner_go
+        and (protective_check_failed or _tk not in protective_tickers)
+        and (sold_today is None or _tk not in sold_today))
+
     return {
         "entries": new_entries, "built_at": built_at, "errors": errors,
         "reason": None, "gate_degraded": gate_degraded,
+        "entries_unchecked": _entries_unchecked, "n_ready_new": _n_ready_new,
+        "enter_now_capture_error": _capture_error,
         "still_ready": _still_ready,
         "fit_read": fit_read, "beta_read": beta_read,
         "fit_state": _fit_state, "checks_held": _checks_held,

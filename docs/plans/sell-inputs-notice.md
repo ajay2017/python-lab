@@ -59,7 +59,7 @@ Order (relative order of today's kinds is kept, so existing pins hold): `holding
 - **Verified gap:** `detect_premortem_triggers` returns `[]` when `trades_df` is None or empty (`premortem_monitor.py` ~228-229; call at `daily_briefing.py` ~5213). The premortem card is a high-priority Act Today item (~3693-3714), and nothing discloses the gap.
 - **Source:** new always-present Brief key `premortem_unread = _trades_unread and port_df has rows`. The existing `_trades_unread` (~5228-5229) folds both the app shape and the cron shape. The legacy shape (None, False) stays False.
 - **short:** "pre-commitment check couldn't run"
-- **text:** "The trade journal couldn't be read, so the exit commitments you wrote at each buy (the Pre-Mortem triggers) weren't checked today: one that fired would show no card. Refresh the page; if this stays, check your own exit levels."
+- **text:** "The trade journal couldn't be read, so the exit commitments you wrote at each buy (the Pre-Mortem triggers) weren't checked today: one that fired would show no card. Refresh the page; if this stays, check your own exit levels." **Changed 2026-12-05 (R1-A, HeldStopBasisJournalUnread):** a second sentence now reads "The automatic stops couldn't be checked against your buys either: each holding's stop stays at or above yesterday's saved stop where that still applies, otherwise a simpler stop from the last close; one with no usable price history has none (listed separately)."
 - **Cron:** not applicable. The lanes never run premortem, and an unread journal is already red there (`journal_read.failure_line`).
 
 **K5 `deterioration_benchmark_stale`** (U3 = yes; DetSpy6moBarAge disclosure only, exits unchanged).

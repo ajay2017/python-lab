@@ -86,7 +86,7 @@ def _run_watchlist_entries(
     watchlist_side_effect=None, holdings_side_effect=None, bundle=None,
     exit_signals_side_effect=None, trades_df=_UNSET, trades_side_effect=None,
     entry_context=None, ctx_log=None, load_gate_holds=_UNSET,
-    load_bundle_fn=None,
+    load_bundle_fn=None, save_side_effect=None,
 ):
     cards = cards if cards is not None else {t: _wl_card(t) for t in watchlist}
     ctx = ctx if ctx is not None else {
@@ -138,7 +138,7 @@ def _run_watchlist_entries(
          patch("stock_analyzer.headless_alert_engine.db.load_exit_signals_or_none",
                return_value=exit_signals_df, side_effect=exit_signals_side_effect), \
          patch("stock_analyzer.headless_alert_engine.db.save_recommendations",
-               side_effect=lambda rows: {"attempted": len(rows), "saved": len(rows), "error": None}) as save_mock, \
+               side_effect=save_side_effect or (lambda rows: {"attempted": len(rows), "saved": len(rows), "error": None})) as save_mock, \
          patch("stock_analyzer.headless_alert_engine.is_trading_day", return_value=True), \
          patch("stock_analyzer.headless_alert_engine._live_entry_context",
                side_effect=_fake_live_ctx), \

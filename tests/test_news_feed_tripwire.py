@@ -455,7 +455,8 @@ def _run_pm_dedup(monkeypatch, feed, *, row8_date=None, exit_ok=True, notify_ok=
         return {}
 
     monkeypatch.setattr(cr, "compute_protective_alerts", lambda **_k: payload)
-    monkeypatch.setattr(cr.db, "load_exit_signals_or_none", lambda **_k: None)
+    # readable, empty history: an unreadable one with a WATCH name now fails the lane (R1-A)
+    monkeypatch.setattr(cr.db, "load_exit_signals_or_none", lambda **_k: pd.DataFrame())
     monkeypatch.setattr(cr.db, "load_alert_state", _load)
     monkeypatch.setattr(cr.db, "save_alert_state",
                         lambda *a, **k: saves.append(k.get("row_id")) or True)

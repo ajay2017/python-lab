@@ -1,0 +1,89 @@
+"""Lane-failure decisions for sell / safety checks that used to go quiet on a failed read
+(R1-A A1: WatchlistQuietFailures x3 + VelocityUnread).
+
+Pure. Each function turns a typed payload (or a plain flag) into the failure line the cron
+appends to its lane's `failures` list: red heartbeat plus the existing failure email, the
+same rule as WatchlistComputeGreen. Appending a failure never changes whether a normal
+email is sent or what it says; these lines are read only by the lane's failure notice.
+Never raises; a malformed input reads as "no failure line" rather than a crash.
+
+`lane_failures` -- scan lane, over `headless_alert_engine.compute_watchlist_entries`'
+payload:
+  - `entries_unchecked`: the checks that failed and so held the WHOLE email-eligible set
+    out of the morning email (None = the checks never ran, handled elsewhere).
+  - `n_ready_new`: how many Ready names were not already held (what a failed check can
+    have held out); 0 means nothing could be held out, so no failure.
+  - `enter_now_capture_error`: why today's Enter Now baseline did not save, so
+    tomorrow's "newly Ready" list may repeat today's names.
+`velocity_failure` -- premarket lane's acceleration check over WATCH names.
+"""
+from __future__ import annotations
+
+# Payload code -> the words the failure line uses. A code not listed prints as itself.
+# NOTE: "trades" cannot fire in production today. An unreadable journal makes the shared
+# entry check hold every name (ENTRY_HELD / trades_unread), so no name is Ready,
+# `n_ready_new` is 0 and `lane_failures` returns []; the lane is already reddened by
+# `journal_read.failure_line`. The label stays as a backstop, not live coverage.
+_UNCHECKED_LABELS = {
+    "prior_ready_list": "yesterday's Ready list",
+    "sell_calls": "today's sell calls",
+    "trades": "today's trades",
+}
+
+_CAPTURE_ERR_MAX = 120      # display truncation only, not a decision value
+_CRASH_MSG_MAX = 80         # display truncation only, not a decision value
+
+
+def lane_failures(wle_payload, crashed: bool) -> list[str]:
+    """Failure lines for the scan lane's Watchlist step. [] for a crashed run (the crash
+    line already covers it), a non-dict payload, or a payload whose checks never ran."""
+    try:
+        if crashed or not isinstance(wle_payload, dict):
+            return []
+        out: list[str] = []
+        unchecked = wle_payload.get("entries_unchecked")
+        n = wle_payload.get("n_ready_new")
+        if (isinstance(unchecked, list) and unchecked
+                and isinstance(n, int) and not isinstance(n, bool) and n > 0):
+            what = ", ".join(_UNCHECKED_LABELS.get(c, str(c)) if isinstance(c, str) else str(c)
+                             for c in unchecked)
+            out.append(f"watchlist_entries_unchecked -- could not read {what}; "
+                       f"{n} Ready name(s) were held out of the morning email this run")
+        err = wle_payload.get("enter_now_capture_error")
+        if isinstance(err, str) and err:
+            out.append(f"enter_now_capture_failed -- {err[:_CAPTURE_ERR_MAX]}; "
+                       "tomorrow's newly Ready list may repeat today's names")
+        return out
+    except Exception:
+        return []
+
+
+def watch_tickers(signals) -> list:
+    """Tickers of the WATCH-tier rows in the payload's `all_deterioration_signals`.
+    A None / non-list reads as []; a malformed row is skipped."""
+    try:
+        if not isinstance(signals, list):
+            return []
+        return [d.get("ticker") for d in signals
+                if isinstance(d, dict) and d.get("tier") == "WATCH" and d.get("ticker")]
+    except Exception:
+        return []
+
+
+def velocity_failure(watch_tickers, signals_hist_is_none: bool, exc=None) -> "str | None":
+    """The failure line for the premarket velocity check, or None. With no WATCH names no
+    acceleration alert was possible, so a failed read is log-only. A crash outranks the
+    unread flag."""
+    try:
+        n = len(watch_tickers) if isinstance(watch_tickers, (list, tuple)) else 0
+        if n == 0:
+            return None
+        tail = f"acceleration alerts for {n} WATCH name(s) may be missing this run"
+        if exc is not None:
+            return (f"velocity_check_crashed -- {type(exc).__name__}: "
+                    f"{str(exc)[:_CRASH_MSG_MAX]}; {tail}")
+        if signals_hist_is_none:
+            return f"velocity_check_unread -- the exit-signals history could not be read; {tail}"
+        return None
+    except Exception:
+        return None

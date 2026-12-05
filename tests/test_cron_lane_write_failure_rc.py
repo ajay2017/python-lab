@@ -44,9 +44,21 @@ def _pm_payload(**overrides):
     return payload
 
 
-def _run_pm(monkeypatch, payload, *, exit_ok=True, targets_ok=True, history_ok=True):
+_EMPTY_HIST = object()
+
+
+def _run_pm(monkeypatch, payload, *, exit_ok=True, targets_ok=True, history_ok=True,
+            signals_hist=_EMPTY_HIST):
     monkeypatch.setattr(cr, "compute_protective_alerts", lambda **_k: payload)
-    monkeypatch.setattr(cr.db, "load_exit_signals_or_none", lambda **_k: None)
+
+    # Default: a READABLE, empty history (not None): with a WATCH name in the payload an
+    # unreadable one now fails the lane (R1-A VelocityUnread,
+    # tests/test_watchlist_lane_checks.py, which passes None or an exception here).
+    def _hist(**_k):
+        if isinstance(signals_hist, Exception):
+            raise signals_hist
+        return pd.DataFrame() if signals_hist is _EMPTY_HIST else signals_hist
+    monkeypatch.setattr(cr.db, "load_exit_signals_or_none", _hist)
     monkeypatch.setattr(cr.db, "load_alert_state", lambda *_a, **_k: {})
     saved_state = []
     monkeypatch.setattr(cr.db, "save_alert_state",

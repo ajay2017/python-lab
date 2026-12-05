@@ -5101,10 +5101,11 @@ def build_daily_briefing(
                      leaves every existing output byte-identical.
     news_feed:       optional `news_feed.feed_state()` result (news-feed-restore
                      chunk 3b). Disclosure-only: never read by any gate here.
-                     When it shows an outage or partial outage the result gains
-                     `news_feed_disclosure` ({"level", "text"}) for the Home
-                     banner; otherwise (None, ok, thin) the key is absent and
-                     the output is byte-identical to a build without it.
+                     When it shows an outage, or a partial line for ANY unavailable
+                     name (one to four names are named; five or more are counted),
+                     the result gains `news_feed_disclosure` ({"level", "text"}) for
+                     the Home banner; otherwise (None, or no unavailable name) the key
+                     is absent and the output is byte-identical to a build without it.
     risk_coverage:   optional (RiskListwiseYoung C4) the `coverage` dict of the
                      same book-risk build `fragility` came from; read only to
                      word the `risk_off_unchecked` disclosure. Never read by a

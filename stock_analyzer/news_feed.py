@@ -256,8 +256,10 @@ def brief_news_disclosure(state) -> dict | None:
 
     {"level": "outage" | "partial", "text": ...} when the Brief's news checks
     (Act critical-news, Review warning-news, Grow negative-news skip) did not
-    really run; None when the feed is healthy, too thin to call, or the state
-    is None / malformed (couldn't check -> never claim an outage). Never raises.
+    really run; a partial line shows for ANY unavailable name (under
+    NEWS_FEED_OUTAGE_MIN_TICKERS it names each one, at or over it the first few).
+    None when the feed is healthy or the state is None / malformed (couldn't
+    check -> never claim an outage). Never raises.
     """
     try:
         if not isinstance(state, dict):
@@ -284,6 +286,18 @@ def brief_news_disclosure(state) -> dict | None:
                 f"{len(unavailable)} names ({shown}); for those names the "
                 "critical-news / warning-news checks and Grow Today's "
                 "negative-news Skip did not run.")}
+        if unavailable:
+            # NewsPartialUnderFive: below the outage minimum a few names can still have
+            # lost the news checks; name every one (at most NEWS_FEED_OUTAGE_MIN_TICKERS - 1).
+            _skip = ("the critical-news / warning-news checks and Grow Today's "
+                     "negative-news Skip did not run")
+            if len(unavailable) == 1:
+                return {"level": "partial", "text": (
+                    f"📰 News couldn't be checked for {unavailable[0]} this run, so "
+                    f"{_skip} on it.")}
+            return {"level": "partial", "text": (
+                f"📰 News couldn't be checked for {len(unavailable)} names this run "
+                f"({', '.join(unavailable)}), so {_skip} on them.")}
         return None
     except Exception:
         return None
