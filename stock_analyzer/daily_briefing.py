@@ -440,7 +440,7 @@ def _portfolio_tuneup(risk_recs: list | None,
     settles them on Home against the live Act Today view's sell sizes, with a visible
     line. The beta card carries `subject` (the name its text sells, risk_advisor's
     `beta_levers.trim.ticker`, which skips names bought today; not `root_tickers[0]`) and
-    `trim_shares` (the 50% trim in whole shares; None = unknown). The Sharpe card names no
+    `trim_shares` (the beta card's trim in whole shares; None = unknown). The Sharpe card names no
     subject: its chips are every root ticker.
 
     EW C3 (docs/plans/earnings-week-trim-c3-spec.md): a single_name_concentration

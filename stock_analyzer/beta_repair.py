@@ -25,7 +25,7 @@ callers distinguish the two by checking the OTHER inputs (current_beta,
 current_value, etc.) for None first, per the house None-vs-empty sentinel
 contract (see CLAUDE.md's coordination-pattern section).
 
-`expected_beta_after_trim` generalizes the inline 50%-of-top-contributor trim
+`expected_beta_after_trim` generalizes the inline fixed-fraction (then 50%) trim
 formula that lived in risk_advisor.py's beta rec (the "(beta - w*b*f)/(1-w*f)"
 comment) -- that call site now imports this function rather than forking the
 arithmetic a second time. `expected_beta_after_add` (the additive counterpart)
@@ -100,7 +100,7 @@ def expected_beta_after_trim(
 
     Formula: (B - f*b) / (1 - f), where f = book_fraction_sold, b = position_beta.
     This is risk_advisor.py's original inline trim math, generalized: the
-    caller no longer hardcodes "sell 50% of the top contributor" -- it can
+    caller no longer hardcodes one sell fraction of the top contributor -- it can
     ask "what if I sold X% of the book from this position instead."
 
     Returns None for any None/NaN input, `book_fraction_sold` outside [0, 1),

@@ -14,6 +14,7 @@ from datetime import date
 PORTFOLIO_BETA_TARGET   = 1.0    # baseline equity-portfolio target
 PORTFOLIO_BETA_ELEVATED = 1.3    # soft warning above this
 PORTFOLIO_BETA_CEILING  = 1.4    # hard breach above this — institutional ceiling
+BETA_TRIM_MAX_FRACTION = 0.50   # Tune-up beta card: sell at most this share of the top contributor (BetaTrimOvershoot 2026-12-04: the card sells the smaller of this and what reaches PORTFOLIO_BETA_ELEVATED)
 
 # ── Young holdings in the book's risk numbers (risk_window.py) ───────────────
 # Owner decision 2026-11-25 (docs/plans/risk-young-holding.md, RiskListwiseYoung):

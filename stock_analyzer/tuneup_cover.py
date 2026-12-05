@@ -1,11 +1,12 @@
 """Gate module: settles the 🔧 Tune-up beta / Sharpe trim cards against the live Act Today
 sell sizes (BriefSkipSizeBlind B-C3, docs/plans/brief-skip-size-blind-b3-spec.md).
 
-The beta card ("Sell 50% of X: portfolio beta drops ...") and the Sharpe card (the drag
+The beta card ("Sell ≈N% of X: portfolio beta drops ..."; the sale that reaches the beta
+target, at most BETA_TRIM_MAX_FRACTION of the name) and the Sharpe card (the drag
 names, "trim 40-50%" under conditions) are the two Tune-up types that name a concrete
 TRIM target, so they can restate a sale Act Today already makes (both rank the high-beta
 names). They used to be filtered at BUILD time against any non-news card on the name,
-silently and whatever its size (a Watch, or a 1-share Act sell, hid "Sell 50% of X"),
+silently and whatever its size (a Watch, or a 1-share Act sell, hid the beta card),
 and a stop breach that later recovered kept the card hidden. They now pass the build
 intact (`daily_briefing._portfolio_tuneup`) and are settled here, on Home, against the
 Act Today VIEW's cover map (`act_sell_cover.view_sell_cover`), the same pattern as
@@ -45,9 +46,10 @@ _BETA = "beta"
 _SHARPE = "sharpe"
 
 
-# The beta card asks for a fixed 50% of the name, so after the Act sale it is not
-# "re-sized" (that ending fits a trim to a ceiling): it is re-checked against the new
-# book's beta, and only shows again if beta is still high (Opus review 2026-11-26).
+# The beta card asks for the target-reaching size of the name (capped at
+# BETA_TRIM_MAX_FRACTION), so after the Act sale it is not "re-sized" (that ending fits a
+# trim to a ceiling): it is re-checked against the new book's beta, and only shows again
+# if beta is still high (Opus review 2026-11-26).
 _BETA_AFTER = ("once that sale is logged, the beta card is re-checked against your new "
                "book's beta, so it is not a second sale on top of it.")
 

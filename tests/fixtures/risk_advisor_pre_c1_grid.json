@@ -170,15 +170,17 @@
      "trim": {
       "ticker": "AAA",
       "position_beta": 1.9,
-      "dollars_50pct": 5000,
-      "new_beta_50pct": 2.01,
+      "trim_dollars": 5000,
+      "new_beta_after": 2.01,
+      "sell_fraction": 0.5,
+      "reaches_target": false,
       "market_value": 10000.0,
       "dollars_to_target": 116666.67,
       "within_position": false
      }
     },
-    "recommendation": "Sell 50% of **AAA** (\u2248$5,000): portfolio beta drops **2.00 \u2192 2.01** (saving \u2248$-100 in a 10% correction). Reaching the full 1.3 target needs more than AAA alone can supply \u2014 a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
-    "expected_outcome": "Trimming 50% of **AAA** reduces portfolio beta from 2.00 to **2.01** \u2014 saving \u2248$-100 in a 10% correction and \u2248$-200 in a 20% bear market. Full reduction to target 1.3 eliminates \u2248$7,000 / \u2248$14,000 of extra loss in 10% / 20% corrections.",
+    "recommendation": "Sell \u224850% of **AAA** (50 sh, \u2248$5,000): portfolio beta drops **2.00 \u2192 2.01** (saving \u2248$-100 in a 10% correction). Reaching the full 1.3 target needs more than AAA alone can supply \u2014 a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+    "expected_outcome": "Trimming \u224850% of **AAA** reduces portfolio beta from 2.00 to **2.01** \u2014 saving \u2248$-100 in a 10% correction and \u2248$-200 in a 20% bear market. Full reduction to target 1.3 eliminates \u2248$7,000 / \u2248$14,000 of extra loss in 10% / 20% corrections.",
     "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta \u2014 it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility."
    },
    {
@@ -1016,15 +1018,17 @@
      "trim": {
       "ticker": "OLDCO",
       "position_beta": 1.8,
-      "dollars_50pct": 5000,
-      "new_beta_50pct": 1.91,
+      "trim_dollars": 5000,
+      "new_beta_after": 1.91,
+      "sell_fraction": 0.5,
+      "reaches_target": false,
       "market_value": 10000.0,
       "dollars_to_target": 120000.0,
       "within_position": false
      }
     },
-    "recommendation": "Sell 50% of **OLDCO** (\u2248$5,000): portfolio beta drops **1.90 \u2192 1.91** (saving \u2248$-100 in a 10% correction). Reaching the full 1.3 target needs more than OLDCO alone can supply \u2014 a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
-    "expected_outcome": "Trimming 50% of **OLDCO** reduces portfolio beta from 1.90 to **1.91** \u2014 saving \u2248$-100 in a 10% correction and \u2248$-200 in a 20% bear market. Full reduction to target 1.3 eliminates \u2248$6,000 / \u2248$12,000 of extra loss in 10% / 20% corrections.",
+    "recommendation": "Sell \u224850% of **OLDCO** (50 sh, \u2248$5,000): portfolio beta drops **1.90 \u2192 1.91** (saving \u2248$-100 in a 10% correction). Reaching the full 1.3 target needs more than OLDCO alone can supply \u2014 a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+    "expected_outcome": "Trimming \u224850% of **OLDCO** reduces portfolio beta from 1.90 to **1.91** \u2014 saving \u2248$-100 in a 10% correction and \u2248$-200 in a 20% bear market. Full reduction to target 1.3 eliminates \u2248$6,000 / \u2248$12,000 of extra loss in 10% / 20% corrections.",
     "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta \u2014 it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility."
    },
    {

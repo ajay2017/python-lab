@@ -386,7 +386,7 @@ def test_build_daily_briefing_no_longer_computes_an_acted_set_for_the_tuneup():
     assert "_TUNEUP_TRIM_DRIVER_TYPES" not in src and "_TUNEUP_PRIMARY_ANCHORED_TYPES" not in src
 
 def test_beta_note_says_re_checked_not_re_sized():
-    # The beta card is a fixed "Sell 50%": after the Act sale it is re-checked against
+    # The beta card is a trim to the beta target, not to a ceiling: after the Act sale it is re-checked against
     # the new book's beta, never "re-sized" like a ceiling trim (Opus review 2026-11-26).
     for state in (asc.STATE_PARTIAL, asc.STATE_UNKNOWN):
         note = asc.cover_note(state, "AAA", "beta trim", tail=tc._BETA_AFTER)

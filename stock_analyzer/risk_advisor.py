@@ -16,6 +16,7 @@ from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import concentration_recs as _concentration_recs
 from stock_analyzer.beta_repair import dollars_to_target_trim, expected_beta_after_trim
 from stock_analyzer.constants import (
+    BETA_TRIM_MAX_FRACTION,
     DEFENSIVE_DIVERSIFIER_MIN_PCT,
     DEFENSIVE_DIVERSIFIER_MAX_PCT,
     DRAWDOWN_CONTRIB_MAX,
@@ -57,6 +58,33 @@ def _beta_ok(val):
         return None if (f != f) else f
     except (TypeError, ValueError):
         return None
+
+
+def capped_beta_reads_just_above_target(
+    current_beta, book_fraction, position_beta, shown_beta, target,
+) -> bool:
+    """True when a CAPPED trim's headline beta must read "just above the target".
+
+    The capped sale does not reach the target, but its new beta is rounded to 2 decimals:
+    a true 1.3025 shows as "1.30", which reads as reaching a 1.3 target. This is True when
+    the rounded `shown_beta` is at or below `target` while the unrounded figure
+    (`(B - f*b) / (1 - f)`, the beta_repair.expected_beta_after_trim formula before its
+    rounding) is still above it. False for any missing / out-of-range input."""
+    try:
+        f, b, pb = float(book_fraction), float(current_beta), float(position_beta)
+        shown, t = float(shown_beta), float(target)
+    except (TypeError, ValueError):
+        return False
+    if not all(math.isfinite(v) for v in (f, b, pb, shown, t)) or f < 0 or f > 0.999:
+        return False
+    return shown <= t < (b - f * pb) / (1 - f)
+
+
+def sell_pct_label(fraction) -> str:
+    """The share of the position a to-target trim sells, for text: "≈N%", or "<1%" when a
+    non-zero sale rounds to 0 (never "≈0%")."""
+    pct = round(float(fraction) * 100)
+    return "<1%" if pct < 1 and float(fraction) > 0 else f"≈{pct}%"
 
 
 def build_risk_advisor_recommendations(
@@ -214,8 +242,10 @@ def build_risk_advisor_recommendations(
                 trim_row = _cand
                 break
 
-            # Compute exact new portfolio beta after selling 50% of the top
-            # (same-day-BUY-excluded) contributor. Formula:
+            # Compute exact new portfolio beta after selling the card's trim of the top
+            # (same-day-BUY-excluded) contributor: the smaller of BETA_TRIM_MAX_FRACTION of
+            # the position and the amount that reaches the target (BetaTrimOvershoot
+            # 2026-12-04). Formula:
             # new_beta = (beta - w_i × b_i × f) / (1 - w_i × f)
             # where w_i is weight as fraction and f is the sell fraction —
             # generalized in beta_repair.expected_beta_after_trim so this
@@ -223,46 +253,9 @@ def build_risk_advisor_recommendations(
             # the 0.3 floor are call-site-specific and stay here.
             if trim_row is not None:
                 _tw   = trim_row["weight"] / 100              # weight as fraction
-                _tb   = trim_row["value"]                       # position beta
-                _tf   = 0.50                                    # sell 50%
-                # Guard against w_i × f → 1 (would remove >99.9% of portfolio).
-                # Explicit if/else replaces a fragile `and/or` ternary that could
-                # return the wrong branch if `beta` were ever falsy.
-                if _tw * _tf > 0.999:
-                    _new_beta = beta
-                else:
-                    _new_beta = expected_beta_after_trim(
-                        current_beta=beta, book_fraction_sold=_tw * _tf, position_beta=_tb,
-                    )
-                    # Cannot actually be None here: beta/_tb are both confirmed
-                    # non-None above and _tw*_tf <= 0.999 by construction (the
-                    # only other None-producing guards inside
-                    # expected_beta_after_trim) — this is belt-and-braces, not
-                    # a real code path.
-                    if _new_beta is None:
-                        _new_beta = beta
-                _new_beta    = round(max(float(_new_beta), 0.3), 2)
-                _beta_drop   = round(beta - _new_beta, 2)
-                _trim_dollar = round(trim_row["market_value"] * _tf)
-                # BriefSkipSizeBlind B-C3: the 50% trim the card's text names, in whole
-                # shares (floor, never round up); None = unknown (no usable price).
-                # 0 = a sub-share position: the card sizes no trade. Sized from the
-                # SHARE COUNT, never from the dollar figure above: that is rounded to
-                # whole dollars first, so floor(round(mv / 2) / price) can come out one
-                # share short (2 sh @ $271.10 -> 0), and a 0 / short need would read as
-                # covered by a smaller Act sell (Opus review 2026-11-26). Same floor as
-                # the Act sells it is compared with (trim_sizing.fraction_trim_shares).
-                _beta_px     = tr_map[trim_ticker]["price"]
-                _beta_sh     = tr_map[trim_ticker].get("shares") or 0.0
-                if not (_beta_px is not None and np.isfinite(_beta_px) and _beta_px > 0):
-                    _beta_trim_shares = None
-                elif _beta_sh > 0:
-                    _beta_trim_shares = _trim_sizing.fraction_trim_shares(_beta_sh, _tf * 100)
-                else:
-                    _beta_trim_shares = int(math.floor(
-                        trim_row["market_value"] * _tf / _beta_px + 1e-9))
-                _saved_10    = round(_beta_drop * pv * 0.10)
-                _saved_20    = round(_beta_drop * pv * 0.20)
+                _tb   = trim_row["value"]                       # position beta (rounded: labels)
+                _tb_raw = tr_map[trim_ticker]["beta"]           # unrounded: all the math below
+                _cap_f = BETA_TRIM_MAX_FRACTION                 # most of the position the card sells
 
                 # Honest "what would it take to reach target" figure — replaces
                 # the previous "adding 8-10% reaches target 1.3" claim, which
@@ -270,9 +263,11 @@ def build_risk_advisor_recommendations(
                 # defensive beta only reaches ~1.76, not 1.3; reaching 1.3 that
                 # way needs ~83% of the book). Computed from data already in
                 # tr_map (no assumed candidate beta) — trimming FURTHER into
-                # the SAME position, using its own real beta.
+                # the SAME position, using its own real beta. Computed BEFORE the
+                # sell fraction is chosen: the card sells this amount when it is
+                # within the cap, so the sizing below reads it.
                 _full_trim_dollar = dollars_to_target_trim(
-                    current_beta=beta, current_value=pv, target=target, position_beta=_tb,
+                    current_beta=beta, current_value=pv, target=target, position_beta=_tb_raw,
                 )
                 _full_trim_within_position = (
                     _full_trim_dollar is not None
@@ -282,6 +277,126 @@ def build_risk_advisor_recommendations(
                 if _full_trim_dollar is not None and _full_trim_within_position:
                     _full_trim_pct = round(_full_trim_dollar / trim_row["market_value"] * 100)
 
+                # BetaTrimOvershoot: size the trim at the smaller of the cap and the
+                # target-reaching amount, rounded UP to whole shares so it still reaches
+                # the target. The cap is judged on whole shares (the floored cap count),
+                # inclusive: a target that needs exactly the capped share count is a
+                # to-target trim; one share more is the capped trim (and the card then
+                # says the full target needs more).
+                _beta_px     = tr_map[trim_ticker]["price"]
+                _beta_sh     = tr_map[trim_ticker].get("shares") or 0.0
+                _px_ok       = _beta_px is not None and np.isfinite(_beta_px) and _beta_px > 0
+                _mv          = trim_row["market_value"]
+                _to_target   = False
+                _sold_dollars = None             # whole-share dollars the card sells (None = by weight)
+                _tf          = _cap_f
+                _beta_trim_shares = None
+                _within      = _full_trim_dollar is not None and _full_trim_within_position
+                # whole shares that reach the target (rounded UP), when a price is usable
+                _n_target = (max(1, int(math.ceil(_full_trim_dollar / _beta_px - 1e-9)))
+                             if (_within and _px_ok) else None)
+                if _within:
+                    if _px_ok and _beta_sh > 0:
+                        if _n_target <= _trim_sizing.fraction_trim_shares(_beta_sh, _cap_f * 100):
+                            _to_target = True
+                            _tf = _n_target / _beta_sh          # the fraction actually sold
+                            _beta_trim_shares = _n_target
+                            _sold_dollars = _n_target * _beta_px
+                    elif _px_ok:                                 # share count unknown
+                        # the whole-share amount must itself fit under the cap, else the card
+                        # falls through to the capped trim (a share dearer than the position
+                        # can never be a to-target sale)
+                        if _n_target * _beta_px <= _mv * _cap_f + 1e-9:
+                            _to_target = True
+                            _beta_trim_shares = _n_target
+                            _sold_dollars = _n_target * _beta_px
+                            _tf = _sold_dollars / _mv
+                    elif _full_trim_dollar <= _mv * _cap_f:      # no usable price: shares unknown
+                        _to_target = True
+                        _sold_dollars = _full_trim_dollar
+                        _tf = _full_trim_dollar / _mv
+                if not _to_target:
+                    # BriefSkipSizeBlind B-C3: the capped trim the card's text names, in whole
+                    # shares (floor, never round up); None = unknown (no usable price).
+                    # 0 = a sub-share position: the card sizes no trade. Sized from the
+                    # SHARE COUNT, never from the dollar figure: that is rounded to
+                    # whole dollars first, so floor(round(mv * cap) / price) can come out one
+                    # share short (2 sh @ $271.10 -> 0), and a 0 / short need would read as
+                    # covered by a smaller Act sell (Opus review 2026-11-26). Same floor as
+                    # the Act sells it is compared with (trim_sizing.fraction_trim_shares).
+                    if not _px_ok:
+                        _beta_trim_shares = None
+                    elif _beta_sh > 0:
+                        _beta_trim_shares = _trim_sizing.fraction_trim_shares(_beta_sh, _tf * 100)
+                    else:
+                        _beta_trim_shares = int(math.floor(_mv * _tf / _beta_px + 1e-9))
+                    # BetaTrimOvershoot round 2: the capped headline prices the WHOLE shares it
+                    # names (trim_shares x price), so its dollars and its new beta describe
+                    # trim_shares and the "Trimming further" total is always larger than it.
+                    # No usable price, or a sub-share position (0 sh): by weight, as before.
+                    if _px_ok and _beta_trim_shares:
+                        _sold_dollars = _beta_trim_shares * _beta_px
+                        # the fraction actually sold (the headline label and sell_fraction)
+                        _tf = (_beta_trim_shares / _beta_sh if _beta_sh > 0
+                               else _sold_dollars / _mv)
+                # Guard against w_i × f → 1 (would remove >99.9% of portfolio).
+                # Explicit if/else replaces a fragile `and/or` ternary that could
+                # return the wrong branch if `beta` were ever falsy.
+                # Whole-share sales (to-target, or capped with a usable price): the sold fraction
+                # of the book is sold_dollars / pv, the SAME basis dollars_to_target_trim solved
+                # on, so a to-target result is at or under the target up to float error and never
+                # depends on the rounded "Weight (%)" column. Only a capped trim with no usable
+                # price (or a sub-share one) keeps the weight x fraction basis (sibling: that
+                # basis is the rounded Weight (%) column).
+                _book_frac = (_sold_dollars / pv) if _sold_dollars is not None else (_tw * _tf)
+                if _book_frac > 0.999:
+                    _new_beta = beta
+                else:
+                    _new_beta = expected_beta_after_trim(
+                        current_beta=beta, book_fraction_sold=_book_frac, position_beta=_tb_raw,
+                    )
+                    # Cannot actually be None here: beta/_tb_raw are both confirmed
+                    # non-None above and _book_frac <= 0.999 by the guard above (the
+                    # only other None-producing guards inside
+                    # expected_beta_after_trim) — this is belt-and-braces, not
+                    # a real code path.
+                    if _new_beta is None:
+                        _new_beta = beta
+                _new_beta    = round(max(float(_new_beta), 0.3), 2)
+                if _to_target:
+                    # float-rounding protection ONLY: the basis now matches
+                    # dollars_to_target_trim (sold_dollars / pv), so the true figure is at or
+                    # just under the target and this clamp cannot hide a real overshoot.
+                    _new_beta = min(_new_beta, target)
+                _beta_drop   = round(beta - _new_beta, 2)
+                _trim_dollar = round(_sold_dollars if _sold_dollars is not None else _mv * _tf)
+                _sell_label  = sell_pct_label(_tf)
+                # capped and priced on whole shares: the label is the fraction actually sold
+                # and names the shares, like the to-target form; capped with no usable price
+                # (or sub-share) keeps the flat "N%" of the cap constant
+                _priced_capped = (not _to_target) and _sold_dollars is not None
+                _capped_label = sell_pct_label(_tf) if _priced_capped else f"{round(_cap_f * 100)}%"
+                _capped_paren = (f"({_beta_trim_shares} sh, ≈${_trim_dollar:,.0f})" if _priced_capped
+                                 else f"(≈${_trim_dollar:,.0f})")
+                # a capped trim whose rounded beta reads at/below the target while the true
+                # one is still above it must say "just above", never show a reached target
+                _just_above  = (not _to_target) and capped_beta_reads_just_above_target(
+                    beta, _book_frac, _tb_raw, _new_beta, target)
+                _beta_after_txt = (f"just above {target:.1f}" if _just_above
+                                   else f"{_new_beta:.2f}")
+                # the "Trimming further" total, in the whole shares that reach the target
+                if _n_target is not None:
+                    _further_pct = (round(_n_target / _beta_sh * 100) if _beta_sh > 0
+                                    else round(_n_target * _beta_px / _mv * 100))
+                    _further_txt = (f"{_n_target} sh (≈${_n_target * _beta_px:,.0f}, "
+                                    f"≈{_further_pct}% of the position)")
+                elif _full_trim_pct is not None:
+                    _further_txt = f"≈${_full_trim_dollar:,.0f} (≈{_full_trim_pct:.0f}% of the position)"
+                else:
+                    _further_txt = ""
+                _saved_10    = round(_beta_drop * pv * 0.10)
+                _saved_20    = round(_beta_drop * pv * 0.20)
+
                 # Structured payload for the render layer's leverage-side-
                 # effect disclosure (beta_repair.leverage_side_effect) — the
                 # recommendation/expected_outcome strings above are for
@@ -290,8 +405,10 @@ def build_risk_advisor_recommendations(
                 _beta_levers_trim = {
                     "ticker":            trim_ticker,
                     "position_beta":     _tb,
-                    "dollars_50pct":     _trim_dollar,
-                    "new_beta_50pct":    _new_beta,
+                    "trim_dollars":      _trim_dollar,
+                    "new_beta_after":    _new_beta,
+                    "sell_fraction":     _tf,
+                    "reaches_target":    _to_target,
                     "market_value":      trim_row["market_value"],
                     "dollars_to_target": _full_trim_dollar,
                     "within_position":   _full_trim_within_position,
@@ -300,6 +417,13 @@ def build_risk_advisor_recommendations(
                 _new_beta = round(beta * 0.85, 2)
                 _beta_drop = round(beta - _new_beta, 2)
                 _trim_dollar = _saved_10 = _saved_20 = 0
+                _sell_label = ""
+                _capped_label = ""
+                _capped_paren = ""
+                _to_target = False
+                _just_above = False
+                _beta_after_txt = ""
+                _further_txt = ""
                 _beta_trim_shares = None
                 _full_trim_dollar = None
                 _full_trim_within_position = False
@@ -327,7 +451,8 @@ def build_risk_advisor_recommendations(
                 ),
                 "root_tickers": top_beta,
                 "beta_trim_excluded_recent": beta_trim_excluded_recent,
-                # Whole shares of the 50% trim named in `recommendation` (None = unknown).
+                # Whole shares of the trim named in `recommendation` (to the target, capped at
+                # BETA_TRIM_MAX_FRACTION; None = unknown).
                 "trim_shares": _beta_trim_shares,
                 # Structured lever data for the render layer's leverage-side-
                 # effect disclosure (beta_repair.leverage_side_effect). "trim"
@@ -339,8 +464,18 @@ def build_risk_advisor_recommendations(
                 },
                 "recommendation": (
                     (
-                        f"Sell 50% of **{trim_ticker}** (≈${_trim_dollar:,.0f}): "
-                        f"portfolio beta drops **{beta:.2f} → {_new_beta:.2f}** "
+                        f"Sell {_sell_label} of **{trim_ticker}** "
+                        f"({_beta_trim_shares} sh, " if _beta_trim_shares is not None else
+                        f"Sell {_sell_label} of **{trim_ticker}** ("
+                    ) + (
+                        f"≈${_trim_dollar:,.0f}): "
+                        f"portfolio beta drops **{beta:.2f} → {_new_beta:.2f}**, "
+                        f"reaching the {target:.1f} target "
+                        f"(saving ≈${_saved_10:,.0f} in a 10% correction). "
+                    ) if (trim_ticker and _to_target) else (
+                        f"Sell {_capped_label} of **{trim_ticker}** "
+                        f"{_capped_paren}: "
+                        f"portfolio beta drops **{beta:.2f} → {_beta_after_txt}** "
                         f"(saving ≈${_saved_10:,.0f} in a 10% correction). "
                     ) if trim_ticker else (
                         "Your highest-beta contributors were all bought today — "
@@ -351,15 +486,15 @@ def build_risk_advisor_recommendations(
                 ) + (
                     (
                         f"Trimming further into **{trim_ticker}** — selling "
-                        f"≈${_full_trim_dollar:,.0f} (≈{_full_trim_pct:.0f}% of the "
-                        f"position) in total — would reach the full {target:.1f} "
+                        f"{_further_txt} in total — would reach the full {target:.1f} "
                         "target on its own. "
-                        if (trim_ticker and _full_trim_dollar is not None
+                        if (trim_ticker and not _to_target and _full_trim_dollar is not None
                             and _full_trim_within_position) else
                         f"Reaching the full {target:.1f} target needs more than "
                         f"{trim_ticker} alone can supply — a second high-beta "
                         "position would need trimming too. "
-                        if (trim_ticker and _full_trim_dollar is not None) else ""
+                        if (trim_ticker and not _to_target and _full_trim_dollar is not None)
+                        else ""
                     )
                 ) + (
                     "A cash-funded add of a defensive name reaches the same target "
@@ -369,8 +504,14 @@ def build_risk_advisor_recommendations(
                 ),
                 "expected_outcome": (
                     (
-                        f"Trimming 50% of **{trim_ticker}** reduces portfolio beta "
-                        f"from {beta:.2f} to **{_new_beta:.2f}** — "
+                        f"Trimming {_sell_label} of **{trim_ticker}** reduces portfolio beta "
+                        f"from {beta:.2f} to **{_new_beta:.2f}** (the {target:.1f} target) — "
+                        f"saving ≈${_saved_10:,.0f} in a 10% correction and ≈${_saved_20:,.0f} "
+                        f"in a 20% bear market. "
+                    ) if (trim_ticker and _to_target) else (
+                        f"Trimming {_capped_label} of **{trim_ticker}** "
+                        f"reduces portfolio beta "
+                        f"from {beta:.2f} to **{_beta_after_txt}** — "
                         f"saving ≈${_saved_10:,.0f} in a 10% correction and ≈${_saved_20:,.0f} "
                         f"in a 20% bear market. "
                     ) if trim_ticker else ""

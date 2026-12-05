@@ -752,17 +752,22 @@ def test_single_name_overweight_withheld_never_double_surfaces_with_weak_large()
 # generalization, not a behaviour change. If this test ever needs to change,
 # the beta rec's numbers changed and that is a decision-formula change
 # requiring its own Opus review, not a refactor.
+# BetaTrimOvershoot 2026-12-04 (+ round 2): the card sells the smaller of the cap and the
+# target-reaching amount, so this characterizes the CAPPED (50%) arithmetic at book beta
+# 2.46 (the target needs $9,972, more than the 50% cap). The capped headline prices the 73
+# whole shares it names ($7,300 at $100) and takes the new beta from that sale over the
+# book value. The to-target arithmetic is pinned in tests/test_beta_trim_to_target.py.
 
 def test_beta_rec_trim_arithmetic_characterization():
     rows = [{"ticker": "HIGH", "weight": 60.0, "market_value": 14700.0, "beta": 4.15}]
-    recs = _recs(rows, beta=1.88, portfolio_value=24500.0)
+    recs = _recs(rows, beta=2.46, portfolio_value=24500.0)
     rec = find_rec(recs, "beta")
     assert rec is not None
-    assert "1.88 → 0.91" in rec["recommendation"]
-    assert "≈$7,350" in rec["recommendation"]
-    assert "≈$2,376" in rec["recommendation"]
-    assert "0.91" in rec["expected_outcome"]
-    assert "≈$4,753" in rec["expected_outcome"]
+    assert "2.46 → 1.74" in rec["recommendation"]
+    assert rec["recommendation"].startswith("Sell ≈50% of **HIGH** (73 sh, ≈$7,300)")
+    assert "≈$1,764" in rec["recommendation"]
+    assert "1.74" in rec["expected_outcome"]
+    assert "≈$3,528" in rec["expected_outcome"]
     assert rec["root_tickers"][0] == {
         "ticker": "HIGH",
         "value": 4.15,
@@ -804,9 +809,9 @@ def test_beta_rec_excludes_same_day_buy_top_contributor():
     # But the ACTUAL trim recommendation skips the same-day-bought name and
     # names the next contributor instead.
     assert "TOPBETA" not in rec["recommendation"].split("saving")[0] or (
-        "Sell 50% of **NEXTBETA**" in rec["recommendation"]
+        "Sell ≈49% of **NEXTBETA**" in rec["recommendation"]
     )
-    assert "Sell 50% of **NEXTBETA**" in rec["recommendation"]
+    assert "Sell ≈49% of **NEXTBETA** (24 sh, " in rec["recommendation"]
     assert {c["ticker"] for c in rec["beta_trim_excluded_recent"]} == {"TOPBETA"}
 
 
@@ -832,7 +837,8 @@ def test_beta_rec_no_trades_df_is_backward_compatible():
     rec = find_rec(recs, "beta")
     assert rec is not None
     assert rec["beta_trim_excluded_recent"] == []
-    assert "Sell 50% of **TOPBETA**" in rec["recommendation"]
+    # TOPBETA's 4.15 beta reaches the target well inside 50% of it: the card sells to the target
+    assert "Sell ≈34% of **TOPBETA**" in rec["recommendation"]
 
 
 def test_ok_beta_carries_empty_excluded_recent_key():
@@ -850,19 +856,32 @@ def _beta_shares_rec(rows, **kw):
             *make_risk_advisor_inputs(rows, beta=1.88, portfolio_value=24_500.0), **kw), "beta")
 
 
-def test_beta_rec_trim_shares_is_floor_of_half_the_position_over_price():
+def test_beta_rec_trim_shares_is_ceiling_of_the_target_dollars_over_price():
+    # BetaTrimOvershoot: the target needs $4,985.96 of this position (within the 50% cap)
     rec = _beta_shares_rec([{"ticker": "HIGH", "weight": 60.0, "market_value": 14_700.0,
                              "beta": 4.15, "price": 100.0}])
-    assert rec["trim_shares"] == 73                      # 7,350 / 100
+    assert rec["trim_shares"] == 50                      # 49.86 rounds UP to still reach it
     assert rec["beta_levers"]["trim"]["ticker"] == "HIGH"
     rec = _beta_shares_rec([{"ticker": "HIGH", "weight": 60.0, "market_value": 14_700.0,
                              "beta": 4.15, "price": 200.0}])
+    assert rec["trim_shares"] == 25                      # 24.93 rounds up
+
+
+def test_beta_rec_capped_trim_shares_is_floor_of_half_the_position_over_price():
+    # a $100,000 book: the target ($20,350) is beyond the position, so the capped 50% trim
+    rows = [{"ticker": "HIGH", "weight": 60.0, "market_value": 14_700.0, "beta": 4.15,
+             "price": 100.0}]
+    rec = find_rec(_recs(rows, beta=1.88, portfolio_value=100_000.0), "beta")
+    assert rec["trim_shares"] == 73                      # 7,350 / 100
+    rows[0]["price"] = 200.0
+    rec = find_rec(_recs(rows, beta=1.88, portfolio_value=100_000.0), "beta")
     assert rec["trim_shares"] == 36                      # 36.75 floors, never rounds up
 
 
 def test_beta_rec_trim_shares_sub_share_position_is_zero():
+    # 0.735 sh held: the target needs a whole share, more than the cap's floored 0 -> capped
     rec = _beta_shares_rec([{"ticker": "HIGH", "weight": 60.0, "market_value": 14_700.0,
-                             "beta": 4.15, "price": 20_000.0}])
+                             "beta": 4.15, "price": 20_000.0, "shares": 0.735}])
     assert rec["trim_shares"] == 0 and isinstance(rec["trim_shares"], int)
 
 
@@ -920,16 +939,17 @@ def test_ok_beta_has_no_trim_shares():
 # ── beta rec honest "full trim to target" claim (replaces the false 8-10% add) ─
 
 def test_beta_rec_full_trim_within_position_states_exact_dollars_and_pct():
-    # Same fixture as the characterization test: trimming the SAME position
-    # further (beyond the 50% modeled) reaches target 1.3 within its own
-    # $14,700 market value -- dollars_to_target_trim(1.88, 24500, 1.3, 4.15)
-    # ~= $4,985.96, well under $14,700.
+    # BetaTrimOvershoot: "trimming further" now only appears when the target needs MORE than
+    # the 50% cap but still fits inside the position -- dollars_to_target_trim(2.46, 24500,
+    # 1.3, 4.15) ~= $9,972, between 50% ($7,350) and the whole $14,700 market value. It quotes
+    # the whole shares that reach it (100 sh @ $100), more than the capped headline (73 sh).
     rows = [{"ticker": "HIGH", "weight": 60.0, "market_value": 14_700.0, "beta": 4.15}]
-    recs = _recs(rows, beta=1.88, portfolio_value=24_500.0)
+    recs = _recs(rows, beta=2.46, portfolio_value=24_500.0)
     rec = find_rec(recs, "beta")
     assert rec is not None
-    assert "Trimming further into **HIGH**" in rec["recommendation"]
-    assert "$4,986" in rec["recommendation"] or "$4,985" in rec["recommendation"]
+    assert rec["recommendation"].startswith("Sell ≈50% of **HIGH** (73 sh, ")
+    assert ("Trimming further into **HIGH** — selling 100 sh (≈$10,000, ≈68% of the position) "
+            "in total") in rec["recommendation"]
     assert "reach the full 1.3 target on its own" in rec["recommendation"]
 
 
@@ -968,8 +988,12 @@ def test_beta_levers_trim_payload_present_and_matches_prose_numbers():
     assert trim is not None
     assert trim["ticker"] == "HIGH"
     assert trim["position_beta"] == 4.15
-    assert trim["dollars_50pct"] == 7_350
-    assert trim["new_beta_50pct"] == 0.91
+    # BetaTrimOvershoot: the trim is the target-reaching $4,985.96 rounded up to whole shares
+    # (no share count given: 50 sh @ $100 = $5,000, 34% of the position)
+    assert trim["trim_dollars"] == 5_000
+    assert trim["new_beta_after"] == 1.3
+    assert trim["sell_fraction"] == pytest.approx(5_000 / 14_700.0)
+    assert trim["reaches_target"] is True
     assert trim["market_value"] == 14_700.0
     assert trim["dollars_to_target"] == pytest.approx(4_985.96, abs=0.01)
     assert trim["within_position"] is True
