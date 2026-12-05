@@ -441,44 +441,20 @@ def test_emailed_line_none_without_allocation_or_not_held_and_never_mutates():
     assert allocs == snap                                            # read-only
 
 
-def test_db_allocation_times_loader_contract(monkeypatch):
-    from stock_analyzer import db
-
-    class _Q:
-        def __init__(self, rows, exc):
-            self.rows, self.exc = rows, exc
-
-        def select(self, *a): return self
-        def eq(self, *a): return self
-        def order(self, *a, **k): return self
-        def limit(self, *a): return self
-
-        def execute(self):
-            if self.exc:
-                raise self.exc
-
-            class R:
-                data = self.rows
-            return R()
-
-    class _C:
-        def __init__(self, rows=None, exc=None):
-            self.rows, self.exc = rows, exc
-
-        def table(self, name):
-            assert name == "new_position_budget_allocations"
-            return _Q(self.rows, self.exc)
-
-    monkeypatch.setattr(db, "has_db", lambda: True)
-    monkeypatch.setattr(db, "_client", lambda: _C([{"ticker": "bkng", "created_at": "T"},
-                                                    {"ticker": "X", "created_at": None}]))
-    assert db.load_budget_allocation_times_or_none("2026-10-15") == {"BKNG": "T"}
-    monkeypatch.setattr(db, "_client", lambda: _C([]))
-    assert db.load_budget_allocation_times_or_none("2026-10-15") == {}       # checked, none
-    monkeypatch.setattr(db, "_client", lambda: _C(exc=RuntimeError("x")))
-    assert db.load_budget_allocation_times_or_none("2026-10-15") is None     # failure
-    monkeypatch.setattr(db, "has_db", lambda: False)
-    assert db.load_budget_allocation_times_or_none("2026-10-15") is None
+def test_emailed_line_reads_the_clock_from_the_allocation_itself():
+    held = _rec("HLD", ctx=_ctx(tone_state=BEAR))
+    allocs = {"HLD": {"shares": 6.0, "dollars": 600.0, "source": "scan:morning",
+                      "created_at": "2026-10-16T13:45:00+00:00"}}
+    line = ee.emailed_then_held_line(held, allocs)               # no third argument
+    assert line == f"Emailed at 9:45 AM with 6 sh — now deferred: {held['hold_reason']}"
+    # an explicit alloc_times dict still wins when given
+    other = ee.emailed_then_held_line(held, allocs, {"HLD": "2026-10-16T14:10:00+00:00"})
+    assert other.startswith("Emailed at 10:10 AM with 6 sh")
+    # no created_at on the allocation and no map -> "today", never an invented time
+    bare = {"HLD": {"shares": 6.0, "dollars": 600.0, "created_at": None}}
+    assert ee.emailed_then_held_line(held, bare).startswith("Emailed today with 6 sh")
+    assert ee.emailed_then_held_line(held, {"HLD": {"shares": 6.0, "dollars": 600.0}}
+                                     ).startswith("Emailed today with 6 sh")
 
 
 # ═════════════════════════ registry ════════════════════════════════════════════

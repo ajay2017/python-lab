@@ -3999,9 +3999,12 @@ _BUDGET_ALLOC_PAGE_SIZE = 1000
 def load_budget_allocations_or_none(day) -> dict | None:
     """Allocations pushed on ET date `day` (date, tz-aware datetime, or ISO
     string -- see _budget_day_iso), shaped
-    {TICKER: {"shares": float | None, "dollars": float}} -- exactly what
-    daily_budget.allocate() consumes. Offline-sentinel contract: None on ANY
-    failure (no DB, untrustworthy `day` incl. naive datetime, missing table,
+    {TICKER: {"shares": float | None, "dollars": float, "source": str | None,
+    "created_at": str | None}}. `daily_budget.allocate()` reads only shares and
+    dollars; `source` / `created_at` (stripped, empty -> None) are display-only
+    (budget_room's "held by" line, the Watchlist's "Emailed at 9:45 AM"), and a
+    missing or bad one NEVER makes the read None. Offline-sentinel contract: None
+    on ANY failure (no DB, untrustworthy `day` incl. naive datetime, missing table,
     raised query, a result at the page cap -- truncation would undercount the
     used budget, a fail-open -- or a malformed row: missing ticker or
     non-finite / <= 0 dollars, which also warns naming it); {} only when the
@@ -4015,7 +4018,7 @@ def load_budget_allocations_or_none(day) -> dict | None:
     try:
         data = (
             _client().table("new_position_budget_allocations")
-            .select("ticker,shares,dollars")
+            .select("ticker,shares,dollars,source,created_at")
             .eq("budget_date", d).order("ticker")
             .limit(_BUDGET_ALLOC_PAGE_SIZE).execute().data
         )
@@ -4036,40 +4039,10 @@ def load_budget_allocations_or_none(day) -> dict | None:
             sh = float(sh) if sh is not None else None
             if sh is not None and not math.isfinite(sh):
                 return None
-            out[tk] = {"shares": sh, "dollars": dollars}
-        return out
-    except Exception:
-        return None
-
-
-def load_budget_allocation_times_or_none(day) -> dict | None:
-    """{TICKER: created_at} for the allocations pushed on ET date `day` -- the
-    time an email sized each name, for the Watchlist's "Emailed at 9:45 AM"
-    line (display only; the budget math reads load_budget_allocations_or_none).
-    None on ANY failure (no DB, untrustworthy `day`, missing table/column,
-    raised query, a result at the page cap); {} only when the read SUCCEEDED
-    and nothing was pushed. A row without a usable timestamp is simply absent
-    from the map (the line then says "today")."""
-    if not has_db() or day is None:
-        return None
-    d = _budget_day_iso(day)
-    if d is None:
-        return None
-    try:
-        data = (
-            _client().table("new_position_budget_allocations")
-            .select("ticker,created_at")
-            .eq("budget_date", d).order("ticker")
-            .limit(_BUDGET_ALLOC_PAGE_SIZE).execute().data
-        )
-        if data is None or len(data) >= _BUDGET_ALLOC_PAGE_SIZE:
-            return None
-        out: dict = {}
-        for r in data:
-            tk = str(r.get("ticker") or "").strip().upper()
-            ts = r.get("created_at")
-            if tk and ts:
-                out[tk] = str(ts)
+            # Display-only fields: stripped string, blank / missing -> None.
+            src = str(r.get("source") or "").strip() or None
+            ts = str(r.get("created_at") or "").strip() or None
+            out[tk] = {"shares": sh, "dollars": dollars, "source": src, "created_at": ts}
         return out
     except Exception:
         return None

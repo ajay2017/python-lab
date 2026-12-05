@@ -826,3 +826,128 @@ def test_intraday_banner_label_is_this_email_and_morning_keeps_its_own(monkeypat
     assert "this morning's emails" not in _html.unescape(emails["intraday-entry"])
     s = Scan(monkeypatch, [_pick("AAA", 80, shares=10)])
     assert _esc("this morning's emails $1,000") in s.emails["morning-action"]
+
+
+# ── 12. BuyWindowSplit 1a-ii: the "held by" line in the emails ────────────────
+
+HELD_AT = "2026-10-16T13:50:00+00:00"           # 09:50 ET (EDT)
+HELD_PREFIX = "Today's used budget includes"
+HELD_LINE = f"{HELD_PREFIX} the 9:50 AM email: CVX 36 sh — not logged yet."
+
+
+def _hold_budget(monkeypatch, allocs, trades=None, saved=None):
+    monkeypatch.setattr(hae.db, "load_trades_or_none",
+                        lambda: pd.DataFrame(columns=_TRADE_COLS) if trades is None else trades)
+    monkeypatch.setattr(hae.db, "load_budget_allocations_or_none",
+                        lambda d: None if allocs is None else dict(allocs))
+
+    def _save(rows):
+        if saved is not None:
+            saved.extend(rows)
+        return _ok_save(rows)
+    monkeypatch.setattr(hae.db, "save_budget_allocations", _save)
+
+
+def _cvx():
+    return {"CVX": {"shares": 36.0, "dollars": 3600.0, "source": "scan:morning",
+                    "created_at": HELD_AT}}
+
+
+def test_run_daily_budget_publishes_holders_and_limited_when_the_room_cuts_an_email(monkeypatch):
+    _hold_budget(monkeypatch, _cvx())                           # 400 of 4,000 left = 4 of 24
+    out = hae.run_daily_budget(TODAY, NOW, FRESH_CASH, [("pick", _pick("AAA", 80))], [])
+    b = out["budget"]
+    assert out["per_ticker"]["AAA"]["status"] == "budget_exhausted"
+    assert [h["ticker"] for h in b["holders"]] == ["CVX"]
+    assert b["holders"][0]["shares"] == 36 and b["holders"][0]["created_at"] == HELD_AT
+    assert b["limited"] is True
+
+
+def test_run_daily_budget_limited_false_when_everything_fits(monkeypatch):
+    _hold_budget(monkeypatch, _cvx())
+    out = hae.run_daily_budget(TODAY, NOW, FRESH_CASH,
+                               [("pick", _pick("AAA", 80, shares=3))], [])
+    assert out["budget"]["limited"] is False
+    assert [h["ticker"] for h in out["budget"]["holders"]] == ["CVX"]
+
+
+def test_run_daily_budget_limited_ignores_the_other_lanes_rec_log_only_set(monkeypatch):
+    _hold_budget(monkeypatch, _cvx())
+    out = hae.run_daily_budget(TODAY, NOW, FRESH_CASH, [("pick", _pick("AAA", 80, shares=3))],
+                               [("pick", _pick("BBB", 70, shares=24))])
+    assert out["per_ticker"]["BBB"]["status"] == "budget_exhausted"   # others ARE cut ...
+    assert out["budget"]["limited"] is False                          # ... but not emailed
+
+
+def test_run_daily_budget_holders_come_from_the_pre_write_read(monkeypatch):
+    saved: list = []
+    _hold_budget(monkeypatch, {}, saved=saved)
+    out = hae.run_daily_budget(TODAY, NOW, FRESH_CASH, [("pick", _pick("AAA", 80))], [])
+    assert [r["ticker"] for r in saved] == ["AAA"]                    # this run wrote AAA
+    assert out["budget"]["holders"] == []                             # ... AAA is not a holder
+
+
+def test_run_daily_budget_holders_none_when_the_allocations_read_failed(monkeypatch):
+    _hold_budget(monkeypatch, None)
+    out = hae.run_daily_budget(TODAY, NOW, FRESH_CASH, [("pick", _pick("AAA", 80))], [])
+    assert out["budget"]["state"] == "unknown"
+    assert out["budget"]["holders"] is None
+
+
+def test_run_daily_budget_a_logged_buy_drops_the_holder(monkeypatch):
+    buy = pd.DataFrame([["2026-10-16T13:55:00+00:00", "BUY", "CVX", 36, 100.0]],
+                       columns=_TRADE_COLS)
+    _hold_budget(monkeypatch, _cvx(), trades=buy)
+    out = hae.run_daily_budget(TODAY, NOW, FRESH_CASH, [("pick", _pick("AAA", 80))], [])
+    assert out["budget"]["holders"] == []
+
+
+def test_banner_names_the_holders_in_the_ok_state_escaped():
+    b = {"state": "ok", "pct_used": 90.0, "used_logged": 0.0, "used_allocated": 3600.0,
+         "used_list": 0.0, "left": 400.0, "over_line_pct": None,
+         "holders": [{"ticker": "CVX", "shares": 36, "source": "scan:morning",
+                      "created_at": HELD_AT}], "limited": True}
+    html = notify._budget_banner(b, "this email")
+    assert _html.escape(HELD_LINE) in html
+    assert "Today&#x27;s used budget includes the 9:50 AM email: CVX 36 sh" in html
+    assert "$" not in _html.unescape(html[html.index("Today&#x27;s used budget includes"):].split("</div>")[0])
+
+
+def test_banner_unchanged_without_holders_or_when_not_limited():
+    base = {"state": "ok", "pct_used": 90.0, "used_logged": 0.0, "used_allocated": 3600.0,
+            "used_list": 0.0, "left": 400.0, "over_line_pct": None}
+    plain = notify._budget_banner(base, "this email")
+    assert _esc(HELD_PREFIX) not in plain
+    holders = [{"ticker": "CVX", "shares": 36, "source": "scan:morning", "created_at": HELD_AT}]
+    assert notify._budget_banner({**base, "holders": holders, "limited": False},
+                                 "this email") == plain
+    assert notify._budget_banner({**base, "holders": [], "limited": True},
+                                 "this email") == plain
+    assert notify._budget_banner({**base, "holders": None, "limited": True},
+                                 "this email") == plain
+
+
+def test_banner_shows_no_line_for_called_or_unknown_even_with_holders():
+    holders = [{"ticker": "CVX", "shares": 36, "source": "scan:morning", "created_at": HELD_AT}]
+    for state in ("called", "unknown"):
+        b = {"state": state, "reason": "r", "holders": holders, "limited": True}
+        assert _esc(HELD_PREFIX) not in notify._budget_banner(b, "this email")
+    lev = {"state": "called", "called_by": "leverage", "leverage": 3.5, "leverage_max": 3.0,
+           "basis_source": "journal", "holders": holders, "limited": True}
+    assert _esc(HELD_PREFIX) not in notify._budget_banner(lev, "this email")
+
+
+def test_the_scan_emails_carry_the_held_by_line_end_to_end(monkeypatch):
+    s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)], allocations=_cvx())
+    assert s.rc == 0
+    line = _esc(HELD_LINE)
+    assert line in s.emails["morning-action"]
+    assert line in s.emails["watchlist-entries"]
+
+
+def test_the_scan_emails_have_no_held_by_line_when_nothing_is_cut(monkeypatch):
+    s = Scan(monkeypatch, [_pick("AAA", 80, shares=2)], [_entry("WLB", 70, shares=2)],
+             allocations=_cvx())
+    assert s.rc == 0
+    for html in s.emails.values():
+        assert _esc(HELD_PREFIX) not in html

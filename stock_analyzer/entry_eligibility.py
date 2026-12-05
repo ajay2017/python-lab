@@ -849,10 +849,13 @@ def journal_hold_note(ticker, held_cache, today_iso, *, grow_hold=None,
     return None
 
 
-def emailed_then_held_line(card, allocs, alloc_times) -> "str | None":
+def emailed_then_held_line(card, allocs, alloc_times=None) -> "str | None":
     """'Emailed at 9:45 AM with 6 sh — now deferred: <reason>' for an
     ENTRY_HELD card whose name was already sized in an email today; else None.
-    The allocation is only READ -- it stays counted against today's budget."""
+    The allocation is only READ -- it stays counted against today's budget.
+    The email time is `alloc_times[TICKER]` when a dict is given, else the
+    allocation's own `created_at` (BuyWindowSplit 1a-ii: the one allocations read
+    carries it; no second read). No time -> "today"."""
     if not isinstance(card, dict) or card.get("action") != "ENTRY_HELD":
         return None
     tk = str(card.get("ticker", "")).upper()
@@ -865,7 +868,7 @@ def emailed_then_held_line(card, allocs, alloc_times) -> "str | None":
     except (TypeError, ValueError):
         sh_txt = ""
     clock = None
-    raw = alloc_times.get(tk) if isinstance(alloc_times, dict) else None
+    raw = alloc_times.get(tk) if isinstance(alloc_times, dict) else alloc.get("created_at")
     if raw is not None:
         try:
             import pytz

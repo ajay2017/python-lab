@@ -8,6 +8,9 @@ is the pure glue the app calls so none of it sits untested in app.py:
   * `card_note`           -- which per-card note a (budget-adjusted) sizing
                              dict gets, via `hold_reasons.budget_note`.
   * `status_line_text` / `over_line_text` -- the panel-level wording.
+  * `held_by_caption`     -- the "Today's used budget includes the 9:50 AM email:
+                             CVX 6 sh -- not logged yet." line (BuyWindowSplit 1a-ii; the
+                             decision lives in `budget_room`, display only).
   * `risk_footer`         -- the Grow Today "if every stop hits" footer, totalled
                              from the FINAL (post-cap, post-budget) sizes.
   * `rec_budget_state`    -- the `recommendations.rec_budget_state` code a
@@ -40,8 +43,8 @@ import re
 import pandas as pd
 
 from stock_analyzer import (
-    act_today_view, broker_frame, daily_budget, effective_capital, hold_reasons,
-    leverage_stopgap,
+    act_today_view, broker_frame, budget_room, daily_budget, effective_capital,
+    hold_reasons, leverage_stopgap,
 )
 from stock_analyzer.constants import (
     DAILY_NEW_POSITION_BUDGET_PCT,
@@ -203,6 +206,15 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> di
 
         if res["state"] not in ("ok", "called"):
             return {"brief": new_brief, "cache": None, "crashed": None}
+        # BuyWindowSplit 1a-ii: the emailed sizes the used budget includes (display only) and whether any
+        # card THIS render sized was cut by it. Read from the post-budget lists.
+        limited = False
+        if isinstance(new_brief, dict) and isinstance(new_brief.get("grow_today"), dict):
+            for key in ("new_picks", "add_positions"):
+                lst = new_brief["grow_today"].get(key)
+                limited = limited or any(
+                    isinstance(it, dict) and budget_room.limited_sizing(it.get("sizing"))
+                    for it in (lst if isinstance(lst, list) else []))
         cache = {
             "state": res["state"],
             "reason": res.get("reason") or basis.get("reason"),
@@ -220,6 +232,8 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> di
             "over_budget": bool(res.get("over_budget")),
             "over_line_pct": _over_line_pct(res, basis),
             "per_ticker": per,
+            "holders": budget_room.holders(allocs, logged),
+            "limited": limited,
             # Every Grow Today candidate (pick or add) this render sized, so the
             # Watchlist / Analysis can apply the one-share-count-per-ticker rule.
             # None = no Grow Today list was available (offline stub / no brief):
@@ -352,6 +366,19 @@ def over_line_text(cache) -> "str | None":
     return hold_reasons.budget_over_line(pct) if pct is not None else None
 
 
+def held_by_caption(cache) -> "str | None":
+    """'Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh -- not
+    logged yet.' when a card was cut or withheld because the budget is used and
+    emailed sizes are part of what is used; else None (a clean day, an unknown / called budget, an unreadable
+    allocations or trades read). `cache` is the Home budget cache or a
+    `plan_downstream` summary: both carry `state`, `holders`, `limited`. No dollar
+    amounts. Display only."""
+    if not isinstance(cache, dict):
+        return None
+    return budget_room.held_by_text(
+        cache.get("holders"), cache.get("limited"), cache.get("state"))
+
+
 # S-D C3: why a Grow Today setup carries no size. First matching flag wins.
 _UNSIZED_WHY = (
     ("holding_unknown", "holding couldn't be checked"),
@@ -477,6 +504,9 @@ def risk_footer(grow, mask=False, called=False) -> "dict | None":
 # allocations and today's Grow Today picks + adds (plan decision 4).
 # ---------------------------------------------------------------------------
 GROW_TODAY_SIZED_NOTE = "Sized in Grow Today today — see 🏠 Home"
+# Prefix of the Watchlist note for a Grow Today name Grow Today itself did NOT size
+# (budget used / budget unknown): the one-count rule still holds, but it is not "sized".
+GROW_TODAY_UNSIZED_PREFIX = "In Grow Today today. "
 GROW_TODAY_MIRROR_NOTE = "Same size as today's Grow Today card — see 🏠 Home"
 HOME_NOT_LOADED_WHY = "today's Grow Today list isn't loaded — open 🏠 Home first"
 GROW_OFFLINE_WHY = "today's Grow Today list couldn't be built"
@@ -608,10 +638,19 @@ def _gt_result(ps, entry, called, mirror):
     (one share count per ticker per day). Watchlist (`mirror` False) shows no
     count; Analysis (`mirror` True) shows Grow Today's own size, capped by its
     own F-255 size."""
-    if not mirror:
-        return _ps_result("grow_today", None, GROW_TODAY_SIZED_NOTE)
     entry = entry if isinstance(entry, dict) else {}
     status = entry.get("status")
+    if not mirror:
+        # WatchlistGtSizedNoteBlind: say "sized" only when Grow Today sized it. A name
+        # Grow Today could not size (budget used / unknown) reads that way here too.
+        # Status stays "grow_today" (still no second count) so no caller re-branches.
+        if status == daily_budget.BUDGET_EXHAUSTED:
+            return _ps_result("grow_today", None,
+                              GROW_TODAY_UNSIZED_PREFIX + _exhausted_note(called, entry), entry)
+        if status == daily_budget.BUDGET_UNKNOWN:
+            return _ps_result("grow_today", None,
+                              GROW_TODAY_UNSIZED_PREFIX + _unknown_note(entry.get("reason")))
+        return _ps_result("grow_today", None, GROW_TODAY_SIZED_NOTE)
     gt_sh = _num(entry.get("shares"))
     if status in (daily_budget.SIZED, daily_budget.BUDGET_PARTIAL,
                   daily_budget.BUDGET_RESERVED) and gt_sh and gt_sh >= 1:
@@ -772,6 +811,10 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
                                mirror_gt=mirror_gt, need_wl=need_wl,
                                wl_cache=wl_cache, epoch=epoch)
         base["results"] = results
+        if isinstance(base.get("summary"), dict):
+            # the base run had no asks; `limited` is about THESE asks' results
+            base["summary"]["limited"] = any(
+                budget_room.limited_status(r.get("status")) for r in results.values())
         return base
     try:
         return _plan(inputs, trades_df, allocs, cache, today, now, asks_n,
@@ -908,6 +951,12 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         "lag_uncertain": basis.get("lag_uncertain"),
         "lag_uncertain_tickers": basis.get("lag_uncertain_tickers"),
         **effective_capital.broker_fields(basis),
+        # BuyWindowSplit 1a-ii: the emailed sizes the used budget includes (REAL emailed allocations only,
+        # not Grow Today's pseudo-allocations) and whether THIS call's own asks
+        # were cut by it.
+        "holders": budget_room.holders(allocs, logged),
+        "limited": any(budget_room.limited_status(r.get("status"))
+                       for r in results.values()),
     }
     if res["state"] == "unknown":
         summary = None

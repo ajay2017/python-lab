@@ -1007,6 +1007,9 @@ _GATE_FILES = {
     # caps the SUM of a day's new-position sizing across every surface.
     "stock_analyzer/daily_budget.py",
     "stock_analyzer/budget_view.py",
+    # BuyWindowSplit 1a-ii (added 2026-12-04): the "Room held by ..." line -- what the
+    # budget did to a card, in the owner's words (display only; never sizes).
+    "stock_analyzer/budget_room.py",
     # Added 2026-10-16 (docs/plans/shared-entry-check.md, chunk 2): the one
     # new-entry eligibility decision (stale / tone / macro / news / earnings)
     # that Grow Today and, from chunks 3-7, Watchlist/Analysis/email share.

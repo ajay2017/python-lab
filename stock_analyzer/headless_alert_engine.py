@@ -75,6 +75,7 @@ from stock_analyzer.constants import (
     ACCOUNT_CASH_STALE_DAYS,
     DAILY_NEW_POSITION_BUDGET_PCT,
 )
+from stock_analyzer import budget_room as _budget_room
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer.entry_eligibility import (
@@ -2019,7 +2020,10 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
     Returns {"budget": <flat dict the email renderers read: state, reason,
     pct_used, used_logged, used_allocated, used_list, left, over_line_pct,
     save_failed, basis_source, broker_gap, broker_rec (the Robinhood check;
-    primitives only)>, "per_ticker": {...}, "save_failed": bool,
+    primitives only), holders (BuyWindowSplit 1a-ii: the emailed-but-not-logged
+    allocations holding room, from this run's read BEFORE it wrote anything --
+    None = couldn't read, [] = none), limited (an EMAILED item was cut or withheld
+    by the room)>, "per_ticker": {...}, "save_failed": bool,
     "save_error": str | None, "written": int}.
     """
     bi = budget_inputs if isinstance(budget_inputs, dict) else {}
@@ -2138,6 +2142,12 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
         "left": res1.get("left"),
         "over_line_pct": over_pct,
         "save_failed": save_failed,
+        # BuyWindowSplit 1a-ii: `allocs` / `logged` are this run's reads from BEFORE
+        # save_budget_allocations, so a name this run just wrote is not a holder.
+        # `limited` looks at the EMAILED set only (the others are rec-log only).
+        "holders": _budget_room.holders(allocs, logged),
+        "limited": any(_budget_room.limited_status(e.get("status"))
+                       for e in res1["per_ticker"].values()),
         **_effective_capital.broker_fields(basis),
     }
     return {"budget": budget, "per_ticker": per, "save_failed": save_failed,

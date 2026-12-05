@@ -156,9 +156,44 @@ def test_loader_shape_and_uppercase():
     _install(_Client(rows=[{"ticker": "aapl", "shares": 10, "dollars": 1000},
                            {"ticker": "MSFT", "shares": None, "dollars": "250.5"}]))
     assert db.load_budget_allocations_or_none(TRADING_DAY) == {
-        "AAPL": {"shares": 10.0, "dollars": 1000.0},
-        "MSFT": {"shares": None, "dollars": 250.5},
+        "AAPL": {"shares": 10.0, "dollars": 1000.0, "source": None, "created_at": None},
+        "MSFT": {"shares": None, "dollars": 250.5, "source": None, "created_at": None},
     }
+
+
+def test_loader_returns_source_and_created_at_for_the_held_by_line():
+    _install(_Client(rows=[
+        {"ticker": "cvx", "shares": 6, "dollars": 900, "source": " scan:morning ",
+         "created_at": "2026-12-04T14:50:00+00:00"}]))
+    assert db.load_budget_allocations_or_none(TRADING_DAY) == {
+        "CVX": {"shares": 6.0, "dollars": 900.0, "source": "scan:morning",
+                "created_at": "2026-12-04T14:50:00+00:00"}}
+
+
+def test_loader_selects_the_display_columns_in_the_one_read(monkeypatch):
+    _install(_Client(rows=[]))
+    seen = []
+    orig = _Query.select
+    monkeypatch.setattr(_Query, "select", lambda self, cols: seen.append(cols) or orig(self, cols))
+    db.load_budget_allocations_or_none(TRADING_DAY)
+    assert seen == ["ticker,shares,dollars,source,created_at"]
+
+
+@pytest.mark.parametrize("extra", [
+    {"source": None, "created_at": None},
+    {"source": "", "created_at": ""},
+    {"source": "  ", "created_at": "   "},
+    {},
+])
+def test_a_missing_or_blank_display_field_never_makes_the_read_none(extra):
+    _install(_Client(rows=[{"ticker": "AAPL", "shares": 1, "dollars": 100, **extra}]))
+    out = db.load_budget_allocations_or_none(TRADING_DAY)
+    assert out == {"AAPL": {"shares": 1.0, "dollars": 100.0, "source": None,
+                            "created_at": None}}
+
+
+def test_the_second_allocations_read_is_retired():
+    assert not hasattr(db, "load_budget_allocation_times_or_none")
 
 
 def test_loader_empty_is_empty_dict_not_none():
