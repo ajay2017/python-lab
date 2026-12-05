@@ -112,6 +112,8 @@ from stock_analyzer.market_time import et_anchor_iso as _et_anchor_iso
 from stock_analyzer.market_time import now_et as _now_et
 from stock_analyzer.pnl_display import signed_display as _signed_display
 from stock_analyzer.session_label import move_when_phrase as _move_when_phrase
+from stock_analyzer.report_labels import stamp_et_date as _stamp_et_date
+from stock_analyzer import session_labels as _session_labels
 from stock_analyzer import broker_sync
 from stock_analyzer import trade_time
 from stock_analyzer import sync_timing
@@ -5462,8 +5464,16 @@ def _index_strip(trend_lines: dict | None = None, trend_note: str = ""):
             f"</div>"
         )
     ts = indices[0]["fetched_at"] if indices else ""
-    foot = (f"📡 {ts} · prices live, every 60s · {_safe_html(trend_note)}" if trend_note
-            else f"📡 {ts} · auto-refreshes every 60s")
+    # Outside regular hours the tiles show the LAST session's move: say which one
+    # instead of "prices live" (session_labels.tile_session_label; None = live hours).
+    _tile_sess = _session_labels.tile_session_label(_now_et())
+    if _tile_sess:
+        _foot_basis = f"{_session_labels.moves_basis_text(_tile_sess)} · refreshes every 60s"
+    else:
+        _foot_basis = "prices live, every 60s"
+    foot = (f"📡 {ts} · {_foot_basis} · {_safe_html(trend_note)}" if trend_note
+            else (f"📡 {ts} · {_foot_basis}" if _tile_sess
+                  else f"📡 {ts} · auto-refreshes every 60s"))
     st.markdown(
         f"<div style='display:flex;gap:10px;align-items:stretch;margin-top:8px;margin-bottom:2px'>{tiles}</div>"
         f"<div style='font-size:0.68em;color:#9ca3af;text-align:right;margin-top:2px'>"
@@ -14284,7 +14294,7 @@ if page == "🏠 Home":
             _ms_map = st.session_state.get("_manual_stops", {}) or {}
             _ms_for_item = _ms_map.get(str(_db_ticker or "").upper())
             if _ms_for_item:
-                _ms_set_at = str(_ms_for_item.get("set_at", ""))[:10]
+                _ms_set_at = _stamp_et_date(_ms_for_item.get("set_at"))
                 _ms_p_val  = float(_ms_for_item.get("stop_price") or 0)
                 # Manual stop only wins when >= the auto stop; the portfolio
                 # frame records the winner, so say so when it isn't in use.
@@ -14984,9 +14994,11 @@ if page == "🏠 Home":
     st.divider()
 
     st.subheader("🌙 Evening Debrief")
-    _ed_now_et = datetime.now(_pytz.timezone("America/New_York"))
-    _ed_hour   = _ed_now_et.hour + _ed_now_et.minute / 60
-    _ed_full   = _ed_hour >= 15.5   # 3:30 PM ET — switch from preview to full debrief
+    _ed_now_et = _now_et()
+    # closed (weekend / NYSE holiday) | preview | full (from 3:30 PM ET on a trading day)
+    _ed_mode   = _session_labels.debrief_mode(_ed_now_et)
+    _ed_full   = _ed_mode["mode"] == "full"
+    _ed_closed = _ed_mode["mode"] == "closed"
 
     # ── Choose AM baseline: the latest live Brief build ─────────────────────
     # (owner 2026-11-27, LockBreach option A: no morning snapshot of any kind.)
@@ -15054,18 +15066,15 @@ if page == "🏠 Home":
         # Windows strftime doesn't support %-d/%-I; fall back and strip manually.
         _ed_now_str = _ed_now_et.strftime("%a, %b %d · %I:%M %p ET").replace(" 0", " ")
 
-    _ed_mode_label  = "🌙 Full Debrief" if _ed_full else "👀 Preview Mode"
+    _ed_mode_label  = ("🌙 Market Closed" if _ed_closed
+                       else "🌙 Full Debrief" if _ed_full else "👀 Preview Mode")
     _ed_mode_bg     = "#1e1b4b" if _ed_full else "#1c1917"
     _ed_mode_bdr    = "#8b5cf6" if _ed_full else "#6b7280"
-    _ed_mode_text   = (
-        f"As of {_ed_now_str}. Market closes at 4:00 PM ET. This is the day's closing review."
-        if _ed_full else
-        f"As of {_ed_now_str} — full debrief unlocks at 3:30 PM ET "
-        f"({(15.5 - _ed_hour):.1f}h from now). Numbers below are mid-day snapshots."
-    )
+    _ed_mode_text   = _session_labels.debrief_mode_text(_ed_mode, _ed_now_str)
 
     _ed_source_chip = {
-        "live":   "📌 AM plan: <b>Live Brief</b> (latest build) — may have drifted from open",
+        "live":   ("📌 AM plan: <b>Live Brief</b> (latest build)" if _ed_closed
+                   else "📌 AM plan: <b>Live Brief</b> (latest build) — may have drifted from open"),
         "none":   "⚠ AM plan: <b>Unavailable</b> — no Brief built today",
     }.get(_ed_baseline_source, "")
 
@@ -17126,10 +17135,13 @@ elif page == "🧾 Summary":
         )
         _etr_start_d = date(2020, 1, 1)
         _etr_ph_key  = f"_rh_prices_cache_{_etr_start_d.isoformat()}_{_etr_today_d.isoformat()}"
-        # Build SPY close-by-date series (same approach as Rec History page).
+        # Build SPY close-by-date series (same approach, and the same 2y window, as
+        # the Rec History page). "6mo" would leave every rec older than ~6 months with
+        # no benchmark (compute_outcomes reads the SPY close on or before the rec date,
+        # so a rec dated before the series starts gets alpha None, "no_spy_window").
         _etr_spy: dict = {}
         try:
-            _etr_spy_hist = _cached_spy("6mo")
+            _etr_spy_hist = _cached_spy("2y")
             if (_etr_spy_hist is not None and not _etr_spy_hist.empty
                     and "Close" in _etr_spy_hist.columns):
                 for _ei, _er in _etr_spy_hist.iterrows():
@@ -23510,7 +23522,7 @@ elif page == "🧩 Intelligence":
                 if _sca_t not in _sca_erosion:
                     _sca_erosion[_sca_t] = {
                         "status":      _sca_rv.get("status"),
-                        "reviewed_at": str(_sca_rv.get("reviewed_at", ""))[:10],
+                        "reviewed_at": _stamp_et_date(_sca_rv.get("reviewed_at")),
                     }
 
         # Debate verdict — most recent row per ticker across BOTH debate_types;
@@ -33507,7 +33519,7 @@ elif page == "🧵 Thesis":
             if _tc_f1.get("available"):
                 _tc_rv_meta = str(_tc_f1.get("status") or "—")
                 if _tc_f1.get("reviewed_at"):
-                    _tc_rv_meta += f" · reviewed {str(_tc_f1['reviewed_at'])[:10]}"
+                    _tc_rv_meta += f" · reviewed {_stamp_et_date(_tc_f1['reviewed_at'])}"
                 st.caption(_tc_rv_meta)
                 if _tc_f1.get("summary"):
                     st.markdown(f"{_tc.TAG_EMOJI[_tc_f1['summary_tag']]} {_tc_f1['summary']}")
@@ -33655,8 +33667,8 @@ elif page == "🧵 Thesis":
                     curr_status=_tc_curr_row.get("status"),
                 )
                 st.caption(
-                    f"{str(_tc_prev_row.get('reviewed_at') or '')[:10]} → "
-                    f"{str(_tc_curr_row.get('reviewed_at') or '')[:10]}"
+                    f"{_stamp_et_date(_tc_prev_row.get('reviewed_at'))} → "
+                    f"{_stamp_et_date(_tc_curr_row.get('reviewed_at'))}"
                 )
                 if _tc_changes:
                     for _tc_chg in _tc_changes:
@@ -36455,9 +36467,9 @@ elif page == "📒 Trade Journal":
                     distinct_missed as _oc_missed,
                     missed_split as _oc_split,
                 )
-                from datetime import date as _oc_date, timedelta as _oc_td
+                from datetime import timedelta as _oc_td
                 _oc_recs_df = db.load_recommendations(
-                    start_date=(_oc_date.today() - _oc_td(days=90)).isoformat(),
+                    start_date=(_today_et() - _oc_td(days=90)).isoformat(),
                 )
                 if _oc_recs_df.empty:
                     st.info("No recommendations in the last 90 days to evaluate.")
@@ -36469,7 +36481,7 @@ elif page == "📒 Trade Journal":
                     }
                     _oc_matched  = _oc_match(_oc_recs_df, trades_df)
                     _oc_enriched = _oc_outcomes(
-                        _oc_matched, _oc_prices or None, _oc_date.today(), min_days=5
+                        _oc_matched, _oc_prices or None, _today_et(), min_days=5
                     )
                     _oc_rows = _oc_missed(_oc_enriched, rec_types=("new_pick",))
                     _oc_spl  = _oc_split(_oc_rows)
@@ -36685,7 +36697,6 @@ elif page == "📒 Trade Journal":
                     compute_outcomes as _etb_outcomes,
                     engine_trust_by_band as _etb_fn,
                 )
-                from datetime import date as _etb_date
                 _etb_recs_df = db.load_recommendations()
                 if _etb_recs_df.empty:
                     st.info("No recommendation history found — run a scan to generate recommendations.")
@@ -36697,7 +36708,7 @@ elif page == "📒 Trade Journal":
                     }
                     _etb_matched  = _etb_match(_etb_recs_df, trades_df)
                     _etb_enriched = _etb_outcomes(
-                        _etb_matched, _etb_prices or None, _etb_date.today()
+                        _etb_matched, _etb_prices or None, _today_et()
                     )
                     _etb_rows = _etb_fn(_etb_enriched)
                     if not _etb_rows:
@@ -38920,10 +38931,12 @@ elif page == "📜 Recommendations History":
         _rh_recs_df = _rh_recs_df[_rh_recs_df["rec_type"].isin(_rh_type_filter)]
 
     # SPY close-by-date series for the regime benchmark (alpha = rec return −
-    # SPY over the same window). Cached at the data layer; {date: close}.
+    # SPY over the same window). Cached at the data layer; {date: close}. 2y, the
+    # same window as the Home Engine Track Record card (card alpha = this page's "All
+    # time" row), so the earliest recs keep a benchmark.
     _rh_spy_by_date: dict = {}
     try:
-        _rh_spy_hist = _cached_spy("6mo")
+        _rh_spy_hist = _cached_spy("2y")
         if _rh_spy_hist is not None and not _rh_spy_hist.empty and "Close" in _rh_spy_hist.columns:
             for _sidx, _srow in _rh_spy_hist.iterrows():
                 _sd = _sidx.date() if hasattr(_sidx, "date") else None
@@ -43216,7 +43229,7 @@ elif page == "💰 Account":
                         help="Negative = you're net-levered (carrying a margin debit).")
             if _acct.get("updated_at"):
                 st.caption(
-                    f"Cash as of {str(_acct['updated_at'])[:10]}"
+                    f"Cash as of {_stamp_et_date(_acct['updated_at'])}"
                     + (f" · {_acct['note']}" if _acct.get("note") else "")
                 )
                 # This cash/margin figure is a periodic broker-cron snapshot, not a
@@ -43472,7 +43485,7 @@ elif page == "💰 Account":
                       help="Negative = a margin debit (borrowed).")
             if _acct.get("updated_at"):
                 st.caption(
-                    f"Cash as of {str(_acct['updated_at'])[:10]}"
+                    f"Cash as of {_stamp_et_date(_acct['updated_at'])}"
                     + (f" · {_acct['note']}" if _acct.get("note") else "")
                 )
             _render_portfolio_not_loaded(show_home_button=True, key_suffix="acct")
@@ -43589,7 +43602,7 @@ elif page == "💰 Account":
                     st.caption("🙈 Values are hidden — click 👁 Show values in the sidebar to set your baseline.")
                 else:
                     with st.form("_account_baseline_form", clear_on_submit=False):
-                        _bdate = st.date_input("Baseline as of", value=date.today(), key="_acct_bdate")
+                        _bdate = st.date_input("Baseline as of", value=_today_et(), key="_acct_bdate")
                         _bamt = st.number_input(
                             "Contributed capital ($)", min_value=0.0,
                             value=float(_total_value or 0.0), step=100.0, format="%.2f",
@@ -43681,7 +43694,7 @@ elif page == "💰 Account":
                 with st.expander("➕ Log a deposit or withdrawal", expanded=False):
                     with st.form("_account_flow_form", clear_on_submit=True):
                         _ftype = st.selectbox("Type", ["deposit", "withdrawal"])
-                        _fdate = st.date_input("Date", value=date.today(), key="_acct_fdate")
+                        _fdate = st.date_input("Date", value=_today_et(), key="_acct_fdate")
                         _famt = st.number_input("Amount ($)", min_value=0.0, value=0.0,
                                                 step=100.0, format="%.2f")
                         _fnote = st.text_input("Note (optional)")
@@ -49891,7 +49904,7 @@ elif page == "🧠 AI Insights":
                                 "color:#9ca3af;border-radius:4px;padding:2px 8px;"
                                 "font-size:0.85em'>Not yet reviewed</span>"
                             )
-                        _ts_text = f" · reviewed {str(_rev_at)[:10]}" if _rev_at else ""
+                        _ts_text = f" · reviewed {_stamp_et_date(_rev_at)}" if _rev_at else ""
                         st.markdown(
                             _chip_html + f"<span style='color:#6b7280;font-size:0.82em'>{_ts_text}</span>",
                             unsafe_allow_html=True,
@@ -50213,10 +50226,9 @@ elif page == "🧠 AI Insights":
                     placeholder="Paste the full text of a CNBC Pro 'stocks to watch this earnings week' article…",
                 )
             with _ep_col2:
-                from datetime import date as _dt_date
                 _ep_article_date = st.date_input(
                     "Article date",
-                    value=_dt_date.today(),
+                    value=_today_et(),
                     key="_ep_article_date",
                     help="Used to resolve day-of-week references ('Tuesday') to absolute dates.",
                 )
@@ -50342,10 +50354,9 @@ elif page == "🧠 AI Insights":
 
             _er_fetch_col, _er_date_col = st.columns([2, 1])
             with _er_date_col:
-                from datetime import date as _dt_date
                 _er_report_date = st.date_input(
                     "Report date",
-                    value=_dt_date.today(),
+                    value=_today_et(),
                     key="_er_report_date",
                     help="The date the results were published (used for the F-1 checkpoint lookback).",
                 )
@@ -54906,11 +54917,12 @@ elif page == "🎯 My Edge":
             # once above the sub-tabs, so the coverage caption and both sides
             # share the same reads.)
 
-            # SPY close series — same build as the Engine Track Record card
-            # (_cached_spy("6mo")), not a second parallel price-fetch path.
+            # SPY close series, same build as the Engine Track Record card but 2y
+            # (as Reports): a "6mo" window drops the earliest BUYs (late June 2026)
+            # from about Christmas, so they would read as having no benchmark.
             _stv_spy: dict | None = None
             try:
-                _stv_spy_hist = _cached_spy("6mo")
+                _stv_spy_hist = _cached_spy("2y")
                 if (_stv_spy_hist is not None and not _stv_spy_hist.empty
                         and "Close" in _stv_spy_hist.columns):
                     _stv_spy_build: dict = {}

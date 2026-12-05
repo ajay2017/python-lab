@@ -82,3 +82,20 @@ def generated_et_date(ts) -> str:
         return dt.astimezone(ET).date().isoformat()
     except Exception:
         return ""
+
+
+def stamp_et_date(ts, fallback: str = "") -> str:
+    """The ET calendar date (YYYY-MM-DD) to SHOW for a stored UTC timestamp column
+    (reviewed_at, set_at, updated_at ...): a slice `str(ts)[:10]` prints the UTC date,
+    which is tomorrow after 7 PM ET (8 PM in summer).  A bare date (a `date` object or a
+    "YYYY-MM-DD" string) already is a calendar date and passes through unchanged
+    (`generated_et_date` would read it as UTC midnight and print the day before).
+    `fallback` when `ts` is None / unreadable."""
+    if ts is None:
+        return fallback
+    if isinstance(ts, date) and not isinstance(ts, datetime):
+        return ts.isoformat()
+    s = str(ts).strip()
+    if len(s) == 10 and s[4] == "-" and s[7] == "-" and s.replace("-", "").isdigit():
+        return s
+    return generated_et_date(ts) or fallback
