@@ -26,7 +26,7 @@ pytestmark = pytest.mark.fast
 def _row(ticker, traded_at, action, shares=10.0, realized_pnl=None,
          trigger_type=None, idx=0):
     return {
-        "id": idx, "ticker": ticker, "traded_at": traded_at.isoformat(),
+        "id": idx, "ticker": ticker, "traded_at": traded_at.isoformat() + "T15:00:00+00:00",   # R2-A A5: 11:00 ET, so the ET day is the intended day
         "action": action, "shares": shares, "realized_pnl": realized_pnl,
         "trigger_type": trigger_type,
     }
@@ -192,7 +192,7 @@ SALE_DATE = date(2026, 6, 1)
 def _wash_trades(rows):
     """rows: list of (idx, ticker, days_after_sale, action)."""
     return pd.DataFrame([
-        {"id": i, "ticker": t, "traded_at": (SALE_DATE + timedelta(days=d)).isoformat(),
+        {"id": i, "ticker": t, "traded_at": (SALE_DATE + timedelta(days=d)).isoformat() + "T15:00:00+00:00",
          "action": a, "shares": 5}
         for i, t, d, a in rows
     ])

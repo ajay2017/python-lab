@@ -20,6 +20,7 @@ from datetime import date, timedelta
 
 from stock_analyzer import earnings_date
 from stock_analyzer.constants import MEANINGFUL_INTRADAY_PCT, EARNINGS_IMMINENT_DAYS
+from stock_analyzer.data import is_trading_day
 
 
 def _opt(val):
@@ -279,17 +280,13 @@ def _today_summary(trades_today_list: list[dict]) -> dict:
 
 def _next_trading_day(d: date) -> date:
     """
-    Return the next U.S. equity-market trading day after `d`.
-
-    Friday → Monday (skip Saturday/Sunday). Saturday → Monday.
-    Sunday → Monday. Other weekdays → next day.
-
-    Doesn't handle market holidays — those are rare enough that "Tomorrow's
-    Setup" pointing at e.g. Thanksgiving will just show an empty macro list,
-    which is fine (the visible "no events" rendering is honest).
+    Return the next U.S. equity-market trading day after `d`, from the repo's NYSE
+    calendar (`data.is_trading_day`): skips weekends AND full-day holidays, so
+    "Tomorrow's Setup" never names a closed day (Wed 2026-11-25 -> Fri 11-27;
+    Thu 2026-12-24 -> Mon 12-28). Early-close days are still trading days.
     """
     nxt = d + timedelta(days=1)
-    while nxt.weekday() >= 5:    # 5=Sat, 6=Sun
+    while not is_trading_day(nxt):
         nxt += timedelta(days=1)
     return nxt
 

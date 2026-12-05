@@ -35,6 +35,8 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.broker_screenshot import _LOW_CONF_NAMES, _TICKER_MAP
 from stock_analyzer.investor_mirror import build_closed_lots
+from stock_analyzer.trade_time import et_trade_date as _et_trade_date
+from stock_analyzer.market_time import ET as _ET_TZ
 
 
 _VALID_INTENTS = (
@@ -452,10 +454,14 @@ def _row_outcome(r, current_prices: dict, closed_shares: dict | None = None) -> 
     action = str(r.get("action", "")).upper()
     shares = _f(r.get("shares"))
     price  = _f(r.get("price"))
+    # `traded_at_str` is the closed-lot LOOKUP key and stays the UTC day slice:
+    # `investor_mirror.build_closed_lots` keys `buy_date` by the UTC date. The DISPLAYED
+    # date (and so the AI's text) is the ET calendar day, `trade_time.et_trade_date`.
     traded_at_str = str(r.get("traded_at"))[:10]
+    _et_day = _et_trade_date(r.get("traded_at"))
     row = {
         "ticker": ticker, "action": action, "shares": shares, "price": price,
-        "traded_at": traded_at_str,
+        "traded_at": _et_day.isoformat() if _et_day is not None else traded_at_str,
         "pnl": None, "pnl_label": "unknown",
         "reasoning": _trade_reasoning(r),
     }
@@ -512,8 +518,11 @@ def trades_in_range(trades_df, start_date, end_date, current_prices: dict | None
 
     df = _real_trades(trades_df)
     try:
-        sd = pd.Timestamp(str(start_date)[:10], tz="UTC")
-        ed = pd.Timestamp(str(end_date)[:10], tz="UTC") + pd.Timedelta(days=1)
+        # ET days (the days shown on each row), so a 9 PM ET fill is in its own day's range;
+        # the end bound is the next calendar DAY's ET midnight (not +24h: DST days are 23/25h).
+        sd = pd.Timestamp(str(start_date)[:10], tz=_ET_TZ)
+        ed = pd.Timestamp(str(end_date)[:10]) + pd.Timedelta(days=1)
+        ed = ed.tz_localize(_ET_TZ)
     except Exception:
         return []
     df = df[(df["traded_at"] >= sd) & (df["traded_at"] < ed)]

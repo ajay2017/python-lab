@@ -120,6 +120,8 @@ from stock_analyzer import beta_fit_gate
 from stock_analyzer import sector_unpriced
 from stock_analyzer import buy_check_state
 from stock_analyzer import earnings_date
+from stock_analyzer import act_window as _act_window
+from stock_analyzer import market_time as _market_time
 from stock_analyzer import scan_freshness
 from stock_analyzer import tone_freshness
 from stock_analyzer import macro_read
@@ -3568,7 +3570,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                 f"Composite score {composite_score_text(_f(row.get('Score')))}/100 in the Sell zone. "
                 f"P&L {_f(row.get('P&L (%)')):+.1f}%, weight {_f(row.get('Weight (%)')):.1f}%."
             ),
-            "trigger": "Confirm before close; if price is also below stop, exit fully.",
+            "trigger": f"Confirm {_act_window.act_by_phrase(_market_time.now_et())}; if price is also below stop, exit fully.",
             "weight":  _f(row.get("Weight (%)")),
             "pnl_pct": _f(row.get("P&L (%)")),
         })
@@ -4503,7 +4505,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "— largest position with weakest "
                 "conviction. Free capital for higher-conviction names."
             ),
-            "trigger": "Already flagged — act before close, don't wait.",
+            "trigger": f"Already flagged — act {_act_window.act_by_phrase(_market_time.now_et())}, don't wait.",
             "weight":  weight,
             "_u6_kind": "weak_large",
             "_u6_score": score,

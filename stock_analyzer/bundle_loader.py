@@ -106,10 +106,10 @@ def _anthropic_section_secret(section, key):
 def _et_date_str(ts) -> str | None:
     """A stored UTC (or tz-aware) ISO timestamp -> its America/New_York calendar
     date 'YYYY-MM-DD'. Naive stamps are UTC (that is how the caches write them).
-    A bare 'YYYY-MM-DD' is already a calendar date and is returned unchanged —
-    `db.load_bundle_cache` stores `fetched` as a UTC DATE, which can't be converted
-    (reading it as UTC midnight would move every one a day early); for an
-    evening-ET fetch it can read one day ahead. None if absent/unparseable."""
+    A bare 'YYYY-MM-DD' is already a calendar date and is returned unchanged
+    (reading it as UTC midnight would move it a day early; `db.load_bundle_cache` used
+    to store its date that way and now returns the full timestamp). None if
+    absent/unparseable."""
     if not ts:
         return None
     s = str(ts).strip()
@@ -172,7 +172,11 @@ def load_bundle(ticker: str, period: str = "6mo", spy_df=None, rfr: float = 0.04
         if not _cached_bundle:
             raise  # nothing cached (or too stale) → honest "Could not load"
         bundle = _cached_bundle["bundle"]
-        _stale_as_of = _cached_bundle["fetched_at"]
+        # `fetched_at` is the full stored UTC stamp: `stale_as_of` is the ET calendar day
+        # every consumer prints ("cached data from ...", "from a saved copy of ...").
+        # An unreadable stamp keeps the raw value, so a served-from-cache bundle can never
+        # read as fresh (`stale_as_of is not None` is the gate every consumer tests).
+        _stale_as_of = _et_date_str(_cached_bundle["fetched_at"]) or _cached_bundle["fetched_at"]
         _from_cache = True
         # entry-fail-closed C1: a last-known-good copy never proves today's
         # earnings read, whatever status it was saved with -> "failed".

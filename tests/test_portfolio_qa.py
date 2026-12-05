@@ -514,7 +514,10 @@ def test_trades_for_ticker_mixed_date_formats_no_row_becomes_nat():
     assert len(result) == 3
     dates = [r["traded_at"] for r in result]
     assert "NaT" not in dates
-    assert dates[0] == "2026-07-07"  # oldest first, correctly parsed
+    # Oldest first, correctly parsed. R2-A A6: a bare date is midnight UTC = the evening of the
+    # day before in ET, so the ET date shown is 07-06 (the app's trades loader re-anchors
+    # import rows to a real ET time before they reach this code; this test pins the raw read).
+    assert dates[0] == "2026-07-06"
 
 
 def test_trades_for_ticker_excludes_split_rows():

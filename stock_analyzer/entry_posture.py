@@ -34,7 +34,7 @@ from stock_analyzer.entry_eligibility import (
 )
 from stock_analyzer.rr_readout import fmt_ratio_vs
 from stock_analyzer.score_text import composite_score_text
-from stock_analyzer.tone_freshness import STATE_FAILED, WHY_HOME_FAILED, home_read_state
+from stock_analyzer.tone_freshness import STATE_FAILED, WHY_HOME_FAILED, home_read_state, session_phrase
 
 _UNAVAILABLE = {"tone": None, "sp500_pct": None, "available": False, "source": None, "as_of": None}
 
@@ -325,13 +325,25 @@ def redeploy_call(headline, posture, *, site: str = "home",
                 "🏠 Grow Today raises its bar for new picks, and this list doesn't "
                 "run those checks. Grow Today makes today's buy calls."))
         elif kind == "deferred":
+            # GrowTodayStaleToday: a move from an earlier session (pre-open / weekend /
+            # holiday) is named by session, exactly as Grow Today's bear message does
+            # (`tone_freshness.session_phrase`); the "today" wording stays only for a
+            # move that IS today's session (or one with no read time).
+            when = session_phrase({"as_of": p.get("as_of")})
+            if when:
+                head = (f"Protect Mode — S&P {_fmt_pct(p)}% {when}, risk-off at "
+                        f"{MARKET_TONE_BEAR_PCT:g}% or worse: new entries are deferred")
+                tail = "it isn't an entry."
+            else:
+                head = (f"Protect Mode — S&P {_fmt_pct(p)}% (risk-off at "
+                        f"{MARKET_TONE_BEAR_PCT:g}% or worse): new entries are deferred today")
+                tail = "it isn't an entry today."
             out.update(level="warning", icon="🛡️", text=(
-                f"Protect Mode — S&P {_fmt_pct(p)}% (risk-off at "
-                f"{MARKET_TONE_BEAR_PCT:g}% or worse): new entries are deferred today"
+                head
                 + (", matching 🏠 Home" if p.get("source") in _HOME_SOURCES else "")
                 + f". **{t}**{sec} clears both bars "
-                f"({s} ≥ {COMPOSITE_BUY:.0f} · R:R {rr}:1) on its own numbers; it isn't "
-                "an entry today."
+                f"({s} ≥ {COMPOSITE_BUY:.0f} · R:R {rr}:1) on its own numbers; "
+                + tail
                 + (" Trimming is still sound." if site == "home" else "")))
         else:
             out.update(level="warning", icon="⚠️", text=(

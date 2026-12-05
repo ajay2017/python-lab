@@ -2175,7 +2175,8 @@ def load_bundle_cache(ticker: str, max_age_days: int) -> dict | None:
     """Return the cached raw bundle for `ticker` if present and within
     max_age_days, else None. Reconstructs the history DataFrame. Graceful —
     returns None on missing table / parse error / staleness; news, earnings and
-    revisions come back EMPTY (fallback mode degrades those, never live)."""
+    revisions come back EMPTY (fallback mode degrades those, never live).
+    `fetched_at` is the full stored UTC timestamp (ISO), not a date."""
     # Instrumented under "bundle_cache": "success" = served last-known-good,
     # "empty" = queried but nothing usable (no row / too stale), "error" =
     # has_db/RLS/parse failure. This is what disambiguates "cache empty (seeding
@@ -2224,7 +2225,10 @@ def load_bundle_cache(ticker: str, max_age_days: int) -> dict | None:
                 "earnings":  {},
                 "revisions": {},
             },
-            "fetched_at": fetched.date().isoformat(),
+            # The full stored UTC timestamp, NOT `.date()`: the bare UTC date reads a day
+            # ahead for a copy saved after 7 PM ET. Callers that print a day convert it to
+            # the ET date (`bundle_loader._et_date_str`).
+            "fetched_at": fetched.isoformat(),
             "age_days":   int(age_days),
         }
     except Exception as e:

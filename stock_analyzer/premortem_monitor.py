@@ -58,6 +58,7 @@ import pandas as pd
 
 from stock_analyzer import llm, trigger_price_check
 from stock_analyzer.constants import LLM_REQUEST_TIMEOUT_SEC
+from stock_analyzer.market_time import ET
 
 _log = logging.getLogger(__name__)
 
@@ -258,7 +259,9 @@ def detect_premortem_triggers(
             continue
         buy_rows["_ts"] = pd.to_datetime(buy_rows["traded_at"], errors="coerce", utc=True, format="ISO8601")
         buy_rows = buy_rows.dropna(subset=["_ts"])
-        buy_rows = buy_rows[buy_rows["_ts"].dt.date == governing["buy_date"]]
+        # `buy_date` is the ET day of the fill (`tax_advisor._build_open_lots`), so match the
+        # governing BUY row on its ET day too: the UTC day mis-matches a BUY after 7 PM ET.
+        buy_rows = buy_rows[buy_rows["_ts"].dt.tz_convert(ET).dt.date == governing["buy_date"]]
         if buy_rows.empty:
             continue
         trade_row = buy_rows.iloc[0]  # same-day-multi-BUY limitation accepted elsewhere in this app

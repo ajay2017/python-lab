@@ -17,6 +17,7 @@ import pandas as pd
 import pytz as _pytz
 from datetime import date as _date, datetime as _dt
 
+from stock_analyzer.trade_time import et_trade_date as _et_trade_date
 from stock_analyzer.constants import (
     TAX_RATE_SHORT_TERM, TAX_RATE_LONG_TERM, TAX_STCG_THRESHOLD_DAYS,
     TAX_HARVEST_MIN_LOSS, TAX_LTCG_WAIT_WINDOW_DAYS, TAX_LONGTERM_WINDOW_DAYS,
@@ -76,7 +77,7 @@ def _earliest_buy(ticker: str, trades_df: pd.DataFrame) -> _date | None:
     dates = pd.to_datetime(buys["traded_at"], errors="coerce", utc=True, format="ISO8601").dropna()
     if dates.empty:
         return None
-    return dates.min().date()
+    return _et_trade_date(dates.min())     # the ET day, never the UTC date (a post-7pm-ET fill is next-day UTC)
 
 
 def _build_open_lots(ticker: str, trades_df: pd.DataFrame, today: _date) -> list[dict]:
@@ -117,7 +118,7 @@ def _build_open_lots(ticker: str, trades_df: pd.DataFrame, today: _date) -> list
             continue
         if sh <= 0:
             continue
-        d = r["_ts"].date()
+        d = _et_trade_date(r["_ts"])   # ET calendar day of the fill: the lot's holding period starts there
         if "SPLIT" in action:
             old_total = sum(lot[0] for lot in lots)
             if old_total > 1e-6 and sh > 0:
@@ -438,7 +439,7 @@ def wash_sale_risk(
     ).dropna()
     if dates.empty:
         return None
-    most_recent = dates.max().date()
+    most_recent = _et_trade_date(dates.max())   # ET day, not the UTC date
     days_ago = (today - most_recent).days
     if 0 <= days_ago <= window_days:
         return {
@@ -496,7 +497,7 @@ def wash_sale_violation_after_harvest(
                 ).dropna()
                 violations = []
                 for ts in dates:
-                    d = ts.date()
+                    d = _et_trade_date(ts)   # ET day of the rebuy
                     days_after = (d - sale_date).days
                     # Inclusive both ends, mirroring wash_sale_risk's BEFORE-side
                     # boundary: day == window_days flags, day == window_days + 1
@@ -578,7 +579,7 @@ def harvest_outcomes_summary(trades_df: pd.DataFrame) -> dict:
                 ts = all_ts.get(idx)
                 if ts is None or pd.isna(ts):
                     continue
-                sale_date = ts.date()
+                sale_date = _et_trade_date(ts)   # ET day of the sale
                 ticker = str(row.get("ticker") or "").strip()
                 if not ticker:
                     continue

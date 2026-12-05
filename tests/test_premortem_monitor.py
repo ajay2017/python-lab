@@ -422,6 +422,21 @@ def test_a_stored_row_whose_price_is_not_in_its_commitment_still_fires():
 
 
 
+@pytest.mark.parametrize("traded_at,start,today", [
+    ("2024-01-01T15:00:00Z", "2024-01-01", date(2024, 1, 5)),   # 10:00 ET: same UTC and ET day
+    ("2024-01-02T02:00:00Z", "2024-01-01", date(2024, 1, 5)),   # 21:00 ET Jan 1 (next UTC day)
+    ("2024-07-02T00:30:00Z", "2024-07-01", date(2024, 7, 5)),   # 20:30 EDT Jul 1 (summer)
+])
+def test_detect_matches_the_governing_buy_by_its_et_day(traded_at, start, today):
+    """R2-A fix round: the lot's `buy_date` is the ET day of the fill; the governing BUY row
+    is matched on the same ET day, so a BUY after 7 PM ET (8 PM EDT) still gets its trigger
+    checked (the UTC-day match silently skipped it)."""
+    trades = pd.DataFrame([_buy_row("AAA", 150.0, "below", traded_at=traded_at)])
+    held_data = {"AAA": {"df": _hist([160, 155, 140, 130, 125], start=start)}}
+    result = pm.detect_premortem_triggers(trades, held_data, today)
+    assert len(result) == 1 and result[0]["direction"] == "below"
+
+
 @pytest.mark.parametrize("bad", ['NaN', 'Infinity', '-Infinity'])
 def test_parse_trigger_rejects_non_finite_price(bad):
     assert pm._parse_trigger(

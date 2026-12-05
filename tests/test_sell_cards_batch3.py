@@ -145,7 +145,12 @@ def test_one_non_risk_card_per_name_with_the_expected_owner(breach, sig, tier):
             assert sco.rider_text({"signal": sig, "score": 28.0}) not in cards[0].get("why", "")
 
 
-def test_a_sell_only_name_is_byte_identical_to_the_pre_batch3_card():
+def test_a_sell_only_name_is_byte_identical_to_the_pre_batch3_card(monkeypatch):
+    # R2-A A2: the trigger's "before close" now follows the clock; pin an in-session ET time.
+    from datetime import datetime
+    from stock_analyzer import market_time
+    monkeypatch.setattr(market_time, "now_et",
+                        lambda: market_time.ET.localize(datetime(2026, 11, 25, 11, 0)))
     df = make_port_df([{"ticker": "AAA", "signal": "Sell", "score": 28.0, "pnl_pct": -6.0,
                         "weight": 9.0}])
     card = find_item(db._act_today(df, [], [], [], [], TODAY), "AAA")

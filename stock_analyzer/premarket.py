@@ -50,13 +50,27 @@ _GLOBAL_INDICES = {
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-def is_premarket() -> bool:
-    """True on weekdays between 4:00 AM and 9:29 AM ET."""
-    now = datetime.now(_ET)
-    if now.weekday() >= 5:
+def is_premarket_at(now_et) -> bool:
+    """True on an NYSE trading day between 4:00 AM and 9:29 AM ET (pure; the clock is
+    passed in). False on a weekend AND on an NYSE holiday (the session is closed, so
+    there is no pre-market to narrate), and for anything that isn't an aware datetime.
+    Never raises."""
+    try:
+        if now_et.tzinfo is None or now_et.tzinfo.utcoffset(now_et) is None:
+            return False
+        now = now_et.astimezone(_ET)
+        if not _data.is_trading_day(now.date()):
+            return False
+        h = now.hour + now.minute / 60
+        return 4.0 <= h < 9.5
+    except Exception:
         return False
-    h = now.hour + now.minute / 60
-    return 4.0 <= h < 9.5
+
+
+def is_premarket() -> bool:
+    """True on trading days (not weekends, not NYSE holidays) between 4:00 AM and
+    9:29 AM ET."""
+    return is_premarket_at(datetime.now(_ET))
 
 
 def _pct(price, prev) -> float | None:

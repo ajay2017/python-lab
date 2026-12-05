@@ -25,6 +25,7 @@ intraday lane (`cron_runner._run_intraday`).
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from stock_analyzer import market_time
 from stock_analyzer import session_label
 from stock_analyzer.data import is_trading_day
 from stock_analyzer.session_label import SESSION_OPEN
@@ -34,6 +35,10 @@ STATE_FRESH, STATE_STALE, STATE_UNKNOWN = "fresh", "stale", "unknown"
 _ET = ZoneInfo("America/New_York")
 _FUTURE_SLACK = timedelta(minutes=5)   # clock-skew allowance, not a policy value
 _NEXT_SESSION_WALK_DAYS = 10           # bounded so a broken calendar can never loop forever
+# The morning scan lane's slot as the banner text has always named it ("about 9:45 AM
+# ET"). Display plumbing for the hold banner only: the cron schedule itself is
+# dashboard-managed (system_health._LANES), not defined in code; no decision reads this.
+_SCAN_SLOT_ET = time(9, 45)
 
 
 def _unknown(why: str) -> dict:
@@ -155,10 +160,30 @@ def _fmt_date(d: date) -> str:
     return f"{d.strftime('%a %b')} {d.day}"
 
 
-def hold_banner(decision) -> str | None:
+def _scan_still_ahead(now_et) -> bool:
+    """True only on a trading day (ET) before the scan slot, the one case where "after
+    today's scan (about 9:45 AM ET)" is true. After the slot (the scan came and went, or
+    failed), on a weekend / holiday, or for a clock that isn't an aware datetime: False,
+    so the banner says "the next scan" and never promises a scan that already passed.
+    None reads the real ET clock. Never raises."""
+    try:
+        if now_et is None:
+            now_et = market_time.now_et()
+        if (not isinstance(now_et, datetime) or now_et.tzinfo is None
+                or now_et.tzinfo.utcoffset(now_et) is None):
+            return False
+        t = now_et.astimezone(_ET)
+        return is_trading_day(t.date()) and t.time() < _SCAN_SLOT_ET
+    except Exception:
+        return False
+
+
+def hold_banner(decision, now_et=None) -> str | None:
     """The visible reason a held scan sizes nothing. None when fresh or when
     `decision` isn't a dict. Any stale / unknown shape that can't name its scan
-    time reads the unknown wording (fail closed)."""
+    time reads the unknown wording (fail closed). `now_et` (None: the real ET clock)
+    only picks the "return" clause: "after today's scan (about 9:45 AM ET)" before the
+    slot on a trading day, else "after the next scan"."""
     try:
         if not isinstance(decision, dict):
             return None
@@ -168,31 +193,39 @@ def hold_banner(decision) -> str | None:
         why = decision.get("why")
         scanned = decision.get("scanned_at_et")
         open_txt = _fmt_time(SESSION_OPEN)
+        slot_txt = _fmt_time(_SCAN_SLOT_ET)
+        ahead = _scan_still_ahead(now_et)
+        # The clause shared by the older_session / no_meta wordings, and the
+        # before_open_scan one (which ends on the same sentence).
+        returns = (f"New picks return after today's scan (about {slot_txt} ET) or a "
+                   "🔄 Refresh Signals once the market is open."
+                   if ahead else
+                   "New picks return after the next scan or a 🔄 Refresh Signals "
+                   "once the market is open.")
         if state == STATE_STALE and isinstance(scanned, datetime):
             when = fmt_dt(scanned)
             if why == "older_session":
                 return (
                     "⏸ No new-position sizes yet today. The latest saved scan is "
                     f"from {when}, not today's session, so its prices are that "
-                    "session's. New picks return after today's scan (about 9:45 AM "
-                    "ET) or a 🔄 Refresh Signals once the market is open."
+                    f"session's. {returns}"
                 )
             if why == "before_open_scan":
                 return (
                     "⏸ No new-position sizes yet today. The latest saved scan ran "
                     f"at {when}, before the {open_txt} ET open, so its prices are "
-                    "the last session's. New picks return after today's scan (about "
-                    "9:45 AM ET) or a 🔄 Refresh Signals once the market is open."
+                    f"the last session's. {returns}"
                 )
             if why == "pre_open":
                 return (
                     f"⏸ No new-position sizes before the open. The market opens at "
                     f"{open_txt} ET; the latest saved scan is from {when}. New "
-                    "picks return after today's scan (about 9:45 AM ET)."
+                    + (f"picks return after today's scan (about {slot_txt} ET)."
+                       if ahead else "picks return after the next scan.")
                 )
             if why == "closed_day":
                 nxt = decision.get("next_session")
-                nxt_txt = (f"next scan {_fmt_date(nxt)} about 9:45 AM ET"
+                nxt_txt = (f"next scan {_fmt_date(nxt)} about {slot_txt} ET"
                            if isinstance(nxt, date)
                            else "next scan at the next session's open")
                 return (
@@ -201,9 +234,8 @@ def hold_banner(decision) -> str | None:
                 )
         if why == "no_meta":
             return (
-                "⏸ No new-position sizes: no saved scan to read yet. New picks "
-                "return after today's scan (about 9:45 AM ET) or a 🔄 Refresh "
-                "Signals once the market is open."
+                "⏸ No new-position sizes: no saved scan to read yet. "
+                f"{returns}"
             )
         return (
             "⏸ No new-position sizes: couldn't tell when the saved scan ran. New "

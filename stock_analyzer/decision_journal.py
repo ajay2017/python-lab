@@ -39,6 +39,16 @@ SITUATIONAL_CATEGORIES = [
 
 import pandas as pd
 
+from stock_analyzer.trade_time import et_trade_date
+
+
+def _day(value) -> str:
+    """The ET calendar day of a stored `traded_at` as 'YYYY-MM-DD' (a fill after 7 PM ET
+    is the next UTC day, so the old `str(v)[:10]` slice dated it a day late). A value
+    that can't be read keeps the old slice rather than going blank."""
+    d = et_trade_date(value)
+    return d.isoformat() if d is not None else str(value)[:10]
+
 
 def _f(val, default=0.0):
     if val is None:
@@ -123,7 +133,7 @@ def compute_patterns(trades_df: pd.DataFrame) -> dict:
             "deviation_reason": str(row.get("deviation_reason", "") or ""),
             "realized_pnl":     _f(row.get("realized_pnl")),
             "lesson":           str(row.get("lesson", "") or ""),
-            "traded_at":        str(row.get("traded_at", ""))[:10],
+            "traded_at":        _day(row.get("traded_at", "")),
         })
 
     # ── Good overrides: ignored AND made money ────────────────────────────────
@@ -137,7 +147,7 @@ def compute_patterns(trades_df: pd.DataFrame) -> dict:
             "deviation_reason": str(row.get("deviation_reason", "") or ""),
             "realized_pnl":     _f(row.get("realized_pnl")),
             "lesson":           str(row.get("lesson", "") or ""),
-            "traded_at":        str(row.get("traded_at", ""))[:10],
+            "traded_at":        _day(row.get("traded_at", "")),
         })
 
     # ── Lessons library: all non-empty lesson strings ─────────────────────────
@@ -147,7 +157,7 @@ def compute_patterns(trades_df: pd.DataFrame) -> dict:
             "text":            str(row.get("lesson", "")),
             "lesson_category": str(row.get("lesson_category", "") or ""),
             "pnl":             _f(row.get("realized_pnl")),
-            "date":            str(row.get("traded_at", ""))[:10],
+            "date":            _day(row.get("traded_at", "")),
             "followed":        row.get("_followed", ""),
         }
         for _, row in with_context.iterrows()

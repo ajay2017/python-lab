@@ -26,9 +26,12 @@ TODAY = date(2026, 7, 28)
 
 
 def _trades(rows):
-    """rows: list of (id, ticker, days_ago, action, shares)."""
+    """rows: list of (id, ticker, days_ago, action, shares). R2-A A5: stamped at 11:00 ET
+    (15:00Z) so the ET trade day the advisor now reads equals the intended calendar day
+    (a bare date is midnight UTC = the previous evening in ET)."""
     return pd.DataFrame([
-        {"id": i, "ticker": t, "traded_at": (TODAY - timedelta(days=d)).isoformat(),
+        {"id": i, "ticker": t,
+         "traded_at": (TODAY - timedelta(days=d)).isoformat() + "T15:00:00+00:00",
          "action": a, "shares": sh}
         for i, t, d, a, sh in rows
     ])

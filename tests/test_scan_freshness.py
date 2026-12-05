@@ -242,13 +242,13 @@ def _stale(why, scanned=None, nxt=None):
 def test_banner_wording_for_each_why():
     open_txt = "9:30 AM"
     assert f"{SESSION_OPEN.hour}:{SESSION_OPEN.minute:02d} AM" == open_txt
-    older = sf.hold_banner(_stale("older_session"))
+    older = sf.hold_banner(_stale("older_session"), now_et=_et(WED, 8, 0))   # R2-A A4: clock-pinned, before the 9:45 slot
     assert older.startswith("⏸ No new-position sizes yet today. The latest saved scan is from "
                             "Wed Nov 25, 9:47 AM ET, not today's session")
     assert "(about 9:45 AM ET)" in older and "🔄 Refresh Signals" in older
     before = sf.hold_banner(_stale("before_open_scan", _et(WED, 7, 55)))
     assert "ran at Wed Nov 25, 7:55 AM ET, before the 9:30 AM ET open" in before
-    pre = sf.hold_banner(_stale("pre_open"))
+    pre = sf.hold_banner(_stale("pre_open"), now_et=_et(WED, 8, 0))
     assert pre.startswith("⏸ No new-position sizes before the open. The market opens at 9:30 AM ET;")
     assert "Wed Nov 25, 9:47 AM ET" in pre
     closed = sf.hold_banner(_stale("closed_day", nxt=MON))
@@ -261,7 +261,7 @@ def test_banner_wording_for_each_why():
 def test_banner_unknown_wording_and_fail_closed_shapes():
     unk = sf.hold_banner(sf.decide({"scanned_at": "garbage"}, _et(WED, 10, 0)))
     assert unk.startswith("⏸ No new-position sizes: couldn't tell when the saved scan ran.")
-    no_meta = sf.hold_banner(sf.decide(None, _et(WED, 10, 0)))
+    no_meta = sf.hold_banner(sf.decide(None, _et(WED, 10, 0)), now_et=_et(WED, 8, 0))
     assert no_meta == ("⏸ No new-position sizes: no saved scan to read yet. New picks return "
                        "after today's scan (about 9:45 AM ET) or a 🔄 Refresh Signals once the "
                        "market is open.")

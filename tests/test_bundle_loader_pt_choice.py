@@ -183,8 +183,8 @@ def test_fundamentals_cache_path_uses_cache_row_date_and_cached_flag(monkeypatch
 
 
 def test_stale_bundle_date_is_the_bundle_cache_date(monkeypatch):
-    # db.load_bundle_cache's real contract: fetched_at is a bare DATE string
-    # (`fetched.date().isoformat()`), not a timestamp. It must pass through
+    # A bare DATE string (the contract before R2-A A5; db.load_bundle_cache now returns the
+    # full timestamp, covered in test_r2a_tax_et_dates) must still pass through
     # unchanged — reading it as UTC midnight would move it a day early. A date
     # that isn't today, so a branch that returns now_et() fails this test.
     info = {"sector": "", "targetMeanPrice": 224.81, "numberOfAnalystOpinions": 31}
