@@ -1010,6 +1010,9 @@ _GATE_FILES = {
     # BuyWindowSplit 1a-ii (added 2026-12-04): the "Room held by ..." line -- what the
     # budget did to a card, in the owner's words (display only; never sizes).
     "stock_analyzer/budget_room.py",
+    # BuyWindowSplit 1c (added 2026-12-05): what the one morning email tells the owner --
+    # subject, inbox preview, Still Ready names, new-since tags, the dedup fingerprint.
+    "stock_analyzer/morning_email.py",
     # Added 2026-10-16 (docs/plans/shared-entry-check.md, chunk 2): the one
     # new-entry eligibility decision (stale / tone / macro / news / earnings)
     # that Grow Today and, from chunks 3-7, Watchlist/Analysis/email share.

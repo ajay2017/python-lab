@@ -102,7 +102,9 @@ from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import stop_basis_notice as _stop_basis_notice
 from stock_analyzer import journal_read
 from stock_analyzer import llm
+from stock_analyzer import budget_room
 from stock_analyzer import macro_read
+from stock_analyzer import morning_email
 from stock_analyzer import trend_hold
 from stock_analyzer import news_feed
 from stock_analyzer import protective_coverage
@@ -118,7 +120,7 @@ from stock_analyzer import wash_sale_note
 from stock_analyzer.notify import (
     render_alert_email, render_test_email, render_pullback_email,
     render_daily_action_email, render_intraday_entry_email, send_email_resend,
-    render_db_outage_email, render_liveness_email, render_watchlist_entries_email,
+    render_db_outage_email, render_liveness_email,
     render_data_quality_email,
 )
 
@@ -129,9 +131,10 @@ _BUY_ROW = 3          # alert_state lane: morning buy-list dedup
 _INTRADAY_ROW = 4     # alert_state lane: intraday pullback entry dedup
 _DB_OUTAGE_ROW = 5    # alert_state lane: DB-unreachable notice dedup (self-creates on upsert)
 _BROKER_FAILURE_ROW = 6  # alert_state lane: broker-lane failure-email dedup (self-creates on upsert)
-_WATCHLIST_ENTRIES_ROW = 7  # alert_state lane: Watchlist "Ready to Enter" proactive-email dedup
+_WATCHLIST_ENTRIES_ROW = 7  # retired 2026-12 (1c one morning email); kept so a revert resumes the old dedup
 _ACCT_REPAIR_REFUSAL_ROW = 9  # alert_state lane: N1 structural repair-refusal dedup (self-creates on upsert)
 _PROTECTIVE_OPEN_ROW = 10  # alert_state lane: premarket open protective calls {key: first day, shares} for the daily re-send (JSON in last_fingerprint, self-creates on upsert)
+_MORNING_SENT_ROW = 11  # alert_state lane: morning email: the buy names last sent today, for the NEW SINCE tag (JSON in last_fingerprint, self-creates on upsert)
 
 _EARNINGS_MOVE_RESCHEDULE_LOOKOUT_DAYS = 120  # _mature_earnings_predictions' reschedule-backstop fetch window (F-234 Phase 2) -- wide enough to see the ~90-day-out genuine next print, so it's never mistaken for EARNINGS_MOVE_MIN_NEXT_GAP_DAYS's postponement signal; a fetch-window size, not an investment-policy value, hence local here rather than in constants.py
 
@@ -156,8 +159,8 @@ _LANE_OUTAGE_TEXT: dict[str, tuple[str, str]] = {
                     "The weekly reference-data backfills did NOT run."),
     "broker":      ("SnapTrade broker sync",
                     "The Robinhood balance/transaction sync did NOT run."),
-    "watchlist-entries": ("Watchlist Ready-to-Enter email",
-                    "The proactive Watchlist ENTER_NOW email did NOT run."),
+    "watchlist-entries": ("📋 Watchlist part of the morning email",
+                    "The Watchlist check did NOT run this scan; any morning email that went out said so."),
 }
 
 
@@ -2564,23 +2567,20 @@ def _resolve_exit_alerts_for_email(today_str: str) -> tuple[list[dict], bool]:
 
 
 def _daily_action_fingerprint(
-    top_pick: dict, exit_alerts: list[dict], exit_check_unavailable: bool = False,
+    top_pick: "dict | None", exit_alerts: list[dict], exit_check_unavailable: bool = False,
+    new_ready: "list[str] | None" = None,
 ) -> str:
-    """Stable hash of the morning action brief: top ticker+score + any EXIT/TRIM
-    set. Re-fires when the top pick changes or exit signals change; silent when
-    only secondary picks shuffle. Also re-fires when the exit-check STATE
-    changes (clean <-> failed) — a day where the check starts failing (or
-    recovers) is itself a legitimate re-fire condition, not something dedup
-    should mask against yesterday's fingerprint (2026-09-24 app review, A1)."""
-    top_t = str(top_pick.get("ticker") or "").upper()
-    top_c = round(float(top_pick.get("composite_score") or 0), 1)
-    exits = sorted(
-        f"{str(a.get('ticker') or '').upper()}:{a.get('signal_type', '')}"
-        for a in exit_alerts if a.get("ticker")
-    )
-    _check_state = "FAILED" if exit_check_unavailable else "OK"
-    key = f"{top_t}:{top_c}|{_check_state}|" + "|".join(exits)
-    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+    """Stable hash of the morning email (1c: pick and/or Watchlist): top ticker+score +
+    any EXIT/TRIM set (+ the newly Ready Watchlist names). Re-fires when the top pick
+    changes, exit signals change or a NEW Watchlist name appears; silent when only
+    secondary picks shuffle or the Still Ready names change. Also re-fires when the
+    exit-check STATE changes (clean <-> failed) — a day where the check starts failing (or
+    recovers) is itself a legitimate re-fire condition, not something dedup should mask
+    against yesterday's fingerprint (2026-09-24 app review, A1). The key lives in
+    `morning_email.fingerprint`; a pick-only key is byte-identical to the pre-1c hash."""
+    return morning_email.fingerprint(
+        top_pick, exit_alerts, exit_check_unavailable,
+        [] if new_ready is None else new_ready)
 
 
 def _run_scan(now_et, force: bool) -> int:
@@ -2588,16 +2588,19 @@ def _run_scan(now_et, force: bool) -> int:
     scanner_cache so the Home buy-candidate / Grow-Today lists populate on a COLD
     load without the user running the ~20s scanner; (2) email the high-conviction
     "New Positions to Initiate" (Go — composite confirms) so the user can act from
-    mobile; (3) email any watchlist ticker newly clearing ENTER_NOW (a separate,
-    dedicated "Watchlist Ready to Enter" email — otherwise only discoverable by
-    opening 📋 Watchlist). Post-open gated (today's price action must be real).
-    Persist is inert until the scanner_cache table exists; both emails are inert
-    without RESEND_API_KEY. Exits non-zero when Supabase is unreadable (see
-    _handle_db_unavailable) or when one of its writes fails (D-M2)."""
+    mobile; (3) the same email also carries any watchlist ticker newly clearing
+    ENTER_NOW (BuyWindowSplit 1c, one morning email: it used to be a second,
+    separate "Watchlist Ready to Enter" email), a "Still Ready" names line, and
+    the exits box -- sent when there is a top pick OR a newly Ready Watchlist
+    name, never for Still Ready names alone. Post-open gated (today's price
+    action must be real). Persist is inert until the scanner_cache table
+    exists; the email is inert without RESEND_API_KEY. Exits non-zero when
+    Supabase is unreadable (see _handle_db_unavailable) or when one of its
+    writes fails (D-M2)."""
     # 2026-10-11 audit D-M2: same failure contract as `_run_eod` -- a write
     # that SHOULD have succeeded and didn't flips the return code and the
     # heartbeat, instead of being log-only. Collected and reported at the
-    # end so the buy-list and watchlist emails below still go out first.
+    # end so the morning email below still goes out first.
     global _LAST_LANE_FAILURE_DETAIL
     _LAST_LANE_FAILURE_DETAIL = None
     failures: list[str] = []
@@ -2648,8 +2651,9 @@ def _run_scan(now_et, force: bool) -> int:
         _log(f"scan: NOT persisted ({n} results; DB offline / table missing / read-only).")
         failures.append("scanner_cache")
 
-    # ── Morning buy-list email — high-conviction New Positions to Initiate ──────
+    # ── The morning email — top scan pick + Watchlist names (1c) ────────────────
     sent = False
+    _wl_in_email = 0   # Watchlist cards the email actually carried (0 when it fell back to the pick alone)
     # Built once and shared with compute_watchlist_entries below (perf fix,
     # 2026-09-28): both independently reloaded the whole held-ticker book
     # (bundles + SPY/VIX/risk-free-rate) via their own _build_context() call
@@ -2696,12 +2700,14 @@ def _run_scan(now_et, force: bool) -> int:
     # (daily new-position budget, docs/plans/daily-new-position-budget.md: the
     # Go pick and the watchlist entries are sized in ONE joint composite-first
     # allocation, so both must be known first.) Own try: a failure leaves the
-    # entries empty and skips only the Watchlist email -- the picks are still
-    # allocated and emailed. A db_unavailable verdict is remembered and handled
-    # AFTER the picks email, exactly where it was handled before this reorder.
+    # entries empty and drops only the Watchlist part of the morning email (which
+    # then says so) -- the picks are still allocated and emailed. A db_unavailable
+    # verdict is remembered and handled AFTER the morning email, exactly where it
+    # was handled before this reorder.
     _wle_payload = None
     _wle_entries: list = []
     _wle_outage_detail = None
+    _wle_crashed = False
     try:
         _wle_scanner_go = {
             str(p.get("ticker")).strip().upper() for p in hi if p.get("ticker")
@@ -2732,11 +2738,16 @@ def _run_scan(now_et, force: bool) -> int:
              "(buy-list email unaffected).")
         _wle_payload = None
         _wle_entries = []
+        _wle_crashed = True
         # WatchlistComputeGreen (2026-11-30): a crashed run is not a quiet "nothing
         # newly actionable" day -- it fails the lane (red heartbeat + failure email).
         failures.append(f"watchlist_entries_crashed -- {type(_wle_err).__name__}: "
-                        f"{str(_wle_err)[:120]} -- no Watchlist email this run, and the "
+                        f"{str(_wle_err)[:120]} -- no Watchlist names in the morning email this "
+                        "run (it says so when it goes out), and the "
                         "Enter Now capture may not have run")
+    # 1c: how the Watchlist part ended (ok / crashed / db_unavailable / transitions_unchecked);
+    # the one morning email says so in an amber box instead of going quiet about it.
+    _wl_state = morning_email.watchlist_state(_wle_payload, _wle_crashed)
 
     # ── Daily new-position budget (cap the SUM of a day's new buys) ─────────
     # EMAILED = the sizes this run pushes: the #1 pick (the only Go pick whose
@@ -2940,9 +2951,17 @@ def _run_scan(now_et, force: bool) -> int:
                 _why += " · dropped: " + ", ".join(_drop)
         else:
             _why = f"tone={_tone} (S&P {_spr})"
-        _log(f"no high-conviction buy setups — no email · {_why}.")
+        _log(f"no high-conviction buy setups · {_why}.")
+
+    # ── The one morning email (BuyWindowSplit 1c) ────────────────────────────
+    # One email carries the top scan pick AND the Watchlist's newly Ready names; it goes
+    # out when either exists. Still Ready names alone never send one (they are display
+    # only), and a trend-hold day (both lists empty) sends nothing, as before.
+    _will_send = bool(hi) or bool(_wle_entries)
+    if not _will_send:
+        _log("morning email: no top pick and no newly Ready Watchlist name — no email.")
     else:
-        top_pick   = hi[0]
+        top_pick   = hi[0] if hi else None
         other_picks = hi[1:]
 
         # Pull today's EXIT/TRIM signals from the premarket run so the email can
@@ -2999,7 +3018,21 @@ def _run_scan(now_et, force: bool) -> int:
                 f"{a.get('ticker')}/{a.get('signal_type')}" for a in exit_alerts
             ))
 
-        fp = _daily_action_fingerprint(top_pick, exit_alerts, exit_check_unavailable)
+        # NEW SINCE tags (a later-slot re-send): the buy names today's earlier send carried,
+        # from alert_state row 11. A display aid -- an unread row means no tag, never a
+        # missing email.
+        _names = morning_email.buy_names(top_pick, _wle_entries)
+        _sent_state = db.load_alert_state(_MORNING_SENT_ROW)
+        if _sent_state is None:
+            _log(f"morning email: row {_MORNING_SENT_ROW} (buy names last sent today) was not "
+                 "read or does not exist yet — no NEW SINCE tags this run.")
+        _at, _new = morning_email.new_since(_sent_state, today_str, _names)
+        _new_tags = morning_email.new_tags(_at, _new)
+
+        fp = _daily_action_fingerprint(
+            top_pick, exit_alerts, exit_check_unavailable,
+            new_ready=sorted(str(e.get("ticker") or "").strip().upper()
+                             for e in _wle_entries if str(e.get("ticker") or "").strip()))
         state = _dedup_state_or_log(_BUY_ROW, "morning-action")
         if (state.get("last_emailed_date") == today_str
                 and state.get("last_fingerprint") == fp and not force):
@@ -3007,9 +3040,13 @@ def _run_scan(now_et, force: bool) -> int:
         else:
             # Buy-check C5 (chunk A): one amber line when part of the book couldn't be
             # priced this run; forwarded ONLY then, so a fully priced run renders (and
-            # is called) exactly as before.
+            # is called) exactly as before. The pick run and the Watchlist run read the
+            # same book; the Watchlist's line wins when both have one (ONE box).
             _unpriced_kw = {}
-            _book_unpriced = sector_unpriced.email_line(payload.get("fit_state"))
+            _pick_unpriced = sector_unpriced.email_line(payload.get("fit_state"))
+            _wl_unpriced = (sector_unpriced.email_line(_wle_payload.get("fit_state"))
+                            if isinstance(_wle_payload, dict) else None)
+            _book_unpriced = _wl_unpriced if _wl_unpriced else _pick_unpriced
             if _book_unpriced:
                 _unpriced_kw["book_unpriced_line"] = _book_unpriced
             if _box_rechecked:
@@ -3018,33 +3055,118 @@ def _run_scan(now_et, force: bool) -> int:
             if exit_alerts and exit_check_unavailable:
                 _unpriced_kw["exits_partial"] = True
             # Entry-holds A2-3: a wash-sale note under each emailed name sold at a loss in
-            # the last 30 days; forwarded ONLY when there is one.
+            # the last 30 days; forwarded ONLY when there is one. ONE call over the pick,
+            # the other setups and the Watchlist cards.
             _wash = _wash_notes_for_email(
-                [top_pick.get("ticker")] + [p.get("ticker") for p in other_picks], now_et)
+                ([top_pick.get("ticker")] if top_pick else [])
+                + [p.get("ticker") for p in other_picks]
+                + [c.get("ticker") for c in _wle_entries], now_et)
             if _wash:
                 _unpriced_kw["wash_notes"] = _wash
-            subject, html = render_daily_action_email(
-                top_pick=top_pick,
-                exit_alerts=exit_alerts,
-                other_picks=other_picks,
-                built_at=payload.get("built_at", today_str),
-                book_drift=payload.get("book_drift"),
-                macro_coverage_expired=payload.get("macro_coverage"),
-                exit_check_unavailable=exit_check_unavailable,
-                budget=_budget_for_email,
-                news_feed=payload.get("news_feed"),
-                **_unpriced_kw,
-            )
-            sent = _send_email("morning-action", subject, html)
-            # Save dedup state ONLY on a real send — so a transient Resend failure
-            # (key present, send errored) is retried by the later DST slot rather
-            # than silently suppressed. (Inert/no-key also won't save → harmless.)
-            if sent and db.save_alert_state(today_str, fp, _BUY_ROW):
-                _log(f"action state saved (row={_BUY_ROW}, date={today_str}, fp={fp}).")
-            elif not sent:
-                _log("action email not sent (inert/failed) — state NOT saved (later slot may retry).")
-                failures.append("morning_action_email_not_delivered -- the morning action email "
-                                "was not delivered (send failed, or no API key / address)")
+            # CronSectorClaim: forward which fit leg ran ONLY when the Watchlist payload
+            # carries it; a payload without the keys renders as before.
+            _wl_kw = {}
+            if isinstance(_wle_payload, dict):
+                _wl_kw = {k: _wle_payload[k] for k in ("entry_run", "fit_read", "beta_read")
+                          if _wle_payload.get(k) is not None}
+                _wl_kw["gate_degraded"] = _wle_payload.get("gate_degraded", False)
+            _sells = morning_email.sell_tickers(exit_alerts)
+            _sizes = morning_email.sizes_shown(top_pick, _wle_entries)
+            _wl_unchecked = _wl_state != "ok"
+            subject = morning_email.subject(
+                _sells, _names, sizes_shown=_sizes,
+                watchlist_unchecked=_wl_unchecked, new_names=_new)
+            preview = morning_email.preview(
+                _sells, morning_email.buy_rows(top_pick, _wle_entries),
+                watchlist_unchecked=_wl_unchecked, new_since_at=_at, new_names=_new)
+            _sent_names = _names
+            _wl_in_email = len(_wle_entries)
+            html = None
+            try:
+                subject, html = render_daily_action_email(
+                    top_pick=top_pick,
+                    exit_alerts=exit_alerts,
+                    other_picks=other_picks,
+                    built_at=payload.get("built_at", today_str),
+                    book_drift=payload.get("book_drift"),
+                    macro_coverage_expired=payload.get("macro_coverage"),
+                    exit_check_unavailable=exit_check_unavailable,
+                    budget=_budget_for_email,
+                    news_feed=payload.get("news_feed"),
+                    watchlist_entries=_wle_entries,
+                    still_ready=(_wle_payload.get("still_ready")
+                                 if _wl_state == "ok" else None),
+                    watchlist_state=_wl_state,
+                    subject_line=subject,
+                    preview_text=preview,
+                    new_tags=_new_tags,
+                    list_label="this email",
+                    **_wl_kw,
+                    **_unpriced_kw,
+                )
+            except Exception as _mail_err:
+                # Isolation: the Watchlist section of the email must never cost the owner
+                # the pick. Log + fail the lane, then send the pick on its own with the
+                # "couldn't be checked" box; with no pick there is nothing to send.
+                _log(f"morning email: render FAILED — {str(_mail_err)[:120]} — "
+                     + ("falling back to the pick alone." if top_pick else "nothing to send."))
+                failures.append("morning_email_watchlist_section_crashed -- "
+                                f"{type(_mail_err).__name__}: {str(_mail_err)[:120]}")
+                if top_pick:
+                    _sent_names = morning_email.buy_names(top_pick, [])
+                    _wl_in_email = 0
+                    subject = morning_email.subject(
+                        _sells, _sent_names, sizes_shown=morning_email.sizes_shown(top_pick, []),
+                        watchlist_unchecked=True, new_names=[], watchlist_not_shown=True)
+                    preview = morning_email.preview(
+                        _sells, morning_email.buy_rows(top_pick, []),
+                        watchlist_unchecked=True, new_since_at=None, new_names=[],
+                        watchlist_not_shown=True)
+                    subject, html = render_daily_action_email(
+                        top_pick=top_pick,
+                        exit_alerts=exit_alerts,
+                        other_picks=other_picks,
+                        built_at=payload.get("built_at", today_str),
+                        book_drift=payload.get("book_drift"),
+                        macro_coverage_expired=payload.get("macro_coverage"),
+                        exit_check_unavailable=exit_check_unavailable,
+                        budget=_budget_for_email,
+                        news_feed=payload.get("news_feed"),
+                        watchlist_entries=[],
+                        still_ready=None,
+                        watchlist_state="render_crashed",
+                        unchecked_names=morning_email.buy_names(None, _wle_entries),
+                        unchecked_budget_counts=morning_email.sizes_shown(None, _wle_entries),
+                        subject_line=subject,
+                        preview_text=preview,
+                        new_tags=None,
+                        list_label="this email",
+                        **_unpriced_kw,
+                    )
+            if html is not None:
+                sent = _send_email("morning-action", subject, html)
+                # Save dedup state ONLY on a real send — so a transient Resend failure
+                # (key present, send errored) is retried by the later DST slot rather
+                # than silently suppressed. (Inert/no-key also won't save → harmless.)
+                if sent and db.save_alert_state(today_str, fp, _BUY_ROW):
+                    _log(f"action state saved (row={_BUY_ROW}, date={today_str}, fp={fp}).")
+                if sent:
+                    # The names this email carried + its ET time, for the next slot's
+                    # NEW SINCE tag. A display aid: a failed write is logged, never fatal.
+                    if db.save_alert_state(
+                            today_str,
+                            morning_email.encode_sent(_sent_names, budget_room.clock_et(now_et)),
+                            _MORNING_SENT_ROW):
+                        _log(f"morning email names saved (row={_MORNING_SENT_ROW}, "
+                             f"date={today_str}, names={','.join(_sent_names)}).")
+                    else:
+                        _log(f"morning email: names NOT saved (row={_MORNING_SENT_ROW}) — "
+                             "a later slot will not tag new names.")
+                else:
+                    _log("morning email not sent (inert/failed) — state NOT saved (later slot may retry).")
+                    failures.append("morning_email_not_delivered -- the morning email (top pick "
+                                    "and/or 📋 Watchlist names) was not delivered (send failed, "
+                                    "or no API key / address)")
 
     # U3 (buy-check C4b): a run whose S&P 500 read failed held every buy; that is a
     # failed lane, not a quiet one (red heartbeat + failure email, the news-outage
@@ -3078,77 +3200,17 @@ def _run_scan(now_et, force: bool) -> int:
         _log(f"TREND UNREAD — {_trend_fail}")
         failures.append(_trend_fail)
 
-    # ── Watchlist "Ready to Enter" proactive email ──────────────────────────
-    # ENTER_NOW verdicts are otherwise only discoverable by opening 📋 Watchlist
-    # manually. The entries were computed (and sized by the daily budget) above;
-    # this section only sends. Isolated in its own try/except, run AFTER the
-    # buy-list section has already sent/dedup-skipped, so a fault here can never
-    # affect it — same isolation posture as the rec-log/gate-ledger blocks above.
-    _wle_sent = False
+    # ── Watchlist DB outage ────────────────────────────────────────────────────
+    # The Watchlist's own ENTER_NOW email is retired (1c: its names ride the one morning
+    # email above, which already went out saying "couldn't be checked" when it had a
+    # pick). A db_unavailable verdict is still handled HERE -- after the morning email and
+    # the tone / macro / journal / trend failure lines -- through the same outage path.
     if _wle_outage_detail is not None:
         _rc = _handle_db_unavailable("watchlist-entries", now_et, _wle_outage_detail)
         if failures:   # keep an earlier write failure visible (D-M2 review NB-2)
             _LAST_LANE_FAILURE_DETAIL = (f"{_LAST_LANE_FAILURE_DETAIL}; also: "
                                          f"{'; '.join(failures)}")[:300]
         return _rc
-    try:
-        if _wle_payload is None:
-            pass   # the compute itself failed (logged above) -- nothing to send
-        elif not _wle_entries:
-            _log("watchlist-entries: nothing newly actionable — no email.")
-        else:
-            _wle_tickers = sorted(str(c.get("ticker", "")).upper() for c in _wle_entries)
-            _wle_fp = hashlib.sha1(
-                f"{today_str}|{'|'.join(_wle_tickers)}".encode("utf-8")
-            ).hexdigest()[:16]
-            _wle_state = _dedup_state_or_log(_WATCHLIST_ENTRIES_ROW, "watchlist-entries")
-            if (_wle_state.get("last_emailed_date") == today_str
-                    and _wle_state.get("last_fingerprint") == _wle_fp and not force):
-                _log(f"watchlist-entries: same set already sent today (fp={_wle_fp}) — skip.")
-            else:
-                # CronSectorClaim: forward which fit leg ran ONLY when the payload
-                # carries it; a payload without the keys renders as before.
-                _wle_leg_kwargs = {
-                    _k: _wle_payload[_k] for _k in ("fit_read", "beta_read")
-                    if _wle_payload.get(_k) is not None
-                }
-                # Buy-check C5 (chunk A): the Watchlist run's own fit state, forwarded
-                # only when part of the book couldn't be priced.
-                _wle_book_unpriced = sector_unpriced.email_line(_wle_payload.get("fit_state"))
-                if _wle_book_unpriced:
-                    _wle_leg_kwargs["unpriced_line"] = _wle_book_unpriced
-                # Entry-holds A2-3: forwarded only when a name has a wash-sale note.
-                _wle_wash = _wash_notes_for_email([c.get("ticker") for c in _wle_entries], now_et)
-                if _wle_wash:
-                    _wle_leg_kwargs["wash_notes"] = _wle_wash
-                _wle_subject, _wle_html = render_watchlist_entries_email(
-                    entries=_wle_entries,
-                    built_at=_wle_payload.get("built_at", today_str),
-                    gate_degraded=_wle_payload.get("gate_degraded", False),
-                    budget=_budget_for_email,
-                    entry_run=_wle_payload.get("entry_run"),
-                    **_wle_leg_kwargs,
-                )
-                _wle_sent = _send_email("watchlist-entries", _wle_subject, _wle_html)
-                # Save dedup state ONLY on a real send — a transient Resend
-                # failure is retried by the later DST slot rather than
-                # silently suppressed, same pattern as _BUY_ROW above.
-                if _wle_sent and db.save_alert_state(today_str, _wle_fp, _WATCHLIST_ENTRIES_ROW):
-                    _log(f"watchlist-entries state saved (row={_WATCHLIST_ENTRIES_ROW}, "
-                         f"date={today_str}, fp={_wle_fp}).")
-                elif not _wle_sent:
-                    _log("watchlist-entries email not sent (inert/failed) — state NOT saved "
-                         "(later slot may retry).")
-                    failures.append("watchlist_entries_email_not_delivered -- the Watchlist "
-                                    "entries email was not delivered (send failed, or no API "
-                                    "key / address)")
-    except Exception as _wle_err:
-        _log(f"watchlist-entries: FAILED — {str(_wle_err)[:120]} — continuing "
-             "(buy-list email unaffected).")
-        # WatchlistComputeGreen: same contract for the email block.
-        failures.append(f"watchlist_entries_email_crashed -- {type(_wle_err).__name__}: "
-                        f"{str(_wle_err)[:120]} -- the Watchlist entries email may not "
-                        "have gone out")
 
     # One news-outage line per lane run however many payloads saw it (D-4); the
     # emails above have already gone out.
@@ -3159,7 +3221,7 @@ def _run_scan(now_et, force: bool) -> int:
     if failures:
         _LAST_LANE_FAILURE_DETAIL = "; ".join(failures)
         _notify_lane_failure("scan", now_et, failures)
-    _log(f"scan done · persisted={n} · buy_sent={sent} · watchlist_entries_sent={_wle_sent}"
+    _log(f"scan done · persisted={n} · morning_sent={sent} · watchlist_in_email={_wl_in_email if sent else 0}"
          + (f" · FAILURES={len(failures)}" if failures else ""))
     return 1 if failures else 0
 

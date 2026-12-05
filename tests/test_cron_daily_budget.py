@@ -86,6 +86,7 @@ class Scan:
         from stock_analyzer import scanner as real_scanner
         from stock_analyzer import gate_ledger
         self.emails = {}
+        self.sent = []          # every _send_email label, in order (1c: ONE morning email)
         self.rec_rows = []
         self.saved_alloc = []
         self.notified = []
@@ -112,7 +113,8 @@ class Scan:
                 return {"entries": None, "built_at": "x", "errors": ["wl down"],
                         "reason": "db_unavailable", "gate_degraded": False}
             return {"entries": entries, "built_at": "2026-10-16T09:45:00",
-                    "errors": [], "reason": None, "gate_degraded": False}
+                    "errors": [], "reason": None, "gate_degraded": False,
+                    "still_ready": []}
         mp.setattr(cr, "compute_watchlist_entries", _wl)
         mp.setattr(cr, "_handle_db_unavailable", lambda *a, **k: 1)
 
@@ -127,7 +129,8 @@ class Scan:
         mp.setattr(cr.db, "load_alert_state", lambda *_a, **_k: None)
         mp.setattr(cr.db, "save_alert_state", lambda *_a, **_k: True)
         mp.setattr(cr, "_send_email",
-                   lambda label, subject, html: self.emails.__setitem__(label, html) or True)
+                   lambda label, subject, html: (self.sent.append(label),
+                                                 self.emails.__setitem__(label, html)) and True)
         mp.setattr(cr, "_notify_failure",
                    lambda lane, detail: self.notified.append((lane, detail)))
         # -- budget I/O
@@ -167,20 +170,21 @@ def _esc(t):
 def test_binding_day_watchlist_entry_is_sized_from_what_is_left_in_the_email(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)])
     assert s.rc == 0
-    wl = s.emails["watchlist-entries"]
+    assert s.sent == ["morning-action"]                          # ONE email (1c)
+    wl = s.emails["morning-action"]
     assert "Suggested size:</b> 16 shares" in wl                # 4,000 - 2,400 = 1,600
     assert "Suggested size:</b> 24 shares" not in wl
     assert _esc(hold_reasons.budget_note(
         hold_reasons.BUDGET_PARTIAL, {"n": 16, "m": 24})) in wl
-    assert "24 shares" in s.emails["morning-action"]            # #1 pick keeps its size
+    assert "24 shares" in s.emails["morning-action"]            # top scan pick keeps its size
     assert {r["ticker"]: r["shares"] for r in s.written} == {"AAA": 24, "WLB": 16}
 
 
 def test_non_binding_day_leaves_both_sizes_untouched(monkeypatch):
     """Control for the binding test: 10% + 10% fits the 40% budget."""
     s = Scan(monkeypatch, [_pick("AAA", 80, shares=10)], [_entry("WLB", 70, shares=10)])
-    assert "10 shares" in s.emails["watchlist-entries"]
-    assert "Sized from what" not in s.emails["watchlist-entries"]
+    assert "Suggested size:</b> 10 shares" in s.emails["morning-action"]
+    assert "Sized from what" not in s.emails["morning-action"]
     assert {r["ticker"]: r["shares"] for r in s.written} == {"AAA": 10, "WLB": 10}
 
 
@@ -246,14 +250,17 @@ def test_watchlist_failure_still_allocates_and_emails_the_picks(monkeypatch):
     # WatchlistComputeGreen (2026-11-30): the crash now fails the lane (rc 1, failure
     # email); the picks are still allocated and emailed first.
     assert s.rc == 1
-    assert "watchlist-entries" not in s.emails
+    assert s.sent == ["morning-action"]
+    assert "WATCHLIST · NEWLY READY" not in s.emails["morning-action"]
+    assert "couldn&#x27;t be checked this run" in s.emails["morning-action"]   # the box says so
     assert "24 shares" in s.emails["morning-action"]
     assert [r["ticker"] for r in s.written] == ["AAA"]
 
 
 def test_watchlist_failure_control_healthy_watchlist_is_emailed(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)])
-    assert "watchlist-entries" in s.emails
+    assert "📋 WATCHLIST · NEWLY READY TO ENTER (1)" in s.emails["morning-action"]
+    assert "couldn&#x27;t be checked this run" not in s.emails["morning-action"]
 
 
 def test_watchlist_outage_does_not_block_the_picks_email(monkeypatch):
@@ -273,10 +280,10 @@ def test_watchlist_outage_does_not_block_the_picks_email(monkeypatch):
 def test_failed_allocation_save_still_emails_adds_footer_and_fails_the_lane(monkeypatch, bad):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)], save=lambda rows: bad)
     assert "24 shares" in s.emails["morning-action"]          # emails still go with sizes
-    assert "16 shares" in s.emails["watchlist-entries"]
-    for label in ("morning-action", "watchlist-entries"):
-        assert "budget record" in s.emails[label].replace("&#39;", "'")
-        assert "later suggestions may not account for these" in s.emails[label].replace("&#39;", "'")
+    assert "Suggested size:</b> 16 shares" in s.emails["morning-action"]
+    assert s.sent == ["morning-action"]
+    assert "budget record" in s.emails["morning-action"].replace("&#39;", "'")
+    assert "later suggestions may not account for these" in s.emails["morning-action"].replace("&#39;", "'")
     assert s.rc == 1
     assert "budget_allocations" in cr._LAST_LANE_FAILURE_DETAIL
     assert s.notified == [("scan", cr._LAST_LANE_FAILURE_DETAIL)]
@@ -295,11 +302,12 @@ def test_unreadable_trades_withhold_every_consuming_size_but_the_buy_still_goes(
     s = Scan(monkeypatch, [_pick("AAA", 80), _pick("BBB", 70)], [_entry("WLB", 60)],
              trades=None)
     why = "the trade log couldn't be read"
-    mo, wl = s.emails["morning-action"], s.emails["watchlist-entries"]
+    mo = s.emails["morning-action"]
     assert "AAA" in mo and "Buy $99.00" in mo and "24 shares" not in mo
-    assert "WLB" in wl and "Suggested size" not in wl
-    for html in (mo, wl):
-        assert _esc(hold_reasons.budget_note(hold_reasons.BUDGET_UNKNOWN, {"why": why})) in html
+    assert "WLB" in mo and "Suggested size" not in mo
+    note = _esc(hold_reasons.budget_note(hold_reasons.BUDGET_UNKNOWN, {"why": why}))
+    assert note in mo
+    assert note in mo[mo.index("NEWLY READY TO ENTER"):]       # the Watchlist card carries it too
     for tk in ("AAA", "BBB"):
         r = s.rec_row(tk)
         assert r.get("rec_shares") is None
@@ -312,7 +320,7 @@ def test_unreadable_trades_control_readable_trades_size_normally(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 60)])
     assert "24 shares" in s.emails["morning-action"]
     assert "Size withheld" not in s.emails["morning-action"]
-    assert "Size withheld" not in s.emails["watchlist-entries"]
+    assert "Suggested size:</b> 16 shares" in s.emails["morning-action"]
 
 
 def test_unreadable_allocations_withhold_sizes(monkeypatch):
@@ -362,7 +370,7 @@ def test_existing_allocation_is_reserved_and_not_rewritten(monkeypatch):
     assert "24 shares" in mo
     assert _esc(hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED)) in mo
     assert [r["ticker"] for r in s.written] == ["WLB"]       # AAA is NOT re-written
-    assert "16 shares" in s.emails["watchlist-entries"]       # 4,000 - 2,400 left
+    assert "Suggested size:</b> 16 shares" in mo              # 4,000 - 2,400 left
     assert s.rec_row("AAA")["rec_budget_state"] == hold_reasons.BUDGET_RESERVED
 
 
@@ -374,12 +382,13 @@ def test_reuse_control_a_new_ticker_is_written(monkeypatch):
 
 # ── 7. status line on all three emails ───────────────────────────────────────
 
-def test_status_line_is_on_the_morning_and_watchlist_emails(monkeypatch):
+def test_status_line_is_in_the_one_morning_email_once_and_says_this_email(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)])
     line = _esc(hold_reasons.budget_status_line(
-        40.0, 0, 0, 4000, 0, list_label="this morning's emails"))
-    assert line in s.emails["morning-action"]
-    assert line in s.emails["watchlist-entries"]
+        40.0, 0, 0, 4000, 0, list_label="this email"))
+    assert s.sent == ["morning-action"]
+    assert s.emails["morning-action"].count(line) == 1          # one banner, not one per list
+    assert "this morning" not in _html.unescape(s.emails["morning-action"])
 
 
 def test_logged_buys_alone_over_budget_say_so(monkeypatch):
@@ -672,7 +681,7 @@ def test_non_go_pick_that_is_also_a_watchlist_entry_gets_the_budget_size(monkeyp
     wlb_pick = _pick("WLB", 70)
     wlb_pick["xref"] = {"verdict": "wait", "verdict_reconciled": {"verdict": "wait"}}
     s = Scan(monkeypatch, [_pick("AAA", 80), wlb_pick], [_entry("WLB", 70)])
-    assert "Suggested size:</b> 16 shares" in s.emails["watchlist-entries"]
+    assert "Suggested size:</b> 16 shares" in s.emails["morning-action"]
     assert [r["shares"] for r in s.written if r["ticker"] == "WLB"] == [16]
     r = s.rec_row("WLB")
     assert r["rec_shares"] == 16
@@ -820,12 +829,13 @@ def test_morning_email_control_shows_the_top_pick_size_with_the_same_invariant(m
     assert "24 shares" in s.emails["morning-action"]
 
 
-def test_intraday_banner_label_is_this_email_and_morning_keeps_its_own(monkeypatch):
+def test_intraday_banner_label_is_this_email_and_so_is_the_one_morning_email(monkeypatch):
     rc, emails, _, _ = _run_intraday(monkeypatch, [_pick("AAA", 80, shares=10)], allocations={})
     assert "this email $1,000" in emails["intraday-entry"]
     assert "this morning's emails" not in _html.unescape(emails["intraday-entry"])
     s = Scan(monkeypatch, [_pick("AAA", 80, shares=10)])
-    assert _esc("this morning's emails $1,000") in s.emails["morning-action"]
+    assert _esc("this email $1,000") in s.emails["morning-action"]      # 1c: ONE email now
+    assert "this morning's emails" not in _html.unescape(s.emails["morning-action"])
 
 
 # ── 12. BuyWindowSplit 1a-ii: the "held by" line in the emails ────────────────
@@ -941,8 +951,8 @@ def test_the_scan_emails_carry_the_held_by_line_end_to_end(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)], allocations=_cvx())
     assert s.rc == 0
     line = _esc(HELD_LINE)
-    assert line in s.emails["morning-action"]
-    assert line in s.emails["watchlist-entries"]
+    assert s.sent == ["morning-action"]
+    assert s.emails["morning-action"].count(line) == 1      # one banner in the one email
 
 
 def test_the_scan_emails_have_no_held_by_line_when_nothing_is_cut(monkeypatch):

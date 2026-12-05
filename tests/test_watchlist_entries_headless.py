@@ -966,7 +966,7 @@ def _run_scan_to_watchlist_entries(monkeypatch, *, wle_payload=None, wle_side_ef
     )
     monkeypatch.setattr(
         cr.db, "load_alert_state",
-        lambda row: alert_state if row == cr._WATCHLIST_ENTRIES_ROW else None,
+        lambda row: alert_state if row == cr._BUY_ROW else None,
     )
     saved_state = []
     monkeypatch.setattr(
@@ -1001,34 +1001,40 @@ def test_watchlist_entries_no_new_entries_sends_no_email(monkeypatch):
 
 
 def test_watchlist_entries_real_send_saves_dedup_state(monkeypatch):
-    entry = {"ticker": "NVDA", "score": 80.0, "entry_lo": 90.0, "entry_hi": 100.0,
-             "stop": 85.0, "rr": 3.0, "summary": "NVDA ready"}
-    wle_payload = {"entries": [entry], "reason": None, "errors": [],
-                   "built_at": "2026-09-10T09:45:00", "gate_degraded": False}
-    rc, sent, saved, handled = _run_scan_to_watchlist_entries(
-        monkeypatch, wle_payload=wle_payload, send_result=True, save_state_ok=True,
-    )
-    assert rc == 0
-    assert sent == ["watchlist-entries"]
-    assert saved, "a real send must save dedup state (row=_WATCHLIST_ENTRIES_ROW)"
-
-
-def test_watchlist_entries_send_failure_does_not_save_dedup_state(monkeypatch):
-    """Retry-safety: a transient send failure must not be recorded as sent, so
-    the later DST slot / next cron firing can retry — same pattern as
-    _BUY_ROW/_INTRADAY_ROW above it in cron_runner.py."""
     import cron_runner as cr
     entry = {"ticker": "NVDA", "score": 80.0, "entry_lo": 90.0, "entry_hi": 100.0,
              "stop": 85.0, "rr": 3.0, "summary": "NVDA ready"}
     wle_payload = {"entries": [entry], "reason": None, "errors": [],
-                   "built_at": "2026-09-10T09:45:00", "gate_degraded": False}
+                   "built_at": "2026-09-10T09:45:00", "gate_degraded": False,
+                   "still_ready": []}
+    rc, sent, saved, handled = _run_scan_to_watchlist_entries(
+        monkeypatch, wle_payload=wle_payload, send_result=True, save_state_ok=True,
+    )
+    assert rc == 0
+    assert sent == ["morning-action"]                  # 1c: the ONE morning email
+    rows = [(a[2] if len(a) > 2 else k.get("row_id")) for a, k in saved]
+    # the dedup row (3) and the new-since names row (11); the retired Watchlist row 7 never
+    assert sorted(rows) == [cr._BUY_ROW, cr._MORNING_SENT_ROW]
+    assert cr._WATCHLIST_ENTRIES_ROW not in rows
+
+
+def test_watchlist_entries_send_failure_does_not_save_dedup_state(monkeypatch):
+    """Retry-safety: a transient send failure must not be recorded as sent (neither the
+    dedup row 3 nor the names row 11), so the later DST slot / next cron firing can
+    retry — same pattern as _INTRADAY_ROW in cron_runner.py."""
+    import cron_runner as cr
+    entry = {"ticker": "NVDA", "score": 80.0, "entry_lo": 90.0, "entry_hi": 100.0,
+             "stop": 85.0, "rr": 3.0, "summary": "NVDA ready"}
+    wle_payload = {"entries": [entry], "reason": None, "errors": [],
+                   "built_at": "2026-09-10T09:45:00", "gate_degraded": False,
+                   "still_ready": []}
     rc, sent, saved, handled = _run_scan_to_watchlist_entries(
         monkeypatch, wle_payload=wle_payload, send_result=False,
     )
     # EmailSendFailGreen: an email that was decided on and never delivered reddens the lane
     assert rc == 1
-    assert "watchlist_entries_email_not_delivered" in cr._LAST_LANE_FAILURE_DETAIL
-    assert sent == ["watchlist-entries", "cron-failure"]   # the red lane sends its failure email
+    assert "morning_email_not_delivered" in cr._LAST_LANE_FAILURE_DETAIL
+    assert sent == ["morning-action", "cron-failure"]   # the red lane sends its failure email
     assert saved == [], "a failed send must NOT save dedup state"
 
 
@@ -1036,22 +1042,33 @@ def test_watchlist_entries_dedup_suppresses_same_set_same_day(monkeypatch):
     """force=True (used by the other cron-lane tests here) deliberately BYPASSES
     dedup, same as the pre-existing _BUY_ROW/_INTRADAY_ROW pattern — so this is
     the one test in this section that must run with force=False and a pinned,
-    post-open clock instead, matching test_cron_db_outage.py's own convention."""
+    post-open clock instead, matching test_cron_db_outage.py's own convention.
+    1c: the dedup row is the morning email's row 3. The first run's own saved
+    fingerprint is replayed (no hand-computed hash); a NEW Ready name re-fires."""
     import cron_runner as cr
 
     entry = {"ticker": "NVDA", "score": 80.0, "entry_lo": 90.0, "entry_hi": 100.0,
              "stop": 85.0, "rr": 3.0, "summary": "NVDA ready"}
     wle_payload = {"entries": [entry], "reason": None, "errors": [],
-                   "built_at": "2026-09-10T09:45:00", "gate_degraded": False}
+                   "built_at": "2026-09-10T09:45:00", "gate_degraded": False,
+                   "still_ready": []}
     pinned_now = cr._ET.localize(__import__("datetime").datetime(2026, 9, 10, 9, 45))
     today_str = pinned_now.date().isoformat()
-    import hashlib
-    fp = hashlib.sha1(f"{today_str}|NVDA".encode("utf-8")).hexdigest()[:16]
-    rc, sent, saved, handled = _run_scan_to_watchlist_entries(
-        monkeypatch, wle_payload=wle_payload, now_et=pinned_now, force=False,
-        alert_state={"last_emailed_date": today_str, "last_fingerprint": fp},
-    )
-    assert sent == [], "same set, same day, already emailed — must not resend"
+    _rc, sent1, saved1, _h = _run_scan_to_watchlist_entries(
+        monkeypatch, wle_payload=wle_payload, now_et=pinned_now, force=False)
+    assert sent1 == ["morning-action"]
+    fp = next(a[1] for a, _k in saved1 if a[2] == cr._BUY_ROW)
+    same = {"last_emailed_date": today_str, "last_fingerprint": fp}
+    _rc, sent2, saved2, _h = _run_scan_to_watchlist_entries(
+        monkeypatch, wle_payload=wle_payload, now_et=pinned_now, force=False, alert_state=same)
+    assert sent2 == [], "same set, same day, already emailed — must not resend"
+    assert saved2 == []
+    # control: a NEW Ready name changes the fingerprint and re-sends
+    other = dict(entry, ticker="AMD")
+    _rc, sent3, _s3, _h = _run_scan_to_watchlist_entries(
+        monkeypatch, wle_payload=dict(wle_payload, entries=[entry, other]),
+        now_et=pinned_now, force=False, alert_state=same)
+    assert sent3 == ["morning-action"]
 
 
 def test_watchlist_entries_failure_never_aborts_the_scan_lane(monkeypatch):

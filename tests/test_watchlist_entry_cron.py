@@ -635,7 +635,7 @@ def _morning_payload(**extra):
 
 def _wle_payload(entries=(), rows=(), entry_run=None, **extra):
     return {"entries": list(entries), "built_at": "2026-09-10T09:46:00", "errors": [],
-            "reason": None, "gate_degraded": False,
+            "reason": None, "gate_degraded": False, "still_ready": [],
             "entry_run": entry_run, "gate_ledger_rows": list(rows), **extra}
 
 
@@ -657,7 +657,7 @@ def test_scan_all_deferred_sends_no_watchlist_email_but_still_ledgers(monkeypatc
     rc, sent, _w, gl_calls, budget_calls, notified = _scan(
         monkeypatch, morning=_morning_payload(entry_context=BEAR_CTX), wle=real)
     assert rc == 0 and notified == []
-    assert [s for s in sent if s[0] == "watchlist-entries"] == []     # D6: no email
+    assert sent == []                                       # D6: no email at all (no pick either)
     assert budget_calls == [] or budget_calls == [[]]       # nothing allocated
     wl_rows = [r for call in gl_calls for r in call if r.get("gate_id") == "G-29"]
     assert [(r["ticker"], r["source"]) for r in wl_rows] == [(SEMIS, "cron")]
@@ -669,7 +669,7 @@ def test_scan_email_says_fit_checks_unavailable_when_payload_fit_not_read(monkey
     payload = _wle_payload(entries=[_enter_card("AAA")], gate_degraded=True,
                            fit_read=False, beta_read=False)
     _rc, sent, *_ = _scan(monkeypatch, morning=_morning_payload(), wle=payload)
-    (label, html), = [s for s in sent if s[0] == "watchlist-entries"]
+    (label, html), = [s for s in sent if s[0] == "morning-action"]   # 1c: the ONE email
     assert "Portfolio fit checks unavailable" in html
     assert "still applied" not in html
 
@@ -679,7 +679,7 @@ def test_scan_email_payload_without_leg_keys_keeps_todays_beta_box(monkeypatch):
     payload = _wle_payload(entries=[_enter_card("AAA")], gate_degraded=True)
     assert "fit_read" not in payload and "beta_read" not in payload
     _rc, sent, *_ = _scan(monkeypatch, morning=_morning_payload(), wle=payload)
-    (label, html), = [s for s in sent if s[0] == "watchlist-entries"]
+    (label, html), = [s for s in sent if s[0] == "morning-action"]   # 1c: the ONE email
     assert "Portfolio-beta fit check unavailable" in html
     assert "Portfolio fit checks unavailable" not in html
 
@@ -694,7 +694,7 @@ def test_scan_emails_only_ready_names_and_allocates_only_them(monkeypatch):
         monkeypatch, morning=_morning_payload(entry_context=FLAT_CTX), wle=real)
     assert rc == 0
     assert budget_calls == [[("entry", "AAA")]]                 # BBB never allocated
-    (label, html), = [s for s in sent if s[0] == "watchlist-entries"]
+    (label, html), = [s for s in sent if s[0] == "morning-action"]   # 1c: the ONE email
     assert "AAA" in html and "BBB" not in html
     assert "Market tone at 9:45 AM ET: flat" in html
 
@@ -710,7 +710,7 @@ def test_scan_ledger_write_failure_reds_the_lane_but_never_blocks_the_email(monk
         assert rc == 1
         assert "watchlist_gate_suppressions" in cr._LAST_LANE_FAILURE_DETAIL
         assert notified == [("scan", cr._LAST_LANE_FAILURE_DETAIL)]
-        assert [s[0] for s in sent] == ["watchlist-entries"]    # email went out
+        assert [s[0] for s in sent] == ["morning-action"]       # the one email went out
         assert [row] in gl_calls                                # the rows were saved
 
 
@@ -874,7 +874,7 @@ def test_scan_with_every_name_held_sends_no_email_and_logs_the_line(monkeypatch)
     rc, sent, _w, _g, budget_calls, notified = _scan(
         monkeypatch, morning=_morning_payload(entry_context=FLAT_CTX), wle=real)
     assert rc == 0 and notified == []                      # exit code unchanged
-    assert [s for s in sent if s[0] == "watchlist-entries"] == []     # Q6: no email
+    assert sent == []                                       # Q6: no email at all (no pick either)
     assert budget_calls == [] or budget_calls == [[]]
     assert f"watchlist: 1 held, a check couldn't run (fit_unknown: {SEMIS})" in logs
 

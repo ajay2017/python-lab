@@ -70,10 +70,17 @@ def _parse_utc(raw):
         return None
 
 
+def clock_et(dt) -> str:
+    """'9:50 AM' of a tz-aware datetime / Timestamp (any zone), in America/New_York.
+    The one clock formatter: `_clock` here and the morning email's "NEW SINCE 9:45 AM"
+    tag (cron_runner) both read it. A naive value is not accepted (no guessing a zone)."""
+    et = pd.Timestamp(dt).tz_convert(ET)
+    return f"{et.hour % 12 or 12}:{et.minute:02d} {'AM' if et.hour < 12 else 'PM'}"
+
+
 def _clock(ts) -> str:
     """'9:50 AM' of a UTC Timestamp, in America/New_York."""
-    et = ts.tz_convert(ET)
-    return f"{et.hour % 12 or 12}:{et.minute:02d} {'AM' if et.hour < 12 else 'PM'}"
+    return clock_et(ts)
 
 
 def _shares(raw):

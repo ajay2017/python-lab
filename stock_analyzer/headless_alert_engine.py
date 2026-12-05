@@ -1298,7 +1298,8 @@ def compute_watchlist_entries(
     entry_context: dict | None = None,
 ) -> dict:
     """Return {"entries": [...] | None, "built_at": <ET iso>, "errors": [...],
-    "reason": str | None, "gate_degraded": bool, "fit_read": bool,
+    "reason": str | None, "gate_degraded": bool,
+    "still_ready": [{"ticker", "score"}, ...] | None, "fit_read": bool,
     "beta_read": bool, "fit_state": {"state", "unpriced_sectors", "unpriced"},
     "checks_held": {"fit_unknown": [...], "beta_unknown": [...], "fit_unpriced": [...],
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
@@ -1380,6 +1381,13 @@ def compute_watchlist_entries(
     release; the email box words them (`gate_degraded` True when either leg is
     missing).
 
+    `still_ready` (1c, one morning email): the names that cleared today's email-eligible
+    set AND were also Ready yesterday (`entries` is the other half: newly Ready). Sorted
+    by score descending (a missing score last), then ticker. `[]` = checked, none; `None`
+    = could not be known (watchlist / holdings unreadable, or the prior-day lookup, the
+    protective-call lookup or the trade log failed -- the same checks that force `entries`
+    empty). Never `[]` where `None` is true. Display only: it never sends, sizes or captures.
+
     Never raises; faults are collected in `errors`.
     """
     today = today or datetime.now(_ET).date()
@@ -1396,11 +1404,12 @@ def compute_watchlist_entries(
     if watchlist is None:
         return {"entries": None, "built_at": built_at,
                 "errors": errors or ["watchlist could not be read from Supabase"],
-                "reason": "db_unavailable", "gate_degraded": False}
+                "reason": "db_unavailable", "gate_degraded": False,
+                "still_ready": None}
     watchlist = [str(t).strip().upper() for t in watchlist if str(t).strip()]
     if not watchlist:
         return {"entries": [], "built_at": built_at, "errors": [], "reason": None,
-                "gate_degraded": False,
+                "gate_degraded": False, "still_ready": [],
                 "earnings_states": earnings_states_summary({})}
 
     # Held-ticker set — read directly, decoupled from the heavier bundle/
@@ -1416,7 +1425,8 @@ def compute_watchlist_entries(
         errors.append(f"load_holdings failed: {e}")
     if holdings_df is None:
         return {"entries": None, "built_at": built_at, "errors": errors,
-                "reason": "db_unavailable", "gate_degraded": False}
+                "reason": "db_unavailable", "gate_degraded": False,
+                "still_ready": None}
     held_set = (
         {str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()}
         if not holdings_df.empty and "Ticker" in holdings_df.columns else set()
@@ -1933,9 +1943,31 @@ def compute_watchlist_entries(
     except Exception as e:
         errors.append(f"held-checks summary failed ({e})")
 
+    # 1c (one morning email): the email-eligible names that were ALSO Ready yesterday,
+    # for the "Still Ready since yesterday" line. None -- never [] -- whenever a
+    # suppressing check could not be read (`eligible` / `new_entries` are then forced
+    # empty), because "none are still Ready" cannot be known. Display only: it feeds no
+    # send decision, no allocation and no capture.
+    # A display list must never fail the compute: a build / sort error (a non-numeric score)
+    # leaves it None ("could not be built") and is reported in `errors`.
+    if prior_tickers is None or protective_check_failed or sold_today is None:
+        _still_ready = None
+    else:
+        try:
+            _still_ready = sorted(
+                ({"ticker": str(c.get("ticker", "")).upper(), "score": c.get("score")}
+                 for c in eligible if str(c.get("ticker", "")).upper() in prior_tickers),
+                key=lambda r: (r["score"] is None,
+                               -(float(r["score"]) if r["score"] is not None else 0.0),
+                               r["ticker"]))
+        except Exception as e:
+            _still_ready = None
+            errors.append(f"still-ready list failed ({e})")
+
     return {
         "entries": new_entries, "built_at": built_at, "errors": errors,
         "reason": None, "gate_degraded": gate_degraded,
+        "still_ready": _still_ready,
         "fit_read": fit_read, "beta_read": beta_read,
         "fit_state": _fit_state, "checks_held": _checks_held,
         "entry_run": _entry_run, "gate_ledger_rows": gate_ledger_rows,

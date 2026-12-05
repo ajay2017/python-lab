@@ -144,7 +144,8 @@ def _run_scan(monkeypatch, mp_feed, wl_feed):
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     monkeypatch.setattr(cr, "compute_watchlist_entries", lambda **_k: {
         "entries": [_bud._entry("WLB", 70)], "built_at": "x", "errors": [],
-        "reason": None, "gate_degraded": False, "news_feed": wl_feed})
+        "reason": None, "gate_degraded": False, "still_ready": [],
+        "news_feed": wl_feed})
     monkeypatch.setattr(cr.db, "save_recommendations",
                         lambda rows: {"attempted": len(rows), "saved": len(rows), "error": None})
     monkeypatch.setattr(gate_ledger, "build_suppression_rows", lambda *_a, **_k: [])
@@ -165,17 +166,19 @@ def _run_scan(monkeypatch, mp_feed, wl_feed):
     return rc, emails, notified
 
 
-def test_scan_outage_reddens_heartbeat_but_still_sends_both_emails(monkeypatch):
+def test_scan_outage_reddens_heartbeat_but_still_sends_the_one_email(monkeypatch):
     rc, emails, notified = _run_scan(monkeypatch, OUT, OK)
     assert rc == 1 and "news" in cr._LAST_LANE_FAILURE_DETAIL
     assert notified and notified[0][0] == "scan"
-    assert "morning-action" in emails and "watchlist-entries" in emails
+    # 1c: ONE morning email carries the pick and the Watchlist card; no second email
+    assert list(emails) == ["morning-action"] and "WLB" in emails["morning-action"]
 
 
-def test_scan_healthy_sends_both_emails_with_no_failure(monkeypatch):
+def test_scan_healthy_sends_the_one_email_with_no_failure(monkeypatch):
     rc, emails, notified = _run_scan(monkeypatch, OK, OK)
     assert rc == 0 and notified == []
-    assert "morning-action" in emails and "watchlist-entries" in emails
+    # 1c: ONE morning email carries the pick and the Watchlist card; no second email
+    assert list(emails) == ["morning-action"] and "WLB" in emails["morning-action"]
 
 
 def test_scan_two_outage_payloads_make_one_failure_line(monkeypatch):

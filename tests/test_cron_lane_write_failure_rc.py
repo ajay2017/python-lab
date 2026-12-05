@@ -220,24 +220,31 @@ def test_scan_watchlist_compute_crash_fails_the_lane(monkeypatch):
     d = cr._LAST_LANE_FAILURE_DETAIL
     assert "watchlist_entries_crashed" in d
     assert "RuntimeError: watchlist compute boom" in d
-    assert "no Watchlist email" in d
+    assert "no Watchlist names in the morning email this run" in d
     assert notified == [("scan", d)]
 
 
-def test_scan_watchlist_email_block_crash_fails_the_lane(monkeypatch):
+def test_scan_morning_email_render_crash_fails_the_lane(monkeypatch):
+    """1c: the Watchlist email block is gone; a crash rendering the ONE morning email is
+    the section failure (`morning_email_watchlist_section_crashed`). With no top pick there
+    is no fallback email to send, so nothing goes out and the lane is red."""
     def _one_entry(**_k):
         return {"entries": [{"ticker": "AAPL"}], "built_at": "x", "errors": [],
-                "reason": None, "gate_degraded": False}
+                "reason": None, "gate_degraded": False, "still_ready": []}
+
+    sent = []
 
     def _patch(mp):
-        def _dedup_boom(*_a, **_k):
-            raise RuntimeError("dedup boom")
-        mp.setattr(cr, "_dedup_state_or_log", _dedup_boom)
+        def _render_boom(**_k):
+            raise RuntimeError("render boom")
+        mp.setattr(cr, "render_daily_action_email", _render_boom)
+        mp.setattr(cr, "_send_email", lambda *_a, **_k: sent.append(_a) or True)
     rc, notified = _run_scan(monkeypatch, wle=_one_entry, extra=_patch)
     assert rc == 1
     d = cr._LAST_LANE_FAILURE_DETAIL
-    assert "watchlist_entries_email_crashed" in d
-    assert "RuntimeError: dedup boom" in d
+    assert "morning_email_watchlist_section_crashed -- RuntimeError: render boom" in d
+    assert "watchlist_entries_email_crashed" not in d
+    assert sent == []                      # no pick, so no fallback email
     assert notified == [("scan", d)]
 
 

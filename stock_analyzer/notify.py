@@ -21,8 +21,10 @@ from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
 )
 from stock_analyzer import broker_frame, budget_room, hold_reasons, leverage_stopgap
+from stock_analyzer import morning_email
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
+from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.sizing_path import room_note as _room_note
 from stock_analyzer.trade_economics import entry_tier
 from stock_analyzer.text_fmt import share_word
@@ -860,6 +862,8 @@ def render_buy_picks_email(picks: list[dict], built_at: str) -> tuple[str, str]:
 
         score_bits = []
         if score is not None: score_bits.append(f"Momentum {float(score):.0f}")
+        # ScoreRound (1c C4): this renderer has no production caller (tests only), so its
+        # `:.0f` composite print is named here and left; the live emails use composite_score_text.
         if comp  is not None: score_bits.append(f"Composite {float(comp):.0f}" + (f" ({comp_label})" if comp_label else ""))
         if day   is not None and float(day) >= 4: score_bits.append(f"<b style='color:#22c55e'>+{float(day):.1f}% today</b>")
         score_str = "  ·  ".join(score_bits)
@@ -935,7 +939,7 @@ _EXITS_PARTIAL_LINE = ("Some exit checks couldn't run or weren't freshly priced 
 
 
 def render_daily_action_email(
-    top_pick: dict,
+    top_pick: "dict | None",
     exit_alerts: list[dict],
     other_picks: list[dict],
     built_at: str,
@@ -948,6 +952,19 @@ def render_daily_action_email(
     exits_rechecked: bool = False,
     exits_partial: bool = False,
     wash_notes: "dict[str, str] | None" = None,
+    watchlist_entries: "list[dict] | None" = None,
+    still_ready: "list[dict] | None" = None,
+    watchlist_state: "str | None" = None,
+    entry_run: "dict | None" = None,
+    fit_read: bool = True,
+    beta_read: bool = True,
+    gate_degraded: bool = False,
+    subject_line: "str | None" = None,
+    preview_text: "str | None" = None,
+    new_tags: "dict[str, str] | None" = None,
+    list_label: str = "this morning's emails",
+    unchecked_names: "list[str] | None" = None,
+    unchecked_budget_counts: bool = False,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -956,11 +973,34 @@ def render_daily_action_email(
       Section 1a (if the exit-signal read itself failed) — "could not check" disclosure
       Section 1b (if book_drift shows real drift) — book-vs-broker disclosure
       Section 1c (if macro calendar is overdue) — macro coverage blind-spot
-      Section 2 — #1 entry action today (top composite pick, full detail)
+      Section 2 — the top scan pick (top composite go-verdict pick, full detail)
       Section 3 — other setups as a compact reference list
 
+    BuyWindowSplit 1c (one morning email): this is now THE morning email. The keyword
+    arguments from `watchlist_entries` to `list_label` fold the Watchlist's newly Ready
+    cards into it; every one defaults to "legacy", so `watchlist_state=None` renders the
+    pick-only email exactly as before (apart from the "TOP SCAN PICK" label and the
+    composite rounding of C4). Layout, top to bottom: hidden preheader, title, exits box,
+    drift, macro coverage, the Watchlist unchecked box, ONE unpriced / degraded box, the
+    budget banner, the top scan pick, the Watchlist lane (tagged cards first), the Still
+    Ready line, other setups, the footer.
+    `watchlist_state` ("ok" / "crashed" / "db_unavailable" / "transitions_unchecked", from
+    `morning_email.watchlist_state`; or "render_crashed", passed only by the cron's
+    render-crash fallback together with `unchecked_names` (the dropped Watchlist tickers)
+    and `unchecked_budget_counts`): None = legacy, no lane section and no box; any other
+    value turns the one-email layout on. `watchlist_entries` = the newly Ready cards;
+    `still_ready` = the names that were also Ready yesterday (None = couldn't be checked: the
+    box says it, never a second line). `entry_run`, `fit_read`, `beta_read` and
+    `gate_degraded` come from the Watchlist payload (the footer's entry-check lines and
+    the degraded box: that box wins over the plain unpriced box, which is appended to it).
+    `subject_line` / `preview_text` (`morning_email.subject` / `.preview`): the subject
+    when given (else the legacy subject) and the hidden inbox preview. `new_tags`
+    {TICKER: "NEW SINCE 9:45 AM"} tags the pick and the cards a later-slot re-send adds;
+    `list_label` words the budget banner ("this email" from the cron).
+
     `exit_alerts` are rows from exit_signals (EXIT or TRIM tier only).
-    `top_pick` is the highest-composite go-verdict pick (caller guarantees non-empty).
+    `top_pick` is the highest-composite go-verdict pick, or None on a Watchlist-only day
+    (the caller sends nothing when there is neither a pick nor a Watchlist card).
     `other_picks` are the remaining go-verdict picks (may be empty).
     `book_drift` is the verdict dict from broker_sync.decide_drift_banner, or
     None — see `_book_drift_banner` for when it renders (F-252 follow-up).
@@ -996,28 +1036,35 @@ def render_daily_action_email(
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
-    ticker  = _html.escape(str(top_pick.get("ticker") or ""))
-    comp    = top_pick.get("composite_score")
-    score   = top_pick.get("score") or top_pick.get("momentum_score")
-    sector  = _html.escape(str(top_pick.get("sector") or ""))
-    thesis  = _html.escape(str(top_pick.get("thesis") or ""))[:240]
-    sz      = top_pick.get("sizing") or {}
+    _has_pick = isinstance(top_pick, dict)
+    _tp     = top_pick if _has_pick else {}
+    ticker  = _html.escape(str(_tp.get("ticker") or ""))
+    comp    = _tp.get("composite_score")
+    score   = _tp.get("score") or _tp.get("momentum_score")
+    sector  = _html.escape(str(_tp.get("sector") or ""))
+    thesis  = _html.escape(str(_tp.get("thesis") or ""))[:240]
+    sz      = _tp.get("sizing")
+    sz      = sz if isinstance(sz, dict) else {}
     _lo, _hi_p = sz.get("entry_lo"), sz.get("entry_hi")
     _sh, _tc   = sz.get("shares"), sz.get("total_cost")
     _stop, _pp = sz.get("stop"), sz.get("port_pct")
     _cap_note  = _sizing_cap_note(sz, budget)
-    day     = top_pick.get("day_change")
+    day     = _tp.get("day_change")
 
     is_high_conviction = (comp or 0) >= SCAN_TOP_PICK_MIN_COMPOSITE
 
     # Subject — includes exit ticker(s) when exits need attention first
     exit_tickers = [_html.escape(str(a.get("ticker") or "")) for a in exit_alerts if a.get("ticker")]
-    if exit_tickers and ticker:
+    if subject_line:
+        subject = subject_line
+    elif exit_tickers and ticker:
         subject = f"DRISHTA · Exit {exit_tickers[0]} + Enter {ticker}"
     elif ticker and comp is not None:
-        subject = f"DRISHTA · Act on {ticker} — {float(comp):.0f}/100"
-    else:
+        subject = f"DRISHTA · Act on {ticker} — {composite_score_text(comp)}/100"
+    elif _has_pick:
         subject = f"DRISHTA · Morning action: {ticker}"
+    else:
+        subject = "DRISHTA · Morning action"
 
     # ── Section 1: exit alerts (if any) ──────────────────────────────────────
     exit_html = ""
@@ -1069,15 +1116,30 @@ def render_daily_action_email(
     macro_cov_html = _macro_coverage_banner(macro_coverage_expired)
 
     # ── Section 1d: daily new-position budget status (top of the picks) ───────
-    budget_html = _budget_banner(budget, "this morning's emails")
-    if book_unpriced_line:
-        budget_html = (_amber_box(_UNPRICED_BOX_TITLE, _html.escape(str(book_unpriced_line)))
-                       + budget_html)
+    budget_html = _budget_banner(budget, list_label)
+    # ONE unpriced / degraded box. When the Watchlist ran clean (`ok`) and shows cards, its
+    # degraded wording (fit / beta leg missing) wins and the book-unpriced line is appended
+    # to it; otherwise the plain unpriced box, as before 1c.
+    _wl_entries = list(watchlist_entries) if watchlist_entries else []
+    if watchlist_state == "ok" and _wl_entries:
+        _notice_html = _watchlist_degraded_html(
+            gate_degraded, fit_read, beta_read, book_unpriced_line, scope_note=_has_pick)
+    elif book_unpriced_line:
+        _notice_html = _amber_box(_UNPRICED_BOX_TITLE, _html.escape(str(book_unpriced_line)))
+    else:
+        _notice_html = ""
+    # The Watchlist part could not be checked: say so above the buy cards (the pick is
+    # never withheld by it).
+    _unchecked = morning_email.unchecked_box(
+        watchlist_state, unchecked_names, unchecked_budget_counts)
+    unchecked_html = (_amber_box(_html.escape(_unchecked[0]), _html.escape(_unchecked[1]))
+                      if _unchecked else "")
+    budget_html = unchecked_html + _notice_html + budget_html
 
-    # ── Section 2: #1 action card ─────────────────────────────────────────────
+    # ── Section 2: the top scan pick card ─────────────────────────────────────
     score_bits = []
     if score  is not None: score_bits.append(f"Momentum {float(score):.0f}")
-    if comp   is not None: score_bits.append(f"Composite <b style='color:#e5e7eb'>{float(comp):.0f}/100</b>")
+    if comp   is not None: score_bits.append(f"Composite <b style='color:#e5e7eb'>{composite_score_text(comp)}/100</b>")
     if day    is not None and float(day) >= 4:
         score_bits.append(f"<b style='color:#22c55e'>+{float(day):.1f}% today</b>")
     score_str = "  ·  ".join(score_bits)
@@ -1101,12 +1163,18 @@ def render_daily_action_email(
         "<span style='color:#fbbf24;font-weight:700'>MODERATE</span>"
     )
 
-    top_card = f"""
+    # "TOP SCAN PICK" (1c; was "#1 ENTRY TODAY"): says where the name came from, not that
+    # it outranks a Watchlist name. A later-slot re-send tags a new pick on the same line.
+    _pick_tag = (new_tags or {}).get(str(_tp.get("ticker") or "").strip().upper())
+    _pick_tag_html = (
+        '<span style="color:#38bdf8;font-weight:700">&nbsp;·&nbsp;'
+        f'{_html.escape(str(_pick_tag))}</span>' if _pick_tag else '')
+    top_card = "" if not _has_pick else f"""
     <div style="border-left:4px solid {'#22c55e' if is_high_conviction else '#fbbf24'};
                 background:#1c1917;border-radius:0 6px 6px 0;
                 padding:14px 16px;margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif">
       <div style="color:#9ca3af;font-size:11px;font-weight:600;letter-spacing:.4px;margin-bottom:4px">
-        #1 ENTRY TODAY · {conviction_badge}
+        TOP SCAN PICK · {conviction_badge}{_pick_tag_html}
       </div>
       <div style="color:#f9fafb;font-size:22px;font-weight:700;margin-bottom:2px">
         {ticker}
@@ -1116,8 +1184,37 @@ def render_daily_action_email(
       {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-bottom:3px">→ {act_str}</div>' if act_str else ''}
       {f'<div style="color:#fbbf24;font-size:12px;margin-bottom:4px">⚠️ {guard}</div>' if guard else ''}
       {f'<div style="color:#a8a29e;font-size:12px">{thesis}</div>' if thesis else ''}
-      {_cap_note}{_wash_note_html(wash_notes, top_pick.get("ticker"))}
+      {_cap_note}{_wash_note_html(wash_notes, _tp.get("ticker"))}
     </div>"""
+
+    # ── Section 2b: the Watchlist's newly Ready cards + the Still Ready line ───
+    # Only in the one-email layout (`watchlist_state` given). A name a later-slot re-send
+    # adds (tagged) goes first; every other card keeps the given (composite) order.
+    watchlist_html = ""
+    if watchlist_state is not None:
+        _tags_up = {str(k).strip().upper(): v for k, v in (new_tags or {}).items()}
+        _tagged = [e for e in _wl_entries
+                   if str(e.get("ticker") or "").strip().upper() in _tags_up]
+        _rest = [e for e in _wl_entries
+                 if str(e.get("ticker") or "").strip().upper() not in _tags_up]
+        if _wl_entries:
+            watchlist_html += (
+                '<div style="font-family:Arial,Helvetica,sans-serif;color:#22c55e;font-size:12px;'
+                'font-weight:700;letter-spacing:.4px;margin:18px 0 8px 0;'
+                'border-top:1px solid #292524;padding-top:12px">'
+                f'📋 WATCHLIST · NEWLY READY TO ENTER ({len(_wl_entries)})</div>')
+            watchlist_html += "".join(
+                _watchlist_card_html(
+                    e, budget, wash_notes,
+                    new_tag=_tags_up.get(str(e.get("ticker") or "").strip().upper()))
+                for e in _tagged + _rest)
+        _sr = morning_email.still_ready_parts(still_ready)
+        if _sr is not None:
+            watchlist_html += (
+                '<div style="font-family:Arial,Helvetica,sans-serif;margin:4px 0 0 0;'
+                'color:#9ca3af;font-size:12px">'
+                f"{_html.escape(_sr[0])}<span style='color:#e5e7eb;font-weight:600'>"
+                f"{_html.escape(_sr[1])}</span>{_html.escape(_sr[2])}</div>")
 
     # ── Section 3: other setups (compact) ────────────────────────────────────
     other_html = ""
@@ -1130,7 +1227,7 @@ def render_daily_action_email(
             rows2.append(
                 f"<div style='margin:4px 0;color:#d1d5db;font-size:13px'>"
                 f"<span style='color:#e5e7eb;font-weight:600'>{t2}</span>"
-                + (f"&nbsp;—&nbsp;composite {float(c2):.0f}" if c2 is not None else "")
+                + (f"&nbsp;—&nbsp;composite {composite_score_text(c2)}" if c2 is not None else "")
                 + (f"&nbsp;·&nbsp;<span style='color:#9ca3af'>{s2}</span>" if s2 else "")
                 + "</div>"
                 + _wash_note_html(wash_notes, p.get("ticker"))
@@ -1149,8 +1246,12 @@ def render_daily_action_email(
     # macro checks; an ETF pick (ETF-support Phase 2b) has no momentum score
     # and runs NO sector gate at all (its card shows "Other" sector by
     # design) — claiming either check ran for an ETF pick would be false.
-    _top_is_etf = top_pick.get("asset_type") == "etf"
-    if _top_is_etf:
+    _top_is_etf = _tp.get("asset_type") == "etf"
+    if not _has_pick:
+        # A Watchlist-only day: no pick, so no pick-basis sentence (the Watchlist sentence
+        # below says what its names cleared).
+        _footer_basis = ""
+    elif _top_is_etf:
         # ETF headlines never reach the Skip's news input, so the check is not
         # applied to ETF picks at all (and pick_news_note is not consulted).
         _footer_basis = (
@@ -1159,19 +1260,32 @@ def render_daily_action_email(
         )
     else:
         from stock_analyzer.news_feed import pick_news_note as _pick_news_note
-        _news_note = _pick_news_note(news_feed, top_pick.get("ticker"))
+        _news_note = _pick_news_note(news_feed, _tp.get("ticker"))
         if _news_note:
             # The negative-news check didn't run: don't list it as cleared.
             _footer_basis = (
-                "Composite + momentum both confirm the #1 pick; the tone, "
+                "Composite + momentum both confirm the top scan pick; the tone, "
                 "sector, concentration and macro checks cleared. "
                 f"{_html.escape(_news_note)}"
             )
         else:
             _footer_basis = (
-                "Composite + momentum both confirm the #1 pick; the tone, "
+                "Composite + momentum both confirm the top scan pick; the tone, "
                 "sector, concentration, macro and negative-news checks cleared."
             )
+
+    # One-email layout: what the Watchlist names cleared, then the entry-check disclosure
+    # lines (tone / macro / trades / trend reads) the standalone Watchlist email carried.
+    _footer_lead = _footer_basis
+    _entry_footer_html = ""
+    if watchlist_state is not None and _wl_entries:
+        _footer_lead = (_footer_lead + " " if _footer_lead else "") + (
+            "📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
+            "(score, entry zone, risk/reward, portfolio fit); you hold none of them. This "
+            "email sizes each one only on the day it first clears. " + _SCORING_HONESTY)
+        _entry_footer_html = "".join(
+            f'<div style="margin-top:6px">{_html.escape(ln)}</div>'
+            for ln in email_footer_lines(entry_run))
 
     if exits_partial and exit_alerts:
         _exit_source = ("Exit and stop checks shown above are partial (some could not run or "
@@ -1181,24 +1295,28 @@ def render_daily_action_email(
                         if exits_rechecked else
                         "Exit signals\n          shown above are from the 8am premarket run;")
 
+    _preheader_html = (
+        '<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">'
+        f'{_html.escape(str(preview_text))}</div>' if preview_text else '')
+    _title_tail = "today's buys in one email" if watchlist_state is not None else "one decisive call"
     body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto">
-        <div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;
+        {_preheader_html}<div style="font-family:Arial,Helvetica,sans-serif;color:#f9fafb;font-size:18px;
                     font-weight:700;margin-bottom:2px">DRISHTA · Morning Action Brief</div>
         <div style="font-family:Arial,Helvetica,sans-serif;color:#9ca3af;font-size:12px;
                     margin-bottom:16px">
-          {_html.escape(_fmt_built_at(built_at))} ET · one decisive call
+          {_html.escape(_fmt_built_at(built_at))} ET · {_html.escape(_title_tail)}
         </div>
         {exit_html}
         {drift_html}
         {macro_cov_html}
         {budget_html}
-        {top_card}
+        {top_card}{watchlist_html}
         {other_html}
         <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
-          {_footer_basis} <b>Check price is still in the entry zone before acting —
-          intraday moves can leave it.</b> Advisory only — you place the trade. {_exit_source} open the app for full context.
+          {_footer_lead} <b>Check price is still in the entry zone before acting —
+          intraday moves can leave it.</b> Advisory only — you place the trade. {_exit_source} open the app for full context.{_entry_footer_html}
         </div>
         {_budget_save_failed_footer(budget)}
       </div>
@@ -1289,7 +1407,7 @@ def render_intraday_entry_email(
           <div style="color:#22c55e;font-weight:700;font-size:13px;letter-spacing:.3px">
             📉 PULLBACK ENTRY WINDOW &nbsp;·&nbsp; <span style="color:#e5e7eb">{ticker}</span>
             {f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;{sector}</span>' if sector else ''}
-            {f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {float(comp):.0f}/100</span>' if comp is not None else ''}
+            {f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {composite_score_text(comp)}/100</span>' if comp is not None else ''}
           </div>
           {f'<div style="color:#f1f5f9;font-size:14px;margin-top:6px">{price_line}</div>' if price_line else ''}
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{_html.escape(entry_str)}</div>' if entry_str else ''}
@@ -1418,6 +1536,227 @@ def _email_section(title: str, content: str, section_colours: dict) -> str:
     )
 
 
+_WATCHLIST_BOX_SCOPE = ("This box is about the 📋 Watchlist names below, not the top scan "
+                        "pick. ")
+# The scoring-honesty disclosure the standalone Watchlist email's footer carried (verbatim).
+_SCORING_HONESTY = ("Composite clears a bar; it does not rank which names outperform — "
+                    "measured on this engine's own past calls. The engine finds candidates; "
+                    "the selection is yours.")
+
+
+def _watchlist_degraded_html(gate_degraded: bool, fit_read: bool, beta_read: bool,
+                             unpriced_line: "str | None", scope_note: bool = False) -> str:
+    """The Watchlist part's ONE amber box: the portfolio-fit / beta degraded wording when
+    a leg could not run (`gate_degraded`, or `fit_read` / `beta_read` False), with the
+    book-unpriced line appended to its body (never a second box); the unpriced box alone
+    when only the book is partly unpriced; "" when neither. Shared by
+    `render_watchlist_entries_email` and the one morning email. `scope_note` (the one
+    morning email only) opens the degraded body with a line saying the box is about the
+    Watchlist names below, not the top scan pick; it makes no claim about the pick's own
+    checks (an ETF pick runs no sector gate)."""
+    degraded_html = ""
+    _unpriced_esc = _html.escape(str(unpriced_line)) if unpriced_line else ""
+    if not (gate_degraded or not fit_read or not beta_read) and _unpriced_esc:
+        degraded_html = _amber_box(_UNPRICED_BOX_TITLE, _unpriced_esc)
+    if gate_degraded or not fit_read or not beta_read:
+        if not fit_read:
+            _deg_title = '⚠️ Portfolio fit checks unavailable this run'
+            _deg_body = (
+                "Your holdings couldn't be loaded or priced for this run, so neither the "
+                "sector-concentration check nor the portfolio-beta check ran on "
+                "these names. Treat them as not checked against your book."
+            )
+        else:
+            _deg_title = '⚠️ Portfolio-beta fit check unavailable this run'
+            _deg_body = (
+                'The concentration/sector check below still applied — only the '
+                'portfolio-beta leg could not be computed headlessly this run.'
+            )
+        if scope_note:
+            _deg_body = f"{_WATCHLIST_BOX_SCOPE}{_deg_body}"
+        if _unpriced_esc:
+            _deg_body = f"{_deg_body} {_unpriced_esc}"
+        degraded_html = _amber_box(_deg_title, _deg_body)
+    return degraded_html
+
+
+def _watchlist_card_html(e: dict, budget: "dict | None" = None,
+                         wash_notes: "dict[str, str] | None" = None,
+                         new_tag: "str | None" = None) -> str:
+    """One Watchlist "Ready to Enter" card, as the one morning email (and, byte-for-byte,
+    the standalone `render_watchlist_entries_email`) shows it. `e` is a card from
+    `headless_alert_engine.compute_watchlist_entries`. `new_tag` (1c: "NEW SINCE 9:45 AM")
+    renders after the composite, escaped. `render_watchlist_entries_email` still calls
+    this but has no production caller since 1c (the cron now sends one email through
+    `render_daily_action_email`); it is kept so a revert resumes the old email.
+    The composite prints via `composite_score_text` (ScoreRound: a score one tenth under a
+    band edge reads with a decimal, never rounded across the edge)."""
+    ticker  = _html.escape(str(e.get("ticker") or ""))
+    score   = e.get("score")
+    rr      = e.get("rr")
+    stop    = e.get("stop")
+    lo, hi  = e.get("entry_lo"), e.get("entry_hi")
+    summary = _email_md_inline(str(e.get("summary") or ""))
+    det_warning = e.get("deterioration_warning")
+    _unch = e.get("entry_unchecked")
+    unch_txt = "; ".join(
+        str(u.get("why")) for u in ([] if _unch is None else _unch)
+        if isinstance(u, dict) and u.get("why"))
+    _pass = e.get("entry_passed")
+    pass_txt = "; ".join(
+        str(p.get("detail")) for p in ([] if _pass is None else _pass)
+        if isinstance(p, dict) and p.get("check") == "news" and p.get("detail"))
+    held_y  = e.get("held_yesterday")   # D5: "macro event" / "market risk-off"
+
+    # (a) Two-tier header — a deterioration-flagged name previously got
+    # the IDENTICAL green header as a clean one, with the warning buried
+    # 3 lines down. entry_tier is the email's single source of truth here;
+    # app.py tests the same `deterioration_warning` field directly.
+    tier = entry_tier(det_warning)
+    accent = "#f59e0b" if tier == "caution" else "#22c55e"
+    header_label = (
+        "⚠️ READY TO ENTER &nbsp;·&nbsp; WITH CAUTION" if tier == "caution"
+        else "✅ READY TO ENTER"
+    )
+
+    zone_bits = []
+    if lo is not None and hi is not None:
+        zone_bits.append(f"entry ${float(lo):.2f}–${float(hi):.2f}")
+    if rr is not None:
+        zone_bits.append(f"R:R {float(rr):.1f}:1")
+    if stop is not None:
+        zone_bits.append(f"stop ${float(stop):.2f}")
+    zone_str = "  ·  ".join(zone_bits)
+    # Where the Base target (so the R:R above) came from; own line under the zone.
+    _rr_note = e.get("rr_target_note")
+    rr_note = _rr_note if isinstance(_rr_note, str) and _rr_note else ""
+
+    # (b) Economics line — honest, derived arithmetic, never a forecast.
+    # Only the halves trade_economics.trade_economics could actually
+    # derive are rendered (its own explicit-state contract): an
+    # "unpriced"/"no_stop_room" entry renders neither bit rather than a
+    # fabricated number. Phrased as a REQUIREMENT ("needs >N% win rate
+    # to break even"), never "confidence"/"probability"/"odds" — a
+    # reader must not be able to mistake this for a forecast.
+    # Explicit `is None` check, not `... or {}` — `economics` is either
+    # ABSENT (older card shape / a sizing failure upstream) or a real
+    # dict; never explicitly written as a falsy sentinel, so collapsing
+    # both onto `or {}` risks the offline-sentinel bug class this repo's
+    # antipattern gate exists to catch (check_antipatterns.py).
+    econ = e.get("economics")
+    if econ is None:
+        econ = {}
+    econ_bits = []
+    if econ.get("risk_per_share") is not None and econ.get("risk_pct") is not None:
+        econ_bits.append(
+            f"risk ${float(econ['risk_per_share']):.2f}/sh "
+            f"(-{float(econ['risk_pct']):.1f}%)"
+        )
+    if econ.get("target") is not None and econ.get("gain_per_share") is not None:
+        econ_bits.append(
+            f"target ${float(econ['target']):.2f} "
+            f"(+${float(econ['gain_per_share']):.2f}/sh)"
+        )
+    if econ.get("breakeven_pct") is not None:
+        # ceil, not round: a true 32.4% rendered as ">32%" would understate
+        # the bar this line exists to state honestly.
+        econ_bits.append(
+            f"needs >{math.ceil(float(econ['breakeven_pct']))}% win rate to break even"
+        )
+    econ_str = "  ·  ".join(econ_bits)
+
+    # (c) Sizing block — F-272 parity with the interactive page. A
+    # no-size marker renders its REASON, never a blank and never a
+    # fabricated number (F-261 posture, non-negotiable); `_sizing_cap_note`
+    # is reused as-is for every capped/infeasible disclosure rather than
+    # re-implemented here.
+    # Same explicit `is None` rationale as `econ` above.
+    sz = e.get("sizing")
+    if sz is None:
+        sz = {}
+    sizing_html = ""
+    if sz.get("shares"):
+        _sh, _tc = sz.get("shares"), sz.get("total_cost")
+        _risk_dollars = None
+        try:
+            if econ.get("risk_per_share") is not None:
+                _risk_dollars = round(float(_sh) * float(econ["risk_per_share"]), 2)
+        except (TypeError, ValueError):
+            _risk_dollars = None
+        _size_bits = [f"{int(_sh)} {share_word(int(_sh))}"]
+        if _tc is not None:
+            _size_bits.append(f"~${float(_tc):,.0f}")
+        if _risk_dollars is not None:
+            _size_bits.append(f"risking ~${_risk_dollars:,.0f}")
+        sizing_html = (
+            f'<div style="color:#f1f5f9;font-size:13px;margin-top:6px">'
+            f'<b style="color:{accent}">Suggested size:</b> {"  ·  ".join(_size_bits)}</div>'
+        )
+        # Capital-basis re-expression (F-272 disclosure pattern) — awareness
+        # only, no sizing/gate change. `basis` is authoritative per
+        # capital_equivalent_risk's own contract, so a failed/absent
+        # net-capital resolution (capital_basis == "unknown") correctly
+        # renders NOTHING here rather than guessing "unlevered".
+        if _risk_dollars is not None:
+            _cer = capital_equivalent_risk(
+                _risk_dollars, float(sz.get("portfolio_value") or 0.0),
+                e.get("net_capital"), str(e.get("capital_basis") or "unknown"),
+            )
+            if _cer.get("state") == "levered":
+                sizing_html += (
+                    f'<div style="color:#94a3b8;font-size:11px;margin-top:3px">'
+                    f'⚖️ That risk is ~{float(_cer["capital_pct"]):.1f}% of your net capital '
+                    f'(vs {float(_cer["gross_pct"]):.1f}% of gross book) — you&#39;re trading '
+                    f'on margin, so it&#39;s a larger share of the capital you actually hold.</div>'
+                )
+            elif _cer.get("state") == "unknown":
+                # Matches the interactive page's own caption. Staying silent
+                # here would read as "unlevered" on the one surface where
+                # that assumption is most expensive to get wrong.
+                sizing_html += (
+                    f'<div style="color:#94a3b8;font-size:11px;margin-top:3px">'
+                    f'⚖️ Capital-basis risk not shown — your account-cash figure is '
+                    f'missing or too old to trust, so the margin-adjusted share of '
+                    f'this risk could not be checked.</div>'
+                )
+        sizing_html += _sizing_cap_note(sz, budget, is_pick=False)
+    elif sz.get("portfolio_unknown"):
+        sizing_html = (
+            f'<div style="color:#94a3b8;font-size:11px;margin-top:3px">'
+            f'📐 Position sizing unavailable — your portfolio value could not be '
+            f'verified for this run, so any share count would be a guess.</div>'
+        )
+    elif (sz.get("ceiling_infeasible") or sz.get("capital_infeasible")
+          or sz.get("stop_infeasible") or sz.get("budget_exhausted")
+          or sz.get("budget_unknown") or sz.get("room_infeasible")
+          or sz.get("holding_unknown")):
+        # budget_exhausted / budget_unknown carry NO `shares` (the daily
+        # budget withheld the size) -- the note says why, never a blank.
+        sizing_html = _sizing_cap_note(sz, budget, is_pick=False)
+
+    _new_tag_html = (
+        '<span style="color:#38bdf8;font-weight:700">&nbsp;·&nbsp;'
+        f'{_html.escape(str(new_tag))}</span>' if new_tag else '')
+
+    return f"""
+        <div style="border-left:4px solid {accent};background:#1c1917;border-radius:0 6px 6px 0;
+                    padding:12px 16px;margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif">
+          <div style="color:{accent};font-weight:700;font-size:13px;letter-spacing:.3px">
+            {header_label} &nbsp;·&nbsp; <span style="color:#e5e7eb">{ticker}</span>
+            {(f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {composite_score_text(score)}/100</span>' if score is not None else '') + _new_tag_html}
+          </div>
+          {f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{zone_str}</div>' if zone_str else ''}
+          {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
+          {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{econ_str}</div>' if econ_str else ''}
+          {sizing_html}{_wash_note_html(wash_notes, e.get("ticker"))}
+          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{summary}</div>' if summary else ''}
+          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(str(det_warning))}</div>' if det_warning else ''}
+          {f'<div style="color:#78716c;font-size:11px;margin-top:4px">News checked: {_html.escape(pass_txt)}</div>' if pass_txt else ''}
+          {f'<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: {_html.escape(unch_txt)}</div>' if unch_txt else ''}
+          {f'<div style="color:#fcd34d;font-size:12px;margin-top:4px">(deferred yesterday — {_html.escape(str(held_y))})</div>' if held_y else ''}
+        </div>"""
+
+
 def render_watchlist_entries_email(
     entries: list[dict], built_at: str, gate_degraded: bool = False,
     budget: "dict | None" = None, entry_run: "dict | None" = None,
@@ -1484,190 +1823,9 @@ def render_watchlist_entries_email(
         f"DRISHTA · {n} watchlist names newly Ready to Enter — {tickers}"
     )
 
-    degraded_html = ""
-    _unpriced_esc = _html.escape(str(unpriced_line)) if unpriced_line else ""
-    if not (gate_degraded or not fit_read or not beta_read) and _unpriced_esc:
-        degraded_html = _amber_box(_UNPRICED_BOX_TITLE, _unpriced_esc)
-    if gate_degraded or not fit_read or not beta_read:
-        if not fit_read:
-            _deg_title = '⚠️ Portfolio fit checks unavailable this run'
-            _deg_body = (
-                "Your holdings couldn't be loaded or priced for this run, so neither the "
-                "sector-concentration check nor the portfolio-beta check ran on "
-                "these names. Treat them as not checked against your book."
-            )
-        else:
-            _deg_title = '⚠️ Portfolio-beta fit check unavailable this run'
-            _deg_body = (
-                'The concentration/sector check below still applied — only the '
-                'portfolio-beta leg could not be computed headlessly this run.'
-            )
-        if _unpriced_esc:
-            _deg_body = f"{_deg_body} {_unpriced_esc}"
-        degraded_html = _amber_box(_deg_title, _deg_body)
+    degraded_html = _watchlist_degraded_html(gate_degraded, fit_read, beta_read, unpriced_line)
 
-    cards = []
-    for e in entries:
-        ticker  = _html.escape(str(e.get("ticker") or ""))
-        score   = e.get("score")
-        rr      = e.get("rr")
-        stop    = e.get("stop")
-        lo, hi  = e.get("entry_lo"), e.get("entry_hi")
-        summary = _email_md_inline(str(e.get("summary") or ""))
-        det_warning = e.get("deterioration_warning")
-        _unch = e.get("entry_unchecked")
-        unch_txt = "; ".join(
-            str(u.get("why")) for u in ([] if _unch is None else _unch)
-            if isinstance(u, dict) and u.get("why"))
-        _pass = e.get("entry_passed")
-        pass_txt = "; ".join(
-            str(p.get("detail")) for p in ([] if _pass is None else _pass)
-            if isinstance(p, dict) and p.get("check") == "news" and p.get("detail"))
-        held_y  = e.get("held_yesterday")   # D5: "macro event" / "market risk-off"
-
-        # (a) Two-tier header — a deterioration-flagged name previously got
-        # the IDENTICAL green header as a clean one, with the warning buried
-        # 3 lines down. entry_tier is the email's single source of truth here;
-        # app.py tests the same `deterioration_warning` field directly.
-        tier = entry_tier(det_warning)
-        accent = "#f59e0b" if tier == "caution" else "#22c55e"
-        header_label = (
-            "⚠️ READY TO ENTER &nbsp;·&nbsp; WITH CAUTION" if tier == "caution"
-            else "✅ READY TO ENTER"
-        )
-
-        zone_bits = []
-        if lo is not None and hi is not None:
-            zone_bits.append(f"entry ${float(lo):.2f}–${float(hi):.2f}")
-        if rr is not None:
-            zone_bits.append(f"R:R {float(rr):.1f}:1")
-        if stop is not None:
-            zone_bits.append(f"stop ${float(stop):.2f}")
-        zone_str = "  ·  ".join(zone_bits)
-        # Where the Base target (so the R:R above) came from; own line under the zone.
-        _rr_note = e.get("rr_target_note")
-        rr_note = _rr_note if isinstance(_rr_note, str) and _rr_note else ""
-
-        # (b) Economics line — honest, derived arithmetic, never a forecast.
-        # Only the halves trade_economics.trade_economics could actually
-        # derive are rendered (its own explicit-state contract): an
-        # "unpriced"/"no_stop_room" entry renders neither bit rather than a
-        # fabricated number. Phrased as a REQUIREMENT ("needs >N% win rate
-        # to break even"), never "confidence"/"probability"/"odds" — a
-        # reader must not be able to mistake this for a forecast.
-        # Explicit `is None` check, not `... or {}` — `economics` is either
-        # ABSENT (older card shape / a sizing failure upstream) or a real
-        # dict; never explicitly written as a falsy sentinel, so collapsing
-        # both onto `or {}` risks the offline-sentinel bug class this repo's
-        # antipattern gate exists to catch (check_antipatterns.py).
-        econ = e.get("economics")
-        if econ is None:
-            econ = {}
-        econ_bits = []
-        if econ.get("risk_per_share") is not None and econ.get("risk_pct") is not None:
-            econ_bits.append(
-                f"risk ${float(econ['risk_per_share']):.2f}/sh "
-                f"(-{float(econ['risk_pct']):.1f}%)"
-            )
-        if econ.get("target") is not None and econ.get("gain_per_share") is not None:
-            econ_bits.append(
-                f"target ${float(econ['target']):.2f} "
-                f"(+${float(econ['gain_per_share']):.2f}/sh)"
-            )
-        if econ.get("breakeven_pct") is not None:
-            # ceil, not round: a true 32.4% rendered as ">32%" would understate
-            # the bar this line exists to state honestly.
-            econ_bits.append(
-                f"needs >{math.ceil(float(econ['breakeven_pct']))}% win rate to break even"
-            )
-        econ_str = "  ·  ".join(econ_bits)
-
-        # (c) Sizing block — F-272 parity with the interactive page. A
-        # no-size marker renders its REASON, never a blank and never a
-        # fabricated number (F-261 posture, non-negotiable); `_sizing_cap_note`
-        # is reused as-is for every capped/infeasible disclosure rather than
-        # re-implemented here.
-        # Same explicit `is None` rationale as `econ` above.
-        sz = e.get("sizing")
-        if sz is None:
-            sz = {}
-        sizing_html = ""
-        if sz.get("shares"):
-            _sh, _tc = sz.get("shares"), sz.get("total_cost")
-            _risk_dollars = None
-            try:
-                if econ.get("risk_per_share") is not None:
-                    _risk_dollars = round(float(_sh) * float(econ["risk_per_share"]), 2)
-            except (TypeError, ValueError):
-                _risk_dollars = None
-            _size_bits = [f"{int(_sh)} {share_word(int(_sh))}"]
-            if _tc is not None:
-                _size_bits.append(f"~${float(_tc):,.0f}")
-            if _risk_dollars is not None:
-                _size_bits.append(f"risking ~${_risk_dollars:,.0f}")
-            sizing_html = (
-                f'<div style="color:#f1f5f9;font-size:13px;margin-top:6px">'
-                f'<b style="color:{accent}">Suggested size:</b> {"  ·  ".join(_size_bits)}</div>'
-            )
-            # Capital-basis re-expression (F-272 disclosure pattern) — awareness
-            # only, no sizing/gate change. `basis` is authoritative per
-            # capital_equivalent_risk's own contract, so a failed/absent
-            # net-capital resolution (capital_basis == "unknown") correctly
-            # renders NOTHING here rather than guessing "unlevered".
-            if _risk_dollars is not None:
-                _cer = capital_equivalent_risk(
-                    _risk_dollars, float(sz.get("portfolio_value") or 0.0),
-                    e.get("net_capital"), str(e.get("capital_basis") or "unknown"),
-                )
-                if _cer.get("state") == "levered":
-                    sizing_html += (
-                        f'<div style="color:#94a3b8;font-size:11px;margin-top:3px">'
-                        f'⚖️ That risk is ~{float(_cer["capital_pct"]):.1f}% of your net capital '
-                        f'(vs {float(_cer["gross_pct"]):.1f}% of gross book) — you&#39;re trading '
-                        f'on margin, so it&#39;s a larger share of the capital you actually hold.</div>'
-                    )
-                elif _cer.get("state") == "unknown":
-                    # Matches the interactive page's own caption. Staying silent
-                    # here would read as "unlevered" on the one surface where
-                    # that assumption is most expensive to get wrong.
-                    sizing_html += (
-                        f'<div style="color:#94a3b8;font-size:11px;margin-top:3px">'
-                        f'⚖️ Capital-basis risk not shown — your account-cash figure is '
-                        f'missing or too old to trust, so the margin-adjusted share of '
-                        f'this risk could not be checked.</div>'
-                    )
-            sizing_html += _sizing_cap_note(sz, budget, is_pick=False)
-        elif sz.get("portfolio_unknown"):
-            sizing_html = (
-                f'<div style="color:#94a3b8;font-size:11px;margin-top:3px">'
-                f'📐 Position sizing unavailable — your portfolio value could not be '
-                f'verified for this run, so any share count would be a guess.</div>'
-            )
-        elif (sz.get("ceiling_infeasible") or sz.get("capital_infeasible")
-              or sz.get("stop_infeasible") or sz.get("budget_exhausted")
-              or sz.get("budget_unknown") or sz.get("room_infeasible")
-              or sz.get("holding_unknown")):
-            # budget_exhausted / budget_unknown carry NO `shares` (the daily
-            # budget withheld the size) -- the note says why, never a blank.
-            sizing_html = _sizing_cap_note(sz, budget, is_pick=False)
-
-        cards.append(f"""
-        <div style="border-left:4px solid {accent};background:#1c1917;border-radius:0 6px 6px 0;
-                    padding:12px 16px;margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif">
-          <div style="color:{accent};font-weight:700;font-size:13px;letter-spacing:.3px">
-            {header_label} &nbsp;·&nbsp; <span style="color:#e5e7eb">{ticker}</span>
-            {f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {float(score):.0f}/100</span>' if score is not None else ''}
-          </div>
-          {f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{zone_str}</div>' if zone_str else ''}
-          {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
-          {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{econ_str}</div>' if econ_str else ''}
-          {sizing_html}{_wash_note_html(wash_notes, e.get("ticker"))}
-          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{summary}</div>' if summary else ''}
-          {f'<div style="color:#a8a29e;font-size:12px;margin-top:4px">{_html.escape(str(det_warning))}</div>' if det_warning else ''}
-          {f'<div style="color:#78716c;font-size:11px;margin-top:4px">News checked: {_html.escape(pass_txt)}</div>' if pass_txt else ''}
-          {f'<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: {_html.escape(unch_txt)}</div>' if unch_txt else ''}
-          {f'<div style="color:#fcd34d;font-size:12px;margin-top:4px">(deferred yesterday — {_html.escape(str(held_y))})</div>' if held_y else ''}
-        </div>""")
+    cards = [_watchlist_card_html(e, budget, wash_notes) for e in entries]
 
     # Entry-check disclosure (shared-entry-check chunk 5): the tone this run
     # used and every check that could not run, each line escaped. (Chunk-2

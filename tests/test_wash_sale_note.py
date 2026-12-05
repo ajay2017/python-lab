@@ -569,12 +569,14 @@ def test_cron_helper_empty_tickers_skips_the_read(monkeypatch):
 
 
 def test_every_cron_email_call_site_can_pass_wash_notes():
-    """AST pin: the three render calls in cron_runner forward `wash_notes` (directly or
-    through the optional-kwargs dict that only carries it when there is a note)."""
+    """AST pin: the two render calls in cron_runner forward `wash_notes` (directly or
+    through the optional-kwargs dict that only carries it when there is a note). Since 1c
+    (one morning email) the scan lane reads them ONCE for the pick, the others and the
+    Watchlist cards, so: def + the one-email call + the intraday call."""
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("cron_runner.py").read_text(encoding="utf-8")
-    assert src.count("_wash_notes_for_email(") >= 4        # def + three call sites
-    assert src.count('"wash_notes"') >= 3
+    assert src.count("_wash_notes_for_email(") == 3        # def + scan (one call) + intraday
+    assert src.count('"wash_notes"') >= 2
 
 
 # ── Journal confirm: the trade's own ET date ────────────────────────────────

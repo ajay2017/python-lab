@@ -756,29 +756,41 @@ _UNPRICED_FS = {"state": "ready", "unpriced_sectors": {"Semiconductors"},
 
 def _recording(monkeypatch):
     import cron_runner as cr
-    calls = {"action": [], "wl": []}
+    calls = {"action": []}
 
     def _fake_action(*a, **k):
         calls["action"].append(k)
         return "subject", "<html>action</html>"
 
-    def _fake_wl(*a, **k):
-        calls["wl"].append(k)
-        return "subject", "<html>wl</html>"
     monkeypatch.setattr(cr, "render_daily_action_email", _fake_action)
-    monkeypatch.setattr(cr, "render_watchlist_entries_email", _fake_wl)
     return calls
 
 
-def test_scan_passes_the_unpriced_line_to_both_emails_only_when_part_of_the_book_is_unpriced(
+def test_scan_passes_the_unpriced_line_to_the_one_email_only_when_part_of_the_book_is_unpriced(
         monkeypatch):
+    """1c: ONE email, ONE unpriced line. Either run's line is forwarded (the Watchlist's
+    wins when both have one: it reads the same book); a fully priced run forwards none."""
     calls = _recording(monkeypatch)
-    morning = _morning_payload(picks=[_go_pick()], fit_state=_UNPRICED_FS)
-    wle = _wle_payload(entries=[_enter_card("AAA")], fit_state=_UNPRICED_FS)
-    _scan(monkeypatch, morning=morning, wle=wle)
     line = su.email_line(_UNPRICED_FS)
-    assert calls["action"][0]["book_unpriced_line"] == line
-    assert calls["wl"][0]["unpriced_line"] == line
+    other_fs = {"state": "ready", "unpriced_sectors": {"Energy"}, "unpriced": {"XOM": "Energy"}}
+    other = su.email_line(other_fs)
+    assert line != other and line and other
+    # both runs unpriced, same book
+    _scan(monkeypatch, morning=_morning_payload(picks=[_go_pick()], fit_state=_UNPRICED_FS),
+          wle=_wle_payload(entries=[_enter_card("AAA")], fit_state=_UNPRICED_FS))
+    assert calls["action"][-1]["book_unpriced_line"] == line
+    # pick run only
+    _scan(monkeypatch, morning=_morning_payload(picks=[_go_pick()], fit_state=_UNPRICED_FS),
+          wle=_wle_payload(entries=[_enter_card("AAA")]))
+    assert calls["action"][-1]["book_unpriced_line"] == line
+    # Watchlist run only (Watchlist-only day)
+    _scan(monkeypatch, morning=_morning_payload(),
+          wle=_wle_payload(entries=[_enter_card("AAA")], fit_state=_UNPRICED_FS))
+    assert calls["action"][-1]["book_unpriced_line"] == line
+    # both unpriced with different lines: the Watchlist's wins
+    _scan(monkeypatch, morning=_morning_payload(picks=[_go_pick()], fit_state=_UNPRICED_FS),
+          wle=_wle_payload(entries=[_enter_card("AAA")], fit_state=other_fs))
+    assert calls["action"][-1]["book_unpriced_line"] == other
 
 
 def test_scan_calls_the_renderers_exactly_as_before_on_a_fully_priced_run(monkeypatch):
@@ -787,15 +799,12 @@ def test_scan_calls_the_renderers_exactly_as_before_on_a_fully_priced_run(monkey
     morning = _morning_payload(picks=[_go_pick()], fit_state=clean)
     wle = _wle_payload(entries=[_enter_card("AAA")], fit_state=clean)
     _scan(monkeypatch, morning=morning, wle=wle)
-    assert "book_unpriced_line" not in calls["action"][0]
-    assert "unpriced_line" not in calls["wl"][0]
+    assert calls["action"] and "book_unpriced_line" not in calls["action"][0]
     # and a payload that predates C5 (no fit_state key) too
     calls["action"].clear()
-    calls["wl"].clear()
     _scan(monkeypatch, morning=_morning_payload(picks=[_go_pick()]),
           wle=_wle_payload(entries=[_enter_card("AAA")]))
-    assert "book_unpriced_line" not in calls["action"][0]
-    assert "unpriced_line" not in calls["wl"][0]
+    assert calls["action"] and "book_unpriced_line" not in calls["action"][0]
 
 
 def test_scan_zero_pick_log_counts_the_unpriced_hold_and_the_lane_is_not_red(monkeypatch):

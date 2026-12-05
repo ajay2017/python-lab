@@ -471,3 +471,23 @@ def test_app_no_longer_reads_the_second_allocations_table():
     assert "_wl_alloc_times" not in src
     import re
     assert re.search(r"emailed_then_held_line\(\s*_wr,\s*_wl_alloc_map\s*\)", src)
+
+
+# ── clock_et (BuyWindowSplit 1c): the one ET clock formatter ───────────────────
+
+def test_clock_et_formats_an_aware_datetime_in_new_york_across_dst():
+    import pytz
+    et = pytz.timezone("America/New_York")
+    assert br.clock_et(et.localize(datetime.datetime(2026, 12, 4, 9, 45))) == "9:45 AM"
+    assert br.clock_et(et.localize(datetime.datetime(2027, 3, 16, 10, 45))) == "10:45 AM"
+    assert br.clock_et(et.localize(datetime.datetime(2026, 12, 4, 0, 5))) == "12:05 AM"
+    assert br.clock_et(et.localize(datetime.datetime(2026, 12, 4, 12, 0))) == "12:00 PM"
+    assert br.clock_et(et.localize(datetime.datetime(2026, 12, 4, 15, 30))) == "3:30 PM"
+    # a UTC instant converts: 14:45 UTC is 9:45 EST and 10:45 EDT
+    assert br.clock_et(datetime.datetime(2026, 12, 4, 14, 45, tzinfo=datetime.timezone.utc)) == "9:45 AM"
+    assert br.clock_et(datetime.datetime(2026, 7, 6, 14, 45, tzinfo=datetime.timezone.utc)) == "10:45 AM"
+
+
+def test_clock_et_rejects_a_naive_datetime_rather_than_guess_a_zone():
+    with pytest.raises(Exception):
+        br.clock_et(datetime.datetime(2026, 12, 4, 9, 45))

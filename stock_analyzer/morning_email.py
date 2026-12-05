@@ -1,0 +1,319 @@
+"""What the one 09:45 morning email tells the owner (BuyWindowSplit Part 1c,
+docs/plans/one-buy-window.md "1c. One morning email").
+
+Until 1c the scan lane could send two emails (the Morning Action Brief and a separate
+"Watchlist Ready to Enter" email). It now sends ONE, when either side has a buy. This
+module holds that email's pure decisions so no test has to import `cron_runner`:
+
+  * `buy_names`      -- the names the email buys: the top scan pick, then the Watchlist
+                        names, upper-cased and de-duplicated.
+  * `subject`        -- short verbs ("Sell KO, DELL · Buy LIN, HUBB +1 more"), at most
+                        four names, then the "no sizes" / "Watchlist not checked" /
+                        "new: ROK" suffixes. None without a buy (the caller never sends
+                        without one).
+  * `preview`        -- the hidden inbox-preview line, capped at 140 characters.
+  * `still_ready_line` -- one names-only line for the names that were also Ready yesterday.
+  * `unchecked_box`  -- the amber box when the Watchlist part could not be checked.
+  * `watchlist_state`-- which of those states the Watchlist compute ended in.
+  * `new_since` / `encode_sent` -- the "NEW SINCE 9:45 AM" tag on a later-slot re-send,
+                        from the buy names the first send recorded (alert_state row 11).
+  * `fingerprint`    -- the dedup hash; a pick-only key is byte-identical to the hash
+                        `cron_runner._daily_action_fingerprint` produced before 1c, so
+                        a deploy day cannot re-send. Still Ready names are never part of it
+                        (they never send an email on their own).
+
+The verb is "Sell", not "Exit": an exit box also lists RISK-OFF TRIM and TRIM calls, which
+are not exits.
+
+Pure: no streamlit, no I/O, no clock reads. Inputs are never mutated. Every text is plain;
+the caller escapes it at the HTML sink. No threshold lives here (the caps below are
+display lengths, not decision values). `new_since` is fail-quiet by design: the tag is a
+display aid, so a failed or odd read means no tag, never a missing email.
+
+Decision-bearing text about what an email tells the owner (and the dedup key that decides
+whether it is sent again), so it is a `_GATE_FILES` member.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+
+_PREFIX = "DRISHTA · "
+_SUBJECT_NAMES = 4        # names shown in the subject before "+N more" (display length)
+_SUBJECT_NEW = 2          # new-since names listed in the subject before " +N"
+_PREVIEW_BUYS = 4         # buys listed in the preview before "+N more"
+_PREVIEW_MAX = 140        # inbox-preview length
+_STILL_READY_MAX = 8      # Still Ready names listed before ", +N more"
+_SENT_VERSION = 1         # version of the JSON `encode_sent` writes to alert_state row 11
+
+_UNCHECKED_TITLE = "📋 Watchlist names couldn't be checked this run"
+_UNCHECKED_FAILED = ("The Watchlist check failed this run, so this email may be missing a "
+                     "Ready to Enter name. Open 📋 Watchlist before buying.")
+_SHOWN_TITLE = "📋 Watchlist names couldn't be shown this run"
+_UNCHECKED_TRANSITIONS = ("A check the Watchlist needs (yesterday's Ready list, today's sell "
+                          "calls or today's trades) couldn't be read, so no Watchlist name "
+                          "is listed this run. Open 📋 Watchlist before buying.")
+
+
+def _tk(x) -> str:
+    return str(x or "").strip().upper()
+
+
+def buy_names(top_pick, entries) -> "list[str]":
+    """The buy names of the email: the top pick's ticker first (when there is one), then
+    the entries' tickers in their given order; upper-cased, de-duplicated, blanks skipped."""
+    names: "list[str]" = []
+    if isinstance(top_pick, dict):
+        names.append(_tk(top_pick.get("ticker")))
+    for e in (entries if entries is not None else []):
+        names.append(_tk(e.get("ticker")) if isinstance(e, dict) else "")
+    return [n for n in dict.fromkeys(names) if n]
+
+
+def sell_tickers(exit_alerts) -> "list[str]":
+    """The exit box's tickers in box order (upper-cased, blanks skipped), for the subject
+    and the preview. Includes RISK-OFF TRIM / TRIM rows: that is why the verb is "Sell"."""
+    return [t for t in (_tk(a.get("ticker")) for a in (exit_alerts or []) if isinstance(a, dict)) if t]
+
+
+def _share_cost(item, is_pick=False):
+    """(shares, dollars) the item's CARD prints, else (None, None). A Watchlist card prints
+    its share count whenever sizing.shares is truthy; the top-pick card prints one only
+    when shares AND entry_lo / entry_hi are all present (notify's `act_bits`), so the
+    preview and the subject flag must follow that same condition for the pick."""
+    sz = item.get("sizing") if isinstance(item, dict) else None
+    sz = sz if isinstance(sz, dict) else {}
+    if is_pick and (sz.get("entry_lo") is None or sz.get("entry_hi") is None):
+        return None, None
+    return (sz.get("shares") or None), (sz.get("total_cost") or None)
+
+
+def buy_rows(top_pick, entries) -> "list[tuple]":
+    """[(ticker, shares | None, dollars | None)] for the preview, in `buy_names` order. A
+    missing or zero share count is None (the preview says '(no size)'); for the top pick a
+    share count also needs its entry zone, because its card prints none without one."""
+    rows, seen = [], set()
+    items = ([(top_pick, True)] if isinstance(top_pick, dict) else []) \
+        + [(e, False) for e in (entries or [])]
+    for item, is_pick in items:
+        t = _tk(item.get("ticker")) if isinstance(item, dict) else ""
+        if t and t not in seen:
+            seen.add(t)
+            sh, cost = _share_cost(item, is_pick)
+            rows.append((t, sh, cost if sh else None))
+    return rows
+
+
+def sizes_shown(top_pick, entries) -> bool:
+    """True when any emailed card prints a positive share count (see `buy_rows`: the pick
+    needs its entry zone too); False on a leverage-held / exhausted day, where the subject
+    says 'no sizes'."""
+    return any(sh for _t, sh, _c in buy_rows(top_pick, entries))
+
+
+def new_tags(at, new_names) -> "dict[str, str] | None":
+    """{TICKER: 'NEW SINCE 9:45 AM'} for the renderer, or None without a time or names."""
+    names = [n for n in (new_names or []) if n]
+    return {n: f"NEW SINCE {at}" for n in names} if at and names else None
+
+
+def _dedupe(tickers) -> "list[str]":
+    return [t for t in dict.fromkeys(str(x or "").strip() for x in (tickers or [])) if t]
+
+
+def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked: bool,
+            new_names, watchlist_not_shown: bool = False) -> "str | None":
+    """'DRISHTA · Sell KO, DELL · Buy LIN, HUBB +1 more · no sizes · Watchlist not checked
+    · new: ROK'. Sells first, then buys; the first four names are shown, consecutive names
+    with the same verb are joined, and a longer list ends '+N more'. Suffixes in this
+    order: 'no sizes' (no emailed card carries a size), 'Watchlist not checked', 'new: A, B'
+    (two names, then ' +N'). `watchlist_not_shown` (the render-crash fallback) words the
+    Watchlist suffix 'Watchlist not shown' instead. None when there is no buy."""
+    sells, buys = _dedupe(sell_tickers), _dedupe(buy_tickers)
+    if not buys:
+        return None
+    names = [("Sell", t) for t in sells] + [("Buy", t) for t in buys]
+    shown = names[:_SUBJECT_NAMES]
+    groups: "list[list]" = []        # [verb, [tickers]] in order
+    for verb, t in shown:
+        if groups and groups[-1][0] == verb:
+            groups[-1][1].append(t)
+        else:
+            groups.append([verb, [t]])
+    text = " · ".join(f"{verb} {', '.join(ts)}" for verb, ts in groups)
+    if len(names) > _SUBJECT_NAMES:
+        text += f" +{len(names) - _SUBJECT_NAMES} more"
+    out = _PREFIX + text
+    if not sizes_shown:
+        out += " · no sizes"
+    if watchlist_unchecked:
+        out += " · Watchlist not shown" if watchlist_not_shown else " · Watchlist not checked"
+    new = _dedupe(new_names)
+    if new:
+        out += " · new: " + ", ".join(new[:_SUBJECT_NEW])
+        if len(new) > _SUBJECT_NEW:
+            out += f" +{len(new) - _SUBJECT_NEW}"
+    return out
+
+
+def preview(sell_tickers, buys, *, watchlist_unchecked: bool, new_since_at,
+            new_names, watchlist_not_shown: bool = False) -> str:
+    """The hidden inbox-preview line, parts joined with ' · ': 'Watchlist not checked this
+    run', 'New since 9:45 AM: ROK', 'Sell KO, DELL first', then up to four buys ('LIN 9 sh
+    (~$1,593)', 'LIN 9 sh' without dollars, 'LIN (no size)' without shares) and '+N more'.
+    `buys` = [(ticker, shares | None, dollars | None)]. `watchlist_not_shown` (the render-crash
+    fallback) leads with 'Watchlist names not shown this run' instead. Cut at 140
+    characters, ending '…'."""
+    parts: "list[str]" = []
+    if watchlist_unchecked:
+        parts.append("Watchlist names not shown this run" if watchlist_not_shown
+                     else "Watchlist not checked this run")
+    new = _dedupe(new_names)
+    if new and new_since_at:
+        parts.append(f"New since {new_since_at}: " + ", ".join(new))
+    sells = _dedupe(sell_tickers)
+    if sells:
+        parts.append("Sell " + ", ".join(sells) + " first")
+    rows = list(buys or [])
+    for t, sh, dollars in rows[:_PREVIEW_BUYS]:
+        if sh:
+            txt = f"{t} {int(sh)} sh"
+            if dollars:
+                txt += f" (~${float(dollars):,.0f})"
+        else:
+            txt = f"{t} (no size)"
+        parts.append(txt)
+    if len(rows) > _PREVIEW_BUYS:
+        parts.append(f"+{len(rows) - _PREVIEW_BUYS} more")
+    text = " · ".join(parts)
+    if len(text) > _PREVIEW_MAX:
+        text = text[:_PREVIEW_MAX - 1] + "…"
+    return text
+
+
+def still_ready_parts(still_ready) -> "tuple[str, str, str] | None":
+    """(lead, names, tail) of the Still Ready line, so a renderer can style the names:
+    ('Still Ready since yesterday: ', 'ETN, MU', " — no size here; open 📋 Watchlist
+    for today's size."). Up to eight names, then ', +N more' inside `names`. None for []
+    and for None (None means "could not be checked": the unchecked box says it, never a
+    second line here). Accepts the engine's {"ticker", "score"} dicts or bare tickers."""
+    if not still_ready:
+        return None
+    names = [t for t in dict.fromkeys(
+        _tk(r.get("ticker") if isinstance(r, dict) else r) for r in still_ready) if t]
+    if not names:
+        return None
+    text = ", ".join(names[:_STILL_READY_MAX])
+    if len(names) > _STILL_READY_MAX:
+        text += f", +{len(names) - _STILL_READY_MAX} more"
+    return ("Still Ready since yesterday: ", text,
+            " — no size here; open 📋 Watchlist for today's size.")
+
+
+def still_ready_line(still_ready) -> "str | None":
+    """'Still Ready since yesterday: ETN, MU — no size here; open 📋 Watchlist for
+    today's size.' Up to eight names, then ', +N more' before the ' — '. None for [] and
+    for None (see `still_ready_parts`)."""
+    parts = still_ready_parts(still_ready)
+    return None if parts is None else "".join(parts)
+
+
+def unchecked_box(state, names=None, budget_counts: bool = False) -> "tuple[str, str] | None":
+    """(title, body) of the amber box when the Watchlist part could not be checked (or, for
+    'render_crashed', could not be shown), else None ('ok', None and any unknown state say
+    nothing). 'render_crashed' is passed only by the cron's render-crash fallback: `names`
+    are the dropped Watchlist tickers and `budget_counts` says today's budget still counts
+    their sizes. The other states ignore both."""
+    if state == "render_crashed":
+        shown = list(dict.fromkeys(t for t in (_tk(n) for n in (names or [])) if t))
+        listed = f" ({', '.join(shown)})" if shown else ""
+        return _SHOWN_TITLE, (
+            f"The 📋 Watchlist part of this email failed to build, so its names{listed} "
+            "aren't shown here"
+            + (", although today's budget counts their sizes" if budget_counts else "")
+            + ". Open 📋 Watchlist before buying.")
+    if state in ("crashed", "db_unavailable"):
+        return _UNCHECKED_TITLE, _UNCHECKED_FAILED
+    if state == "transitions_unchecked":
+        return _UNCHECKED_TITLE, _UNCHECKED_TRANSITIONS
+    return None
+
+
+def watchlist_state(wle_payload, crashed: bool) -> str:
+    """How the Watchlist compute ended: 'crashed' (it raised, or `crashed`), 'db_unavailable'
+    (the watchlist / holdings read failed), 'transitions_unchecked' (it ran but a check it
+    needs -- yesterday's Ready list, today's sell calls, today's trades -- could not be read,
+    so `still_ready` is None), else 'ok'. Never 'render_crashed': only the cron's render-crash
+    fallback passes that state to `unchecked_box`."""
+    if crashed:
+        return "crashed"
+    if isinstance(wle_payload, dict) and wle_payload.get("reason") == "db_unavailable":
+        return "db_unavailable"
+    if not isinstance(wle_payload, dict):
+        return "crashed"
+    # Only when it also left no entries: a still_ready that failed to build on its own
+    # (headless_alert_engine wraps it) just means no Still Ready line -- the newly Ready
+    # cards still show, under "ok", so a box never says "no name is listed" above cards.
+    if (wle_payload.get("still_ready") is None and wle_payload.get("reason") is None
+            and not wle_payload.get("entries")):
+        return "transitions_unchecked"
+    return "ok"
+
+
+def encode_sent(names, at) -> str:
+    """The JSON the first send of the day records in alert_state row 11's
+    `last_fingerprint`: the buy names it carried and its ET clock time."""
+    return json.dumps({"v": _SENT_VERSION, "names": sorted({_tk(n) for n in names if _tk(n)}),
+                       "at": at}, sort_keys=True)
+
+
+def new_since(sent_state, today_str, buy_names_now) -> "tuple[str | None, list[str]]":
+    """(time, new names) for the NEW SINCE tag on a re-send: the buy names not in today's
+    earlier send, in buy order, with that send's ET clock time. `sent_state` is
+    `db.load_alert_state(row 11)`. (None, []) for no state, another day, malformed JSON,
+    the wrong version, odd shapes, or nothing new -- the tag is a display aid, so a failed
+    read means no tag, never a missing email."""
+    try:
+        if not isinstance(sent_state, dict) or sent_state.get("last_emailed_date") != today_str:
+            return None, []
+        raw = sent_state.get("last_fingerprint")
+        if not isinstance(raw, str):
+            return None, []
+        doc = json.loads(raw)
+        if not isinstance(doc, dict) or doc.get("v") != _SENT_VERSION:
+            return None, []
+        names, at = doc.get("names"), doc.get("at")
+        if (not isinstance(names, list) or not all(isinstance(n, str) for n in names)
+                or not isinstance(at, str) or not at):
+            return None, []
+        sent = {_tk(n) for n in names}
+        new = [n for n in dict.fromkeys(_tk(n) for n in (buy_names_now or [])) if n and n not in sent]
+        return (at, new) if new else (None, [])
+    except Exception:
+        return None, []
+
+
+def fingerprint(top_pick, exit_alerts, exit_check_unavailable, new_ready) -> str:
+    """Stable hash of the morning email: top ticker + composite + any EXIT/TRIM set + the
+    exit-check state (+ the newly Ready Watchlist names). Re-fires when the top pick
+    changes, the exit signals change, the exit check starts / stops failing, or a NEW
+    Watchlist name appears; silent when only secondary picks shuffle or the Still Ready
+    names change. With no pick the top part reads 'none:0.0'. A pick-only key (no new
+    Watchlist names) is byte-identical to the pre-1c `_daily_action_fingerprint` hash.
+    `new_ready` = the sorted, upper-cased newly Ready Watchlist tickers."""
+    if isinstance(top_pick, dict):
+        top_t = str(top_pick.get("ticker") or "").upper()
+        top_c = round(float(top_pick.get("composite_score") or 0), 1)
+        top = f"{top_t}:{top_c}"
+    else:
+        top = "none:0.0"
+    exits = sorted(
+        f"{str(a.get('ticker') or '').upper()}:{a.get('signal_type', '')}"
+        for a in exit_alerts if a.get("ticker")
+    )
+    _check_state = "FAILED" if exit_check_unavailable else "OK"
+    key = f"{top}|{_check_state}|" + "|".join(exits)
+    ready = [t for t in (new_ready or []) if t]
+    if ready:
+        key += "|WL:" + ",".join(ready)
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]

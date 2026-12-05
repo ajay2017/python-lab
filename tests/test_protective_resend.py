@@ -558,9 +558,10 @@ _SRC = pathlib.Path(cr.__file__).read_text(encoding="utf-8")
 
 def test_cron_runner_has_the_open_row_lane_and_the_decision_call():
     assert cr._PROTECTIVE_OPEN_ROW == 10
+    assert cr._MORNING_SENT_ROW == 11
     assert len({cr._PROTECTIVE_ROW, cr._EOD_ROW, cr._BUY_ROW, cr._INTRADAY_ROW, cr._DB_OUTAGE_ROW,
                 cr._BROKER_FAILURE_ROW, cr._WATCHLIST_ENTRIES_ROW, cr._ACCT_REPAIR_REFUSAL_ROW,
-                cr._PROTECTIVE_OPEN_ROW}) == 9
+                cr._PROTECTIVE_OPEN_ROW, cr._MORNING_SENT_ROW, cr._NEWS_FAILURE_ROW}) == 11
     tree = ast.parse(_SRC)
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Attribute) and n.func.attr == "decide"
@@ -581,8 +582,7 @@ def _lane_source(name):
 
 @pytest.mark.parametrize("lane,label,collector", [
     ("_run_eod", "pullback_email_not_delivered", "failures"),
-    ("_run_scan", "morning_action_email_not_delivered", "failures"),
-    ("_run_scan", "watchlist_entries_email_not_delivered", "failures"),
+    ("_run_scan", "morning_email_not_delivered", "failures"),
     ("_run_intraday", "intraday_email_not_delivered", "_id_failures"),
     ("_run_premarket", "premarket_email_not_delivered", "failures"),
 ])
