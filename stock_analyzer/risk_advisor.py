@@ -95,6 +95,8 @@ def build_risk_advisor_recommendations(
     portfolio_value: float,
     gate_denom: float | None = None,
     trades_df: pd.DataFrame | None = None,
+    *,
+    trades_unread: bool = False,
 ) -> list[dict] | None:
     """
     Returns a ranked list of recommendation dicts, or None if risk/portfolio
@@ -123,6 +125,11 @@ def build_risk_advisor_recommendations(
       naming that exact position for a full exit. Excluded names surface in
       `trim_excluded_recent` instead of vanishing silently; they reappear as
       normal trim candidates once the buy is no longer same-day.
+
+    trades_unread : True when the trade journal couldn't be read (so `trades_df` carries no
+      same-day BUY by default, not because there was none). The beta rec's recommendation
+      and the sector rec's `trim_unscored_note` then say a trimmed name may have been
+      bought today. Disclosure only: no trim is suppressed or resized.
     """
     if not port_risk or port_df.empty:
         return None
@@ -484,6 +491,11 @@ def build_risk_advisor_recommendations(
                         if beta_trim_excluded_recent else ""
                     )
                 ) + (
+                    # TrimSameDayBuyUnread: the same-day-buy exclusion above ran on an
+                    # unread journal, so the named trim may be a name bought today.
+                    "Today's trades couldn't be read, so this may be a name bought today. "
+                    if (trades_unread and trim_ticker) else ""
+                ) + (
                     (
                         f"Trimming further into **{trim_ticker}** — selling "
                         f"{_further_txt} in total — would reach the full {target:.1f} "
@@ -824,7 +836,7 @@ def build_risk_advisor_recommendations(
     # this position, so a measured book's list is unchanged.
     _conc = _concentration_recs.build(
         port_df, held_data, portfolio_value,
-        gate_denom=gate_denom, trades_df=trades_df,
+        gate_denom=gate_denom, trades_df=trades_df, trades_unread=trades_unread,
     )
     if _conc:
         recs.extend(_conc)

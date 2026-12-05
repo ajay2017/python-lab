@@ -48,6 +48,7 @@ from stock_analyzer import market_trend_fetch
 from stock_analyzer import trend_hold
 from stock_analyzer import buy_check_state as _buy_check_state
 from stock_analyzer import margin as _margin_mod
+from stock_analyzer import account_cash_state as _account_cash_state
 from stock_analyzer.bundle_loader import load_bundle
 from stock_analyzer.data import (
     fetch_spy, fetch_vix, fetch_risk_free_rate, is_trading_day, fetch_session_range,
@@ -997,10 +998,15 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     _f255_acct = None
     _j_net, _j_state = None, "unknown"
     try:
-        _f255_acct = db.load_account_cash()
-        _j_net, _j_state = _margin_mod.resolve_net_capital(
-            portfolio_value, _f255_acct, ACCOUNT_CASH_STALE_DAYS, datetime.now(_ET)
-        )
+        # AccountCashTwoState: the strict read. None = couldn't read: the basis stays
+        # "unknown" (the budget withholds) instead of resolving as "unlevered" and sizing on an
+        # unlevered basis. {} = read fine, no cash set: no record, unlevered, as before.
+        _f255_raw = db.load_account_cash_or_none()
+        if _account_cash_state.state(_f255_raw) != _account_cash_state.UNREAD:
+            _f255_acct = _f255_raw if _f255_raw else None
+            _j_net, _j_state = _margin_mod.resolve_net_capital(
+                portfolio_value, _f255_acct, ACCOUNT_CASH_STALE_DAYS, datetime.now(_ET)
+            )
     except Exception:
         _j_net, _j_state = None, "unknown"
     _f255_eff = _effective_capital.resolve(
@@ -1841,10 +1847,14 @@ def compute_watchlist_entries(
         _wl_acct = None
         _wl_j_net, _wl_j_state = None, "unknown"
         try:
-            _wl_acct = db.load_account_cash()
-            _wl_j_net, _wl_j_state = _margin_mod.resolve_net_capital(
-                _wl_pv, _wl_acct, ACCOUNT_CASH_STALE_DAYS, datetime.now(_ET),
-            )
+            # AccountCashTwoState: strict read, as in compute_morning_picks. None = couldn't
+            # read -> basis "unknown" (never "unlevered"); {} = no cash set -> unlevered.
+            _wl_raw = db.load_account_cash_or_none()
+            if _account_cash_state.state(_wl_raw) != _account_cash_state.UNREAD:
+                _wl_acct = _wl_raw if _wl_raw else None
+                _wl_j_net, _wl_j_state = _margin_mod.resolve_net_capital(
+                    _wl_pv, _wl_acct, ACCOUNT_CASH_STALE_DAYS, datetime.now(_ET),
+                )
         except Exception:
             _wl_j_net, _wl_j_state = None, "unknown"
         try:

@@ -746,7 +746,7 @@ class TestMorningPicksBudgetInputs:
                    return_value=[{"short": "S&P 500", "change_pct": 1.0}]), \
              patch("stock_analyzer.headless_alert_engine.load_bundle", return_value={}), \
              patch("stock_analyzer.macro_calendar.build_macro_calendar", return_value=[]), \
-             patch("stock_analyzer.headless_alert_engine.db.load_account_cash", load), \
+             patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none", load), \
              patch("stock_analyzer.headless_alert_engine.build_daily_briefing", return_value=brief):
             return hae.compute_morning_picks(
                 TODAY, scanner_results=pd.DataFrame({"Ticker": ["NVDA"]}))
@@ -765,7 +765,7 @@ class TestMorningPicksBudgetInputs:
             "net capital source=journal gap=n/a frame=no_snapshot state=levered")
 
     def test_no_cash_record_is_unlevered_with_null_cash(self):
-        bi = self._run(None)["budget_inputs"]
+        bi = self._run({})["budget_inputs"]   # {} = read fine, no cash row
         assert bi["basis_state"] == "unlevered" and bi["gross_book"] == 14000.0
         assert bi["cash_balance"] is None and bi["cash_as_of"] is None
 
@@ -961,3 +961,24 @@ def test_the_scan_emails_have_no_held_by_line_when_nothing_is_cut(monkeypatch):
     assert s.rc == 0
     for html in s.emails.values():
         assert _esc(HELD_PREFIX) not in html
+
+
+class TestMorningPicksCashUnread(TestMorningPicksBudgetInputs):
+    """R1-B B5 (AccountCashTwoState): a FAILED cash read (None from the strict loader) is
+    "unknown" so the budget withholds; it must not resolve as "unlevered" and size on an
+    unlevered basis. {} (read fine, no row) stays unlevered. Reuses the parent's `_run`."""
+
+    def test_an_unreadable_cash_record_is_unknown_not_unlevered(self):
+        out = self._run(None)
+        bi = out["budget_inputs"]
+        assert bi["basis_state"] == "unknown"
+        assert bi["net_capital"] is None
+        assert bi["cash_balance"] is None and bi["cash_as_of"] is None
+        assert out["net_capital_check"].endswith("state=unknown")
+
+    def test_a_row_less_cash_read_stays_unlevered(self):
+        bi = self._run({})["budget_inputs"]
+        assert bi["basis_state"] == "unlevered"
+
+    # the inherited tests re-run here against the same fakes; they only pass if the readable
+    # cases are untouched

@@ -113,7 +113,7 @@ def test_helper_body_wiring():
     assert "trades_df=st.session_state.get('trades_df')" in seg
     assert "_budget_price_map(" in seg
     assert "_now_et()" in seg
-    assert "db.load_account_cash()" in seg
+    assert "db.load_account_cash_or_none()" in seg  # R1-B: strict read (None -> "unknown")
     assert "ACCOUNT_CASH_STALE_DAYS" in seg
     # the budget code is never handed a number here: nothing of the budget is built
     assert _calls(h, "budget_inputs") == []

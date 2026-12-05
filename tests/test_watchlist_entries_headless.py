@@ -605,7 +605,8 @@ def _ctx_with_portfolio_value(pv, beta=1.1):
 
 def test_emitted_entries_carry_sizing_economics_and_capital_fields():
     ctx = _ctx_with_portfolio_value(100_000.0)
-    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash", return_value=None):
+    # {} = the strict read found no cash row (a None would be "couldn't read").
+    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none", return_value={}):
         result = _run_watchlist_entries(watchlist=["NVDA"], ctx=ctx)
     assert [c["ticker"] for c in result["entries"]] == ["NVDA"]
     entry = result["entries"][0]
@@ -648,7 +649,7 @@ def test_account_cash_lookup_failure_falls_back_to_unknown_basis_not_unlevered()
     'unlevered') so a downstream capital_equivalent_risk call correctly
     reads it as unknown rather than asserting a state never checked."""
     ctx = _ctx_with_portfolio_value(100_000.0)
-    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash",
+    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none",
                side_effect=RuntimeError("boom")):
         result = _run_watchlist_entries(watchlist=["NVDA"], ctx=ctx)
     entry = result["entries"][0]
@@ -1275,3 +1276,26 @@ def test_a_payload_without_the_key_logs_not_counted_and_the_lane_runs(monkeypatc
     rc, *_ = _run_scan_to_watchlist_entries(monkeypatch, wle_payload=wle_payload)
     assert rc == 0
     assert "watchlist earnings read: not counted" in capsys.readouterr().out
+
+
+def test_unreadable_account_cash_is_unknown_basis_not_unlevered():
+    """R1-B B5: the strict loader's None (couldn't read) is capital_basis 'unknown'; {} (no
+    row) stays 'unlevered'; a levered record still resolves a net capital."""
+    from datetime import datetime, timezone
+    ctx = _ctx_with_portfolio_value(100_000.0)
+    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none",
+               return_value=None):
+        entry = _run_watchlist_entries(watchlist=["NVDA"], ctx=ctx)["entries"][0]
+    assert entry["capital_basis"] == "unknown" and entry["net_capital"] is None
+
+    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none",
+               return_value={}):
+        entry = _run_watchlist_entries(watchlist=["NVDA"], ctx=ctx)["entries"][0]
+    assert entry["capital_basis"] == "unlevered" and entry["net_capital"] is None
+
+    rec = {"cash_balance": -4000.0, "note": None,
+           "updated_at": datetime.now(timezone.utc).isoformat()}
+    with patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none",
+               return_value=rec):
+        entry = _run_watchlist_entries(watchlist=["NVDA"], ctx=ctx)["entries"][0]
+    assert entry["capital_basis"] == "levered" and entry["net_capital"] == 96_000.0

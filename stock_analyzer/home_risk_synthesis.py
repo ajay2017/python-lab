@@ -213,6 +213,7 @@ def build_correlation_bundle(
 def build_risk_bundle(
     port_df, held_data, h_rets, total_val, gate_denom, trades_df,
     spy_df, rfr, beta_elevated, beta_ceiling, fragility_pullback_pct,
+    *, trades_unread: bool = False,
 ) -> dict:
     """Portfolio risk metrics + fragility + high-beta share + Risk Advisor
     recs for Home.
@@ -231,6 +232,10 @@ def build_risk_bundle(
     is passed straight through (it is also a parameter) so the bundle stays
     the single source of truth for what this call computed, matching the
     `_home_synth_cache` memo bundle's own shape.
+
+    `trades_unread` (TrimSameDayBuyUnread): True when the caller's `trades_df` came from a
+    failed journal read; it goes to both the advisor and the concentration build, which then
+    say a trimmed name may have been bought today (disclosure only).
 
     Real dependency preserved across the first two try blocks: fragility
     reads `port_risk`'s beta, computed via THIS call, in THIS order — a
@@ -305,6 +310,7 @@ def build_risk_bundle(
                 port_df, held_data, _port_risk, h_rets, total_val,
                 gate_denom=gate_denom,
                 trades_df=trades_df,
+                trades_unread=trades_unread,
             )
             # build_risk_advisor_recommendations can itself return the
             # offline sentinel (empty port_df / invalid portfolio_value,
@@ -337,6 +343,7 @@ def build_risk_bundle(
                 port_df, held_data, total_val,
                 gate_denom=gate_denom,
                 trades_df=trades_df,
+                trades_unread=trades_unread,
             )
     except Exception:
         _concentration = None
@@ -511,7 +518,8 @@ def risk_banner_record_label(
     return None
 
 
-def chip_after_sell_checks(label, color, its, *, brief_offline) -> "tuple[str, str]":
+def chip_after_sell_checks(label, color, its, *, brief_offline,
+                           broker_only_n=None) -> "tuple[str, str]":
     """The risk chip as DISPLAYED on Home, stepped down for an unchecked sell side (sell-inputs
     notice, RiskChipAllClearUnchecked; owner U2). `label` / `color` are `classify_risk_banner`'s
     result; `its` is `sell_check_notice.items(Brief)` (None = no Brief read); `brief_offline` is
@@ -520,13 +528,19 @@ def chip_after_sell_checks(label, color, its, *, brief_offline) -> "tuple[str, s
     "All Clear" is an affirmative claim, and it would sit above a header saying a sell check
     couldn't run (or the Brief couldn't be built at all). It becomes the neutral "Check Incomplete"
     state when the Brief is offline, `its` is None, or `sell_check_notice.header_short(its)` has
-    something to say. Every other label passes through untouched. Render-time only: never feed the
+    something to say, or when `broker_only_n` (the count of positions only Robinhood holds, from
+    the same map Home's header reads; ChipBrokerOnlyGreen) is an int of at least 1: no stop or exit
+    check runs on those shares and the header says so, so the chip must not read green beside it.
+    None = the broker check couldn't run: no step-down from that leg (the header says nothing then
+    either). Every other label passes through untouched. Render-time only: never feed the
     result to `risk_banner_record_label` or the memo bundle (records withhold on their own rule).
     Never raises."""
     try:
         if label == "All Clear" and (
                 brief_offline or its is None
-                or _sell_check_notice.header_short(its) is not None):
+                or _sell_check_notice.header_short(its) is not None
+                or (isinstance(broker_only_n, int) and not isinstance(broker_only_n, bool)
+                    and broker_only_n >= 1)):
             return RISK_BANNER_INCOMPLETE_LABEL, RISK_BANNER_INCOMPLETE_COLOR
     except Exception:
         pass

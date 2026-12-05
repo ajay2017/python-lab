@@ -758,7 +758,7 @@ class TestRiskBundleHappyPath:
         monkeypatch.setattr(hrs, "high_beta_share", lambda positions, threshold: 42.0)
         monkeypatch.setattr(
             hrs, "build_risk_advisor_recommendations",
-            lambda pdf, hd, pr, hr, tv, gate_denom, trades_df: [
+            lambda pdf, hd, pr, hr, tv, gate_denom, trades_df, trades_unread: [
                 {"title": "Trim XYZ", "priority": "HIGH"},
                 {"title": "Watch ABC", "priority": "MEDIUM"},
             ],

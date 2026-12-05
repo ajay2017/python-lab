@@ -1231,13 +1231,13 @@ def test_morning_picks_book_drift_failure_isolated_from_picks():
 
 # ── compute_morning_picks — net_capital threading (F-255, 2026-08-25) ──────
 # This module resolves the SAME margin.resolve_net_capital the interactive app
-# uses (from db.load_account_cash + the ctx's gross portfolio_value) and must
+# uses (from db.load_account_cash_or_none + the ctx's gross portfolio_value) and must
 # pass the result straight through to build_daily_briefing so the emailed
 # buy-list respects the SEPARATE net-capital cap too. Only the passthrough is
 # tested here -- resolve_net_capital's own logic is already fully covered in
 # tests/test_margin.py.
 
-def _run_morning_picks_capturing_bdb(account_cash_rec=None, load_account_cash_side_effect=None):
+def _run_morning_picks_capturing_bdb(account_cash_rec={}, load_account_cash_side_effect=None):
     ctx = {
         "ok": True, "errors": [], "port_df": pd.DataFrame({"Ticker": ["AAPL"], "Market Value": [1000.0]}),
         "held_data": {"AAPL": {}}, "fragility": None, "spy_6mo": None, "spy_1y": None, "vix": None,
@@ -1252,7 +1252,7 @@ def _run_morning_picks_capturing_bdb(account_cash_rec=None, load_account_cash_si
          patch("stock_analyzer.headless_alert_engine.load_bundle", return_value={}), \
          patch("stock_analyzer.data.curate_news_items", return_value=[]), \
          patch("stock_analyzer.macro_calendar.build_macro_calendar", return_value=[]), \
-         patch("stock_analyzer.headless_alert_engine.db.load_account_cash",
+         patch("stock_analyzer.headless_alert_engine.db.load_account_cash_or_none",
                return_value=account_cash_rec, side_effect=load_account_cash_side_effect), \
          patch("stock_analyzer.headless_alert_engine.build_daily_briefing", mock_bdb):
         hae.compute_morning_picks(TODAY, scanner_results=_scanner_df(["NVDA"]))
@@ -1263,7 +1263,7 @@ def test_morning_picks_net_capital_none_when_no_account_cash_record():
     """No manually-entered cash record -> resolve_net_capital returns
     (None, 'unlevered'); build_daily_briefing must receive net_capital=None,
     the byte-identical-to-pre-F-255 default."""
-    mock_bdb = _run_morning_picks_capturing_bdb(account_cash_rec=None)
+    mock_bdb = _run_morning_picks_capturing_bdb(account_cash_rec={})  # {} = read fine, no row
     assert mock_bdb.call_args.kwargs["net_capital"] is None
 
 

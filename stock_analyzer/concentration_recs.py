@@ -118,6 +118,8 @@ def build(
     portfolio_value: float,
     gate_denom: float | None = None,
     trades_df: pd.DataFrame | None = None,
+    *,
+    trades_unread: bool = False,
 ) -> list[dict] | None:
     """The unclassified / sector / single-name concentration recs, in the order
     `build_risk_advisor_recommendations` appends them. None when `port_df` is empty or
@@ -125,6 +127,9 @@ def build(
 
     `held_data` is accepted for signature parity with the advisor and is not read.
     `gate_denom` / `trades_df`: see `build_risk_advisor_recommendations`.
+    `trades_unread`: True when the trade journal couldn't be read, so `trades_df` shows no
+    same-day BUY by default; the sector rec's `trim_unscored_note` then says a name bought
+    today may be listed in the trim (disclosure only, no trim is changed).
     """
     if port_df is None or port_df.empty:
         return None
@@ -392,6 +397,17 @@ def build(
                         f"{'is' if _one else 'are'} what {'puts' if _one else 'put'} it over."
                     )
 
+            # TrimSameDayBuyUnread: `trim_unscored_note` now also carries this line (the
+            # field is already rendered on Home and Risk Analysis and copied onto the Brief
+            # flag). Only when the card names trim candidates; nothing is dropped or resized.
+            if trades_unread and trim_candidates:
+                _unread_line = ("Today's trades couldn't be read, so a name bought today "
+                                "may be listed in this trim.")
+                trim_unscored_note = (
+                    _unread_line if trim_unscored_note is None
+                    else f"{trim_unscored_note} {_unread_line}"
+                )
+
             recs.append({
                 "priority": sec_priority,
                 "type":     "sector_concentration",
@@ -621,6 +637,28 @@ def tuneup_note(risk_recs, conc_recs, risk_coverage, has_holdings) -> str | None
                 f"now. {_TUNEUP_SIZE_LIMITS}")
     return (f"🔧 The {_TUNEUP_METRICS} couldn't run: the portfolio risk metrics couldn't be "
             f"computed in this build. {_TUNEUP_SIZE_LIMITS}")
+
+
+def beta_unmeasured_note(port_risk, has_holdings) -> str | None:
+    """The Tune-up disclosure for a risk build whose portfolio beta couldn't be measured.
+
+    A present but short S&P 500 frame (fewer than `BETA_MIN_RETURNS` joined returns) or a
+    zero market variance makes the risk build return a full metrics dict with `beta: None`;
+    `risk_advisor` then drops the beta Tune-up card and the HIGH beta alert with no word.
+    A str only when there are holdings and `port_risk` is a dict whose beta is None (or
+    NaN, or missing); None otherwise, including `port_risk` None, a case `tuneup_note`
+    already covers. A Tune-up disclosure, not a sell-check notice. Never raises.
+    """
+    try:
+        if not has_holdings or not isinstance(port_risk, dict):
+            return None
+        if _beta_ok(port_risk.get("beta")) is not None:
+            return None
+    except Exception:
+        return None
+    return ("🔧 The portfolio beta check didn't run: portfolio beta couldn't be measured "
+            "from the S&P 500 history in this build, so the beta card and the high-beta "
+            "alert are missing. The other Tune-up checks ran.")
 
 
 def tuneup_count_text(n_cards, note) -> str:

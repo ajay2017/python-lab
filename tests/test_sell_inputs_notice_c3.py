@@ -223,7 +223,8 @@ def test_chip_call_args():
     assert [_src(a) for a in call.args] == [
         "_rag_label", "_rag_color", "sell_check_notice.items(_daily_brief)"]
     kw = {k.arg: _src(k.value) for k in call.keywords}
-    assert list(kw) == ["brief_offline"]
+    # ChipBrokerOnlyGreen (R1-B B4) added `broker_only_n`; the other keyword is unchanged.
+    assert list(kw) == ["brief_offline", "broker_only_n"]
     assert "is_offline_brief(_daily_brief)" in kw["brief_offline"]
     assert "_daily_brief is None" in kw["brief_offline"]
 

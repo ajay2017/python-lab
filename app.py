@@ -412,6 +412,7 @@ from stock_analyzer import wash_sale_note   # entry-holds A2-3: wash-sale re-buy
 from stock_analyzer import pillar_ceiling   # MomentumNoFundamentalsLabel + JournalOffPlanBuy: why a strong trend isn't a Buy
 from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
+from stock_analyzer import account_cash_state
 from stock_analyzer import sell_card_owner
 from stock_analyzer import sector_cap_cover
 from stock_analyzer import concentration_recs
@@ -2816,6 +2817,34 @@ def _budget_strict_trades():
     return _df
 
 
+def _reload_trades_after_write() -> None:
+    """Refresh `st.session_state.trades_df` after a journal write (TradesReloadLenient).
+
+    `db.load_trades()` collapses a failed read to an empty frame and never says so, so the
+    journal looked empty with no banner. This reads strictly: a frame is assigned as read;
+    None assigns an empty frame of the same shape as the first load AND records the same
+    "could not read: trade history" partial failure the first load records, so the outage
+    banner shows. `db_loaded` is cleared so the top-of-run retry (rate-limited by
+    `DB_RELOAD_RETRY_SEC`, or the retry button) re-reads and clears the record on recovery;
+    without that the retry block never runs again and the banner would outlive the outage.
+    """
+    _t = db.load_trades_or_none()
+    if _t is not None:
+        st.session_state.trades_df = _t
+        return
+    st.session_state.trades_df = pd.DataFrame(columns=db._TRADE_COLS)
+    _h = st.session_state.get("holdings_df")
+    if _h is None:
+        _h = pd.DataFrame(columns=db._HOLDINGS_COLS)
+    _w = st.session_state.get("watchlist")
+    if _w is None:
+        _w = []
+    _fail = db.classify_load_result(_h, _w, None, time.time())
+    if _fail is not None:
+        st.session_state["_db_load_failure"] = _fail
+        st.session_state.db_loaded = False
+
+
 def _wash_note_caption(ticker, buy_date=None, *, report_unavailable: bool = False) -> None:
     """Entry-holds A2-3: one caption when `ticker` was sold at a loss inside the
     wash-sale window before the buy. Awareness only; rendered, never part of the Home
@@ -3203,18 +3232,25 @@ def _effective_net_capital(gross_book, *, port_df=None, holdings_df=_NC_UNSET,
     raises. `gross_book` is the portfolio value the surface sized against.
     `port_df` supplies the prices the gross book was valued at (default: the
     enriched book); `holdings_df` / `acct_rec` default to the session holdings
-    and a fresh `db.load_account_cash()`; `book_known=False` skips the journal
+    and a fresh strict `db.load_account_cash_or_none()` (None -> state "unknown"); `book_known=False` skips the journal
     net (-> None, "unknown"). Read `["net"]` / `["state"]` for F-255 and pass
     the WHOLE dict to `_publish_new_position_budget` / `_budget_downstream_plan`
     (they read `["budget_inputs"]`: the budget must get the RAW journal net)."""
     _now = _now_et()
+    # AccountCashTwoState: a default read is the strict one. None = couldn't read: the journal
+    # state stays "unknown" (the existing failure value; the budget and sizing withhold) and
+    # `resolve_net_capital` is not called, so a failed read never resolves as "unlevered".
+    # {} = read fine, no cash row: no record, unlevered, as before. Same mapping as the cron.
+    _cash_unread = False
     if acct_rec is _NC_UNSET:
         try:
-            acct_rec = db.load_account_cash()
+            _nc_raw = db.load_account_cash_or_none()
         except Exception:
-            acct_rec = None
+            _nc_raw = None
+        _cash_unread = account_cash_state.state(_nc_raw) == account_cash_state.UNREAD
+        acct_rec = _nc_raw if _nc_raw else None
     try:
-        if not book_known:
+        if not book_known or _cash_unread:
             _jn, _js = None, "unknown"
         else:
             _jn, _js = _margin_mod.resolve_net_capital(
@@ -7202,7 +7238,7 @@ if page == "🏠 Home":
                                 "fill_time_typed": False,
                             })
                             st.session_state.pop("_budget_trades_cache", None)
-                            st.session_state.trades_df = db.load_trades()
+                            _reload_trades_after_write()
                         except Exception as _split_err:
                             st.warning(
                                 f"Split applied to holdings but the SPLIT history row was not saved "
@@ -8330,9 +8366,13 @@ if page == "🏠 Home":
             _rfr_for_risk = None
         _rb = home_risk_synthesis.build_risk_bundle(
             port_df, held_data, h_rets, total_val, _gate_denom,
-            st.session_state.get("trades_df"),
+            # TrimSameDayBuyUnread: the strict journal read (None = couldn't be read),
+            # not the session frame that collapses a failed read to an empty one, so a
+            # name bought today isn't silently trimmed on an unread journal.
+            _hd_trades,
             _spy_for_risk, _rfr_for_risk,
             PORTFOLIO_BETA_ELEVATED, PORTFOLIO_BETA_CEILING, FRAGILITY_PULLBACK_PCT,
+            trades_unread=(_hd_trades is None),
         )
         _port_risk         = _rb["port_risk"]
         _fragility         = _rb["fragility"]
@@ -9639,9 +9679,17 @@ if page == "🏠 Home":
     # the Brief is offline or lists a sell check that couldn't run (`home_risk_synthesis`). Render
     # only, into NEW locals: `_rag_label` / `_rag_color`, the memo bundle and `_rag_record_label`
     # (what the weekly thesis records) are never touched.
+    _chip_bq_map = broker_qty_check.ticker_map(
+        _get_or_offline(st.session_state, "_broker_drift_cache"))
+    _chip_bo_n = (len(broker_qty_check.unprotected(_chip_bq_map))
+                  if isinstance(_chip_bq_map, dict) else None)
     _rag_label_shown, _rag_color_shown = home_risk_synthesis.chip_after_sell_checks(
         _rag_label, _rag_color, sell_check_notice.items(_daily_brief),
-        brief_offline=(_daily_brief is None or is_offline_brief(_daily_brief)))
+        brief_offline=(_daily_brief is None or is_offline_brief(_daily_brief)),
+        # ChipBrokerOnlyGreen: the Robinhood-only count from the SAME map the Act Today header
+        # reads (`_broker_drift_cache`, published above on every Home path); None = the broker
+        # check couldn't run, which steps nothing down.
+        broker_only_n=_chip_bo_n)
     st.markdown(
         f"<div style='background:#111827;border:1px solid #1f2937;border-radius:12px;"
         f"padding:14px 20px;margin-bottom:4px'>"
@@ -10551,6 +10599,13 @@ if page == "🏠 Home":
     # Sell-check 3C C2b: which Tune-up checks did not run (None = all ran; an older
     # memoized Brief lacks the key). Shown whether or not there are Tune-up cards.
     _db_tuneup_note = _daily_brief.get("tuneup_unchecked_note")
+    # RiskBetaNoneSilent: a risk build that returned metrics with beta None (a short S&P 500
+    # frame) drops the beta card and HIGH beta alert; say so when the Brief has no note of
+    # its own (the Brief's note covers the whole-build-failed cases).
+    if _db_tuneup_note is None:
+        _db_tuneup_note = concentration_recs.beta_unmeasured_note(
+            _get_or_offline(st.session_state, "_port_risk_cache"),
+            port_df is not None and not port_df.empty)
     # EW C3: single-name Tune-up cards deferred to a Brief sell ({TICKER: {"text",
     # "card"}}); an older memoized Brief without the key reads {} (nothing
     # extra). The deferral is settled against `_act_view` (the post-demotion Act
@@ -20566,6 +20621,12 @@ elif page == "🔗 Risk Analysis":
                     "Each card shows the problem with dollar impact, which specific tickers are driving it, "
                     "an exact recommendation, and the institutional perspective behind it."
                 )
+                # RiskBetaNoneSilent: a full advisor list built with beta None has no beta card.
+                _ra_beta_note = concentration_recs.beta_unmeasured_note(
+                    _get_or_offline(st.session_state, "_port_risk_cache"),
+                    port_df is not None and not port_df.empty)
+                if isinstance(_ra_beta_note, str) and _ra_beta_note:
+                    st.caption(_ra_beta_note.replace("$", chr(92) + "$"))
 
             # Size-limit-only mode: the beta-target explainer would describe a check that did not run.
             if not _ra_plan["note"]:
@@ -34208,7 +34269,7 @@ elif page == "📒 Trade Journal":
                         [_ps_new_row, st.session_state.trades_df], ignore_index=True
                     )
                 else:
-                    st.session_state.trades_df = db.load_trades()
+                    _reload_trades_after_write()
                 _ps_h_df = st.session_state.holdings_df.copy()
                 _ps_h_mask = _ps_h_df["Ticker"] == _ps_ticker
                 if _ps_h_mask.any():
@@ -34445,7 +34506,7 @@ elif page == "📒 Trade Journal":
                         [_pb_new_row, st.session_state.trades_df], ignore_index=True
                     )
                 else:
-                    st.session_state.trades_df = db.load_trades()
+                    _reload_trades_after_write()
                 _pb_h_df   = st.session_state.holdings_df.copy()
                 # The PRE-trade book: the add-concentration net-capital leg below
                 # is sized on the pre-trade gross book, so its Robinhood
@@ -43179,7 +43240,12 @@ elif page == "💰 Account":
         ["💰 Account", "🔌 Brokerage Trend"]
     )
     with _acct_tab_main:
-        _acct = db.load_account_cash()
+        # AccountCashTwoState: the strict read, so a failed read (unread) is not worded as "you
+        # haven't set your cash" (unset). Both read as no record (None) for the figures below,
+        # exactly as before; only what the page says, and whether it offers the form, differs.
+        _acct_raw = db.load_account_cash_or_none()
+        _acct_state = account_cash_state.state(_acct_raw)
+        _acct = _acct_raw if _acct_state == account_cash_state.SET else None
         _cash = float(_acct["cash_balance"]) if _acct else None
         _acc_pdf = st.session_state.get("_last_port_df")
         _have_pf = _acc_pdf is not None and hasattr(_acc_pdf, "empty") and not _acc_pdf.empty
@@ -43489,6 +43555,10 @@ elif page == "💰 Account":
                     + (f" · {_acct['note']}" if _acct.get("note") else "")
                 )
             _render_portfolio_not_loaded(show_home_button=True, key_suffix="acct")
+        elif _acct_state == account_cash_state.UNREAD:
+            st.warning(account_cash_state.UNREAD_WARNING)
+            if not _have_pf:
+                _render_portfolio_not_loaded(show_home_button=True, key_suffix="acct_unread")
         else:
             st.info(
                 "💡 Set your uninvested **cash balance** below to unlock total-account value, "
@@ -43499,7 +43569,11 @@ elif page == "💰 Account":
                 _render_portfolio_not_loaded(show_home_button=True, key_suffix="acct_nocash")
 
         # Cash entry — always available; data-sanity validated; read-only-viewer aware.
-        if not db.is_readonly():
+        # Not offered while the cash record is unread: a form pre-filled with 0 would invite
+        # overwriting a balance that exists but couldn't be read (the warning above says so).
+        if _acct_state == account_cash_state.UNREAD:
+            pass
+        elif not db.is_readonly():
             st.divider()
             if _acct_priv:
                 st.caption("🙈 Values are hidden — click 👁 Show values in the sidebar to edit your cash balance.")
@@ -48688,7 +48762,7 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 """
                 + """
 **Right — three lanes, by urgency:**
-- **🔴 Act Today (decisions only)** — genuine trade decisions for *today*: a stop breached, a sell signal, a **deterioration trim or exit** on a position that's rolling over (see *loss protection* below), a sized trim, breaking critical news (two or more tier-1/2 headlines at or below −0.25 on a holding since midnight ET of the previous trading day — every holding is checked, and the card names the window, e.g. "since Fri Oct 16"). If there's nothing here you'll see **"✅ Nothing to act on — you're set for today."** One exception: when a sell check couldn't fully run, the header steps down instead, in amber, and a warning under it says which check and why. **"⚠️ Act Today — de-risk check couldn't run"** (or **"… couldn't fully run"** when only one of the two market readings, VIX or the S&P 500 trend, is missing) means the de-risk trim wasn't (fully) considered. **"⚠️ Act Today — exit check couldn't fully run"** means the S&P 500 history didn't load or was too short, so the deterioration exits were judged on how far each name has fallen alone, without the lagging-the-market leg. Two or more read **"N sell checks couldn't fully run"**. The header also steps down when your manual stops couldn't be read (**"stop check couldn't fully run"**: breaches were checked against the automatic stops only), when a holding has no stop at all (**"ANT has no stop"**), when a holding was left out of today's figures because it had no price or its shares or cost on record couldn't be used (**"ANT couldn't be checked"**: its stop, exit and de-risk checks didn't run), when the S&P 500 6-month history the exit check compares against is older than the previous trading day (**"exit check read old S&P 500 data"**: a lagging-the-market trim or exit may be missing or wrong), and when the trade journal couldn't be read (**"pre-commitment check couldn't run"**: the Pre-Mortem exit commitments you wrote at each buy weren't checked, and the automatic stops couldn't be checked against your buys either: each holding's stop stays at or above yesterday's saved stop where that still applies, otherwise a simpler stop from the last close; one with no usable price history has none, listed separately). A check that ran on old data is counted apart: **"N sell checks read old data"**, or a mix such as **"1 sell check couldn't fully run, 1 read old data"**. On any of these days a risk chip that would read **All Clear** reads **Check Incomplete** instead (Monitor and Action Required are unchanged). A market reading whose last close is older than the previous trading day counts as missing when it reads calm (the warning names its date), and as present when it reads risk-off, with a line to check today's value before acting. That happens on a risk-off day when your portfolio beta couldn't be measured (for example a holding too new to measure is a large part of your book), and also on a day the market regime itself couldn't be read (VIX or the S&P 500's 1-year history didn't load) while your book is more volatile than the market or its beta is unmeasured; a book that moves roughly with the market gets no warning, because the de-risk check can't arm on it. 🧾 Summary, the dock line, 📡 Signals and the 🧠 AI snapshot say the same instead of an all-clear, and the pre-market run emails it (in the alert email's footer, or as a failure email when there is no alert). **Stop-breach cards are re-evaluated against the live intraday price on every render** — the Brief is memoized on portfolio composition (not price), so a breach can fire from yesterday's close even when the live price has already recovered. When the live price is more than 0.5% above the stop, the card is demoted to an amber **"⚠️ Stop Breach — Resolved"** section below Act Today rather than staying in the action lane; when live price data is not yet available the card stays in Act Today with a note to verify the current price before acting. **Tickers you sell during a session are immediately suppressed from Grow Today** — so an exit call you acted on won't re-appear as a BUY recommendation in the same session. **One sell card per name** (since 2026-11-29): a stop breach beats a deterioration exit, which beats a sell signal, which beats a deterioration trim; when a sell signal and a deterioration exit hit the same name you see the exit card, with "The composite signal is also Sell …" added to its Why. **When Robinhood's share count differs from your journal's**, a sell card keeps the journal count and adds a dated "Robinhood showed N shares …" line (sell every share you hold on an exit; fix the journal for a trim); a position only Robinhood holds gets a "⚠️ Not protected" line above Act Today, because no stop or exit check runs on shares the journal doesn't have; on a day with no other call the header turns amber ("⚠️ Act Today — Robinhood position not protected") instead of saying you're set. **If the trade journal couldn't be read**, a deterioration card says its peak may be from before you bought. A holding flagged for an unaccounted split has its deterioration signal withheld, with a note.
+- **🔴 Act Today (decisions only)** — genuine trade decisions for *today*: a stop breached, a sell signal, a **deterioration trim or exit** on a position that's rolling over (see *loss protection* below), a sized trim, breaking critical news (two or more tier-1/2 headlines at or below −0.25 on a holding since midnight ET of the previous trading day — every holding is checked, and the card names the window, e.g. "since Fri Oct 16"). If there's nothing here you'll see **"✅ Nothing to act on — you're set for today."** One exception: when a sell check couldn't fully run, the header steps down instead, in amber, and a warning under it says which check and why. **"⚠️ Act Today — de-risk check couldn't run"** (or **"… couldn't fully run"** when only one of the two market readings, VIX or the S&P 500 trend, is missing) means the de-risk trim wasn't (fully) considered. **"⚠️ Act Today — exit check couldn't fully run"** means the S&P 500 history didn't load or was too short, so the deterioration exits were judged on how far each name has fallen alone, without the lagging-the-market leg. Two or more read **"N sell checks couldn't fully run"**. The header also steps down when your manual stops couldn't be read (**"stop check couldn't fully run"**: breaches were checked against the automatic stops only), when a holding has no stop at all (**"ANT has no stop"**), when a holding was left out of today's figures because it had no price or its shares or cost on record couldn't be used (**"ANT couldn't be checked"**: its stop, exit and de-risk checks didn't run), when the S&P 500 6-month history the exit check compares against is older than the previous trading day (**"exit check read old S&P 500 data"**: a lagging-the-market trim or exit may be missing or wrong), and when the trade journal couldn't be read (**"pre-commitment check couldn't run"**: the Pre-Mortem exit commitments you wrote at each buy weren't checked, and the automatic stops couldn't be checked against your buys either: each holding's stop stays at or above yesterday's saved stop where that still applies, otherwise a simpler stop from the last close; one with no usable price history has none, listed separately). A check that ran on old data is counted apart: **"N sell checks read old data"**, or a mix such as **"1 sell check couldn't fully run, 1 read old data"**. On any of these days, and on a day a position only Robinhood holds is not protected, a risk chip that would read **All Clear** reads **Check Incomplete** instead (Monitor and Action Required are unchanged). A market reading whose last close is older than the previous trading day counts as missing when it reads calm (the warning names its date), and as present when it reads risk-off, with a line to check today's value before acting. That happens on a risk-off day when your portfolio beta couldn't be measured (for example a holding too new to measure is a large part of your book), and also on a day the market regime itself couldn't be read (VIX or the S&P 500's 1-year history didn't load) while your book is more volatile than the market or its beta is unmeasured; a book that moves roughly with the market gets no warning, because the de-risk check can't arm on it. 🧾 Summary, the dock line, 📡 Signals and the 🧠 AI snapshot say the same instead of an all-clear, and the pre-market run emails it (in the alert email's footer, or as a failure email when there is no alert). **Stop-breach cards are re-evaluated against the live intraday price on every render** — the Brief is memoized on portfolio composition (not price), so a breach can fire from yesterday's close even when the live price has already recovered. When the live price is more than 0.5% above the stop, the card is demoted to an amber **"⚠️ Stop Breach — Resolved"** section below Act Today rather than staying in the action lane; when live price data is not yet available the card stays in Act Today with a note to verify the current price before acting. **Tickers you sell during a session are immediately suppressed from Grow Today** — so an exit call you acted on won't re-appear as a BUY recommendation in the same session. **One sell card per name** (since 2026-11-29): a stop breach beats a deterioration exit, which beats a sell signal, which beats a deterioration trim; when a sell signal and a deterioration exit hit the same name you see the exit card, with "The composite signal is also Sell …" added to its Why. **When Robinhood's share count differs from your journal's**, a sell card keeps the journal count and adds a dated "Robinhood showed N shares …" line (sell every share you hold on an exit; fix the journal for a trim); a position only Robinhood holds gets a "⚠️ Not protected" line above Act Today, because no stop or exit check runs on shares the journal doesn't have; on a day with no other call the header turns amber ("⚠️ Act Today — Robinhood position not protected") instead of saying you're set. **If the trade journal couldn't be read**, a deterioration card says its peak may be from before you bought. A holding flagged for an unaccounted split has its deterioration signal withheld, with a note.
 - **⚠️ Stop Breach — Resolved** (appears between Act Today and Monitoring when present) — a stop-breach signal from overnight's close that the live intraday price has since cleared. Not a directive to act — the breach resolved — but kept visible for one session as context. An Analyze link bridges to the full signal picture for the name. If the breach had hidden other calls on that name (a sell signal, a deterioration trim or exit, critical news, an earnings-week or low-score trim), they come back in Act Today or Monitoring once the stop recovers, each with a "↩️ Shown because …" line, and the Resolved card says the name still has its own Act Today call.
 - **👁️ Monitoring / Awareness (FYI)** — things to *know*, not act on: an early **deterioration watch** on a weakening hold, negative news on a holding (any headline at or below −0.05 since the previous trading day; the card says how many more tier-1/2 headlines would move it to Act Today), a broad macro event to hold through. Only headlines whose title names the company (or its ticker) count — a story that just mentions it in passing, like a market wrap or a rival's earnings, is ignored everywhere news is used; 📈 Analysis lists those under "Not counted" (if the app has no usable company name for a ticker, every tagged headline still counts, and Analysis says so). If the optional AI news noise filter is set up and couldn't check some negative headlines, a one-line note above this section says so — those cards use raw sentiment. When it does run, a line in the same place says how many headlines it re-read and how many it raised. While a hold is on a deterioration watch, the app also **won't nudge you to add to it** — even if its score still reads Strong Buy — and shows a "🟡 Add Suppressed — Early Deterioration Watch" note instead (don't add to a weakening name).
 - **🔧 Portfolio Tune-up (standing quality)** — slow-moving risk-metric improvements (Sharpe, drawdown, a single name over the 15% ceiling). *Not* time-sensitive — act on these when you rebalance or have fresh capital, not on the clock. When Act Today already sells a name, its single-name ceiling card steps aside with one line ("🔧 X already has a sell in today's Act Today call; …") and comes back if the name is still over 15% after that sell. That happens only when the Act Today sell is an exit or sells at least as many shares as the card; a smaller sell (or one whose size can't be compared) keeps the card with a line telling you to do the Act Today sale first, after which the card is re-sized from your new book. **While portfolio risk can't be measured** (a holding too new to measure is more than 10% of your book), the beta, Sharpe, volatility, drawdown and tail-risk cards are off and a note under the 🔧 Portfolio Tune-up heading says so and why; the sector and single-name size limits (35% sector cap, 25% sector warning, 15% single name) still run, and the chip reads **"(some checks off)"** so a zero count is never an all-clear. The sector Hard Cap card (an Act Today card) says when its sector holds a name with no score yet, which isn't ranked in the trim order.
@@ -49873,7 +49947,7 @@ elif page == "🧠 AI Insights":
                                     # directly, but this page rebuilds _thesis_by_ticker
                                     # from st.session_state.trades_df, which would
                                     # otherwise stay stale and read as "no thesis yet".
-                                    st.session_state.trades_df = _ai_db.load_trades()
+                                    _reload_trades_after_write()
                                     st.success("Thesis saved — will be reviewed in the next weekly cron run.")
                                     st.rerun()
                                 else:

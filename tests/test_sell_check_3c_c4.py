@@ -602,4 +602,4 @@ def test_risk_build_reads_the_sp500_in_the_same_try_as_the_risk_free_rate():
     assert "_spy_for_risk = None" in handler and "_rfr_for_risk = None" in handler
     assert "_spy_for_risk = _home_spy_6mo" not in _APP
     i = _APP.index("_rb = home_risk_synthesis.build_risk_bundle(")
-    assert "_spy_for_risk" in _APP[i:i + 400]
+    assert "_spy_for_risk" in _APP[i:i + 900]  # R1-B B2 added a comment above the spy arg
