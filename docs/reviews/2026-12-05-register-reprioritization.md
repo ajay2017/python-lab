@@ -1,6 +1,6 @@
 # Bug register re-prioritization — proposal, 2026-12-05
 
-**Status:** PROPOSAL, waiting for the owner. Nothing in `docs/bug-register.md` changes until the owner approves; then this order becomes "Order agreed 2026-12-05" at the top of the register (the 12-03 order stays below it for history).
+**Status:** APPROVED by the owner 2026-12-05 (Q1 order, Q2 R3 ahead of LeverageLimits B, Q3 close all 51 cull rows, Q4 close the three done rows after a code check); applied in `a96bc1cb` as "Order agreed 2026-12-05" at the top of `docs/bug-register.md`. The tables below are the snapshot the owner approved.
 
 **How it was made.** Four read-only Sonnet classifiers read every open row of `docs/bug-register.md` at HEAD `312cd2ef` (225 open rows) and tagged each with impact, urgency, whether it can cost money in the next ~4 weeks, the files a fix touches, a cluster and an effort size. The lead checked every money-yes row against the register text (all five match the owner's 12-03 sell-first ruling) and placed every row in a batch below. The classifiers read the register text only, not the code, so "UNSURE" rows get a quick code check before their batch starts.
 
