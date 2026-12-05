@@ -3859,6 +3859,7 @@ def load_gate_suppressions() -> list[dict] | None:
 #     basis_dollars    NUMERIC,
 #     budget_pct       NUMERIC,
 #     created_at       TIMESTAMPTZ DEFAULT NOW(),
+#     released_at      TIMESTAMPTZ NULL,   -- BuyWindowSplit 1b: owner "Not buying today"; docs/sql/new-position-budget-allocations-released-at.sql
 #     PRIMARY KEY (budget_date, ticker)
 # );
 # ALTER TABLE new_position_budget_allocations ENABLE ROW LEVEL SECURITY;
@@ -4000,10 +4001,17 @@ def load_budget_allocations_or_none(day) -> dict | None:
     """Allocations pushed on ET date `day` (date, tz-aware datetime, or ISO
     string -- see _budget_day_iso), shaped
     {TICKER: {"shares": float | None, "dollars": float, "source": str | None,
-    "created_at": str | None}}. `daily_budget.allocate()` reads only shares and
-    dollars; `source` / `created_at` (stripped, empty -> None) are display-only
-    (budget_room's "held by" line, the Watchlist's "Emailed at 9:45 AM"), and a
-    missing or bad one NEVER makes the read None. Offline-sentinel contract: None
+    "created_at": str | None, "released_at": str | None}}. `daily_budget.allocate()`
+    reads shares, dollars and `released_at`; `source` / `created_at` (stripped,
+    empty -> None) are display-only (budget_room's "held by" line, the Watchlist's
+    "Emailed at 9:45 AM"), and a missing or bad one NEVER makes the read None.
+    Released rows (BuyWindowSplit 1b: the owner tapped "Not buying today") STAY in
+    the map with `released_at` set (stripped; blank / missing -> None):
+    `daily_budget.allocate` and `budget_room.holders` treat them as consuming
+    nothing, so every surface agrees by construction. A NON-blank `released_at`
+    that is not a readable timestamp makes the whole read None (we can't tell
+    whether that room is free, so the budget is unknown and sizes are withheld).
+    Offline-sentinel contract: None
     on ANY failure (no DB, untrustworthy `day` incl. naive datetime, missing table,
     raised query, a result at the page cap -- truncation would undercount the
     used budget, a fail-open -- or a malformed row: missing ticker or
@@ -4018,7 +4026,7 @@ def load_budget_allocations_or_none(day) -> dict | None:
     try:
         data = (
             _client().table("new_position_budget_allocations")
-            .select("ticker,shares,dollars,source,created_at")
+            .select("ticker,shares,dollars,source,created_at,released_at")
             .eq("budget_date", d).order("ticker")
             .limit(_BUDGET_ALLOC_PAGE_SIZE).execute().data
         )
@@ -4042,10 +4050,73 @@ def load_budget_allocations_or_none(day) -> dict | None:
             # Display-only fields: stripped string, blank / missing -> None.
             src = str(r.get("source") or "").strip() or None
             ts = str(r.get("created_at") or "").strip() or None
-            out[tk] = {"shares": sh, "dollars": dollars, "source": src, "created_at": ts}
+            rel = str(r.get("released_at") or "").strip() or None
+            if rel is not None:
+                # Decision-bearing (a released row frees room): a stamp we can't
+                # read fails the whole read closed rather than guess.
+                try:
+                    if pd.isna(pd.to_datetime(rel, utc=True)):
+                        return None
+                except Exception:
+                    return None
+            out[tk] = {"shares": sh, "dollars": dollars, "source": src,
+                       "created_at": ts, "released_at": rel}
         return out
     except Exception:
         return None
+
+
+def release_budget_allocation(day, ticker, now_et) -> dict:
+    """Mark today's emailed size for `ticker` as released by the owner ("Not
+    buying today", BuyWindowSplit 1b): sets `released_at` on the existing
+    new_position_budget_allocations row, so the room it held frees up.
+
+    Returns {"ok": bool, "updated": int | None, "error": str | None}; never raises.
+    - read-only -> ok False, error "read-only", no DB call; no database -> "no database".
+    - `now_et` must be tz-aware ("clock has no time zone" otherwise); `day` must be
+      the ET day of `now_et` ("only today's sizes can be released") and a trading day
+      ("not a trading day"); an empty ticker -> "no ticker".
+    - UPDATE only (never an INSERT, so it can't create an ET-tomorrow or fabricated
+      allocation), filtered on budget_date + ticker + `released_at IS NULL`. ok True
+      with updated 0 is the idempotent case (already released, or no such row);
+      `updated` is len(res.data) when that is a list, else None (unknown)."""
+    def _ret(ok, updated, error):
+        return {"ok": ok, "updated": updated, "error": error}
+
+    try:
+        if is_readonly():
+            return _ret(False, 0, "read-only")
+        if not has_db():
+            return _ret(False, None, "no database")
+        if getattr(now_et, "tzinfo", None) is None or now_et.utcoffset() is None:
+            return _ret(False, None, "clock has no time zone")
+        from stock_analyzer.market_time import ET
+        from stock_analyzer.data import is_trading_day
+        today = now_et.astimezone(ET).date()
+        d = _budget_day_iso(day)
+        if d is None or d != today.isoformat():
+            return _ret(False, None, "only today's sizes can be released")
+        if not is_trading_day(today):
+            return _ret(False, None, "not a trading day")
+        tk = str(ticker or "").strip().upper()
+        if not tk:
+            return _ret(False, None, "no ticker")
+        from datetime import timezone as _tz
+        stamp = now_et.astimezone(_tz.utc).isoformat()
+        res = (
+            _client().table("new_position_budget_allocations")
+            .update({"released_at": stamp})
+            .eq("budget_date", d).eq("ticker", tk).is_("released_at", "null")
+            .execute()
+        )
+        rows = getattr(res, "data", None)
+        return _ret(True, len(rows) if isinstance(rows, list) else None, None)
+    except Exception as exc:
+        try:
+            _record_db_error(f"budget_allocation_release: {str(exc)[:100]}")
+        except Exception:
+            pass
+        return _ret(False, None, f"raised: {exc}"[:160])
 
 
 # ── Persisted held-stop floors (#26 C3c, docs/plans/held-stop-floor-c3c-spec.md) ──

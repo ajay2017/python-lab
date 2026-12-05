@@ -80,6 +80,12 @@ def _budget_notes(sz: dict, budget: "dict | None" = None, is_pick: bool = True) 
         # never as net capital at or below zero (the sizing carries the reason).
         texts.append(hold_reasons.budget_note(
             hold_reasons.BUDGET_LEVERAGE_HELD, {"why": sz.get("budget_reason")}))
+    elif sz.get("budget_released"):
+        # BuyWindowSplit 1b: defensive -- cron leaves a released name out of emails, but a
+        # render must never call an owner-released size "budget used up".
+        texts.append(hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, {
+            "released": True,
+            "clock": budget_room.released_clock(sz.get("budget_released_at"))}))
     elif sz.get("budget_floor_held") and not called:
         # BuyWindowSplit 1a: the remainder floor -- one exhausted line, never two.
         texts.append(hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, {

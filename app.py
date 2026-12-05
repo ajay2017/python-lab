@@ -299,6 +299,7 @@ from stock_analyzer import act_today_precedence
 from stock_analyzer import breach_recovery   # BriefBreachRestore: restored tag, Resolved card line, Summary caption
 from stock_analyzer import home_notices as _home_notices_mod
 from stock_analyzer import budget_view as _budget_view
+from stock_analyzer import budget_room as _budget_room   # BuyWindowSplit 1b: which holders the owner may release today
 from stock_analyzer import sizing_path as _sizing_path
 from stock_analyzer import stop_breach_text as _stop_breach_text
 from stock_analyzer import score_text as _score_text
@@ -3284,6 +3285,42 @@ def _budget_downstream_plan(ncap, asks,
         need_wl=need_wl, wl_cache=st.session_state.get("_wl_budget_plan_cache"),
         epoch=_coord_epoch(),
     )
+
+
+def _release_budget_allocation_ui(tk):
+    """Owner tapped "Not buying <TK> today" (BuyWindowSplit 1b). Render-only wiring: the
+    write is `db.release_budget_allocation`, the room it frees is `daily_budget.allocate`'s
+    decision. On success: drop the 5-minute allocations cache, republish
+    `_new_position_budget_cache` the way a logged trade does (from today's raw memo brief
+    only; None on any failure), stamp it, rerun. No coordination-epoch bump: the book
+    did not change. A failed release shows the error and changes nothing."""
+    res = db.release_budget_allocation(_today_et(), tk, _now_et())
+    if not res.get("ok"):
+        st.error(f"Couldn't mark {tk} as not buying today: {res.get('error')}")
+        return
+    st.session_state.pop("_budget_allocs_cache", None)
+    try:
+        # No portfolio value this session (Home never rendered) -> publish "couldn't check"
+        # below, never a budget measured against a $0 book.
+        _rl_pv = st.session_state.get("_portfolio_value")
+        if _rl_pv is None:
+            raise ValueError("portfolio value not available this session")
+        _rl_nc = _effective_net_capital(float(_rl_pv))
+        _rl_memo = _get_or_offline(st.session_state, "_home_synth_cache")
+        _rl_raw = _get_or_offline(_rl_memo, "bundle")
+        # Only a TODAY memo brief supplies candidates; an older one is skipped.
+        _rl_brief = (
+            _get_or_offline(_rl_raw, "_daily_brief")
+            if _get_or_offline(_rl_memo, "date") == _today_et().isoformat() else None
+        )
+        _publish_new_position_budget(
+            _rl_brief, _rl_nc,
+            _budget_price_map(st.session_state.get("_port_df_enriched")),
+        )
+    except Exception:
+        st.session_state["_new_position_budget_cache"] = None
+    _stamp_coord(["_new_position_budget_cache"])
+    st.rerun()
 
 
 def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
@@ -11312,6 +11349,21 @@ if page == "🏠 Home":
             _bh = _budget_view.held_by_caption(_bud_cache)
             if _bh is not None:
                 st.caption(_bh.replace("$", "\\$"))   # BuyWindowSplit 1a-ii: emailed sizes in the used budget
+            # BuyWindowSplit 1b: let the owner release an emailed size they won't buy today
+            # (trading day + today's cache only; the button is off in read-only mode).
+            if isinstance(_bud_cache, dict) and _bud_cache.get("state") == "ok":
+                _rel_ok = _budget_room.releasable(
+                    _bud_cache.get("holders"), _bud_cache.get("day"), _today_et(),
+                    is_trading_day(_today_et()))
+                if _rel_ok:
+                    with st.popover("Not buying these today?"):
+                        st.caption("Frees today's budget for other names. "
+                                   "The name gets no size again today.")
+                        for _rh in _rel_ok:
+                            if st.button(f"Not buying {_rh['ticker']} today",
+                                         key=f"_bud_release_{_rh['ticker']}",
+                                         disabled=st.session_state.get("_readonly", False)):
+                                _release_budget_allocation_ui(_rh["ticker"])
             _bo = _budget_view.over_line_text(_bud_cache)
             if _bo is not None:
                 st.caption(_bo)
@@ -33026,6 +33078,13 @@ elif page == "📋 Watchlist":
                         st.caption(_cap_line)
                     if _wl_bud is not None and _wl_bud["note"]:
                         st.caption(_wl_bud["note"])
+                    # BuyWindowSplit 1b: an emailed size still holding its room can be released.
+                    if _budget_room.watchlist_release_offered(
+                            _wl_bud, is_trading_day(_today_et())):
+                        if st.button(f"Not buying {_ticker} today",
+                                     key=f"_wl_release_{_ticker}",
+                                     disabled=st.session_state.get("_readonly", False)):
+                            _release_budget_allocation_ui(_ticker)
 
                     # C2: capital-equivalent risk disclosure — awareness only,
                     # no sizing/gate change. Reuses the net-capital/basis pair
@@ -48694,7 +48753,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 - **"Momentum leads — not checked today"** (collapsed) — hot names Grow Today didn't evaluate today, so they carry no verdict.
 - **"Adds paused on a flat/down day"** (collapsed) — holdings that would qualify for an add-to-winner; adds resume on the next up day. When Grow Today is holding everything because the market move couldn't be read or the market hasn't opened, it reads **"Adds held …"** and says when it clears.
 
-**Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and the three emails each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first — Grow Today, then the Watchlist, then Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day: a Grow Today pick reads *"Sized in Grow Today today — see 🏠 Home"* on the Watchlist (or *"In Grow Today today. Not sized: …"* when Grow Today itself couldn't size it), and Analysis matches the Watchlist's size once you've opened the Watchlist today (and again after logging a trade) — until then it says it doesn't yet count the Watchlist's Ready-to-Enter names. Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). The three emails use the same tightened basis and carry no such line. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. The three emails carry the same note. **Leverage stopgap (since 2026-12-01).** While your account leverage (gross book ÷ the same net capital the budget uses) is above **3.0×**, every new-position size is held: buy calls still show, without a share count, with *"⛔ New-position sizes held: account leverage is … above the 3.0× limit"*; sells, stops and calls are unchanged, and sizes return when leverage is 3.0× or lower. This leverage can differ from 🔗 Risk Analysis's figure, which isn't corrected for trades logged since the last broker sync and doesn't switch to Robinhood's positions when those are lower. It's a stopgap until permanent leverage limits are set.
+**Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and the three emails each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first — Grow Today, then the Watchlist, then Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. **Since 2026-12-05**, an emailed size you won't buy today can be given back: when Grow Today shows picks or adds, its budget lines carry a *"Not buying these today?"* button listing each emailed size you haven't logged, and a 📋 Watchlist Ready to Enter card sized from the email has a *"Not buying TK today"* button. The tap frees that room for other names; the name itself gets no size again that day (its card reads *"You marked this 'Not buying today' at 10:12 AM."*) and later emails that day leave it out. Trading days only. If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day: a Grow Today pick reads *"Sized in Grow Today today — see 🏠 Home"* on the Watchlist (or *"In Grow Today today. Not sized: …"* when Grow Today itself couldn't size it), and Analysis matches the Watchlist's size once you've opened the Watchlist today (and again after logging a trade) — until then it says it doesn't yet count the Watchlist's Ready-to-Enter names. Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). The three emails use the same tightened basis and carry no such line. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. The three emails carry the same note. **Leverage stopgap (since 2026-12-01).** While your account leverage (gross book ÷ the same net capital the budget uses) is above **3.0×**, every new-position size is held: buy calls still show, without a share count, with *"⛔ New-position sizes held: account leverage is … above the 3.0× limit"*; sells, stops and calls are unchanged, and sizes return when leverage is 3.0× or lower. This leverage can differ from 🔗 Risk Analysis's figure, which isn't corrected for trades logged since the last broker sync and doesn't switch to Robinhood's positions when those are lower. It's a stopgap until permanent leverage limits are set.
 
 **Shared new-entry check (since 2026-10-16).** 📋 Watchlist, the morning email's 📋 Watchlist section and 📈 Analysis now apply the same entry checks Grow Today uses: no new entry on a bear day, ahead of a HIGH-impact macro release in the stock's sector, on negative news, or on stale data (Analysis also holds off with earnings within 7 days). A Watchlist name that would be READY TO ENTER but fails one shows as **⏸ HELD TODAY**, right under Enter Now, with the reason and what would clear it — but no share size and no Log BUY. On a bear day a Protect Mode banner explains it and says where the market read came from. The email never sends or budgets a held name, and its footer states the market tone it used. On Analysis, a held-back Buy keeps its verdict but shows *Not an entry today* and no size; Hold and Sell verdicts never show a share count. If a check couldn't run, the page says so. **Where the market read comes from (since 2026-11-27).** These pages reuse 🏠 Home's read of the S&P 500 only while it is under 30 minutes old and from the same session (a read taken before the 9:30 AM ET open stops counting at the open); otherwise they read the S&P 500 live and say so. If the macro-event calendar can't be read, the same three hold every new entry as **Held: macro calendar couldn't be read** (a banner on the Watchlist, no size on Analysis, a footer line in the email); a FRED outage alone does not count. If neither read works, 📋 Watchlist, 📈 Analysis and the 09:45 morning email's Watchlist section hold every new entry as **Held: market move couldn't be read** (they never treat a market that can't be read as a flat day), the Watchlist shows a banner naming the names that would otherwise be Ready, and Analysis offers no size; both re-check every time you open the page. 🏠 Grow Today and the 9:45 / 11:30 pick emails hold the same way (since 2026-11-27, see below). On a bull or flat day a line under the summary shows the tone and when it was read. A name whose sector the app can't map (since 2026-11-04) is held as **Held: sector unknown (macro check)** while a sector-specific release is near, and clears when the release is out or the ticker gets a sector on the app's curated map that the event doesn't affect; an ETF is held on any sector-specific release, the same rule Grow Today uses for ETF picks. Since 2026-11-26 a name is also held when the sector-concentration or portfolio-beta check couldn't run. If 🏠 Home hasn't built your holdings this session (or you've logged a trade since it did), the Watchlist builds them itself from your current holdings at the last loaded prices and says so in a blue line; if that build fails, every Enter Now on the page is held with one warning. If a holding couldn't be priced (on 🏠 Home's frame or this page's own), an amber line names it and every Enter Now in its sector is held, because the sector's weight reads low until it can be priced (if the app can't tell its sector, every sector is held); it re-checks each time the page loads. When your portfolio's beta couldn't be computed, only a name whose own beta is above the limit or couldn't be read is held.
 

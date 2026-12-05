@@ -29,7 +29,7 @@ taken. 2026-09-22: CVX+PAY ≈ 48%. Book ~3.7× leverage on 2026-09-30.
   ETFs last → Watchlist ENTER_NOW not already emailed, composite-first → Analysis, sized from what's left.
 - **(5) Sells do NOT give budget back** (gross deployment).
 - **(6)** Grow Today F-255 note gap — DONE (`d2ef355`).
-- **(7)** No "release allocation" button in v1 (allocations reset next trading day).
+- **(7)** No "release allocation" button in v1 (allocations reset next trading day). **Reversed 2026-12-05 by BuyWindowSplit 1b** (owner release R3, `docs/plans/one-buy-window.md`): a "Not buying TK today" button releases an emailed size (F-306).
 - **(8)** `recommendations.rec_budget_state` — DDL ALREADY APPLIED (text NULL), writer support already in `db.py`
   (`_hold_keys`, `4dc991b`).
 - From F-305 N3: one ticker gets at most ONE share count per day — if it's a Grow Today new pick, the Watchlist shows its

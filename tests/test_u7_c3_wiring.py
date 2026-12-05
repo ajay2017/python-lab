@@ -155,9 +155,11 @@ def test_publish_and_plan_take_the_whole_helper_dict():
 
 def test_every_publish_site_passes_the_helper_dict_never_a_net_figure():
     sites = _calls(_TREE, "_publish_new_position_budget")
-    assert len(sites) == 3          # refresh-after-trade, Home HIT path, Home MISS path
+    # refresh-after-trade, Home HIT path, Home MISS path, and the BuyWindowSplit 1b
+    # "Not buying today" release handler (its own republish, `_rl_nc`)
+    assert len(sites) == 4
     firsts = sorted(ast.unparse(c.args[1]) for c in sites)
-    assert firsts == ["_f255_nc", "_f255_nc", "_rb_nc"]
+    assert firsts == ["_f255_nc", "_f255_nc", "_rb_nc", "_rl_nc"]
     for c in sites:
         assert "net_cap" not in ast.unparse(c)
     for c in _calls(_TREE, "_budget_downstream_plan"):
@@ -174,11 +176,12 @@ def test_buy_preview_gets_the_helper_budget_inputs():
 # ---------------------------------------------------------------- the six sites
 def test_all_six_decision_sites_call_the_helper():
     calls = _calls(_TREE, "_effective_net_capital")
-    # six decision sites + the Account page's readout
-    assert len(calls) == 7
+    # six decision sites + the Account page's readout + the 1b release handler's republish
+    assert len(calls) == 8
     targets = sorted(str(_assign_target_of(c)) for c in calls)
     assert targets == sorted([
         "_rb_nc",           # _refresh_portfolio_cache_after_trade budget republish
+        "_rl_nc",           # _release_budget_allocation_ui budget republish (BuyWindowSplit 1b)
         "_f255_nc",         # Home F-255
         "_f255_nc",         # Analysis F-255
         "_f255_wl_nc",      # Watchlist F-255

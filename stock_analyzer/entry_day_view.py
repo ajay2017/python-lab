@@ -458,10 +458,14 @@ def scorecard_no_size_text(status, called, called_by=None, exhausted_by=None) ->
     the reason when ``budget_view``'s per-ticker ``status`` says the budget is why (used up,
     net capital at or below zero, held by the leverage stopgap (``called_by`` "leverage",
     entry-holds A2), cut by the remainder floor (``exhausted_by`` "remainder_floor", when not
-    called; BuyWindowSplit 1a), or couldn't be checked).  Any other status is a bare "—"."""
+    called; BuyWindowSplit 1a), marked "Not buying today" by the owner (``exhausted_by``
+    "released"; BuyWindowSplit 1b), or couldn't be checked).  Any other status is a bare "—"."""
     if status == daily_budget.BUDGET_EXHAUSTED:
         if called and called_by == leverage_stopgap.CALLED_BY:
             why = hold_reasons.leverage_unsized_why()
+        elif exhausted_by == daily_budget.EXHAUSTED_BY_RELEASED:
+            # BuyWindowSplit 1b: the owner marked it "Not buying today" (never in a called state).
+            why = hold_reasons.released_unsized_why()
         elif not called and exhausted_by == daily_budget.EXHAUSTED_BY_FLOOR:
             why = hold_reasons.floor_unsized_why()
         else:

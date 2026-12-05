@@ -182,6 +182,27 @@ def _rec_budget_state(sz) -> "str | None":
     return None
 
 
+def _released_today(today) -> "set | None":
+    """Tickers the owner marked "Not buying today" (BuyWindowSplit 1b), from today's
+    allocations. None when that read fails: nothing is left out (the budget's own strict
+    read fails the same way, so every size is withheld -- this fails closed on size)."""
+    rel = budget_room.released(db.load_budget_allocations_or_none(today))
+    if rel is None:
+        _log("budget: released read failed — nothing left out")
+        return None
+    return {r["ticker"] for r in rel}
+
+
+def _leave_out_released(items, released):
+    """`items` without the names marked "Not buying today" (they stay out of the email
+    entirely: an allocation write is first-writer-wins, so a fresh size for a released
+    name would be shown but never saved). Logs what was left out."""
+    kept, left = budget_room.drop_released(items, released)
+    if left:
+        _log("budget: left out of this email (marked Not buying today): " + ", ".join(left))
+    return kept
+
+
 def _build_new_pick_rows(picks: list[dict], rec_date) -> list[dict]:
     """Pure row-shaping helper (Self Track Record — cron coverage fix): turn
     today's `new_picks` list from compute_morning_picks into the same row
@@ -2759,7 +2780,18 @@ def _run_scan(now_et, force: bool) -> int:
     # size (the BUY call stands). Runs BEFORE the rec-log below so rec_shares
     # is the size actually shown.
     _bud = None
-    _emailed_items = ([("pick", hi[0])] if hi else []) + [("entry", e) for e in _wle_entries]
+    # BuyWindowSplit 1b: a name the owner marked "Not buying today" stays OUT of the email
+    # (and so out of the emailed set, which is the only thing written as an allocation).
+    # Only what feeds the email is filtered: `picks` / rec-log rows, overflow, G-32 and both
+    # gate ledgers, the Enter Now capture (inside compute_watchlist_entries), `_wle_payload`,
+    # `_wle_scanner_go` and the 0-pick diagnostics keep reading the unfiltered lists, so
+    # measurement doesn't change. A released top pick still reaches the budget as an "other"
+    # (never emailed), so its rec-log row gets no size (`allocate` marks it released).
+    _rel = _released_today(now_et.date())
+    _wle_had_entries = bool(_wle_entries)
+    _hi_email = _leave_out_released(hi, _rel)
+    _wle_entries = _leave_out_released(_wle_entries, _rel)
+    _emailed_items = ([("pick", _hi_email[0])] if _hi_email else []) + [("entry", e) for e in _wle_entries]
     # Dedupe WITHIN the others only: a non-Go pick whose ticker is also an
     # emailed Watchlist entry must still be passed (as an "other") so its own
     # sizing dict -- and the rec-log row built from it -- gets the budget-adjusted
@@ -2957,12 +2989,17 @@ def _run_scan(now_et, force: bool) -> int:
     # One email carries the top scan pick AND the Watchlist's newly Ready names; it goes
     # out when either exists. Still Ready names alone never send one (they are display
     # only), and a trend-hold day (both lists empty) sends nothing, as before.
-    _will_send = bool(hi) or bool(_wle_entries)
+    _will_send = bool(_hi_email) or bool(_wle_entries)
     if not _will_send:
-        _log("morning email: no top pick and no newly Ready Watchlist name — no email.")
+        if hi or _wle_had_entries:
+            # BuyWindowSplit 1b: there were names, but every one was marked "Not buying today".
+            _log("morning email: every top pick and newly Ready Watchlist name was marked "
+                 "Not buying today — no email.")
+        else:
+            _log("morning email: no top pick and no newly Ready Watchlist name — no email.")
     else:
-        top_pick   = hi[0] if hi else None
-        other_picks = hi[1:]
+        top_pick   = _hi_email[0] if _hi_email else None
+        other_picks = _hi_email[1:]
 
         # Pull today's EXIT/TRIM signals from the premarket run so the email can
         # warn the user to handle exits before entering any new position.
@@ -3359,8 +3396,13 @@ def _run_intraday(now_et, force: bool) -> int:
     excluded = _id_res["excluded"]
     _log(_intraday_entry.candidates_log_line(_id_res))
     _log(_intraday_entry.excluded_log_line(_id_res))
+    # BuyWindowSplit 1b: a name marked "Not buying today" is left out of the email.
+    _id_before = len(entries)
+    entries = _leave_out_released(entries, _released_today(now_et.date()))
     sent = False
-    if not entries:
+    if not entries and _id_before:
+        _log("intraday: every qualifying entry was marked Not buying today — no email.")
+    elif not entries:
         _log(f"intraday: no tickers qualify ({_intraday_entry.no_entry_reason(_id_res)}).")
     else:
         _log("intraday pullback entries: "

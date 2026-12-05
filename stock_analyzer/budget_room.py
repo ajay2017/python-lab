@@ -36,12 +36,13 @@ import math
 
 import pandas as pd
 
-from stock_analyzer import daily_budget
+from stock_analyzer import daily_budget, hold_reasons
 from stock_analyzer.market_time import ET
 
 # Sizing flags whose cause is something other than the room: those carry their own
 # reason (a leverage hold, an unreadable budget), so the emailed-not-logged line stays out.
-_NOT_THE_ROOM = ("budget_leverage_held", "budget_unknown")
+# A released card (the owner's "Not buying today", 1b) was not cut by the room either.
+_NOT_THE_ROOM = ("budget_leverage_held", "budget_unknown", "budget_released")
 _THE_ROOM = ("budget_floor_held", "budget_capped", "budget_exhausted")
 
 _UNTIMED = None   # group key of a holder whose email time is missing / unreadable
@@ -92,14 +93,15 @@ def holders(allocs, logged, released=None) -> "list[dict] | None":
     """The emailed allocations still holding room today: [{"ticker", "shares",
     "source", "created_at"}], oldest email first (a missing / unreadable time last),
     then ticker. `allocs` = `db.load_budget_allocations_or_none`'s map, `logged` =
-    `daily_budget.buys_on_et_day`'s map ({TICKER: dollars}); `released` = tickers an
-    owner released (reserved for BuyWindowSplit 1b: None behaves exactly like an
-    empty set).
+    `daily_budget.buys_on_et_day`'s map ({TICKER: dollars}); `released` = extra tickers
+    to drop (None behaves exactly like an empty set).
 
     A ticker with a logged buy today is dropped (a logged buy replaces its
     allocation, exactly as `daily_budget.allocate` counts it) and so is a released
-    one. `shares` is an int when finite and at least 1, else None. None when
-    `allocs` or `logged` is None / not a dict; never raises."""
+    one: an entry whose `released_at` is set (the owner's "Not buying today",
+    BuyWindowSplit 1b) consumes nothing in `allocate`, so it holds no room here.
+    `shares` is an int when finite and at least 1, else None. None when `allocs` or
+    `logged` is None / not a dict; never raises."""
     try:
         if not isinstance(allocs, dict) or not isinstance(logged, dict):
             return None
@@ -109,7 +111,8 @@ def holders(allocs, logged, released=None) -> "list[dict] | None":
         out = []
         for tk, a in allocs.items():
             t = str(tk).strip().upper()
-            if not isinstance(a, dict) or not t or t in done or t in gone:
+            if (not isinstance(a, dict) or not t or t in done or t in gone
+                    or a.get("released_at")):
                 continue
             raw = a.get("created_at")
             out.append((_parse_utc(raw), t, {
@@ -122,23 +125,103 @@ def holders(allocs, logged, released=None) -> "list[dict] | None":
         return None
 
 
-def limited_status(status) -> bool:
+def limited_status(status, exhausted_by=None) -> bool:
     """True when an `allocate` per_ticker status (or a `budget_view` plan result's)
-    means the room cut or withheld the size: budget_exhausted / budget_partial."""
+    means the room cut or withheld the size: budget_exhausted / budget_partial.
+    False for an entry the owner released (`exhausted_by` "released"): that name has
+    no size because they said so, not because the room ran out."""
+    if exhausted_by == daily_budget.EXHAUSTED_BY_RELEASED:
+        return False
     return status in (daily_budget.BUDGET_EXHAUSTED, daily_budget.BUDGET_PARTIAL)
 
 
 def limited_sizing(sz) -> bool:
     """True when a budget-adjusted sizing dict (`apply_to_sizing` output) was cut or
     withheld by the room: it carries budget_floor_held, budget_capped or
-    budget_exhausted. A leverage hold or an unknown budget carries its own reason
-    (the room is not the cause), so those read False even though a leverage hold
-    also sets budget_exhausted."""
+    budget_exhausted. A leverage hold, an unknown budget or an owner release
+    (`budget_released`) carries its own reason (the room is not the cause), so those
+    read False even though a leverage hold and a release also set budget_exhausted."""
     if not isinstance(sz, dict):
         return False
     if any(sz.get(f) for f in _NOT_THE_ROOM):
         return False
     return any(bool(sz.get(f)) for f in _THE_ROOM)
+
+
+def released(allocs) -> "list[dict] | None":
+    """[{"ticker", "released_at"}] for the allocations the owner released ("Not
+    buying today", BuyWindowSplit 1b), sorted by ticker; None when `allocs` is not a
+    dict (couldn't check). Never raises."""
+    try:
+        if not isinstance(allocs, dict):
+            return None
+        out = [{"ticker": str(tk).strip().upper(), "released_at": a.get("released_at")}
+               for tk, a in allocs.items()
+               if isinstance(a, dict) and a.get("released_at") and str(tk).strip()]
+        return sorted(out, key=lambda r: r["ticker"])
+    except Exception:
+        return None
+
+
+def drop_released(items, released_tickers) -> "tuple[list, list[str]]":
+    """(kept, left_out): `items` (dicts carrying a "ticker") without the ones whose
+    ticker is in `released_tickers` (the set of tickers the owner released), plus the
+    sorted tickers actually dropped. `released_tickers` None (the read failed) or empty
+    drops nothing: `kept` is then a plain copy. Used by the cron lanes to leave a name
+    the owner marked "Not buying today" out of a later email. Never mutates `items`."""
+    kept = list(items) if isinstance(items, (list, tuple)) else []
+    if not released_tickers:
+        return kept, []
+    gone = {str(t).strip().upper() for t in released_tickers}
+    out, left = [], set()
+    for it in kept:
+        tk = str((it or {}).get("ticker") or "").strip().upper() if isinstance(it, dict) else ""
+        if tk and tk in gone:
+            left.add(tk)
+        else:
+            out.append(it)
+    return out, sorted(left)
+
+
+def releasable(holders_list, cache_day, today, is_trading) -> "list[dict]":
+    """The holders the owner may release right now: `holders_list` when it is a list,
+    the budget cache is for `today` (`cache_day` == today's ISO date) AND `is_trading`
+    is True (the caller passes `data.is_trading_day(today)`); else []. A weekend /
+    holiday visit, a stale cache or an unreadable holder list offers no button."""
+    try:
+        if (isinstance(holders_list, list) and is_trading is True
+                and cache_day == today.isoformat()):
+            return holders_list
+    except Exception:
+        pass
+    return []
+
+
+def watchlist_release_offered(result, is_trading) -> bool:
+    """True when a Watchlist Enter Now card should offer "Not buying <TK> today": its
+    `budget_view.plan_downstream` result is `budget_reserved` (an emailed size is holding
+    its room) AND `is_trading` is True (the caller passes `data.is_trading_day(today)`).
+    A released, sized-fresh, withheld or unknown card offers nothing."""
+    return (isinstance(result, dict)
+            and result.get("status") == daily_budget.BUDGET_RESERVED
+            and is_trading is True)
+
+
+def released_clock(released_at) -> "str | None":
+    """'10:12 AM' (America/New_York) of a release stamp (UTC / offset string), or
+    None when it is missing or unreadable. Never raises."""
+    try:
+        ts = _parse_utc(released_at)
+        return None if ts is None else _clock(ts)
+    except Exception:
+        return None
+
+
+def released_note(released_at) -> str:
+    """"You marked this 'Not buying today' at 10:12 AM." -- the ET clock of
+    `released_at`; an unreadable / missing time drops the clause. The wording
+    lives in hold_reasons (one copy). Never raises."""
+    return hold_reasons.released_note_text(released_clock(released_at))
 
 
 def _group(holders_list):

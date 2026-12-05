@@ -270,7 +270,9 @@ def card_note(sz, kind, called=False) -> "str | None":
     plain "Not sized..."); `called` is the cache's margin-called state. A sizing the
     3.0x leverage stopgap held (`budget_leverage_held`) reads as leverage whatever
     `called` says (entry-holds A2). A sizing the remainder floor cut
-    (`budget_floor_held`, BuyWindowSplit 1a) reads "buys only n of its m shares"."""
+    (`budget_floor_held`, BuyWindowSplit 1a) reads "buys only n of its m shares". A
+    sizing the owner released (`budget_released`, BuyWindowSplit 1b) reads "You marked
+    this 'Not buying today' at 10:12 AM." whatever `kind` says."""
     if not isinstance(sz, dict):
         return None
     if sz.get("budget_leverage_held"):
@@ -279,6 +281,10 @@ def card_note(sz, kind, called=False) -> "str | None":
     if sz.get("budget_unknown"):
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_UNKNOWN, {"why": sz.get("budget_reason")})
+    if sz.get("budget_released"):
+        # BuyWindowSplit 1b: the owner said "Not buying today" (allocate never emits it
+        # in a called state, so no `called` context is needed).
+        return budget_room.released_note(sz.get("budget_released_at"))
     if sz.get("budget_floor_held"):
         # BuyWindowSplit 1a: the remainder floor (a `called` context still wins in budget_note).
         return hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, {
@@ -388,6 +394,8 @@ _UNSIZED_WHY = (
     ("stop_infeasible", "price is at or below the stop"),
     ("portfolio_unknown", "portfolio value unknown"),
     ("budget_unknown", "the budget couldn't be checked"),
+    # BuyWindowSplit 1b: the owner released it; before budget_exhausted (which it also sets).
+    ("budget_released", hold_reasons.released_unsized_why()),
     ("budget_exhausted", "today's new-position budget is used up"),
 )
 _CALLED_WHY = "net capital is at or below zero"
@@ -576,8 +584,12 @@ def _ps_result(status, ps=None, note=None, entry=None):
     the source `entry` was cut by the remainder floor (BuyWindowSplit 1a) the result
     also carries `exhausted_by`, `floor_shares` and `uncapped_shares` from it, so a
     consumer one step downstream (Analysis mirroring the Watchlist, the scorecard
-    cell) can still say the floor."""
+    cell) can still say the floor. An entry the owner released (BuyWindowSplit 1b) carries
+    `exhausted_by` "released" and `released_at` the same way."""
     out = {"status": status, "ps": ps, "note": note}
+    if isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
+        out["exhausted_by"] = daily_budget.EXHAUSTED_BY_RELEASED
+        out["released_at"] = entry.get("released_at")
     if isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_FLOOR:
         out["exhausted_by"] = daily_budget.EXHAUSTED_BY_FLOOR
         out["floor_shares"] = entry.get("floor_shares")
@@ -589,11 +601,15 @@ def _exhausted_note(called, entry=None):
     """`entry` = the `allocate` per_ticker entry (or the Watchlist's copy of it): a
     `called_by` "leverage" on it makes the note read as the leverage hold, with the
     budget's own reason (entry-holds A2); an `exhausted_by` "remainder_floor" makes it
-    read as the floor, with the shares the room would have bought (BuyWindowSplit 1a)."""
+    read as the floor, with the shares the room would have bought (BuyWindowSplit 1a);
+    an `exhausted_by` "released" reads as the owner's "Not buying today" (1b)."""
     ctx = {"is_pick": False, "called": bool(called)}
     if isinstance(entry, dict) and entry.get("called_by"):
         ctx["called_by"] = entry.get("called_by")
         ctx["why"] = entry.get("reason")
+    elif isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
+        ctx["released"] = True
+        ctx["clock"] = budget_room.released_clock(entry.get("released_at"))
     elif isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_FLOOR:
         ctx["floor"] = True
         ctx["n"] = entry.get("floor_shares")
@@ -814,7 +830,8 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
         if isinstance(base.get("summary"), dict):
             # the base run had no asks; `limited` is about THESE asks' results
             base["summary"]["limited"] = any(
-                budget_room.limited_status(r.get("status")) for r in results.values())
+                budget_room.limited_status(r.get("status"), r.get("exhausted_by"))
+                for r in results.values())
         return base
     try:
         return _plan(inputs, trades_df, allocs, cache, today, now, asks_n,
@@ -865,10 +882,20 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
                                        floor_shares=r.get("floor_shares"),
                                        uncapped_shares=r.get("uncapped_shares"))
+                elif r.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
+                    # BuyWindowSplit 1b: ... and says "Not buying today" for a released one.
+                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
+                                       released_at=r.get("released_at"))
     # Real emailed allocation + no logged buy: its size is the locked one, even
     # for a Grow Today ticker (the email may have landed after Home rendered).
     real_alloc = {str(k).upper() for k in (allocs or {})}
     logged_keys = {str(k).upper() for k in (logged or {})}
+    # BuyWindowSplit 1b: a name the owner released gets `allocate`'s verdict ("Not buying
+    # today") on every surface, never a mirrored size from a stale Grow Today / Watchlist
+    # result. Released rows stay in `allocs`, so they stay in `real_alloc` and in the `have`
+    # sets below (a pseudo-allocation must never overwrite a released entry).
+    _rel_rows = budget_room.released(allocs)
+    released_tks = set() if _rel_rows is None else {r["ticker"] for r in _rel_rows}
 
     results: dict = {}
     cands: list = []
@@ -876,11 +903,12 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         ps = a.get("ps")
         if not _is_sized_ps(ps):
             results[tk] = _ps_result(daily_budget.PASSTHROUGH, ps)
-        elif (known and tk in gt_set
+        elif (known and tk in gt_set and tk not in released_tks
               and not (mirror_gt and tk in real_alloc and tk not in logged_keys)):
             results[tk] = _gt_result(ps, per_gt.get(tk), called_gt, mirror_gt)
         elif (wl_known and tk in per_wl
               and (per_wl[tk] or {}).get("status") in _WL_MIRROR_STATUSES
+              and tk not in released_tks
               and not (tk in real_alloc and tk not in logged_keys)):
             results[tk] = _wl_result(ps, per_wl[tk], called_gt)
         else:
@@ -955,7 +983,7 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         # not Grow Today's pseudo-allocations) and whether THIS call's own asks
         # were cut by it.
         "holders": budget_room.holders(allocs, logged),
-        "limited": any(budget_room.limited_status(r.get("status"))
+        "limited": any(budget_room.limited_status(r.get("status"), r.get("exhausted_by"))
                        for r in results.values()),
     }
     if res["state"] == "unknown":

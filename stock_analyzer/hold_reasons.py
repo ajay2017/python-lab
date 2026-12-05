@@ -228,6 +228,21 @@ def floor_unsized_why() -> str:
     return f"what's left of today's budget buys under {_floor_pct()}% of its full size"
 
 
+def released_unsized_why() -> str:
+    """The short no-size reason for a name the owner marked "Not buying today"
+    (BuyWindowSplit 1b: risk footer, day view, scorecard cell)."""
+    return "you marked it Not buying today"
+
+
+def released_note_text(clock=None) -> str:
+    """The one copy of the released-card sentence: "You marked this 'Not buying
+    today' at 10:12 AM." `clock` is the ET clock string, or None / blank when the
+    release time is unreadable ("You marked this 'Not buying today'.")."""
+    c = str(clock or "").strip()
+    return (f"You marked this 'Not buying today' at {c}." if c
+            else "You marked this 'Not buying today'.")
+
+
 def _leverage_note(ctx) -> str:
     why = str(ctx.get("why") or "").strip()
     if not why:
@@ -242,7 +257,9 @@ def budget_note(status, ctx=None) -> str:
     as leverage, never as net capital at or below zero; `ctx["why"]` is the budget's
     own reason sentence (with the measured figure) when the caller has it. A
     `BUDGET_EXHAUSTED` with `ctx["floor"]` (the remainder floor) reads as "buys only
-    n of its m shares", after the called branch."""
+    n of its m shares", after the called branch. A `BUDGET_EXHAUSTED` with
+    `ctx["released"]` (the owner's "Not buying today", BuyWindowSplit 1b) reads
+    `released_note_text(ctx["clock"])`, also after the called branch."""
     ctx = ctx if isinstance(ctx, dict) else {}
     if status == BUDGET_LEVERAGE_HELD or (
             status == BUDGET_EXHAUSTED and ctx.get("called_by") == leverage_stopgap.CALLED_BY):
@@ -253,6 +270,8 @@ def budget_note(status, ctx=None) -> str:
     if status == BUDGET_EXHAUSTED and ctx.get("called"):
         return ("Not sized: net capital is at or below zero, so there is no "
                 "new-position budget today.")
+    if status == BUDGET_EXHAUSTED and ctx.get("released"):
+        return released_note_text(ctx.get("clock"))
     if status == BUDGET_EXHAUSTED and ctx.get("floor"):
         # BuyWindowSplit 1a: the room left buys only a sliver of the F-255 size.
         n, m, pct = ctx.get("n"), ctx.get("m"), _floor_pct()

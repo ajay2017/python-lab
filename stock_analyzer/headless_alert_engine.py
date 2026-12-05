@@ -2178,7 +2178,7 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
         # save_budget_allocations, so a name this run just wrote is not a holder.
         # `limited` looks at the EMAILED set only (the others are rec-log only).
         "holders": _budget_room.holders(allocs, logged),
-        "limited": any(_budget_room.limited_status(e.get("status"))
+        "limited": any(_budget_room.limited_status(e.get("status"), e.get("exhausted_by"))
                        for e in res1["per_ticker"].values()),
         **_effective_capital.broker_fields(basis),
     }

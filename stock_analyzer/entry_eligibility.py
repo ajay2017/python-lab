@@ -855,12 +855,15 @@ def emailed_then_held_line(card, allocs, alloc_times=None) -> "str | None":
     The allocation is only READ -- it stays counted against today's budget.
     The email time is `alloc_times[TICKER]` when a dict is given, else the
     allocation's own `created_at` (BuyWindowSplit 1a-ii: the one allocations read
-    carries it; no second read). No time -> "today"."""
+    carries it; no second read). No time -> "today".
+    An allocation the owner released ("Not buying today", BuyWindowSplit 1b:
+    `released_at` set) holds no room, so this returns None and the card's footer
+    (`held_budget_footer`) can truthfully say it isn't counted against the budget."""
     if not isinstance(card, dict) or card.get("action") != "ENTRY_HELD":
         return None
     tk = str(card.get("ticker", "")).upper()
     alloc = allocs.get(tk) if isinstance(allocs, dict) else None
-    if not isinstance(alloc, dict):
+    if not isinstance(alloc, dict) or alloc.get("released_at"):
         return None
     sh = alloc.get("shares")
     try:

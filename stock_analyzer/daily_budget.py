@@ -29,6 +29,9 @@ A sizing with no "shares" key (ceiling/capital/stop infeasible,
 portfolio_unknown, or `{}`) is a no-size marker: passed through, consumes
 nothing.
 Allocation (emailed size, locked): {ticker: {"shares": n, "dollars": $}}.
+An allocation dict may carry `released_at` (BuyWindowSplit 1b: truthy = the owner
+tapped "Not buying today"): a released allocation consumes no room and its ticker
+gets no size today (status budget_exhausted, `exhausted_by` "released").
 Logged buys: {ticker: dollars} from `buys_on_et_day`.
 """
 from __future__ import annotations
@@ -65,6 +68,8 @@ BUDGET_EXHAUSTED = "budget_exhausted"
 BUDGET_UNKNOWN = "budget_unknown"
 # `exhausted_by` value on a budget_exhausted entry the remainder floor cut (1a).
 EXHAUSTED_BY_FLOOR = "remainder_floor"
+# `exhausted_by` value on a budget_exhausted entry the owner released (1b).
+EXHAUSTED_BY_RELEASED = "released"
 PASSTHROUGH = "passthrough"
 
 CALLED_REASON = "net capital is at or below zero"
@@ -280,6 +285,9 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
     `state`: "ok" | "unknown" | "called". A "called" state names its cause in
     `called_by` ("leverage" = the 3.0x stopgap, `leverage_stopgap`; None = net
     capital at or below zero); each per_ticker entry of a called state copies it.
+    An allocation carrying a truthy `released_at` (the owner's "Not buying today")
+    consumes nothing, and a candidate with one is budget_exhausted with
+    `exhausted_by` "released" (+ `released_at`); only the ok state reads it.
     """
     # One candidate per ticker, deterministically: the smaller F-255 size wins
     # (a no-size marker beats any size), then the sort key -- input order never matters.
@@ -349,9 +357,12 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
     used_logged = sum(float(v) for v in logged_n.values())
     alloc_n = {str(k).upper(): v for k, v in allocations.items()
                if isinstance(v, dict)}
+    # BuyWindowSplit 1b: a released allocation consumes nothing.
+    released = {k for k, v in alloc_n.items() if v.get("released_at")}
     # A logged buy replaces its allocation -- never double-counted.
     used_alloc = sum(max(0.0, _num(v.get("dollars")) or 0.0)
-                     for k, v in alloc_n.items() if k not in logged_n)
+                     for k, v in alloc_n.items()
+                     if k not in logged_n and k not in released)
     left = max(0.0, budget - used_logged - used_alloc)
     used_list = 0.0
 
@@ -362,6 +373,13 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
         sz = c.get("sizing")
         if _is_marker(sz):
             per[tk] = _entry(PASSTHROUGH)
+            continue
+        if tk in released:
+            # The owner marked this "Not buying today": no size on any surface
+            # (released is not "size it again"), and it spends nothing.
+            per[tk] = _entry(BUDGET_EXHAUSTED)
+            per[tk]["exhausted_by"] = EXHAUSTED_BY_RELEASED
+            per[tk]["released_at"] = alloc_n[tk].get("released_at")
             continue
         f255_sh = int(sz["shares"])
         price = _num(c.get("price"))
@@ -426,7 +444,9 @@ def apply_to_sizing(sizing, entry) -> dict:
     (entry-holds A2); `budget_exhausted` stays set so no consumer re-branches.
     A budget_exhausted entry cut by the remainder floor (`exhausted_by`
     "remainder_floor") likewise carries `budget_floor_held`, `budget_floor_shares`
-    (what the room would have bought) and `budget_full_shares` (its F-255 size)."""
+    (what the room would have bought) and `budget_full_shares` (its F-255 size).
+    One the owner released (`exhausted_by` "released") carries `budget_released`
+    and `budget_released_at`."""
     base = dict(sizing) if isinstance(sizing, dict) else {}
     status = (entry or {}).get("status")
     if not base or status in (None, PASSTHROUGH):
@@ -445,6 +465,9 @@ def apply_to_sizing(sizing, entry) -> dict:
             out["budget_floor_held"] = True
             out["budget_floor_shares"] = entry.get("floor_shares")
             out["budget_full_shares"] = entry.get("uncapped_shares")
+        elif entry.get("exhausted_by") == EXHAUSTED_BY_RELEASED:
+            out["budget_released"] = True
+            out["budget_released_at"] = entry.get("released_at")
         out["sizing_version"] = BUDGET_SIZING_VERSION
         return out
     old = base.get("shares")
