@@ -1013,6 +1013,10 @@ _GATE_FILES = {
     # BuyWindowSplit 1c (added 2026-12-05): what the one morning email tells the owner --
     # subject, inbox preview, Still Ready names, new-since tags, the dedup fingerprint.
     "stock_analyzer/morning_email.py",
+    # R3 CostOnlySig (added 2026-12-05, docs/plans/r3-overnight-caches.md): the holdings term of
+    # Home's Brief memo signature -- whether the memoised Brief still describes the book
+    # (incl. Avg Cost), so a wrong signature serves a stale sell/trim card as current.
+    "stock_analyzer/home_currency.py",
     # Added 2026-10-16 (docs/plans/shared-entry-check.md, chunk 2): the one
     # new-entry eligibility decision (stale / tone / macro / news / earnings)
     # that Grow Today and, from chunks 3-7, Watchlist/Analysis/email share.

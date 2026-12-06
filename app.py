@@ -128,6 +128,7 @@ from stock_analyzer.constants import SNAPTRADE_BALANCE_STALE_HOURS
 from stock_analyzer import broker_frame_view as _broker_frame_view
 from stock_analyzer import home_dock
 from stock_analyzer import home_dock_digest
+from stock_analyzer import home_currency   # R3 CostOnlySig: the Brief memo signature's holdings term carries Avg Cost + Asset Type
 from stock_analyzer import market_trend
 from stock_analyzer import playbook_trend_view
 from stock_analyzer import brief_chips
@@ -4543,7 +4544,7 @@ class _ScorecardOffline(Exception):
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _scorecard_compute(today_iso: str, asof_key: str, trades_sig: tuple):
+def _scorecard_compute(today_iso: str, asof_key: str, trades_sig: "str | None"):
     # today_iso / asof_key / trades_sig only key the cache; the loads happen here.
     _today = date.fromisoformat(today_iso)
     try:
@@ -7963,11 +7964,11 @@ if page == "🏠 Home":
     # keyed on, not on when it finished (Opus review round (b) C1).
     _sig_now = _now_et()
     _synth_sig = (
-        frozenset(
-            (str(_h.get("Ticker") or _h.get("ticker") or "").upper(),
-             float(_h.get("Shares") or _h.get("shares") or 0))
-            for _h in holdings
-        ),
+        # Ticker, shares, Avg Cost to the cent and Asset Type: a cost-basis-only correction
+        # (rebuild / statement import / rebaseline) rebuilds the Brief (R3 CostOnlySig).
+        home_currency.holdings_signature(holdings),
+        # Any republish bumps the coordination epoch, so the memo misses (R3 CostOnlySig).
+        _coord_epoch(),
         _today_et().isoformat(),
         frozenset(
             (str(_t).upper(), float((_v or {}).get("stop_price") or 0))
@@ -8044,10 +8045,11 @@ if page == "🏠 Home":
     _synth_hit = (_synth_cache is not None and _synth_cache.get("sig") == _synth_sig
                   and not _new_breach)
     if _synth_hit:
-        # A hit means holdings / shares / date / stops are unchanged, so this
-        # brief describes the CURRENT book: re-stamp its epoch (S-D C2). After a
-        # logged trade the epoch bumps and this stamp lags until Home rebuilds,
-        # so Analysis reads the add verdict as "unknown", not a stale "add".
+        # A hit means holdings (incl. Avg Cost) / shares / date / stops AND the
+        # coordination epoch are unchanged, so this brief describes the CURRENT book:
+        # re-stamp its epoch (S-D C2). After a logged trade the epoch bumps, the
+        # signature misses and Home rebuilds, so Analysis reads the add verdict as
+        # "unknown" until then, not a stale "add".
         _synth_cache["epoch"] = _coord_epoch()
         _b = _synth_cache["bundle"]
         alert_list         = _b["alert_list"]
@@ -9441,14 +9443,15 @@ if page == "🏠 Home":
     # never published one reports it absent rather than falsely fresh.
     #
     # The memo-HIT path does NOT republish _reduce_calls (it is written only on
-    # the MISS path), so it must not be stamped there. Normally a HIT implies
-    # the book is unchanged — `_synth_sig` carries the (ticker, shares)
-    # frozenset — but it does NOT carry avg cost, while the broker/screenshot
-    # recalc paths can bump the epoch on a cost-basis-only correction with
-    # shares unchanged. exit_advisor's gain-based tiers read entry cost, so
-    # _reduce_calls can genuinely be behind on exactly that path. Found in
-    # review: a single blanket stamp would have LAUNDERED that into a positive
-    # freshness claim, which is worse than the staleness it describes.
+    # the MISS path), so it must not be stamped there. A HIT now implies the book
+    # AND the epoch are unchanged: since R3 CostOnlySig `_synth_sig` carries the
+    # holdings with Avg Cost and Asset Type (home_currency.holdings_signature) plus
+    # `_coord_epoch()`, so a cost-basis-only correction (broker/screenshot recalc
+    # paths, shares unchanged) or any republish misses the memo. Before that the
+    # signature did not carry avg cost, exit_advisor's gain-based tiers read entry
+    # cost, and _reduce_calls could be behind on exactly that path; a single
+    # blanket stamp would have LAUNDERED that into a positive freshness claim.
+    # The exclusion below stays as the safe direction.
     # Scoped to Home-PRODUCED keys (2026-08-28): the registry now also carries
     # caches produced by 🎯 My Edge and 🧩 Intelligence, and stamping those here
     # would mark them current merely because Home ran — a freshness launder.
@@ -17850,15 +17853,11 @@ elif page == "🧾 Summary":
         if (_sc_snaps is not None and not _sc_snaps.empty
                 and "snapshot_date" in _sc_snaps.columns):
             _sc_asof_key = str(_sc_snaps["snapshot_date"].max())[:10]
-        # A newly logged trade changes (row count, max id) and so busts the cache.
+        # A logged OR edited trade changes the journal signature and so busts the cache
+        # ((row count, max id) missed an edit in place; R3 CostOnlySig). A missing frame
+        # signs None, the same key every run.
         _sc_tdf = st.session_state.get("trades_df")
-        _sc_trades_sig = (0, None)
-        if _sc_tdf is not None and not _sc_tdf.empty:
-            _sc_max_id = None
-            if "id" in _sc_tdf.columns:
-                _sc_max_id = pd.to_numeric(_sc_tdf["id"], errors="coerce").max()
-                _sc_max_id = None if pd.isna(_sc_max_id) else int(_sc_max_id)
-            _sc_trades_sig = (int(len(_sc_tdf)), _sc_max_id)
+        _sc_trades_sig = journal_match_view.journal_signature(_sc_tdf)
         try:
             _sc_res = _scorecard_compute(_sc_today_iso, _sc_asof_key, _sc_trades_sig)
         except _ScorecardOffline as _sc_off:
