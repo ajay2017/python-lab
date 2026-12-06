@@ -3744,8 +3744,12 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     _crit_by_ticker = held_news_check.critical_news_by_ticker(
         news_items or [], held_tickers, news_window_start_ts)
 
+    # A premortem card is a prompt, not a sell: it must not hide the name's critical-news
+    # card (R4 C6). Every other kind in `items` here (stop_breach, deterioration_exit /
+    # _trim, sell_signal) is a real reduce call and still owns the name.
+    _carded = {i["ticker"] for i in items if i.get("kind") not in _NON_SELL_ACT_KINDS}
     for ticker, _crit_items in _crit_by_ticker.items():
-        if ticker not in {i["ticker"] for i in items}:
+        if ticker not in _carded:
             pm = _port_rows(port_df, ticker)
             row = pm.iloc[0] if not pm.empty else {}
             _worst = _crit_items[0]
@@ -3874,6 +3878,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
 
     return _consolidate_act_today(items, port_df)
 
+
+# Act Today kinds whose `ticker` is NOT a name being sold. A `risk` card's ticker is an
+# attribution (sector_concentration's largest holding, which the conviction-ranked trim
+# plan may not trim at all); a `premortem_triggered` card is the investor's own "your exit
+# condition fired, what's changed?" prompt, never a sell. Neither may silence that name's
+# own deterioration Watch, negative-news Watch or critical-news card (R4 C6).
+_NON_SELL_ACT_KINDS = frozenset({"risk", "premortem_triggered"})
 
 # Kinds that represent a mechanical exit decision — these suppress softer
 # advisories (news monitors) on the same ticker; NOT the `risk` card (the sector
@@ -4104,7 +4115,13 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # higher-priority surface, instead of appearing as a Critical-News ACT here
     # AND a "no action today" WATCH below (the DELL split-brain). Mirrors the
     # act_today dedup that _grow_today already does.
-    _act_tickers = {str(a.get("ticker", "")).upper() for a in (act_today or [])}
+    # R4 C6: the `risk` attribution card and the premortem prompt are not sells
+    # (`_NON_SELL_ACT_KINDS`), so they leave this set; a real sell, critical news and
+    # macro still silence the Watches.
+    _act_sell_tickers = {
+        str(a.get("ticker", "")).upper() for a in (act_today or [])
+        if a.get("kind") not in _NON_SELL_ACT_KINDS
+    }
     # Tickers under a reduce call ON THAT NAME in Act Today: the reduce card
     # owns the sell decision, so the stop, earnings and weak-large sections below
     # defer to it (a full exit) or are folded into it (a partial reduce) instead of
@@ -4141,7 +4158,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     for d in (deterioration or []):
         if d.get("tier") != "WATCH":
             continue
-        if str(d["ticker"]).upper() in _act_tickers:
+        if str(d["ticker"]).upper() in _act_sell_tickers:
             continue
         # LadderPeakJournal: a peak on a fallback basis is disclosed on the WATCH card too.
         _watch_peak_note = sell_card_owner.peak_caveat(d.get("peak_basis"), d["ticker"])
@@ -4524,7 +4541,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # ACT and a news WATCH). Earnings WATCH (a distinct scheduled catalyst, e.g.
     # AVGO) is type "WATCH", so it does NOT suppress — genuinely different items
     # still coexist; only same-dimension/redundant info is collapsed.
-    _actioned = set(_act_tickers) | {
+    _actioned = set(_act_sell_tickers) | {
         str(it.get("ticker", "")).upper() for it in items
         if (it.get("action") or {}).get("type") != "WATCH"
     }
@@ -4855,7 +4872,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # Re-derive the full actioned set (incl. trim_ticker) and drop any redundant
     # negative-news WATCH. Only news-WATCH is removed (watch_kind=="news");
     # earnings/scheduled WATCHes are distinct catalysts and are preserved.
-    _actioned_final = set(_act_tickers)
+    _actioned_final = set(_act_sell_tickers)
     for _it in items:
         _ia = _it.get("action") or {}
         if _ia.get("type") == "WATCH":

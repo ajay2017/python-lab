@@ -95,12 +95,18 @@ def test_module_source_has_no_llm_client_import():
 def test_module_import_does_not_pull_in_anthropic():
     """Belt-and-suspenders: importing this module alone must not require the
     anthropic package to be installed (it has zero LLM dependency)."""
-    import importlib
+    import subprocess
     import sys
-    # Fresh reload to prove nothing anthropic-related sneaks in transitively.
-    if "stock_analyzer.portfolio_thesis" in sys.modules:
-        importlib.reload(sys.modules["stock_analyzer.portfolio_thesis"])
-    assert "anthropic" not in sys.modules
+    from pathlib import Path
+    # A fresh interpreter, not an in-process reload: under xdist another test on the same
+    # worker may already have imported `anthropic` (via stock_analyzer.llm), which made the
+    # old `"anthropic" not in sys.modules` check fail by test order alone.
+    code = ("import sys, stock_analyzer.portfolio_thesis; "
+            "sys.exit(1 if 'anthropic' in sys.modules else 0)")
+    res = subprocess.run([sys.executable, "-c", code],
+                         cwd=str(Path(__file__).resolve().parents[1]),
+                         capture_output=True, timeout=120)
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")[-2000:]
 
 
 # ── compose_thesis offline discipline ───────────────────────────────────────
