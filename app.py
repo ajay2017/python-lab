@@ -13442,15 +13442,27 @@ if page == "🏠 Home":
         # link for the rest of the day.
         _bt_today_iso = _today_et().isoformat()
         if st.session_state.get("_broken_thesis_tickers_date") != _bt_today_iso:
+            # ONE read feeds both the set and the review-day map (ThesisPartialDropStale:
+            # the weekly lane can drop part of a week's reviews and stay green, so the
+            # button says which day its verdict is from).
             try:
-                _bt_set = thesis_review_status.broken_tickers(
-                    db.load_thesis_reviews_or_none())
+                _bt_reviews = db.load_thesis_reviews_or_none()
+            except Exception:
+                _bt_reviews = None
+            try:
+                _bt_set = thesis_review_status.broken_tickers(_bt_reviews)
             except Exception:
                 _bt_set = None  # couldn't load or classify → offline, not "none broken"
+            try:
+                _bt_days = thesis_review_status.broken_review_days(_bt_reviews)
+            except Exception:
+                _bt_days = None  # the day label is cosmetic: the button just omits it
             st.session_state["_broken_thesis_tickers"] = _bt_set
+            st.session_state["_broken_thesis_days"] = _bt_days
             if st.session_state["_broken_thesis_tickers"] is not None:
                 st.session_state["_broken_thesis_tickers_date"] = _bt_today_iso
         _broken_thesis_tickers = _get_or_offline(st.session_state, "_broken_thesis_tickers")
+        _broken_thesis_days = _get_or_offline(st.session_state, "_broken_thesis_days")
 
         def _live_px_for(_lp_ticker):
             _lp = st.session_state.get("_live_prices", {}).get(_lp_ticker)
@@ -13730,9 +13742,12 @@ if page == "🏠 Home":
                 # Combined elevated card: when BROKEN thesis + TRIM/EXIT coincide,
                 # show a lightweight AI note link (core card is complete without it).
                 if _broken_thesis_tickers and str(_db_ticker).upper() in _broken_thesis_tickers:
+                    _db_bt_day = (_broken_thesis_days.get(str(_db_ticker).upper())
+                                  if _broken_thesis_days else None)
                     with _act_cols[2 if (_db_sell_shares or _db_mt_sh >= 1) else 1]:
                         if st.button(
-                            "🔴 Thesis broken — view AI note →",
+                            (f"🔴 Thesis broken (reviewed {_db_bt_day}) — view AI note →"
+                             if _db_bt_day else "🔴 Thesis broken — view AI note →"),
                             key=f"_db_act_ainote_{_db_ticker}_{_db_item['action'][:10]}",
                             width="content",
                         ):
@@ -17171,6 +17186,12 @@ elif page == "🧾 Summary":
     _sm_n_broken    = _sm_th_vals.get("n_broken", 0)
     _sm_n_reviewed  = _sm_th_vals.get("n_reviewed", 0)
     _sm_bad_names: list[str] = _sm_th_vals.get("bad_names", [])   # worst first
+    # "TICKER (reviewed Nov 22)": the weekly lane can drop part of a week's reviews
+    # and stay green, so a held-over verdict must not read as this week's.
+    _sm_bad_labels: list[str] = _sm_th_vals.get("bad_labels", _sm_bad_names)
+    _sm_th_oldest = _sm_th_vals.get("oldest_reviewed")
+    _sm_th_caption = (f"{_sm_n_reviewed} held name(s) reviewed"
+                      + (f", oldest review {_sm_th_oldest}" if _sm_th_oldest else ""))
 
     # Card #3 — Catalyst Watch. Reuses the SAME 24h process-wide
     # @st.cache_data(_cached_held_earnings_dates) call — same tickers_tuple
@@ -17567,18 +17588,18 @@ elif page == "🧾 Summary":
                     f"<div style='font-size:1.15em;font-weight:600;color:"
                     f"{'#ef4444' if _sm_n_broken else '#f59e0b'}'>{_sm_th_word}</div>"
                     f"<div style='color:#fbbf24;font-size:0.85em;font-weight:600;margin-top:3px'>"
-                    f"{_safe_html(' · '.join(_sm_bad_names[:4]))}"
-                    f"{' …' if len(_sm_bad_names) > 4 else ''}</div>",
+                    f"{_safe_html(' · '.join(_sm_bad_labels[:4]))}"
+                    f"{' …' if len(_sm_bad_labels) > 4 else ''}</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption(f"{_sm_n_reviewed} held name(s) reviewed")
+                st.caption(_sm_th_caption)
             else:
                 st.markdown(
                     "<div style='font-size:1.15em;font-weight:600;color:#22c55e'>"
                     "All intact</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption(f"{_sm_n_reviewed} held name(s) reviewed")
+                st.caption(_sm_th_caption)
             if st.button("→ AI Insights", key="sm_ph_thesis_btn", type="tertiary"):
                 st.session_state["_pending_page"] = "🧠 AI Insights"
                 st.rerun()

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from stock_analyzer.report_labels import generated_et_date
+
 UNCHECKED_ACT_NOTE = (
     "🩺 Thesis reviews couldn't be loaded this run, so a 🔴 Thesis broken link "
     "can't show on today's Brief cards. Check 🧠 AI Insights."
@@ -24,6 +26,25 @@ def latest_per_ticker(df: pd.DataFrame) -> pd.DataFrame:
     return out.drop_duplicates(subset="ticker")
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def review_day_label(reviewed_at) -> str | None:
+    """The ET day a review was saved, as "Nov 22" (no zero padding); None when
+    the timestamp can't be read. A naive value is UTC, as the DB stores it, so
+    a late-evening review reads as its ET day, not the next UTC day."""
+    return _label_from_iso(generated_et_date(reviewed_at))
+
+
+def _label_from_iso(iso: str) -> str | None:
+    """"2026-11-22" -> "Nov 22"; None for anything that isn't an ISO date."""
+    try:
+        return f"{_MONTHS[int(iso[5:7]) - 1]} {int(iso[8:10])}"
+    except (ValueError, IndexError):
+        return None
+
+
 def broken_tickers(df: pd.DataFrame | None) -> set[str] | None:
     """Tickers whose latest review is BROKEN; None when reviews unavailable."""
     if df is None:
@@ -32,6 +53,20 @@ def broken_tickers(df: pd.DataFrame | None) -> set[str] | None:
         return set()
     latest = latest_per_ticker(df)
     return set(latest.loc[latest["status"] == "BROKEN", "ticker"])
+
+
+def broken_review_days(df: pd.DataFrame | None) -> dict | None:
+    """{ticker: review_day_label} for tickers whose latest review is BROKEN.
+    Three-state like ``broken_tickers``: None = reviews unavailable, {} = none
+    broken. A label is None when that review's timestamp can't be read."""
+    if df is None:
+        return None
+    if df.empty:
+        return {}
+    latest = latest_per_ticker(df)
+    latest = latest[latest["status"] == "BROKEN"]
+    return {t: review_day_label(r)
+            for t, r in zip(latest["ticker"], latest["reviewed_at"])}
 
 
 def debrief_broken(df: pd.DataFrame | None, held_tickers) -> list[str] | None:
@@ -62,18 +97,31 @@ def held_summary(df: pd.DataFrame | None, held_tickers) -> dict | None:
     if df is None:
         return None
     if df.empty:
-        return {"n_reviewed": 0, "n_weakening": 0, "n_broken": 0, "bad_names": []}
+        return {"n_reviewed": 0, "n_weakening": 0, "n_broken": 0, "bad_names": [],
+                "bad_labels": [], "oldest_reviewed": None}
     held = {str(t).upper() for t in held_tickers}
     latest = latest_per_ticker(df)
     latest = latest[latest["ticker"].isin(held)]
     bad = latest[latest["status"].isin(["BROKEN", "WEAKENING"])]
     # "BROKEN" sorts before "WEAKENING"; stable keeps most-recent-first within.
     bad = bad.sort_values("status", kind="stable")
+    # The weekly lane can drop part of a week's reviews on an LLM failure and stay
+    # green, so a name's verdict may be an older review: carry each review's day.
+    bad_labels = []
+    for t, r in zip(bad["ticker"], bad["reviewed_at"]):
+        day = review_day_label(r)
+        bad_labels.append(f"{t} (reviewed {day})" if day else str(t))
+    # Oldest by ET calendar day (ISO strings sort by date); an unreadable stamp
+    # is skipped rather than guessed.
+    days = [d for d in (generated_et_date(r) for r in latest["reviewed_at"]) if d]
+    oldest = _label_from_iso(min(days)) if days else None
     return {
         "n_reviewed": len(latest),
         "n_weakening": int((latest["status"] == "WEAKENING").sum()),
         "n_broken": int((latest["status"] == "BROKEN").sum()),
         "bad_names": bad["ticker"].tolist(),
+        "bad_labels": bad_labels,
+        "oldest_reviewed": oldest,
     }
 
 
