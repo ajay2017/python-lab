@@ -16823,7 +16823,14 @@ elif page == "🧾 Summary":
     # protective items" — and the consumer must render "not computed" rather
     # than an all-clear.
     _sm_act_bucket = None
-    if _sm_daily_brief is None:
+    # R3 C4: the memo may predate a trade logged this session ("pre_trade": show its items
+    # but never the green box) or not be from today ("needs_home").
+    _sm_memo = st.session_state.get("_home_synth_cache")
+    _sm_memo_state = home_currency.memo_state(
+        st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
+    _sm_act_mode = home_currency.summary_act_mode(_sm_memo_state)
+    _sm_pre_trade = _sm_act_mode == "pre_trade"
+    if _sm_daily_brief is None or _sm_act_mode == "needs_home":
         st.info("Act Today needs today's Brief to be built first — visit 🏠 Home once this "
                 "session, then come back here.")
     elif _sm_brief_offline:
@@ -16836,6 +16843,9 @@ elif page == "🧾 Summary":
             "checked. Refresh Signals to retry."
         )
     else:
+        if _sm_pre_trade:
+            st.warning(home_currency.pre_trade_line(
+                _sm_memo.get("built_at") if isinstance(_sm_memo, dict) else None))
         from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT as _SM_STOP_REC_MARGIN
         _sm_act_view   = act_today_view(
             daily_brief      = _sm_daily_brief,
@@ -16877,20 +16887,23 @@ elif page == "🧾 Summary":
         elif _sm_bo_note:
             st.warning("⚠️ " + _sm_bo_note)   # replaces the green box, same as above
         elif not _sm_act_bucket:
-            with st.container(border=True, key="sm_act_clear"):
-                st.markdown(
-                    "<style>.st-key-sm_act_clear{"
-                    "background:#13201a;border-left:3px solid #22c55e !important}"
-                    "</style>",
-                    unsafe_allow_html=True,
-                )
-                _sm_act_col, _ = st.columns([6, 1], vertical_alignment="center")
-                with _sm_act_col:
+            # R3 C4: the green box only over a Brief built today at the current book; a
+            # pre-trade Brief shows the warning above and nothing here.
+            if _sm_act_mode == "normal":
+                with st.container(border=True, key="sm_act_clear"):
                     st.markdown(
-                        "🟢 <b style='color:#57d98a'>Nothing to act on today</b>"
-                        "<span style='color:#8b94a7;font-size:0.9em'> — you're clear</span>",
+                        "<style>.st-key-sm_act_clear{"
+                        "background:#13201a;border-left:3px solid #22c55e !important}"
+                        "</style>",
                         unsafe_allow_html=True,
                     )
+                    _sm_act_col, _ = st.columns([6, 1], vertical_alignment="center")
+                    with _sm_act_col:
+                        st.markdown(
+                            "🟢 <b style='color:#57d98a'>Nothing to act on today</b>"
+                            "<span style='color:#8b94a7;font-size:0.9em'> — you're clear</span>",
+                            unsafe_allow_html=True,
+                        )
         else:
             # Bucketed counts (2026-08-28). "Act Today (3)" told you an alarm was
             # ringing but not its nature — 3 protective EXITs and 3 WATCHes call
@@ -17496,6 +17509,16 @@ elif page == "🧾 Summary":
                         "see Act Today above</div>",
                         unsafe_allow_html=True,
                     )
+                elif _sm_pre_trade:
+                    # R3 C4: a Brief built before the holdings last changed is not evidence
+                    # about today's book, so no green "No protective calls".
+                    st.markdown(
+                        "<div style='font-size:1.15em;font-weight:600;color:#f59e0b'>"
+                        "Checked before your holdings last changed</div>"
+                        "<div style='color:#9ca3af;font-size:0.82em;margin-top:4px'>"
+                        "re-check on 🏠 Home</div>",
+                        unsafe_allow_html=True,
+                    )
                 else:
                     # Evidence-based green: the Brief WAS built and issued no
                     # protective call today.
@@ -18050,8 +18073,21 @@ elif page == "🧾 Summary":
                 _pth_bundle, _pth_acct_gate, _pth_reduce_calls,
                 engine_trust=_pth_engine_trust, today=_pth_today,
             )
-            if _pth_this_week is not None and not _pth_already_written_this_week:
+            # R3 C4: persist only a bundle from a Brief built today at the current book
+            # with `_reduce_calls` FRESH; a pre-trade bundle must not become this week's row.
+            _pth_memo_state = home_currency.memo_state(
+                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
+            _pth_reduce_fresh = (
+                coord_freshness.classify(
+                    st.session_state.get("_coord_stamps"), _coord_epoch(), "_reduce_calls")
+                == coord_freshness.FRESH)
+            if (_pth_this_week is not None and not _pth_already_written_this_week
+                    and home_currency.thesis_write_allowed(_pth_memo_state, _pth_reduce_fresh)):
                 db.save_portfolio_thesis(_pth_this_week)
+            elif _pth_this_week is not None and not _pth_already_written_this_week:
+                st.caption("This visit didn't save this week's portfolio record (🏠 Home's "
+                           "Brief predates your holdings change or isn't from today); a visit "
+                           "after Home re-checks will.")
 
             if _pth_this_week is not None:
                 _pth_history = db.load_portfolio_thesis(PORTFOLIO_THESIS_BASELINE_LOOKBACK_DAYS)
@@ -18518,6 +18554,11 @@ elif page == "📡 Signals & Advice":
             # sell check that couldn't run (a None Brief / items never clears).
             _sa_sc_items = sell_check_notice.items(_sa_brief)
             _sa_head = sell_check_notice.signals_head(_sa_head, _sa_sc_items, _sa_bstate)
+            # R3 C4: a green "clear" over a Brief built before the last trade (or not today)
+            # steps down to amber.
+            _sa_memo_state = home_currency.memo_state(
+                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
+            _sa_head = home_currency.signals_step_down(_sa_head, _sa_memo_state)
             if _sa_head["kind"] == "act":
                 st.error(_sa_head["text"])
             elif _sa_head["kind"] == "attention":
@@ -18553,6 +18594,8 @@ elif page == "📡 Signals & Advice":
             # 3C C6: with an unchecked sell check the green line steps down to neutral.
             _sa_na = sell_check_notice.no_alerts_note(
                 (_sa_na_kind, _sa_na_text), _sa_sc_items, _sa_head["kind"])
+            # R3 C4: no green all-clear over a Brief that isn't current (same Home build).
+            _sa_na = home_currency.signals_no_alerts_step_down(_sa_na, _sa_memo_state)
             (st.success if _sa_na["tone"] == "success" else st.info)(_sa_na["text"])
         else:
             _CAT_LABELS = {
@@ -48740,7 +48783,7 @@ elif page == "📖 User Guide":
                 """
 Once your trades are logged and reconciled (see *First run* above), your daily routine is short:
 
-1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today".
+1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today". Within the same day, after your holdings change on another page (a trade logged, deleted or imported, or a rebuild), 🧾 Summary's Act Today and Risk Posture and 📡 Signals' headline and no-alerts line don't go green on the Brief Home built before that change: they say it was checked before your holdings last changed until you open 🏠 Home again, and this visit doesn't save the weekly portfolio record.
 
 2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If a sell check couldn't run or read old data, a warning under the Act Today header names the holding or the check; on a day with no Act Today card the header itself turns amber (**"⚠️ Act Today — …"**, for example *stop check couldn't fully run*, *ANT has no stop*, *ANT couldn't be checked*, *exit check read old S&P 500 data* or *pre-commitment check couldn't run*): that is not an all-clear, so check those holdings at your broker. If the lane reads *"✅ Nothing to act on — you're set for today"*, still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done with decisions. Everything else is monitoring or standing quality work.
 

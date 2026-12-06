@@ -417,7 +417,8 @@ def test_signals_no_alerts_branch_reads_the_shared_note():
     # act_sell_mention.signals_no_alerts_note(_sa_sells), never a bare st.success.
     src = _src()
     at = src.index("elif not alert_list:")
-    seg = src[at:at + 600]
+    # 900 (was 600): R3 C4 adds a memo-currency step-down line before the render.
+    seg = src[at:at + 900]
     assert "act_sell_mention.signals_no_alerts_note(_sa_sells)" in seg
     # 3C C6: the shared note goes through sell_check_notice.no_alerts_note, which keeps the
     # base tone (success / info) and steps the green one down to neutral (st.info).
@@ -425,6 +426,9 @@ def test_signals_no_alerts_branch_reads_the_shared_note():
             '_sa_sc_items, _sa_head["kind"])') in seg
     assert '(st.success if _sa_na["tone"] == "success" else st.info)(_sa_na["text"])' in seg
     assert 'st.success("✅ No active alerts' not in seg
+    # R3 C4: the memo-currency step-down runs before the render.
+    assert (seg.index("home_currency.signals_no_alerts_step_down(_sa_na, _sa_memo_state)")
+            < seg.index('(st.success if _sa_na["tone"]'))
 
 
 def test_signals_checklist_never_says_reduce_now():

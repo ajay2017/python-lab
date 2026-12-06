@@ -249,3 +249,101 @@ def not_loaded_reason(expired_from, now):
                 "— open Home to load them again.")
     return (f"Your holdings were last loaded at {_clock_label(at)}, before today's open "
             "— open Home to load them again.")
+
+
+# ═════════════ R3 C4: memo currency on the all-clear and DB-write surfaces ═════
+def memo_state(memo, today_iso, epoch) -> str:
+    """Is Home's Brief memo (`_home_synth_cache`) still the Brief for today's book?
+    "absent": no memo (None / not a dict). "other_day": its "date" is missing or not
+    `today_iso`. "book_changed": its "epoch" is missing, not an int (a bool is not one) or
+    not `epoch`, so a trade / import / rebaseline was published after it was built.
+    "current": built today at the current epoch. The date is checked first, so a dated
+    memo with no epoch is "book_changed", never "current"."""
+    if not isinstance(memo, dict):
+        return "absent"
+    if memo.get("date") != today_iso:
+        return "other_day"
+    e = memo.get("epoch")
+    if isinstance(e, bool) or not isinstance(e, int) or e != epoch:
+        return "book_changed"
+    return "current"
+
+
+def summary_act_mode(state) -> str:
+    """How Summary's Act Today renders for a `memo_state`. "normal": today's rendering,
+    the green "Nothing to act on" box allowed. "pre_trade": show the items but never the
+    green box. "needs_home": the "Act Today needs today's Brief" line. An unknown state
+    fails closed to "needs_home"."""
+    if state == "current":
+        return "normal"
+    if state == "book_changed":
+        return "pre_trade"
+    return "needs_home"
+
+
+def _built_clock(built_at) -> "str | None":
+    """"14:05" -> "2:05 PM"; None when it is not an "H:MM" / "HH:MM" 24-hour clock."""
+    if not isinstance(built_at, str):
+        return None
+    parts = built_at.strip().split(":")
+    if len(parts) != 2 or not all(p.isdigit() and p.isascii() for p in parts):
+        return None
+    if len(parts[1]) != 2 or not 1 <= len(parts[0]) <= 2:
+        return None
+    h, m = int(parts[0]), int(parts[1])
+    if h > 23 or m > 59:
+        return None
+    return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def pre_trade_line(built_at) -> str:
+    """The line Summary shows over its Act Today items when the Brief was built before the
+    holdings last changed (a logged / deleted / imported trade or a rebuild bumps the
+    epoch, so "trade" alone would overclaim). `built_at` is the memo's ET "%H:%M"; an unreadable one drops the
+    parenthesis. Plain text: no HTML, no `$`."""
+    clock = _built_clock(built_at)
+    when = f" (🏠 Home's Brief from {clock})" if clock else ""
+    return (f"Checked before your holdings last changed{when} — "
+            "open 🏠 Home to re-check against your current holdings.")
+
+
+def thesis_write_allowed(state, reduce_fresh) -> bool:
+    """The weekly State-of-Portfolio row is saved only from a Brief built today at the
+    current epoch AND with `_reduce_calls` classified FRESH. Anything else (including a
+    non-bool `reduce_fresh`) is False: a pre-trade bundle is never persisted as this
+    week's record."""
+    return state == "current" and reduce_fresh is True
+
+
+def signals_step_down(head, state):
+    """A Signals "clear" headline over a Brief that is not current steps down to
+    "unchecked" (rendered amber, never green). Every other kind, and any head over a
+    "current" memo, is returned unchanged. `note` is kept."""
+    if (state == "current" or not isinstance(head, dict)
+            or head.get("kind") != "clear"):
+        return head
+    why = ("was built before your holdings last changed" if state == "book_changed"
+           else "isn't built for today")
+    out = dict(head)
+    out["kind"] = "unchecked"
+    out["text"] = f"Nothing flagged — but 🏠 Home's Brief {why}. Open 🏠 Home to re-check."
+    return out
+
+
+def signals_no_alerts_step_down(note, state):
+    """📡 Signals' no-alerts line (`sell_check_notice.no_alerts_note` output, a dict with
+    "tone" / "text") over a Brief that is not current: a "success" tone (the green "No
+    active alerts — portfolio is within normal parameters.") steps down to a neutral
+    "info" line, since `_alert_list_cache` describes the same Home build as the Brief
+    (Opus C4 review B1). Every other tone, and any note over a "current" memo, is
+    returned unchanged."""
+    if (state == "current" or not isinstance(note, dict)
+            or note.get("tone") != "success"):
+        return note
+    why = ("which predates your latest holdings change" if state == "book_changed"
+           else "which isn't built for today")
+    out = dict(note)
+    out["tone"] = "info"
+    out["text"] = (f"No active alerts in 🏠 Home's last check, {why}. "
+                   "Open 🏠 Home to re-check.")
+    return out

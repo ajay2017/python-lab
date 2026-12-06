@@ -163,3 +163,142 @@ def test_not_loaded_state_names_why_through_not_loaded_reason():
     assert "home_currency.not_loaded_reason" in calls
     src = ast.unparse(fn)
     assert "_snapshot_expired_from" in src
+
+
+# ═════════════ R3 C4 Memo currency wiring (AST on app.py, both ends) ═════════
+def _parents():
+    out = {}
+    for p in ast.walk(_tree()):
+        for c in ast.iter_child_nodes(p):
+            out[c] = p
+    return out
+
+
+def _ancestors_in_body(node, parents):
+    """The `If` ancestors whose BODY (not orelse) contains `node`."""
+    out, cur = [], node
+    while cur in parents:
+        par = parents[cur]
+        if isinstance(par, ast.If) and cur in par.body:
+            out.append(par)
+        cur = par
+    return out
+
+
+def _memo_state_assigns():
+    return [n for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
+            and "home_currency.memo_state(" in ast.unparse(n.value)]
+
+
+def test_memo_state_is_computed_from_the_memo_the_date_and_the_epoch():
+    a = _memo_state_assigns()
+    assert len(a) >= 3, "Summary Act Today, the thesis write and Signals each compute it"
+    for n in a:
+        src = ast.unparse(n.value)
+        assert "st.session_state.get('_home_synth_cache')" in src
+        assert "_today_et().isoformat()" in src
+        assert "_coord_epoch()" in src
+
+
+def test_thesis_save_sits_only_under_thesis_write_allowed():
+    saves = [n for n in ast.walk(_tree()) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == "db.save_portfolio_thesis"]
+    assert len(saves) == 1
+    par = _parents()
+    guards = [i for i in _ancestors_in_body(saves[0], par)
+              if "home_currency.thesis_write_allowed(" in ast.unparse(i.test)]
+    assert guards, "db.save_portfolio_thesis( must be inside an if calling thesis_write_allowed("
+    test_src = ast.unparse(guards[0].test)
+    assert "_pth_this_week is not None" in test_src
+    assert "_pth_already_written_this_week" in test_src
+
+
+def test_thesis_write_inputs_are_the_memo_state_and_the_reduce_freshness():
+    fn_calls = [n for n in ast.walk(_tree()) if isinstance(n, ast.Call)
+                and ast.unparse(n.func) == "home_currency.thesis_write_allowed"]
+    assert len(fn_calls) == 1
+    assert [ast.unparse(a) for a in fn_calls[0].args] == ["_pth_memo_state", "_pth_reduce_fresh"]
+    fresh = next(n for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == "_pth_reduce_fresh" for t in n.targets))
+    src = ast.unparse(fresh.value)
+    assert "coord_freshness.classify(" in src and "'_reduce_calls'" in src
+    assert "_coord_epoch()" in src and "coord_freshness.FRESH" in src
+
+
+def test_unsaved_week_caption_is_shown_when_the_write_is_held_back():
+    src = _tree_src()
+    assert "This visit didn't save this week's portfolio record" in src
+
+
+def _tree_src():
+    return (ROOT / "app.py").read_text(encoding="utf-8")
+
+
+def test_green_act_today_box_is_only_reachable_in_normal_mode():
+    boxes = [n for n in ast.walk(_tree()) if isinstance(n, ast.With)
+             and 'key="sm_act_clear"' in ast.unparse(n.items[0]).replace("'", '"')]
+    assert len(boxes) == 1
+    par = _parents()
+    anc = _ancestors_in_body(boxes[0], par)
+    assert any("_sm_act_mode" in ast.unparse(i.test) and "'normal'" in ast.unparse(i.test)
+               for i in anc), "sm_act_clear must sit under an if requiring _sm_act_mode == 'normal'"
+
+
+def test_summary_act_today_branches_on_the_mode():
+    src = _tree_src()
+    assert "_sm_act_mode = home_currency.summary_act_mode(_sm_memo_state)" in src
+    # needs_home keeps the existing info line; the old `_sm_daily_brief is None` case too
+    assert "_sm_daily_brief is None or _sm_act_mode == \"needs_home\"" in src
+    # pre_trade shows the line at the top of the section, built from the memo's built_at
+    assert "home_currency.pre_trade_line(" in src
+    assert "_sm_pre_trade" in src
+
+
+def test_signals_applies_the_step_down_after_signals_head_and_before_rendering():
+    assigns = [n for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_sa_head" for t in n.targets)]
+    by_src = {ast.unparse(n.value): n.lineno for n in assigns}
+    head = by_src["sell_check_notice.signals_head(_sa_head, _sa_sc_items, _sa_bstate)"]
+    down = by_src["home_currency.signals_step_down(_sa_head, _sa_memo_state)"]
+    render = next(n.lineno for n in ast.walk(_tree()) if isinstance(n, ast.If)
+                  and ast.unparse(n.test) == "_sa_head['kind'] == 'act'")
+    assert head < down < render
+
+
+
+# ── both-ends pins added after the Opus C4 review (NB3) ──────────────────────
+def _ifs_with_test(src):
+    return [n for n in ast.walk(_tree()) if isinstance(n, ast.If) and ast.unparse(n.test) == src]
+
+
+def test_pre_trade_line_is_shown_only_inside_if_sm_pre_trade():
+    calls = [n for n in ast.walk(_tree()) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == "home_currency.pre_trade_line"]
+    assert len(calls) == 1
+    anc = _ancestors_in_body(calls[0], _parents())
+    assert any(ast.unparse(i.test) == "_sm_pre_trade" for i in anc)
+
+
+def test_zone4_green_no_protective_calls_is_the_else_of_elif_sm_pre_trade():
+    # two `if _sm_pre_trade` nodes: the Act Today warning and Zone 4's elif
+    (pre,) = [i for i in _ifs_with_test("_sm_pre_trade")
+              if "Checked before your holdings last changed" in ast.unparse(i.body)]
+    assert "Checked before your holdings last changed" in ast.unparse(pre.body[-1])
+    assert "No protective calls" not in ast.unparse(pre.body)
+    assert "No protective calls" in ast.unparse(pre.orelse)
+    # the green label appears nowhere else on the page
+    greens = [n for n in ast.walk(_tree()) if isinstance(n, ast.Constant)
+              and isinstance(n.value, str) and "No protective calls</div>" in n.value]
+    assert len(greens) == 1
+
+
+def test_signals_no_alerts_line_steps_down_before_rendering():
+    assigns = [n for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_sa_na" for t in n.targets)]
+    src = [(ast.unparse(n.value), n.lineno) for n in assigns]
+    note = next(l for v, l in src if v.startswith("sell_check_notice.no_alerts_note("))
+    down = next(l for v, l in src
+                if v == "home_currency.signals_no_alerts_step_down(_sa_na, _sa_memo_state)")
+    render = next(n.lineno for n in ast.walk(_tree()) if isinstance(n, ast.Expr)
+                  and "_sa_na['tone'] == 'success'" in ast.unparse(n))
+    assert note < down < render
