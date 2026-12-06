@@ -22,6 +22,7 @@ int-truncated "Shares".
                                          it can't be read)
   card_line(entry, ticker, kind, ...)    the card's line, or None
   item_has_size(item)                    does the Act card print a share count of its own?
+  review_card_line(item, tmap, ...)      the same line for a Review trim in the Act bucket
   unprotected(tmap) / unprotected_lines  the Robinhood-only positions and their sentences
   no_trade_note(tmap)                    the empty-state line that replaces "you're set"
   no_trade_header(tmap)                  the Act Today header on such a day (amber)
@@ -255,6 +256,72 @@ def item_has_size(item) -> bool:
         return False
     except Exception:
         return False
+
+
+# ── a Review trim in the Act bucket (R4 C4) ──────────────────────────────────
+
+# The Review action types that land in the Act Today bucket. Asserted equal to
+# `decision_bucket._ACT_REVIEW_TYPES` in a test, so a new Act review type can't skip the line.
+REVIEW_TRIM_TYPES = frozenset({"TRIM_TO_TARGET", "TRIM_AND_TIGHTEN", "PROTECTIVE_TRIM"})
+
+# TRIM_TO_TARGET and TRIM_AND_TIGHTEN are sized off the journal's share count (a weight or a
+# fraction of the shares), so they take the partial wording of an Act `deterioration_trim`
+# ("This size is from your journal's N shares; ..."). Any PARTIAL_KINDS member reads the
+# same; one is named so that text stays decided in `card_line`.
+_REVIEW_LINE_KIND = "deterioration_trim"
+
+# A PROTECTIVE_TRIM is NOT journal-share-sized: `macro_trim_target.size_trim` sizes it as a
+# dollar slice of the book (portfolio value x reduction pp / price), so "this size is from
+# your journal's N shares ... the size follows" would be a false cause. It gets a neutral
+# dated line that names the ticker (a macro card's title is the event, not the name).
+_DOLLAR_SIZED_REVIEW_TYPES = frozenset({"PROTECTIVE_TRIM"})
+
+
+def _neutral_review_line(entry, subject, fmt) -> str | None:
+    """"Robinhood showed 2 shares of AAA, your journal 6 (at Fri Nov 27, 4:15 PM ET)." (or
+    "no shares of AAA"); no claim about where the size came from. Same states, count
+    formatter and time text as `card_line`; None for a Robinhood-only or malformed entry."""
+    if not isinstance(entry, dict):
+        return None
+    case = entry.get("case")
+    if case not in (CASE_RH_MORE, CASE_RH_LESS, CASE_RH_NONE):
+        return None
+    rh, book = _num(entry.get("rh")), _num(entry.get("book"))
+    if rh is None or book is None:
+        return None
+    rh_words = ("no shares" if case == CASE_RH_NONE
+                else f"{_count(rh, fmt)} {_shares_word(rh, fmt)}")
+    return (f"Robinhood showed {rh_words} of {subject}, your journal "
+            f"{_count(book, fmt)} ({_when(entry)}).")
+
+
+def review_card_line(item, tmap, *, fmt=None) -> str | None:
+    """The line a Review trim card in the Act bucket carries about Robinhood's count, or None.
+
+    `item` is a Review item (`_source` "review"): the subject is `action.trim_ticker` when
+    present (a PROTECTIVE_TRIM carries `ticker` None), else `ticker`. TRIM_TO_TARGET and
+    TRIM_AND_TIGHTEN are journal-sized: sized (`action.trim_shares` at least 1) picks "This
+    size is from your journal's N shares ..." over `card_line`'s neutral form. A
+    PROTECTIVE_TRIM is dollar-sized, so it gets the neutral line naming the ticker whatever
+    its `trim_shares`. WATCH, TIGHTEN_ONLY and any type outside `REVIEW_TRIM_TYPES` give
+    None, as does a `tmap` that is None or {} (not checked / no mismatch: the Act card is the
+    same), a subject with no entry, and any malformed input. The time text is `card_line`'s."""
+    try:
+        if not isinstance(item, dict) or not isinstance(tmap, dict) or not tmap:
+            return None
+        action = item.get("action")
+        if not isinstance(action, dict) or action.get("type") not in REVIEW_TRIM_TYPES:
+            return None
+        subject = _norm(action.get("trim_ticker") or item.get("ticker"))
+        if not subject:
+            return None
+        if action.get("type") in _DOLLAR_SIZED_REVIEW_TYPES:
+            return _neutral_review_line(tmap.get(subject), subject, fmt)
+        n = _num(action.get("trim_shares"))
+        return card_line(tmap.get(subject), subject, _REVIEW_LINE_KIND,
+                         has_size=n is not None and n >= 1, fmt=fmt)
+    except Exception:
+        return None
 
 
 # ── Robinhood-only positions (no stop, ladder or risk-off check runs on them) ─

@@ -6,7 +6,8 @@ The card fires above `SECTOR_REDUCE_TRIGGER` (decided in
 not a cap and not a "reduce by" call (owner decision 2026-11-03, option a), and
 it must never contradict the detector the Brief uses: the Risk Advisor's
 `sector_concentration` rec (top sector only, on the basis `gate_denom` sets, equity today (G-19: `_acct_f` = 1.0)). `card_state`
-decides which band the card is in from that rec, so a risk rec that is HIGH
+decides which band the card is in from that rec (R4 C5: a second sector, one the
+rec doesn't name, is banded from its own weight), so a risk rec that is HIGH
 while the card's own pct is under `SECTOR_CEILING` still defers (only reachable
 if `gate_denom` ever moves off equity).
 The app's real sector levels: `SECTOR_ELEVATED` (Risk Analysis lists the largest
@@ -21,7 +22,9 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer.constants import SECTOR_CEILING, SECTOR_ELEVATED, SECTOR_REDUCE_TRIGGER
+from stock_analyzer.constants import (
+    SECTOR_CEILING, SECTOR_ELEVATED, SECTOR_REDUCE_TRIGGER, UNCLASSIFIED_SECTOR,
+)
 from stock_analyzer.score_text import composite_score_text
 
 
@@ -58,12 +61,24 @@ def card_state(rec: dict, risk_recs) -> dict:
 
     `risk_recs` is the published `_risk_advisor_recs_cache` read with
     `util.get_or_offline` (None = couldn't check). Returns
-    {"band": "early"|"elevated"|"hard_cap"|"unchecked", "show_size": bool,
+    {"band": "early"|"elevated"|"hard_cap"|"elevated_unplanned"|
+     "over_cap_unplanned"|"unchecked", "show_size": bool,
      "pointer": short text for the right-hand slot or None}.
-    Only the "early" band (no matching risk rec) shows a size of its own.
+    The "early" and "elevated_unplanned" bands (no matching risk rec) show a size
+    of their own.
+
+    R4 C5: the Risk Advisor emits a `sector_concentration` rec for the TOP sector
+    only. When a rec names a DIFFERENT sector and none names this card's, this card
+    is a second sector and is banded from its own `current_pct` (the gate basis):
+    at SECTOR_CEILING "over_cap_unplanned", at SECTOR_ELEVATED "elevated_unplanned",
+    else "early". Today's Brief and Risk Analysis plan no trim for it either way.
+    An unreadable pct reads "unchecked" (a failed read is never an all-clear). The
+    UNCLASSIFIED_SECTOR ("Other") bucket is outside every real-sector cap check, so
+    it is never banded from its weight and stays "early".
     """
     if risk_recs is None:
         return {"band": "unchecked", "show_size": False, "pointer": None}
+    other_sector_seen = False
     for r in risk_recs:
         if not isinstance(r, dict) or r.get("type") != "sector_concentration":
             continue
@@ -73,12 +88,21 @@ def card_state(rec: dict, risk_recs) -> dict:
             # say so rather than assume it is about another sector.
             return {"band": "unchecked", "show_size": False, "pointer": None}
         if rs != rec.get("sector"):
+            other_sector_seen = True
             continue
         if r.get("priority") == "HIGH":
             return {"band": "hard_cap", "show_size": False,
                     "pointer": "See 🏠 Today's Brief"}
         return {"band": "elevated", "show_size": False,
                 "pointer": "See 🔗 Risk Analysis"}
+    if other_sector_seen and rec.get("sector") != UNCLASSIFIED_SECTOR:
+        if not _finite(rec.get("current_pct")):
+            return {"band": "unchecked", "show_size": False, "pointer": None}
+        pct = float(rec["current_pct"])
+        if pct >= SECTOR_CEILING:
+            return {"band": "over_cap_unplanned", "show_size": False, "pointer": None}
+        if pct >= SECTOR_ELEVATED:
+            return {"band": "elevated_unplanned", "show_size": True, "pointer": None}
     return {"band": "early", "show_size": True, "pointer": None}
 
 
@@ -91,15 +115,23 @@ def body(rec: dict, state: dict) -> str:
     if band == "elevated":
         return ("🔗 Risk Analysis lists this sector as elevated, with its own "
                 "trim plan (Risk Action Plan).")
+    if band == "over_cap_unplanned":
+        return (f"This sector is over the {SECTOR_CEILING:.0f}% cap. Today's Brief "
+                "sizes a trim only for your largest sector, so this card gives no size.")
+    if band == "elevated_unplanned":
+        return (f"This sector is above the {SECTOR_ELEVATED:.0f}% warning level. "
+                f"🔗 Risk Analysis (and, from {SECTOR_CEILING:.0f}%, Today's Brief) plans "
+                "a trim only for your largest sector, so the trim size on this card is "
+                "its own estimate, not an Act Today call.")
     if band == "unchecked":
         return ("The app's sector check couldn't be read this session, so this "
                 "card can't say how urgent it is.")
     parts = [
-        f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists your largest sector "
-        "as elevated and Grow Today warns before adding to it; at "
-        f"{SECTOR_CEILING:.0f}% Today's Brief makes it an Act Today trim and new "
-        "buys in it are blocked. This is an early heads-up. Awareness only, no "
-        "action required.",
+        f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists the largest sector "
+        "as elevated and Grow Today warns before adding to a sector at that level; at "
+        f"{SECTOR_CEILING:.0f}% Today's Brief makes the largest sector an Act Today "
+        "trim and new buys in a sector that size are blocked. This is an early "
+        "heads-up. Awareness only, no action required.",
     ]
     n = rec.get("n_holdings")
     if isinstance(n, int) and n >= 2:

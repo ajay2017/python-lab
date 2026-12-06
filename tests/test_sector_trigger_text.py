@@ -1,14 +1,19 @@
 """SecTrig: the Diversification Advisor's sector REDUCE card is an early
 awareness signal at SECTOR_REDUCE_TRIGGER, sized back UNDER it."""
+import ast
 import re
+from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from stock_analyzer import sector_trigger_text as stt
 from stock_analyzer.constants import (
     POSITION_AT_RISK_GAP_PCT, SECTOR_CEILING, SECTOR_ELEVATED, SECTOR_REDUCE_TRIGGER,
+    UNCLASSIFIED_SECTOR,
 )
 from stock_analyzer.portfolio import diversification_recommendations
+from tests._ast_cache import parse_file_cached
 
 
 def _recs(sector_wt, gap=2.0, weak_weight=8.0, value=100_000.0, weak_score=57.0):
@@ -94,9 +99,10 @@ def test_text_makes_no_sector_cap_claim_and_no_dollar_pair():
         assert "**" not in t
     assert "20% diversification trigger" in stt.title(r)
     b = stt.body(r, EARLY)
-    assert f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists your largest sector as elevated" in b
-    assert "Grow Today warns before adding to it" in b
-    assert f"at {SECTOR_CEILING:.0f}% Today's Brief makes it an Act Today trim and new buys in it are blocked" in b
+    assert f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists the largest sector as elevated" in b
+    assert "Grow Today warns before adding to a sector at that level" in b
+    assert (f"at {SECTOR_CEILING:.0f}% Today's Brief makes the largest sector an Act Today trim "
+            "and new buys in a sector that size are blocked") in b
     assert "Today's Brief flags a sector" not in b
     assert "Names in one sector often move together on the same news." in b
     # every "$" in markdown prose is escaped; the metric value is plain
@@ -194,3 +200,126 @@ def test_risk_advisor_rec_names_its_sector():
     from stock_analyzer import concentration_recs   # the sector rec moved here (sell-check 3C C1)
     src = inspect.getsource(concentration_recs)
     assert '"sector":   top_sec' in src
+
+
+# ───────────── R4 C5: a SECOND sector is banded from its own weight ─────────────
+# concentration_recs emits a sector_concentration rec for the TOP sector only, so a
+# second sector at 28% / 40% used to read "early heads-up, no action required".
+_APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
+
+
+def _card(pct, sector="Financials"):
+    return {"sector": sector, "current_pct": pct, "n_holdings": 2,
+            "reduce_dollars": 1500.0, "weakest_tickers": []}
+
+
+@pytest.mark.parametrize("priority", ["HIGH", "MEDIUM"])
+def test_second_sector_bands_from_its_own_weight(priority):
+    recs = [_risk(priority, "Technology")]
+    st = stt.card_state(_card(SECTOR_ELEVATED - 0.1), recs)
+    assert st == {"band": "early", "show_size": True, "pointer": None}
+    for pct in (SECTOR_ELEVATED, SECTOR_CEILING - 0.1):
+        st = stt.card_state(_card(pct), recs)
+        assert st == {"band": "elevated_unplanned", "show_size": True, "pointer": None}, pct
+    st = stt.card_state(_card(SECTOR_CEILING), recs)
+    assert st == {"band": "over_cap_unplanned", "show_size": False, "pointer": None}
+    st = stt.card_state(_card(SECTOR_CEILING + 5), recs)
+    assert st["band"] == "over_cap_unplanned" and st["show_size"] is False
+
+
+def test_no_sector_rec_at_all_keeps_early_whatever_the_weight():
+    assert stt.card_state(_card(22.0), [])["band"] == "early"
+    assert stt.card_state(_card(22.0), [{"type": "beta", "priority": "HIGH"}])["band"] == "early"
+    # no rec names ANY sector, so there is no "other sector" to band against
+    assert stt.card_state(_card(40.0), [])["band"] == "early"
+
+
+def test_second_sector_unreadable_pct_reads_unchecked_not_early():
+    # A failed read of the card's own weight must never read as an awareness-only all-clear.
+    recs = [_risk("HIGH", "Technology")]
+    for bad in (None, float("nan"), float("inf"), "n/a"):
+        st = stt.card_state(_card(bad), recs)
+        assert st == {"band": "unchecked", "show_size": False, "pointer": None}, bad
+    # with no sector rec at all the old behaviour stands
+    assert stt.card_state(_card(None), [])["band"] == "early"
+
+
+def test_other_bucket_is_never_banded_from_its_weight():
+    # "Other" is deliberately outside every real-sector cap check, so it never reads
+    # "over the cap" or "its own estimate": it stays on the early path.
+    recs = [_risk("HIGH", "Technology")]
+    for pct in (SECTOR_ELEVATED - 0.1, SECTOR_ELEVATED + 3, SECTOR_CEILING, SECTOR_CEILING + 5):
+        st = stt.card_state(_card(pct, UNCLASSIFIED_SECTOR), recs)
+        assert st == {"band": "early", "show_size": True, "pointer": None}, pct
+    assert stt.card_state(_card(None, UNCLASSIFIED_SECTOR), recs)["band"] == "early"
+
+
+def test_unchecked_cases_unchanged_by_the_second_sector_rule():
+    assert stt.card_state(_card(40.0), None)["band"] == "unchecked"
+    unnamed = [{"type": "sector_concentration", "priority": "HIGH"}]
+    assert stt.card_state(_card(40.0), unnamed)["band"] == "unchecked"
+    # an unnamed rec after a different-sector rec still reads unchecked
+    assert stt.card_state(_card(40.0), [_risk("HIGH", "Technology")] + unnamed)["band"] == "unchecked"
+
+
+def test_own_sector_rec_wins_over_weight_banding():
+    st = stt.card_state(_card(40.0, "Technology"), [_risk("HIGH", "Technology")])
+    assert st["band"] == "hard_cap" and st["pointer"] == "See 🏠 Today's Brief"
+    st = stt.card_state(_card(26.0, "Technology"), [_risk("MEDIUM", "Technology")])
+    assert st["band"] == "elevated" and st["pointer"] == "See 🔗 Risk Analysis"
+    # own sector later in the list than a different one: still its own rec
+    st = stt.card_state(_card(40.0, "Technology"),
+                        [_risk("HIGH", "Financials"), _risk("HIGH", "Technology")])
+    assert st["band"] == "hard_cap"
+
+
+def test_new_band_bodies_exact_text():
+    over = stt.body(_card(40.0), stt.card_state(_card(40.0), [_risk("HIGH", "Technology")]))
+    assert over == (f"This sector is over the {SECTOR_CEILING:.0f}% cap. Today's Brief sizes a "
+                    "trim only for your largest sector, so this card gives no size.")
+    elev = stt.body(_card(28.0), stt.card_state(_card(28.0), [_risk("HIGH", "Technology")]))
+    assert elev == (f"This sector is above the {SECTOR_ELEVATED:.0f}% warning level. "
+                    f"🔗 Risk Analysis (and, from {SECTOR_CEILING:.0f}%, Today's Brief) plans a "
+                    "trim only for your largest sector, so the trim size on this card is its "
+                    "own estimate, not an Act Today call.")
+    for t in (over, elev):
+        assert "**" not in t and "$-" not in t
+        assert not re.search(r"(?<!\\)\$", t)
+        assert "awareness only" not in t.lower() and "early heads-up" not in t
+
+
+def test_early_body_does_not_claim_your_largest_sector():
+    early = {"band": "early", "show_size": True, "pointer": None}
+    b = stt.body(_card(22.0), early)
+    assert "your largest sector" not in b
+    assert "early heads-up" in b and "Awareness only, no action required" in b
+    assert f"From {SECTOR_ELEVATED:.0f}%" in b and f"at {SECTOR_CEILING:.0f}%" in b
+    # still true for the single-sector / largest-sector case: it names the largest sector
+    assert "the largest sector" in b
+
+
+def test_no_body_has_a_negative_dollar_or_bold_marker():
+    rec = _card(40.0)
+    for st in (
+        {"band": "early", "show_size": True, "pointer": None},
+        {"band": "elevated", "show_size": False, "pointer": None},
+        {"band": "hard_cap", "show_size": False, "pointer": None},
+        {"band": "unchecked", "show_size": False, "pointer": None},
+        {"band": "elevated_unplanned", "show_size": True, "pointer": None},
+        {"band": "over_cap_unplanned", "show_size": False, "pointer": None},
+    ):
+        b = stt.body(rec, st)
+        assert "$-" not in b and "**" not in b, st["band"]
+
+
+def test_signals_render_site_calls_both_ends():
+    # No test imports app.py: pin that the Signals sector card still decides the band
+    # with card_state and words it with body (both ends, on the same module alias).
+    calls = {"card_state": 0, "body": 0}
+    for node in ast.walk(parse_file_cached(_APP_PATH)):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "_sector_trigger_text"
+                and node.func.attr in calls):
+            calls[node.func.attr] += 1
+    assert calls["card_state"] >= 1 and calls["body"] >= 1, calls
