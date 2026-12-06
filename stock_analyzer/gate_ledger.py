@@ -317,12 +317,14 @@ def build_watchlist_suppression_rows(
 
     `now_et` (tz-aware, the caller's ET clock; entry-holds Batch A1, the
     WatchlistPreOpenFirstWriter precedent): on an NYSE trading day, before that day's
-    open, a G-37 (`entry_trend`) row is NOT written -- a pre-open page visit built its
-    card from the prior session's data and the 09:45 cron owns the day's row. Only
-    `entry_trend` is dropped; G-28 / G-29 and the fit kinds are untouched (named
-    siblings of the same pre-open gap). At or after the open, on a weekend or a holiday,
-    and for None (every other caller) nothing changes. A naive `now_et` is a caller bug
-    and raises ValueError.
+    open, NO row of any kind is written (G-05/06/13 fit downgrades, G-28 / G-29 /
+    G-37 holds) -- a pre-open page visit built its cards from the prior session's data,
+    the ledger keeps the first write of the day, and the 09:45 cron owns the day's row.
+    Batch A1 dropped only `entry_trend`; R3 ReadoutDefsTidy (1) extended it to every
+    kind (owner Q3 2026-12-05; population footnote in docs/plans/entry-regime-check.md).
+    At or after the open, on a weekend or a holiday, and for None (every other caller,
+    incl. the cron) nothing changes. A naive `now_et` is a caller bug and raises
+    ValueError.
 
     `held_tickers` (optional): tickers already in the portfolio. G-28/G-29 rows
     are NOT written for them -- a held name cannot be a deferred NEW entry, and
@@ -360,14 +362,15 @@ def build_watchlist_suppression_rows(
         _hours = session_hours(_now.date())
         _pre_open = _hours is not None and _now < _hours[0]
 
+    if _pre_open:
+        return []
+
     rows: list[dict] = []
     for card in recs:
         kind = card.get("suppression_kind")
         if not kind:
             continue
         if card.get("action") != _WATCHLIST_ACTION.get(kind, "NEAR_ENTRY"):
-            continue
-        if kind == "entry_trend" and _pre_open:
             continue
         gate_id = _WATCHLIST_KIND.get(kind)
         if gate_id is None:

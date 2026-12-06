@@ -32487,8 +32487,8 @@ elif page == "📋 Watchlist":
                 # A held name can't be a deferred NEW entry: no G-28/G-29 row
                 # (the cron passes the same set — chunk 5).
                 held_tickers=_wl_held,
-                # Entry-holds Batch A1: a pre-open visit writes no G-37 row (the 09:45 cron
-                # owns the day's row); G-28 / G-29 are untouched.
+                # A pre-open visit writes no ledger row of any kind (the cron scan owns
+                # the day's row): G-37 since Batch A1, every kind since R3 C6.
                 now_et=_now_et(),
             )
             if _wl_gl_rows:

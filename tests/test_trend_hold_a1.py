@@ -468,9 +468,12 @@ def test_preopen_0929_drops_the_g37_row_and_0930_keeps_it():
     assert len(_g37_rows(_et(2026, 11, 24, 20, 0))) == 1
 
 
-def test_preopen_guard_leaves_g28_and_g29_untouched():
+def test_preopen_guard_drops_g28_and_g29_too_and_0930_keeps_them():
+    # R3 ReadoutDefsTidy (1), owner Q3 2026-12-05: a pre-open app visit writes no
+    # ledger row of ANY kind (it built its cards from the prior session's data).
     for ctx, gid in ((_ctx(tone_state=_BEAR), "G-29"), (_ctx(macro_map=_MACRO_MAP), "G-28")):
-        rows = _g37_rows(_et(2026, 11, 24, 8, 0), cards=[_rec(ctx)])
+        assert _g37_rows(_et(2026, 11, 24, 8, 0), cards=[_rec(ctx)]) == []
+        rows = _g37_rows(_et(2026, 11, 24, 9, 30), cards=[_rec(ctx)])
         assert [r["gate_id"] for r in rows] == [gid]
 
 

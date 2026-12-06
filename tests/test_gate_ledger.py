@@ -501,6 +501,45 @@ def test_watchlist_unknown_suppression_kind_is_skipped():
     assert result == []
 
 
+def _et_at(y, m, d, hh, mm, ss=0):
+    from zoneinfo import ZoneInfo
+    return datetime.datetime(y, m, d, hh, mm, ss, tzinfo=ZoneInfo("America/New_York"))
+
+
+def _fit_rows(now_et, rec_date):
+    recs = [
+        _wl_card("NEAR_ENTRY", ticker="AAA", suppression_kind="sector"),
+        _wl_card("NEAR_ENTRY", ticker="BBB", suppression_kind="beta"),
+        _wl_card("NEAR_ENTRY", ticker="CCC", suppression_kind="rr"),
+    ]
+    return build_watchlist_suppression_rows(
+        recs, rec_date=rec_date, source="app", now_et=now_et)
+
+
+def test_watchlist_preopen_writes_no_fit_downgrade_rows():
+    """R3 ReadoutDefsTidy (1), owner Q3 2026-12-05: before the open on a trading day
+    an app visit's fit downgrades (G-05/06/13) come from the prior session's data
+    and must not become the day's first-written ledger row."""
+    d = datetime.date(2026, 12, 8)                                    # Tuesday
+    assert _fit_rows(_et_at(2026, 12, 8, 9, 29, 59), d) == []
+    assert _fit_rows(_et_at(2026, 12, 8, 7, 0), d) == []
+    assert len(_fit_rows(_et_at(2026, 12, 8, 9, 30), d)) == 3
+    assert len(_fit_rows(_et_at(2026, 12, 8, 20, 0), d)) == 3
+
+
+def test_watchlist_preopen_guard_calendar_edges():
+    # 12-24 half day: the open is still 09:30, so pre-open drops.
+    assert _fit_rows(_et_at(2026, 12, 24, 9, 0), datetime.date(2026, 12, 24)) == []
+    # Christmas (holiday) and a Sunday: no session, nothing dropped.
+    assert len(_fit_rows(_et_at(2026, 12, 25, 8, 0), datetime.date(2026, 12, 25))) == 3
+    assert len(_fit_rows(_et_at(2026, 12, 6, 8, 0), datetime.date(2026, 12, 6))) == 3
+    # First EDT Monday after the 2027-03-14 change.
+    assert _fit_rows(_et_at(2027, 3, 15, 9, 29), datetime.date(2027, 3, 15)) == []
+    assert len(_fit_rows(_et_at(2027, 3, 15, 9, 30), datetime.date(2027, 3, 15))) == 3
+    # None (the cron caller) keeps today's behaviour.
+    assert len(_fit_rows(None, datetime.date(2026, 12, 8))) == 3
+
+
 def test_watchlist_counterfactual_always_true():
     recs = [
         _wl_card("NEAR_ENTRY", ticker="AAA", suppression_kind="sector"),
