@@ -240,7 +240,10 @@ def test_snapshot_callers_pass_the_items():
 def test_snapshot_context_module_stays_pure():
     src = (ROOT / "stock_analyzer" / "snapshot_context.py").read_text(encoding="utf-8")
     assert "import streamlit" not in src
-    assert "from stock_analyzer import sell_check_notice" in src
+    # R4 C3 added act_name_collapse to the same import line: pin the module, not the line.
+    _imp = [ln for ln in src.splitlines() if ln.startswith("from stock_analyzer import ")]
+    assert any("sell_check_notice" in [n.strip() for n in ln.split("import", 1)[1].split(",")]
+               for ln in _imp)
 
 
 # ══════════ Signals "no active alerts" line (sibling folded into C6) ═════════════════

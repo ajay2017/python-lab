@@ -667,7 +667,7 @@ def test_forward_sim_gets_the_effective_vix_and_the_raw_spy_frame():
 def test_synth_schema_is_54():
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 55  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 56  # bumped: ")
     assert "; was 53: the Brief result carries risk_off_unranked" in line
 
 

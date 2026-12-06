@@ -119,6 +119,12 @@ def critical_news_as_risk(item) -> dict | None:
     return out
 
 
+# R4 C3: the key a news fold leaves on the card that received the "also flagged on recent
+# negative headlines" note (the exact text appended to its `why`). Read by
+# `act_name_collapse`, so a risk-off card folded into a same-name sale does not drop it.
+NEWS_FOLD_NOTE_KEY = "news_fold_note"
+
+
 def _reconcile_act(items: list[dict]) -> list[dict]:
     """Collapse the contradictory hold-vs-reduce split-brain in the Act bucket.
 
@@ -164,6 +170,11 @@ def _reconcile_act(items: list[dict]) -> list[dict]:
             if (t in folded and _sells(it)
                     and not any(it is c for c in converted)):
                 it["why"] = f"{it.get('why', '').strip()}  {_note}".strip()
+                # R4 C3: the same text as a structured key, so the Act Today view can carry
+                # it onto a same-name sale when a risk-off card folds into it. Appended, as
+                # daily_briefing._fold_news does, so an earlier fold's headline is kept.
+                _prev = str(it.get(NEWS_FOLD_NOTE_KEY) or "").strip()
+                it[NEWS_FOLD_NOTE_KEY] = f"{_prev}  {_note}".strip()
                 folded.discard(t)
     return out
 

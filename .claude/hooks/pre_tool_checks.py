@@ -1380,6 +1380,11 @@ _GATE_FILES = {
     # card, a tie keeps the ceiling card) and writes the Risk Analysis beta line; a wrong
     # call shows two sell asks of different sizes on one holding or hides the larger one.
     "stock_analyzer/standing_trim_settle.py",
+    # Added 2026-12-06 (R4 C3, docs/plans/r4-sell-cards.md): folds a risk-off trim that a
+    # same-name Act Today sale already covers into that sale as a rider, in the view every
+    # count surface reads; a wrong call hides a risk-off trim that is not covered, or counts
+    # one name as two cards.
+    "stock_analyzer/act_name_collapse.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

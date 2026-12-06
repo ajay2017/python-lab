@@ -354,7 +354,7 @@ def _app_src():
 def test_synth_schema_version_keeps_the_tuneup_and_fold_notes_in_its_history():
     src = _app_src()
     # beta-gate C2 bumped 33 -> 34; the Tune-up note now sits in the "was 33:" clause.
-    assert "_SYNTH_SCHEMA_VER = 55  # bumped:" in src   # 54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
+    assert "_SYNTH_SCHEMA_VER = 56  # bumped:" in src   # 55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
     assert "; was 33: the Tune-up beta card carries subject / trim_shares" in src
     assert "(BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim" in src
 

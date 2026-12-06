@@ -763,6 +763,7 @@ Features publish to `st.session_state` when they own a piece of decision state; 
 | Imminent macro event → Grow Today new picks | Suppress picks in affected sector | "Picks Suppressed — Imminent HIGH-Impact Macro Event" banner |
 | Held position composite Buy → Tax Advisor HARVEST | Suppress; action becomes `HOLD_FOR_SIGNAL` | "Harvest Suppressed — Investment View Holds" banner |
 | Grow Today sectors → Watchlist ENTER_NOW | Soft warn on same-sector overlap | Caution text in ENTER_NOW card |
+| Act Today sale on T → risk-off de-risk card on T (🏠 Home view) | `act_name_collapse.collapse` in `act_today_view` (R4 C3, 2026-12-06): cover = `act_sell_cover.sell_cover_summary` of the view's `active` minus risk-off cards; a risk-off card whose `cover_state` is covered is removed from the view and the same-name item with the largest own cover carries `risk_off_rider` (and `risk_off_news_note` when the removed card carried a `decision_bucket.NEWS_FOLD_NOTE_KEY` news fold). partial / unknown keep both. `daily_brief["act_today"]` is never changed | One card per sale on Home, Summary, the dock and the AI snapshot; the email and history keep the risk-off item |
 
 ### 4.0.4 Multi-source market-data layer (failover + price cross-check)
 

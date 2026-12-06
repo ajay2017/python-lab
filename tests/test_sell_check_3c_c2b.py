@@ -225,10 +225,10 @@ def test_the_unscored_note_is_never_interpolated_unescaped():
 
 # ═════════════════════ schema bump ══════════════════════════════════════════════════
 def test_synth_schema_keeps_the_concentration_clause_under_was_51():
-    # 54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b: the C2b clause now sits in the "was 51:" part.
+    # 55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b: the C2b clause now sits in the "was 51:" part.
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 55  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 56  # bumped: ")
     assert "concentration" in line.split("; was 50:")[0]
     assert "; was 51: the memo bundle carries _concentration_recs" in line
     assert "; was 50: Grow Today carries trend_held_pick_cards" in line

@@ -351,7 +351,7 @@ def test_pillar_ceiling_is_a_gate_file():
     sys.path.insert(0, str(_ROOT / ".claude" / "hooks"))
     import pre_tool_checks as p
     assert "stock_analyzer/pillar_ceiling.py" in p._GATE_FILES
-    assert len(p._GATE_FILES) == 162   # 161 + standing_trim_settle.py (R4 C2); 160 + home_currency.py (R3 CostOnlySig)
+    assert len(p._GATE_FILES) == 163   # 162 + act_name_collapse.py (R4 C3); 161 + standing_trim_settle.py (R4 C2); 160 + home_currency.py (R3 CostOnlySig)
 
 
 # ── app.py wiring (AST pins; conftest forbids parsing app.py directly) ─────

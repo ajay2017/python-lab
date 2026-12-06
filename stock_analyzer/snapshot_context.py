@@ -24,7 +24,7 @@ import hashlib
 import re
 from typing import Callable
 
-from stock_analyzer import sell_check_notice
+from stock_analyzer import act_name_collapse, sell_check_notice
 from stock_analyzer.util import safe_text
 
 HEADER = "## TODAY'S BRIEF (the app's decisions — context only, do not change or add to them)"
@@ -148,7 +148,14 @@ def _row(item, section: str, fmt_action: Callable):
     if (item.get("_source") == "review" and isinstance(head, str) and head.strip()
             and _clean(head) not in call):
         call = f"{_clean(head)} — {call}"
-    return {"section": section, "subject": _subject(item), "call": call, "why": _why(item),
+    why = _why(item)
+    rider = item.get(act_name_collapse.RIDER_KEY)    # R4 C3: a folded risk-off trim
+    if isinstance(rider, str) and rider.strip():
+        why = f"{why} {_clean(rider)}".strip()
+    news = item.get(act_name_collapse.RISK_OFF_NEWS_KEY)    # its news note (feed text)
+    if isinstance(news, str) and news.strip():
+        why = f"{why} {_clean(news)}".strip()
+    return {"section": section, "subject": _subject(item), "call": call, "why": why,
             "core": core}
 
 

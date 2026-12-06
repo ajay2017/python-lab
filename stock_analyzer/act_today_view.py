@@ -33,6 +33,7 @@ instead, so the two pages can no longer drift apart.
 
 import pandas as pd
 
+from stock_analyzer import act_name_collapse
 from stock_analyzer import breach_recovery
 from stock_analyzer import decision_bucket
 from stock_analyzer.macro_release import refresh_macro_card
@@ -122,6 +123,9 @@ def act_today_view(
       restored  : sorted tickers whose breach was demoted AND whose suppressed per-name
                   cards were restored into `active` / `aware` (each carries
                   `_restored_after_recovery`); [] when offline or nothing restored
+      collapsed : risk-off cards folded into a same-name sale (R4 C3,
+                  `act_name_collapse`); the host item in `active` carries
+                  `risk_off_rider`. [] when nothing folded (the offline stub omits it)
     """
     # is_offline_brief: the B-H2 backstop. A marked stub is offline even when
     # the flag reads False -- the flag is exactly what a laundering path flips.
@@ -200,6 +204,13 @@ def act_today_view(
         active = [refresh_macro_card(i, now) for i in active]
         aware = [refresh_macro_card(i, now) for i in aware]
 
+    # R4 C3 (ActCountTwoCardsOneSale): a risk-off trim covered by a same-name sale folds
+    # into that sale as a rider, so one name is one card and one count. View level only:
+    # `daily_brief["act_today"]` (the RISK_OFF exit_signals capture, the judgment opinions,
+    # the email) is never touched; `collapsed` lists what was folded away.
+    _col = act_name_collapse.collapse(active)
+    active, collapsed = _col["active"], _col["collapsed"]
+
     n_active = len(active)
     return {
         "state": "act" if n_active > 0 else "clear",
@@ -207,6 +218,7 @@ def act_today_view(
         "resolved": resolved,
         "aware": aware,
         "n_active": n_active,
+        "collapsed": collapsed,
         "recovery_unchecked": aug["unchecked"] if aug else [],
         "restored": aug["restored"] if aug else [],
     }

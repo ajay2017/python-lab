@@ -5338,6 +5338,10 @@ def build_daily_briefing(
                      + (f" (\"{_hl}\")" if _hl else "")
                      + " — already factored into this reduce; it isn't a separate 'hold'.")
             _ro["why"] = f"{str(_ro.get('why', '')).strip()}  {_note}".strip()
+            # R4 C3: the same text as a structured key (appended when a second news fold
+            # lands on this card), so the Act Today view can carry it onto a same-name sale.
+            _prev = str(_ro.get(decision_bucket.NEWS_FOLD_NOTE_KEY) or "").strip()
+            _ro[decision_bucket.NEWS_FOLD_NOTE_KEY] = f"{_prev}  {_note}".strip()
 
         _kept_review = []
         for _it in review:
