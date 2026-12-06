@@ -6178,6 +6178,9 @@ def _render_holdings_earnings(port_df, held_data):
     st.session_state["_earnings_posture_alerts_cache"] = earnings_posture_alert_count(
         _playbook, _earn_playbook_check_failed,
     )
+    # R3 C2 RegistryGaps: Catalyst Watch produces this key; stamp it at the current
+    # epoch (a None value clears the stamp, so a failed lookup never reads fresh).
+    _stamp_coord(coord_freshness.keys_for_producer("catalyst_watch"))
 
     if _playbook:
         st.divider()
@@ -15941,7 +15944,8 @@ elif page == "🧑‍⚖️ The Judge":
 
     _jo_today = st.session_state.get("_judgment_opinions_today")
     _jr = None
-    if not _jo_today:
+    # Absent (Home not opened) and [] (Home ran, no opinions) show the same line.
+    if _jo_today is None or len(_jo_today) == 0:
         st.info(
             "No opinions captured yet this session. Open 🏠 Home first — "
             "the Judge reads what Home's witnesses computed during that render."

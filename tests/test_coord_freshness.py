@@ -253,9 +253,11 @@ class TestSurfaceNarrowing:
         # _new_position_budget_cache added with the daily new-position budget
         # (chunk 4 registers it; chunk 5 makes Watchlist read it, since a size
         # shown there is capped by the same budget).
+        # _home_synth_cache added with R3 RegistryGaps: the Watchlist reads Home's
+        # memoized Brief directly (add verdicts, macro events, the buy check).
         assert set(cf.keys_for_surface("wl")) == {
             "_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
-            "_new_position_budget_cache",
+            "_new_position_budget_cache", "_home_synth_cache",
         }
 
     def test_every_registered_surface_lists_only_real_registry_keys(self):
@@ -311,9 +313,15 @@ _NOT_PORTFOLIO_DERIVED = {
     "_market_tone_cache",       # market tone
 }
 
-# Self-invalidating: `_home_synth_cache`'s own signature contains the
-# (ticker, shares) frozenset, so a book change misses the memo by construction.
-_SELF_INVALIDATING = {"_home_synth_cache"}
+# Was {"_home_synth_cache"} ("its own signature contains the (ticker, shares)
+# frozenset, so a book change misses the memo by construction"). R3 RegistryGaps
+# (2026-12-05) removed it: the rationale was false. The old signature did not see
+# cost, and the memo only invalidates when Home itself runs, never for another
+# page's read of it, so those pages could show a Brief from before a logged
+# trade with nothing saying so. It is now a tracked GATE-tier key. Kept as an
+# explicit empty set rather than deleted, like _PORTFOLIO_DERIVED_UNTRACKED below,
+# because the NEXT claim of "invalidates itself" should be argued about here.
+_SELF_INVALIDATING: set = set()
 
 # Portfolio-derived, but read ONLY by the page that produces them (measured
 # 2026-08-28 by mapping every write and read in app.py). A page reading its own
@@ -414,7 +422,7 @@ class TestProducerScoping:
         recomputed."""
         home = set(cf.keys_for_producer("home"))
         for key in ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs",
-                    "_pi_factor_tilt_cache"):
+                    "_pi_factor_tilt_cache", "_earnings_posture_alerts_cache"):
             assert key not in home, f"Home must not stamp {key}"
 
     def test_the_non_home_producers_are_named_and_non_empty(self):
@@ -472,16 +480,96 @@ class TestSurfaceMapCoversTheWidenedRegistry:
         assert "_corr_unchecked_cache" in cf.SURFACE_KEYS["sm"]
 
     def test_tracked_but_unmapped_keys_are_deliberate_not_forgotten(self):
-        """Every tracked key now reaches at least one banner surface. This was
+        """Every tracked key reaches at least one banner surface EXCEPT the
+        sidebar nav-badge chrome below. This was
         {_risk_high_alerts_cache, _grow_today_sectors_cache} until 2026-08-28,
         when 📋 Watchlist gained a banner — both were unmapped for the same
         single reason, that their cross-page consumer had no
         _render_portfolio_stale_banner call at all. Kept as an equality
         assertion rather than deleted: a NEW tracked key that reaches no
-        surface is inert, and this is what says so."""
+        surface is inert, and this is what says so.
+
+        R3 RegistryGaps (2026-12-05) registered three keys that only the
+        module-scope sidebar badges read (app.py ~3914-3928), on every page, so
+        there is no page banner to map them to. They are tracked for the expiry
+        and the registry's completeness, not for a banner: chrome, not a gap
+        (same as the nav half of `_risk_high_alerts_cache`)."""
         mapped = {k for keys in cf.SURFACE_KEYS.values() for k in keys}
         unmapped = set(cf.PORTFOLIO_DEPENDENT_KEYS) - mapped
-        assert unmapped == set()
+        assert unmapped == {
+            "_n_danger_cache", "_n_warning_cache", "_earnings_posture_alerts_cache",
+        }
+
+
+class TestRegistryGapsC2:
+    """R3 RegistryGaps (2026-12-05). Five session caches were written but missing
+    from the registry, so they read as permanently fresh. Producers were MEASURED
+    in app.py, not taken from the plan's table (which had the earnings key under
+    Home; it is written inside `_render_holdings_earnings`, whose only caller is
+    the 🔔 Catalyst Watch page)."""
+
+    _NEW = ("_home_synth_cache", "_n_danger_cache", "_n_warning_cache",
+            "_earnings_posture_alerts_cache", "_judgment_opinions_today")
+
+    def test_each_new_key_has_the_measured_producer_tier_and_label(self):
+        want = {
+            "_home_synth_cache":              ("home", cf.TIER_GATE, "Home's Brief"),
+            "_n_danger_cache":                ("home", cf.TIER_DECISION, "portfolio alerts"),
+            "_n_warning_cache":               ("home", cf.TIER_DECISION, "portfolio alerts"),
+            "_earnings_posture_alerts_cache": ("catalyst_watch", cf.TIER_DECISION, "earnings alerts"),
+            "_judgment_opinions_today":       ("home", cf.TIER_DECISION, "Judge opinions"),
+        }
+        assert set(want) == set(self._NEW)
+        for key, (producer, tier, label) in want.items():
+            meta = cf.PORTFOLIO_DEPENDENT_KEYS[key]
+            assert meta["producer"] == producer, key
+            assert meta["tier"] == tier, key
+            assert meta.get("why"), key
+            assert cf._DIMENSION_LABELS[key] == label, key
+
+    def test_the_home_memo_reaches_exactly_the_pages_that_read_it_directly(self):
+        """MEASURED by grep of `_home_synth_cache` per `elif page ==` block:
+        Summary, Signals, Risk Analysis, Portfolio Overview, Analysis,
+        Watchlist, Trade Journal. 🔔 Catalyst Watch reads it only through
+        `_verified_act_today_sells`, which fails closed on a stale
+        `_reduce_calls` (its caption is the disclosure; Opus review 2026-11-25),
+        so it stays out for the same reason `_reduce_calls` does."""
+        surfaces = {s for s, keys in cf.SURFACE_KEYS.items() if "_home_synth_cache" in keys}
+        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj"}
+
+    def test_the_judge_surface_reads_the_opinion_list(self):
+        assert "_judgment_opinions_today" in cf.SURFACE_KEYS["judge"]
+        sev, msg = cf.decide_stale_banner(
+            cf.not_fresh_keys({k: 0 for k in cf.PORTFOLIO_DEPENDENT_KEYS}, 1,
+                              cf.keys_for_surface("judge")))
+        assert sev == "warn"
+        assert "judge opinions" in msg.lower()
+
+    def test_nav_badge_keys_reach_no_page_banner(self):
+        for key in ("_n_danger_cache", "_n_warning_cache",
+                    "_earnings_posture_alerts_cache"):
+            assert not any(key in keys for keys in cf.SURFACE_KEYS.values()), key
+
+    def test_the_earnings_key_is_stamped_by_catalyst_watch_not_home(self):
+        assert cf.keys_for_producer("catalyst_watch") == ("_earnings_posture_alerts_cache",)
+        assert "_earnings_posture_alerts_cache" not in cf.keys_for_producer("home")
+        assert "catalyst_watch" in cf.PRODUCER_LABELS
+        _, msg = cf.decide_stale_banner({"_earnings_posture_alerts_cache": cf.STALE})
+        assert "Catalyst Watch" in msg and "🏠 Home" not in msg
+
+    def test_every_new_key_is_a_documented_sentinel_key(self):
+        sentinel = _sentinel_keys()
+        for key in self._NEW:
+            assert key in sentinel, key
+
+    def test_no_exclusion_set_hides_a_registry_gap(self):
+        """`_home_synth_cache` sat in a 'self-invalidating' bucket whose reason
+        was false twice over: the old signature did not see cost, and it only
+        invalidates when Home itself runs, never for another page's read. The
+        bucket is now empty and stays empty; a key that belongs there must be
+        argued for in a deliberate edit."""
+        assert _SELF_INVALIDATING == set()
+        assert "_news_feed_cache" in _SELF_CONSUMED_BY_PRODUCER
 
 
 class TestStampScopingCannotLaunder:
@@ -584,6 +672,9 @@ class TestApplyStampsRefusesTheOfflineSentinel:
             # never published in this scenario -> absent (silent), like the
             # two failed producers above; mapped to `wl` by the daily budget.
             "_new_position_budget_cache": cf.ABSENT,
+            # R3 RegistryGaps: Home's memo is also mapped to `wl`, and this
+            # scenario never published it either.
+            "_home_synth_cache": cf.ABSENT,
         }
         # Only the genuinely-stale one speaks, and _port_risk_cache is
         # decision-tier, so it is a quiet caption -- NOT a warning claiming a
@@ -664,3 +755,11 @@ class TestBannerRemedyNamesTheRightPage:
             f"producers with no PRODUCER_LABELS entry: {sorted(missing)} — the "
             "banner would tell the user nothing about how to clear it."
         )
+
+
+def test_dimension_names_keep_proper_nouns_mid_list():
+    # R3 C2 review NB3: str.capitalize() lowercased "Home's Brief" mid-list.
+    text, plural = cf._dimension_names({"_home_synth_cache": cf.STALE,
+                                        "_port_risk_cache": cf.STALE,
+                                        "_fragility_cache": cf.STALE})
+    assert plural and "Home's Brief" in text and text[:1].isupper()

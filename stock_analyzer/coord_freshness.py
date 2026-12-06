@@ -244,6 +244,54 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
         "why": "today's names the Watchlist is holding back from a new entry; "
                "the Trade Journal BUY confirm only notes it (awareness, never a gate)",
     },
+    # Added with R3 RegistryGaps (2026-12-05): five caches that were written and
+    # read across pages but missing from this registry, so they read as
+    # permanently fresh. Producers MEASURED by walking the writes in app.py.
+    # _home_synth_cache was parked in a "self-invalidating" test bucket whose
+    # reason was false (the old signature did not see cost, and the memo only
+    # invalidates when Home itself runs, never for another page's read).
+    "_home_synth_cache": {
+        "producer": "home", "tier": TIER_GATE,
+        "why": "Home's memoized Daily Brief (+ the bundle it was built from), read "
+               "directly by 🧾 Summary, 📡 Signals, 🔗 Risk Analysis, 🥧 Portfolio "
+               "Overview, 📈 Analysis, 📋 Watchlist and 📒 Trade Journal. The add "
+               "verdicts on Analysis / Portfolio Overview already gate on the memo's "
+               "epoch (they read 'unknown' when it is behind); the reads that go quiet "
+               "on a pre-trade memo are 📒 Trade Journal's Grow Today hold note on a "
+               "BUY confirm, 📋 Watchlist's sector-caution skip and overflow caption "
+               "(date-checked only), and 📡 Signals' 'Brief says sell' headline, which "
+               "can name a pre-trade sell",
+    },
+    # The sidebar alert badges (module scope, every page). Written beside
+    # _alert_list_cache on both Home paths (memo HIT and MISS). Chrome with no page
+    # banner to map to, like the nav half of _risk_high_alerts_cache.
+    "_n_danger_cache": {
+        "producer": "home", "tier": TIER_DECISION,
+        "why": "danger-alert count behind the sidebar Signals badge on every page; "
+               "None = Home has not built an alert list this session (the badge "
+               "shows '?', never 0)",
+    },
+    "_n_warning_cache": {
+        "producer": "home", "tier": TIER_DECISION,
+        "why": "warning-alert count behind the sidebar Signals badge on every page; "
+               "published with _n_danger_cache from the same alert list",
+    },
+    # NOT Home-produced (the plan's table said Home): it is written inside
+    # app.py's `_render_holdings_earnings`, whose only caller is 🔔 Catalyst Watch.
+    # Home's blanket stamp must not cover it, and a visit to Home does not refresh it.
+    "_earnings_posture_alerts_cache": {
+        "producer": "catalyst_watch", "tier": TIER_DECISION,
+        "why": "count of held names with an EXIT/REDUCE pre-earnings posture, behind "
+               "the sidebar Catalyst Watch badge on every page. Produced only by "
+               "opening 🔔 Catalyst Watch; None = the playbook check failed (the "
+               "badge shows '?', never 0)",
+    },
+    "_judgment_opinions_today": {
+        "producer": "home", "tier": TIER_DECISION,
+        "why": "the opinions Home's witnesses produced this build (reset at the "
+               "start of each Home run); 🧑‍⚖️ The Judge synthesizes and audits "
+               "them, so after a logged trade it would grade the pre-trade book",
+    },
 }
 
 FRESH, STALE, ABSENT = "fresh", "stale", "absent"
@@ -261,6 +309,7 @@ PRODUCER_LABELS = {
     "my_edge":      "🎯 My Edge",
     "intelligence": "🧩 Intelligence (reload factor exposure)",
     "watchlist":    "📋 Watchlist",
+    "catalyst_watch": "🔔 Catalyst Watch",
 }
 
 
@@ -437,6 +486,11 @@ _DIMENSION_LABELS = {
     "_wl_budget_plan_cache": "Watchlist share counts",
     "_wl_held_cache": "Watchlist held-today list",
     "_home_dock_digest": "Home's Act Today line",
+    "_home_synth_cache": "Home's Brief",
+    "_n_danger_cache": "portfolio alerts",
+    "_n_warning_cache": "portfolio alerts",
+    "_earnings_posture_alerts_cache": "earnings alerts",
+    "_judgment_opinions_today": "Judge opinions",
 }
 
 
@@ -455,8 +509,14 @@ def _dimension_names(stale: dict) -> tuple:
     if not names:
         return "Some figures", True
     if len(names) == 1:
-        return names[0].capitalize(), False
-    return ", ".join(names[:-1]).capitalize() + f" and {names[-1]}", True
+        return _cap_first(names[0]), False
+    # Capitalise only the first character: str.capitalize() lowercased the rest, so
+    # "Home's Brief" / "Investor Mirror" read "home's brief" mid-list (R3 C2 review).
+    return _cap_first(", ".join(names[:-1])) + f" and {names[-1]}", True
+
+
+def _cap_first(s: str) -> str:
+    return s[:1].upper() + s[1:]
 
 
 # ── Per-surface narrowing (F-260 Phase 1, review finding ①) ──────────────────
@@ -494,7 +554,7 @@ SURFACE_KEYS: dict[str, tuple] = {
     #     derived computation — its freshness is time-based, not book-based.
     "sm":    ("_alert_list_cache", "_div_label_cache", "_div_score_cache",
               "_dpnl_cache", "_fragility_cache", "_leverage_cache", "_reduce_calls",
-              "_structural_alert_cache", "_corr_unchecked_cache"),
+              "_structural_alert_cache", "_corr_unchecked_cache", "_home_synth_cache"),
     # U6b: "aa" (📡 Signals: its "Today's Brief says sell" headline and breach demotion
     # come from Home's Brief) and "ra" (🔗 Risk Analysis: the beta card reads raw
     # `_reduce_calls`, app.py ~19302) name "Reduce/Exit calls" when stale. "cw" (🔔
@@ -504,22 +564,26 @@ SURFACE_KEYS: dict[str, tuple] = {
     # SUPPRESS" warning there would be false (Opus review 2026-11-25).
     "aa":    ("_actions_cache", "_alert_list_cache", "_concentration_recs_cache",
               "_div_recs_cache", "_grow_composites",
-              "_reduce_calls", "_risk_advisor_recs_cache"),
+              "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache"),
     "ra":    ("_avg_corr_cache", "_corr_coverage_cache", "_corr_df_cache", "_div_label_cache",
               "_div_score_cache", "_fragility_cache", "_leverage_cache", "_pi_factor_tilt_cache",
               "_port_risk_cache", "_reduce_calls", "_risk_advisor_recs_cache",
-              "_risk_pairs_cache", "_corr_unchecked_cache", "_concentration_recs_cache"),
+              "_risk_pairs_cache", "_corr_unchecked_cache", "_concentration_recs_cache",
+              "_home_synth_cache"),
     "pi":    ("_corr_df_cache", "_pi_factor_tilt_cache"),
     "pa":    ("_acct_gate_cache", "_brief_news_flags_cache", "_div_recs_cache",
-              "_reduce_calls", "_risk_advisor_recs_cache"),
+              "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache"),
     "ph":    ("_avg_corr_cache", "_div_score_cache", "_fragility_cache", "_highbeta_share",
               "_port_risk_cache", "_corr_coverage_cache", "_corr_unchecked_cache"),
     "macro": (),
     "an":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
-              "_reduce_calls", "_new_position_budget_cache", "_wl_budget_plan_cache"),
-    "judge": ("_reduce_calls",),
+              "_reduce_calls", "_new_position_budget_cache", "_wl_budget_plan_cache",
+              "_home_synth_cache"),
+    # `_judgment_opinions_today` added with R3 RegistryGaps: The Judge reads the
+    # list Home's witnesses built (app.py ~15942) and synthesizes / audits it.
+    "judge": ("_reduce_calls", "_judgment_opinions_today"),
     "tj":    ("_acct_gate_cache", "_actions_cache", "_grow_composites", "_highbeta_share",
-              "_port_risk_cache", "_wl_held_cache"),
+              "_port_risk_cache", "_wl_held_cache", "_home_synth_cache"),
     "tr":    (),
     # NOT ("_leverage_cache",): app.py ~30041 states outright that 💰 Account
     # computes its panel live, "NOT from _leverage_cache". Claiming it here
@@ -531,7 +595,7 @@ SURFACE_KEYS: dict[str, tuple] = {
     "me":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
               "_reduce_calls"),
     "wl":    ("_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
-              "_new_position_budget_cache"),
+              "_new_position_budget_cache", "_home_synth_cache"),
     # The bottom dock's Notices line on every page but Home (C1b). The dock carries
     # its own staleness wording (home_dock_digest.digest_line), not the stale banner,
     # so this suffix is for the registry's own map; no _render_portfolio_stale_banner

@@ -1,6 +1,6 @@
 # R3: Overnight caches and the cost-only Brief
 
-**Status:** DESIGNED 2026-12-05 (Opus planner `claude-opus-5-5`: PROCEED, root-cause fix reshaped); owner answered Q1–Q4 2026-12-05 (all recommended defaults). Build: C1 + C6 first (disjoint files), then C2 → C3 → C4 → C5, then lead doc close-out.
+**Status:** DESIGNED 2026-12-05 (Opus planner `claude-opus-5-5`: PROCEED, root-cause fix reshaped); owner answered Q1–Q4 2026-12-05 (all recommended defaults). Build: **C1 SHIPPED `24cea017`, C6 SHIPPED `92c36507`** (both Opus SHIP, pushed 2026-12-05); **C2 built, Opus SHIP** (this commit); next C3 → C4 → C5, then lead doc close-out.
 
 Register rows (docs/bug-register.md, batch R3 in "Order agreed 2026-12-05"): OvernightCaches, CostOnlySig, ToneCacheNoAge, NavBadgeLag, RegistryGaps, ThesisPartialDropStale, ReadoutDefsTidy (legs 1, 4, 5).
 
@@ -50,7 +50,7 @@ Cross-day case closed by the expiry (badges show "?" instead of yesterday's coun
 
 ### RegistryGaps
 
-Register in `PORTFOLIO_DEPENDENT_KEYS` + `scripts/check_antipatterns.py` `_SENTINEL_KEYS`: `_home_synth_cache` (home, GATE, "Home's Brief", surfaces = pages reading the memo; re-measure by grep), `_n_danger_cache` / `_n_warning_cache` (home, DECISION, "portfolio alerts", no surface), `_earnings_posture_alerts_cache` (home, DECISION, no surface), `_judgment_opinions_today` (home, DECISION, "judge"). Empty `_SELF_INVALIDATING` in tests/test_coord_freshness.py (~314-316) with a note. `_news_feed_cache` stays: reserved publish for news-feed-restore 3b, pinned by tests; document "published, no consumer yet"; joins the expiry set. **C2 must land after C1** (registering the memo before CostOnlySig would stamp a cost-stale HIT as FRESH).
+Register in `PORTFOLIO_DEPENDENT_KEYS` + `scripts/check_antipatterns.py` `_SENTINEL_KEYS`: `_home_synth_cache` (home, GATE, "Home's Brief", surfaces = pages reading the memo; re-measure by grep), `_n_danger_cache` / `_n_warning_cache` (home, DECISION, "portfolio alerts", no surface), `_earnings_posture_alerts_cache` (DECISION, no surface; **producer corrected at build to `catalyst_watch`**: it is written in `_render_holdings_earnings`, called only from 🔔 Catalyst Watch, which now stamps it), `_judgment_opinions_today` (home, DECISION, "judge"). Empty `_SELF_INVALIDATING` in tests/test_coord_freshness.py (~314-316) with a note. `_news_feed_cache` stays: reserved publish for news-feed-restore 3b, pinned by tests; document "published, no consumer yet"; joins the expiry set. **C2 must land after C1** (registering the memo before CostOnlySig would stamp a cost-stale HIT as FRESH).
 
 ### ThesisPartialDropStale
 
