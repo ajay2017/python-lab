@@ -120,9 +120,28 @@ def test_cache_is_written_and_read_only_at_the_home_fill_site():
                             "(a synth signature or alert list?)")
 
 
+# R3 C3 (2026-12-06): home_currency.py names the key only to POP it at a Home snapshot
+# expiry (a member of EXPIRY_EXTRA_KEYS); it never reads the cache's value. That one use
+# is pinned below so the exemption can't widen into a reader.
+_EXPIRY_ONLY = "home_currency.py"
+
+
 def test_no_stock_analyzer_module_names_the_cache():
-    hits = [p.name for p in PKG.glob("*.py") if KEY in p.read_text(encoding="utf-8")]
+    hits = [p.name for p in PKG.glob("*.py")
+            if p.name != _EXPIRY_ONLY and KEY in p.read_text(encoding="utf-8")]
     assert not hits, f"{KEY} named in stock_analyzer/: {hits}"
+
+
+def test_home_currency_names_the_cache_only_in_its_expiry_set():
+    tree = ast.parse((PKG / _EXPIRY_ONLY).read_text(encoding="utf-8"))
+    uses = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == KEY]
+    allowed = set()
+    for n in tree.body:
+        if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name)
+                                              and t.id == "EXPIRY_EXTRA_KEYS" for t in n.targets)):
+            allowed = {id(c) for c in ast.walk(n.value) if isinstance(c, ast.Constant)}
+    assert uses, "expected the expiry set to name the cache"
+    assert all(id(u) in allowed for u in uses), f"{KEY} used outside EXPIRY_EXTRA_KEYS"
 
 
 def test_brief_act_today_and_synthesis_never_import_journal_match_view():

@@ -2614,10 +2614,18 @@ def _render_portfolio_not_loaded(show_home_button: bool = True, key_suffix: str 
     needs this (all of Home's former sub-pages are now standalone), but the
     parameter stays available for a future one.
     """
-    st.info(
-        "Open the 🏠 Home page once this session to load your holdings — "
-        "then this section will populate."
-    )
+    # R3 C3: after an expiry say WHY, dated (plain text, no HTML, no `$`).
+    _nl_reason = home_currency.not_loaded_reason(
+        st.session_state.get("_snapshot_expired_from"), _now_et())
+    # Only the dated line when there is one: the generic "once this session" text
+    # would contradict it (Opus C3 review NB2).
+    if _nl_reason is not None:
+        st.info(_nl_reason)
+    else:
+        st.info(
+            "Open the 🏠 Home page once this session to load your holdings — "
+            "then this section will populate."
+        )
     if show_home_button:
         if st.button("▶ Go to Home", key=f"_pnl_go_home_{key_suffix or 'default'}"):
             st.session_state["_pending_page"] = "🏠 Home"
@@ -3442,6 +3450,12 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         st.session_state["_acct_gate_cache"]   = _basis
         st.session_state["_portfolio_value"]   = _value
         st.session_state["_refresh_error"]     = None
+        # R3 C3: keep an existing Home stamp (this rebuilds only the frame keys, so
+        # re-dating it would vouch for Home's pre-open tone / sectors / Brief); stamp
+        # the day it is BUILT (never the trade's date) only when there is none.
+        st.session_state["_snapshot_stamp"] = home_currency.republish_stamp(
+            st.session_state.get("_snapshot_stamp"), _now_et())
+        st.session_state.pop("_snapshot_expired_from", None)
 
         # The book changed: every portfolio-DERIVED cache is now a generation
         # behind. Bump first, then stamp only what this function genuinely
@@ -3886,6 +3900,27 @@ def _refresh_gate(bucket: str) -> tuple[bool, int]:
 
 def _refresh_gate_arm(bucket: str) -> None:
     st.session_state[f"_refresh_armed_{bucket}"] = time.time()
+
+
+# ── Home snapshot expiry (R3 C3, owner Q1 (b) / Q2) ──────────────────────────────
+# Every page but 🏠 Home reads Home's session caches, and nothing checked which day they
+# were built. A Home snapshot is EXPIRED when the ET date differs from its stamp's, or the
+# price-move session does (it flips at today's 09:30 open; the 16:00 close does NOT expire
+# it): every Home-produced key is popped so each page falls back to its existing cold
+# "Open 🏠 Home" path, with a dated reason (`_snapshot_expired_from`). Before the sidebar,
+# so its badges read "?" instead of yesterday's counts. The decision (which keys, which
+# stamps) is `home_currency.plan_expiry`; this block only executes it. The next Home run
+# or post-trade republish writes a new stamp and clears the reason.
+_now_expiry = _now_et()
+_exp = home_currency.plan_expiry(
+    set(st.session_state.keys()), st.session_state.get("_coord_stamps"),
+    st.session_state.get("_snapshot_stamp"), _now_expiry)
+if _exp["expire"]:
+    for _k in _exp["pop"]:
+        st.session_state.pop(_k, None)
+    st.session_state["_coord_stamps"] = _exp["stamps"]
+    st.session_state.pop("_snapshot_stamp", None)
+    st.session_state["_snapshot_expired_from"] = _exp["expired_from"]
 
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -6437,6 +6472,16 @@ if st.session_state.get("_readonly"):
 
 if page == "🏠 Home":
 
+    # ONE clock read for this Home run (R3 C3): the snapshot stamp, the Brief memo's
+    # signature (its date, its price-move session and its trading-day phase), the memo's
+    # "date" and the watchdog's phase basis all use it, so none of them can straddle
+    # midnight or 09:30 relative to another. Stamped before the first publish below: an
+    # interrupted build still carries today's stamp, which is safe because the module-top
+    # expiry has already dropped anything older than this run.
+    _sig_now = _now_et()
+    st.session_state["_snapshot_stamp"] = home_currency.snapshot_stamp(_sig_now)
+    st.session_state.pop("_snapshot_expired_from", None)
+
     # Judgment-layer opinion collector (Phase 1, "🧑‍⚖️ The Judge" page) — reset
     # once per Home render so same-run witnesses (concentration, fragility,
     # exit_advisor, composite/momentum/verdict — see the 3 capture sites below)
@@ -7962,17 +8007,17 @@ if page == "🏠 Home":
     # (a failed read is never cached, so a second call could succeed where the first
     # failed). The session frame collapses a failed read to "nothing sold today".
     _brief_trades = _hd_trades
-    # One clock read for the signature's two time terms and the watchdog's phase basis:
-    # a build that straddles 09:30 or the close must be judged on the phase it was
-    # keyed on, not on when it finished (Opus review round (b) C1).
-    _sig_now = _now_et()
+    # `_sig_now` (read once at the top of this Home branch, R3 C3) feeds the signature's
+    # date and two time terms and the watchdog's phase basis: a build that straddles
+    # 09:30 or the close must be judged on the phase it was keyed on, not on when it
+    # finished (Opus review round (b) C1).
     _synth_sig = (
         # Ticker, shares, Avg Cost to the cent and Asset Type: a cost-basis-only correction
         # (rebuild / statement import / rebaseline) rebuilds the Brief (R3 CostOnlySig).
         home_currency.holdings_signature(holdings),
         # Any republish bumps the coordination epoch, so the memo misses (R3 CostOnlySig).
         _coord_epoch(),
-        _today_et().isoformat(),
+        _sig_now.date().isoformat(),
         frozenset(
             (str(_t).upper(), float((_v or {}).get("stop_price") or 0))
             for _t, _v in (_manual_stops or {}).items()
@@ -9224,7 +9269,7 @@ if page == "🏠 Home":
             "breached_at_build": frozenset(_breached_now),
             # ET date this synthesis was built -- lets cross-page readers (the
             # Watchlist overflow caption) refuse a brief that is not today's.
-            "date": _today_et().isoformat(),
+            "date": _sig_now.date().isoformat(),
             # Book generation + build time (S-D C2): Analysis reads Grow Today's
             # add verdict from this brief only when the epoch still matches.
             "epoch": _coord_epoch(),
@@ -48695,7 +48740,7 @@ elif page == "📖 User Guide":
                 """
 Once your trades are logged and reconciled (see *First run* above), your daily routine is short:
 
-1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there.
+1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today".
 
 2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If a sell check couldn't run or read old data, a warning under the Act Today header names the holding or the check; on a day with no Act Today card the header itself turns amber (**"⚠️ Act Today — …"**, for example *stop check couldn't fully run*, *ANT has no stop*, *ANT couldn't be checked*, *exit check read old S&P 500 data* or *pre-commitment check couldn't run*): that is not an all-clear, so check those holdings at your broker. If the lane reads *"✅ Nothing to act on — you're set for today"*, still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done with decisions. Everything else is monitoring or standing quality work.
 

@@ -728,6 +728,7 @@ Features publish to `st.session_state` when they own a piece of decision state; 
 
 | Cache key | Producer | Consumers | Purpose |
 |---|---|---|---|
+| `_snapshot_stamp` / `_snapshot_expired_from` | 🏠 Home branch entry; `_refresh_portfolio_cache_after_trade` (`home_currency.republish_stamp`: keeps an existing stamp) | Module-top expiry (`home_currency.plan_expiry`, before the sidebar); `_render_portfolio_not_loaded` (`not_loaded_reason`) | R3 C3 / F-260g: on an ET date change or the 09:30 open, every Home-produced cache (`home_currency.expiry_keys()`) is popped so other pages fall to "Open 🏠 Home" with a dated reason; detail in docs/coordination-caches.md |
 | `_port_risk_cache` | Portfolio page (`compute_portfolio_risk_metrics`) | Stock Analysis Trade Plan, Watchlist `_portfolio_risk_gate` | Beta envelope checks across pages |
 | `_risk_high_alerts_cache` | Portfolio page (after `build_risk_advisor_recommendations`) | Watchlist | ENTER_NOW gates against active HIGH risk alerts |
 | `_grow_today_sectors_cache` | After `build_daily_briefing` | Watchlist `_portfolio_risk_gate` | Sector-overlap warning when both features pick the same sector |
