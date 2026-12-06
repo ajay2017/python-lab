@@ -87,6 +87,29 @@ def sell_pct_label(fraction) -> str:
     return "<1%" if pct < 1 and float(fraction) > 0 else f"≈{pct}%"
 
 
+def trim_target_tickers(rec) -> list[str]:
+    """The tickers a Tune-up risk rec names as trim targets, upper-cased, in order: its
+    `root_tickers` (the attribution top 3 by b*w) and, for the beta card, the name the card
+    actually sells (`beta_levers.trim.ticker`, R4 C1: it can rank 4th or lower), so every
+    add-blocking set (Grow Today G-01, the Rebalancer) covers the sold name. Tolerant of a
+    missing or malformed rec / `beta_levers` / `trim`: returns what it can read, never raises."""
+    out: list[str] = []
+    if not isinstance(rec, dict):
+        return out
+    rts = rec.get("root_tickers")
+    for rt in (rts if isinstance(rts, (list, tuple)) else []):
+        tk = rt.get("ticker") if isinstance(rt, dict) else None
+        if isinstance(tk, str) and tk.strip() and tk.strip().upper() not in out:
+            out.append(tk.strip().upper())
+    if rec.get("type") == "beta":
+        bl = rec.get("beta_levers")
+        trim = bl.get("trim") if isinstance(bl, dict) else None
+        tk = trim.get("ticker") if isinstance(trim, dict) else None
+        if isinstance(tk, str) and tk.strip() and tk.strip().upper() not in out:
+            out.append(tk.strip().upper())
+    return out
+
+
 def build_risk_advisor_recommendations(
     port_df: pd.DataFrame,
     held_data: dict,
@@ -233,10 +256,19 @@ def build_risk_advisor_recommendations(
             # to the next one instead of filtering a list; a name skipped
             # here is surfaced in beta_trim_excluded_recent, not silently
             # dropped, so a resulting "no trim today" is explained on-screen.
+            # R4 C1 (owner Q1 (a), 2026-12-06): the walk covers the WHOLE b*w-ranked
+            # list and picks a name only when its own beta is strictly above the
+            # book's (unrounded both sides): trimming a name at or below the book
+            # beta would not lower it (a lower-beta name leaves the rest of the
+            # book weighted higher). A name that is at or below the book is skipped
+            # without being listed; a bought-today name is listed only when it would
+            # otherwise have been picked. `top_beta` stays the attribution top 3.
             trim_ticker = None
             trim_row = None
             beta_trim_excluded_recent = []
-            for _cand in top_beta:
+            for _cand in contribs:
+                if tr_map[_cand["ticker"]]["beta"] <= beta:
+                    continue
                 if _cand["ticker"].upper() in _bought_today:
                     beta_trim_excluded_recent.append({
                         "ticker":       _cand["ticker"],
@@ -248,6 +280,32 @@ def build_risk_advisor_recommendations(
                 trim_ticker = _cand["ticker"]
                 trim_row = _cand
                 break
+
+            # R4 C1: why there is no name to sell (only read when trim_row is None).
+            # Every name above the book's beta was bought today -> the original line;
+            # some were and the rest sit at or below it -> both reasons; none is above
+            # the book's beta -> the "no name lowers it" line; no beta data at all -> "".
+            _n_below_book = sum(1 for _c in contribs if tr_map[_c["ticker"]]["beta"] <= beta)
+            if beta_trim_excluded_recent and _n_below_book == 0:
+                _no_trim_text = (
+                    "Your highest-beta contributors were all bought today — "
+                    "giving them a day to settle before suggesting a trim; "
+                    "check back tomorrow. "
+                )
+            elif beta_trim_excluded_recent:
+                _no_trim_text = (
+                    f"All holdings with a measured beta above your portfolio's beta "
+                    f"({beta:.2f}) were bought today — giving them a day to settle "
+                    "before suggesting a trim; check back tomorrow. The rest sit at "
+                    "or below it, so trimming them wouldn't lower it. "
+                )
+            elif contribs:
+                _no_trim_text = (
+                    f"No holding with a measured beta is above your portfolio's beta "
+                    f"({beta:.2f}), so trimming any single one wouldn't lower it. "
+                )
+            else:
+                _no_trim_text = ""
 
             # Compute exact new portfolio beta after selling the card's trim of the top
             # (same-day-BUY-excluded) contributor: the smaller of BETA_TRIM_MAX_FRACTION of
@@ -392,7 +450,16 @@ def build_risk_advisor_recommendations(
                 _beta_after_txt = (f"just above {target:.1f}" if _just_above
                                    else f"{_new_beta:.2f}")
                 # the "Trimming further" total, in the whole shares that reach the target
-                if _n_target is not None:
+                # R4 C1 (#9): whole shares round UP, so the count can exceed what is held
+                # (10.4 sh needing 10.3 -> 11): then quote the whole position, never more.
+                if _n_target is not None and (
+                        _n_target > _beta_sh + 1e-9 if _beta_sh > 0
+                        else _n_target * _beta_px > _mv + 1e-9):
+                    _further_txt = (
+                        f"all {_trim_sizing.fmt_shares(_beta_sh)} sh (≈${_mv:,.0f}, "
+                        "100% of the position)" if _beta_sh > 0 else
+                        f"the whole position (≈${_mv:,.0f}, 100% of the position)")
+                elif _n_target is not None:
                     _further_pct = (round(_n_target / _beta_sh * 100) if _beta_sh > 0
                                     else round(_n_target * _beta_px / _mv * 100))
                     _further_txt = (f"{_n_target} sh (≈${_n_target * _beta_px:,.0f}, "
@@ -435,8 +502,9 @@ def build_risk_advisor_recommendations(
                 _full_trim_dollar = None
                 _full_trim_within_position = False
                 _full_trim_pct = None
-                # No honest trim candidate today (no beta data at all, or
-                # every top contributor was bought today) — None, not a
+                # No honest trim candidate today (no beta data at all, every name
+                # above the book's beta was bought today, or no name is above the
+                # book's beta) — None, not a
                 # fabricated dict, so the render layer's leverage disclosure
                 # is skipped rather than computed on absent data.
                 _beta_levers_trim = None
@@ -464,7 +532,8 @@ def build_risk_advisor_recommendations(
                 # Structured lever data for the render layer's leverage-side-
                 # effect disclosure (beta_repair.leverage_side_effect). "trim"
                 # is None when there's no honest trim candidate today (no
-                # beta data, or every top contributor was bought today).
+                # beta data, every name above the book's beta was bought today, or no
+                # name is above the book's beta).
                 "beta_levers": {
                     "target": target,
                     "trim":   _beta_levers_trim,
@@ -484,12 +553,7 @@ def build_risk_advisor_recommendations(
                         f"{_capped_paren}: "
                         f"portfolio beta drops **{beta:.2f} → {_beta_after_txt}** "
                         f"(saving ≈${_saved_10:,.0f} in a 10% correction). "
-                    ) if trim_ticker else (
-                        "Your highest-beta contributors were all bought today — "
-                        "giving them a day to settle before suggesting a trim; "
-                        "check back tomorrow. "
-                        if beta_trim_excluded_recent else ""
-                    )
+                    ) if trim_ticker else _no_trim_text
                 ) + (
                     # TrimSameDayBuyUnread: the same-day-buy exclusion above ran on an
                     # unread journal, so the named trim may be a name bought today.
@@ -509,6 +573,13 @@ def build_risk_advisor_recommendations(
                         else ""
                     )
                 ) + (
+                    # R4 C1: with no name at all to sell (none above the book's beta, or no
+                    # beta data), "more capital than a trim needs" contradicts the line
+                    # above: the add IS the lever. Bought-today / mixed keep the original
+                    # (a trim exists tomorrow).
+                    "A cash-funded add of a lower-beta name is the lever that lowers it: "
+                    "it dilutes the book rather than removing a source."
+                    if (trim_ticker is None and not beta_trim_excluded_recent) else
                     "A cash-funded add of a defensive name reaches the same target "
                     "only with substantially more new capital than a trim needs, "
                     "since it dilutes the book rather than removing the source of "

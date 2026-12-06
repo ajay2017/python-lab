@@ -162,17 +162,58 @@ def test_beta_trim_does_not_fire_at_or_below_elevated():
 def test_beta_trim_excludes_same_day_bought_top_contributor():
     """AAA is the top contributor but was bought today — the pick should
     fall through to BBB, mirroring risk_advisor.py's own exclusion."""
+    # R4 C1: the fall-through name must itself be above the book beta (1.8), so BBB is
+    # given 1.9 here (the shared fixture's BBB at 1.5 would be skipped as below the book).
     port_risk = {"beta": PORTFOLIO_BETA_ELEVATED + 0.5}
+    held = _beta_held_data()
+    held["BBB"] = {"risk_metrics": {"beta": 1.9}}
     trades_df = pd.DataFrame({
         "ticker":     ["AAA"],
         "action":     ["BUY"],
         "traded_at":  [pd.Timestamp(FIRED_DATE, tz="America/New_York")],
     })
     row = rec._build_beta_trim_row(
-        _beta_port_df(), port_risk, _beta_held_data(), trades_df, FIRED_DATE,
+        _beta_port_df(), port_risk, held, trades_df, FIRED_DATE,
     )
     assert row is not None
     assert row["ticker"] == "BBB"
+
+
+def _beta_book(rows):
+    """rows: [(ticker, beta, weight)] -> (port_df, held_data); $1,000 per weight point."""
+    port_df = pd.DataFrame({
+        "Ticker": [t for t, _b, _w in rows], "Weight (%)": [w for _t, _b, w in rows],
+        "Market Value": [w * 1000.0 for _t, _b, w in rows], "Score": [40.0] * len(rows),
+    })
+    return port_df, {t: {"risk_metrics": {"beta": b}} for t, b, _w in rows}
+
+
+def test_beta_trim_skips_a_top_name_below_the_book_beta_and_picks_the_above_book_one():
+    # R4 C1: book 1.8; LOWTOP has the top beta*weight (1.2 x 40) but sits below the book
+    port_df, held = _beta_book([("LOWTOP", 1.2, 40.0), ("HIGHB", 2.5, 10.0)])
+    row = rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE)
+    assert row is not None and row["ticker"] == "HIGHB"
+    assert row["metric_predicted_after"] < row["metric_before"]
+
+
+def test_beta_trim_none_when_no_name_is_above_the_book_beta():
+    port_df, held = _beta_book([("A", 1.2, 40.0), ("B", 1.8, 20.0), ("C", 1.0, 10.0)])
+    assert rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE) is None
+
+
+def test_beta_trim_picks_an_eligible_name_ranked_fourth_or_lower():
+    port_df, held = _beta_book([("A", 1.2, 30.0), ("B", 1.15, 25.0), ("C", 1.1, 20.0),
+                                ("D", 1.9, 6.0)])
+    row = rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE)
+    assert row is not None and row["ticker"] == "D"
+
+
+def test_beta_trim_equal_to_the_book_beta_is_skipped_and_a_hundredth_above_is_picked():
+    port_df, held = _beta_book([("EQ", 1.8, 40.0), ("UP", 1.81, 5.0)])
+    row = rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE)
+    assert row is not None and row["ticker"] == "UP"
+    port_df, held = _beta_book([("EQ", 1.8, 40.0)])
+    assert rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE) is None
 
 
 def test_beta_trim_none_when_no_positive_beta_contributors():

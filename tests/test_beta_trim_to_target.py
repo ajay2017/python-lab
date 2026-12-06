@@ -178,15 +178,16 @@ def test_target_unreachable_within_the_position_is_capped_with_the_needs_more_se
     assert "Trimming further" not in rec["recommendation"]
 
 
-def test_position_beta_at_or_below_target_is_capped_with_no_further_sentence():
-    # Only the SIZING is pinned. The figures the card prints for a top contributor whose beta
-    # is below the book's are wrong (it "drops" the beta to a higher number): sibling row
-    # BetaTrimTopBelowBook, logged, not fixed here.
+def test_position_beta_below_the_book_is_not_trimmed_at_all():
+    # R4 C1 (BetaTrimTopBelowBook, owner Q1 (a) 2026-12-06): a top contributor whose beta is
+    # below the book's is never sold (it used to "drop" the beta to a HIGHER number); with no
+    # name above the book's beta the card sells nothing and says so.
     rec = _rec(_row(50.0, 400, beta=1.2))
-    lv = rec["beta_levers"]["trim"]
-    assert lv["dollars_to_target"] is None and lv["reaches_target"] is False
-    assert lv["sell_fraction"] == 0.5 and rec["trim_shares"] == 200
-    assert rec["recommendation"].startswith("Sell ≈50% of **HIGH** (200 sh, ")
+    assert rec["beta_levers"]["trim"] is None and rec["trim_shares"] is None
+    assert rec["recommendation"].startswith(
+        "No holding with a measured beta is above your portfolio's beta (1.36), so trimming "
+        "any single one wouldn't lower it. ")
+    assert "Sell " not in rec["recommendation"].split("A cash-funded")[0]
     assert "Trimming further" not in rec["recommendation"]
     assert "needs more than" not in rec["recommendation"]
 

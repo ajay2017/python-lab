@@ -198,7 +198,7 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert "None if _vs_cover is None else" in keys
     cdef_at = src.index("def _verified_act_today_sell_cover():")
     ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 4        # def + the key-set helper + Risk Analysis + Rebalancer
+    assert len(ccalls) == 5        # def + the key-set helper + Risk Analysis (single-name + beta, R4 C2) + Rebalancer
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")

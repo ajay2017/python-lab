@@ -116,6 +116,7 @@ from stock_analyzer import brief_trim_merge
 from stock_analyzer import act_trim_fold
 from stock_analyzer import breach_recovery
 from stock_analyzer import concentration_recs as concentration_recs_mod
+from stock_analyzer import risk_advisor as _risk_advisor
 from stock_analyzer import beta_fit_gate
 from stock_analyzer import sector_unpriced
 from stock_analyzer import buy_check_state
@@ -530,11 +531,11 @@ def _trim_targets(risk_recs: list | None) -> dict[str, dict]:
         rec_type = rec.get("type", "")
         if rec_type not in ("beta", "sharpe"):
             continue
-        for rt in rec.get("root_tickers", []):
-            t = rt.get("ticker")
-            if not t or t in targets:
+        # R4 C1: root_tickers PLUS the name the beta card sells (it can rank 4th or lower)
+        for t in _risk_advisor.trim_target_tickers(rec):
+            if t in targets:
                 continue
-            targets[str(t).upper()] = {
+            targets[t] = {
                 "reason":   rec_type,
                 "title":    rec.get("title", ""),
                 "priority": pri,

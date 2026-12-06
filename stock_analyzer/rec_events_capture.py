@@ -239,16 +239,17 @@ def _beta_tr_map(port_df, held_data: dict) -> "dict[str, dict]":
 def _build_beta_trim_row(
     port_df, port_risk, held_data, trades_df, fired_date: date,
 ) -> "dict | None":
-    """Reproduces risk_advisor.py's beta-card top-contributor trim pick
-    (contribution-ranked top 3, same-day-BUY exclusion, 50%-of-top-contributor
-    trim, `expected_beta_after_trim` for the predicted new beta) — WITHOUT
-    importing risk_advisor.py.
+    """Reproduces risk_advisor.py's beta-card trim pick (R4 C1: walk ALL contributors
+    in b*w order; skip a name whose own beta is at or below the book's, unrounded;
+    skip a same-day BUY; pick the first remaining name), then the 50% trim and
+    `expected_beta_after_trim` for the predicted new beta — WITHOUT importing
+    risk_advisor.py.
 
     Only fires when the live card itself would fire (beta > PORTFOLIO_
     BETA_ELEVATED, i.e. `beta_priority` HIGH/MEDIUM) and at least one
-    contributor survives the same-day-BUY exclusion. Returns None otherwise —
-    a day with no qualifying beta trim writes no beta_trim row, not a
-    fabricated one.
+    contributor is above the book's beta and not bought today. Returns None
+    otherwise — a day with no qualifying beta trim writes no beta_trim row, not
+    a fabricated one.
     """
     if not port_risk or port_df is None or getattr(port_df, "empty", True):
         return None
@@ -268,11 +269,12 @@ def _build_beta_trim_row(
     if not contribs:
         return None
     contribs.sort(key=lambda x: -x["_contrib"])
-    top_beta = contribs[:3]
 
     bought_today = _bought_today_tickers(trades_df, fired_date)
     trim_row = None
-    for c in top_beta:
+    for c in contribs:
+        if c["beta"] <= beta:           # R4 C1: trimming it would not lower the book beta
+            continue
         if c["ticker"].upper() in bought_today:
             continue
         trim_row = c
@@ -282,7 +284,7 @@ def _build_beta_trim_row(
 
     tw = trim_row["weight"] / 100
     tb = trim_row["beta"]
-    tf = 0.50
+    tf = 0.50   # trim fraction not yet the sized trim (BetaTrimOvershoot); register R6 RecEventsBetaTrimFraction
     if tw * tf > 0.999:
         new_beta = beta
     else:

@@ -49,9 +49,10 @@ _SHARPE = "sharpe"
 # The beta card asks for the target-reaching size of the name (capped at
 # BETA_TRIM_MAX_FRACTION), so after the Act sale it is not "re-sized" (that ending fits a
 # trim to a ceiling): it is re-checked against the new book's beta, and only shows again
-# if beta is still high (Opus review 2026-11-26).
+# if beta is still high (Opus review 2026-11-26; wording R4 C2).
 _BETA_AFTER = ("once that sale is logged, the beta card is re-checked against your new "
-               "book's beta, so it is not a second sale on top of it.")
+               "book's beta, so it is not a second sale on top of it, and shows again "
+               "only if beta is still high after it.")
 
 
 def _norm(t) -> str:

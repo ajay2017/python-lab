@@ -1375,6 +1375,11 @@ _GATE_FILES = {
     # a wrong call hides a beta trim behind a smaller sell or shows a second sale beside
     # a covering one.
     "stock_analyzer/tuneup_cover.py",
+    # Added 2026-12-06 (R4 C2, docs/plans/r4-sell-cards.md): settles the Tune-up beta card
+    # against the single-name ceiling card on the same name (the larger valid size keeps its
+    # card, a tie keeps the ceiling card) and writes the Risk Analysis beta line; a wrong
+    # call shows two sell asks of different sizes on one holding or hides the larger one.
+    "stock_analyzer/standing_trim_settle.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

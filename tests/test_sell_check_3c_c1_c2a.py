@@ -6,6 +6,8 @@ ceiling / unclassified cards moved verbatim out of `risk_advisor.py`, plus `buil
 `filter_full`. The measured-book output of `build_risk_advisor_recommendations` must be
 byte-identical to before the move (L3): `tests/fixtures/risk_advisor_pre_c1_grid.json` was
 captured from the pre-move code over `_grid_cases()`.
+Regenerated for R4 C1 on 2026-12-06 (the beta card no longer trims a name at or below the
+book's beta), in cases `sector_high_with_bad_metrics` and `same_day_buy` only.
 
 C2a: `build_risk_bundle` publishes `concentration_recs`; `build_daily_briefing` takes
 `concentration_recs=` and uses it wherever `risk_recs` is None; `tuneup_note` words the
