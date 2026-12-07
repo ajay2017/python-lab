@@ -174,8 +174,23 @@ def test_alternates_equal_a_no_breach_build(monkeypatch, name):
     want = _reference_alternates(monkeypatch, name)
     # `trigger` is excluded: the earnings-week card's trigger line quotes the stop gap
     # (-1.0% here, 20% in the reference book), a Brief-time figure that differs by construction.
-    drop = lambda items: [{k: v for k, v in i.items() if k != "trigger"} for i in items]
+    # The same holds for an Act card's `earnings_rider` (R4 C7), which carries the folded
+    # earnings card's trigger verbatim: its other fields must still match.
+    def drop(items):
+        out = []
+        for i in items:
+            d = {k: v for k, v in i.items() if k != "trigger"}
+            if isinstance(d.get("earnings_rider"), dict):
+                d["earnings_rider"] = {k: v for k, v in d["earnings_rider"].items()
+                                       if k != "trigger"}
+            out.append(d)
+        return out
     assert drop(got["act"]) == drop(want["act"])
+    for a in got["act"]:
+        trig = str((a.get("earnings_rider") or {}).get("trigger") or "")
+        assert "-1.0%" not in trig
+        if "expected move" in trig:
+            assert "at or below the stop when today's Brief was built" in trig
     assert drop(got["review"]) == drop(want["review"])
     if name != "nothing_else":
         assert got["act"] or got["review"]

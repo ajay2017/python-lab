@@ -3652,6 +3652,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                 f"from its ${d['peak']:.2f} peak, below the {d['trend_ma']}-day trend, and "
                 f"lagging the market."
             ),
+            # R4 C7 (BriefSkipSizeBlindTidy 2): the same directive without its own size
+            # clause; `act_trim_fold.apply_payload` starts from it when a larger same-name
+            # trim grows the card, so the card states one size. Unused otherwise.
+            **({} if _is_exit else {act_trim_fold.FOLDED_DIRECTIVE_KEY: (
+                f"Trim into the weakness. Down {d['dd_from_peak_pct']:.1f}% "
+                f"from its ${d['peak']:.2f} peak, below the {d['trend_ma']}-day trend, and "
+                f"lagging the market.")}),
             "why": _why_text,
             "trigger": "If it keeps closing below the trend and breaks support, exit the rest.",
             "weight":  d.get("weight_pct"),
@@ -4139,7 +4146,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # BriefSkipSizeBlind: a FULL exit (the whole position goes) still replaces every
     # Review trim on the name; a PARTIAL reduce (a 25% floor, an unsized Sell) no longer
     # does: the sections below build the name's trims, tag them, and
-    # `act_trim_fold.fold` settles them into the Act card's `min_trim` (largest wins).
+    # `act_trim_fold.fold_with_riders` settles them into the Act card's `min_trim` (largest wins).
     # Sell-cards Batch 3: the ONE full-exit rule (`risk_off_pool.full_exit_names`: an Act
     # stop_breach / deterioration_exit card, or a deterioration payload at tier EXIT), the
     # same set the risk-off pool and the earnings caption read.
@@ -4614,21 +4621,27 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             _fold_extra[_ft] = [{
                 "reason_key": "deterioration_floor",
                 "trim_shares": _fd_n,
+                # No price, or a Price of 0, gives no dollar figure (R4 C7: it read 0.0).
                 "trim_dollars": (round(_fd_n * _fd_px, 0)
-                                 if _fd_px is not None and math.isfinite(_fd_px) else None),
+                                 if _fd_px is not None and math.isfinite(_fd_px)
+                                 and _fd_px > 0 else None),
                 "from_weight": _fd.get("weight_pct"),
                 "target_weight": None,
                 "_fold_dd": _fd.get("dd_from_peak_pct"),
             }]
-        items, _fold_payloads = act_trim_fold.fold(
+        items, _fold_payloads, _fold_riders = act_trim_fold.fold_with_riders(
             items, act_today, extra_candidates=_fold_extra)
     except Exception as _e:  # noqa: BLE001 — fail toward showing every sell
         _log.warning("brief act-trim fold failed, keeping every Review trim: %s: %s",
                      type(_e).__name__, _e)
         items = act_trim_fold.strip_carriers(items)
         _fold_payloads = {}
+        _fold_riders = {}
     for _ft, _fp in _fold_payloads.items():
         act_trim_fold.apply_payload(act_trim_fold.act_item_for(act_today, _ft), _fp)
+    # R4 C7: a dropped earnings card's Trigger / rating-change line ride on the Act card.
+    for _ft, _fr in _fold_riders.items():
+        act_trim_fold.apply_rider(act_trim_fold.act_item_for(act_today, _ft), _fr)
 
     # 5 — Upcoming macro events (1–3 days)
     # Action policy:

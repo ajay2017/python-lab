@@ -11,6 +11,9 @@ this module settles them once, before the U6 merge (`brief_trim_merge`):
   fold(items, act_today, extra_candidates=None) -> (items_out, payloads)
   act_item_for(act_today, ticker)               -> the Act dict a payload belongs on
   apply_payload(act_item, payload)               -> grows that card's `min_trim`
+  fold_with_riders(items, act_today, extra)      -> (items_out, payloads, riders)
+  apply_rider(act_item, rider)                   -> writes `earnings_rider` on the Act card
+  rider_lines(act_item)                          -> (earnings line | None, flag line | None)
   strip_carriers(items)                          -> drops the `_fold_*` keys
   shows_journal_context(item)                    -> bool (app.py: 📒 journal block)
 
@@ -41,8 +44,21 @@ gap, P&L, drawdown) drops only that reason's first why sentence, never prints "n
 "None". A raising `fold` is caught by the caller, which strips the carriers and keeps
 every card.
 
+THE EARNINGS RIDER (R4 C7, EarnCardDroppedUnderCover): the dropped tagged earnings card
+(a trim or a Watch) used to take its Trigger line and its `revision_flag_line` with it,
+leaving nothing on the Act card. `fold_with_riders` also returns, per subject, a rider
+`{label, trigger, revision_flag_line}` (a missing part is left out) taken from that card,
+and `apply_rider` writes it on the Act dict as `earnings_rider`. The Trigger is ALWAYS the
+no-re-entry variant (`_u6_trigger_trimmed_no_reentry`): the kept card is a sale (a Sell
+signal or a deterioration trim, both of which say the name is weakening), so a "re-enter
+post-print if composite holds" clause would ask to buy back what the card sells. A carrier
+that is missing leaves the Trigger out, never the re-entry variant and never the Watch
+variant ("no pre-event action needed" would contradict the sale). A full exit is never a
+subject, so it never gets a rider. `fold` keeps its (items, payloads) return.
+
 Pure: no streamlit, no I/O, `items` / `act_today` are never mutated by `fold` (only
-`apply_payload` writes, onto the one Act dict it is handed). No `$`, `**` in any text.
+`apply_payload` / `apply_rider` write, onto the one Act dict they are handed). No `$`,
+`**` in any text.
 """
 from __future__ import annotations
 
@@ -67,6 +83,16 @@ PARTIAL_REDUCE_KINDS = frozenset({"deterioration_trim", "sell_signal"})
 _RANK = {"lock": 0, "weak_large": 1, "earnings": 2, "deterioration_floor": 3}
 
 _PAYLOAD_KEYS = ("trim_shares", "trim_dollars", "from_weight", "target_weight", "reason_key")
+
+RIDER_KEY = "earnings_rider"        # written on the Act card by `apply_rider`
+# The deterioration trim's directive without its own size clause (built beside the full
+# directive in daily_briefing._act_today); `apply_payload` starts from it once the card grows.
+FOLDED_DIRECTIVE_KEY = "directive_folded"
+_RIDER_PARTS = ("label", "trigger", "revision_flag_line")
+# The earnings card's Trigger carrier (daily_briefing._review_list; brief_trim_merge reads
+# it too): the "covered by today's trim" wording WITHOUT the "re-enter post-print" clause.
+# The rider never reads the re-entry carrier (`_u6_trigger_trimmed`): its card is a sale.
+_TRIG_NO_REENTRY = "_u6_trigger_trimmed_no_reentry"
 
 
 def _finite(x) -> bool:
@@ -299,10 +325,40 @@ def _settle_subject(group: list, extra: list, act_item: dict | None):
     return (payload,)
 
 
+def _text(v) -> str | None:
+    return v.strip() if isinstance(v, str) and v.strip() else None
+
+
+def _is_earnings_card(item) -> bool:
+    a = _action(item)
+    return (item.get("_u6_kind") == "earnings"
+            or (a is not None and a.get("reason_key") == "earnings"))
+
+
+def _earnings_rider(item: dict) -> dict | None:
+    """The rider a dropped earnings card leaves on the Act card, None when it has nothing
+    to say (a rider of just a date label is not worth a line)."""
+    trig = _text(item.get(_TRIG_NO_REENTRY))
+    flag = _text(item.get("revision_flag_line"))
+    if trig is None and flag is None:
+        return None
+    rider = {"label": _text(item.get("_fold_label")), "trigger": trig,
+             "revision_flag_line": flag}
+    return {k: v for k, v in rider.items() if v is not None}
+
+
 def fold(items, act_today, extra_candidates=None) -> tuple[list, dict]:
     """(items_out, payloads). `payloads` = {T: min_trim dict} for each subject whose Act
     card must grow. See the module doc. Inputs are never mutated; the decision does not
     depend on the order of `items`."""
+    out, payloads, _riders = fold_with_riders(items, act_today, extra_candidates)
+    return out, payloads
+
+
+def fold_with_riders(items, act_today, extra_candidates=None) -> tuple[list, dict, dict]:
+    """`fold` plus the earnings riders: (items_out, payloads, riders), riders =
+    {T: {label?, trigger?, revision_flag_line?}} for each settled subject whose tagged
+    earnings card was dropped (see the module doc)."""
     src = list(items or [])
     extra_candidates = extra_candidates if isinstance(extra_candidates, dict) else {}
     extra_by_t = {_norm(k): v for k, v in extra_candidates.items() if _norm(k)}
@@ -313,6 +369,7 @@ def fold(items, act_today, extra_candidates=None) -> tuple[list, dict]:
             if s:
                 by_subject.setdefault(s, []).append(i)
     payloads: dict = {}
+    riders: dict = {}
     dropped: set = set()
     replaced: dict[int, dict] = {}
     for t in sorted(by_subject):
@@ -343,6 +400,10 @@ def fold(items, act_today, extra_candidates=None) -> tuple[list, dict]:
                 replaced[i] = new
             else:                                         # earnings / weak-large trim or Watch
                 dropped.add(i)
+                if _is_earnings_card(it) and t not in riders:
+                    r = _earnings_rider(it)
+                    if r is not None:
+                        riders[t] = r
     out: list = []
     for i, it in enumerate(src):
         if i in dropped:
@@ -353,19 +414,28 @@ def fold(items, act_today, extra_candidates=None) -> tuple[list, dict]:
             out.append(_strip_one(it))
         else:
             out.append(it)
-    return out, payloads
+    return out, payloads, riders
 
 
 def apply_payload(act_item, payload) -> bool:
     """Grow `act_item`'s `min_trim` (+ directive / why / reason) from one `fold` payload.
 
+    A deterioration trim that grows states ONE size (R4 C7, BriefSkipSizeBlindTidy 2): its
+    own "an approximate 25% reduction (n of m shares) is a reasonable floor" head would sit
+    beside "At minimum, trim ..." and read as two sizes, so the directive starts from the
+    size-free `FOLDED_DIRECTIVE_KEY` text the builder carried; `trim_shares` is untouched.
     Every text is built before the dict is touched, so a bad payload changes nothing.
     Returns True when applied."""
     if not isinstance(act_item, dict) or not isinstance(payload, dict):
         return False
     try:
         mt = {k: payload.get(k) for k in _PAYLOAD_KEYS}
-        directive = (act_item.get("directive") or "") + str(payload.get("directive_tail") or "")
+        base = act_item.get("directive") or ""
+        if act_item.get("kind") == "deterioration_trim":
+            folded = _text(act_item.get(FOLDED_DIRECTIVE_KEY))
+            if folded is not None:
+                base = folded
+        directive = base + str(payload.get("directive_tail") or "")
         why = (act_item.get("why") or "") + str(payload.get("why_tail") or "")
         reason = f"{directive} {why}".strip()
     except Exception:  # noqa: BLE001 — never half-apply
@@ -377,6 +447,34 @@ def apply_payload(act_item, payload) -> bool:
     # readers (quick_research, premarket tooltip) see the minimum trim too.
     act_item["reason"] = reason
     return True
+
+
+def apply_rider(act_item, rider) -> bool:
+    """Write one `fold_with_riders` rider on `act_item` as `earnings_rider` (only the
+    non-empty text parts, copied). Returns True when written; a bad input, or a rider with
+    neither a Trigger nor a flag line, changes nothing."""
+    if not isinstance(act_item, dict) or not isinstance(rider, dict):
+        return False
+    clean = {k: _text(rider.get(k)) for k in _RIDER_PARTS}
+    clean = {k: v for k, v in clean.items() if v is not None}
+    if "trigger" not in clean and "revision_flag_line" not in clean:
+        return False
+    act_item[RIDER_KEY] = clean
+    return True
+
+
+def rider_lines(act_item) -> tuple[str | None, str | None]:
+    """The two plain-text lines app.py shows under an Act card for its `earnings_rider`:
+    ("Earnings in 3d: <Trigger>" | None, rating-change flag line | None). No emoji and no
+    markup (the renderer adds them and escapes); a missing part is None, never "None"."""
+    rider = act_item.get(RIDER_KEY) if isinstance(act_item, dict) else None
+    if not isinstance(rider, dict):
+        return (None, None)
+    label, trig, flag = (_text(rider.get(k)) for k in _RIDER_PARTS)
+    earn = None
+    if trig is not None:
+        earn = f"Earnings {label}: {trig}" if label is not None else f"Earnings: {trig}"
+    return (earn, flag)
 
 
 def shows_journal_context(item) -> bool:

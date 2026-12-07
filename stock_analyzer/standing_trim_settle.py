@@ -133,6 +133,7 @@ def settle_same_name(cards) -> dict:
     card_list = list(cards) if isinstance(cards, (list, tuple)) else []
     drop: set[int] = set()
     mark: dict[int, str] = {}                      # index -> same_name_note
+    carry: dict[int, str] = {}                     # index -> earnings_note of a dropped card
     notes: list[str] = []
     for subject, bi, ci, drop_beta in _same_name_pairs(card_list):
         if drop_beta is None:
@@ -144,11 +145,24 @@ def settle_same_name(cards) -> dict:
         else:
             drop.add(ci)
             notes.append(_dropped_ceiling_note(subject))
+            # R4 C7 (EarnCardDroppedUnderCover sibling): the dropped ceiling card's earnings
+            # note rides on the kept beta card (it renders there already), prefixed with its
+            # subject because the beta card lists several names, once: never over a note the
+            # kept card has of its own.
+            _en = card_list[ci].get("earnings_note")
+            if (isinstance(_en, str) and _en.strip()
+                    and not (isinstance(card_list[bi].get("earnings_note"), str)
+                             and card_list[bi]["earnings_note"].strip())):
+                carry[bi] = f"{subject}: {_en.strip()}"       # the beta card lists several names
     out: list = []
     for i, card in enumerate(card_list):
         if i in drop:
             continue
-        out.append({**card, "same_name_note": mark[i]} if i in mark else card)
+        if i in mark or i in carry:
+            card = {**card,
+                    **({"same_name_note": mark[i]} if i in mark else {}),
+                    **({"earnings_note": carry[i]} if i in carry else {})}
+        out.append(card)
     return {"cards": out, "notes": notes}
 
 

@@ -148,8 +148,9 @@ def test_post_fold_proof_a_folded_min_trim_is_read_by_the_macro_section(monkeypa
     # The same Act card, unfolded: the trim stays on AAA with the partial sentence.
     plain = _macro(monkeypatch, act=[_act("deterioration_trim", trim_shares=1)])
     assert plain["action"]["trim_ticker"] == "AAA"
-    monkeypatch.setattr(db.act_trim_fold, "fold", lambda items, act, extra_candidates=None:
-                        (list(items), {"AAA": payload}))
+    monkeypatch.setattr(db.act_trim_fold, "fold_with_riders",
+                        lambda items, act, extra_candidates=None:
+                        (list(items), {"AAA": payload}, {}))
     items = db._review_list(_book(), [], [_ev()], {}, _TODAY, portfolio_value=_PV,
                             act_today=[det])
     (it,) = [i for i in items if i.get("icon") == "🌐"]
