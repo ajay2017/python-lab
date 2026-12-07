@@ -74,7 +74,7 @@ def _earn(shares, w=14.0, target=10.0, label="in 3d", tag=True):
 
 
 def _weak(shares, w=14.0, score=40.0, tag=True, with_score=True):
-    it = {"priority": "medium", "icon": "🔍", "ticker": "AAA", "headline": "largest weak",
+    it = {"priority": "medium", "icon": "🔍", "ticker": "AAA", "headline": "large weak",
           "action": {"type": "TRIM_TO_TARGET", "trim_shares": shares,
                      "trim_dollars": shares * 100.0 if isinstance(shares, int) else None,
                      "from_weight": w, "target_weight": WEAK_LARGE_TRIM_TO_PCT,
@@ -236,7 +236,7 @@ def test_apply_payload_grows_the_card_and_refreshes_reason():
     assert act["min_trim"] == {k: payloads["AAA"][k] for k in (
         "trim_shares", "trim_dollars", "from_weight", "target_weight", "reason_key")}
     assert act["directive"].startswith("D. At minimum, trim")
-    assert act["why"].startswith("W. Also your largest weak holding")
+    assert act["why"].startswith("W. Also a large weak holding")
     assert act["reason"] == f"{act['directive']} {act['why']}"
 
 
@@ -363,7 +363,7 @@ def test_exact_tail_texts():
     t = p["AAA"]
     assert t["directive_tail"] == f" At minimum, trim 14.0% → {WEAK_LARGE_TRIM_TO_PCT:.1f}% (40 shares)."
     assert t["why_tail"] == (
-        f" Also your largest weak holding: weight 14.0% ≥ {LARGE_POSITION_WEIGHT_PCT:.0f}% with "
+        f" Also a large weak holding: weight 14.0% ≥ {LARGE_POSITION_WEIGHT_PCT:.0f}% with "
         f"score 40 < {WEAK_CONVICTION_SCORE}.")
     _, p = fold_mod.fold([_stop(True, 25)], [_act("sell_signal")])
     t = p["AAA"]
@@ -399,7 +399,7 @@ def test_also_covers_lists_losers_in_rank_order_with_an_and_join():
 def test_a_missing_carrier_drops_only_that_reasons_first_sentence(missing):
     if missing == "score":
         items = [_stop(False), _weak(40, with_score=False), _earn(30)]
-        extra, reason, first = None, "weak_large", "Also your largest weak holding"
+        extra, reason, first = None, "weak_large", "Also a large weak holding"
     elif missing == "label":
         it = _earn(40)
         it["_fold_label"] = ""
@@ -644,7 +644,7 @@ def test_sell_plus_weak_large_keeps_its_size_and_gains_the_reason_key():
                   "target_weight": WEAK_LARGE_TRIM_TO_PCT, "reason_key": "weak_large"}
     assert "At minimum, trim" in act[0]["directive"] and "≈" not in act[0]["directive"]
     assert "$" not in act[0]["directive"] and "$" not in act[0]["why"]
-    assert "largest weak holding" in act[0]["why"]
+    assert "a large weak holding" in act[0]["why"]
     assert act[0]["reason"] == f"{act[0]['directive']} {act[0]['why']}"
     assert rev == []
 
@@ -697,7 +697,7 @@ def test_synth_schema_version_keeps_the_fold_note_in_its_history():
     # B-C3 bumped 32 -> 33; the fold note sits in the "was 32:" clause.
     assert "; was 32: a larger same-name Review trim" in _app_src()
     assert "reason_key (BriefSkipSizeBlind)" in _app_src()
-    assert "_SYNTH_SCHEMA_VER = 57  # bumped:" in _app_src()   # 56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
+    assert "_SYNTH_SCHEMA_VER = 58  # bumped:" in _app_src()   # 57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
 
 
 def test_min_trim_is_not_written_by_the_exit_signals_capture():

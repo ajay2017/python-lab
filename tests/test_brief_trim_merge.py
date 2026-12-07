@@ -62,8 +62,8 @@ def weak(t="AAA", n=30, target=WEAK_LARGE_TRIM_TO_PCT, w=17.4, score=50.0):
           "from_weight": w, "target_weight": target, "reason_key": "weak_large"}
          if n else {"type": "WATCH"})
     return {"priority": "medium", "icon": "🔍", "ticker": t,
-            "headline": f"largest weak holding — {w:.1f}% weight, score {score:.0f}/100",
-            "action": a, "why": "Weight ... largest position with weakest conviction.",
+            "headline": f"large weak holding — {w:.1f}% weight, score {score:.0f}/100",
+            "action": a, "why": "Weight ... a large position with weak conviction.",
             "trigger": "Already flagged — act before close, don't wait.", "weight": w,
             "_u6_kind": "weak_large", "_u6_score": score}
 

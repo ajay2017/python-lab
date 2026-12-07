@@ -3347,7 +3347,7 @@ def test_sell_signal_absorbs_weak_large_as_min_trim():
     assert mt["target_weight"] == _WL_TARGET
     assert mt["reason_key"] == "weak_large"          # BriefSkipSizeBlind: the folded reason
     assert "At minimum, trim" in act[0]["directive"]
-    assert "largest weak holding" in act[0]["why"]
+    assert "a large weak holding" in act[0]["why"]
 
 
 def test_min_trim_singular_share_wording():

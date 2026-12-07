@@ -73,6 +73,7 @@ from stock_analyzer.constants import (
     WEAK_LARGE_TRIM_TO_PCT,
 )
 from stock_analyzer.decision_bucket import _ticker
+from stock_analyzer import trim_landing
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.text_fmt import share_word
 
@@ -179,6 +180,7 @@ def _candidate_from_item(item) -> dict | None:
             "reason_key": a["reason_key"], "trim_shares": a.get("trim_shares"),
             "trim_dollars": a.get("trim_dollars"),
             "from_weight": a.get("from_weight"), "target_weight": a.get("target_weight"),
+            "landing_weight": a.get("landing_weight"),      # R4 C8; None on a legacy dict
             "_label": item.get("_fold_label"), "_score": item.get("_u6_score"),
             "_has_score": "_u6_score" in item,
             "_sort": str(item.get("headline") or ""),
@@ -190,10 +192,12 @@ def _win_key(c):
     return (-c["trim_shares"], _RANK[c["reason_key"]], c.get("_sort", ""))
 
 
-def _move_text(from_w, target) -> str:
-    """"12.0% → 10.0%" when both are known, else a lighter phrase (no "nan")."""
+def _move_text(from_w, target, landing=None) -> str:
+    """"12.0% → 10.0%" when both are known, else a lighter phrase (no "nan"). A known
+    `landing` that shows a different 0.1 than the target reads "12.4% → ≈9.3% (target
+    8.0%)" (R4 C8; `trim_landing.move_text` is the one decision shared with app.py)."""
     if _finite(from_w) and _finite(target):
-        return f"{float(from_w):.1f}% → {float(target):.1f}%"
+        return trim_landing.move_text(from_w, target, landing)
     if _finite(target):
         return f"to {float(target):.1f}%"
     return ""
@@ -203,11 +207,11 @@ def _directive_tail(c: dict) -> str:
     n = c["trim_shares"]
     rk = c["reason_key"]
     if rk == "earnings":
-        mv = _move_text(c.get("from_weight"), c.get("target_weight"))
+        mv = _move_text(c.get("from_weight"), c.get("target_weight"), c.get("landing_weight"))
         lead = f" At minimum, trim {mv}" if mv else " At minimum, trim"
         return f"{lead} before the earnings report ({_sh(n)})."
     if rk == "weak_large":
-        mv = _move_text(c.get("from_weight"), WEAK_LARGE_TRIM_TO_PCT)
+        mv = _move_text(c.get("from_weight"), WEAK_LARGE_TRIM_TO_PCT, c.get("landing_weight"))
         return f" At minimum, trim {mv} ({_sh(n)})."
     if rk == "lock":
         return (f" At minimum, sell {STOP_PROFIT_LOCK_TRIM_PCT:.0f}% of the position "
@@ -223,7 +227,7 @@ def _first_sentence(c: dict) -> str:
         if (not c.get("_has_score") or not _finite(c.get("from_weight"))
                 or composite_score_text(c.get("_score"), WEAK_CONVICTION_SCORE) == "n/a"):
             return ""
-        return (f" Also your largest weak holding: weight {float(c['from_weight']):.1f}% ≥ "
+        return (f" Also a large weak holding: weight {float(c['from_weight']):.1f}% ≥ "
                 f"{LARGE_POSITION_WEIGHT_PCT:.0f}% with score "
                 f"{composite_score_text(c['_score'], WEAK_CONVICTION_SCORE)} < "
                 f"{WEAK_CONVICTION_SCORE}.")
@@ -233,7 +237,7 @@ def _first_sentence(c: dict) -> str:
                 or not _finite(c.get("from_weight")) or not _finite(c.get("target_weight"))):
             return ""
         return (f" Earnings {label}: the earnings-week rule trims "
-                f"{float(c['from_weight']):.1f}% → {float(c['target_weight']):.1f}% "
+                f"{_move_text(c['from_weight'], c['target_weight'], c.get('landing_weight'))} "
                 "before the report.")
     if rk == "lock":
         if not _finite(c.get("_gap")) or not _finite(c.get("_pnl")):

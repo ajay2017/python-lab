@@ -30,6 +30,7 @@ from datetime import date, datetime as _dt, timedelta
 import pandas as pd
 
 from stock_analyzer import trim_sizing as _trim_sizing
+from stock_analyzer import trim_landing as _trim_landing   # R4 C8: where a whole-share trim lands (the card prints it beside the target)
 from stock_analyzer import stop_breach_text as _stop_breach_text
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
@@ -4365,6 +4366,10 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "trim_dollars":   trim_dollars,
                 "from_weight":    weight,
                 "target_weight":  _edec["target_pct"],
+                # R4 C8: the floored share count lands above the target; same book as
+                # earnings_week_decision sized (shares_raw, weight, trim_shares).
+                "landing_weight": _trim_landing.landing_weight(
+                    shares_raw, weight, trim_shares),
                 "reason_key":     "earnings",
             }
             if _edec["basis"] == "standing_in_window":
@@ -4497,11 +4502,11 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "priority": "medium",
                 "icon":     "🔍",
                 "ticker":   ticker,
-                "headline": f"largest weak holding — {weight:.1f}% weight, score {composite_score_text(score, WEAK_CONVICTION_SCORE)}/100",
+                "headline": f"large weak holding — {weight:.1f}% weight, score {composite_score_text(score, WEAK_CONVICTION_SCORE)}/100",
                 "action":   {"type": "WATCH"},
                 "why": (
                     f"Weight {weight:.1f}% ≥ {LARGE_POSITION_WEIGHT_PCT:.0f}% AND score "
-                    f"{composite_score_text(score, WEAK_CONVICTION_SCORE)} < {WEAK_CONVICTION_SCORE} — largest position with weakest "
+                    f"{composite_score_text(score, WEAK_CONVICTION_SCORE)} < {WEAK_CONVICTION_SCORE} — a large position with weak "
                     f"conviction. {_wl_why_tail}"
                 ),
                 "trigger": _wl_trigger,
@@ -4515,19 +4520,23 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             "priority": "medium",
             "icon":     "🔍",
             "ticker":   ticker,
-            "headline": f"largest weak holding — {weight:.1f}% weight, score {composite_score_text(score, WEAK_CONVICTION_SCORE)}/100",
+            "headline": f"large weak holding — {weight:.1f}% weight, score {composite_score_text(score, WEAK_CONVICTION_SCORE)}/100",
             "action":   {
                 "type":          "TRIM_TO_TARGET",
                 "trim_shares":   trim_shares,
                 "trim_dollars":  trim_dollars,
                 "from_weight":   weight,
                 "target_weight": WEAK_LARGE_TRIM_TO_PCT,
+                # R4 C8: the floored share count lands above the target; same book
+                # shares_to_trim sized (_shares_raw, weight, trim_shares).
+                "landing_weight": _trim_landing.landing_weight(
+                    _shares_raw, weight, trim_shares),
                 "reason_key":    "weak_large",
             },
             "why": (
                 f"Weight {weight:.1f}% ≥ {LARGE_POSITION_WEIGHT_PCT:.0f}% AND score "
                 f"{composite_score_text(score, WEAK_CONVICTION_SCORE)} < {WEAK_CONVICTION_SCORE} "
-                "— largest position with weakest "
+                "— a large position with weak "
                 "conviction. Free capital for higher-conviction names."
             ),
             "trigger": f"Already flagged — act {_act_window.act_by_phrase(_market_time.now_et())}, don't wait.",

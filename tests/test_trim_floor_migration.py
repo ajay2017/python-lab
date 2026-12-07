@@ -72,7 +72,7 @@ def test_weak_large_excess_under_one_share_is_watch_not_trim():
     assert "act before close" not in item["trigger"]
     assert "No trade sized today" in item["trigger"]
     assert item["trigger"].endswith("the score falls into Sell.")
-    assert item["headline"].startswith("largest weak holding")
+    assert item["headline"].startswith("large weak holding")
 
 
 def test_weak_large_floors_to_whole_shares_and_reconciles_dollars():
