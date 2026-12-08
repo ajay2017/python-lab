@@ -160,6 +160,7 @@
 
 ### Parked or declined — don't re-propose without the stated trigger (reasons in docs/queue.md)
 
+- **Claude read-only DB access + post-deploy screenshot pass** (`docs/plans/claude-readonly-db-and-visual-smoke.md`; planned 2026-11-26, parked 2026-12-08, owner): Q1–Q3 answered, Q4 open, nothing built. Trigger: the owner's go-ahead; then probe P1 (Supabase pooler ports from the Accenture network) first.
 - **Assumed beta for a young listing** (YoungListingPolicy leg (b); added 2026-12-04, owner): parked. Trigger: a risk-off day while a young holding above 10% keeps portfolio risk unmeasured, or the owner starts sizing new listings above 10% routinely. Reasons: "Owner decisions 2026-12-04" at the top of this file.
 - **Deterioration-ladder retune:** don't. A1's negative Defense verdict is one high-beta pocket, not the ladder; any change must be a narrow beta-aware qualifier, gated on the ledger and a W6 re-run.
 - **Margin option (c),** recalibrating the gate denominator to net capital: parked. Trigger: over-cap list grows instead of resolving, or a re-ask.
