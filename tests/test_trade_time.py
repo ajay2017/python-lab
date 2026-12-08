@@ -492,17 +492,27 @@ def test_a_touched_row_never_gets_a_null_traded_at():
 
 def test_normalize_is_fast_even_when_every_row_is_rewritten():
     """The original perf test had ZERO touched rows, so it only exercised the
-    detection half. The rewrite half was still scalar-parsing per row."""
+    detection half. The rewrite half was still scalar-parsing per row.
+
+    The 0.20 s bound is absolute, so it takes the best of up to
+    `_RATIO_ATTEMPTS` fresh runs (TradeTimeAbsoluteFlake: one run crossed it
+    under the 5-worker pre-commit suite on 2026-12-04 and passed alone).
+    Contention only slows a run; a per-row regression is slow every time."""
     import time
     rows = [
         _row(f"2026-07-{(i % 28) + 1:02d}T00:00:00+00:00", broker_txn_id=f"s{i}")
         for i in range(300)
     ]
-    df = pd.DataFrame(rows)
-    t0 = time.perf_counter()
-    out = tt.normalize_traded_at(df)
-    assert (time.perf_counter() - t0) < 0.20
-    assert not any(out["traded_at_time_known"])
+    outs = []
+
+    def _measure():
+        df = pd.DataFrame(rows)
+        t0 = time.perf_counter()
+        outs.append(tt.normalize_traded_at(df))
+        return time.perf_counter() - t0
+
+    assert _best_of_attempts(_measure, 0.20) < 0.20
+    assert not any(outs[-1]["traded_at_time_known"])
 
 
 # ─── the shim must never be misreported as a database outage ────────────────
