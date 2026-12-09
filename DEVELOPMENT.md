@@ -214,7 +214,7 @@ kill, emails the failure and writes a `failed` heartbeat (which pings `/log`) wi
 seconds before SIGKILL; the `pid=` on each run's start line shows the first. Unset,
 it does nothing. Read with `os.environ`, so no `railway_start.sh` line is needed.
 
-**Re-running a missed weekly lane:** on the `cron-thesis` (or `cron-maintenance`)
+**Re-running a missed weekly lane:** for the thesis lane, first try the app: 📄 Reports → 🗓️ Weekly Debrief → **Generate Now** builds "last week" (the Mon–Sun week ending on the most recent Sunday, so a missed Sunday's debrief can be made Mon–Sat of the next week) and 📄 Reports → 🧭 Monthly Decision Review (AI) → **Generate Monthly Report** builds the previous calendar month; both save to the same rows the cron writes, but send no email, and the next Sunday run reviews every held thesis anyway (owner, 2026-12-08, after three forced runs logged `force=False`). To re-run the lane itself: on the `cron-thesis` (or `cron-maintenance`)
 service, Variables → add `ALERT_FORCE=1` → Deploy / Run now → **remove the variable
 straight after** (left set, every later run bypasses the weekday and first-Sunday
 gates and re-sends the debrief and the monthly review). Run it **once**: the debrief
