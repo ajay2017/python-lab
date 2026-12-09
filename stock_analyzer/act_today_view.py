@@ -35,6 +35,7 @@ import pandas as pd
 
 from stock_analyzer import act_name_collapse
 from stock_analyzer import breach_recovery
+from stock_analyzer import breach_retime
 from stock_analyzer import decision_bucket
 from stock_analyzer.macro_release import refresh_macro_card
 from stock_analyzer.util import stop_recovery_state
@@ -107,6 +108,9 @@ def act_today_view(
     margin_pct : the stop-recovery buffer (``STOP_RECOVERY_MARGIN_PCT`` from
         ``constants.py`` — caller imports and passes it; this module never
         hardcodes a threshold).
+    now : the clock (aware ET datetime) or ``None``. A stop-breach card's timing
+        wording is re-decided at it (BreachTimingMemoAfterClose), and a released
+        macro card's wording swapped; ``None`` leaves the memoized wording as built.
 
     Returns
     -------
@@ -200,7 +204,9 @@ def act_today_view(
 
     # Same-day macro release passed -> swap the pre-release wording here, once,
     # for every consumer of the view (the Brief is memoized, so the build can't).
+    # A stop-breach card's WHEN words are re-decided at the same clock (BreachTimingMemoAfterClose).
     if now is not None:
+        active = breach_retime.retime_cards(active, pe, now)
         active = [refresh_macro_card(i, now) for i in active]
         aware = [refresh_macro_card(i, now) for i in aware]
 

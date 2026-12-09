@@ -697,7 +697,7 @@ def test_synth_schema_version_keeps_the_fold_note_in_its_history():
     # B-C3 bumped 32 -> 33; the fold note sits in the "was 32:" clause.
     assert "; was 32: a larger same-name Review trim" in _app_src()
     assert "reason_key (BriefSkipSizeBlind)" in _app_src()
-    assert "_SYNTH_SCHEMA_VER = 59  # bumped:" in _app_src()   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert "_SYNTH_SCHEMA_VER = 60  # bumped:" in _app_src()   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
 def test_min_trim_is_not_written_by_the_exit_signals_capture():

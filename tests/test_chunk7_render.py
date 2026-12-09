@@ -50,7 +50,7 @@ def test_grow_shown_lists_both_new_keys():
 
 
 def test_schema_version_bumped_to_23():
-    assert re.search(r"_SYNTH_SCHEMA_VER = 59\b", _SRC)  # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert re.search(r"_SYNTH_SCHEMA_VER = 60\b", _SRC)  # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
 def test_no_direct_nav_page_assignment_added():

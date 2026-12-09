@@ -322,6 +322,16 @@ def _next_open_dated(t) -> str:
 _LEGACY = "Sell all {s} at the next open — mechanical stop rule."
 
 
+def _closed_check_close(t) -> bool:
+    """True for a CHECK_CLOSE decision read on a closed market (after the close, or a weekend /
+    holiday).  `decide` never returns that pair itself (a closed market is NEXT_OPEN there); it
+    is reached only through `breach_retime`, which re-words a CHECK_CLOSE card built in session
+    and read after the close.  Today's close is then unread by the page, so the words stay
+    conditional but never say "now"."""
+    return (t.get("when") == CHECK_CLOSE
+            and t.get("phase") in (session_phase.AFTER_CLOSE, session_phase.CLOSED_DAY))
+
+
 def directive(t, shares_text) -> str:
     """The sentence that tells the owner what to do and when."""
     try:
@@ -342,6 +352,11 @@ def directive(t, shares_text) -> str:
             return f"Sell all {s} at today's open — mechanical stop rule."
         if w == NEXT_OPEN:
             return f"Sell all {s} at {_next_open_dated(t)} — mechanical stop rule."
+        if _closed_check_close(t):
+            lab = _close_label(t.get("check_session"), today)
+            return (f"Sell all {s} at {_next_open_dated(t)} if {lab} or today's close was at or "
+                    f"below the stop then in force; the app couldn't confirm {lab} and this "
+                    f"page hasn't read today's — open 🏠 Home to re-check.")
         if w == CHECK_CLOSE:
             return (f"Sell all {s} now if {_close_label(t.get('check_session'), today)} "
                     f"was at or below the stop then in force; the app couldn't confirm it. "
@@ -398,6 +413,10 @@ def clause(t) -> str:
             return "sell at today's open"
         if w == NEXT_OPEN:
             return f"sell at {_next_open_dated(t)}"
+        if _closed_check_close(t):
+            lab = _close_label(t.get("check_session"), today)
+            return (f"sell at {_next_open_dated(t)} if {lab} or today's close was at or below "
+                    f"the stop then in force (the app couldn't confirm it)")
         if w == CHECK_CLOSE:
             return (f"sell now if {_close_label(t.get('check_session'), today)} was at or "
                     f"below the stop then in force (the app couldn't confirm it), otherwise "

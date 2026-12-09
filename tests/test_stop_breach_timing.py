@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from stock_analyzer import session_phase
 from stock_analyzer import stop_breach_timing as sbt
 from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
 from stock_analyzer.market_time import ET
@@ -417,3 +418,40 @@ def test_row_reads_stop_basis_and_stop_carried():
     assert sbt.decide_for_row(row, at(*MON, 10, 0))["when"] == sbt.CHECK_CLOSE
     row["Stop Carried"] = 98.5
     assert sbt.decide_for_row(row, at(*MON, 10, 0))["when"] == sbt.WATCH_CLOSE
+
+
+# ── CHECK_CLOSE read on a closed market (BreachTimingMemoAfterClose) ─────────
+def _check_close_after(phase):
+    t = run(at(*MON, 10, 0), None, FRI_SESS)
+    assert t["when"] == sbt.CHECK_CLOSE
+    return {**t, "phase": phase, "next_session": date(2026, 12, 8)}
+
+
+@pytest.mark.parametrize("phase", [session_phase.AFTER_CLOSE, session_phase.CLOSED_DAY])
+def test_check_close_on_a_closed_market_names_the_next_open_and_never_says_now(phase):
+    t = _check_close_after(phase)
+    d, c = sbt.directive(t, SHARES), sbt.clause(t)
+    assert d == ("Sell all 2 shares at the next open (Tue Dec 8) if Friday's close or today's "
+                 "close was at or below the stop then in force; the app couldn't confirm "
+                 "Friday's close and this page hasn't read today's — open 🏠 Home to re-check.")
+    assert c == ("sell at the next open (Tue Dec 8) if Friday's close or today's close was at "
+                 "or below the stop then in force (the app couldn't confirm it)")
+    for txt in (d, c):
+        assert " now" not in txt and not txt.lower().startswith("now") and "$" not in txt
+
+
+def test_check_close_in_session_and_pre_open_text_is_unchanged():
+    t = run(at(*MON, 10, 0), None, FRI_SESS)
+    assert sbt.directive(t, SHARES) == (
+        "Sell all 2 shares now if Friday's close was at or below the stop then in force; the "
+        "app couldn't confirm it. If it closed above, sell at tomorrow's open (Tue Dec 8) only "
+        "if today closes below.")
+    pre = {**t, "phase": session_phase.PRE_OPEN}
+    assert sbt.directive(pre, SHARES) == sbt.directive(t, SHARES)
+    assert sbt.clause(pre) == sbt.clause(t)
+    assert sbt.clause(t).startswith("sell now if Friday's close was at or below")
+
+
+def test_closed_market_check_close_without_a_next_session_still_reads():
+    t = {**_check_close_after(session_phase.AFTER_CLOSE), "next_session": None}
+    assert sbt.directive(t, SHARES).startswith("Sell all 2 shares at the next open if ")

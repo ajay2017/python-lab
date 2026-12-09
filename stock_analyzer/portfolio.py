@@ -840,7 +840,7 @@ def alerts(
             _t = stop_breach_timing.decide_for_row(row, _now)
             result.append({
                 "level": "danger", "category": "stop", "ticker": ticker,
-                "breached": True, "timing": _t,
+                "breached": True, "timing": _t, "gap": gap, "stop": row["Stop"],
                 "msg": alert_breach_msg(ticker, gap, row["Stop"], timing=_t),
             })
         elif gap < POSITION_AT_RISK_GAP_PCT:

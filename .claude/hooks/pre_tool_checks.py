@@ -1390,6 +1390,10 @@ _GATE_FILES = {
     # off-day manual run hide a missed or killed Sunday / Saturday run on both monitors.
     "stock_analyzer/cron_fire_day.py",
     "stock_analyzer/stop_breach_timing.py",
+    # Added 2026-12-09 (BreachTimingMemoAfterClose): re-words a memoized stop-breach card and
+    # Signals alert at the render clock; a wrong call shows "sell now" after the close (an
+    # extended-hours sale) or delays a real sale.
+    "stock_analyzer/breach_retime.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

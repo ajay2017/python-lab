@@ -401,7 +401,7 @@ def test_schema_version_keeps_the_c7_reason_in_its_history():
     # 57 by R4 C7; R4 C8 bumped it to 58 and prepended its own reason, so C7's now follows "was 57:".
     src = _app_src()
     line = next(l for l in src.splitlines() if "_SYNTH_SCHEMA_VER = " in l and "bumped:" in l)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 59  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 60  # bumped: ")
     assert "; was 57: a folded Act card carries earnings_rider" in line
     assert "; was 56: a Brief item that took a negative-news fold carries news_fold_note" in line
     assert "R4 C7" in line
