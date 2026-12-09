@@ -2006,7 +2006,12 @@ CREATE POLICY "service_role_all_cron_heartbeat" ON cron_heartbeat
 One row per cron lane, upserted (`on_conflict="lane"`) at the END of every lane
 invocation by `cron_runner.main()` — including trading-day-skip no-ops, because a
 skip is still proof the Railway scheduler fired the service (the whole point of
-the GitHub Actions → Railway migration was execution certainty). **OBSERVABILITY
+the GitHub Actions → Railway migration was execution certainty). Two exceptions
+(ThesisLaneKilledByDeploy, 2026-12-08): a weekly lane (thesis Sunday, maintenance
+Saturday, ET calendar day) run on another day without `ALERT_FORCE=1` writes no row
+and no ping (`cron_fire_day.counts_as_run`), so a manual off-day run can't hide a
+missed one; and a run killed by SIGTERM writes `status='failed'` (with the kill
+detail) from the handler before exiting 143. **OBSERVABILITY
 ONLY — nothing reads this for a gate, recommendation, composite, or threshold.**
 
 Ships **inert until this DDL is applied manually** via the Supabase dashboard —

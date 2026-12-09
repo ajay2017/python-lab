@@ -204,8 +204,24 @@ scheduled lanes may create one). Then set each check to Schedule **Cron**, time 
 
 These must match the Railway services' Cron Schedules (`docs/architecture.md` lane
 table); change both together. Skip runs (weekends, holidays, the unused DST slot)
-still ping success. Unset, it does nothing. Read with `os.environ`, so no
-`railway_start.sh` line is needed.
+still ping success, **except** a run of a weekly lane (thesis on Sunday, maintenance
+on Saturday, ET calendar day) on any other day without `ALERT_FORCE=1`: it runs
+nothing and writes nothing (no heartbeat, no ping), so a missed or killed weekly run
+stays visible (`stock_analyzer/cron_fire_day.py`, ThesisLaneKilledByDeploy,
+2026-12-08). A run killed by SIGTERM (e.g. a push that redeploys mid-run) logs the
+kill, emails the failure and writes a `failed` heartbeat (which pings `/log`) within
+10 s, then exits 143. It needs SIGTERM to reach Python and Railway to allow a few
+seconds before SIGKILL; the `pid=` on each run's start line shows the first. Unset,
+it does nothing. Read with `os.environ`, so no `railway_start.sh` line is needed.
+
+**Re-running a missed weekly lane:** on the `cron-thesis` (or `cron-maintenance`)
+service, Variables → add `ALERT_FORCE=1` → Deploy / Run now → **remove the variable
+straight after** (left set, every later run bypasses the weekday and first-Sunday
+gates and re-sends the debrief and the monthly review). Run it **once**: the debrief
+and monthly have no already-sent guard. The debrief covers "last week" from the run
+date, so a missed Sunday's debrief is recoverable only Mon–Sat of the following week;
+the monthly review covers the previous month whenever it runs. Thesis reviews already
+saved that ET day are skipped.
 
 > **Gotcha:** adding a new secret that the app reads through `st.secrets` requires a
 > matching line in `railway_start.sh`'s heredoc. Setting the Railway variable alone is
