@@ -43,7 +43,7 @@ hour-derived, so those two Railway services set no ALERT_RUN_MODE at all.
 All output → stdout (the Railway/Actions deploy log). Ships INERT: no
 RESEND_API_KEY ⇒ compute + log, send nothing.
 
-EXIT CODES (updated 2026-08-16). Returns 1, not 0, when:
+EXIT CODES (updated 2026-08-16, 2026-12-08). Returns 1, not 0, when:
   • a Sunday thesis-lane sub-job raises (thesis/debrief/monthly), or
   • ANY lane finds Supabase unreadable — see _handle_db_unavailable.
 The second case is why every lane can now exit non-zero. Previously a DB
@@ -52,6 +52,13 @@ heartbeat, so an outage was indistinguishable from "nothing to report" —
 including on the pre-market protective lane, whose whole job is to tell
 you about stop breaches and EXIT signals. A non-zero exit makes Railway's
 own run list say so too, and feeds main()'s status="failed" heartbeat.
+Exits 143 (128 + SIGTERM) when Railway stops the run mid-flight (a redeploy or
+manual stop): _on_sigterm emails, pings healthchecks /log and writes a
+status="failed" heartbeat, then exits via os._exit. A SIGTERM that lands during
+the end-of-run reporting is ignored so the final heartbeat completes.
+A weekly lane (thesis, maintenance) run on its off day without ALERT_FORCE=1
+returns 0 and writes NOTHING (no heartbeat, no healthcheck ping): see
+stock_analyzer/cron_fire_day.py.
 
 Env: SUPABASE_URL/SUPABASE_KEY (service-role) · FINNHUB_API_KEY/FMP_API_KEY/
 FRED_API_KEY (optional providers) · RESEND_API_KEY/ALERT_EMAIL_TO/ALERT_EMAIL_FROM
@@ -65,13 +72,17 @@ credential — see stock_analyzer/snaptrade_client.py.
 
 import hashlib
 import os
+import signal
 import sys
+import threading
+import time
 from datetime import datetime, timedelta
 
 import pytz
 
 from stock_analyzer import broker_connection
 from stock_analyzer import broker_sync
+from stock_analyzer import cron_fire_day
 from stock_analyzer import db
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer import healthcheck_ping
@@ -681,8 +692,9 @@ def _record_heartbeat(lane: str, now_et, status: str = "ok", detail: str | None 
     """Write one cron_heartbeat row (System Proprioception Phase 1) so the
     owner-only 🩺 System Trust page can prove each Railway lane is firing.
     OBSERVABILITY ONLY — nothing reads this for a decision. Called at the END
-    of every lane invocation (including trading-day-skip no-ops — a skip is
-    still proof the scheduler fired the service). Like _notify_failure, this
+    of every lane invocation (including a DAILY lane's trading-day-skip no-op —
+    a skip is still proof the scheduler fired the service; an off-day run of a
+    WEEKLY lane is not a run and writes nothing, see cron_fire_day). Like _notify_failure, this
     must NEVER raise: a heartbeat write failure can't be allowed to affect the
     lane's real work or its exit code. Inert (returns False) until the
     cron_heartbeat table's one-time DDL is applied — see stock_analyzer/db.py.
@@ -701,6 +713,156 @@ def _record_heartbeat(lane: str, now_et, status: str = "ok", detail: str | None 
              + ("" if ok else " (NOT saved — DB offline / table not created)"))
     except Exception as exc:
         _log(f"heartbeat {lane}: UNCAUGHT — {str(exc)[:120]} (ignored — lane unaffected)")
+
+
+# ── SIGTERM handling (ThesisLaneKilledByDeploy, owner decision 2026-12-08) ─────
+# Railway stops a running cron container with SIGTERM on a redeploy / manual
+# stop. Without a handler the run died with no email, no heartbeat and no log
+# line (the Sun 2026-12-06 thesis lane). main() arms this around the dispatch;
+# a SIGTERM mid-run emails, pings healthchecks /log and writes a status="failed"
+# heartbeat (one parallel burst under a hard time budget), then exits 143.
+# Nothing is rolled back: thesis_reviews rows insert one at a time after the LLM
+# batch, weekly_debriefs / monthly_reports upsert, and alert_state fingerprints
+# are written only after the email. No atexit anywhere (os._exit skips it).
+_RUN_STATE: dict | None = None
+# Local plumbing, not a decision threshold: how long the handler waits for the
+# email + heartbeat before exiting anyway (Railway's own kill grace is short).
+_SIGTERM_REPORT_BUDGET_S = 10
+_hard_exit = os._exit   # module-level so tests can patch it
+
+
+def _sigterm_say(line: str) -> None:
+    """Log from inside the handler. os.write, not print: the interrupted code
+    may be mid-print, and a reentrant buffered write would raise."""
+    try:
+        os.write(1, f"[alerts-cron] {line}\n".encode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - the handler must never raise
+        pass
+
+
+def _hhmm_et(value) -> str:
+    try:
+        return value.astimezone(_ET).strftime("%H:%M") if value.tzinfo else value.strftime("%H:%M")
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def _sigterm_detail(state: dict) -> str:
+    """The failure detail for a killed run (<= 200 chars), built from _RUN_STATE.
+    `_LAST_LANE_FAILURE_DETAIL` is NOT the carrier (sub-jobs reset it at entry);
+    it is appended only when a sub-job has already set one."""
+    try:
+        from stock_analyzer import market_time as _mt
+        killed = _hhmm_et(_mt.now_et())
+    except Exception:  # noqa: BLE001
+        killed = "?"
+    lane = state.get("lane") or "unknown"
+    started = _hhmm_et(state.get("started"))
+    head = f"killed by SIGTERM at {killed} ET (Railway redeploy/stop); started {started} ET"
+    if lane == "thesis":
+        order = ("thesis", "debrief", "monthly")
+        _d = state.get("done")
+        done = list(_d) if _d is not None else []
+        step = state.get("step")
+        not_run = [j for j in order if j not in done and j != step]
+        detail = f"{head}; in progress: {step or 'none'}"
+        if not_run:
+            detail += f"; not run: {', '.join(not_run)}"
+        if done:
+            detail += f"; done: {', '.join(done)}"
+    else:
+        detail = f"{head}; the {lane} run did not finish"
+    _n = state.get("notes")
+    notes = list(_n) if _n is not None else []
+    if notes:
+        detail += f"; earlier: {'; '.join(notes)}"
+    if _LAST_LANE_FAILURE_DETAIL is not None:
+        detail += f"; {_LAST_LANE_FAILURE_DETAIL}"
+    return detail[:200]
+
+
+def _on_sigterm(signum, frame) -> None:
+    """SIGTERM handler. Never raises."""
+    try:
+        state = _RUN_STATE
+        if state is None:
+            return
+        if state.get("finished"):
+            _sigterm_say("SIGTERM during end-of-run reporting — letting it finish")
+            return
+        if state.get("terminating"):
+            return
+        state["terminating"] = True
+        lane = state.get("lane") or "unknown"
+        started = state.get("started")
+        detail = _sigterm_detail(state)
+        _sigterm_say(f"{lane}: {detail}")
+
+        outcome = {"email": False, "heartbeat": False}
+
+        def _email():
+            try:
+                _notify_failure(lane, detail)
+                outcome["email"] = True
+            except Exception as exc:  # noqa: BLE001
+                _sigterm_say(f"sigterm email: UNCAUGHT — {type(exc).__name__}")
+
+        def _beat():
+            try:
+                _record_heartbeat(lane, started, status="failed", detail=detail)
+                outcome["heartbeat"] = True
+            except Exception as exc:  # noqa: BLE001
+                _sigterm_say(f"sigterm heartbeat: UNCAUGHT — {type(exc).__name__}")
+
+        threads = [threading.Thread(target=_email, daemon=True),
+                   threading.Thread(target=_beat, daemon=True)]
+        for t in threads:
+            t.start()
+        deadline = time.monotonic() + _SIGTERM_REPORT_BUDGET_S
+        for t in threads:
+            t.join(max(0.0, deadline - time.monotonic()))
+        _sigterm_say(f"sigterm report: email={'done' if outcome['email'] else 'NOT finished'} "
+                     f"heartbeat={'done' if outcome['heartbeat'] else 'NOT finished'}")
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:  # noqa: BLE001
+            pass
+        _hard_exit(128 + int(signum))
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001 - last resort: never raise out of a handler
+        try:
+            _hard_exit(128 + 15)
+        except BaseException:  # noqa: BLE001
+            pass
+
+
+def _arm_sigterm(lane: str, now_et):
+    """Install the SIGTERM handler and the run state; returns the previous
+    handler for `_disarm_sigterm`. Off the main thread (or anywhere signal
+    handling isn't possible) it logs one line and carries on unarmed (None)."""
+    global _RUN_STATE
+    try:
+        _RUN_STATE = {"lane": lane, "started": now_et, "step": lane, "done": [],
+                      "notes": [], "finished": False, "terminating": False}
+        return signal.signal(signal.SIGTERM, _on_sigterm)
+    except Exception as exc:  # noqa: BLE001 - arming must never fail a lane
+        _RUN_STATE = None
+        _log(f"sigterm: not armed — {type(exc).__name__}")
+        return None
+
+
+def _disarm_sigterm(prev) -> None:
+    """Restore the previous SIGTERM handler (when one was captured) and clear
+    the run state. Never raises."""
+    global _RUN_STATE
+    try:
+        if prev is not None:
+            signal.signal(signal.SIGTERM, prev)
+    except Exception:  # noqa: BLE001
+        pass
+    _RUN_STATE = None
 
 
 def _run_test_email(now_et) -> int:
@@ -3500,6 +3662,7 @@ def _run_thesis(now_et, force: bool) -> int:
         return 0
 
     from stock_analyzer import thesis_advisor as _ta
+    from stock_analyzer import thesis_review_status as _thesis_review_status
     from stock_analyzer.headless_alert_engine import _build_context
 
     # Load open positions via the shared headless data-prep path
@@ -3557,6 +3720,34 @@ def _run_thesis(now_et, force: bool) -> int:
         .drop(columns=["_sort_ts"])
         .drop_duplicates(subset="ticker")
     )
+
+    # Coverage log (ThesisReviewStuckOct11): which held names this run could NOT
+    # review, and why -- a name with no thesis on any BUY, or whose price bundle
+    # failed to load, otherwise simply never shows up. Log-only; a failure here
+    # must never change the lane's rc.
+    try:
+        _hd = ctx.get("holdings_df")
+        _held_cov = (
+            [str(t).strip().upper() for t in _hd["Ticker"].tolist() if str(t).strip()]
+            if _hd is not None and not _hd.empty and "Ticker" in _hd.columns else [])
+        _thesis_cov = trades_df[
+            (trades_df["action"] == "BUY") &
+            (trades_df["user_thesis"].notna()) &
+            (trades_df["user_thesis"].astype(str).str.strip() != "")
+        ]["ticker"].astype(str).str.strip().str.upper().tolist()
+        _cov = _thesis_review_status.lane_coverage(
+            _held_cov, list(open_tickers), _thesis_cov, ctx.get("errors", []))
+        if _cov["no_thesis"]:
+            _log("thesis: held, no thesis on any BUY (not reviewed): "
+                 + ", ".join(_cov["no_thesis"]))
+        if _cov["bundle_failed"]:
+            _log("thesis: held with a thesis, price data failed (not reviewed): "
+                 + "; ".join(f"{t} [{why}]" for t, why in _cov["bundle_failed"]))
+        if _cov["other_errors"]:
+            _log(f"thesis: context notes ({len(_cov['other_errors'])}): "
+                 + "; ".join(_cov["other_errors"])[:300])
+    except Exception:  # noqa: BLE001 - a log line must never change the lane's rc
+        _log("thesis: coverage log FAILED — continuing")
 
     if buys_with_thesis.empty:
         _log("thesis: no open positions have a user thesis yet — skip.")
@@ -3693,8 +3884,15 @@ def _run_thesis(now_et, force: bool) -> int:
             regime=None,
         )
 
-    results = _ta.run_batch_review(positions, api_key=api_key)
+    _dropped: list = []
+    results = _ta.run_batch_review(positions, api_key=api_key, dropped=_dropped)
     _log(f"thesis: LLM returned {len(results)} review(s).")
+    if _dropped:
+        # Which names the LLM layer dropped, and why (log-only: the partial-drop
+        # rule below is unchanged -- a partial drop is not saved and the lane
+        # stays green).
+        _log("thesis: review dropped (not saved; lane stays green): "
+             + "; ".join(f"{t} [{why}]" for t, why in _dropped))
 
     saved = 0
     for rec in results:
@@ -4990,7 +5188,7 @@ def main() -> int:
                                                 "monthly", "maintenance", "broker") else (
         "eod" if now_et.hour >= 12 else "premarket"
     )
-    _log(f"start · {now_et.isoformat()} ET · mode={mode} · force={force} · test_email={test_email}")
+    _log(f"start · {now_et.isoformat()} ET · mode={mode} · force={force} · test_email={test_email} · pid={os.getpid()}")
     try:
         from stock_analyzer import llm_decision_settings, llm_settings
         _log("llm: " + llm_settings.resolution_summary()
@@ -5000,50 +5198,17 @@ def main() -> int:
 
     if test_email:
         return _run_test_email(now_et)
-    if mode == "thesis":
-        # Sunday lane: thesis review → weekly debrief → (first Sunday only) monthly
-        # report. Isolate each lane so one's uncaught exception can't take down the
-        # others (the monthly report, last in line, is the most valuable of the three).
-        # A non-zero aggregate exit lets Actions mark the run failed → feeds the
-        # failure notification (dead-man's-switch).
-        rc = 0
-        _failures: list[str] = []
-        # Sub-job return codes are CAPTURED, not discarded. Each of the three can
-        # now return 1 from _handle_db_unavailable, and dropping that would send
-        # 1-3 outage emails and then record status="ok" — the exact silent
-        # success this whole change removes, on the one lane where three
-        # detectors fire at once. Kept SEPARATE from `_failures` so a DB outage
-        # doesn't also trigger _notify_failure's "the lane crashed, read the
-        # traceback" email on top of the outage email: two different messages
-        # about the same fault would be noise, and the outage email is the
-        # accurate one.
-        _outages: list[str] = []
-        for _job, _fn in (("thesis", _run_thesis), ("debrief", _run_debrief),
-                          ("monthly", _run_monthly_report)):
-            try:
-                if _fn(now_et, force):
-                    rc = 1
-                    _outages.append(_job)
-            except Exception as exc:
-                _log(f"{_job}: UNCAUGHT — {str(exc)[:160]}")
-                rc = 1
-                _failures.append(f"{_job}: {str(exc)[:160]}")
-        if _failures:
-            _notify_failure(mode, "; ".join(_failures))
-        _detail = "; ".join(_failures) or (
-            f"{_LAST_LANE_FAILURE_DETAIL} (sub-jobs: {', '.join(_outages)})"
-            if _outages else None)
-        _record_heartbeat("thesis", now_et,
-                          status="failed" if rc else "ok",
-                          detail=_detail)
-        return rc
 
-    # Every other mode dispatches exactly one job per invocation. Wrap it in
-    # the same log-then-fail discipline as the thesis lane above (2026-08-04
-    # audit finding: these used to call their _run_X function unguarded — a
-    # crash still fails the GitHub Actions run either way, but bypassed this
-    # module's own _log() so the failure reason never made it into the
-    # run log / dedup state, only a raw traceback in Actions' own output).
+    # An off-day run of a weekly lane (thesis not on Sunday, maintenance not on
+    # Saturday) without ALERT_FORCE=1 is not a run: no sub-job, no heartbeat, no
+    # healthcheck ping, so a missed Sunday stays visible on 🩺 System Trust
+    # (owner decision 2026-12-08). Daily lanes and the manual debrief / monthly
+    # modes always count. See stock_analyzer/cron_fire_day.py.
+    if not cron_fire_day.counts_as_run(mode, now_et, force):
+        _log(cron_fire_day.off_day_line(mode, now_et))
+        return 0
+
+    # Every non-thesis mode dispatches exactly one job per invocation.
     _job_name, _job_fn = {
         "scan":        ("scan",        _run_scan),
         "intraday":    ("intraday",    _run_intraday),
@@ -5053,30 +5218,97 @@ def main() -> int:
         "maintenance": ("maintenance", _run_maintenance),
         "broker":      ("broker",      _run_broker),
     }.get(mode, ("premarket", _run_premarket))
+    # SIGTERM handler (Railway redeploy/stop): armed after the lane is known,
+    # disarmed in the `finally` below. See _on_sigterm.
+    _lane = "thesis" if mode == "thesis" else _job_name
+    _prev_sigterm = _arm_sigterm(_lane, now_et)
     try:
-        rc = _job_fn(now_et, force)
-    except Exception as exc:
-        _log(f"{_job_name}: UNCAUGHT — {str(exc)[:160]}")
-        # Fire the human alert BEFORE the heartbeat: _record_heartbeat does a
-        # network upsert, so if the DB is the thing that's down, doing it first
-        # would delay the dead-man's-switch email behind a connection timeout.
-        _notify_failure(_job_name, str(exc)[:160])
-        _record_heartbeat(_job_name, now_et, status="failed", detail=str(exc)[:160])
-        raise
-    # Status must track the return code, not merely "we got here without an
-    # exception". Two things now report by RETURNING non-zero rather than
-    # raising — a DB outage in any lane (_handle_db_unavailable) and the
-    # maintenance lane's isolated sub-job failures — and recording either as
-    # "ok" would show a green heartbeat for a run that actually failed,
-    # defeating the dead-man's-switch the heartbeat exists to provide.
-    # (Before 2026-08-16 every dispatched lane returned 0 unconditionally, so
-    # this branch was unreachable; it is now the normal outage path.)
-    if rc:
-        _record_heartbeat(_job_name, now_et, status="failed",
-                          detail=_LAST_LANE_FAILURE_DETAIL)
-    else:
-        _record_heartbeat(_job_name, now_et, status="ok")
-    return rc
+        if mode == "thesis":
+            # Sunday lane: thesis review → weekly debrief → (first Sunday only) monthly
+            # report. Isolate each lane so one's uncaught exception can't take down the
+            # others (the monthly report, last in line, is the most valuable of the three).
+            # A non-zero aggregate exit lets Actions mark the run failed → feeds the
+            # failure notification (dead-man's-switch).
+            rc = 0
+            _failures: list[str] = []
+            # Sub-job return codes are CAPTURED, not discarded. Each of the three can
+            # now return 1 from _handle_db_unavailable, and dropping that would send
+            # 1-3 outage emails and then record status="ok" — the exact silent
+            # success this whole change removes, on the one lane where three
+            # detectors fire at once. Kept SEPARATE from `_failures` so a DB outage
+            # doesn't also trigger _notify_failure's "the lane crashed, read the
+            # traceback" email on top of the outage email: two different messages
+            # about the same fault would be noise, and the outage email is the
+            # accurate one.
+            _outages: list[str] = []
+            for _job, _fn in (("thesis", _run_thesis), ("debrief", _run_debrief),
+                              ("monthly", _run_monthly_report)):
+                if _RUN_STATE is not None:
+                    _RUN_STATE["step"] = _job
+                try:
+                    if _fn(now_et, force):
+                        rc = 1
+                        _outages.append(_job)
+                        if _RUN_STATE is not None:
+                            _RUN_STATE["notes"].append(f"{_job} outage")
+                except Exception as exc:
+                    _log(f"{_job}: UNCAUGHT — {str(exc)[:160]}")
+                    rc = 1
+                    _failures.append(f"{_job}: {str(exc)[:160]}")
+                    if _RUN_STATE is not None:
+                        _RUN_STATE["notes"].append(f"{_job} failed")
+                if _RUN_STATE is not None:
+                    _RUN_STATE["done"].append(_job)
+            # From here the run is over and only reports: a SIGTERM now must let the
+            # final heartbeat finish rather than kill it half-written.
+            if _RUN_STATE is not None:
+                _RUN_STATE["finished"] = True
+            if _failures:
+                _notify_failure(mode, "; ".join(_failures))
+            _detail = "; ".join(_failures) or (
+                f"{_LAST_LANE_FAILURE_DETAIL} (sub-jobs: {', '.join(_outages)})"
+                if _outages else None)
+            _record_heartbeat("thesis", now_et,
+                              status="failed" if rc else "ok",
+                              detail=_detail)
+            return rc
+
+        # Wrap the single job in the same log-then-fail discipline as the thesis
+        # lane above (2026-08-04 audit finding: these used to call their _run_X
+        # function unguarded — a crash still fails the GitHub Actions run either
+        # way, but bypassed this module's own _log() so the failure reason never
+        # made it into the run log / dedup state, only a raw traceback in
+        # Actions' own output).
+        try:
+            rc = _job_fn(now_et, force)
+        except Exception as exc:
+            _log(f"{_job_name}: UNCAUGHT — {str(exc)[:160]}")
+            if _RUN_STATE is not None:
+                _RUN_STATE["finished"] = True
+            # Fire the human alert BEFORE the heartbeat: _record_heartbeat does a
+            # network upsert, so if the DB is the thing that's down, doing it first
+            # would delay the dead-man's-switch email behind a connection timeout.
+            _notify_failure(_job_name, str(exc)[:160])
+            _record_heartbeat(_job_name, now_et, status="failed", detail=str(exc)[:160])
+            raise
+        if _RUN_STATE is not None:
+            _RUN_STATE["finished"] = True
+        # Status must track the return code, not merely "we got here without an
+        # exception". Two things now report by RETURNING non-zero rather than
+        # raising — a DB outage in any lane (_handle_db_unavailable) and the
+        # maintenance lane's isolated sub-job failures — and recording either as
+        # "ok" would show a green heartbeat for a run that actually failed,
+        # defeating the dead-man's-switch the heartbeat exists to provide.
+        # (Before 2026-08-16 every dispatched lane returned 0 unconditionally, so
+        # this branch was unreachable; it is now the normal outage path.)
+        if rc:
+            _record_heartbeat(_job_name, now_et, status="failed",
+                              detail=_LAST_LANE_FAILURE_DETAIL)
+        else:
+            _record_heartbeat(_job_name, now_et, status="ok")
+        return rc
+    finally:
+        _disarm_sigterm(_prev_sigterm)
 
 
 if __name__ == "__main__":

@@ -138,3 +138,59 @@ def awareness_note(broken: set | None, n_act_cards: int, n_aware_cards: int) -> 
     if broken is None and n_act_cards == 0 and n_aware_cards > 0:
         return UNCHECKED_ACT_NOTE
     return None
+
+
+_NO_REASON = "dropped (no reason recorded)"
+
+
+def _norm_tickers(values) -> set[str]:
+    try:
+        return {str(t).strip().upper() for t in values if str(t).strip()}
+    except Exception:  # noqa: BLE001 - never raises
+        return set()
+
+
+def lane_coverage(held, reviewable, thesis_tickers, ctx_errors) -> dict:
+    """Which held names the weekly thesis lane could not review, and why.
+
+    ``held`` = every held ticker; ``reviewable`` = those whose price bundle
+    loaded; ``thesis_tickers`` = tickers with a BUY that carries a thesis;
+    ``ctx_errors`` = the context build's error strings. Inputs are upper-cased
+    and stripped. Returns:
+
+    * ``no_thesis``      sorted held tickers with no thesis on any BUY;
+    * ``bundle_failed``  sorted ``(ticker, reason)`` for held names WITH a thesis
+      whose bundle did not load (reason = the matching ``"{t}: bundle load
+      failed (...)"`` entry, else "dropped (no reason recorded)");
+    * ``other_errors``   every context error not shown under ``bundle_failed``.
+
+    Never raises: None / garbage input reads as an empty result.
+    """
+    empty = {"no_thesis": [], "bundle_failed": [], "other_errors": []}
+    try:
+        held_s = _norm_tickers(held or [])
+        rev_s = _norm_tickers(reviewable or [])
+        thesis_s = _norm_tickers(thesis_tickers or [])
+        errs = [str(e) for e in (ctx_errors or [])]
+        tied: set[int] = set()
+        reasons: dict[str, str] = {}
+        for i, e in enumerate(errs):
+            head, sep, rest = e.partition(": ")
+            if not sep:
+                continue
+            t = head.strip().upper()
+            # Only the bundle-load error of a name that is listed under
+            # bundle_failed is "tied"; every other error stays in other_errors
+            # so nothing the context reported is hidden.
+            if (t in held_s and t in thesis_s and t not in rev_s
+                    and rest.startswith("bundle load failed") and t not in reasons):
+                reasons[t] = rest
+                tied.add(i)
+        failed = sorted((held_s - rev_s) & thesis_s)
+        return {
+            "no_thesis": sorted(held_s - thesis_s),
+            "bundle_failed": [(t, reasons.get(t, _NO_REASON)) for t in failed],
+            "other_errors": [e for i, e in enumerate(errs) if i not in tied],
+        }
+    except Exception:  # noqa: BLE001 - never raises
+        return empty

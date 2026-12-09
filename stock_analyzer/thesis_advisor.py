@@ -274,6 +274,8 @@ def review_thesis(
     api_key: str,
     model: str | None = None,
     max_tokens: int = THESIS_REVIEW_MAX_TOKENS,
+    *,
+    why: list | None = None,
 ) -> dict | None:
     """
     Call the LLM to review a single investment thesis against current evidence.
@@ -286,9 +288,19 @@ def review_thesis(
         reviewed_at — ISO timestamp (UTC)
 
     Returns None on any failure — caller must surface an explicit offline state.
+    When the caller passes a `why` list, a failure also appends ONE short,
+    key-safe reason string to it (see `_review_thesis_with_reason`); the return
+    value is unchanged.
     """
-    if not api_key or not user_thesis or not user_thesis.strip():
+    def _fail(reason: str) -> None:
+        if why is not None:
+            why.append(reason)
         return None
+
+    if not user_thesis or not user_thesis.strip():
+        return _fail("no thesis text")
+    if not api_key:
+        return _fail("no API key")
     try:
         user_prompt = _format_prompt(ticker, user_thesis, inputs)
         r = llm.complete(
@@ -304,7 +316,11 @@ def review_thesis(
             timeout=LLM_REQUEST_TIMEOUT_SEC,
         )
         if not r.ok:
-            return None
+            # The LLM layer's already-redacted error text, cut short, with the
+            # HTTP status in front when the SDK reported one.
+            err = str(getattr(r, "error", None) or "no reply").strip() or "no reply"
+            code = getattr(r, "status_code", None)
+            return _fail((f"HTTP {code} {err}" if code else err)[:80])
         text   = r.text
         parsed = _parse_response(text)
         return {
@@ -313,14 +329,33 @@ def review_thesis(
             "model":       r.model,
             "reviewed_at": datetime.now(timezone.utc).isoformat(),
         }
-    except Exception:
-        return None
+    except Exception as exc:
+        # Type name only: an exception's text could carry a key.
+        return _fail(f"exception {type(exc).__name__}")
+
+
+def _review_thesis_with_reason(
+    ticker: str,
+    user_thesis: str,
+    inputs: dict,
+    api_key: str,
+    model: str | None = None,
+    max_tokens: int = THESIS_REVIEW_MAX_TOKENS,
+) -> tuple[dict | None, str | None]:
+    """`review_thesis` plus WHY a review was dropped: (result, None) on success,
+    (None, reason) on failure. For the weekly lane's coverage log only."""
+    reasons: list = []
+    result = review_thesis(ticker, user_thesis, inputs, api_key, model, max_tokens,
+                           why=reasons)
+    return result, (None if result is not None else (reasons[0] if reasons else "no reply"))
 
 
 def run_batch_review(
     positions: list[dict],
     api_key: str,
     model: str | None = None,
+    *,
+    dropped: list | None = None,
 ) -> list[dict]:
     """
     Run thesis reviews for a list of open positions.
@@ -333,7 +368,10 @@ def run_batch_review(
 
     Returns a list of save-ready records for db.save_thesis_review(), one per
     position that was reviewed. Positions with no thesis or failed LLM calls
-    are silently skipped (caller checks returned list length).
+    are silently skipped (caller checks returned list length). When the caller
+    passes a `dropped` list, each failed LLM call is also appended to it as
+    (ticker, reason) so the weekly lane can log WHICH names were dropped and
+    why; the return value and skip policy are unchanged.
     """
     results = []
     for pos in positions:
@@ -345,7 +383,13 @@ def run_batch_review(
         if not ticker or not user_thesis or not user_thesis.strip():
             continue
 
-        result = review_thesis(ticker, user_thesis, ev_inputs, api_key, model)
+        if dropped is None:
+            result = review_thesis(ticker, user_thesis, ev_inputs, api_key, model)
+        else:
+            result, _why = _review_thesis_with_reason(
+                ticker, user_thesis, ev_inputs, api_key, model)
+            if result is None:
+                dropped.append((ticker, _why or "no reply"))
         if result is None:
             continue
 

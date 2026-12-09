@@ -483,6 +483,9 @@ def test_cron_liveness_weekly_outage_regression(monkeypatch):
     lanes = {x["key"]: x for x in sh.check_cron_liveness()}
     assert lanes["maintenance"]["severity"] == "warn"
     assert "expected" in lanes["maintenance"]["detail"]
+    # The warn names both ways a run can vanish without a row (ThesisLaneKilledByDeploy):
+    assert "a DB outage, or the run was killed, e.g. by a redeploy" in lanes["maintenance"]["detail"]
+    assert "Railway Deploy Logs" in lanes["maintenance"]["detail"]
 
 
 def test_cron_liveness_daily_missed_fire_warns_past_due_hour(monkeypatch):

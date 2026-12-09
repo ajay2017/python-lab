@@ -589,8 +589,8 @@ def check_cron_liveness() -> list[dict]:
                         detail = (
                             f"last good heartbeat is from {ran.date()}, but a run was "
                             f"expected by now — a scheduled fire may have failed without "
-                            f"recording (e.g. a DB outage prevented the failure write too); "
-                            f"check for an outage email."
+                            f"recording (a DB outage, or the run was killed, e.g. by a "
+                            f"redeploy); check the lane's Railway Deploy Logs and your email."
                         )
                 except Exception:
                     pass
