@@ -8,6 +8,8 @@ from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer import asset_type
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import trim_sizing as _trim_sizing
+from stock_analyzer import market_time as _market_time
+from stock_analyzer import stop_breach_timing
 from stock_analyzer import risk_window as _risk_window
 from stock_analyzer import corr_window
 from stock_analyzer.pillar_availability import unmeasured_pillars, verdict_basis
@@ -687,6 +689,10 @@ def build_portfolio_df(
             _score = None
             _score_available = False
 
+        _ls = _hs.get("last_session") if _auto is not None else None
+        _last_session = (_ls.isoformat() if hasattr(_ls, "isoformat")
+                         else (None if _ls is None else str(_ls)))
+
         rows.append({
             "Ticker": ticker,
             # Sector: prefer the curated granular bucket (Semiconductors, AI &
@@ -713,6 +719,11 @@ def build_portfolio_df(
             "Auto Stop": _auto,
             "Stop Basis": _hs.get("basis") if _auto is not None else "unavailable",
             "Stop Since": _hs.get("since") if _auto is not None else None,
+            # StopBreachNextOpenInSession: the last completed close the stop was built
+            # from and its session (ISO date), so `stop_breach_timing` can tell a breach at
+            # a completed close from a dip today. None when absent (legacy / snapshot rows).
+            "Stop Last Close": _hs.get("last_close") if _auto is not None else None,
+            "Stop Last Session": _last_session,
             "Stop Note": _full_stop_note(_hs) if _hs else "No stop could be built for this holding.",
             "Stop Saved": _saved_stop,
             "Stop Saved On": _saved_on,
@@ -774,6 +785,7 @@ def alerts(
     held_data: dict | None = None,
     deterioration: list[dict] | None = None,
     pt_cut_signals: dict[str, dict] | None = None,   # ticker -> analyst_targets.detect_pt_cut() output
+    now_et=None,
 ) -> list[dict]:
     """
     Returns list of alert dicts with keys: level, msg, category. Per-holding
@@ -793,6 +805,10 @@ def alerts(
     fires an independent "revisions" alert on a consensus price-target cut even
     without an accompanying rating action (F-169 Phase 2 — closes the gap the
     rating-change watch flag below cannot see).
+
+    `now_et` (optional aware datetime; None -> `market_time.now_et()`): the clock the
+    stop-breach wording is decided at (`stop_breach_timing`); a breached alert carries the
+    decision as `timing`.
     """
     from datetime import datetime as _datetime
 
@@ -801,6 +817,7 @@ def alerts(
     result = []
     if portfolio_df.empty:
         return result
+    _now = now_et if now_et is not None else _market_time.now_et()
 
     for _, row in portfolio_df.iterrows():
         w      = row["Weight (%)"]
@@ -820,10 +837,11 @@ def alerts(
         elif gap <= 0:
             # Breached (the rounded gap the Brief's breach rule uses): finding #24.
             from stock_analyzer.stop_breach_text import alert_breach_msg
+            _t = stop_breach_timing.decide_for_row(row, _now)
             result.append({
                 "level": "danger", "category": "stop", "ticker": ticker,
-                "breached": True,
-                "msg": alert_breach_msg(ticker, gap, row["Stop"]),
+                "breached": True, "timing": _t,
+                "msg": alert_breach_msg(ticker, gap, row["Stop"], timing=_t),
             })
         elif gap < POSITION_AT_RISK_GAP_PCT:
             result.append({

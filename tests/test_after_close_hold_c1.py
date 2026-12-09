@@ -529,7 +529,7 @@ def test_pin_synth_sig_carries_the_phase_term_and_the_schema_is_49():
     assert "session_label.price_move_session(" in seg
     i = _APP.index("_SYNTH_SCHEMA_VER = ")
     line = _APP[i:_APP.index("\n", i)]
-    assert line.startswith("_SYNTH_SCHEMA_VER = 58  # bumped: ")
+    assert line.startswith("_SYNTH_SCHEMA_VER = 59  # bumped: ")
     assert "; was 48: Grow Today may be held by the S&P 500 trend" in line
 
 

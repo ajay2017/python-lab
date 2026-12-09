@@ -67,8 +67,8 @@ def held_position_state(
     Stop-breach outranks a reduce call deliberately: a stop is a hard,
     mechanical trigger the position itself defines, while a reduce call is
     the Brief's read of the same underlying deterioration -- when both are
-    true they describe one event, and the more actionable of the two (sell
-    at next open) is what the user should see, not a softer "under review"
+    true they describe one event, and the more actionable of the two (the stop-breach
+    sell) is what the user should see, not a softer "under review"
     framing layered on top of it.
     """
     if not is_holding:

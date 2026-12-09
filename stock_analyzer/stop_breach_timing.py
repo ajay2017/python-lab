@@ -351,6 +351,15 @@ def directive(t, shares_text) -> str:
         return _LEGACY.format(s=str(shares_text))
 
 
+def is_watch_close(t) -> bool:
+    """True when `t` is a valid decision whose call is "watch the close" (below the stop
+    only on today's live price).  Never raises."""
+    try:
+        return _valid(t) and t.get("when") == WATCH_CLOSE
+    except Exception:
+        return False
+
+
 def trigger(t) -> str:
     """Why this is (or is not yet) the exit signal."""
     try:

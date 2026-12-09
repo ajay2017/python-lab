@@ -15,6 +15,7 @@ reuses `decision_context.is_unsized_trim`, the predicate `act_today_n` uses.
 
 from __future__ import annotations
 
+from stock_analyzer import stop_breach_timing
 from stock_analyzer.decision_context import is_unsized_trim
 from stock_analyzer.stop_breach_text import BRIEF_SELL_CLAUSE
 
@@ -53,6 +54,32 @@ def _tail(brief_state: str) -> str:
     return {"offline": _OFFLINE_TAIL, "not_built": _NOT_BUILT_TAIL}.get(brief_state, "")
 
 
+def _timings(alerts, names) -> list | None:
+    """The stop-breach timing of every breached alert on `names`, or None when any of those
+    names has no alert carrying a decided timing (then the legacy clauses apply)."""
+    out = []
+    for n in names:
+        mine = [a for a in alerts if a.get("breached") and _norm(a.get("ticker")) == n]
+        ts = [a.get("timing") for a in mine if isinstance(a.get("timing"), dict)]
+        if not mine or len(ts) != len(mine):
+            return None
+        out.extend(ts)
+    return out or None
+
+
+def _breach_text(who, word, claimant, timings) -> str:
+    """The headline for breached names whose timings are known: one shared call names it;
+    all below the stop only intraday read "Watch the close"; a mix points at the cards."""
+    clauses = {stop_breach_timing.clause(t) for t in timings}
+    if len(clauses) == 1:
+        clause = next(iter(clauses))
+        if all(stop_breach_timing.is_watch_close(t) for t in timings):
+            return f"⛔ Watch the close:{who} — below the stop intraday; {claimant} says {clause}."
+        return f"⛔ Act first:{who} — {word}; {claimant} says {clause}."
+    return (f"⛔ Act first:{who} — stops breached; "
+            "see each name below for when to sell.")
+
+
 def decide(actions, alert_list, offline: bool, *, brief_state: str,
            active_breach=frozenset(), resolved=frozenset()) -> dict:
     """Return {"kind": offline|act|attention|clear|resolved|none, "text", "note"}."""
@@ -77,7 +104,13 @@ def decide(actions, alert_list, offline: bool, *, brief_state: str,
     if act or anon:
         who = f" {', '.join(sorted(act))}" if act else ""
         word = "stops breached" if len(act) > 1 else "stop breached"
-        if ok and not anon and act <= active_breach:
+        brief_named = ok and not anon and act <= active_breach
+        ts = None if anon or not act else _timings(alerts, act)
+        if ts is not None:
+            text = _breach_text(who, word, "Today's Brief" if brief_named else "the stop rule", ts)
+            if not brief_named and not ok:
+                text += " " + _tail(brief_state)
+        elif brief_named:
             text = f"⛔ Act first:{who} — {word}; {BRIEF_SELL_CLAUSE}."
         else:
             text = f"⛔ Act first:{who} — {word}; {_RULE_CLAUSE}."
@@ -129,15 +162,23 @@ def alert_line(alert: dict, *, brief_state: str, resolved=frozenset(),
     msg = alert.get("msg", "")
     if not alert.get("breached"):
         return msg
+    # An alert that carries its stop-breach timing names the call in its own words; the
+    # Brief claim to swap out is then "Today's Brief says <that clause>".
+    _t = alert.get("timing")
+    if isinstance(_t, dict):
+        _clause = stop_breach_timing.clause(_t)
+        brief_claim, rule_claim = f"Today's Brief says {_clause}", f"the stop rule says {_clause}"
+    else:
+        brief_claim, rule_claim = BRIEF_SELL_CLAUSE, _RULE_CLAUSE
     tk = _norm(alert.get("ticker"))
     if _is_resolved(alert, brief_state, resolved):
         return (f"🟢 **{tk}** breached its stop earlier, but the live price has "
                 "recovered above it — see 🏠 Home.")
     if brief_state != "ok":
-        return msg.replace(BRIEF_SELL_CLAUSE,
-                           f"{_RULE_CLAUSE} (Today's Brief isn't available this run)")
+        return msg.replace(brief_claim,
+                           f"{rule_claim} (Today's Brief isn't available this run)")
     if tk and tk in {_norm(t) for t in active_breach}:
         return msg
     # Brief built but carries no active stop-breach card for this name (e.g. a
     # locked morning snapshot): credit the stop rule, not the Brief.
-    return msg.replace(BRIEF_SELL_CLAUSE, _RULE_CLAUSE)
+    return msg.replace(brief_claim, rule_claim)

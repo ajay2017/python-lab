@@ -231,12 +231,20 @@ def decide(alerts, *, today: date, last_emailed_date, last_fp, fp, prior_open,
 
 # ── the stop-breach directive (EmailStopNoRecheck) ───────────────────────────
 
-def stop_breach_directive(ticker, shares_text: str, stop) -> str:
+def stop_breach_directive(ticker, shares_text: str, stop, timing=None) -> str:
     """The premarket stop-breach directive. With a known stop it states the live
     re-check: 🏠 Home treats the breach as resolved once the price is more than
     STOP_RECOVERY_MARGIN_PCT above the stop, so the email says to sell only while
     the price is still at or below that level. An unknown stop (or unsized)
-    keeps the original wording."""
+    keeps the original wording.
+
+    `timing` (a `stop_breach_timing.decide` result): the directive says WHEN, per cause and
+    clock (StopBreachNextOpenInSession): `stop_breach_timing.email_directive` keeps the
+    live re-check sentence for a sell-now / open call and words a watch-the-close call
+    without it. `timing=None` is the text above, unchanged."""
+    if timing is not None:
+        from stock_analyzer import stop_breach_timing
+        return stop_breach_timing.email_directive(timing, ticker, shares_text, stop)
     base = f"Sell all {shares_text} shares at next open — mechanical stop rule."
     try:
         s = float(stop)

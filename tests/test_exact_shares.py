@@ -2,7 +2,7 @@
 
 port_df "Shares" stays int-truncated (Today's-P&L snapshot baseline); sizing and
 sell-all text read "Shares Exact" via trim_sizing.exact_shares / fmt_shares."""
-from datetime import date
+from datetime import date, datetime
 
 import pandas as pd
 import pytest
@@ -10,12 +10,18 @@ import pytest
 from stock_analyzer import macro_playbook as mp
 from stock_analyzer import trim_sizing as ts
 from stock_analyzer.daily_briefing import _act_today
+from stock_analyzer.market_time import ET
 from stock_analyzer.portfolio import build_portfolio_df, rebalance_actions
 from tests.conftest import find_item, make_port_df
 
 pytestmark = pytest.mark.fast
 
 _TODAY = date(2026, 7, 27)
+# Mon 17:00 ET (after the close): a breach's sell timing is the next open (Tue Jul 28), whatever
+# the clock the suite runs at (StopBreachNextOpenInSession)
+_NOW_AFTER_CLOSE = ET.localize(datetime(2026, 7, 27, 17, 0))
+# Mon 08:00 ET (before the open): today's open
+_NOW_PRE_OPEN = ET.localize(datetime(2026, 7, 27, 8, 0))
 
 
 # ── exact_shares / fmt_shares ─────────────────────────────────────────────────
@@ -101,21 +107,21 @@ def _breach_df(shares, exact=None):
 
 
 def test_brief_stop_breach_reads_fractional_count():
-    items = _act_today(_breach_df(2, 2.95), [], [], [], [], _TODAY)
+    items = _act_today(_breach_df(2, 2.95), [], [], [], [], _TODAY, now_et=_NOW_AFTER_CLOSE)
     item = find_item(items, "ZZZ")
-    assert "Sell all 2.95 shares at next open" in item["directive"]
+    assert "Sell all 2.95 shares at the next open (Tue Jul 28)" in item["directive"]
     assert item["shares"] == 2.95
 
 
 def test_brief_stop_breach_sub_one_share_lot():
-    items = _act_today(_breach_df(0, 0.4), [], [], [], [], _TODAY)
-    assert "Sell all 0.4 shares at next open" in find_item(items, "ZZZ")["directive"]
+    items = _act_today(_breach_df(0, 0.4), [], [], [], [], _TODAY, now_et=_NOW_AFTER_CLOSE)
+    assert "Sell all 0.4 shares at the next open (Tue Jul 28)" in find_item(items, "ZZZ")["directive"]
 
 
 def test_brief_stop_breach_whole_share_text_unchanged():
     for df in (_breach_df(10), _breach_df(10, 10.0)):
-        item = find_item(_act_today(df, [], [], [], [], _TODAY), "ZZZ")
-        assert "Sell all 10 shares at next open — mechanical stop rule." in item["directive"]
+        item = find_item(_act_today(df, [], [], [], [], _TODAY, now_et=_NOW_AFTER_CLOSE), "ZZZ")
+        assert "Sell all 10 shares at the next open (Tue Jul 28) — mechanical stop rule." in item["directive"]
 
 
 def test_cron_stop_breach_reads_fractional_count():
@@ -129,9 +135,9 @@ def test_cron_stop_breach_reads_fractional_count():
     with patch("stock_analyzer.headless_alert_engine._build_context", return_value=ctx), \
          patch("stock_analyzer.headless_alert_engine.deterioration_signals", return_value=[]), \
          patch("stock_analyzer.exit_advisor.assess_risk_off_derisk", return_value=[]):
-        result = hae.compute_protective_alerts(date(2026, 7, 27))
+        result = hae.compute_protective_alerts(date(2026, 7, 27), now_et=_NOW_PRE_OPEN)
     # EmailStopNoRecheck: the cron directive states the live re-check (stop $90.00 + margin)
-    assert "Sell all 2.95 shares at the open only if AAPL is still at or below $90.45" in result["alerts"][0]["directive"]
+    assert "Sell all 2.95 shares at today's open only if AAPL is still at or below $90.45" in result["alerts"][0]["directive"]
     assert result["alerts"][0]["shares"] == 2.95
 
 

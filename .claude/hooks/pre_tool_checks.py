@@ -1389,6 +1389,7 @@ _GATE_FILES = {
     # lane counts as a run (writes a heartbeat and a healthchecks ping); a wrong call lets an
     # off-day manual run hide a missed or killed Sunday / Saturday run on both monitors.
     "stock_analyzer/cron_fire_day.py",
+    "stock_analyzer/stop_breach_timing.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

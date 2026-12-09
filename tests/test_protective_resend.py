@@ -203,7 +203,12 @@ def test_engine_stop_breach_alert_carries_shares_gap_and_the_recheck():
                side_effect=AssertionError("must not rebuild a passed ctx")), \
          patch("stock_analyzer.headless_alert_engine.deterioration_signals", return_value=[]), \
          patch("stock_analyzer.exit_advisor.assess_risk_off_derisk", return_value=[]):
-        result = hae.compute_protective_alerts(D(2026, 7, 27), ctx=ctx)
+        # Mon 08:00 ET (before the open): the email says "today's open" whatever the clock the
+        # suite runs at (StopBreachNextOpenInSession)
+        from datetime import datetime as _dt
+        from stock_analyzer.market_time import ET as _ET
+        result = hae.compute_protective_alerts(
+            D(2026, 7, 27), ctx=ctx, now_et=_ET.localize(_dt(2026, 7, 27, 8, 0)))
     a = result["alerts"][0]
     assert a["shares"] == 2.95 and a["gap_pct"] == -2.0
     assert "only if AAPL is still at or below $90.45" in a["directive"]
@@ -601,7 +606,7 @@ def test_each_lane_returns_nonzero_when_its_failure_list_is_non_empty():
 
 def test_scan_lane_passes_its_own_ctx_to_the_protective_exit_box():
     src = _lane_source("_run_scan")
-    assert re.search(r"compute_protective_alerts\(today=now_et\.date\(\), ctx=_scan_ctx\)", src)
+    assert re.search(r"compute_protective_alerts\(today=now_et\.date\(\), ctx=_scan_ctx, now_et=now_et\)", src)
     assert "_protective_resend.exit_box_items(" in src
     assert "exits_rechecked" in src
 

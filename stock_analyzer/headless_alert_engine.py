@@ -37,6 +37,8 @@ from stock_analyzer import benchmark_age
 from stock_analyzer import split_detector
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import stop_breach_text as _stop_breach_text
+from stock_analyzer import stop_breach_timing as _stop_breach_timing
+from stock_analyzer import market_time as _market_time
 from stock_analyzer import held_stop as _held_stop
 from stock_analyzer import held_stop_carry as _held_stop_carry
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
@@ -410,7 +412,8 @@ def _build_context(today: date) -> dict:
             "held_stop_session_closes": held_stop_session_closes}
 
 
-def compute_protective_alerts(today: date | None = None, ctx: dict | None = None) -> dict:
+def compute_protective_alerts(today: date | None = None, ctx: dict | None = None,
+                              now_et=None) -> dict:
     """Return {"alerts": [...], "built_at": <ET iso>, "errors": [...]}.
 
     Each alert is a normalised dict: {kind, ticker, action, directive, why,
@@ -428,8 +431,14 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     caller already built for the same `today` (the 09:45 scan lane passes its own, so
     the exit box re-reads the book without a second load). Omitted = built here, as
     before. This function writes nothing.
+
+    `now_et` (optional aware datetime; None -> `market_time.now_et()`): the clock a stop
+    breach's sell timing is decided at (`stop_breach_timing`, StopBreachNextOpenInSession):
+    the 08:00 email says "today's open", a breach seen in session says "now" or "watch the
+    close". A breach alert carries the decision as `breach_timing`.
     """
     today = today or datetime.now(_ET).date()
+    _now = now_et if now_et is not None else _market_time.now_et()
     if ctx is None:
         ctx = _build_context(today)
     built_at = datetime.now(_ET).isoformat()
@@ -475,17 +484,19 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             continue
         t = str(row.get("Ticker", "")).upper()
         shares = _trim_sizing.exact_shares(row)
+        _bt = _stop_breach_timing.decide_for_row(row, _now)
         alerts.append({
-            "kind": "stop_breach", "ticker": t, "action": "SELL — Stop Breached",
+            "kind": "stop_breach", "ticker": t, "action": _stop_breach_timing.action(_bt),
             # EmailStopNoRecheck: states the live re-check (🏠 Home resolves a breach above
             # stop + STOP_RECOVERY_MARGIN_PCT); an unsized / unknown-stop alert keeps the old text.
             "directive": _protective_resend.stop_breach_directive(
-                t, _trim_sizing.fmt_shares(shares), _f(row.get("Stop"))),
+                t, _trim_sizing.fmt_shares(shares), _f(row.get("Stop")), timing=_bt),
             "why": _stop_breach_text.breach_why(
                 _f(row.get("Price"), 0), _f(row.get("Stop"), 0),
                 row.get("Stop Type", row.get("Stop Source", "")), gap),
-            "trigger": "Already breached — this is the exit signal.",
+            "trigger": _stop_breach_timing.trigger(_bt),
             "weight": _f(row.get("Weight (%)")), "pnl_pct": _f(row.get("P&L (%)")),
+            "breach_timing": _bt,
             # Additive (protective-email Batch 1): the re-send decision's size, and the
             # gap the 09:45 exit box re-checks against `util.stop_recovery_state`.
             "shares": shares if shares and shares > 0 else None, "gap_pct": gap,

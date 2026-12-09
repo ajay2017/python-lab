@@ -32,6 +32,7 @@ import pandas as pd
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import trim_landing as _trim_landing   # R4 C8: where a whole-share trim lands (the card prints it beside the target)
 from stock_analyzer import stop_breach_text as _stop_breach_text
+from stock_analyzer import stop_breach_timing as _stop_breach_timing
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
 from stock_analyzer.constants import (
@@ -3470,7 +3471,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                premortem_triggers: list | None = None,
                news_window_start_ts: float | None = None,
                news_window_label: str | None = None,
-               skip_breach=None) -> list[dict]:
+               skip_breach=None, now_et=None) -> list[dict]:
     """
     Build the Act Today list. Each item carries a structured directive so the
     UI renders a concrete ACT/Why/Trigger block (matching Review Before Close)
@@ -3502,8 +3503,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     consolidation produce that name's other calls as a no-breach build would. Only
     `_breach_alternate_pass` passes it; None (the default) leaves the output
     byte-identical.
+
+    now_et (StopBreachNextOpenInSession): the clock the stop-breach card's timing is decided
+    at (`stop_breach_timing`); None reads `market_time.now_et()`. The card's `kind` stays
+    "stop_breach" in every case; only its action / directive / trigger wording change.
     """
     items: list[dict] = []
+    _now = now_et if now_et is not None else _market_time.now_et()
 
     # 1 — Stop-loss breaches (Gap to Stop ≤ 0)
     for _, row in port_df.iterrows():
@@ -3514,23 +3520,24 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             continue
         if gap <= 0:
             _shares = _trim_sizing.exact_shares(row)
+            _bt = _stop_breach_timing.decide_for_row(row, _now)
             items.append({
                 "priority": "critical",
                 "icon":     "🛑",
                 "ticker":   row["Ticker"],
                 "kind":     "stop_breach",
-                "action":   "SELL — Stop Breached",
-                "directive": (
-                    f"Sell all {_trim_sizing.fmt_shares(_shares)} {share_word(_trim_sizing.fmt_shares(_shares))} at next open — mechanical stop rule."
-                ),
+                "action":   _stop_breach_timing.action(_bt),
+                "directive": _stop_breach_timing.directive(
+                    _bt, _trim_sizing.fmt_shares(_shares)),
                 "why": _stop_breach_text.breach_why(
                     _f(row.get("Price")), _f(row.get("Stop")),
                     row.get("Stop Type", ""), gap,
                 ),
-                "trigger": "Already breached — this is the exit signal, not a watch.",
+                "trigger": _stop_breach_timing.trigger(_bt),
                 "weight":  _f(row.get("Weight (%)")),
                 "pnl_pct": _f(row.get("P&L (%)")),
                 "shares":  _shares,
+                "breach_timing": _bt,
             })
 
     # 2 — Sell / Avoid signals on held positions. One name, one sell card (owner ruling 7,
@@ -4308,7 +4315,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             "headline": f"gap {gap:.1f}% above {_stop_breach_text.stop_noun(row.get('Stop Type', ''))}, P&L {pnl_pct:+.1f}%",
             "action":   action,
             "why":      why,
-            "trigger":  "Stop break = full exit next open.",
+            "trigger":  "A close below the stop = full exit at the next open.",
             "weight":   weight,
             "lifecycle": _lifecycle,
             "_u6_tighten": {"new_stop": new_stop, "why": _u6_ur_why},
@@ -5019,7 +5026,7 @@ def _rewrite_macro_affected(act: list[dict], reduced: set[str],
 
 def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_events,
                            held_data, today, portfolio_value, act, deterioration,
-                           premortem_triggers, news_ts, news_label):
+                           premortem_triggers, news_ts, news_label, now_et=None):
     """BriefBreachRestore: T's other per-name calls with the breach rows skipped.
 
     A stop breach on T makes the main pass skip T's sell signal, deterioration EXIT / TRIM,
@@ -5047,7 +5054,7 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
             port_df, alert_list, risk_recs, news_items, macro_events, today,
             deterioration=deterioration, premortem_triggers=premortem_triggers,
             news_window_start_ts=news_ts, news_window_label=news_label,
-            skip_breach=breach)
+            skip_breach=breach, now_et=now_et)
         review_alt = _review_list(
             port_df, news_items, macro_events, held_data, today,
             portfolio_value=portfolio_value, act_today=act_alt,
@@ -5097,6 +5104,7 @@ def build_daily_briefing(
     concentration_recs: list | None = None,
     benchmark_stale: list | None = None,
     sell_inputs: dict | None = None,
+    now_et=None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5297,7 +5305,8 @@ def build_daily_briefing(
                         deterioration=deterioration,
                         premortem_triggers=premortem_triggers,
                         news_window_start_ts=_news_ts,
-                        news_window_label=_news_label)
+                        news_window_label=_news_label,
+                        now_et=now_et)
     review = _review_list(port_df, news_items, macro_events, held_data, today,
                           portfolio_value=portfolio_value, act_today=act,
                           deterioration=deterioration,
@@ -5449,7 +5458,8 @@ def build_daily_briefing(
         news_items or [], _nf_held, _news_ts, exclude=set(_nf_crit))
     _breach_alts = _breach_alternate_pass(
         port_df, alert_list, risk_recs, news_items, macro_events, held_data, today,
-        portfolio_value, act, deterioration, premortem_triggers, _news_ts, _news_label)
+        portfolio_value, act, deterioration, premortem_triggers, _news_ts, _news_label,
+        now_et=now_et)
     _result = {"act_today": act, "review_list": review,
                "breach_alternates": _breach_alts,
                "grow_today": grow, "portfolio_tuneup": tuneup,

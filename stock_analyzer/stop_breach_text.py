@@ -110,15 +110,24 @@ def stop_noun(stop_type) -> str:
 BRIEF_SELL_CLAUSE = "Today's Brief says sell at the next open"
 
 
-def alert_breach_msg(ticker, gap, stop) -> str:
+def alert_breach_msg(ticker, gap, stop, timing=None) -> str:
     """Signals Active Alerts line for a stop at or past the price (gap <= 0,
     the rounded gap the breach rule uses). Exactly one `$`, so Streamlit's
-    markdown never pairs two as LaTeX."""
+    markdown never pairs two as LaTeX.
+
+    `timing` (a `stop_breach_timing.decide` result): the line then says WHEN the Brief
+    calls the sale ("breached intraday" when only today's price is below the stop).
+    `timing=None` keeps the legacy "sell at the next open" clause."""
     try:
         g = float(gap)
     except (TypeError, ValueError):
         g = 0.0
     where = (f"is {abs(g):.{GAP_TO_STOP_ROUND_DECIMALS}f}% below its stop" if g < 0
              else "is at or just above its stop")
-    return (f"⛔ **{ticker}** {where} ${_money(stop)} — breached; "
-            + BRIEF_SELL_CLAUSE)
+    if timing is None:
+        return (f"⛔ **{ticker}** {where} ${_money(stop)} — breached; "
+                + BRIEF_SELL_CLAUSE)
+    from stock_analyzer import stop_breach_timing as _sbt
+    breached = "breached intraday" if _sbt.is_watch_close(timing) else "breached"
+    return (f"⛔ **{ticker}** {where} ${_money(stop)} — {breached}; "
+            f"Today's Brief says {_sbt.clause(timing)}")

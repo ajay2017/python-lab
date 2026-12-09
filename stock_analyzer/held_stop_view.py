@@ -292,11 +292,15 @@ def neg_cache_active(failed_at, now) -> bool:
         return False
 
 
-def held_exit_stop_caption(row, price) -> str | None:
+def held_exit_stop_caption(row, price, now_et=None) -> str | None:
     """Caption for the Exit Plan of a HELD name: the held stop in force (named by
     its own label), or the breach and what the Brief says. Uses the app's own
     breach rule (`is_stop_breached`, rounded gap <= 0), never the bundle's
-    fresh-entry stop. None when `price` is unusable. `$` is escaped for markdown."""
+    fresh-entry stop. None when `price` is unusable. `$` is escaped for markdown.
+    `now_et` (None -> `market_time.now_et()`) is the clock the breach's sell timing is
+    decided at (`stop_breach_timing`, StopBreachNextOpenInSession)."""
+    from stock_analyzer import market_time
+    from stock_analyzer import stop_breach_timing
     from stock_analyzer.act_today_precedence import is_stop_breached
     from stock_analyzer.stop_breach_text import stop_noun
     px = _f(price)
@@ -315,9 +319,11 @@ def held_exit_stop_caption(row, price) -> str | None:
     gap_missing = _f(g("Gap to Stop (%)")) is None
     if is_stop_breached(px, stop, gap_missing=gap_missing):
         _where = "below" if px < stop else "at or just above"
+        _t = stop_breach_timing.decide_for_row(
+            row, now_et if now_et is not None else market_time.now_et(), stop=stop)
         return (f"⛔ Your {noun} is breached: price \\${px:.2f} is {_where} your {noun} "
-                f"\\${stop:.2f}. Today's Brief says sell all at the next open.")
-    return (f"📉 Your {noun}: \\${stop:.2f} — if the price breaks below it, Today's Brief calls a full exit at the next open.")
+                f"\\${stop:.2f}. Today's Brief says {stop_breach_timing.clause(_t)}.")
+    return (f"📉 Your {noun}: \\${stop:.2f} — if a session closes below it, Today's Brief calls a full exit at the next open.")
 
 
 def held_row(port_df, ticker) -> dict | None:

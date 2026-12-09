@@ -1083,6 +1083,11 @@ _APP_ONLY_BRIEF_KWARGS = {
     # (its None means "not wired", not "failed") and emails only new_picks, so it must stay
     # False there: it cannot change the email.
     "corr_gate_wired",
+    # StopBreachNextOpenInSession: the clock a stop-breach card's sell timing is decided at
+    # (the app passes its memo-signature clock; the cron reads the real clock by default). It
+    # only words the Act Today stop-breach card; the cron emails only new_picks, so it
+    # cannot change the email.
+    "now_et",
     # F-226 personalized-discovery badge (personalized_match); display only.
     "winner_profile",
     # Disclosure-only (news-feed-restore 3b): adds a `news_feed_disclosure` key

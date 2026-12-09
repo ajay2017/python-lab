@@ -6,7 +6,7 @@ real-shaped fixtures (GOOGL: extended-hours fill, breach, "Sell all 5 shares at
 next open"; FSLR: episode 10-12, add 10-16). No network, no DB."""
 import ast
 import re
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +21,7 @@ from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import portfolio as pf
 from stock_analyzer import risk
 from stock_analyzer import stop_breach_text as sbt
+from stock_analyzer.market_time import ET
 from tests._ast_cache import parse_file_cached
 from tests._held_stops import hs_for
 
@@ -128,7 +129,7 @@ def test_no_old_stop_engine_left_in_app():
 def test_synth_sig_has_held_sig_and_hit_test_uses_brief_breached_set():
     m = re.search(r"_synth_sig = \((.*?)\n    \)\n", _APP, re.S)
     assert m and "held_sig(" in m.group(1)
-    assert "_SYNTH_SCHEMA_VER = 58" in _APP   # 57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1)
+    assert "_SYNTH_SCHEMA_VER = 59" in _APP   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
     hit = re.search(r"_breached_now = .*?_synth_hit = \(.*?\)\n", _APP, re.S)
     assert hit and "brief_breached_set(" in hit.group(0)
     assert "_breached_now - _breached_at_build" in hit.group(0)
@@ -244,10 +245,12 @@ def _alert_df(gap):
                                       (0.0, "is at or just above its stop $100.00")])
 def test_signals_alert_for_a_breach_is_danger_and_not_within_wording(gap, want):
     df, _ = _alert_df(gap)
-    out = [a for a in pf.alerts(df, None) if a["category"] == "stop"]
+    # Mon 17:00 ET (after the close): the sale is the next open, whatever time the suite runs
+    out = [a for a in pf.alerts(df, None, now_et=ET.localize(datetime(2026, 12, 7, 17, 0)))
+           if a["category"] == "stop"]
     assert len(out) == 1 and out[0]["level"] == "danger"
     assert want in out[0]["msg"] and "within" not in out[0]["msg"]
-    assert "breached; Today's Brief says sell at the next open" in out[0]["msg"]
+    assert "breached; Today's Brief says sell at the next open (Tue Dec 8)" in out[0]["msg"]
     assert out[0]["msg"].count("$") == 1
 
 
@@ -354,10 +357,16 @@ def test_googl_extended_hours_fill_breached_sell_all_5_shares(early_trail):
     row = port.iloc[0]
     assert row["Gap to Stop (%)"] <= 0
     assert hw.brief_breached_set(port) == {"GOOGL"}
-    items = [i for i in db_brief._act_today(port, [], [], [], [], as_of)
+    # StopBreachNextOpenInSession: the held stop's last completed close reaches the row
+    assert row["Stop Last Close"] == pytest.approx(g["last_close"])
+    assert row["Stop Last Session"] == g["last_session"].isoformat()
+    # after the close on `as_of` (17:00 ET): the sale is the next open, whatever the clock
+    _after = ET.localize(datetime.combine(as_of, time(17, 0)))
+    items = [i for i in db_brief._act_today(port, [], [], [], [], as_of, now_et=_after)
              if i.get("kind") == "stop_breach"]
     assert len(items) == 1
-    assert items[0]["directive"] == "Sell all 5 shares at next open — mechanical stop rule."
+    assert items[0]["directive"].startswith("Sell all 5 shares at the next open (")
+    assert items[0]["directive"].endswith(") — mechanical stop rule.")
     assert "$283.82" in items[0]["why"] and "stop stop" not in items[0]["why"].lower()
     alert = [a for a in pf.alerts(port, None) if a["category"] == "stop"]
     assert alert and "below its stop" in alert[0]["msg"]
@@ -398,17 +407,20 @@ def test_exit_plan_for_a_held_sell_uses_the_held_stop_not_the_bundle_stop():
     held_if = [o for o in owners if ast.unparse(o.test) == "_sa_holding"]
     assert held_if, "the ATR caption must sit in the orelse of `if _sa_holding:`"
     body_src = "\n".join(ast.unparse(b) for b in held_if[-1].body)
-    assert "held_exit_stop_caption(_sa_holding, price)" in body_src
+    assert "held_exit_stop_caption(_sa_holding, price, _now_et())" in body_src
     assert "basis_caption(_sa_holding)" in body_src
 
 
 def test_held_exit_stop_caption_messages():
     row = {"Stop": 102.5, "Stop Type": "Trailing Stop", "Gap to Stop (%)": -2.5}
-    t = hv.held_exit_stop_caption(row, 100.0)
-    assert "Your trailing stop is breached" in t and "sell all at the next open" in t
-    ok = hv.held_exit_stop_caption({"Stop": 95.0, "Stop Type": "Manual", "Gap to Stop (%)": 5.0}, 100.0)
+    after = ET.localize(datetime(2026, 12, 7, 17, 0))     # Mon after the close
+    t = hv.held_exit_stop_caption(row, 100.0, now_et=after)
+    assert "Your trailing stop is breached" in t
+    assert t.endswith("Today's Brief says sell at the next open (Tue Dec 8).")
+    ok = hv.held_exit_stop_caption({"Stop": 95.0, "Stop Type": "Manual", "Gap to Stop (%)": 5.0}, 100.0,
+                                   now_et=after)
     assert ok.startswith("📉 Your manual stop:") and "breached" not in ok
-    assert ok.endswith("if the price breaks below it, Today's Brief calls a full exit at the next open.")
+    assert ok.endswith("if a session closes below it, Today's Brief calls a full exit at the next open.")
     none = hv.held_exit_stop_caption({"Stop": float("nan"), "Stop Type": "Stop Unavailable"}, 100.0)
     assert "No stop is available" in none
     assert hv.held_exit_stop_caption(row, None) is None

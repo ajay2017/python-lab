@@ -868,7 +868,7 @@ def _disarm_sigterm(prev) -> None:
 def _run_test_email(now_et) -> int:
     """Synthetic delivery test (any mode) — proves Resend → inbox, leaves dedup
     state untouched so a later real alert still sends."""
-    payload = compute_protective_alerts(today=now_et.date())
+    payload = compute_protective_alerts(today=now_et.date(), now_et=now_et)
     n = len(payload.get("alerts", []))
     subject, html = render_test_email(n, payload.get("built_at", now_et.date().isoformat()))
     _send_email("TEST", subject, html)
@@ -895,7 +895,7 @@ def _run_premarket(now_et, force: bool) -> int:
             return 0
     state = _dedup_state_or_log(_PROTECTIVE_ROW, "premarket")
 
-    payload = compute_protective_alerts(today=now_et.date())
+    payload = compute_protective_alerts(today=now_et.date(), now_et=now_et)
     # A DB outage must NOT read as "no protective actions today" — that is the
     # silent success this branch exists to remove. Checked BEFORE the alert
     # count is logged, so the log can't claim a clean scan either.
@@ -3185,7 +3185,7 @@ def _run_scan(now_et, force: bool) -> int:
         # (stop breaches included, a recovered one dropped) plus the saved TRIM rows.
         # A failed re-check falls back to the saved rows and discloses it.
         try:
-            _box_payload = compute_protective_alerts(today=now_et.date(), ctx=_scan_ctx)
+            _box_payload = compute_protective_alerts(today=now_et.date(), ctx=_scan_ctx, now_et=now_et)
         except Exception as _box_err:
             _log(f"exit box: protective re-check raised — {str(_box_err)[:120]}")
             _box_payload = None
