@@ -535,3 +535,77 @@ def test_nan_entry_bar_range_still_rejects_the_fill():
     df.iloc[k, df.columns.get_loc("Low")] = float("nan")
     r = run(df, d(df, k + 3), ep(d(df, k), 310.60), 310.60)
     assert r["components"]["entry"] is None
+
+
+# ── StopBreachNextOpenInSession C1: today's stop stands in for the stop at the last close ──
+def _breach(close, stop):
+    from stock_analyzer.act_today_precedence import gap_to_stop_pct
+    return gap_to_stop_pct(close, stop) <= 0
+
+
+def _buy_day_stop(df, Ei, fill):
+    """The stop the app shows on the buy day: `held_stop_wiring._one` routes
+    `ep.start >= as_of` to `_buy_day` (no today row in the frame, so the band is the prior
+    close alone)."""
+    from stock_analyzer import held_stop_wiring as hw
+    frame = df.iloc[:Ei]
+    r = hw._buy_day("X", ep(d(df, Ei), fill), None, fill, d(df, Ei), P,
+                    lambda t, p: frame)
+    return r
+
+
+def test_buy_day_stop_equals_the_next_sessions_entry_anchor():
+    """The first close of an episode is judged against the same level the next session's
+    entry anchor takes, so rule 1 of stop_breach_timing needs no entry-day exception."""
+    df = walk(n=200, seed=3, drift=0.0, vol=0.02)
+    Ei = 100
+    prev = float(df["Close"].iloc[Ei - 1])
+    for pct in (0.97, 0.94, 0.90):
+        c = prev * pct
+        x = df.copy()
+        x.iloc[Ei] = [prev, prev, c * 0.99, c]
+        r = _buy_day_stop(x, Ei, prev)
+        assert r["basis"] == "buy_day"
+        s1 = run(x, d(x, Ei + 1), ep(d(x, Ei), prev), prev)
+        assert s1["binding"] == "entry"
+        assert r["stop"] == round(s1["components"]["entry"], 2)
+        assert _breach(c, r["stop"]) == _breach(c, s1["stop"])
+    # the seed=3 / 94% close is a real breach: this is the case the wiring pin protects
+    c = prev * 0.94
+    x = df.copy()
+    x.iloc[Ei] = [prev, prev, c * 0.99, c]
+    assert _breach(c, _buy_day_stop(x, Ei, prev)["stop"])
+
+
+def test_close_breach_same_against_the_stop_that_stood_and_todays_stop():
+    """For every D >= E+1 (full basis from E+2), C_{D-1} breaches stop(D) exactly when it
+    breached the stop that stood at that close (the buy-day stop for D = E+1, compute_held_stop
+    at D-1 after).  Each component bar s adds sits strictly below Close_s. Includes
+    sessions where a ratchet tier is first earned on bar D-1."""
+    pairs = breaches = new_tier = 0
+    for seed in range(4):
+        for drift, vol in ((0.003, 0.02), (0.0, 0.02), (-0.002, 0.025)):
+            df = walk(n=160, seed=seed, drift=drift, vol=vol)
+            Ei = 70
+            avg = float(df["Close"].iloc[Ei - 1])
+            e = ep(d(df, Ei), avg)
+            for D in range(Ei + 1, 158):
+                c = float(df["Close"].iloc[D - 1])
+                b = run(df, d(df, D), e, avg)
+                if D == Ei + 1:
+                    a = _buy_day_stop(df, Ei, avg)
+                    if a["basis"] != "buy_day":
+                        continue
+                else:
+                    a = run(df, d(df, D - 1), e, avg)
+                    if a["basis"] != "full":
+                        continue
+                if b["basis"] != "full":
+                    continue
+                pairs += 1
+                new_tier += bool(b["ratchet_label"] and not (a.get("ratchet_label")))
+                now = _breach(c, b["stop"])
+                breaches += now
+                assert _breach(c, a["stop"]) == now, (seed, drift, D)
+    assert pairs > 500 and new_tier >= 1
+    assert breaches >= 1 and breaches < pairs
