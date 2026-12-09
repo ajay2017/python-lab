@@ -1,5 +1,7 @@
 # CorrYoung C4 — app.py wiring (lead spec, 2026-11-25)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-25 (C4 `e2e18b73`; closed by docs `e79e3b0c`); docs/shipped-log.md 2026-11-25 "CorrYoung" (F-322).
+
 Parent: `docs/plans/corr-young-holding.md` §7 (owner Q1 = B, Q2, Q3, Q4) and Status line; the C1 / C2 / C3 review must-cover lists (plan Status line; `docs/plans/corr-young-c3-spec.md` "Notes for C4" and "C3 Opus review … what C4 / C5 must cover"). C1–C3 are local commits (pure code). C4 makes the screens use them. Line numbers are approximate: re-find each site.
 
 Rules for every item: render only — no comparison against a `constants.py` value in app.py (`POLICY_DECISION_IN_RENDER`); decisions come from `corr_window.view_state`, `util` / `pair_add_gate` notes and the block entries' `"sample"` tag. Texts are plain (`st.caption` / `st.info` / `st.warning` with no `**` and no `$`); no new dynamic `unsafe_allow_html` (use `util.safe_html` if an existing HTML block must carry dynamic text). Variables must be in scope on every path (Home MISS vs memo HIT; pages reached without a Home visit). Bump `_SYNTH_SCHEMA_VER` 28 → 29 (comment prefix: "bumped: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: …").

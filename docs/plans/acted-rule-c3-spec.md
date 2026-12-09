@@ -1,5 +1,7 @@
 # C3 spec: weekly debrief on the shared entry-call rule
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-18 (C3a `78791beb`, C3b/C3c `6c992ffb`); docs/shipped-log.md 2026-11-18 "Weekly debrief on one acted rule".
+
 **Status:** SPEC 2026-11-18 (Opus planner at HEAD `50d3731`, verdict PROCEED WITH CHANGES; owner accepted UD-1 to UD-5 as recommended, 2026-11-18). Parent plan: `docs/plans/acted-rule-and-report-periods.md` (U1-U15, C2 decisions (a)-(d)). U15 DDL applied 2026-11-18. NEXT: C3a (implementer → Opus reviewer), then C3b, then C3c; push C3a + C3b together, ideally before the Sun 2026-11-22 debrief cron.
 
 ## Owner decisions (2026-11-18)

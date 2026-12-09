@@ -1,5 +1,7 @@
 # Beta gate C2 build spec: G-06 on 🏠 Grow Today and both cron pick emails
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (C2 `4bdb27a0`); docs `9f6cf773`.
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/beta-gate-scan-age-intraday.md` §2a / §3 C2 / §4). Owner took U1–U4 defaults (G-06 on adds and the ETF lane, ledgered as G-06, hold when the unread leg could bind). Build = implementer; Opus review; the commit is `feat(grow)` (a new hold on a decision surface). C1 (`8fedae5e`) shipped `beta_fit_gate.breached / decide`.
 
 ## Goal

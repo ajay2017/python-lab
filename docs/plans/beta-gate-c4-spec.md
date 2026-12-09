@@ -1,5 +1,7 @@
 # Beta gate C4 build spec: the 11:30 email never sends a pick below its stop (IntradayBelowStop, G-35)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (C4 `3123aaa8`); docs `9f6cf773`.
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/beta-gate-scan-age-intraday.md` §2c / §3 C4 / §4). Owner 2026-11-26: **U9 = (a)**: the stop check only, NO new constant (no `PULLBACK_ENTRY_MAX_DROP_ATR`, no breakdown / atr_unknown exclusion), plus a log of each candidate's drop from the open in ATRs so a cap can be set from data later. U10 = yes (a broken-stop pick is a footer line in an email that goes out anyway, never a standalone email). U11 = composite first. U13 = G-35 is a documentation id only (no ledger rows). Build = implementer, after C3 is committed; Opus review; commit `feat(intraday)`.
 
 ## Goal

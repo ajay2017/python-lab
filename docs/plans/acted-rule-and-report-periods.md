@@ -1,5 +1,7 @@
 # Acted rule + report periods (MonthlyRollingRow + MRVLActed + DebriefEnterNow)
 
+**Status (2026-12-09 tidy):** PARTLY SHIPPED: C1 `68ca6909`, C2 `50d3731e`, C3 `78791beb`/`6c992ffb`, C4 `a09856a2`/`a08f2f2f`/`51c0e4ed` (2026-11-17/18; docs/shipped-log.md); C5 (DebriefEnterNow cause 3, queued R7) and C6 (ActedRuleSiblings, waiting) still open.
+
 **Status:** DESIGNED 2026-11-17 (Opus planner, verdict PROCEED WITH CHANGES).
 - **Owner answered 2026-11-17, all as recommended:**
   - U12 calendar months

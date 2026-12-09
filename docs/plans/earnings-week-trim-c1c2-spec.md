@@ -1,5 +1,7 @@
 # EW C1 + C2 build spec (earnings-week trim consistency)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-24 (C1 + C2 `ecfc352c`); docs/shipped-log.md 2026-11-24 "EW C1 + C2".
+
 **Status:** SPEC 2026-11-24 (lead, Opus 5.5), from `docs/plans/earnings-week-trim-consistency.md` (owner took every default U1–U7). Implementer builds C1 + C2 together; one Opus review covers both. **BUILT 2026-11-24: Opus FIX-FIRST (2 blocking) → round 2 → SHIP, 0 blocking.**
 
 Read the plan first (§1 rule, §2 site table, §3 fix shape, §6 risks, §7 tests). This file pins the exact contracts and wording for C1 + C2 only. C3 (Tune-up / Risk Analysis wiring), C4 (Rebalancer) and C5 (docs) are NOT in scope; C1 builds their pure functions, nothing calls them yet.

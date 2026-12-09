@@ -1,5 +1,7 @@
 # Data provider investigation: Finnhub 429s, FMP 402s, Data Health footnote
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-10-25 for the decided scope P1, P2, P3, P5, P6 (`8f98f7b9`; docs/shipped-log.md 2026-10-25); P4 (process-wide Finnhub budget) was not built by owner decision D-2 and has no open queue entry.
+
 **Status (2026-10-25): BUILDING P1 + P2 + P3 + P5 + P6 (owner decisions, section 6).** *(Earlier the same day:
 read-only investigation done by the lead; fix design in section 4.)*
 

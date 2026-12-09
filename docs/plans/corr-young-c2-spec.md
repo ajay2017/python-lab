@@ -1,5 +1,7 @@
 # CorrYoung C2 — disclosure and view decision (lead spec, 2026-11-25)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-25 (C2 `29651b17`); docs/shipped-log.md 2026-11-25 "CorrYoung" (F-322).
+
 Parent: `docs/plans/corr-young-holding.md` §7 (owner Q1 = B, Q2, Q3 pairwise, Q4) and the C1 review list in its Status line. C1 (local commit, not pushed) built `corr_window.corr_matrix` / `corr_coverage` with `left_out` [{ticker, reason short_history|no_prices, n_returns, weight_pct?}], `n_obs` (fewest shared returns behind any measured pair), `n_obs_max`, `min_returns`. C2 is pure code only: no app.py (C4), no gates / banner / Grow Today (C3, C3b). Nothing is pushed until C1–C5 are reviewed.
 
 All texts plain: no `**`, no `$`, no markdown. A memoised pre-C1 coverage dict (no `left_out` / `n_obs_max` / `min_returns`) must be tolerated everywhere: treat `left_out` as [] and `min_returns` as `CORR_MIN_OBS_TRUSTED`.

@@ -1,5 +1,7 @@
 # Money-surface validation (screenshot pass)
 
+**Status (2026-12-09 tidy):** OPEN-QUEUED, never run: the planned week of 2026-11-02 passed; only mention is the older Tier 7 line in docs/bug-register.md ("one market-hours P1 + P5 pass, or retire it"); not in the 2026-12-05 R0-R10 order.
+
 **Status:** Drafted 2026-10-30. First pass planned for the week of 2026-11-02 (market hours for the live items).
 
 **Why this exists.** `app.py` has no tests, so a screenshot is the only check that a screen tells the truth. Not every screen matters equally: this list covers the surfaces where a wrong number or a wrong call moves money (a sell that shouldn't happen or doesn't happen, a wrong share count, a buy that breaks a cap). The 2026-10-29 and 10-30 passes found 27 such defects, most of them a sentence or a number on one surface disagreeing with another.

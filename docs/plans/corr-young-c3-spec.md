@@ -1,5 +1,7 @@
 # CorrYoung C3 + C3b — gates, Home banner, Grow Today hold (lead spec, 2026-11-25)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-25 (C3 + C3b `994d2868`); docs/shipped-log.md 2026-11-25 "CorrYoung" (F-322).
+
 Parent: `docs/plans/corr-young-holding.md` §7 (owner Q1 = B, Q2 hold the left-out holding's own add, Q3 pairwise, Q4 trusted-sample banner rule) and the C1 / C2 review must-cover lists in its Status line. C1 (`37eae84f`) and C2 are local commits, not pushed. No app.py in this chunk (C4), no cron_runner.py (SlidingStop C3 owns it until it lands).
 
 Lead decision: the sample tag on a block entry is **book-wide** (`portfolio.correlation_sample_state(corr_coverage)`), not per pair. Conservative and simple; with pairwise measurement and young holdings left out, the book-wide `n_obs` only goes thin on a real data failure. Per-pair (`pair_n_obs`) is a possible later refinement: note it in the plan, don't build it.

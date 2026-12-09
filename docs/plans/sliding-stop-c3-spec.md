@@ -1,5 +1,7 @@
 # SlidingStop C3 — wiring spec (lead, 2026-11-26)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (C3 `47b2c99d` + `43550786`); parent docs/plans/sliding-stop.md; docs/shipped-log.md 2026-11-26 ("SlidingStop").
+
 **Status:** SPEC, for the implementer. Parent plan: `docs/plans/sliding-stop.md` (§3, §5, §7 item 5, §8, the Status line's NBs for C3). C1 `held_stop_carry.py` and C2 (`db.load_held_stop_carry_or_none` / `save_held_stop_carry` / `delete_held_stop_carry`, DDL applied) are shipped; C2b dry run GATE: PASS. Land before ≈ 2026-12-10 (ANT's young-listing window starts at the 12-10 close).
 
 One push, two commits. Commit 1 (decision path): items 1–6. Commit 2 (display): items 7–8. No constant changes value; no new constant.

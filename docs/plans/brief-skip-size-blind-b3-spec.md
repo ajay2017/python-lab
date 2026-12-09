@@ -1,5 +1,7 @@
 # BriefSkipSizeBlind Batch 2, B-C3 build spec (beta / Sharpe Tune-up cards)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (B-C3 `702a79b7`).
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/brief-breach-restore-and-fold.md` §3 "Beta / sharpe Tune-up", owner Q8 + Q9 defaults). Build = implementer; own Opus review; may ship alone. B-C1 + B-C2 (the fold) shipped just before this.
 
 **The bug** (`daily_briefing._portfolio_tuneup` ~:427-466). The 🔧 Tune-up beta card ("Sell 50% of X: portfolio beta drops …") and the Sharpe card are filtered at BUILD time against `acted_tickers` = `decision_bucket.all_flagged_tickers(act, review, ignore_news=True)`, i.e. any non-news card on the name:

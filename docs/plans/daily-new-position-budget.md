@@ -1,5 +1,7 @@
 # Daily new-position budget — cap the SUM of a day's new buys at 40% of net capital
 
+**Status addendum (2026-12-09 tidy):** 2026-12-05 `f9b2ed83` added "Not buying today", which releases an emailed size and reverses item (7); docs/shipped-log.md.
+
 **Status addendum 2026-12-03:** remainder floor added (`BUDGET_PARTIAL_MIN_FRACTION` = 0.25; a budget-cut size under 25% of its F-255 size is not offered and its room passes on; `docs/plans/one-buy-window.md` Part 1a). **Status: BUILT 2026-10-16 as F-306 / G-27 — all 6 chunks committed (`86514bc`, `2ba90a4`, `7e19531`, `f331739`, `8de9112`, then chunk 5 and the chunk-6 docs), each code chunk Opus-reviewed to SHIP; pushed together; live screenshots of Home, Watchlist, Analysis, the Trade Journal and the three emails PENDING.** Spec of record: `docs/requirements.md` F-306. The Wording section below is the original design; the shipped text is in `hold_reasons.py` (e.g. `budget_reserved` reads "Reserved by today's email run", and an exhausted non-pick reads "Not sized: … Resets tomorrow."). Earlier status: DESIGNED + OWNER-APPROVED 2026-10-15, build starting. Planner (Opus 5.5) PROCEED WITH CHANGES; owner
 accepted all 8 recommendations. Memory `project_daily_new_position_budget`. Ships after F-305 (Grow Today owns every
 buy) and reuses `stock_analyzer/hold_reasons.py`. Governing principles: OP-07 (gate the call, never the candidate),

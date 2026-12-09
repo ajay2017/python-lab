@@ -1,5 +1,7 @@
 # Decision consistency — one call per name, stated the same everywhere
 
+**Status (2026-12-09 tidy):** OPEN, QUEUED in R9 (buy side, dormant; CLAUDE.md "What's queued", docs/queue.md); planner pass first; nothing built.
+
 **Status:** PROPOSED 2026-11-30 (lead, Opus 5.5; owner asked to log it as a plan). Not designed. Next: Opus `planner` pass on Phase 1 + 2 (after the 2026-11-30 fix specs and alongside / after batch A1); owner questions; then build. Covers the RUNNING app, not only new code (Phase 1 inventories every existing surface and baselines the ones that don't comply).
 
 ## 1. Why

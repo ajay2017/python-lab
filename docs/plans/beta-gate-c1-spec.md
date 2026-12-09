@@ -1,5 +1,7 @@
 # Beta gate C1 build spec: the shared G-06 gate, Watchlist only (no behaviour change)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (C1 `8fedae5e`); docs/shipped-log.md 2026-11-26 beta gate batch (see `9f6cf773` docs(grow): document the beta gate batch).
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/beta-gate-scan-age-intraday.md` §2a / §3 C1). Owner took the plan's defaults 2026-11-26, except U9 still open (only C4 needs it). Build = implementer; Opus review; the commit is `refactor(` (no behaviour change on any surface).
 
 ## Goal

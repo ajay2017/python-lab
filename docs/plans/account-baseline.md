@@ -1,5 +1,7 @@
 # Account Baseline & Cash/Flows — plan
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-06-25 (v1 `467b431c`, v2 `29c4a555`, v3 `a75a9122` (code `0488cdc8`), v4 `f2d6ee4d`); concentration basis follow-ons `9f8e5993`, `1418a19f`, `a3fe9c16` (2026-06-26/07-09); docs/shipped-log.md "Account-baseline foundation".
+
 ## Problem
 
 The app reasons only about **held equity positions** (`shares × current price`).

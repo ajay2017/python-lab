@@ -1,5 +1,7 @@
 # RiskListwiseYoung C2 — wiring spec (lead, 2026-11-25)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-25 (`a72d6515`); parent plan docs/plans/risk-young-holding.md; docs/shipped-log.md 2026-11-25 ("RiskListwiseYoung").
+
 Parent plan: `docs/plans/risk-young-holding.md` §8 item 2, §9, §10. C1 (`stock_analyzer/risk_window.py`, `22365ca0`) is the decision; C2 makes both book-return builders use it. No app.py display (that is C3) except the memo schema bump. Push before the Wed 12-02 close.
 
 ## 1. `stock_analyzer/risk_window.py` (gate file)

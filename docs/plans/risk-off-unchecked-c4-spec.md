@@ -1,5 +1,7 @@
 # RiskListwiseYoung C4 — RiskOffUnchecked spec (lead, 2026-11-25)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-25 (`53718e12`); docs/shipped-log.md 2026-11-25 ("RiskOffUnchecked"). Parent: docs/plans/risk-young-holding.md.
+
 Parent: `docs/plans/risk-young-holding.md` §8 item 4 and §9; bug register RiskOffUnchecked. C2 (`a72d6515`) and C3 shipped the young-holding window. This chunk makes the one silent fail-open it leaves visible.
 
 ## Problem

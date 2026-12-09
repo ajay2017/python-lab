@@ -1,5 +1,7 @@
 # Protective email reaches the owner — Batch 1 spec (decision-leak sweep 2026-11-28)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-29 (`fa437527`); docs/shipped-log.md 2026-11-29 ("Protective email reaches the owner").
+
 **Status:** SPEC 2026-11-28 (lead). Build = implementer, review = Opus reviewer (gate files `cron_runner.py`, `headless_alert_engine.py` + a new gate module). One commit. Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 1; owner ruling 1 (2026-11-28): re-send an open protective call every trading day until it clears and on worsening, subject "still open, day N"; EmailStopNoRecheck decided with it (lead recommendation taken: keep Home's live re-check, make the email say it).
 
 Rows closed: ProtectiveEmailOncePerSet, BuyEmailExitBoxBlind, EmailSendFailGreen, IntradayNoUnpricedLine, EmailStopNoRecheck, HeldStopFooterNoAlert.

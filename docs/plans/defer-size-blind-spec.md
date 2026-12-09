@@ -1,5 +1,7 @@
 # DeferSizeBlind C1–C3: build spec (lead, 2026-11-26)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (C1-C3 `882d5e09`; docs `ffc88194`); docs/shipped-log.md 2026-11-26 "DeferSizeBlind".
+
 **Status:** SPEC, for the implementer. Design: `docs/plans/defer-size-blind.md` (Opus planner PROCEED WITH CHANGES; owner took every default Q1–Q8 2026-11-26). Read that file first: its tables (where each Act sell keeps its size; the `cover_state` table), wording and test list are part of this spec.
 
 **Sequencing (lead's call):** C1 + C2 + C3 are built in ONE pass and reviewed once, then committed as two commits (core: C1 + C2; wiring: C3) and pushed together. Shipping C2 alone would show a kept ceiling-trim card beside a smaller Act Today sell with no "do that sale first" line, which invites a double sale on one name.

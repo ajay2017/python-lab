@@ -1,5 +1,7 @@
 # A headline counts only when it names the company
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-10-17 as F-309 (`3440d18d`, R9 `e0d166e2`, `203c5caf`; docs/shipped-log.md); the "DESIGNED" opening is the pre-build text.
+
 **Status: DESIGNED 2026-10-17 (planner Opus 5.5, PROCEED WITH CHANGES, measured on live Yahoo headlines). **Owner
 decisions R1-R9 ALL DECIDED 2026-10-17 — every recommendation accepted** (order: relevance → R9 de-dup → D-7 "ap" → news 3b). Chunk 1 `3440d18` (Opus SHIP after 4 rounds) + R9 `e0d166e` (SHIP) committed; D-7 + docs last; all pushed together. Requirements: F-309. **D-G's count resets from this deploy** (earlier cards were the wrong-company defect).** Triggered by the first live render of F-308
 (`docs/plans/held-news-coverage.md`): most Review news WATCH cards quoted headlines about OTHER companies.

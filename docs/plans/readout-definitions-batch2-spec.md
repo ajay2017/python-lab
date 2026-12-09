@@ -1,5 +1,7 @@
 # Readout definitions — Batch 2 spec (decision-leak sweep 2026-11-28)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-29 (`baf067ad`); docs/shipped-log.md 2026-11-29 ("Readout definitions before the December reads").
+
 **Status:** SPEC 2026-11-28 (lead). Build = implementer, review = Opus reviewer (gate / readout modules: `gate_ledger.py`, `gate_ledger_readout.py`, `entry_call_action.py`, `enter_now_readout.py`, `recommendations_history.py`). One commit, must land by ~12-04 (Sun 12-06 monthly email, ~12-10 ledger look, ~12-15 go-live read). Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 2; owner rulings 2–6 (2026-11-28).
 
 Rows closed: AlphaAnchorMismatch, G06LaneMerged, LedgerMeanFirstEpisode, WatchlistPreOpenFirstWriter, SameDayWithdrawnCall, TrendVsLeadingWriterShift, G32ShadowNoBonus (+ the ruling-6 held-excluded split). No new decision threshold; no DDL.

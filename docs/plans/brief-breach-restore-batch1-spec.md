@@ -1,5 +1,7 @@
 # BriefBreachRestore Batch 1 build spec (A-C1 + A-C2 + A-C3)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (A-C1..C3 `e7cebc4b`); docs/shipped-log.md 2026-11-26 "BriefBreachRestore".
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/brief-breach-restore-and-fold.md` §2, owner Q1–Q3 + Q10 defaults). Build = implementer; one Opus review over C1–C3; docs (A-C4) after.
 
 **The bug:** a stop breach on T makes the Brief build skip every other per-name call on T (Act lane: sell_signal, deterioration EXIT / TRIM, critical news, the T-attributed risk card; Review lane: earnings-week trim, weak-large trim, deterioration Watch, news Watch). When the live price recovers, `act_today_view` demotes the breach to "Resolved", and the memoized Brief has nothing else on T, so a name with a deterioration EXIT or a composite Sell shows no sell at all.

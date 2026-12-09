@@ -1,5 +1,7 @@
 # BriefSkipSizeBlind Batch 2, B-C1 + B-C2 build spec (the fold)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (B-C1 + B-C2 `ca125edd`).
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/brief-breach-restore-and-fold.md` §3, owner Q4–Q7 defaults). Build = implementer; one Opus review over B-C1 + B-C2. B-C3 (beta / sharpe Tune-up, `tuneup_cover.py`) is a separate chunk and NOT in this spec. Docs (B-C4) come after.
 
 **The bug:** inside `daily_briefing._review_list`, `_reduce_tickers` contains every Act reduce kind. So a SMALLER Act sell on a name silently skips a LARGER Review trim on the same name:

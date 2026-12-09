@@ -1,5 +1,7 @@
 # 🙈 Hide values, phase B: money inside advisor sentences
 
+**Status (2026-12-09 tidy):** PAUSED until a fresh owner go (CLAUDE.md "Paused until a fresh owner go"; bug-register row HideValuesText); phase B (this plan, C0-C6) is not built, phase A shipped 2026-11-25 (`1a9ee392`, docs/shipped-log.md 2026-11-25).
+
 **Status:** DESIGNED 2026-11-25 (planner, Opus 5.5: PROCEED WITH CHANGES). **QUEUED by the owner 2026-11-25: not a priority now; don't start without a fresh ask.** Nothing built. Owner answers Q1–Q5 below before C0 (unanswered; the planner's defaults: Q1 per-share visible, anything × shares or from the account hidden incl. its sign; Q2 emails unmasked; Q3 AI-written prose deferred to a phase C and disclosed; Q4 🔔 Catalyst Watch moves to money-only; Q5 sidebar help becomes "Hide or show your money (values, P&L, trade sizes). Per-share prices stay visible."). Phase A (app.py `_m` wrapping + the `_privacy` default, implementer) is separate and ships first. Lead note: the owner's 2026-11-25 rule "hide only money, keep per-share prices" already applies; 🔔 Catalyst Watch's Action text still masks every `$` (prices too) until C4.
 
 ## 1. Problem and owner rule

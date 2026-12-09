@@ -4,6 +4,8 @@
 **Author:** Ajay Kumar
 **Design pass:** Opus `planner` (Opus 4.8, 1M context), against a three-agent parallel research pass over the live codebase (schema/write-patterns, existing maintenance/health-check infra, orphan/duplicate/growth risk).
 
+**Status (2026-12-09 tidy):** PARTLY SHIPPED: Phase 0 through 1b shipped 2026-09-28 (`bdf0829e`, false-positive fix `f73be75a`); Phase 2 (owner-invoked orphan delete, F2c prevention) not built; its trigger row DQ-Orphan was closed won't-fix 2026-12-05 (docs/bug-register.md "Closed 2026-12-05").
+
 **Status (2026-11-07, Saturday email reviewed, plan QUEUED; nothing built).** The 2026-11-07 run reported 5 findings: F1 orphans INTL (`bundle_cache`, `sentiment_llm_cache`) and DELL (`debate_cache`); F2c one duplicate TSLA thesis review; impossible-states C7 at 16 rows vs baseline 3. Tracked one row each in `docs/bug-register.md` (DQ-Orphan, DQ-TSLA, DQ-C7); read-only triage SQL in `docs/sql/data-quality-triage-2026-11-07.sql`. Queued, to be ordered against the rest of the register by the owner:
 - **Phase 2 (F1)** after the 8-week window (~2026-11-23): the owner-invoked delete with confirmation first; INTL / DELL are its first targets. Automatic Saturday delete only on a separate owner approval.
 - **F2c prevention**, only if Q3 shows a double-click: a write-time skip in `db.save_thesis_review`. The check itself stays flag-only.

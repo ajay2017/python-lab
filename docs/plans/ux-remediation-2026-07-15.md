@@ -1,5 +1,7 @@
 # UX Remediation Plan — 2026-07-15 Audit
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-07-15/16 (`b2e347c7`, `e9c288c1`, `b6a5d521`, `ff38ab36`, `af619553`, plus QW8-QW10 `9ead3ba0`, `9b85292d`); no open items remain in the plan.
+
 *Tracks all remediations from [docs/reviews/2026-07-15-UX-review.md](../reviews/2026-07-15-UX-review.md)*
 
 ---

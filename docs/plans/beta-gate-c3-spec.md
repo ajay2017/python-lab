@@ -1,5 +1,7 @@
 # Beta gate C3 build spec: scan freshness (ScanCacheAnyAge, a new G-34 leg)
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-26 (C3 `5dbbb810`); docs `9f6cf773`.
+
 **Status:** SPEC 2026-11-26 (lead, from `docs/plans/beta-gate-scan-age-intraday.md` §2b / §3 C3 / §4). Owner took U5 = S1 (only a scan taken at or after today's 09:30 ET open sizes picks), U6 = yes (today's scan stays fresh after hours until midnight ET, with a "priced at" line), U7 = no in-session age limit, U8 = movers held too. Build = implementer; Opus review; commit `feat(grow)`. Builds on C2 (`beta_fit` already wired through `build_daily_briefing`).
 
 ## Goal

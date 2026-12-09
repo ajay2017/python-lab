@@ -1,5 +1,7 @@
 # C4m spec: an unreadable macro calendar holds new buys
 
+**Status (2026-12-09 tidy):** SHIPPED 2026-11-27 (C4m `4c5ba332`); docs/shipped-log.md 2026-11-27 "Buy-check C4m".
+
 **Status:** DESIGNED 2026-11-27 (Opus planner `claude-opus-5-5`, PROCEED; one chunk in two implementer passes pushed together, then lead docs). Anchors read at HEAD `f6c5c981` (C4b `f58d7334` underneath); the lead re-checked the three central claims the same day (`headless_alert_engine.py` ~774-797 starts `macro_events = []` with `… or []` and leaves `[]` on an exception; app.py ~7959-7970 builds the Home calendar with no try; `macro_calendar.py` ~1082 calls `_fetch_fred` unguarded). Parent plan `docs/plans/entry-fail-closed.md` (owner Q1 2026-11-25: macro calendar unreadable → hold); owner U4 2026-11-27: its own chunk after C4. Precedent: `docs/plans/entry-fail-closed-c4-spec.md`. **Owner took every default Q1–Q4 on 2026-11-27** (Q1 hold adds too; Q2 red lane + failure email; Q3 a FRED failure still counts as read, FRED step guarded; Q4 coverage expiry not in C4m, dated row MacroCoverageExpiredOpen). **SHIPPED 2026-11-27** (implementer C4m-1 + C4m-2 in one pass; Opus SHIP, 0 blocking; reviewer notes: the bear-day Protect list misses names on a bear + unread-calendar day (row MacroBearProtectList); a page can read the calendar itself after a failed Home build (documented in G-28); the merged pre-open wording on 📡 Signals (named above)).
 
 ## What is true at HEAD (corrections to the brief)
