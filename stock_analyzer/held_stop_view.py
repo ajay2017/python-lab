@@ -64,11 +64,16 @@ def _carried_part(h) -> tuple[float | None, object]:
 
 
 def _saved_label(h: dict) -> str:
-    """The saved row's own component label: `label_for(basis, binding, ratchet
-    label)`. A result already carries it (`label`); only a hand-built dict lacks it."""
-    lab = h.get("label")
-    if lab:
-        return str(lab)
+    """The saved floor row's own component label: `label_for(basis, binding, ratchet
+    label)`. Preference (R5 C3): the applied floor's own `floor["label"]` (a result), then
+    the portfolio's "Stop Saved Label" (`from_row`'s "saved_label"), then the result's
+    `label` (the one an older result without either carries; when the carry also binds it
+    reads "Carried Stop"), and only a hand-built dict falls through to `label_for`."""
+    fl = h.get("floor")
+    for lab in ((fl.get("label") if isinstance(fl, dict) else None), h.get("saved_label"),
+                h.get("label")):
+        if lab:
+            return str(lab)
     from stock_analyzer.held_stop_wiring import label_for
     return label_for(h.get("basis"), h.get("binding"), h.get("ratchet_label"))
 
@@ -93,10 +98,14 @@ def from_row(row) -> dict:
         "since": g("Stop Since"),
         "atr_last": _f(g("Stop ATR")),
         "hw_close": _f(g("Stop HW Close")),
-        "ratchet_label": label if label in known else None,
+        # R5 C3: the result's own ratchet tier label ("Stop Ratchet Label") survives a
+        # carried stop that renames `Stop Type Auto` to "Carried Stop"; legacy frames
+        # without the column read the tier from the label, as before
+        "ratchet_label": g("Stop Ratchet Label") or (label if label in known else None),
         # the saved full-history floor, only when it bound ("Stop Saved" columns)
         "saved": _f(g("Stop Saved")),
         "saved_on": g("Stop Saved On"),
+        "saved_label": g("Stop Saved Label"),
         # the carried stop, only when it bound ("Stop Carried" columns)
         "carried": _f(g("Stop Carried")),
         "carried_on": g("Stop Carried On"),
@@ -172,6 +181,33 @@ def component_rows(h: dict) -> list[dict]:
                              "position haven't changed since then and today's figure came out lower."})
     rows.sort(key=lambda x: -x["value"])
     return rows
+
+
+def explainer_intro(h, rows) -> dict:
+    """The 📈 Analysis explainer's lead-in (R5 C3; pure, rendered by the app):
+    {"header": markdown | None, "carried": sentence | None}. `h` is the held-stop dict
+    (`from_row` or a `build_held_stops` result), `rows` its `component_rows`.
+
+    header   the "highest of up to three parts" line; None when there is no automatic stop
+             (basis "unavailable" or an empty / non-dict `h`), where nothing is described.
+             When a carried row is listed the line also names the carried stop, which is not
+             one of the three parts, so "up to three parts" alone would be wrong.
+    carried  the sentence that explains a listed carried row (the saved row has its own
+             sentence in the app); None without one."""
+    h = h if isinstance(h, dict) else {}
+    if not h or h.get("basis") == "unavailable":
+        return {"header": None, "carried": None}
+    has_carried = isinstance(rows, list) and any(
+        isinstance(x, dict) and x.get("kind") == "carried" for x in rows)
+    lead = ("Your automatic stop is the **highest** of up to three parts"
+            + (", or the stop carried from an earlier day when that is higher." if has_carried
+               else "."))
+    header = (f"{lead} Each part is built from completed trading days only, so today's price "
+              "can't move it:")
+    carried = ("The carried stop is listed as well because it is higher than today's figure; "
+               "your automatic stop is held at it while your trades in this position don't "
+               "change.") if has_carried else None
+    return {"header": header, "carried": carried}
 
 
 def driver_label(w: dict) -> str:

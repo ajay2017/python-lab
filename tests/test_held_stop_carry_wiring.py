@@ -110,7 +110,7 @@ def test_the_two_note_sentences_and_the_label_are_pinned():
     assert hw.NOTE_NO_TRAIL == "It does not trail, and it can move down as the price falls."
     assert hw.NOTE_NO_TRAIL_CARRIED == (
         "It does not trail on its own; a saved stop keeps it from moving down while your "
-        "trades in this position don't change.")
+        "trades in this position don't change and the saved stop can be checked.")
 
 
 # ── 2. inert golden ──────────────────────────────────────────────────────────

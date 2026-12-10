@@ -80,7 +80,8 @@ LABEL_CARRIED = "Carried Stop"
 # carry is trusted. A test pins both strings.
 NOTE_NO_TRAIL = "It does not trail, and it can move down as the price falls."
 NOTE_NO_TRAIL_CARRIED = ("It does not trail on its own; a saved stop keeps it from moving "
-                         "down while your trades in this position don't change.")
+                         "down while your trades in this position don't change and the saved "
+                         "stop can be checked.")
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -145,6 +146,28 @@ def _policy() -> dict:
 def _usable_frame(df) -> bool:
     return (isinstance(df, pd.DataFrame) and len(df) > 0
             and all(c in df.columns for c in ("High", "Low", "Close")))
+
+
+def _fresh(df, as_of: date) -> bool:
+    """R5 C1: does `df` have a completed bar on or after the previous trading day of
+    `as_of`? (Weekends and holidays are skipped by `_prev_trading_day`.) Never raises:
+    anything unreadable is not fresh."""
+    try:
+        bars = hs.completed_bars(df, as_of)
+        return len(bars) > 0 and bars.index[-1].date() >= _prev_trading_day(as_of)
+    except Exception:
+        return False
+
+
+def _stale_history_text(bars, *, built: bool = True) -> str:
+    """The sentence that dates an old frame (with its trailing space). One source: the
+    buy-day path, the ok-path bundle fallback and the non-ok path all use it.
+    `built=False` (the result has no stop) drops the "so this stop is built from old
+    data" clause, which would be false."""
+    last = bars.index[-1].date() if len(bars) else "no completed session"
+    if not built:
+        return f"The price history ends on {last}. "
+    return f"The price history ends on {last}, so this stop is built from old data. "
 
 
 def _bundle_frame(held_data, ticker: str):
@@ -277,16 +300,16 @@ def _buy_day(t: str, ep: dict, bundle, avg_cost: float, as_of: date, pol: dict,
     there is no range leg: a genuine fill is then covered by the fill leg alone,
     and a fill keyed far too high stays an acknowledged residual. A missing fill
     or ATR falls back to the plain C1 prior_session result and says why."""
-    frames = []
-    stale_only = False
     long_df, long_problem = _long_frame(t, ep, as_of, pol, fetch_history)
+    fresh_frames, stale_frames = [], []             # R5 C1: fresh long, fresh bundle, then stale
     if long_df is not None and long_problem is None:
-        frames.append(long_df)
+        fresh_frames.append(long_df)
+    elif long_df is not None and _usable_frame(long_df):
+        stale_frames.append(long_df)
     if bundle is not None:
-        frames.append(bundle)
-    if long_df is not None and long_problem is not None and _usable_frame(long_df):
-        frames.append(long_df)                      # stale long frame: last resort
-        stale_only = len(frames) == 1
+        (fresh_frames if _fresh(bundle, as_of) else stale_frames).append(bundle)
+    frames = fresh_frames + stale_frames            # every frame still widens today's range
+    stale_only = not fresh_frames and bool(stale_frames)    # no fresh frame: degraded
     if not frames:
         return unavailable_result(t, "No price history is available for this position.", avg_cost)
     df = frames[0]
@@ -296,8 +319,7 @@ def _buy_day(t: str, ep: dict, bundle, avg_cost: float, as_of: date, pol: dict,
     atr = hs.entry_anchor_atr(bars, ep.get("start"), pol["warmup_bars"])
     stale_txt = ""
     if stale_only:
-        _last = bars.index[-1].date() if len(bars) else "no completed session"
-        stale_txt = f"The price history ends on {_last}, so this stop is built from old data. "
+        stale_txt = _stale_history_text(bars)
     reason = "no usable fill price or ATR for today's buy"
     fill_leg = range_leg = None
     has_today = rejected = False
@@ -398,6 +420,8 @@ def _buy_day(t: str, ep: dict, bundle, avg_cost: float, as_of: date, pol: dict,
         res = {**res, "stop": low_v, "binding": binding, "components": comps}
         return _wrap(t, res, note, avg_cost)
     fb_note = _note_for(res, ep_fb, bundle=False, n_sessions=None, fetch_problem=None)
+    if stale_txt and res.get("basis") == "unavailable":
+        stale_txt = _stale_history_text(bars, built=False)    # no stop was built from it
     return _wrap(t, res, (stale_txt + fb_note).strip() if stale_txt else fb_note, avg_cost)
 
 
@@ -437,6 +461,63 @@ def _note_for(res: dict, ep: dict, *, bundle: bool, n_sessions: int | None,
     return " ".join(parts)
 
 
+def _mismatch_buy_day(ep: dict, res: dict, frame, avg_cost: float, as_of: date, pol: dict,
+                      note: str):
+    """R5 C2 (MismatchBuyDay): `(new result, new note)` for a position the journal can't
+    reconcile with the broker (status "mismatch") whose journal replay says it was bought
+    TODAY, else None (the caller keeps today's result).
+
+    On the buy day the prior-close stop (`res`, last completed close minus the wider
+    multiple x ATR) can sit above a fill that gapped down, which reads as an instant
+    "Sell all". The fill is known, so the stop is the LOWER of that prior-close stop and
+    the fill leg (the split-adjusted fill minus `initial_mult` x the entry-anchor ATR, as
+    `_buy_day`). It applies only when the journal's start is today or later (the same
+    comparison the ok path's buy-day gate uses) and the holdings average cost is within
+    `fill_tol_pct` of the split-adjusted fill (the journal's fill is then plausibly this
+    position's). It can only LOWER a stop, and only on the buy day. Binding is "entry"
+    when the fill leg is lower (the carry then reads n/a and writes nothing) and stays
+    "prior_session" otherwise (carried as today); `since` is the journal's start, so the
+    breach timing reads "bought today". Raises on a malformed input; the caller falls
+    through to today's result."""
+    if (ep.get("status") != "mismatch" or res.get("stop") is None
+            or res.get("basis") != "prior_session"):
+        return None
+    js = ep.get("journal_start")
+    if js is None or not js >= as_of:
+        return None
+    fb, ratio = _f(ep.get("journal_first_buy_price")), _f(ep.get("journal_split_ratio"))
+    if fb is None or fb <= 0 or ratio is None or ratio <= 0 or not avg_cost > 0:
+        return None
+    fill_adj = fb / ratio
+    if abs(avg_cost - fill_adj) > fill_adj * float(pol["fill_tol_pct"]) / 100.0:
+        return None
+    atr = hs.entry_anchor_atr(hs.completed_bars(frame, as_of), js, pol["warmup_bars"])
+    if atr is None:
+        return None
+    leg = round(fill_adj - float(pol["initial_mult"]) * atr, 2)
+    if leg <= 0:
+        return None
+    prior = round(float(res["stop"]), 2)
+    if leg < prior:
+        mult = max(float(_C.ATR_STOP_MULT), float(_C.HELD_TRAIL_ATR_MULT))
+        new = {**res, "stop": leg, "binding": "entry", "since": js, "atr_last": atr,
+               "components": {"entry": leg, "trailing": None, "ratchet": None},
+               "bind_session": None, "bind_close": None}
+        # the prior-close stop sits above the fill only when it is above the fill itself;
+        # between the two legs it sits below the fill and simply applies
+        _above = ("which would sit above your fill." if prior > round(fill_adj, 2)
+                  else "so it applies.")
+        text = (f"Bought today, and your trade journal doesn't match your holdings yet, so the "
+                f"stop is set from today's fill: your fill price \\${fill_adj:.2f} minus "
+                f"{_C.ATR_STOP_MULT:g} × ATR (\\${leg:.2f}). That is lower than the last "
+                f"completed close minus {mult:g} × ATR (\\${prior:.2f}), {_above} "
+                "It does not trail and is rebuilt each session.")
+        return new, text
+    text = (f"Bought today: your fill price \\${fill_adj:.2f} minus {_C.ATR_STOP_MULT:g} × ATR "
+            f"(\\${leg:.2f}) is not lower than this stop, so it does not change it. {note}")
+    return {**res, "since": js}, text.strip()
+
+
 # ── one ticker ───────────────────────────────────────────────────────────────
 def _long_frame(ticker: str, ep: dict, as_of: date, pol: dict, fetch_history):
     """(frame or None, problem text). Sized by history_period_needed; re-checked
@@ -466,8 +547,8 @@ def _long_frame(ticker: str, ep: dict, as_of: date, pol: dict, fetch_history):
                 df = bigger
     except Exception:
         pass
-    bars = hs.completed_bars(df, as_of)
-    if len(bars) == 0 or bars.index[-1].date() < _prev_trading_day(as_of):
+    if not _fresh(df, as_of):
+        bars = hs.completed_bars(df, as_of)
         last = bars.index[-1].date() if len(bars) else "no completed session"
         return df, f"Longer price history is out of date (it ends {last})"
     return df, None
@@ -510,10 +591,14 @@ def _one(h: dict, held_data, trades_df, as_of: date, fetch_history, pol: dict,
         # additive (SlidingStop C4): what the saved row said, copied for the U3 note
         # (a full stop below the carried one) in `stop_basis_notice.drop_rows`.
         # Read-only: it never feeds a stop. Absent when no row exists for this name.
+        # R5 C3: `avg_cost` (None for an old row without one = unknown) lets `drop_rows`
+        # skip a row saved at a different average cost (a split during the carried spell).
+        # It is not part of any carry signature.
         seen = None
         if isinstance(row, dict):
             seen = {"stop": _f(row.get("stop")), "source_basis": row.get("source_basis"),
-                    "as_of": row.get("as_of"), "stop_set_on": row.get("stop_set_on")}
+                    "as_of": row.get("as_of"), "stop_set_on": row.get("stop_set_on"),
+                    "avg_cost": _f(row.get("avg_cost"))}
 
         def with_seen(r: dict) -> dict:
             if seen is not None:
@@ -559,19 +644,50 @@ def _one(h: dict, held_data, trades_df, as_of: date, fetch_history, pol: dict,
         return r
 
     if ep.get("status") != "ok":
-        # U6: the unadjusted 1-year frame FIRST (as buy-day does; its closes are the ones
-        # the saved carry was written from), the 6-month bundle only when that fails.
+        # U6 + R5 C1: the unadjusted 1-year frame first (as buy-day does; its closes are the
+        # ones the saved carry was written from), but only while it is FRESH. Order: fresh
+        # 1y -> fresh bundle (each only when it yields a stop) -> the first fresh frame even
+        # if unavailable -> stale 1y -> stale bundle (each with a dated "old data" prefix)
+        # -> unavailable.
         try:
-            df = fetch_history(t, "1y")
+            df1y = fetch_history(t, "1y")
         except Exception:
-            df = None
-        if not _usable_frame(df):
-            df = bundle
-        if not _usable_frame(df):
+            df1y = None
+        cands = [f for f in (df1y, bundle) if _usable_frame(f)]
+        if not cands:
             return tagged(_unavailable(t, "No price history is available for this position.", avg_cost))
-        res = run(df)
-        return tagged(carried(floored(_wrap(t, res, _note_for(res, ep, bundle=False, n_sessions=None,
-                                                               fetch_problem=None), avg_cost, ep=ep), df), df))
+        fresh_c = [f for f in cands if _fresh(f, as_of)]
+        stale_c = [f for f in cands if not _fresh(f, as_of)]
+        chosen = res = None
+        for f in fresh_c:
+            r_f = run(f)
+            if r_f["basis"] != "unavailable":
+                chosen, res = f, r_f
+                break
+        if chosen is None and fresh_c:
+            chosen = fresh_c[0]
+            res = run(chosen)
+        from_stale = chosen is None
+        if chosen is None:                      # no fresh frame: the stale group, same order, dated
+            for f in stale_c:
+                r_f = run(f)
+                if r_f["basis"] != "unavailable":
+                    chosen, res = f, r_f
+                    break
+            if chosen is None:
+                chosen = stale_c[0]
+                res = run(chosen)
+        note = _note_for(res, ep, bundle=False, n_sessions=None, fetch_problem=None)
+        try:                                    # R5 C2: bought today on a mismatch; never raises out
+            mb = _mismatch_buy_day(ep, res, chosen, avg_cost, as_of, pol, note)
+        except Exception:
+            mb = None
+        if mb is not None:
+            res, note = mb
+        if from_stale:                          # dated "old data" prefix, after `res` is final
+            note = (_stale_history_text(hs.completed_bars(chosen, as_of),
+                                        built=res["basis"] != "unavailable") + note).strip()
+        return tagged(carried(floored(_wrap(t, res, note, avg_cost, ep=ep), chosen), chosen))
 
     long_df, problem = _long_frame(t, ep, as_of, pol, fetch_history)
     if long_df is not None and problem is None:
@@ -594,6 +710,9 @@ def _one(h: dict, held_data, trades_df, as_of: date, fetch_history, pol: dict,
     note = _note_for(res, ep, bundle=True, n_sessions=n, fetch_problem=problem)
     if res["basis"] in ("prior_session", "unavailable"):
         note = _note_for(res, ep, bundle=False, n_sessions=None, fetch_problem=None)
+    if not _fresh(frame, as_of):    # R5 C1: neither the long frame nor the bundle is fresh
+        note = (_stale_history_text(hs.completed_bars(frame, as_of),
+                                    built=res["basis"] != "unavailable") + note).strip()
     return tagged(carried(floored(_wrap(t, res, note, avg_cost, fell_back=True, ep=ep), frame), frame))
 
 

@@ -49,8 +49,10 @@ Offline is three-state, as everywhere in the coordination layer: `carry_readable
 Nothing here mutates an input, reads the clock, or touches the manual stop (the
 carry feeds the AUTO stop only; `compose_with_manual` runs after it).
 
-NOT WIRED as of C1: nothing imports this module yet. `held_stop_wiring.label_for`
-is imported lazily inside `apply_carry` (the wiring module will import this one).
+WIRED (SlidingStop C3 / C4): `held_stop_wiring._one` calls `apply_carry` after the floor;
+the EOD lane (`cron_runner`) calls `rows_to_write` / `sweep_tickers` and the premarket lane
+`lane_failure`; `stop_basis_notice` reads `notice_tier`. `held_stop_wiring.label_for` is
+still imported lazily inside `apply_carry` (the wiring module imports this one).
 """
 from __future__ import annotations
 

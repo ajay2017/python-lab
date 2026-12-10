@@ -223,10 +223,17 @@ def episode_from_journal(ticker: str, trades_df: pd.DataFrame | None,
                 seeded = False
 
     if abs(total - float(holdings_shares)) > shares_tol:
-        return _episode(
+        ep = _episode(
             "mismatch",
             f"journal nets {total:g} shares but holdings show {float(holdings_shares):g}",
             journal_shares=total, holdings_shares=held_sh)
+        # R5 C2 (additive): what the replay saw, under NEW names on purpose. `start`
+        # stays None so held_stop_floor and `_episode_view` (which read it) are unchanged
+        # on a mismatch; `held_stop_wiring._mismatch_buy_day` reads these three only.
+        ep["journal_start"] = start
+        ep["journal_first_buy_price"] = first_price
+        ep["journal_split_ratio"] = ratio
+        return ep
     if start is None:
         return _episode("no_history", "journal shows no open position",
                         journal_shares=total, holdings_shares=held_sh)

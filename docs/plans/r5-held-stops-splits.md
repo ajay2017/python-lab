@@ -1,6 +1,6 @@
 # R5: held stops and splits
 
-**Status (2026-12-09 evening):** lane B (C4 + C5 + the review follow-ups) SHIPPED, Opus reviewer SHIP 0-blocking in two rounds; lane A (C1–C3) built, in Opus review; C7 measured and closed (readout below); C9 designed (`r5-c9-manual-stop-split.md`, owner Q1/Q2 answered, DDL run); C6 after lane A.
+**Status (2026-12-10):** lane B (C4 + C5 + the review follow-ups) SHIPPED `51211c1f`, Opus reviewer SHIP 0-blocking in two rounds; lane A (C1–C3) SHIPPED, Opus reviewer FIX-FIRST (2 wording faults) → SHIP 0-blocking; C7 measured and closed (readout below); C9 designed (`r5-c9-manual-stop-split.md`, owner Q1/Q2 answered, DDL run); C6 after lane A.
 
 **Status (design):** DESIGNED 2026-12-09 (Opus `planner` claude-opus-5-5, read-only at HEAD `f2a63e65`, verdict PROCEED WITH CHANGES; lead spot-checked the ManualStopSplit and journal-blind detector claims in code). Owner answered Q1–Q3 2026-12-09, all as recommended (below). Nothing built yet. Build order: lane A C1 → C2 → C3 ∥ lane B C4 → C5 → C6; C7 read-only; C9 after a short planner pass, once both lanes have landed (it touches app.py and the manual-stop read path).
 

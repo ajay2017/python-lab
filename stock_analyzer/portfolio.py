@@ -591,8 +591,9 @@ def build_portfolio_df(
         # is composed after it below, exactly as before.
         _fl = _hs.get("floor")
         _fl = _fl if isinstance(_fl, dict) else {}
-        _saved_stop, _saved_on = None, None
+        _saved_stop, _saved_on, _saved_label = None, None, None
         if _auto is not None and _fl.get("state") == "applied":
+            _saved_label = _fl.get("label")
             try:
                 _saved_stop = float(_fl.get("value"))
             except (TypeError, ValueError):
@@ -727,6 +728,11 @@ def build_portfolio_df(
             "Stop Note": _full_stop_note(_hs) if _hs else "No stop could be built for this holding.",
             "Stop Saved": _saved_stop,
             "Stop Saved On": _saved_on,
+            # R5 C3 (additive, for `held_stop_view.from_row`): the applied floor's own
+            # component label, and the result's ratchet tier label (a carried stop
+            # renames "Stop Type Auto" to "Carried Stop", which would drop it)
+            "Stop Saved Label": _saved_label,
+            "Stop Ratchet Label": _hs.get("ratchet_label") if _auto is not None else None,
             "Stop Carried": _carried_stop,
             "Stop Carried On": _carried_on,
             "Stop Entry": _hc.get("entry"),

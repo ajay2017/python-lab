@@ -139,7 +139,7 @@ def test_error_header_cause_and_fix_line():
             "isn't carried, so it moves down as the price falls and a slow decline won't "
             "trigger it.") in lines
     assert lines[-1] == ("Fix the journal in 📒 Trade Journal → ⚠️ Fix drift between trades and "
-                         "holdings; the full stop returns once the shares agree.")
+                         "holdings; the full-history stop can return once the shares agree.")
 
 
 def test_warning_header_and_carried_bullet_escape_the_dollar_once():
@@ -188,8 +188,8 @@ def test_error_header_names_only_error_rows_and_keeps_the_warning_bullet():
 def test_drops_alone_are_info_with_their_own_header_and_no_closing_line():
     md = _md({"C": full(90.0)})
     lines = md.split("\n")
-    assert lines[0] == "ℹ️ **Stop basis: a stop moved back onto your full trade history.**"
-    assert lines[-1] == ("- **C**: its stop is back on your full trade history at \\$90.00, below "
+    assert lines[0] == "ℹ️ **Stop basis: a stop is now on its full-history basis.**"
+    assert lines[-1] == ("- **C**: its stop is now on its full-history basis at \\$90.00, below "
                          "the carried \\$95.00 from 2026-11-20; the full-history figure is lower, "
                          "so the carried stop no longer applies.")
     assert "Fix the journal" not in md
@@ -221,7 +221,7 @@ def test_email_lines_plain_text_and_one_fix_line_for_several_names():
     assert "A: stop is not carried; a slow decline won't trigger it." in lines
     assert "B: stop is not carried; a slow decline won't trigger it." in lines
     assert not any(ln.startswith("C: stop is not carried") for ln in lines)   # warning: fix line only
-    assert ("D: its stop is back on your full trade history at $90.00, below the carried "
+    assert ("D: its stop is now on its full-history basis at $90.00, below the carried "
             "$95.00 from 2026-11-20; the full-history figure is lower, so the carried stop "
             "no longer applies.") in lines
     for ln in lines:
@@ -246,6 +246,54 @@ def test_lane_failure_none_with_warning_only_rows_and_text_with_error_rows():
     two = sbn.lane_failure(sbn.rows({"A": res(), "B": res(status="unreadable")}))
     assert two.startswith("2 holding(s)") and "B: the trade journal couldn't be read" in two
     assert two.endswith("a slow decline on them won't trigger a stop")
+
+
+# ── an "entry"-bound error row (R5 C2: bought today on a mismatch) ──────────
+def entry_res(**extra):
+    return res(binding="entry", **extra)
+
+
+def test_entry_bound_error_row_keeps_tier_error_and_carries_the_binding():
+    got = sbn.rows({"AAA": entry_res(), "BBB": res(binding="prior_session"), "CCC": res()})
+    assert [(r["ticker"], r["tier"], r["binding"]) for r in got] == [
+        ("AAA", "error", "entry"), ("BBB", "error", "prior_session"), ("CCC", "error", None)]
+    assert sbn.rows({"AAA": entry_res(state=hc.LAPSED)})[0]["tier"] == "error"   # a non-held carry
+
+
+def test_entry_bound_error_row_says_the_stop_is_set_from_the_fill():
+    mult = max(float(C.ATR_STOP_MULT), float(C.HELD_TRAIL_ATR_MULT))
+    md = _md({"AAA": entry_res()})
+    assert (f"- **AAA**: {MISMATCH_REASON}; its stop is set from today's fill and isn't carried; "
+            f"from the next session it is the last close minus {mult:g} x ATR, so it can move "
+            "down as the price falls and a slow decline won't trigger it.") in md.split("\n")
+    assert "its stop is the last close minus" not in md
+    assert md.split("\n")[0] == "⚠️ **Stop basis: the stop for AAA isn't protected against a slow fall.**"
+
+
+def test_entry_bound_error_row_email_line_and_lane_failure():
+    rows_ = sbn.rows({"AAA": entry_res()})
+    lines = sbn.email_lines(rows_, [])
+    assert ("AAA: stop is set from today's fill and isn't carried; from the next session a slow "
+            "decline won't trigger it.") in lines
+    assert not any("stop is not carried" in ln for ln in lines)
+    assert sbn.lane_failure(rows_) == (
+        f"1 holding(s) on an uncarried stop because of a trade-journal fault "
+        f"(AAA: {MISMATCH_REASON} (stop set from today's fill; prior-close from the next "
+        "session)); a slow decline on it won't trigger a stop")
+
+
+def test_mixed_entry_and_plain_error_rows():
+    rows_ = sbn.rows({"AAA": entry_res(), "BBB": res()})
+    lines = sbn.email_lines(rows_, [])
+    assert ("AAA: stop is set from today's fill and isn't carried; from the next session a slow "
+            "decline won't trigger it.") in lines
+    assert "BBB: stop is not carried; a slow decline won't trigger it." in lines
+    assert sbn.lane_failure(rows_) == (
+        f"2 holding(s) on an uncarried stop because of a trade-journal fault "
+        f"(AAA: {MISMATCH_REASON} (stop set from today's fill; prior-close from the next "
+        f"session), BBB: {MISMATCH_REASON}); a slow decline on them won't trigger a stop")
+    # no entry row: the lead is the old "prior-close" wording, byte for byte
+    assert "uncarried prior-close stop" in sbn.lane_failure(sbn.rows({"BBB": res()}))
 
 
 # ── wiring: episode_reason, carry_row_seen ───────────────────────────────────
@@ -278,7 +326,8 @@ def test_carry_row_seen_only_when_a_row_exists_and_never_changes_the_stop(s):
     row = mrow(fall, days, i, round(raw["stop"] + 5.0, 2))
     eff = build(fall, days[i], {T: row})
     assert eff["carry_row_seen"] == {"stop": row["stop"], "source_basis": row.get("source_basis"),
-                                     "as_of": row.get("as_of"), "stop_set_on": row.get("stop_set_on")}
+                                     "as_of": row.get("as_of"), "stop_set_on": row.get("stop_set_on"),
+                                     "avg_cost": row.get("avg_cost")}      # R5 C3: avg_cost added
     assert eff["stop"] == row["stop"]                                  # the carry still decides it
     # a lapsed row is still "seen", and today's stop is untouched
     lapsed = build(fall, days[i], {T: mrow(fall, days, i, raw["stop"] + 5.0, avg_cost=AVG + 0.01)})
@@ -298,7 +347,7 @@ def test_carry_row_seen_rides_a_full_result_and_never_moves_its_stop(s):
             "stop_set_on": s.days[110].isoformat()}
     got = run({T: dict(seen)})
     assert got["basis"] == "full" and got["carry"]["state"] == hc.NA
-    assert got["stop"] == plain["stop"] and got["carry_row_seen"] == seen
+    assert got["stop"] == plain["stop"] and got["carry_row_seen"] == {**seen, "avg_cost": None}
     # ... and that is exactly what the U3 note reads
     drops = sbn.drop_rows({T: got})
     assert drops == [{"ticker": T, "stop": plain["stop"], "carried_value": 9999.0,

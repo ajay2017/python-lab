@@ -270,7 +270,8 @@ def apply_floor(result: dict, ticker_rows, *, ep: dict, avg_cost, frame, as_of: 
     """The effective held-stop result for one ticker: a NEW dict (no input is
     mutated) that is `result` plus
 
-      floor        {state, value, set_on, reason, note, row_as_of, computed}
+      floor        {state, value, set_on, reason, note, row_as_of, computed}; the
+                   applied one also has `label` (the saved row's own component label)
       stop_set_on  the first as_of at which the effective value was reached
       label        `held_stop_wiring.label_for(basis, binding, ratchet_label)`
 
@@ -352,8 +353,12 @@ def apply_floor(result: dict, ticker_rows, *, ep: dict, avg_cost, frame, as_of: 
                 f"{row_set_on}, because your trades in this position haven't changed since "
                 f"then and the saved prices still match. Today's figure from the shorter "
                 f"history was {_money(computed)}." if degraded else "")
-        return done(_floor_dict(APPLIED, value=saved, set_on=row_set_on, note=note,
-                                row_as_of=row_as_of, computed=computed), set_on=row_set_on)
+        fl = _floor_dict(APPLIED, value=saved, set_on=row_set_on, note=note,
+                         row_as_of=row_as_of, computed=computed)
+        # R5 C3: the floor row's OWN component label, so a later carry that rewrites
+        # `label` to "Carried Stop" cannot rename the saved row ("Carried Stop (saved)").
+        fl["label"] = label_for(out.get("basis"), out.get("binding"), out.get("ratchet_label"))
+        return done(fl, set_on=row_set_on)
     # today's figure already reaches the saved one: the value was first reached on
     # the saved row's date only when it is exactly equal
     return done(_floor_dict(NOT_BINDING, value=saved, set_on=row_set_on,
