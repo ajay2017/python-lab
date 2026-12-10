@@ -308,8 +308,12 @@ def test_build_context_unreadable_manual_stops_still_builds_and_flags():
 
 
 def test_build_context_readable_manual_stops_not_flagged():
-    for stops in ({}, {"AAPL": {"stop_price": 1.0}}):
-        result = _run_build_context(_patch_context_deps(load_manual_stops=stops))
+    # R5 C9b: a manual stop is split-screened on load, so the stop carries a readable
+    # `set_at` and the split read (mocked: no network) comes back empty = no split.
+    for stops in ({}, {"AAPL": {"stop_price": 1.0, "set_at": "2026-07-01T14:00:00+00:00"}}):
+        with patch("stock_analyzer.headless_alert_engine.split_detector.fetch_splits_or_none",
+                   return_value=pd.Series(dtype=float)):
+            result = _run_build_context(_patch_context_deps(load_manual_stops=stops))
         assert result["manual_stops_unreadable"] is False
         assert result["errors"] == []
 

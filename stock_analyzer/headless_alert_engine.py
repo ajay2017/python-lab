@@ -43,6 +43,7 @@ from stock_analyzer import held_stop as _held_stop
 from stock_analyzer import held_stop_carry as _held_stop_carry
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import young_holding_stop as _young_holding_stop
+from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import news_feed
 from stock_analyzer import macro_read
 from stock_analyzer import market_trend
@@ -233,10 +234,29 @@ def _build_context(today: date) -> dict:
     except Exception:
         manual_stops = None
     manual_stops_unreadable = manual_stops is None
+    # R5 C9b: one plain line per adjusted / unchecked manual stop (the email footer's).
+    manual_stop_split_lines: list[str] = []
     if manual_stops_unreadable:
         manual_stops = {}
         errors.append("manual stops could not be read — stop breaches on "
                       "manually-stopped names may be missing")
+    else:
+        # R5 C9b (ManualStopSplit): a manual stop set before a split is read in today's
+        # share prices (stop / the ratio), here, before the held-stop notes and the frame,
+        # so the breach scan, the email and the exit signals all see the same stop. One line
+        # per adjusted or unchecked stop rides in `manual_stop_split_lines` (the pre-market
+        # email footer, never a resend-fingerprint item; not repeated in `errors`, so the
+        # lane's red / green is unaffected). Never raises.
+        try:
+            _ms_screen = _manual_stop_split.screen_with_fetcher(
+                manual_stops, split_detector.fetch_splits_or_none, today)
+            if isinstance(_ms_screen.get("stops"), dict):
+                manual_stops = _ms_screen["stops"]
+            manual_stop_split_lines = (
+                [_manual_stop_split.plain_line(_r) for _r in _ms_screen["adjusted"]]
+                + [_manual_stop_split.unchecked_line(_r) for _r in _ms_screen["unchecked"]])
+        except Exception as _ms_e:
+            errors.append(f"manual stop split check failed: {_ms_e}")
 
     try:
         rfr = fetch_risk_free_rate()
@@ -465,6 +485,7 @@ def _build_context(today: date) -> dict:
             # prior-close / unavailable stop (None = fine). The premarket lane
             # turns the latter into a failure and the former into an email footer.
             "held_stop_notes": held_stop_notes,
+            "manual_stop_split_lines": manual_stop_split_lines,
             "held_stops_failed": held_stops_failed,
             # Additive (#26 C3c): the EFFECTIVE (already floored) AUTO result per
             # ticker (never port_df["Stop"], which a manual stop can override): the
@@ -806,6 +827,9 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         "broker_unchecked_line": broker_qty_check.unchecked_line(broker_map, alerts),
         "manual_stops_unreadable": bool(ctx.get("manual_stops_unreadable")),
         "held_stop_notes": list(ctx.get("held_stop_notes", [])),
+        # Additive (R5 C9b): the split-screen lines for the email footer; a ctx built by hand
+        # without the key reads as [].
+        "manual_stop_split_lines": list(ctx.get("manual_stop_split_lines", [])),
         "held_stops_failed": ctx.get("held_stops_failed"),
         # Additive (#26 C3c): the premarket lane's saved-floor heartbeat inputs
         "held_stops": ctx.get("held_stops"),

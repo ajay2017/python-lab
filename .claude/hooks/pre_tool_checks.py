@@ -1396,6 +1396,10 @@ _GATE_FILES = {
     "stock_analyzer/breach_retime.py",
     # Added 2026-12-09 (R5 C4, SplitDetectorTwoPaths): the split decision withholds deterioration calls and offers Apply.
     "stock_analyzer/split_detector.py",
+    # Added 2026-12-10 (R5 C9, ManualStopSplit): re-reads a manual stop set before a stock split
+    # in today's share prices on every surface; a wrong call shows a false breach (a pre-split
+    # stop twice too high) or cuts a stop that was typed after the split.
+    "stock_analyzer/manual_stop_split.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

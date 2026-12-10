@@ -97,6 +97,7 @@ from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import risk_window
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import young_holding_stop as _young_holding_stop
+from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
@@ -351,6 +352,7 @@ from stock_analyzer.act_today_view import (
 from stock_analyzer import summary_view
 from stock_analyzer.signal_hysteresis import apply_hysteresis
 from stock_analyzer.split_detector import detect_portfolio_splits, split_withheld_message
+from stock_analyzer.split_detector import fetch_splits_or_none as _fetch_splits_or_none
 from stock_analyzer.split_detector import (
     pending_flags as _split_pending_flags, dismissed_flags as _split_dismissed_flags,
     dismissed_notice as _split_dismissed_notice, flagged_tickers as _split_flagged_tickers,
@@ -3062,6 +3064,31 @@ def _held_stop_carry_for(tickers):
         return None
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_manual_stop_splits(ticker: str, since_iso: str, et_date: str):
+    # Yahoo's splits after `since_iso` for one manual-stop ticker (R5 C9b, ManualStopSplit).
+    # `since_iso` and `et_date` have no leading underscore on purpose: they ARE the cache
+    # key (ticker, since, today_et). RAISES on a failed read (None) so st.cache_data never
+    # stores "couldn't check"; an empty Series (read, no splits) is cached.
+    _sp = _fetch_splits_or_none(ticker, date.fromisoformat(since_iso))
+    if _sp is None:
+        raise RuntimeError(f"splits for {ticker} could not be read")
+    return _sp
+
+
+def _manual_stop_split_fetch(ticker, since):
+    return _cached_manual_stop_splits(str(ticker), since.isoformat(), _today_et().isoformat())
+
+
+def _screen_manual_stops_for_split(manual_stops):
+    """The split-screened view of the strict manual-stops read, for BOTH build sites
+    (Home and the post-trade refresh): {"stops", "adjusted", "unchecked"}. Splits are
+    fetched only for the tickers that have a manual stop; one ticker's failed fetch marks
+    only that ticker unchecked. Render-only wiring over `manual_stop_split`; never raises."""
+    return _manual_stop_split.screen_with_fetcher(
+        manual_stops, _manual_stop_split_fetch, _today_et())
+
+
 @st.cache_resource
 def _unadj_negative_cache() -> dict:
     return {}
@@ -3419,6 +3446,11 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             # Couldn't read (not "none set"): build with auto stops only, but say so.
             manual_stops = {}
             st.warning(MANUAL_STOPS_UNREADABLE_BANNER)
+        else:
+            # R5 C9b: a stop set before a split is read in today's share prices; the
+            # published view is the screened one (Home renders the notice lines).
+            manual_stops = _screen_manual_stops_for_split(manual_stops)["stops"]
+            _published_manual_stops = manual_stops
         port_df = build_portfolio_df(holdings, held_data, manual_stops=manual_stops,
                                      held_stops=_held_stops_for(holdings, held_data))
         port_df = attach_gate_weight(port_df)
@@ -7075,6 +7107,12 @@ if page == "🏠 Home":
     # on its own, so a silent {} would hide every working stop.
     _manual_stops = db.load_manual_stops_or_none()
     _manual_stops_unreadable = _manual_stops is None
+    # R5 C9b (ManualStopSplit): a stop set before a split is read in today's share prices
+    # (the split-screened view); the build, the publish below and the signature all use it.
+    _ms_split_screen = None
+    if not _manual_stops_unreadable:
+        _ms_split_screen = _screen_manual_stops_for_split(_manual_stops)
+        _manual_stops = _ms_split_screen["stops"]
     # Publish None (3-state) so other pages' stale banner can say it; the LOCAL
     # stays {} for the build and the signature below.
     st.session_state["_manual_stops"] = None if _manual_stops_unreadable else _manual_stops
@@ -7121,6 +7159,14 @@ if page == "🏠 Home":
     except Exception:
         pass    # a failure here renders nothing and never breaks Home
     _render_held_stop_notices(_held_stops, None if _manual_stops_unreadable else _manual_stops, port_df)
+    if _ms_split_screen is not None:
+        # R5 C9b: said, never silent. A stop read in today's share prices (info), and a stop
+        # that couldn't be checked for a split (warning, used as saved). Decided in
+        # `manual_stop_split`; this only draws it.
+        for _ms_row in _ms_split_screen["adjusted"]:
+            st.info(_manual_stop_split.home_markdown(_ms_row))
+        for _ms_row in _ms_split_screen["unchecked"]:
+            st.warning(_manual_stop_split.home_markdown(_ms_row))
     # One-time "stops recalculated" notice for the first few sessions after go-live.
     _hs_notice = _held_stop_view.recalc_notice(_today_et())
     if _hs_notice:

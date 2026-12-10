@@ -1040,6 +1040,12 @@ def _run_premarket(now_et, force: bool) -> int:
         _log(young_coverage.log_line(_young))
         _footer_lines.extend(young_coverage.email_lines(
             _young, payload.get("young_coverage_armed")))
+    # R5 C9b (ManualStopSplit, owner Q1: "adjust on read WITH a visible line"): one plain
+    # line per manual stop read in today's share prices (set before a split) and one per
+    # stop that couldn't be checked for a split. Footer lines only, so they ride with an
+    # email that goes for another reason: NEVER a `_footer_items` entry (fingerprint / send
+    # decision), never a lane failure. A payload without the key reads as no lines.
+    _footer_lines.extend(str(_l) for _l in payload.get("manual_stop_split_lines", []) if _l)
     # Sell-check 3C C8 (BenchmarkBarAge, U6): a VIX / S&P 500 bar older than the previous
     # trading session never reads as a CLEAR regime leg (the engine already dropped it; a
     # tripped one is kept). One log line every run ("fresh" when none), from the well-formed

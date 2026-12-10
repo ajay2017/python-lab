@@ -24,6 +24,9 @@ An unreadable journal passes None and keeps the journal-blind rule (it withholds
 more, never less).
 """
 
+import math as _math
+from fractions import Fraction as _Fraction
+
 import pandas as _pd
 import yfinance as _yf
 from datetime import datetime as _datetime
@@ -67,6 +70,25 @@ def fetch_splits(ticker: str, lookback_days: int = _LOOKBACK_DAYS) -> _pd.Series
     return splits[splits.index >= cutoff]
 
 
+def fetch_splits_or_none(ticker: str, since=None) -> "_pd.Series | None":
+    """Yahoo's split history for `ticker` (R5 C9a, ManualStopSplit), three-state:
+    None = the read failed (the fetch raised, or came back as something that is not a
+    Series), an EMPTY Series = read, no splits, else the splits dated strictly after
+    `since` (a date; None = the whole history). Unlike `fetch_splits` it has no lookback
+    window and a failed read is never an empty Series, so a caller can tell "no split"
+    from "couldn't check". Same timeout / retry wrapper as `fetch_splits`. Never raises."""
+    try:
+        from stock_analyzer.providers.yfinance_provider import _retry
+        splits = _retry(lambda: _yf.Ticker(ticker).splits)
+        if not isinstance(splits, _pd.Series):
+            return None
+        if splits.empty:
+            return _pd.Series(dtype=float)
+        return splits_after(splits, since)
+    except Exception:
+        return None
+
+
 def cumulative_ratio(splits: _pd.Series) -> float:
     """Product of all split ratios (>1 = forward split, <1 = reverse split)."""
     if splits.empty:
@@ -82,6 +104,8 @@ def _index_date(ix):
     across a timezone); None when it can't be read."""
     try:
         ts = _pd.Timestamp(ix)
+        if ts is _pd.NaT or _pd.isna(ts):
+            return None     # NaT is not a date: `NaT > date` raises (R5 C9)
         return ts.tz_localize(None).date() if ts.tzinfo else ts.date()
     except Exception:
         return None
@@ -129,6 +153,20 @@ def recorded_through_by_ticker(trades_df) -> dict | None:
         if tk not in out or d > out[tk]:
             out[tk] = d
     return out
+
+
+def ratio_label(ratio) -> str:
+    """The split ratio as "new:old" shares, exact for a non-integer ratio: 5.0 -> "5:1",
+    0.1 -> "1:10", 1.5 -> "3:2", 0.4 -> "2:5" (the old label rounded to a whole number, so
+    3:2 read as "2:1"). A ratio that is not a positive finite number reads as its plain text."""
+    try:
+        r = float(ratio)
+        if not _math.isfinite(r) or r <= 0:
+            return str(ratio)
+        f = _Fraction(r).limit_denominator(100)
+        return f"{f.numerator}:{f.denominator}"
+    except Exception:
+        return str(ratio)
 
 
 def detect_split_adjustment(
@@ -192,11 +230,8 @@ def detect_split_adjustment(
     except Exception:
         split_date   = _today_et()
 
-    # Human-readable ratio string  e.g. "5:1" or "1:10"
-    if ratio >= 1.0:
-        ratio_str = f"{int(round(ratio))}:1"
-    else:
-        ratio_str = f"1:{int(round(1/ratio))}"
+    # Human-readable ratio string  e.g. "5:1", "1:10", "3:2"
+    ratio_str = ratio_label(ratio)
 
     return {
         "ticker":        ticker,
