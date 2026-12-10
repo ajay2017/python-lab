@@ -299,6 +299,14 @@ the user acted on it):
         source_action text                            -- e.g. 'review_tighten_only' / 'review_trim_and_tighten' / 'manual'
     );
 
+    -- R5 C9c (ManualStopSplit; run 2026-12-09, docs/sql/manual-stops-split-adjusted.sql):
+    -- which split a stop was adjusted for. Additive; the loader selects * so it works
+    -- before and after this runs.
+    alter table public.manual_stops
+        add column if not exists split_adjusted_through date,   -- ET ex-date of the latest split stop_price was adjusted for
+        add column if not exists split_adjusted_from numeric    -- stop_price before that adjustment (audit)
+            check (split_adjusted_from is null or split_adjusted_from > 0);
+
     -- Last-known-good fundamentals fallback (load_all serves this when the live
     -- .info leg is sparse and the profile-only FMP refill can't, bounded by
     -- FUNDAMENTALS_CACHE_MAX_AGE_DAYS). Optional: until created, the app runs
@@ -5653,9 +5661,39 @@ def load_manual_stops() -> dict:
     return {} if r is None else r
 
 
+def _manual_stop_iso_date(v):
+    """A `datetime.date` from the ISO text of a date column (or a date), else None.
+    Never raises: a malformed value must not fail the whole manual-stops load."""
+    try:
+        from datetime import date as _date, datetime as _dt
+        if isinstance(v, _dt):
+            return v.date()
+        if isinstance(v, _date):
+            return v
+        if isinstance(v, str) and v.strip():
+            return _date.fromisoformat(v.strip()[:10])
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _manual_stop_audit_price(v):
+    """The audit price as a positive finite float, else None (never raises)."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return x if x == x and 0 < x < float("inf") else None
+
+
 def load_manual_stops_or_none() -> "dict | None":
-    """Return {ticker: {"stop_price", "set_at", "note", "source_action"}}, or
-    `None` (the offline sentinel) when the table could not be read.
+    """Return {ticker: {"stop_price", "set_at", "note", "source_action",
+    "split_adjusted_through", "split_adjusted_from"}}, or `None` (the offline sentinel)
+    when the table could not be read.
+
+    `split_adjusted_through` (a `date`) / `split_adjusted_from` (a float) are the R5 C9c
+    audit columns: None when absent (the select is `*`, so this works before the DDL),
+    null or malformed. A bad value there never fails the load.
 
     `{}` means the table was read and holds no (valid) manual stops. `None`
     means the read failed (exception) OR there is no DB at all (`has_db()`
@@ -5667,7 +5705,7 @@ def load_manual_stops_or_none() -> "dict | None":
     try:
         rows = (
             _client().table("manual_stops")
-            .select("ticker,stop_price,set_at,note,source_action")
+            .select("*")
             .execute().data
         )
         out: dict = {}
@@ -5684,6 +5722,8 @@ def load_manual_stops_or_none() -> "dict | None":
                 "set_at":        r.get("set_at"),
                 "note":          r.get("note") or "",
                 "source_action": r.get("source_action") or "",
+                "split_adjusted_through": _manual_stop_iso_date(r.get("split_adjusted_through")),
+                "split_adjusted_from":    _manual_stop_audit_price(r.get("split_adjusted_from")),
             }
         return out
     except Exception:
@@ -5693,7 +5733,14 @@ def load_manual_stops_or_none() -> "dict | None":
 def save_manual_stop(ticker: str, stop_price: float,
                      note: str | None = None,
                      source_action: str | None = None) -> bool:
-    """Upsert a manual stop for the ticker. Returns True on success."""
+    """Upsert a manual stop for the ticker. Returns True on success.
+
+    A stop the owner saves is in its own day's share prices, so the R5 C9c audit
+    columns (`split_adjusted_through` / `split_adjusted_from`) are set to null: no stale
+    "was $X" and no earlier adjustment date carried over. If the upsert fails ONLY
+    because PostgREST says those columns don't exist (the DDL not run; `_is_missing_column_error`
+    and the error names `split_adjusted_*`), it is retried once without them.
+    """
     if is_readonly(): return False  # read-only viewer: no-op
     t = str(ticker or "").upper().strip()
     try:
@@ -5710,14 +5757,68 @@ def save_manual_stop(ticker: str, stop_price: float,
             "set_at":        datetime.now(timezone.utc).isoformat(),
             "note":          (note or "").strip() or None,
             "source_action": (source_action or "").strip() or None,
+            "split_adjusted_through": None,
+            "split_adjusted_from":    None,
         }
-        _client().table("manual_stops").upsert(record, on_conflict="ticker").execute()
+        try:
+            _client().table("manual_stops").upsert(record, on_conflict="ticker").execute()
+        except Exception as _col_err:
+            if not (_is_missing_column_error(_col_err)
+                    and "split_adjusted" in str(_col_err)):
+                raise
+            # PostgREST says the new columns are unknown (a missing-column error that names
+            # them; an error that merely echoes the payload does not match): save without
+            # them (the old shape)
+            record.pop("split_adjusted_through", None)
+            record.pop("split_adjusted_from", None)
+            _client().table("manual_stops").upsert(record, on_conflict="ticker").execute()
         return True
     except Exception as e:
         from stock_analyzer import api_health as _ah
         _record_db_error(str(e)[:120])
         st.error(f"⛔ Failed to save manual stop for {t} — see Data Health tab for details.")
         return False
+
+
+def adjust_manual_stop_for_split(ticker: str, expected_price: float, new_price: float,
+                                 adjusted_through) -> "bool | None":
+    """Compare-and-set the stop of one ticker to its split-adjusted price (R5 C9c,
+    ManualStopSplit; `manual_stop_split.write_values` builds the arguments).
+
+    Updates `stop_price` / `split_adjusted_through` (the ET ex-date, a date) /
+    `split_adjusted_from` (= `expected_price`, the audit) only where the row's
+    `stop_price` is still `expected_price`; `set_at`, `note` and `source_action` are left
+    alone. True = a row was updated; False = no row matched (the stop changed or was
+    cleared since it was read); None = the write failed, no DB, bad arguments or the
+    read-only viewer. Never raises and never shows an error: the caller says what
+    happened.
+    """
+    if is_readonly(): return None  # read-only viewer: no-op
+    t = str(ticker or "").upper().strip()
+    try:
+        exp = float(expected_price)
+        new = float(new_price)
+        thr = _manual_stop_iso_date(adjusted_through)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (not t or thr is None or not has_db()
+            or not (exp == exp and 0 < exp < float("inf"))
+            or not (new == new and 0 < new < float("inf"))):
+        return None
+    try:
+        res = (
+            _client().table("manual_stops")
+            .update({"stop_price": new,
+                     "split_adjusted_through": thr.isoformat(),
+                     "split_adjusted_from": exp})
+            .eq("ticker", t)
+            .eq("stop_price", exp)
+            .execute()
+        )
+        return bool(res.data)
+    except Exception as e:
+        _record_db_error(str(e)[:120])
+        return None
 
 
 def clear_manual_stop(ticker: str) -> bool:

@@ -3064,7 +3064,16 @@ def _held_stop_carry_for(tickers):
         return None
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+# Cache plumbing for the manual-stop split read (R5 C9c; not a decision threshold, so it
+# lives here and not in constants.py). The success TTL is short on purpose: a visit on the
+# ex-date before Yahoo lists the split would otherwise keep reading the old stop as a
+# false breach for up to an hour. A FAILED fetch is remembered for a few minutes so a
+# Yahoo outage doesn't re-fetch on every rerun; that ticker stays "unchecked" meanwhile.
+_MS_SPLIT_FETCH_TTL_S = 15 * 60
+_MS_SPLIT_FAIL_MEMO_S = 5 * 60
+
+
+@st.cache_data(ttl=_MS_SPLIT_FETCH_TTL_S, show_spinner=False)
 def _cached_manual_stop_splits(ticker: str, since_iso: str, et_date: str):
     # Yahoo's splits after `since_iso` for one manual-stop ticker (R5 C9b, ManualStopSplit).
     # `since_iso` and `et_date` have no leading underscore on purpose: they ARE the cache
@@ -3076,8 +3085,45 @@ def _cached_manual_stop_splits(ticker: str, since_iso: str, et_date: str):
     return _sp
 
 
+@st.cache_resource
+def _ms_split_fail_memo() -> dict:
+    return {}
+
+
 def _manual_stop_split_fetch(ticker, since):
-    return _cached_manual_stop_splits(str(ticker), since.isoformat(), _today_et().isoformat())
+    """The fetcher `manual_stop_split.screen_with_fetcher` calls. None = couldn't read
+    (the row stays "unchecked", never clean): a failed fetch is remembered per (ticker,
+    ET date) for `_MS_SPLIT_FAIL_MEMO_S` and not retried inside it."""
+    _memo = _ms_split_fail_memo()
+    _k = (str(ticker).strip().upper(), _today_et().isoformat())
+    _t = _memo.get(_k)
+    if _t is not None and (time.monotonic() - _t) < _MS_SPLIT_FAIL_MEMO_S:
+        return None
+    try:
+        return _cached_manual_stop_splits(str(ticker), since.isoformat(), _today_et().isoformat())
+    except Exception:
+        _memo[_k] = time.monotonic()
+        return None
+
+
+def _render_split_flash(key: str) -> None:
+    """Show (and clear) the one-shot messages a button left in `st.session_state[key]`
+    before its `st.rerun()` (the `_aims_flash` pattern): a list of (level, plain text).
+    `$` is escaped once, here at the markdown sink. Transient UI state, not a
+    portfolio-derived cache."""
+    _post = {"success": st.success, "warning": st.warning, "error": st.error}
+    _lines = st.session_state.pop(key, None)
+    if not isinstance(_lines, list):
+        return                         # nothing was left (None), or not a message list
+    for _entry in _lines:
+        # a malformed entry is skipped: a one-shot message must never break Home
+        if (not isinstance(_entry, (tuple, list)) or len(_entry) != 2
+                or not isinstance(_entry[0], str) or not isinstance(_entry[1], str)):
+            continue
+        try:
+            _post.get(_entry[0], st.info)(_young_holding_stop.md_dollars(_entry[1]))
+        except Exception:
+            pass
 
 
 def _screen_manual_stops_for_split(manual_stops):
@@ -7159,12 +7205,27 @@ if page == "🏠 Home":
     except Exception:
         pass    # a failure here renders nothing and never breaks Home
     _render_held_stop_notices(_held_stops, None if _manual_stops_unreadable else _manual_stops, port_df)
+    # R5 C9c: what the "Save adjusted stop" button below did on the last run (set before
+    # its st.rerun(), shown once here; the saved row is clean by then, so no notice remains).
+    _render_split_flash("_split_save_flash")
     if _ms_split_screen is not None:
         # R5 C9b: said, never silent. A stop read in today's share prices (info), and a stop
         # that couldn't be checked for a split (warning, used as saved). Decided in
         # `manual_stop_split`; this only draws it.
         for _ms_row in _ms_split_screen["adjusted"]:
             st.info(_manual_stop_split.home_markdown(_ms_row))
+            # C9c: persist the read-side adjustment (compare-and-set, the same call Apply
+            # makes). Covers a split with no Apply (broker rebaseline, a dismissed flag).
+            _ms_wv = _manual_stop_split.write_values(_ms_row)
+            if _ms_wv and st.button(
+                _manual_stop_split.SAVE_LABEL, key=f"_ms_split_save_{_ms_wv['ticker']}",
+                disabled=st.session_state.get("_readonly", False),
+                help=(_young_holding_stop.FORM_READONLY_HELP
+                      if st.session_state.get("_readonly", False) else None),
+            ):
+                st.session_state["_split_save_flash"] = [_manual_stop_split.write_flash(
+                    _ms_wv, db.adjust_manual_stop_for_split(**_ms_wv))]
+                st.rerun()
         for _ms_row in _ms_split_screen["unchecked"]:
             st.warning(_manual_stop_split.home_markdown(_ms_row))
     # One-time "stops recalculated" notice for the first few sessions after go-live.
@@ -7301,6 +7362,9 @@ if page == "🏠 Home":
     }
 
     with _alert_ph_split.container():
+        # R5 C9c: what Apply Adjustment did on the last run (it ends in st.rerun(), which
+        # used to swallow its messages): set before the rerun, shown once here.
+        _render_split_flash("_split_apply_flash")
         if _pending_splits:
             _home_notice("split", "warning")
         for _sp in _pending_splits:
@@ -7348,6 +7412,7 @@ if page == "🏠 Home":
                     _hdf.loc[_mask, "Shares"]      = _sp["adj_shares"]
                     _hdf.loc[_mask, "Avg Cost ($)"] = _sp["adj_avg_cost"]
                     st.session_state.holdings_df = _hdf
+                    _sp_flash = []     # (level, text) lines for the run after st.rerun()
                     if db.save_holdings(_hdf):
                         # Record a synthetic SPLIT row in the trades table so the
                         # Rebuild flow (recalculate_from_trades) can reproduce the
@@ -7377,11 +7442,11 @@ if page == "🏠 Home":
                             st.session_state.pop("_budget_trades_cache", None)
                             _reload_trades_after_write()
                         except Exception as _split_err:
-                            st.warning(
+                            _sp_flash.append(("warning",
                                 f"Split applied to holdings but the SPLIT history row was not saved "
                                 f"({_split_err}). Do not use 'Rebuild from trades' until this is "
                                 f"corrected — replaying pre-split BUYs would overwrite your holdings."
-                            )
+                            ))
                         # Invalidate caches so portfolio rebuilds with new values
                         for _k in list(st.session_state.keys()):
                             if _k.startswith("_split_check_") or _k.startswith("_live_prices"):
@@ -7390,11 +7455,29 @@ if page == "🏠 Home":
                         # next visit re-checks against the new synthetic SPLIT row
                         st.session_state.pop("_tj_drift_checked", None)
                         st.session_state.pop("_tj_drift_state",  None)
-                        st.success(
+                        _sp_flash.append(("success",
                             f"{_sp['ticker']} adjusted: {_sp['orig_shares']:g} {_share_word(_sp['orig_shares'])} @ "
                             f"${_sp['orig_avg_cost']:,.2f} → {_sp['adj_shares']:g} {_share_word(_sp['adj_shares'])} @ "
                             f"${_sp['adj_avg_cost']:,.2f}"
-                        )
+                        ))
+                        # R5 C9c (ManualStopSplit): the holdings and the SPLIT row are
+                        # written; now persist the stop's adjustment (compare-and-set) if
+                        # this run's screen read the ticker's manual stop in today's share
+                        # prices. Not atomic on purpose: every page already reads the
+                        # adjusted stop, and a failed write is said below, never silent.
+                        if _ms_split_screen is None:
+                            _sp_flash.append(_manual_stop_split.unread_flash(_sp["ticker"]))
+                        else:
+                            _sp_ms_wv = _manual_stop_split.write_values(
+                                _manual_stop_split.adjusted_for(_ms_split_screen, _sp["ticker"]))
+                            if _sp_ms_wv:
+                                _sp_flash.append(_manual_stop_split.write_flash(
+                                    _sp_ms_wv, db.adjust_manual_stop_for_split(**_sp_ms_wv)))
+                            elif _manual_stop_split.stop_awaiting_split(
+                                    _ms_split_screen, _sp["ticker"], _sp.get("split_date")):
+                                # a stop exists but this run's screen can't adjust it yet
+                                _sp_flash.append(_manual_stop_split.not_yet_flash(_sp["ticker"]))
+                        st.session_state["_split_apply_flash"] = _sp_flash
                         st.rerun()
                     else:
                         st.error("Failed to save — check Supabase connection.")
@@ -14545,6 +14628,16 @@ if page == "🏠 Home":
             if _ms_for_item:
                 _ms_set_at = _stamp_et_date(_ms_for_item.get("set_at"))
                 _ms_p_val  = float(_ms_for_item.get("stop_price") or 0)
+                # R5 C9c: say when the number shown is in today's share prices because of a
+                # split (read adjusted this run, or saved adjusted: the note carries "was $X").
+                _ms_split_tag = ""
+                if _ms_for_item.get("split_read_from"):
+                    _ms_split_tag = " (split-adjusted)"
+                else:
+                    _ms_saved_note = _manual_stop_split.saved_adjusted_note(
+                        _ms_for_item, _today_et())
+                    if _ms_saved_note:
+                        _ms_split_tag = f" ({_safe_html(_ms_saved_note)})"
                 # Manual stop only wins when >= the auto stop; the portfolio
                 # frame records the winner, so say so when it isn't in use.
                 _ms_active = None
@@ -14564,7 +14657,7 @@ if page == "🏠 Home":
                         f" <span style='background:#1f2937;color:#9ca3af;"
                         f"border-radius:8px;padding:1px 6px;font-size:0.82em;"
                         f"margin-left:6px'>"
-                        f"📌 manual stop ${_ms_p_val:.2f} not in use · "
+                        f"📌 manual stop ${_ms_p_val:.2f}{_ms_split_tag} not in use · "
                         f"auto stop ${_ms_active:.2f} is tighter</span>"
                     )
                 else:
@@ -14572,7 +14665,7 @@ if page == "🏠 Home":
                         f" <span style='background:#1e3a8a;color:#bfdbfe;"
                         f"border-radius:8px;padding:1px 6px;font-size:0.82em;"
                         f"margin-left:6px'>"
-                        f"📌 manual stop ${_ms_p_val:.2f}"
+                        f"📌 manual stop ${_ms_p_val:.2f}{_ms_split_tag}"
                         + (f" · set {_ms_set_at}" if _ms_set_at else "")
                         + "</span>"
                     )

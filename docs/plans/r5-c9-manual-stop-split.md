@@ -1,6 +1,8 @@
 # R5 C9 — ManualStopSplit (a manual stop set before a split reads in pre-split units)
 
-**Status:** DESIGNED 2026-12-09 (Opus `planner` claude-opus-5-5, read-only at HEAD `323d5221`, verdict PROCEED with one change to the plan's sketch: the read side is the fix, the Apply write only persists it). Owner answered 2026-12-09, both as recommended: **Q1 → adjust on read** with a visible line (not withhold); **Q2 → run the one-time DDL** (`docs/sql/manual-stops-split-adjusted.sql`) before C9c deploys; **the owner ran it 2026-12-09 (Success)**. C9-0 the same day: ANT (set 11-24) and TGT (set 11-30) have no Yahoo split after their set dates, so the bug is not live today. Nothing built. Parent plan: [r5-held-stops-splits.md](r5-held-stops-splits.md). Line numbers are from `323d5221`; app.py was moving a few lines under C4.
+**Status (2026-12-10):** SHIPPED. C9a+b read side `80375485` (Opus SHIP, 0 blocking); C9c write side (Opus SHIP, 0 blocking, two rounds; reviewer items carried from C9a+b included). Deviation from §2: `save_manual_stop` now nulls the two audit columns (a re-typed stop is in its own day's units; base can't move since set_at ≥ any through).
+
+**Status (design):** DESIGNED 2026-12-09 (Opus `planner` claude-opus-5-5, read-only at HEAD `323d5221`, verdict PROCEED with one change to the plan's sketch: the read side is the fix, the Apply write only persists it). Owner answered 2026-12-09, both as recommended: **Q1 → adjust on read** with a visible line (not withhold); **Q2 → run the one-time DDL** (`docs/sql/manual-stops-split-adjusted.sql`) before C9c deploys; **the owner ran it 2026-12-09 (Success)**. C9-0 the same day: ANT (set 11-24) and TGT (set 11-30) have no Yahoo split after their set dates, so the bug is not live today. Nothing built. Parent plan: [r5-held-stops-splits.md](r5-held-stops-splits.md). Line numbers are from `323d5221`; app.py was moving a few lines under C4.
 
 ## 1. The bug and its reach
 

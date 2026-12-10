@@ -50,7 +50,8 @@ def test_strict_returns_dict_on_rows(monkeypatch):
                                "note": None, "source_action": None}])
     out = db.load_manual_stops_or_none()
     assert out == {"AAPL": {"stop_price": 190.5, "set_at": "x", "note": "",
-                            "source_action": ""}}
+                            "source_action": "", "split_adjusted_through": None,
+                            "split_adjusted_from": None}}
 
 
 def test_strict_returns_empty_dict_on_empty_table(monkeypatch):

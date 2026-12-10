@@ -196,7 +196,8 @@ def test_an_adjusted_row_keeps_its_other_keys_and_adds_the_audit_keys():
              date(2026, 12, 9))
     row = r["stops"]["AAA"]
     assert row["note"] == "n" and row["source_action"] == "s" and row["set_at"]
-    assert row["split_adjusted_from"] == 100.0 and row["split_ratio"] == 2.0
+    assert row["split_read_from"] == 100.0 and row["split_ratio"] == 2.0
+    assert "split_adjusted_from" not in row     # the DB audit column keeps its own name
     assert row["split_ex_date"] == date(2026, 12, 3)
 
 
@@ -623,7 +624,7 @@ def test_helper_is_defined_above_both_uses_and_the_cache_wrapper_raises_on_none(
     d = _APP.index("def _screen_manual_stops_for_split(")
     assert all(d < s for s in _load_sites())
     w = _APP.index("def _cached_manual_stop_splits(")
-    assert _APP[w - 60:w].count("@st.cache_data") == 1
+    assert _APP[w - 100:w].count("@st.cache_data") == 1
     body = _APP[w:_APP.index("def _manual_stop_split_fetch(", w)]
     assert "raise RuntimeError" in body and "_fetch_splits_or_none(" in body
     fetch = _APP[_APP.index("def _manual_stop_split_fetch("):d]
@@ -632,7 +633,7 @@ def test_helper_is_defined_above_both_uses_and_the_cache_wrapper_raises_on_none(
 
 def test_home_renders_adjusted_as_info_and_unchecked_as_warning_after_the_stop_notices():
     notices = _APP.index("_render_held_stop_notices(_held_stops, None if _manual_stops_unreadable")
-    seg = _APP[notices:notices + 900]
+    seg = _APP[notices:notices + 2600]
     assert "for _ms_row in _ms_split_screen[\"adjusted\"]:" in seg
     assert "st.info(_manual_stop_split.home_markdown(_ms_row))" in seg
     assert "for _ms_row in _ms_split_screen[\"unchecked\"]:" in seg
