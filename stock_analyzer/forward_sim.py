@@ -476,8 +476,16 @@ def simulate(
     fragility=None,
     portfolio_beta=None,
     custom_spy_move=None,
+    split_flagged=None,
 ):
     """Run one scenario end-to-end. Returns None when the book can't be shocked.
+
+    `split_flagged` (R5 C4, ForwardSimPeakSplit): tickers whose stored cost basis is
+    unreliable (an unaccounted split, `split_detector`). Their deterioration tiers are
+    withheld (both columns None) exactly as the Brief and the 08:00 email withhold them,
+    because the avg-cost leg of the ladder would otherwise show a false EXIT. The stop
+    replay is kept (a stop breach is never withheld) and the names are listed in the
+    result's `split_withheld` bucket. None (the default) withholds nothing.
 
     `held_data[t]` supplies `df` (indicator frame), `atr`, `position_age_days`,
     `material_add_age_days` and `risk_metrics.beta` — the same inputs
@@ -494,7 +502,8 @@ def simulate(
     moves = {str(r["Ticker"]).upper(): r["Est. Move (%)"] for r in shock.get("rows", [])}
     sectors = {str(r["Ticker"]).upper(): r.get("Sector", "Other") for r in shock.get("rows", [])}
 
-    positions, uncovered, no_value = [], [], []
+    flagged = {str(t).strip().upper() for t in (split_flagged or ())}
+    positions, uncovered, no_value, split_withheld = [], [], [], []
     for _, row in port_df.iterrows():
         ticker = str(row.get("Ticker", "")).upper()
         if not ticker:
@@ -525,6 +534,12 @@ def simulate(
             uncovered.append(ticker)
             continue
         result["sector"] = sectors.get(ticker, "Other")
+        result["split_withheld"] = ticker in flagged
+        if ticker in flagged:
+            # Withheld, not "safe": no tier in either column, the stop replay stays.
+            result[TIER_DAY1] = None
+            result[TIER_CONFIRMED] = None
+            split_withheld.append(ticker)
         positions.append(result)
 
     def _counts(which):
@@ -623,5 +638,6 @@ def simulate(
         "uncovered": uncovered,          # no usable price history / trend MA
         "no_value": no_value,            # no live market value to shock
         "rel_strength_degraded": rs_degraded,   # trailing RS leg unreadable
+        "split_withheld": split_withheld,       # unaccounted split: tiers withheld, stop kept
         "n_positions": len(positions),
     }

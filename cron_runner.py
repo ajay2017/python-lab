@@ -989,18 +989,29 @@ def _run_premarket(now_et, force: bool) -> int:
     # prior-close stop. Red only when the carry is NOT holding it (a slow decline would
     # never trigger that stop); a carried name rides in the footer only. Disclosure
     # only: alerts that were computed are still sent. Never an Act Today item.
-    _sb_rows = _stop_basis_notice.rows(payload.get("held_stops"))
-    _sb_drops = _stop_basis_notice.drop_rows(payload.get("held_stops"))
-    _sb_fail = _stop_basis_notice.lane_failure(_sb_rows)
+    # R5 C5: a fault in this disclosure block must never stop the alert email. On any
+    # exception the rows / drops / footer lines are empty, the lane records the failure
+    # (red) and the email still goes out.
+    try:
+        _sb_rows = _stop_basis_notice.rows(payload.get("held_stops"))
+        _sb_drops = _stop_basis_notice.drop_rows(payload.get("held_stops"))
+        _sb_fail = _stop_basis_notice.lane_failure(_sb_rows)
+        _sb_lines = _stop_basis_notice.email_lines(_sb_rows, _sb_drops)
+        # The row log formats r['ticker'] / r['tier']: inside the try, so a malformed row
+        # is the same recorded failure, never a crash before the email.
+        if _sb_rows or _sb_drops:
+            _log("held_stop_basis: " + (", ".join(f"{r['ticker']}={r['tier']}" for r in _sb_rows)
+                                        or "(no journal-fault stop)")
+                 + (f"; stop dropped back onto the full history: "
+                    f"{', '.join(d['ticker'] for d in _sb_drops)}" if _sb_drops else ""))
+    except Exception as _sb_exc:
+        _sb_rows, _sb_drops, _sb_fail, _sb_lines = [], [], None, []
+        failures.append(f"held_stop_basis: notice failed ({type(_sb_exc).__name__})")
+        _log(f"held_stop_basis: notice failed ({type(_sb_exc).__name__}: {str(_sb_exc)[:80]})")
     if _sb_fail:
         failures.append("held_stop_basis: " + _sb_fail
                         + " (protective alerts that were computed were still sent)")
         _log("held_stop_basis: " + _sb_fail)
-    if _sb_rows or _sb_drops:
-        _log("held_stop_basis: " + (", ".join(f"{r['ticker']}={r['tier']}" for r in _sb_rows)
-                                    or "(no journal-fault stop)")
-             + (f"; stop dropped back onto the full history: "
-                f"{', '.join(d['ticker'] for d in _sb_drops)}" if _sb_drops else ""))
     # Per-name degradation is logged above ("engine note: held stop on a limited
     # basis ...") and rides in the email footer below.
     # held-stop notes escape "$" for Streamlit markdown; the email footer is plain text
@@ -1012,7 +1023,7 @@ def _run_premarket(now_et, force: bool) -> int:
     if _recalc_line:
         _footer_lines.insert(0, _recalc_line)
     # the Stop-basis lines go after the per-name held-stop notes (they are not repeated)
-    _footer_lines.extend(_stop_basis_notice.email_lines(_sb_rows, _sb_drops))
+    _footer_lines.extend(_sb_lines)
     # Sell-check-unread C4: the unchecked / saved-copy / behind names and the depth-only
     # line ride in the alert email's footer (before the risk coverage / de-risk lines).
     if _cov_check:

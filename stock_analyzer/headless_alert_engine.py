@@ -130,6 +130,63 @@ def _vix_level() -> float | None:
     return _vix_read()[0]
 
 
+def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
+    """The tickers whose stored cost basis is unreliable (an unaccounted split).
+
+    R5 C4 (SplitDetectorTwoPaths): ONE decision for the 08:00 protective email AND the
+    picks Brief, made once in `_build_context` (the Home banner makes the same call
+    through `split_detector.detect_portfolio_splits`). `rows` = (ticker, shares,
+    avg_cost, price); `trades_strict` is the STRICT journal (None = unreadable, which
+    keeps the journal-blind rule). Each name is checked on its own: a failure appends
+    `split check failed for T: ...` to `errors` and never raises.
+
+    Accepted fail-direction, not an oversight: `detect_split_adjustment`'s own
+    `fetch_splits()` swallows a yfinance failure into an empty Series, which reads as
+    "no split" here. A real split coinciding with a Yahoo outage is not flagged that
+    day (observable via api_health / Data Health).
+    """
+    through = split_detector.recorded_through_by_ticker(trades_strict)
+    flagged: set[str] = set()
+    for t, shares, avg, price in rows:
+        if not t or shares <= 0 or avg <= 0 or price <= 0:
+            continue
+        try:
+            adj = split_detector.detect_split_adjustment(
+                t, shares, avg, price,
+                recorded_through=(through.get(t) if through is not None else None))
+            if adj is not None:
+                flagged.add(t)
+        except Exception as e:
+            errors.append(f"split check failed for {t}: {e}")
+    return flagged
+
+
+def _split_rows_raw(holdings_df, port_df) -> list:
+    """(ticker, shares, avg_cost, price) per holding from the RAW holdings frame
+    (fractional shares intact: port_df's `int()`-truncated Shares skipped any holding
+    under one share) with the price from port_df. A holding with no priced row is
+    skipped by the caller (price 0)."""
+    prices = {}
+    for _, r in port_df.iterrows():
+        prices[str(r.get("Ticker", "")).strip().upper()] = _f(r.get("Price"), 0) or 0
+    rows = []
+    for _, h in holdings_df.iterrows():
+        t = str(h.get("Ticker", "")).strip().upper()
+        rows.append((t, _f(h.get("Shares"), 0) or 0, _f(h.get("Avg Cost ($)"), 0) or 0,
+                     prices.get(t, 0)))
+    return rows
+
+
+def _split_rows_port(port_df) -> list:
+    """The same rows from port_df's own columns (Ticker / Shares / Avg Cost / Price): only
+    for a ctx that carries no `split_flagged` (a test double or an older caller)."""
+    rows = []
+    for _, r in port_df.iterrows():
+        rows.append((str(r.get("Ticker", "")).strip().upper(), _f(r.get("Shares"), 0) or 0,
+                     _f(r.get("Avg Cost"), 0) or 0, _f(r.get("Price"), 0) or 0))
+    return rows
+
+
 def _build_context(today: date) -> dict:
     """Shared headless data-prep: db inputs → market data → per-ticker bundles →
     port_df → fragility. Returns {ok, errors, port_df, held_data, fragility,
@@ -324,6 +381,19 @@ def _build_context(today: date) -> dict:
         return {"ok": False, "reason": "empty_port_df",
                 "errors": errors + ["portfolio frame empty after load"]}
 
+    # R5 C4 (SplitDetectorTwoPaths): the split decision, ONCE. The protective email
+    # (deterioration withheld) and the picks Brief both read this set. Raw holdings
+    # Shares, and the journal's SPLIT rows say which splits are already applied.
+    try:
+        split_flagged = _compute_split_flagged(
+            _split_rows_raw(holdings_df, port_df), trades_strict, errors)
+    except Exception as _sp_e:
+        # None, not set(): "the check couldn't run" must not read as "checked, none
+        # flagged". compute_protective_alerts treats None like a missing key (the
+        # journal-blind recompute from port_df); the picks Brief gets None (not wired).
+        split_flagged = None
+        errors.append(f"split check failed: {_sp_e}")
+
     _risk_cov: dict = {}
     try:
         port_risk = compute_portfolio_risk_metrics(port_df, held_data, spy_6mo, rfr,
@@ -347,6 +417,9 @@ def _build_context(today: date) -> dict:
     return {"ok": True, "errors": errors, "port_df": port_df, "held_data": held_data,
             "fragility": fragility, "spy_6mo": spy_6mo, "spy_1y": spy_1y, "vix": vix,
             "benchmark_stale": benchmark_stale,
+            # Additive (R5 C4): tickers with an unaccounted split, decided once here and
+            # read by compute_protective_alerts AND compute_morning_picks.
+            "split_flagged": split_flagged,
             "spy_6mo_age": spy_6mo_age,
             # Raw (not int()-truncated) frames, already loaded above at zero extra
             # cost — added 2026-08-24 so compute_morning_picks can compute a
@@ -507,34 +580,14 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     # unreliable (an unaccounted split) can have classify_deterioration_tier's
     # `escalate` leg (price < avg_cost) fire on an otherwise-legitimate TRIM,
     # turning it into an unwarranted EXIT with no real deterioration behind
-    # it. Detection is per-ticker off port_df's OWN columns (Ticker/Shares/
-    # Avg Cost/Price) -- deliberately NOT detect_portfolio_splits(), which
-    # expects the raw holdings_df shape ("Avg Cost ($)"), a different frame
-    # from port_df ("Avg Cost"). SPLIT_DETECT_MIN_DISTORTION's own 35%
-    # pre-filter (inside detect_split_adjustment) bounds this to only
-    # already-distorted names before it ever calls yfinance.
-    #
-    # Accepted fail-direction, not an oversight: detect_split_adjustment's
-    # own fetch_splits() swallows a yfinance failure into an empty Series
-    # (split_detector.py), which reads as "no split" here. A real split
-    # coinciding with a yfinance outage is therefore NOT flagged and the
-    # false-EXIT risk this block exists to close passes through unguarded
-    # that one day -- consistent with this app's existing provider-outage
-    # posture elsewhere (observable via api_health/Data Health), not a new
-    # gap introduced here.
-    split_flagged: set[str] = set()
-    for _, _sp_row in port_df.iterrows():
-        _sp_t = str(_sp_row.get("Ticker", "")).upper()
-        _sp_shares = _f(_sp_row.get("Shares"), 0) or 0
-        _sp_avg = _f(_sp_row.get("Avg Cost"), 0) or 0
-        _sp_price = _f(_sp_row.get("Price"), 0) or 0
-        if not _sp_t or _sp_shares <= 0 or _sp_avg <= 0 or _sp_price <= 0:
-            continue
-        try:
-            if split_detector.detect_split_adjustment(_sp_t, _sp_shares, _sp_avg, _sp_price) is not None:
-                split_flagged.add(_sp_t)
-        except Exception as _sp_e:
-            errors.append(f"split check failed for {_sp_t}: {_sp_e}")
+    # it. R5 C4: the set is decided ONCE in `_build_context` (journal-aware, raw
+    # holdings Shares) and shared with the picks Brief; only a ctx without the key
+    # (a test double, an older caller) recomputes it here from port_df's own columns.
+    _sf = ctx.get("split_flagged")
+    if isinstance(_sf, set):
+        split_flagged: set[str] = set(_sf)
+    else:
+        split_flagged = _compute_split_flagged(_split_rows_port(port_df), None, errors)
     split_withheld_msg = split_detector.split_withheld_message(sorted(split_flagged))
     if split_withheld_msg:
         errors.append(split_withheld_msg)
@@ -1108,6 +1161,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             trades_unread=(ctx.get("trades_read") is False),
             beta_fit=_beta_fit,
             trend_state=trend_state,
+            # R5 C4 (HeadlessBriefSplit): the same split set the protective email
+            # withholds on, so this Brief's deterioration read can't block an add on a
+            # name whose cost basis is unreliable. A ctx without the set passes None.
+            split_flagged=(ctx.get("split_flagged")
+                           if isinstance(ctx.get("split_flagged"), set) else None),
         )
     except Exception as e:
         return {"picks": [], "built_at": built_at,

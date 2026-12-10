@@ -1,6 +1,8 @@
 # R5: held stops and splits
 
-**Status:** DESIGNED 2026-12-09 (Opus `planner` claude-opus-5-5, read-only at HEAD `f2a63e65`, verdict PROCEED WITH CHANGES; lead spot-checked the ManualStopSplit and journal-blind detector claims in code). Owner answered Q1–Q3 2026-12-09, all as recommended (below). Nothing built yet. Build order: lane A C1 → C2 → C3 ∥ lane B C4 → C5 → C6; C7 read-only; C9 after a short planner pass, once both lanes have landed (it touches app.py and the manual-stop read path).
+**Status (2026-12-09 evening):** lane B (C4 + C5 + the review follow-ups) SHIPPED, Opus reviewer SHIP 0-blocking in two rounds; lane A (C1–C3) built, in Opus review; C7 measured and closed (readout below); C9 designed (`r5-c9-manual-stop-split.md`, owner Q1/Q2 answered, DDL run); C6 after lane A.
+
+**Status (design):** DESIGNED 2026-12-09 (Opus `planner` claude-opus-5-5, read-only at HEAD `f2a63e65`, verdict PROCEED WITH CHANGES; lead spot-checked the ManualStopSplit and journal-blind detector claims in code). Owner answered Q1–Q3 2026-12-09, all as recommended (below). Nothing built yet. Build order: lane A C1 → C2 → C3 ∥ lane B C4 → C5 → C6; C7 read-only; C9 after a short planner pass, once both lanes have landed (it touches app.py and the manual-stop read path).
 
 **Rows:** SplitDetectorTwoPaths, SlidingStopU6Fresh, SlidingStopTidy, MismatchBuyDay, LadderPeakJournal (docs/bug-register.md "Order agreed 2026-12-05", R5), plus the new ManualStopSplit found by this design pass. Owner 2026-12-08: R5 stays ahead of R6, because a missed split or a wrong stop is closest to money (a false "Sell all", or a hidden one).
 
@@ -41,11 +43,13 @@
 
 ### C7 LadderPeakJournal: measure first (lead, read-only; no code)
 
+**READOUT 2026-12-09 (owner ran M1–M3 + M2b): close LadderPeakJournal, keep the caveat** (the rule's "otherwise" branch). 26 of the 28 no-journal-net rows were names sold on the signal day (open lots at signal time); MU 07-30 and ARM 08-27 unmeasured; M3 = 0. ENVA 09-18 (21.0% recorded vs 0% since the 09-15 buy) was the pre-10-31 entry-basis 4-bar window reaching the 09-14 pre-gap close, fixed `58f1b51b` (finding #29), not the fallback. Detail in the register row. C9-0 the same day: manual stops ANT (set 11-24) and TGT (set 11-30) have no Yahoo split after their set dates, so ManualStopSplit is not live today.
+
 `docs/sql/readonly-ladder-peak-basis.sql` for the owner to run. M1: every `exit_signals` TRIM / EXIT row since 2026-07-18, its basis (`entry` / `no_journal_buy`) from replaying `trades` up to `signal_date` (unreadable-journal days can't be recovered from the DB: unmeasured). M2: for each fallback row, the held-run peak (max `daily_snapshots.close_price` over the continuous held run up to `signal_date`) vs the recorded `dd_from_peak_pct`. M3: held names with no open journal BUY. **Decision rule, written before reading:** M1 fallback rows = 0 and M3 = 0 → close LadderPeakJournal won't-fix (the caveat is enough); at least one fallback EXIT whose held-run drawdown is below that row's EXIT trigger → planner for a fallback-peak fix (cap the window to the held run); otherwise keep the caveat and close.
 
 ### C9 ManualStopSplit (after lanes A and B; short planner pass first)
 
-Likely shape: Apply Adjustment also divides the manual stop by the ratio (a reviewed manual_stops write), plus a read-side guard for a manual stop set before a Yahoo split dated after it. Planner settles the shape, the time matrix and the write path.
+DESIGNED 2026-12-09 (Opus planner, PROCEED): full spec in [r5-c9-manual-stop-split.md](r5-c9-manual-stop-split.md). The read side is the fix (every load site divides a manual stop by the Yahoo splits dated after its `set_at`, with a visible line); Apply plus a Save button persist it through a compare-and-set write behind a small DDL. C9a+b after C4; C9c after the owner's DDL.
 
 ## Reviews, docs
 

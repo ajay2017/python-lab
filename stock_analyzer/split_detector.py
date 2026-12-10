@@ -13,6 +13,15 @@ Detection logic:
   5. Validate: adj_cost must be within 60% of current_price (confirms it's a split,
      not a genuine price move).
   6. Return adjustment dict if validated, else None.
+
+Journal-aware (R5 C4, SplitDetectorTwoPaths): when the caller passes
+`recorded_through` (the ET date of the latest journal SPLIT row for the ticker),
+only Yahoo splits dated strictly AFTER it count in step 3, because "Apply
+Adjustment" applies the whole window's cumulative ratio and records one SPLIT row,
+so everything up to that row's date is already in the holding. Without it the
+detector re-flagged an applied split after any later 35-69% fall from the new cost.
+An unreadable journal passes None and keeps the journal-blind rule (it withholds
+more, never less).
 """
 
 import pandas as _pd
@@ -20,6 +29,7 @@ import yfinance as _yf
 from datetime import datetime as _datetime
 import pytz as _pytz
 
+from stock_analyzer import trade_time as _trade_time
 from stock_analyzer.constants import (
     SPLIT_DETECT_LOOKBACK_DAYS as _LOOKBACK_DAYS,
     SPLIT_DETECT_MIN_DISTORTION as _MIN_DISTORTION,
@@ -67,15 +77,76 @@ def cumulative_ratio(splits: _pd.Series) -> float:
     return round(r, 6)
 
 
+def _index_date(ix):
+    """The calendar date of one split-index entry (its own wall date, not shifted
+    across a timezone); None when it can't be read."""
+    try:
+        ts = _pd.Timestamp(ix)
+        return ts.tz_localize(None).date() if ts.tzinfo else ts.date()
+    except Exception:
+        return None
+
+
+def splits_after(splits: _pd.Series, recorded_through) -> _pd.Series:
+    """The splits dated strictly after `recorded_through` (a date).
+
+    `recorded_through=None` returns `splits` unchanged (the journal-blind rule). A
+    split whose date can't be read is KEPT: it can only make the detector flag more.
+    """
+    if recorded_through is None or splits is None or splits.empty:
+        return splits
+    keep = []
+    for ix in splits.index:
+        d = _index_date(ix)
+        keep.append(d is None or d > recorded_through)
+    return splits[keep]
+
+
+def recorded_through_by_ticker(trades_df) -> dict | None:
+    """{TICKER: ET date of its latest journal SPLIT row}, or None when the journal
+    can't be read (None, not a frame, or a non-empty frame without the columns).
+
+    {} = readable, no SPLIT rows (every Yahoo split in the window counts, the same as
+    the blind rule). `traded_at` is stored in UTC; it is converted to its ET date
+    (`trade_time.et_trade_date`), so a row stamped 01:00 UTC the next day is still the
+    ex-date's evening. A SPLIT row whose time can't be read gives that ticker no entry
+    (it keeps the blind rule, which withholds more).
+    """
+    if not isinstance(trades_df, _pd.DataFrame):
+        return None
+    if trades_df.empty:
+        return {}
+    if not {"ticker", "action", "traded_at"} <= set(trades_df.columns):
+        return None
+    out: dict = {}
+    for t, a, ts in zip(trades_df["ticker"], trades_df["action"], trades_df["traded_at"]):
+        if "SPLIT" not in str(a if a is not None else "").upper():
+            continue
+        tk = str(t if t is not None else "").strip().upper()
+        d = _trade_time.et_trade_date(ts)
+        if not tk or d is None:
+            continue
+        if tk not in out or d > out[tk]:
+            out[tk] = d
+    return out
+
+
 def detect_split_adjustment(
     ticker: str,
     stored_shares: float,
     stored_avg_cost: float,
     current_price: float,
     lookback_days: int = _LOOKBACK_DAYS,
+    *,
+    splits: _pd.Series | None = None,
+    recorded_through=None,
 ) -> dict | None:
     """
     Returns a split adjustment dict if an unaccounted split is detected, else None.
+
+    `splits` (injectable, tests / callers that already hold the history) replaces the
+    Yahoo fetch; `recorded_through` is the ET date of the latest journal SPLIT row for
+    this ticker (see the module docstring): only splits dated after it count.
 
     Keys in returned dict
     ---------------------
@@ -93,7 +164,9 @@ def detect_split_adjustment(
     if abs(orig_pnl_pct) / 100 < _MIN_DISTORTION:
         return None
 
-    splits = fetch_splits(ticker, lookback_days)
+    if splits is None:
+        splits = fetch_splits(ticker, lookback_days)
+    splits = splits_after(splits, recorded_through)
     if splits.empty:
         return None
 
@@ -149,6 +222,8 @@ def detect_portfolio_splits(
     live_prices: dict,
     dismissed: set | None = None,
     lookback_days: int = _LOOKBACK_DAYS,
+    *,
+    trades_df=None,
 ) -> list[dict]:
     """
     Scan all holdings for unaccounted splits.
@@ -159,6 +234,9 @@ def detect_portfolio_splits(
     live_prices  : {ticker: {"price": float}}
     dismissed    : set of keys (f"{ticker}_{split_date}") to skip
     lookback_days: how far back to check yfinance splits
+    trades_df    : the STRICT trade journal (None = unreadable). Its SPLIT rows say which
+                   splits the owner already applied (`recorded_through_by_ticker`); None
+                   keeps the journal-blind rule.
 
     Returns list of adjustment dicts, excluding already dismissed splits.
     """
@@ -167,6 +245,7 @@ def detect_portfolio_splits(
 
     dismissed = dismissed or set()
     results   = []
+    through   = recorded_through_by_ticker(trades_df)
 
     for _, row in holdings_df.iterrows():
         ticker     = str(row.get("Ticker", ""))
@@ -177,7 +256,10 @@ def detect_portfolio_splits(
         if not ticker or shares <= 0 or avg_cost <= 0 or curr_price <= 0:
             continue
 
-        adj = detect_split_adjustment(ticker, shares, avg_cost, curr_price, lookback_days)
+        adj = detect_split_adjustment(
+            ticker, shares, avg_cost, curr_price, lookback_days,
+            recorded_through=(through.get(ticker.strip().upper())
+                              if through is not None else None))
         if adj is None:
             continue
 
@@ -188,6 +270,50 @@ def detect_portfolio_splits(
         results.append(adj)
 
     return results
+
+
+def _flag_key(adj) -> str:
+    return f"{adj.get('ticker')}_{adj.get('split_date')}"
+
+
+def pending_flags(flags, dismissed) -> list[dict]:
+    """`flags` (adjustment dicts) minus those the owner dismissed this session
+    (`dismissed` = keys `{ticker}_{split_date}`)."""
+    gone = dismissed if dismissed is not None else set()
+    return [f for f in (flags or []) if isinstance(f, dict) and _flag_key(f) not in gone]
+
+
+def dismissed_flags(flags, dismissed) -> list[dict]:
+    """The complement of `pending_flags`: flags the owner dismissed on 🏠 Home."""
+    gone = dismissed if dismissed is not None else set()
+    return [f for f in (flags or []) if isinstance(f, dict) and _flag_key(f) in gone]
+
+
+def flagged_tickers(flags) -> set[str]:
+    """Upper-case tickers of the adjustment dicts in `flags` (blank / malformed skipped)."""
+    return {
+        str(f.get("ticker") or "").strip().upper()
+        for f in (flags or [])
+        if isinstance(f, dict) and str(f.get("ticker") or "").strip()
+    }
+
+
+def dismissed_notice(dismissed) -> str:
+    """The visible line on 🏠 Home after the owner dismisses a split flag (owner Q1,
+    2026-12-09). Dismiss is session-only and hides the banner on Home; the 08:00 email
+    has no Dismiss and keeps withholding the name until the split is applied, so Home
+    says so rather than letting the two surfaces disagree silently. `dismissed` is the
+    list of dismissed (still unapplied) flags; "" when there are none. Plain text."""
+    ts = sorted(flagged_tickers(dismissed))
+    if not ts:
+        return ""
+    if len(ts) == 1:
+        return (f"Dismissed here for this session only; the 08:00 email still withholds "
+                f"{ts[0]}'s Watch / Trim / Exit calls until the split is applied "
+                "(a stop breach is still emailed).")
+    return ("Dismissed here for this session only; the 08:00 email still withholds the "
+            f"Watch / Trim / Exit calls for {', '.join(ts)} until the split is applied "
+            "(a stop breach is still emailed).")
 
 
 def split_withheld_message(tickers: list[str]) -> str:

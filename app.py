@@ -351,6 +351,10 @@ from stock_analyzer.act_today_view import (
 from stock_analyzer import summary_view
 from stock_analyzer.signal_hysteresis import apply_hysteresis
 from stock_analyzer.split_detector import detect_portfolio_splits, split_withheld_message
+from stock_analyzer.split_detector import (
+    pending_flags as _split_pending_flags, dismissed_flags as _split_dismissed_flags,
+    dismissed_notice as _split_dismissed_notice, flagged_tickers as _split_flagged_tickers,
+)
 from stock_analyzer.macro_calendar import (
     build_macro_calendar,
     detect_macro_regime as detect_macro_regime_fred,
@@ -7213,15 +7217,32 @@ if page == "🏠 Home":
 
     # ── Stock split detection ─────────────────────────────────────────────────
     _sp_check_key = f"_split_check_{_today_et()}"
+    _sp_journal_unread = False     # True only on a run whose own check read no journal
+    _sp_local_flags = None         # that run's flags, never cached (see below)
     if _sp_check_key not in st.session_state:
-        _dismissed_sp = st.session_state.get("_dismissed_splits", set())
         with st.spinner("Checking for splits…"):
-            st.session_state[_sp_check_key] = detect_portfolio_splits(
+            # R5 C4 (SplitDetectorTwoPaths): the cache holds EVERY flag, journal-aware (the
+            # strict journal's SPLIT rows say which splits were already applied; None =
+            # unreadable keeps the old blind rule). The session-only Dismiss is applied at
+            # read time just below, so the "Dismissed here" line can name what the 08:00
+            # email still withholds. A journal-blind result is NOT cached all day: it is
+            # used for this run only and recomputed on the next, so a recovered journal is
+            # seen; meanwhile Apply is off (it could re-apply an already-applied split).
+            _sp_strict = _budget_strict_trades()
+            _sp_new = detect_portfolio_splits(
                 st.session_state.holdings_df,
                 st.session_state.get("_live_prices", {}),
-                dismissed=_dismissed_sp,
+                trades_df=_sp_strict,
             )
-    _pending_splits = st.session_state.get(_sp_check_key, [])
+            if _sp_strict is not None:
+                st.session_state[_sp_check_key] = _sp_new
+            else:
+                _sp_local_flags = _sp_new
+                _sp_journal_unread = True
+    _all_splits = (_sp_local_flags if _sp_local_flags is not None
+                   else st.session_state.get(_sp_check_key, []))
+    _dismissed_sp = st.session_state.get("_dismissed_splits", set())
+    _pending_splits = _split_pending_flags(_all_splits, _dismissed_sp)
     # SplitFlagApp (sell-cards Batch 3): the names Home's detector flags and the owner has
     # not dismissed. The Brief builds, the alerts annotation and the exit Challenge withhold
     # their deterioration signals (finding D1), as the 08:00 email does; the Act Today
@@ -7262,11 +7283,18 @@ if page == "🏠 Home":
                 f"</div></div>",
                 unsafe_allow_html=True,
             )
+            if _sp_journal_unread:
+                st.caption(
+                    "The trade journal couldn't be read, so the app can't confirm this split "
+                    "wasn't already applied. Apply is off until the journal can be read; the "
+                    "flag still holds back this name's Watch / Trim / Exit calls."
+                )
             _sp_c1, _sp_c2, _sp_c3 = st.columns([2, 2, 8])
             with _sp_c1:
                 if st.button(f"✅ Apply Adjustment", key=f"_sp_apply_{_sp_key}",
                              type="primary", width="stretch",
-                             disabled=st.session_state.get("_readonly", False),
+                             disabled=(st.session_state.get("_readonly", False)
+                                       or _sp_journal_unread),
                              help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else None):
                     _hdf = st.session_state.holdings_df.copy()
                     _mask = _hdf["Ticker"] == _sp["ticker"]
@@ -7329,13 +7357,13 @@ if page == "🏠 Home":
                     _dismissed = st.session_state.get("_dismissed_splits", set())
                     _dismissed.add(_sp_key)
                     st.session_state["_dismissed_splits"] = _dismissed
-                    # Remove from today's cache
-                    if _sp_check_key in st.session_state:
-                        st.session_state[_sp_check_key] = [
-                            s for s in st.session_state[_sp_check_key]
-                            if f"{s['ticker']}_{s['split_date']}" != _sp_key
-                        ]
                     st.rerun()
+        # Owner Q1 (2026-12-09): Dismiss stays session-only, so say what it does not do. The
+        # decision text lives in `split_detector.dismissed_notice` (plain text, no HTML).
+        _sp_dismissed_line = _split_dismissed_notice(
+            _split_dismissed_flags(_all_splits, _dismissed_sp))
+        if _sp_dismissed_line:
+            st.caption(_sp_dismissed_line)
 
     total_val   = port_df["Market Value"].sum()
     total_cost  = (port_df["Avg Cost"] * port_df["Shares"]).sum()
@@ -22490,6 +22518,26 @@ elif page == "🔗 Risk Analysis":
         # renders inactive tab content), so an unhandled exception here would
         # take out all five tabs including the Dashboard — a much larger blast
         # radius than the button-gated Outcome Range tab next door.
+        # R5 C4 (ForwardSimPeakSplit): the same split flags 🏠 Home withholds on (Home's cached
+        # list when Home ran this session, else the same journal-aware check, not cached here),
+        # minus the ones dismissed there. A failed check withholds nothing.
+        try:
+            _fs_sp_all = st.session_state.get(f"_split_check_{_today_et()}")
+            if not isinstance(_fs_sp_all, list):
+                _fs_sp_all = detect_portfolio_splits(
+                    st.session_state.holdings_df,
+                    st.session_state.get("_live_prices", {}),
+                    trades_df=_budget_strict_trades(),
+                )
+            _fs_split_flagged = _split_flagged_tickers(_split_pending_flags(
+                _fs_sp_all, st.session_state.get("_dismissed_splits", set())))
+        except Exception:      # noqa: BLE001 — diagnostic page, never break it
+            _fs_split_flagged = None
+        if _fs_split_flagged is None:
+            st.caption(
+                "The split check couldn't run, so a name with an unrecorded split may show "
+                "tiers built on a wrong cost basis."
+            )
         try:
             _fs_out = _fsim.simulate(
                 _fs_sc, port_df, held_data,
@@ -22501,6 +22549,7 @@ elif page == "🔗 Risk Analysis":
                 vix_level=_regime_inputs(None)["vix"],
                 fragility=st.session_state.get("_fragility_cache"),
                 portfolio_beta=_fs_beta,
+                split_flagged=_fs_split_flagged,
             )
             _fs_err = None
         except Exception as _fs_e:      # noqa: BLE001 — never break the page
@@ -22768,8 +22817,10 @@ elif page == "🔗 Risk Analysis":
                         else "no" if _fs_p["stop_breached"] is False
                         else "⚠️ no stop"
                     ),
-                    "Immediate": _fs_p[_fsim.TIER_DAY1] or "—",
-                    "Confirmed": _fs_p[_fsim.TIER_CONFIRMED] or "—",
+                    "Immediate": _fs_p[_fsim.TIER_DAY1] or (
+                        "withheld (split)" if _fs_p.get("split_withheld") else "—"),
+                    "Confirmed": _fs_p[_fsim.TIER_CONFIRMED] or (
+                        "withheld (split)" if _fs_p.get("split_withheld") else "—"),
                 } for _fs_p in _fs_out["positions"]]
                 st.dataframe(
                     pd.DataFrame(_fs_rows), width="stretch", hide_index=True
@@ -22784,6 +22835,9 @@ elif page == "🔗 Risk Analysis":
                       "gap (the same one that makes the Brief skip a mechanical SELL), so "
                       "the exit counts above UNDER-state what would happen."
                 )
+            if _fs_out["split_withheld"]:
+                # Visible suppression (CLAUDE.md): the tiers for these names are blank above.
+                st.warning(split_withheld_message(_fs_out["split_withheld"]))
             if _fs_out["uncovered"]:
                 st.caption(
                     "Not judged (insufficient price history for the trend line): "
@@ -49136,6 +49190,8 @@ When a ticker surfaces as a new position to initiate, the one thing you often al
 **"What you wrote at the time."** Expand any card to replay your own words from that trade — the thesis you typed at entry, the pre-mortem ("what would make me wrong") and the trigger price you committed to, why you deviated from a signal if you did, and the lesson you recorded at exit. If you tagged the buy with a situational read (Institutional Flow, Earnings Catalyst, Technical Read, Macro-News, Other), that tag shows up here too. It also shows the conditions you bought into: the macro regime, market tone, your portfolio size and beta that day. This is the only place in the app where your pre-mortem is put side by side with what actually happened.
 
 **When the journal has gaps, it says so.** A sell with no matching buy — from a rebaselined holding or history that pre-dates your imports — raises a visible banner and is left out of the totals rather than quietly producing a wrong number. A stock split inside a round trip is flagged too, because the per-share prices either side of it aren't comparable (the P&L figures still are).
+
+**Stock splits.** When a holding's cost looks 35% or more off its price and Yahoo lists a stock split for it in the last two years, 🏠 Home shows a **⚠️ Stock Split Detected** card with the before and after share count and cost. Until you press **✅ Apply Adjustment**, the app holds back that name's Watch / Trim / Exit calls on 🏠 Home and its Brief, in the 🛡️ Risk Analysis forward simulation and in the 08:00 email, because they would be built on the wrong cost; a stop breach on it still shows and is still emailed. Apply Adjustment fixes your shares and cost and records a split entry in your journal, and from then on that split no longer flags, even if the price later falls a long way. **Dismiss** hides the card on 🏠 Home for this session only, and Home says that the 08:00 email still holds the name's calls back. If your trade journal can't be read, the app can't tell whether you already applied the split, so the card shows with Apply Adjustment turned off until the journal can be read.
 
 **You don't have to go looking for it.** When a ticker you've traded before comes up, a one-line note appears on the **📋 Trade Plan** tab itself (and on **🚪 Exit Plan** when the verdict is a Sell), telling you how many round trips you've closed in that name, what they netted, and what your last exit price was against today's. It's deliberately **facts only** — a count and a number. It will never tell you whether your instinct in this name is good or bad, because that's a judgement about the decision you're in the middle of making, and it isn't the app's place to put its thumb on that scale.
 
