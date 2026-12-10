@@ -1142,9 +1142,13 @@ CREATE TABLE manual_stops (
     stop_price    NUMERIC NOT NULL CHECK (stop_price > 0),
     set_at        TIMESTAMPTZ DEFAULT now(),
     note          TEXT,
-    source_action TEXT       -- e.g. 'review_tighten_only' / 'review_trim_and_tighten' / 'manual'
+    source_action TEXT,      -- e.g. 'review_tighten_only' / 'review_trim_and_tighten' / 'manual'
+    split_adjusted_through DATE,     -- R5 C9c: ET ex-date of the latest split stop_price was adjusted for
+    split_adjusted_from    NUMERIC   -- R5 C9c: stop_price before that adjustment (audit); CHECK > 0 when set
 );
 ```
+
+**Split adjustment (R5 C9, 2026-12-10; DDL `docs/sql/manual-stops-split-adjusted.sql`):** a stop is in the share prices of the day it was set; `manual_stop_split` reads it in today's prices (every Yahoo split after the later of the ET date of `set_at` and `split_adjusted_through`, up to today), and `db.adjust_manual_stop_for_split` saves that with a compare-and-set from Apply Adjustment or Home's Save adjusted stop. `save_manual_stop` clears both columns.
 
 Backs the **Action Log** (recommend→act→log loop). When the user acts on a "raise stop" recommendation, the chosen level persists here and overrides the computed ATR/ratchet stop in `portfolio.build_portfolio_df(holdings, loaded_data, manual_stops=...)`. Helpers: `db.load_manual_stops()`, `db.save_manual_stop(ticker, stop_price, note, source_action)`, `db.clear_manual_stop(ticker)`. Override is **one-directional** — honoured only when ≥ the current computed stop (tighten-only). `db.save_holdings` symmetric-sweeps this table so a stop override is auto-cleared (orphan cleanup) when a ticker's shares drop to 0; the sweep is wrapped in its own try so a missing table never blocks a holdings save.
 

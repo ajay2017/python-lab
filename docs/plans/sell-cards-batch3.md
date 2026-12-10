@@ -1,5 +1,7 @@
 # Sell cards: one per name, right size — Batch 3 plan (decision-leak sweep 2026-11-28)
 
+**Status (2026-12-10):** its split residuals (SplitDetectorTwoPaths, HeadlessBriefSplit, ForwardSimPeakSplit tier leg) shipped with R5 lane B `51211c1f`; LadderPeakJournal closed by R5 C7 measurement.
+
 **Status (2026-12-09 tidy):** SHIPPED 2026-11-29 (`07b45657`); docs/shipped-log.md 2026-11-29 ("Sell cards: one per name, right size").
 
 **Status:** DESIGNED 2026-11-28 (Opus planner, `claude-opus-5-5`, verdict **PROCEED WITH CHANGES**). Build after Batch 1, because the broker-only email section plugs into Batch 1's new send decision. **Owner took every default U1–U10 on 2026-11-29** (as listed below). Also fold in ProtectiveEmailTidy (1)–(3) and (9) from the Batch 1 review (`docs/bug-register.md`). One commit, Build = implementer, Opus review, with the review prompt split by item. Source: `docs/reviews/2026-11-28-decision-leak-sweep.md` Batch 3; owner ruling 7 (2026-11-28): a deterioration EXIT beats a Sell signal on the same name, and the Sell reason rides on it.
