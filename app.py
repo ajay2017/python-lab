@@ -1844,7 +1844,7 @@ def _render_stop_ladder(r: dict, holding: dict, price: float,
         _mk = [dict(label="Avg cost", role="your average cost", px=avg_cost,
                     color="#9ca3af", active=False, dim=False)]
         _colors = {"entry": "#f59e0b", "trailing": "#3b82f6", "ratchet": "#a78bfa",
-                   "saved": "#06b6d4"}
+                   "saved": "#06b6d4", "carried": "#f472b6"}
         for _row in _rows:
             _hit = (not _manual) and abs(_row["value"] - _active) < 0.005
             _mk.append(dict(label=_row["label"], role=_row["text"], px=_row["value"],
@@ -1904,15 +1904,16 @@ def _render_stop_ladder(r: dict, holding: dict, price: float,
         # No automatic stop at all (a new listing under HELD_STOP_MIN_BARS sessions; only
         # a manual stop reaches here): don't describe an automatic stop that doesn't exist.
         _no_auto = _basis == "unavailable"
-        _lines = [] if _no_auto else [
-            "Your automatic stop is the **highest** of up to three parts. Each part is built "
-            "from completed trading days only, so today's price can't move it:",
-        ]
+        # R5 C6: the header names the carried stop when one is listed (held_stop_view.explainer_intro)
+        _intro = _held_stop_view.explainer_intro(h, _rows)
+        _lines = [] if (_no_auto or not _intro["header"]) else [_intro["header"]]
         for _row in _rows:
             _lines.append(f"- **{_row['label']} \\${_row['value']:.2f}** — {_row['text']}")
         if any(_r["kind"] == "saved" for _r in _rows):
             _lines.append("The saved stop is listed as well because it is higher than today's "
                           "figure; your automatic stop is held at it.")
+        if _intro["carried"]:
+            _lines.append(_intro["carried"])
         if not _no_auto:
             _lines.append(
                 "A part is missing when it doesn't apply yet (the trailing part starts at the stop's "
@@ -6579,7 +6580,7 @@ if page == "🏠 Home":
             st.session_state["_home_dock_digest"] = None
         _stamp_coord(["_home_dock_digest"])
 
-    # The ⚠️ Notices tab's 17 `_alert_ph_*` placeholders are declared in the
+    # The ⚠️ Notices tab's 18 `_alert_ph_*` placeholders are declared in the
     # module-level dock above (see the comment there for why they are declared
     # ahead of Home's code and what is deliberately NOT routed to them).
 
