@@ -88,9 +88,10 @@ from typing import Callable
 
 import pandas as pd
 
-from stock_analyzer.beta_repair import expected_beta_after_trim
+from stock_analyzer import beta_trim_size
 from stock_analyzer.sector_trim_size import cash_trim_dollars
 from stock_analyzer.constants import (
+    BETA_TRIM_MAX_FRACTION,
     PORTFOLIO_BETA_ELEVATED,
     REBALANCE_TRIM_PNL_PCT,
     SECTOR_ELEVATED,
@@ -100,7 +101,7 @@ from stock_analyzer.constants import (
     WEAK_CONVICTION_SCORE,
 )
 from stock_analyzer.portfolio import diversification_recommendations, rebalance_actions
-from stock_analyzer.trim_sizing import earnings_days_by_ticker
+from stock_analyzer.trim_sizing import earnings_days_by_ticker, exact_shares
 
 _SOURCE = "cron"
 
@@ -214,9 +215,11 @@ def _bought_today_tickers(trades_df, today: date) -> "set[str]":
 
 
 def _beta_tr_map(port_df, held_data: dict) -> "dict[str, dict]":
-    """Per-ticker {beta, weight, market_value} — reproduces risk_advisor.py's
-    `tr_map` construction (beta/weight/market-value legs only; this module
-    doesn't need the other risk_advisor fields)."""
+    """Per-ticker {beta, weight, market_value, price, shares} — reproduces
+    risk_advisor.py's `tr_map` construction (the beta / weight / market-value legs
+    and the price / share count the beta trim is sized on; this module doesn't need
+    the other risk_advisor fields). `price` is None when unusable (the card reads
+    that as 0.0); `shares` is `trim_sizing.exact_shares(row)` (0.0 = unknown)."""
     m: "dict[str, dict]" = {}
     if port_df is None or getattr(port_df, "empty", True):
         return m
@@ -232,6 +235,8 @@ def _beta_tr_map(port_df, held_data: dict) -> "dict[str, dict]":
             "beta":         _safe_float(rm.get("beta")),
             "weight":       _safe_float(row.get("Weight (%)")) or 0.0,
             "market_value": _safe_float(row.get("Market Value")) or 0.0,
+            "price":        _safe_float(row.get("Price")),
+            "shares":       exact_shares(row),
         }
     return m
 
@@ -241,9 +246,10 @@ def _build_beta_trim_row(
 ) -> "dict | None":
     """Reproduces risk_advisor.py's beta-card trim pick (R4 C1: walk ALL contributors
     in b*w order; skip a name whose own beta is at or below the book's, unrounded;
-    skip a same-day BUY; pick the first remaining name), then the 50% trim and
-    `expected_beta_after_trim` for the predicted new beta — WITHOUT importing
-    risk_advisor.py.
+    skip a same-day BUY; pick the first remaining name), then the card's own sized trim
+    (`beta_trim_size.size`, shared with the card: the smaller of BETA_TRIM_MAX_FRACTION
+    and the target-reaching whole-share sale; R6 C3) for the predicted new beta and the
+    whole-share dollars — WITHOUT importing risk_advisor.py.
 
     Only fires when the live card itself would fire (beta > PORTFOLIO_
     BETA_ELEVATED, i.e. `beta_priority` HIGH/MEDIUM) and at least one
@@ -264,7 +270,8 @@ def _build_beta_trim_row(
         if b is not None and b > 0 and w > 0:
             contribs.append({
                 "ticker": t, "beta": b, "weight": w,
-                "market_value": tr["market_value"], "_contrib": b * w / 100,
+                "market_value": tr["market_value"], "price": tr["price"],
+                "shares": tr["shares"], "_contrib": b * w / 100,
             })
     if not contribs:
         return None
@@ -282,19 +289,19 @@ def _build_beta_trim_row(
     if trim_row is None:
         return None
 
-    tw = trim_row["weight"] / 100
-    tb = trim_row["beta"]
-    tf = 0.50   # trim fraction not yet the sized trim (BetaTrimOvershoot); register R6 RecEventsBetaTrimFraction
-    if tw * tf > 0.999:
-        new_beta = beta
-    else:
-        new_beta = expected_beta_after_trim(
-            current_beta=beta, book_fraction_sold=tw * tf, position_beta=tb,
-        )
-        if new_beta is None:
-            new_beta = beta
-    new_beta = round(max(float(new_beta), 0.3), 2)
-    trim_dollar = round(trim_row["market_value"] * tf)
+    # pv on Home's total_val basis (the card's own portfolio_value): the book's market value.
+    try:
+        pv = float(port_df["Market Value"].sum())
+    except Exception:
+        pv = 0.0
+    if not (pv > 0):        # also NaN: the card itself returns offline (no recs) without a value
+        return None
+    sz = beta_trim_size.size(
+        beta, pv, PORTFOLIO_BETA_ELEVATED, trim_row["beta"], trim_row["market_value"],
+        trim_row["weight"], trim_row["price"], trim_row["shares"], BETA_TRIM_MAX_FRACTION,
+    )
+    new_beta = sz["new_beta"]
+    trim_dollar = sz["trim_dollar"]
 
     return {
         "rec_type":               "beta_trim",
@@ -410,9 +417,10 @@ def _build_single_name_conc_rows(
     `_bought_today_tickers`.
 
     A row is skipped when the excess is under one share (a positive Price and
-    `int(excess_dollar / price) == 0`): the live card then shows no trim, so
-    there is no call to record (2026-10-23). A missing / non-positive price
-    keeps the row.
+    `floor(excess_pp / 100 * pv / price + 1e-9) == 0`, the card's own rule,
+    `concentration_recs.py`'s `_trim_shares`, on the UNROUNDED excess; R6 C3): the live
+    card then shows no trim, so there is no call to record (2026-10-23). A missing /
+    non-positive price keeps the row.
     """
     if port_df is None or getattr(port_df, "empty", True):
         return []
@@ -446,7 +454,9 @@ def _build_single_name_conc_rows(
             continue
         excess_pp = w - SINGLE_NAME_CEILING
         _px = _safe_float(row.get("Price"))
-        if _px and _px > 0 and int(round(excess_pp / 100.0 * pv) / _px) == 0:
+        # the card's floor on the unrounded excess (the rounded dollars can read one share
+        # short or long at the boundary: 2 sh @ $271.10)
+        if _px and _px > 0 and math.floor(excess_pp / 100.0 * pv / _px + 1e-9) == 0:
             continue
         rows.append({
             "rec_type":               "single_name_concentration",

@@ -1,0 +1,658 @@
+{
+ "book_frac_over_0_999_by_weight": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 1000.0,
+    "new_beta_after": 1.36,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 500,
+    "within_position": false
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming 50% of **HIGH** reduces portfolio beta from 1.36 to **1.36** — saving ≈$0 in a 10% correction and ≈$0 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell 50% of **HIGH** (≈$500): portfolio beta drops **1.36 → 1.36** (saving ≈$0 in a 10% correction). Reaching the full 1.3 target needs more than HIGH alone can supply — a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 5.0,
+    "label": "β 2.00  ·  250.0% of portfolio",
+    "market_value": 1000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 250.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": null,
+  "type": "beta"
+ },
+ "cap_inclusive_exactly_floored_cap_shares": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 17143.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 8572,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈50% of **HIGH** reduces portfolio beta from 1.36 to **1.30** (the 1.3 target) — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈50% of **HIGH** (5 sh, ≈$8,572): portfolio beta drops **1.36 → 1.30**, reaching the 1.3 target (saving ≈$600 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.34286,
+    "label": "β 2.00  ·  17.1% of portfolio",
+    "market_value": 17143.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 17.143
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 5,
+  "type": "beta"
+ },
+ "cap_judged_on_whole_shares": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 18131.871153846154,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.45454545454545453,
+    "ticker": "HIGH",
+    "trim_dollars": 8242,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈45% of **HIGH** reduces portfolio beta from 1.36 to **just above 1.3** — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈45% of **HIGH** (5 sh, ≈$8,242): portfolio beta drops **1.36 → just above 1.3** (saving ≈$600 in a 10% correction). Trimming further into **HIGH** — selling 6 sh (≈$9,890, ≈55% of the position) in total — would reach the full 1.3 target on its own. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.3626374230769231,
+    "label": "β 2.00  ·  18.1% of portfolio",
+    "market_value": 18131.871153846154,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 18.131871153846156
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 5,
+  "type": "beta"
+ },
+ "fractional_shares_capped": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 12500.0,
+    "new_beta_after": 1.32,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.48,
+    "ticker": "HIGH",
+    "trim_dollars": 6000,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈48% of **HIGH** reduces portfolio beta from 1.36 to **1.32** — saving ≈$400 in a 10% correction and ≈$800 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈48% of **HIGH** (6 sh, ≈$6,000): portfolio beta drops **1.36 → 1.32** (saving ≈$400 in a 10% correction). Trimming further into **HIGH** — selling 9 sh (≈$9,000, ≈72% of the position) in total — would reach the full 1.3 target on its own. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.25,
+    "label": "β 2.00  ·  12.5% of portfolio",
+    "market_value": 12500.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 12.5
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 6,
+  "type": "beta"
+ },
+ "high_priority_beta": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 31818.18,
+    "market_value": 40000.0,
+    "new_beta_after": 1.46,
+    "position_beta": 2.4,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 20000,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈50% of **HIGH** reduces portfolio beta from 1.65 to **1.46** — saving ≈$1,900 in a 10% correction and ≈$3,800 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$3,500 / ≈$7,000 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "HIGH",
+  "problem": "Your portfolio moves **1.65× the S&P 500**. In a 10% market correction you'd lose approximately **$16,500** versus **$10,000** for a market-weight index fund — **$3,500 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$7,000**.",
+  "recommendation": "Sell ≈50% of **HIGH** (400 sh, ≈$20,000): portfolio beta drops **1.65 → 1.46** (saving ≈$1,900 in a 10% correction). Trimming further into **HIGH** — selling 637 sh (≈$31,850, ≈80% of the position) in total — would reach the full 1.3 target on its own. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.40). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.96,
+    "label": "β 2.40  ·  40.0% of portfolio",
+    "market_value": 40000.0,
+    "ticker": "HIGH",
+    "value": 2.4,
+    "weight": 40.0
+   }
+  ],
+  "title": "Portfolio Beta 1.65 — Amplifying Market Risk",
+  "trim_shares": 400,
+  "type": "beta"
+ },
+ "needs_more_than_held_whole_position": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 8654.64776699029,
+    "new_beta_after": 1.33,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.4807692307692307,
+    "ticker": "HIGH",
+    "trim_dollars": 4161,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈48% of **HIGH** reduces portfolio beta from 1.36 to **1.33** — saving ≈$300 in a 10% correction and ≈$600 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈48% of **HIGH** (5 sh, ≈$4,161): portfolio beta drops **1.36 → 1.33** (saving ≈$300 in a 10% correction). Trimming further into **HIGH** — selling all 10.4 sh (≈$8,655, 100% of the position) in total — would reach the full 1.3 target on its own. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.17309295533980582,
+    "label": "β 2.00  ·  8.7% of portfolio",
+    "market_value": 8654.64776699029,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 8.65464776699029
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 5,
+  "type": "beta"
+ },
+ "no_price_capped_by_weight": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 1000.0,
+    "new_beta_after": 1.36,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 500,
+    "within_position": false
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming 50% of **HIGH** reduces portfolio beta from 1.36 to **1.36** — saving ≈$0 in a 10% correction and ≈$0 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell 50% of **HIGH** (≈$500): portfolio beta drops **1.36 → 1.36** (saving ≈$0 in a 10% correction). Reaching the full 1.3 target needs more than HIGH alone can supply — a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.02,
+    "label": "β 2.00  ·  1.0% of portfolio",
+    "market_value": 1000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 1.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": null,
+  "type": "beta"
+ },
+ "no_price_nan_to_target_by_dollars": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 20000.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.4285715,
+    "ticker": "HIGH",
+    "trim_dollars": 8571,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈43% of **HIGH** reduces portfolio beta from 1.36 to **1.30** (the 1.3 target) — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈43% of **HIGH** (≈$8,571): portfolio beta drops **1.36 → 1.30**, reaching the 1.3 target (saving ≈$600 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.4,
+    "label": "β 2.00  ·  20.0% of portfolio",
+    "market_value": 20000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 20.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": null,
+  "type": "beta"
+ },
+ "no_price_zero_to_target_by_dollars": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 20000.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.4285715,
+    "ticker": "HIGH",
+    "trim_dollars": 8571,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈43% of **HIGH** reduces portfolio beta from 1.36 to **1.30** (the 1.3 target) — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈43% of **HIGH** (≈$8,571): portfolio beta drops **1.36 → 1.30**, reaching the 1.3 target (saving ≈$600 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.4,
+    "label": "β 2.00  ·  20.0% of portfolio",
+    "market_value": 20000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 20.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": null,
+  "type": "beta"
+ },
+ "one_share_over_the_cap": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 17142.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 8571,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈50% of **HIGH** reduces portfolio beta from 1.36 to **just above 1.3** — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈50% of **HIGH** (5 sh, ≈$8,571): portfolio beta drops **1.36 → just above 1.3** (saving ≈$600 in a 10% correction). Trimming further into **HIGH** — selling 6 sh (≈$10,285, ≈60% of the position) in total — would reach the full 1.3 target on its own. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.34284,
+    "label": "β 2.00  ·  17.1% of portfolio",
+    "market_value": 17142.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 17.142
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 5,
+  "type": "beta"
+ },
+ "round_up_to_target": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 20000.0,
+    "new_beta_after": 1.29,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 10000,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈50% of **HIGH** reduces portfolio beta from 1.36 to **1.29** (the 1.3 target) — saving ≈$700 in a 10% correction and ≈$1,400 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈50% of **HIGH** (5 sh, ≈$10,000): portfolio beta drops **1.36 → 1.29**, reaching the 1.3 target (saving ≈$700 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.4,
+    "label": "β 2.00  ·  20.0% of portfolio",
+    "market_value": 20000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 20.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 5,
+  "type": "beta"
+ },
+ "shares_unknown_dear_share_capped": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 12000.0,
+    "new_beta_after": 1.32,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 6000,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈50% of **HIGH** reduces portfolio beta from 1.36 to **1.32** — saving ≈$400 in a 10% correction and ≈$800 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈50% of **HIGH** (1 sh, ≈$6,000): portfolio beta drops **1.36 → 1.32** (saving ≈$400 in a 10% correction). Trimming further into **HIGH** — selling 2 sh (≈$12,000, ≈100% of the position) in total — would reach the full 1.3 target on its own. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.24,
+    "label": "β 2.00  ·  12.0% of portfolio",
+    "market_value": 12000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 12.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 1,
+  "type": "beta"
+ },
+ "shares_unknown_sub_share": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 100.0,
+    "new_beta_after": 1.36,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 50,
+    "within_position": false
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming 50% of **HIGH** reduces portfolio beta from 1.36 to **1.36** — saving ≈$0 in a 10% correction and ≈$0 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell 50% of **HIGH** (≈$50): portfolio beta drops **1.36 → 1.36** (saving ≈$0 in a 10% correction). Reaching the full 1.3 target needs more than HIGH alone can supply — a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.002,
+    "label": "β 2.00  ·  0.1% of portfolio",
+    "market_value": 100.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 0.1
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 0,
+  "type": "beta"
+ },
+ "shares_unknown_to_target": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 20000.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.43,
+    "ticker": "HIGH",
+    "trim_dollars": 8600,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈43% of **HIGH** reduces portfolio beta from 1.36 to **1.30** (the 1.3 target) — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈43% of **HIGH** (172 sh, ≈$8,600): portfolio beta drops **1.36 → 1.30**, reaching the 1.3 target (saving ≈$600 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.4,
+    "label": "β 2.00  ·  20.0% of portfolio",
+    "market_value": 20000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 20.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 172,
+  "type": "beta"
+ },
+ "sub_share_position_known_shares": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 50.0,
+    "new_beta_after": 1.36,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 25,
+    "within_position": false
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming 50% of **HIGH** reduces portfolio beta from 1.36 to **1.36** — saving ≈$0 in a 10% correction and ≈$0 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell 50% of **HIGH** (≈$25): portfolio beta drops **1.36 → 1.36** (saving ≈$0 in a 10% correction). Reaching the full 1.3 target needs more than HIGH alone can supply — a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.001,
+    "label": "β 2.00  ·  0.1% of portfolio",
+    "market_value": 50.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 0.05
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 0,
+  "type": "beta"
+ },
+ "target_unreachable_within_position": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 1000.0,
+    "new_beta_after": 1.36,
+    "position_beta": 2.0,
+    "reaches_target": false,
+    "sell_fraction": 0.5,
+    "ticker": "HIGH",
+    "trim_dollars": 500,
+    "within_position": false
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈50% of **HIGH** reduces portfolio beta from 1.36 to **1.36** — saving ≈$0 in a 10% correction and ≈$0 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈50% of **HIGH** (5 sh, ≈$500): portfolio beta drops **1.36 → 1.36** (saving ≈$0 in a 10% correction). Reaching the full 1.3 target needs more than HIGH alone can supply — a second high-beta position would need trimming too. A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.02,
+    "label": "β 2.00  ·  1.0% of portfolio",
+    "market_value": 1000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 1.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 5,
+  "type": "beta"
+ },
+ "to_target_inside_cap": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 20000.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.43,
+    "ticker": "HIGH",
+    "trim_dollars": 8600,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈43% of **HIGH** reduces portfolio beta from 1.36 to **1.30** (the 1.3 target) — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈43% of **HIGH** (172 sh, ≈$8,600): portfolio beta drops **1.36 → 1.30**, reaching the 1.3 target (saving ≈$600 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.4,
+    "label": "β 2.00  ·  20.0% of portfolio",
+    "market_value": 20000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 20.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 172,
+  "type": "beta"
+ },
+ "two_names_picks_top_contributor": {
+  "beta_levers": {
+   "target": 1.3,
+   "trim": {
+    "dollars_to_target": 8571.43,
+    "market_value": 20000.0,
+    "new_beta_after": 1.3,
+    "position_beta": 2.0,
+    "reaches_target": true,
+    "sell_fraction": 0.43,
+    "ticker": "HIGH",
+    "trim_dollars": 8600,
+    "within_position": true
+   }
+  },
+  "beta_trim_excluded_recent": [],
+  "expected_outcome": "Trimming ≈43% of **HIGH** reduces portfolio beta from 1.36 to **1.30** (the 1.3 target) — saving ≈$600 in a 10% correction and ≈$1,200 in a 20% bear market. Full reduction to target 1.3 eliminates ≈$600 / ≈$1,200 of extra loss in 10% / 20% corrections.",
+  "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta — it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility.",
+  "priority": "MEDIUM",
+  "problem": "Your portfolio moves **1.36× the S&P 500**. In a 10% market correction you'd lose approximately **$13,600** versus **$10,000** for a market-weight index fund — **$600 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$1,200**.",
+  "recommendation": "Sell ≈43% of **HIGH** (172 sh, ≈$8,600): portfolio beta drops **1.36 → 1.30**, reaching the 1.3 target (saving ≈$600 in a 10% correction). A cash-funded add of a defensive name reaches the same target only with substantially more new capital than a trim needs, since it dilutes the book rather than removing the source of the excess beta directly.",
+  "root_cause": "Highest weighted-beta contributors: **HIGH** (β 2.00)  ·  **OTHER** (β 1.50). High-beta names dominate the book, amplifying both rallies and corrections.",
+  "root_tickers": [
+   {
+    "_contrib": 0.4,
+    "label": "β 2.00  ·  20.0% of portfolio",
+    "market_value": 20000.0,
+    "ticker": "HIGH",
+    "value": 2.0,
+    "weight": 20.0
+   },
+   {
+    "_contrib": 0.015,
+    "label": "β 1.50  ·  1.0% of portfolio",
+    "market_value": 1000.0,
+    "ticker": "OTHER",
+    "value": 1.5,
+    "weight": 1.0
+   }
+  ],
+  "title": "Portfolio Beta 1.36 — Amplifying Market Risk",
+  "trim_shares": 172,
+  "type": "beta"
+ }
+}

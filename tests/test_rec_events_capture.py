@@ -22,6 +22,7 @@ import pytest
 
 from stock_analyzer import rec_events_capture as rec
 from stock_analyzer.constants import (
+    BETA_TRIM_MAX_FRACTION,
     PORTFOLIO_BETA_ELEVATED,
     REBALANCE_TRIM_PNL_PCT,
     SECTOR_ELEVATED,
@@ -142,7 +143,9 @@ def test_beta_trim_fires_above_elevated_and_picks_top_contributor():
     assert row["metric_before"] == pytest.approx(port_risk["beta"])
     assert row["metric_predicted_after"] is not None
     assert row["metric_predicted_after"] < row["metric_before"]
-    assert row["rec_dollars"] == pytest.approx(20000.0 * 0.5)
+    # The target is out of reach here, so the trim is capped by weight at the per-name cap
+    # (the card's capped trim), not the old flat 50% prediction (R6 C3).
+    assert row["rec_dollars"] == pytest.approx(20000.0 * BETA_TRIM_MAX_FRACTION)
     assert row["fired_date"] == FIRED_DATE.isoformat()
     assert row["source"] == "cron"
 
@@ -577,8 +580,8 @@ def test_beta_trim_failure_never_blanks_rebal_trim_or_diversify_add(monkeypatch)
     monkeypatch.setattr(rec, "diversification_recommendations", lambda *a, **kw: [
         {"type": "ADD", "sector": "Energy", "candidates": ["XOM"]},
     ])
-    monkeypatch.setattr(rec, "expected_beta_after_trim",
-                         lambda **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(rec.beta_trim_size, "size",
+                         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
     port_risk = {"beta": PORTFOLIO_BETA_ELEVATED + 0.5}
     rows = rec.build_rec_event_rows(
         FIRED_DATE, _beta_port_df(), port_risk, _beta_held_data(), None,

@@ -1400,6 +1400,10 @@ _GATE_FILES = {
     # in today's share prices on every surface; a wrong call shows a false breach (a pre-split
     # stop twice too high) or cuts a stop that was typed after the split.
     "stock_analyzer/manual_stop_split.py",
+    # Added 2026-12-10 (R6 C3, RecEventsBetaTrimFraction): the beta-trim sizing (to-target vs the
+    # per-name cap, whole shares, predicted beta) shared by the live 🔧 beta card and its rec_events
+    # history row; a wrong call sizes the sale wrong on the card or records a sale the card never asked for.
+    "stock_analyzer/beta_trim_size.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy
