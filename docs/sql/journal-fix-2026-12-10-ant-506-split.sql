@@ -5,7 +5,9 @@
 -- owner's 🧾 Journal vs Robinhood page (#506 "matches 5 Robinhood fills"), the
 -- owner's read-only queries Q1 / Q2 and Robinhood's ANT history screenshot,
 -- all 2026-12-10. Opus planner: PROCEED WITH CHANGES (every change adopted
--- below); Opus review: see the commit.
+-- below); Opus review: see the commit. The held_stop_carry re-key (12-11,
+-- owner's choice): Opus planner PROCEED WITH CHANGES (adopted), Opus reviewer
+-- SHIP.
 --
 -- Why:
 --   #506 is one journal row, BUY 17 @ 104.36 at Fri 11-20 09:49 ET (logged
@@ -54,14 +56,17 @@
 -- What does NOT change (planner + reviewer, 2026-12-10): ANT's computed held
 --   stop (the entry leg is dropped either way; same ratchet and trailing
 --   legs); no held_stop_floors row can exist yet (guarded). Nothing keys on
---   the first-buy date for young listings. ANT's SAVED stop is unchanged only
---   if no held_stop_carry row exists yet (STEP 0e: no 'C' row), which holds
---   until the 12-11 EOD run writes ANT's first one. The carry row's key is the
---   all-time (count, max id) of ANT's BUY / SPLIT rows (held_stop_carry.py
---   journal_buy_sig); this change moves both, so a saved carry row would
---   lapse: ANT's stop would fall back to that day's computed level, which can
---   be lower, and the ratchet saved since the first carry row would be lost.
---   On a young listing that carry is exactly what floors the stop.
+--   the first-buy date for young listings. ANT's SAVED stop (held_stop_carry,
+--   written from the 12-11 EOD run on): its key is the all-time (count, max
+--   id) of ANT's BUY / SPLIT rows (held_stop_carry.py journal_buy_sig) plus
+--   the average cost to the cent. This change moves the (count, max id), which
+--   alone would lapse the saved row: ANT's stop would fall back to that day's
+--   computed level, which can be lower, losing the ratchet the carry saved
+--   (on a young listing the carry is what floors the stop). So the DO block
+--   re-keys the row in the same transaction (guard 5b, step 6b; owner
+--   2026-12-11): only a row carrying today's exact fingerprint, moved to the
+--   new one; its stop, dates, basis and average cost are left as written. The
+--   average cost stays 103.79 at the cent (below), so it doesn't lapse either.
 -- What DOES change: realized P&L by cents (the Rebuild: #509 SELL 15 @ 79.86
 --   about -367.50 -> -367.46, average 1,774.08 / 17 = 104.3576 instead of
 --   104.36; #524 by about half a cent; ANT's holding average cost about
@@ -86,24 +91,29 @@
 --   12-22: the 11-19 row stays in the repair's 35-day lookback only through the
 --   12-24 EOD run.
 --   a. STEP 0, 0b, 0c, 0d, 0e, 0f: run each, send the output. The lead checks
---      0e before c. Best case: ant_late empty everywhere and no 'C' row: apply
---      the same evening. Any 'C' row (already there, or there after waiting
---      for the next EOD run because the 12-10 row lists the BUY 2 @ 116 as
---      late: the repair must fix that row first) means applying would end
---      ANT's saved stop (see "What does NOT change"): the lead brings you
---      that choice, and the DO block is not run without your explicit OK.
+--      0e before c: ant_late must be empty on every row. On 12-11 the 12-10
+--      row listed #537 (the BUY 2 @ 116, timed 15:58, entered after that
+--      row's read), so the run waits for the 12-11 EOD to repair that row,
+--      then 0e is re-run: expect ant_late empty and one 'C' row (re-keyed by
+--      the DO block; see "What does NOT change").
 --   b. In 📒 Trade Journal, open "⚠️ Fix drift between trades and holdings",
 --      click "Run rebuild now" (preview only, writes nothing), note any SELL
 --      it already lists. Don't apply.
 --   c. The DO block: expect "Success. No rows returned". An error changes
 --      nothing: send its message. If guard 7 names a date other than 11-19,
 --      don't retry; send it.
---   d. VERIFY 1: send.
+--   d. VERIFY 1 and VERIFY 1b: send. Then, in the app, click the sidebar's
+--      "🔄 Refresh All Data" (the app keeps ANT's saved stop row for the
+--      whole ET day, so until then it would read the old fingerprint and
+--      show "A carried stop ... wasn't used because your trades in this
+--      position changed since then"). Within a few minutes, or after step
+--      e's Ctrl+F5, ANT shows no such line.
+--      Don't start a manual EOD run that evening.
 --   e. Repeat step b's preview. Expect one new correction: #509 about -367.50
 --      -> -367.46 (#524 moves by about half a cent, under the preview's 0.01
 --      threshold, so it most likely isn't listed); nothing else beyond step
 --      b's list; holdings as STEP 0c. Then "✅ Apply rebuild", then Ctrl+F5.
---   f. VERIFY 2: send.
+--   f. VERIFY 2 and VERIFY 2b: send.
 --      Until the next EOD run, the 11-19 account row reads stale and the app
 --      leaves it out of account history ("left out"): expected, not a fault.
 --   g. After the next EOD run (17:00 ET or later; the Sunday debrief pre-step
@@ -170,8 +180,9 @@ select snapshot_date, journal_max_trade_id, book_positions is not null as has_bo
 -- STEP 0e (read-only; run alone and SAVE): is any ANT trade already late for
 -- a recent account row (the repair's rule: id above the row's max AND within
 -- its cutoff), and do held-stop rows exist? Expect ant_late empty on every
--- row, no 'F' row, and no 'C' row before the 12-11 EOD run (ANT's first
--- automatic stop writes one). Step a says what to do otherwise.
+-- row and no 'F' row. A 'C' row (ANT's saved stop, from the 12-11 EOD run on)
+-- shows as_of, max id, count, average cost, stop and basis / binding: the DO
+-- block re-keys it. Step a says what to do otherwise.
 select 'A' as k, a.snapshot_date::text as d, a.journal_max_trade_id::text as max_id,
        (a.cash_as_of at time zone 'America/New_York')::text as cash_as_of_et,
        a.book_positions->'ANT'->>'shares' as ant_book,
@@ -189,7 +200,8 @@ union all
 select 'F', episode_start::text, null, null, null, null
   from public.held_stop_floors where upper(ticker) = 'ANT'
 union all
-select 'C', ticker, null, null, null, null
+select 'C', as_of::text, journal_buy_max_id::text, 'count ' || journal_buy_count,
+       avg_cost::text, 'stop ' || stop || ' ' || source_basis || ' / ' || binding
   from public.held_stop_carry where upper(ticker) = 'ANT'
  order by 1, 2;
 
@@ -233,6 +245,8 @@ declare
     v_max   bigint;
     v_ids   text;
     v_dates text;
+    v_carry int;
+    v_cnt0  bigint; v_max0 bigint; v_cnt1 bigint; v_max1 bigint;
     v_low   numeric; v_replay numeric; v_delta numeric;
 begin
     -- 1. #506 still holds exactly STEP 0's values, unlinked
@@ -359,6 +373,38 @@ begin
     if n <> 0 then
         raise exception '% account row(s) from 11-19 on have provenance but no book_positions: not applying', n; end if;
 
+    -- 5b. ANT's saved held stop (held_stop_carry), if any, must carry today's
+    --     journal fingerprint: (count, max id) of ANT's BUY / SPLIT rows, as
+    --     held_stop_carry.journal_buy_sig counts them. Step 6b moves it onto the
+    --     new rows' fingerprint, so the split doesn't lapse the saved stop (owner
+    --     2026-12-11). A row that doesn't match is already lapsed: never revived.
+    select count(*), max(id) into v_cnt0, v_max0
+      from public.trades
+     where upper(btrim(ticker)) = 'ANT'
+       and (upper(action) like '%BUY%' or upper(action) like '%SPLIT%');
+    select count(*) into v_carry from public.held_stop_carry where ticker = 'ANT';
+    if v_carry > 0 then
+        select count(*) into n from public.held_stop_carry
+         where ticker = 'ANT' and journal_buy_count = v_cnt0 and journal_buy_max_id = v_max0;
+        if n <> 1 then
+            raise exception 'ANT''s saved stop row does not carry today''s journal fingerprint (count %, max id %): not applying (tell the lead)', v_cnt0, v_max0; end if;
+    end if;
+
+    -- 5c. on a weekday, today's EOD lane has finished OK. The EOD reads trades
+    --     and the carry at its start and upserts the carry at its end, so a
+    --     run that overlaps it would put the old fingerprint back (a lapse on
+    --     Monday). cron_runner._record_heartbeat writes the lane's heartbeat at
+    --     the END of the run, so a row dated today proves it is over (its
+    --     last_run_at holds the lane's START time: compare the ET date only).
+    if extract(isodow from (now() at time zone 'America/New_York')) between 1 and 5 then
+        select count(*) into n from public.cron_heartbeat
+         where lane = 'eod' and status = 'ok'
+           and (last_run_at at time zone 'America/New_York')::date
+               = (now() at time zone 'America/New_York')::date;
+        if n <> 1 then
+            raise exception 'today''s EOD run has not finished OK (cron_heartbeat eod): if it is still running, wait, re-run STEP 0e, then run this again; if its status reads failed, send it to the lead'; end if;
+    end if;
+
     -- 6. the change: five fills, oldest first; owner-written fields on the latest
     insert into public.trades (ticker, action, shares, price, traded_at, broker_txn_id,
                                fill_time_typed, trigger_type, asset_type, notes)
@@ -392,6 +438,24 @@ begin
       from public.trades where id = 506;
 
     delete from public.trades where id = 506;
+
+    -- 6b. re-key ANT's saved stop row to the new fingerprint (four more BUY
+    --     rows, a new max id); its stop, dates, basis and average cost stay
+    --     as the EOD wrote them (the split leaves ANT's computed stop and its
+    --     average cost to the cent unchanged)
+    select count(*), max(id) into v_cnt1, v_max1
+      from public.trades
+     where upper(btrim(ticker)) = 'ANT'
+       and (upper(action) like '%BUY%' or upper(action) like '%SPLIT%');
+    if v_cnt1 <> v_cnt0 + 4 or v_max1 <= v_max0 then
+        raise exception 'ANT BUY / SPLIT fingerprint went (%, %) -> (%, %), not 4 more rows: not applying', v_cnt0, v_max0, v_cnt1, v_max1; end if;
+    if v_carry > 0 then
+        update public.held_stop_carry
+           set journal_buy_count = v_cnt1, journal_buy_max_id = v_max1
+         where ticker = 'ANT' and journal_buy_count = v_cnt0 and journal_buy_max_id = v_max0;
+        get diagnostics n = row_count;
+        if n <> 1 then raise exception 're-keying ANT''s saved stop row touched % rows: not applying', n; end if;
+    end if;
 
     select string_agg(id::text, ', ' order by id) into v_ids
       from public.trades
@@ -468,8 +532,8 @@ begin
     if abs(v_replay - 15) > 0.001 or abs(0 + v_delta - v_replay) > 0.001 then
         raise exception '11-19: journal ANT % with late % (expected 15 / +15): not applying', v_replay, v_delta; end if;
 
-    raise notice 'APPLIED: #506 deleted; new ANT rows % (11-19: 1 @ % unlinked, 5 @ %, 5 @ %, 4 @ %; 11-20: 2 @ %, owner fields)',
-        v_ids, p_ipo, p_m5, p_l5, p_l4, p_l2;
+    raise notice 'APPLIED: #506 deleted; new ANT rows % (11-19: 1 @ % unlinked, 5 @ %, 5 @ %, 4 @ %; 11-20: 2 @ %, owner fields); saved stop rows re-keyed: % ((%, %) -> (%, %))',
+        v_ids, p_ipo, p_m5, p_l5, p_l4, p_l2, v_carry, v_cnt0, v_max0, v_cnt1, v_max1;
 end $$;
 
 
@@ -483,6 +547,20 @@ select id, action, shares, price, traded_at at time zone 'America/New_York' as e
   from public.trades where upper(ticker) = 'ANT' order by traded_at, id;
 
 
+-- VERIFY 1b (read-only; right after the DO block): ANT's saved stop row, if
+-- one existed, has STEP 0e's stop / as_of / average cost unchanged and the
+-- new fingerprint: count 4 more, max id = the highest new id in VERIFY 1.
+-- matches_journal must read true.
+select c.as_of, c.stop, c.source_basis, c.binding, c.avg_cost,
+       c.journal_buy_count, c.journal_buy_max_id, j.cnt as journal_count, j.mx as journal_max_id,
+       (c.journal_buy_count = j.cnt and c.journal_buy_max_id = j.mx) as matches_journal
+  from public.held_stop_carry c,
+       (select count(*) as cnt, max(id) as mx from public.trades
+         where upper(btrim(ticker)) = 'ANT'
+           and (upper(action) like '%BUY%' or upper(action) like '%SPLIT%')) j
+ where c.ticker = 'ANT';
+
+
 -- VERIFY 2 (read-only; after "✅ Apply rebuild" in step e): expect #509 realized
 -- about -367.46 (was -367.50), #524 within a cent of STEP 0c, and the ANT
 -- holding's shares as STEP 0c.
@@ -493,11 +571,29 @@ select 'H', null, ticker, shares, avg_cost, null
   from public.holdings where upper(ticker) = 'ANT'
  order by 1, 2;
 
+-- VERIFY 2b (read-only; after the Rebuild): ANT's saved stop row still
+-- matches the average cost at the cent (the half of its key the DO block
+-- can't check). Expect avg_matches true; if false, the saved stop lapses at
+-- the next EOD anyway (harmless, but the re-key was for nothing): tell the lead.
+-- Expected holdings_avg about 103.7889. If its 3rd and 4th decimals read
+-- exactly 50 (x.xx50), Postgres and the app round it differently: tell the
+-- lead even if avg_matches is true.
+select h.avg_cost as holdings_avg, c.avg_cost as saved_avg,
+       round(h.avg_cost, 2) = round(c.avg_cost, 2) as avg_matches
+  from public.holdings h join public.held_stop_carry c on c.ticker = upper(btrim(h.ticker))
+ where upper(btrim(h.ticker)) = 'ANT';
+
 
 -- UNDO (only if needed, and BEFORE the next EOD run; after it the 11-19
 -- account row already holds ANT 15, so tell the lead): delete the five new
 -- rows (VERIFY 1 lists their ids), then put #506 back from STEP 0's saved row
 -- with INSERT ... OVERRIDING SYSTEM VALUE (trades.id is GENERATED ALWAYS AS
--- IDENTITY, docs/architecture.md; the lead writes the statement), then the
--- Rebuild again.
+-- IDENTITY, docs/architecture.md; the lead writes the statement), put ANT's
+-- saved stop row back on the old fingerprint with a guarded
+--   update public.held_stop_carry set journal_buy_count = <old count>,
+--          journal_buy_max_id = <old max id>
+--    where ticker = 'ANT' and journal_buy_count = <new count>
+--      and journal_buy_max_id = <new max id>;
+-- (old = STEP 0e's re-run 'C' row, new = VERIFY 1b), before the next
+-- weekday EOD run, then the Rebuild again.
 -- =====================================================================
