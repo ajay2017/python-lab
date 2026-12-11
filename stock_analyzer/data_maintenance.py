@@ -49,6 +49,9 @@ from typing import Any
 _PROTECTED_TABLES: "frozenset[str]" = frozenset({
     "recommendations",
     "exit_signals",
+    # R6 C2: the per-build tier sightings (ExitSignalFlicker); a permanent evidence base,
+    # like exit_signals / rec_events -- the flicker readout grades past builds from it.
+    "exit_tier_sightings",
     "gate_suppressions",
     "g32_shadow",
     "earnings_revision_shadow",

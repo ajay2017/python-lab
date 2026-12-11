@@ -93,6 +93,7 @@ from stock_analyzer.signal_reconciliation import (
 from stock_analyzer.position_lifecycle import classify_position_state
 from stock_analyzer.sector_fit import gate_sector
 from stock_analyzer import exit_advisor
+from stock_analyzer import exit_signal_capture
 from stock_analyzer import risk_off_check
 from stock_analyzer import young_coverage
 from stock_analyzer import protective_coverage
@@ -5355,9 +5356,9 @@ def build_daily_briefing(
     # Sell-check 3C C5 (YoungUnprotected, U5): while the de-risk check is armed, the held
     # names whose beta is unmeasured (a young listing) were never ranked for the trim.
     # Disclosure only: never changes a card. None when not armed or nobody is unranked.
-    _ro_unranked = young_coverage.risk_off_unranked_text(
-        young_coverage.assess(held_data, port_df),
-        young_coverage.derisk_armed(fragility, spy_trend_df, vix_level))
+    _yc_assess = young_coverage.assess(held_data, port_df)
+    _yc_armed = young_coverage.derisk_armed(fragility, spy_trend_df, vix_level)
+    _ro_unranked = young_coverage.risk_off_unranked_text(_yc_assess, _yc_armed)
     if _risk_off:
         # Where a risk-off TRIM lands, the same name's news WATCH is redundant:
         # drop it and carry its headline on the risk-off card (same `why` note
@@ -5464,6 +5465,26 @@ def build_daily_briefing(
         port_df, alert_list, risk_recs, news_items, macro_events, held_data, today,
         portfolio_value, act, deterioration, premortem_triggers, _news_ts, _news_label,
         now_et=now_et)
+    _det_basis = protective_coverage.deterioration_basis(spy_df)
+    # R6 C2 (ExitSignalFlicker): what this build saw of every held name, for the
+    # `exit_tier_sightings` capture. Computed here, inside a try, so a fault in this
+    # additive capture input can never take the whole Brief offline: None on any failure.
+    # risk_off is NULL for every name when the de-risk check could not run (`_ro_unchecked`
+    # is the disclosure dict; `assess_risk_off_derisk` is unwrapped above, so a raise there
+    # fails the whole build and no key is written), and for a name not ranked for today's
+    # trim (armed day, beta unmeasured: `_yc_assess`, the names behind `_ro_unranked`).
+    _ro_unranked_names = exit_signal_capture.unranked_tickers(_yc_assess, _yc_armed)
+    try:
+        _exit_sighting_inputs = exit_signal_capture.sighting_inputs(
+            port_df, held_data, deterioration,
+            split_flagged=_split_flagged,
+            risk_off_tickers={decision_bucket._ticker(_ro_card) for _ro_card in _risk_off},
+            risk_off_checked=_ro_unchecked is None and _ro_unranked_names is not None,
+            risk_off_unranked=(_ro_unranked_names if _ro_unranked_names is not None else ()),
+            basis=_det_basis, built_at=now_et)
+    except Exception as _es_e:   # noqa: BLE001 - additive capture input, never a Brief fault
+        _log.warning("exit sighting inputs failed, key left None: %s", _es_e)
+        _exit_sighting_inputs = None
     _result = {"act_today": act, "review_list": review,
                "breach_alternates": _breach_alts,
                "grow_today": grow, "portfolio_tuneup": tuneup,
@@ -5476,7 +5497,15 @@ def build_daily_briefing(
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the
                # `sell_check_notice` module words it. Same predicate the cron reports.
-               "deterioration_basis": protective_coverage.deterioration_basis(spy_df),
+               "deterioration_basis": _det_basis,
+               # R6 C2 (ExitSignalFlicker): what this build saw of every held name (its
+               # tier, or an explicit "assessed, no tier", or "could not assess"), stamped
+               # with THIS build's clock (`now_et`, the one the memo signature was keyed on,
+               # never the render clock). The app turns it into `exit_tier_sightings` rows
+               # (`exit_signal_capture.sighting_rows`). None when `now_et` is not an aware
+               # datetime, there are no holdings, or the build above failed. Additive; no
+               # card or gate reads it.
+               "exit_sighting_inputs": _exit_sighting_inputs,
                # Sell-check 3C C8 (BenchmarkBarAge): the stale regime legs
                # (`benchmark_age.regime_inputs(...)["stale"]`), passed straight through
                # for `sell_check_notice` to word; `spy_trend_df` / `vix_level` here are

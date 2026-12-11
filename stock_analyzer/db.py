@@ -6890,6 +6890,89 @@ def save_rec_events(rows: "list[dict]") -> dict:
         return {"attempted": len(payload), "saved": 0, "error": str(exc)[:200]}
 
 
+# ── exit_tier_sightings (R6 C2, ExitSignalFlicker step 1) ───────────────────
+# Optional table -- DDL in docs/sql/exit-tier-sightings.sql. One row per held ticker per
+# Brief / cron build (`exit_signal_capture.sighting_rows`), so a tier going away is an
+# explicit row. Write-only here: the readout is a later step. Until the table exists the
+# save just returns False (and records the error); the callers never fail on it.
+
+def save_exit_tier_sightings(rows: "list[dict]") -> bool:
+    """Persist exit_tier_sightings rows (UPSERT ONLY). True iff the upsert executed.
+
+    - is_readonly() / no DB / no rows -> False (nothing is written).
+    - json-safe: non-finite floats -> None, dates and datetimes -> isoformat.
+    - on_conflict="source,ticker,seen_at", ignore_duplicates=True (first writer wins, so a
+      replayed build adds nothing). NO plain insert and no compat retry.
+    - Drops rows missing ticker / source / seen_at / session_date / phase / assessed.
+    - Never raises: any failure returns False after recording the error."""
+    if is_readonly():
+        return False
+    if not rows or not has_db():
+        return False
+
+    def _iso(v):
+        if v is None:
+            return None
+        if hasattr(v, "isoformat"):
+            return v.isoformat()
+        return str(v)
+
+    def _day(v):
+        if v is None:
+            return None
+        if hasattr(v, "date") and callable(v.date):   # a datetime: its date part
+            return v.date().isoformat()
+        return v.isoformat() if hasattr(v, "isoformat") else str(v)[:10]
+
+    def _num(v):
+        try:
+            x = float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+        return x if x is not None and math.isfinite(x) else None
+
+    payload: list[dict] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        tk = str(r.get("ticker") or "").strip().upper()
+        src = str(r.get("source") or "").strip()
+        seen, sd = _iso(r.get("seen_at")), _day(r.get("session_date"))
+        ph = str(r.get("phase") or "").strip()
+        if not (tk and src and seen and sd and ph) or r.get("assessed") is None:
+            continue
+        pc = r.get("price_cached")
+        ro = r.get("risk_off")
+        payload.append({
+            "seen_at": seen,
+            "session_date": sd,
+            "phase": ph,
+            "price_session": _day(r.get("price_session")),
+            "source": src,
+            "ticker": tk,
+            "assessed": bool(r.get("assessed")),
+            "tier": r.get("tier") or None,
+            # True / False / None (None = the de-risk check could not run): never coerced
+            "risk_off": ro if isinstance(ro, bool) else None,
+            "price": _num(r.get("price")),
+            "price_cached": pc if isinstance(pc, bool) else None,
+            "dd_from_peak_pct": _num(r.get("dd_from_peak_pct")),
+            "basis": r.get("basis") or None,
+        })
+    if not payload:
+        return False
+    try:
+        _client().table("exit_tier_sightings").upsert(
+            payload,
+            on_conflict="source,ticker,seen_at",
+            ignore_duplicates=True,
+        ).execute()
+        return True
+    except Exception as exc:
+        _record_db_error(f"exit_tier_sightings_upsert: {str(exc)[:100]}")
+        return False
+
+
 # PostgREST's own server-side default row cap on an unpaginated `.select()`
 # -- see _RECOMMENDATIONS_PAGE_SIZE's docstring for the full history. This
 # table hasn't grown past the cap yet, but the fix is identical and cheap

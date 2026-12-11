@@ -511,9 +511,13 @@ def test_exit_box_runs_and_renders_on_a_watchlist_only_day(monkeypatch):
     assert r.renders[0]["preview_text"].startswith("Sell KO first · HUBB 10 sh")
 
 
-def test_exit_box_does_not_run_when_nothing_sends(monkeypatch):
+def test_the_recheck_runs_once_even_when_nothing_sends_but_no_box_is_built(monkeypatch):
+    # R6 C2 (owner): the protective re-check is computed once per scan run, before the send
+    # decision, so the tier sightings are captured on every run; with nothing to send there
+    # is still no email and no exit box.
     r = Run(monkeypatch, [], [])
-    assert r.protective_calls == []
+    assert len(r.protective_calls) == 1
+    assert r.sent == [] and r.renders == []
 
 
 def test_subject_lists_sells_in_box_order_with_the_verb_sell(monkeypatch):

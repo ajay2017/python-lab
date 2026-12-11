@@ -298,6 +298,29 @@ def _pct_return(close, lookback: int):
     return float(close.iloc[-1]) / prev - 1.0
 
 
+def assessable(df, price) -> bool:
+    """True when `assess_holding` has the INPUTS it needs to judge a name at all: a Close
+    series, a positive price, the trend-MA column and a non-NaN MA reading. False means
+    `assess_holding` returns None because it could not assess, which is not the same as
+    a healthy name (also None). R6 C2 (ExitSignalFlicker): the sightings capture records
+    the difference so an unreadable name is never read as "cleared".
+
+    Only the input guards live here, the ones before any tier logic. The `peak <= 0`
+    early return needs non-positive closes and stays inside `assess_holding`, so a name
+    with non-positive closes reads as assessable here. Pure; `assess_holding` calls it."""
+    close = _series_close(df)
+    if close is None or price is None or price <= 0:
+        return False
+    ma_col = f"SMA_{DETERIORATION_TREND_MA}"
+    if ma_col not in df.columns:
+        return False
+    sma_now = df[ma_col].iloc[-1]
+    # A NaN MA (insufficient history) means no signal rather than a fabricated one.
+    if sma_now is None or sma_now != sma_now:   # NaN check without importing math
+        return False
+    return True
+
+
 def assess_holding(
     ticker: str,
     df,
@@ -328,19 +351,14 @@ def assess_holding(
     directive / why / trigger and to sort by dollar risk), or None when there is
     no signal or insufficient data.
     """
+    # The input guards (Close series, price, MA column, MA reading) are `assessable`;
+    # the `peak <= 0` guard below needs the closes and stays here.
+    if not assessable(df, price):
+        return None
     close = _series_close(df)
-    if close is None or price is None or price <= 0:
-        return None
-
     ma_col = f"SMA_{DETERIORATION_TREND_MA}"
-    if ma_col not in df.columns:
-        return None
     ma = df[ma_col]
     sma_now = ma.iloc[-1]
-    # Need a valid trend MA to assess a trend break; a NaN MA (insufficient
-    # history) means no signal rather than a fabricated one.
-    if sma_now is None or sma_now != sma_now:   # NaN check without importing math
-        return None
     trend_broken_now = float(price) < float(sma_now)
 
     # Sessions below the MA over the confirmation window.

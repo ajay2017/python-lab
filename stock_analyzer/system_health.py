@@ -186,6 +186,14 @@ _INVENTORY: tuple[_Store, ...] = (
     # rebal_trim/beta_trim/diversify_add call writes nothing, and that
     # absence is legitimate, not a failure. Existence-only.
     _Store("rec_events",                 "Recommendation outcome events",             "eod",    "daily", False),
+    # exit_tier_sightings (R6 C2, ExitSignalFlicker step 1, 2026-12-10): one row per held
+    # name per build, written by the premarket lane (cron_premarket) and the 09:45 / 10:45
+    # scan lane's protective re-check (cron_scan), and ALSO by the app on every Brief build
+    # whose tier map changed (source 'app'). Conditional like exit_signals (nothing is
+    # written on a holiday or a no-holdings day, or when the deterioration check failed);
+    # DDL applied by hand (docs/sql/exit-tier-sightings.sql), so existence-only is what
+    # makes an un-applied table visible. Premarket is the lane that writes it first.
+    _Store("exit_tier_sightings",        "Exit-tier sightings (flicker capture)",     "premarket", "daily", False),
     _Store("account_cash",               "Account cash balance",                      "broker", "daily", False),
     _Store("account_flows",              "Account deposits/withdrawals",              "broker", "daily", False),
     _Store("snaptrade_pending_imports",  "Broker transactions pending confirmation",  "broker", "daily", False),

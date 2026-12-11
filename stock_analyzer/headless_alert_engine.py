@@ -27,6 +27,7 @@ from stock_analyzer import broker_qty_check
 from stock_analyzer import broker_sync
 from stock_analyzer import sell_card_owner
 from stock_analyzer import exit_advisor
+from stock_analyzer import exit_signal_capture
 from stock_analyzer import risk_off_check as _risk_off_check
 from stock_analyzer import risk_off_pool as _risk_off_pool
 from stock_analyzer import protective_coverage
@@ -774,11 +775,13 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     # Sell-check 3C C5 (YoungUnprotected): held names the deterioration exit / de-risk trim
     # skipped for too little history. Disclosure only: never an alert, a failure or a
     # fingerprint item. None = couldn't be assessed (the log says "not checked").
+    _young_failed = False   # R6 C2: the sightings capture must not read this fallback as "not armed"
     try:
         young = young_coverage.assess(held_data, port_df)
         young_armed = young_coverage.derisk_armed(fragility, spy_1y, vix)
     except Exception:
         young, young_armed = None, False
+        _young_failed = True
 
     # Sell-cards Batch 3 (SellSizeJournalShares, BrokerOnlyUnprotected): the Robinhood
     # count beside each card and the Robinhood-only positions, from the SAME verdict 🏠 Home
@@ -817,9 +820,38 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         except Exception:   # noqa: BLE001 - never raises into the engine
             broker_only = None
 
+    # R6 C2 (ExitSignalFlicker): what this run saw of every held name, for the
+    # `exit_tier_sightings` capture. None when the deterioration check raised (`det` is []
+    # then, which would read as "assessed, no tier" for every name: never recorded as
+    # cleared) or when the inputs could not be built. Never raises into the engine.
+    exit_sighting_inputs = None
+    if deterioration_error is None:
+        # A raised young-coverage read is unknown, never "not armed": None makes every
+        # name's risk_off NULL below (the email footer still reads young_armed=False).
+        _ro_unranked_names = (None if _young_failed
+                              else exit_signal_capture.unranked_tickers(young, young_armed))
+        try:
+            exit_sighting_inputs = exit_signal_capture.sighting_inputs(
+                port_df, held_data, det, split_flagged=split_flagged,
+                risk_off_tickers={str(a.get("ticker") or "") for a in alerts
+                                  if a.get("kind") == "risk_off_derisk"},
+                # the de-risk check ran: it did not raise and its own disclosure is not a dict;
+                # a name not ranked for today's trim (armed day, beta unmeasured: the names
+                # behind `young_coverage.risk_off_unranked_text`) records NULL, not "not named"
+                risk_off_checked=(risk_off_error is None
+                                  and not isinstance(risk_off_unchecked, dict)
+                                  and _ro_unranked_names is not None),
+                risk_off_unranked=(_ro_unranked_names if _ro_unranked_names is not None else ()),
+                basis=det_basis, built_at=_now)
+        except Exception as _es_e:   # noqa: BLE001 - capture input, never an engine fault
+            exit_sighting_inputs = None
+            errors.append(f"exit sighting inputs failed: {type(_es_e).__name__}")
+
     return {
         "alerts": alerts, "built_at": built_at, "errors": errors,
         "risk_off_unchecked": risk_off_unchecked,
+        # Additive (R6 C2): see `exit_sighting_inputs` above; None = not captured this run.
+        "exit_sighting_inputs": exit_sighting_inputs,
         # Additive (sell-cards Batch 3): Robinhood-only positions ([] = checked, none;
         # None = the check couldn't run) and the email footer line for a check that
         # couldn't run while the email carries a share-sized alert (U6).

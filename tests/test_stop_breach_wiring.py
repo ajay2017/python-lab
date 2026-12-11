@@ -446,4 +446,4 @@ def test_analysis_breach_box_decides_off_the_row_stop_and_the_clock():
     assert "_sa_holding, _now_et(), stop=_sa_stop)" in src
     assert "_stop_breach_timing.analysis_headline(_br_t, withheld)" in src
     assert "at next open</b>" not in src                 # the old fixed sentence is gone
-    assert "_SYNTH_SCHEMA_VER = 61" in src
+    assert "_SYNTH_SCHEMA_VER = 62" in src

@@ -877,6 +877,34 @@ def _run_test_email(now_et) -> int:
     return 0
 
 
+def _capture_exit_sightings(payload, source: str) -> None:
+    """R6 C2 (ExitSignalFlicker step 1): save this run's `exit_tier_sightings` rows
+    (`payload["exit_sighting_inputs"]`, stamped with the run clock by the engine). One log
+    line either way: the row count, or "skipped (<why>)". NEVER raises and never touches a
+    lane's exit code, heartbeat or failure email: a missing table or a failed write only
+    costs this run's sightings, the lane's own work is unaffected."""
+    try:
+        inputs = payload.get("exit_sighting_inputs") if isinstance(payload, dict) else None
+        if inputs is None:
+            why = ("the deterioration check failed" if isinstance(payload, dict)
+                   and payload.get("deterioration_error") is not None
+                   else "no sighting inputs this run")
+            _log(f"exit_tier_sightings: skipped ({why}).")
+            return
+        rows = exit_signal_capture.sighting_rows(inputs, source=source)
+        if not rows:
+            _log("exit_tier_sightings: skipped (no rows: a closed day or an unreadable clock).")
+            return
+        if db.save_exit_tier_sightings(rows):
+            _log(f"exit_tier_sightings captured ({len(rows)} rows, source={source}).")
+        else:
+            _log(f"exit_tier_sightings: save returned False for {len(rows)} row(s), "
+                 f"source={source} — not a lane failure.")
+    except Exception as _es_err:   # noqa: BLE001 - a capture fault must not move a lane
+        _log(f"exit_tier_sightings: skipped (raised {type(_es_err).__name__}: "
+             f"{str(_es_err)[:120]}) — not a lane failure.")
+
+
 def _run_premarket(now_et, force: bool) -> int:
     # 2026-10-11 audit D-M2: this lane returned 0 unconditionally, so every
     # write below could fail with the heartbeat still green. Same contract as
@@ -1188,6 +1216,10 @@ def _run_premarket(now_et, force: bool) -> int:
             _log(f"exit_signals: WRITE FAILED for {len(exit_signal_rows)} row(s), "
                  f"date={today_str} — see warnings log.")
             failures.append("exit_signals")
+
+    # R6 C2: the per-build tier sightings (a tier going away is a row too). Own helper:
+    # a failed or skipped save never reaches `failures`.
+    _capture_exit_sightings(payload, "cron_premarket")
 
     # Analyst-target consensus snapshot — log-only Phase 1, no alert wired yet.
     # Reuses the bundles already loaded for the checks above (zero extra API cost).
@@ -3190,6 +3222,20 @@ def _run_scan(now_et, force: bool) -> int:
     # One email carries the top scan pick AND the Watchlist's newly Ready names; it goes
     # out when either exists. Still Ready names alone never send one (they are display
     # only), and a trend-hold day (both lists empty) sends nothing, as before.
+    # BuyEmailExitBoxBlind: the exit box reads today's protective set at THIS run's prices
+    # (stop breaches included, a recovered one dropped) plus the saved TRIM rows. A failed
+    # re-check falls back to the saved rows and discloses it. R6 C2 (owner): computed ONCE
+    # here, before the send decision, so every scan run (not only an email day) records the
+    # sightings; the box below reads this same payload.
+    try:
+        _box_payload = compute_protective_alerts(today=now_et.date(), ctx=_scan_ctx, now_et=now_et)
+    except Exception as _box_err:
+        _log(f"exit box: protective re-check raised — {str(_box_err)[:120]}")
+        _box_payload = None
+    # This re-check is a second sighting of every held name's tier (intraday flips with no
+    # app visit). A failed re-check has no inputs to save; a failed save never moves the lane.
+    if _box_payload is not None:
+        _capture_exit_sightings(_box_payload, "cron_scan")
     _will_send = bool(_hi_email) or bool(_wle_entries)
     if not _will_send:
         if hi or _wle_had_entries:
@@ -3209,14 +3255,8 @@ def _run_scan(now_et, force: bool) -> int:
         # disclose "could not check" in the email itself, not silently render
         # as if the check succeeded and found nothing.
         exit_alerts, exit_check_unavailable = _resolve_exit_alerts_for_email(today_str)
-        # BuyEmailExitBoxBlind: the box reads today's protective set at THIS run's prices
-        # (stop breaches included, a recovered one dropped) plus the saved TRIM rows.
-        # A failed re-check falls back to the saved rows and discloses it.
-        try:
-            _box_payload = compute_protective_alerts(today=now_et.date(), ctx=_scan_ctx, now_et=now_et)
-        except Exception as _box_err:
-            _log(f"exit box: protective re-check raised — {str(_box_err)[:120]}")
-            _box_payload = None
+        # BuyEmailExitBoxBlind: the box reads the protective re-check computed above
+        # (before the send decision) plus the saved TRIM rows.
         # ProtectiveEmailTidy (1): a name breached at 08:00 that now trades inside the
         # recovery band has no engine alert but is still a breach on 🏠 Home; today's saved
         # open-map (row 10, dated today) plus this run's book gaps keep it in the box.
