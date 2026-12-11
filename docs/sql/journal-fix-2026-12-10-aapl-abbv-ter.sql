@@ -258,3 +258,19 @@ select id, ticker, action, shares, price, cost_basis, realized_pnl
 -- update public.trades set price = 349.00, fill_time_typed = false,
 --        traded_at = timestamptz '2026-12-04 15:04:29.864248+00' where id = 523;
 -- =====================================================================
+
+
+-- =====================================================================
+-- APPLIED 2026-12-10 evening (~21:35 ET) by the owner.
+-- STEP 0 / 0b: as transcribed above. Step a was skipped (forgotten); covered
+-- by step e's preview listing ONLY #499 / #521 / #523 (so nothing was pending
+-- before) and its Recomputed holdings matching STEP 0c's holdings table on all
+-- 10 tickers (shares and avg cost). STEP 0c: matched STEP 0 for the three rows.
+-- DO block: "Success. No rows returned" (no error). VERIFY 1: #499 TER 225.55
+-- linked 1608c567…, #521 ABBV 285.495 linked 47ccfb29…, #523 AAPL 345.0 at
+-- 2026-12-04 00:06:00 ET, fill_time_typed true, unlinked. Rebuild preview:
+-- "Realized-P&L corrections to apply (3)": 499 -190.60 -> -188.92 (basis
+-- 257.04), 521 -28.59 -> -31.51 (296.00), 523 +62.40 -> +46.40 (333.40); no
+-- holdings changes. Applied. VERIFY 2: -188.92 / -31.51 / 46.4, bases
+-- unchanged. Net realized -17.24. Pending: step g (matcher page glance).
+-- =====================================================================
