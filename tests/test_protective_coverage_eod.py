@@ -372,7 +372,7 @@ def test_a_saved_copy_names_exit_signals_are_still_recorded_and_named_in_the_log
     # C5 review (blocking): the rows feed the 09:45 email's exit block, so they stay.
     assert sorted((r["ticker"], r["signal_type"]) for r in saved[0]) == [
         ("ABC", "RISK_OFF"), ("ABC", "TRIM"), ("DEF", "EXIT")]
-    assert "exit_signals: 1 name(s) recorded from a saved price copy: ABC" in out
+    assert "exit_signals: 1 name(s) recorded without price fields (computed from a saved price copy): ABC" in out
     assert len(sent) == 1
     assert rc == 1
 
@@ -383,7 +383,7 @@ def test_fresh_names_signals_are_recorded_and_nothing_is_logged(monkeypatch, cap
     out = capsys.readouterr().out
     assert sorted((r["ticker"], r["signal_type"]) for r in saved[0]) == [
         ("ABC", "RISK_OFF"), ("ABC", "TRIM"), ("DEF", "EXIT")]
-    assert "recorded from a saved price copy" not in out
+    assert "recorded without price fields" not in out
 
 
 def test_unverified_coverage_still_records_the_signals(monkeypatch):
@@ -405,7 +405,7 @@ def test_only_cached_signals_are_all_still_written(monkeypatch, capsys):
     _run_pm(monkeypatch, _pm_payload(coverage=_pm_coverage(cached=["ABC", "DEF"]),
                                      all_deterioration_signals=_DET))
     assert sorted(r["ticker"] for r in saved[0]) == ["ABC", "DEF"]
-    assert "exit_signals: 2 name(s) recorded from a saved price copy: ABC, DEF" \
+    assert "exit_signals: 2 name(s) recorded without price fields (computed from a saved price copy): ABC, DEF" \
         in capsys.readouterr().out
 
 

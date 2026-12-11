@@ -436,9 +436,11 @@ def eod_withheld(coverage) -> list:
 
 
 def cached_tickers(coverage) -> list:
-    """Sorted tickers served from the saved price copy (the capture writers skip
-    them: a saved copy is never recorded as the day's own reading).  [] when the
-    coverage is unknown, so an unverified run keeps recording."""
+    """Sorted tickers served from the saved price copy.  The exit_signals capture
+    keeps their rows but nulls the price-derived fields
+    (`exit_signal_capture.scrub_for_saved_copy`); the other capture writers apply
+    their own rule (most skip them: a saved copy is never recorded as the day's own
+    reading).  [] when the coverage is unknown, so an unverified run keeps recording."""
     try:
         if coverage is None:
             return []

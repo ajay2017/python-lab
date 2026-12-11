@@ -317,7 +317,8 @@ def assess_holding(
 
     df            : the indicator frame (has Close + SMA_<DETERIORATION_TREND_MA>).
     spy_df        : benchmark history for relative strength (optional → RS treated
-                    as 0, which keeps the action tiers from firing on unknown RS).
+                    as 0 by the classifier, which keeps the action tiers from firing
+                    on unknown RS; the returned payload's `rel_strength` is None then).
     peak_window_days : override for the high-water-mark window (caller passes a
                     material-add re-anchored window); defaults to age_days.
     peak_since    : date of the window anchor (buy / material-add date); when set,
@@ -366,7 +367,8 @@ def assess_holding(
     # (not negative), so the action tiers never fire on missing RS.
     name_ret = _pct_return(close, REL_STRENGTH_LOOKBACK_DAYS)
     spy_ret = _pct_return(_series_close(spy_df), REL_STRENGTH_LOOKBACK_DAYS)
-    rel_strength = ((name_ret - spy_ret) * 100.0) if (name_ret is not None and spy_ret is not None) else 0.0
+    rs_known = name_ret is not None and spy_ret is not None
+    rel_strength = ((name_ret - spy_ret) * 100.0) if rs_known else 0.0
 
     avg_cost = float(avg_cost) if avg_cost is not None else float(price)
     shares = float(shares) if shares is not None else 0.0
@@ -393,7 +395,10 @@ def assess_holding(
         "peak": round(peak, 2),
         "price": round(float(price), 2),
         "atr_pct": round(atr_pct, 1),
-        "rel_strength": round(rel_strength, 1),
+        # None = relative strength couldn't be measured (benchmark unreadable, or the
+        # name has too few closes). The classifier above still got 0.0 (tier logic
+        # unchanged); the payload never reports that stand-in as a measurement (R6 C1).
+        "rel_strength": round(rel_strength, 1) if rs_known else None,
         "below_ma_count": below_ma_count,
         "trend_ma": DETERIORATION_TREND_MA,
         "sma": round(float(sma_now), 2),

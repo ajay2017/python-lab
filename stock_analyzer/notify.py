@@ -1081,8 +1081,9 @@ def render_daily_action_email(
             tier = _html.escape(str(a.get("signal_type") or ""))
             pnl  = a.get("pnl_pct")
             dd   = a.get("dd_from_peak_pct")
-            pnl_str = f"{float(pnl):+.1f}% P&L" if pnl is not None else ""
-            dd_str  = f"{float(dd):.1f}% from peak" if dd is not None else ""
+            # `x == x` is False for NaN: a NULL read back from the DB can arrive as NaN
+            pnl_str = f"{float(pnl):+.1f}% P&L" if pnl is not None and pnl == pnl else ""
+            dd_str  = f"{float(dd):.1f}% from peak" if dd is not None and dd == dd else ""
             detail  = "  ·  ".join(x for x in [pnl_str, dd_str] if x)
             color   = "#ef4444" if tier in ("EXIT", "STOP BREACHED") else "#f97316"
             rows.append(

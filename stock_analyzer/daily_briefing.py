@@ -3630,10 +3630,14 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
         else:
             _trim_qty_clause = ""
         _exit_qty_clause = f"of {_det_sh} {share_word(_det_sh)}" if d["shares"] > 0 else "of the position"
+        # R6 C1 (ExitSignalsDepthOnlyRs): None = relative strength couldn't be measured;
+        # say so rather than print the classifier's 0.0 stand-in as "+0.0pp".
+        _rs_text = (f"rel-strength {d['rel_strength']:+.1f}pp"
+                    if d.get("rel_strength") is not None else "rel-strength not measured")
         _why_text = (
             f"Drawdown {d['dd_from_peak_pct']:.1f}% (trigger "
             f"{d['trim_floor']:.0f}%/{d['exit_floor']:.0f}%), {d['below_ma_count']}/3 "
-            f"sessions below SMA{d['trend_ma']}, rel-strength {d['rel_strength']:+.1f}pp. "
+            f"sessions below SMA{d['trend_ma']}, {_rs_text}. "
             f"P&L {_pnl:+.1f}%, weight {_wt:.1f}%."
         )
         # Owner ruling 7: a Sell on this EXIT-tier name rides on the card.

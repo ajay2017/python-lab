@@ -1404,6 +1404,10 @@ _GATE_FILES = {
     # per-name cap, whole shares, predicted beta) shared by the live 🔧 beta card and its rec_events
     # history row; a wrong call sizes the sale wrong on the card or records a sale the card never asked for.
     "stock_analyzer/beta_trim_size.py",
+    # Added 2026-12-10 (R6 C1, ExitSignalsCachedPrice): strips the price-derived fields from an
+    # exit_signals history row built from a saved price copy; a wrong call lets a stale price anchor
+    # the protective track record, or blanks the signal / score the protective readers still need.
+    "stock_analyzer/exit_signal_capture.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

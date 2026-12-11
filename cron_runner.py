@@ -119,6 +119,7 @@ from stock_analyzer import morning_email
 from stock_analyzer import trend_hold
 from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane_checks
+from stock_analyzer import exit_signal_capture
 from stock_analyzer import protective_coverage
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
@@ -1155,17 +1156,24 @@ def _run_premarket(now_et, force: bool) -> int:
     # price copy is STILL recorded. These rows are read by live protective surfaces
     # (the 09:45 email's "handle exits before entering new positions" block via
     # _resolve_exit_alerts_for_email, its fingerprint, the Trade Journal's "matches an
-    # active TRIM signal" caption), so dropping them would hide a computed exit (U-H).
-    # Log only; a provenance marker the measurement readers exclude is the open
-    # ExitSignalsCachedPrice row. Coverage unknown (None / absent) = nothing to name.
+    # active TRIM signal" caption) and by exit_velocity (composite_score), so dropping
+    # them would hide a computed exit (U-H). R6 C1: the saved copy's price-derived
+    # columns are NOT recorded (exit_signal_capture.scrub_for_saved_copy), so
+    # protective_track_record never anchors a measured outcome on a stale price.
+    # Coverage unknown (None / absent) = nothing to scrub (an unverified run keeps recording).
     _cached_sig = set(protective_coverage.cached_tickers(payload.get("coverage")))
     if _cached_sig:
         _cached_rows = sorted({str(r.get("ticker") or "").strip().upper()
                                for r in exit_signal_rows
                                if str(r.get("ticker") or "").strip().upper() in _cached_sig})
+        exit_signal_rows = [
+            exit_signal_capture.scrub_for_saved_copy(
+                r, str(r.get("ticker") or "").strip().upper() in _cached_sig)
+            for r in exit_signal_rows
+        ]
         if _cached_rows:
-            _log(f"exit_signals: {len(_cached_rows)} name(s) recorded from a saved price "
-                 f"copy: {', '.join(_cached_rows)}")
+            _log(f"exit_signals: {len(_cached_rows)} name(s) recorded without price fields "
+                 f"(computed from a saved price copy): {', '.join(_cached_rows)}")
     if exit_signal_rows and not is_trading_day(now_et.date()):
         # Only reachable under ALERT_FORCE=1 (the trading-day gate above is
         # skipped when forced). db.save_exit_signals_batch drops non-trading-
@@ -2769,7 +2777,10 @@ def _resolve_exit_alerts_for_email(today_str: str) -> tuple[list[dict], bool]:
         ]
     except Exception:
         return [], True
-    return _today_rows.to_dict("records"), False
+    # A scrubbed (saved-copy) row's NULL price fields read back as NaN once another row
+    # in the frame holds a number (pandas); the email box tests `is not None`, so NaN must
+    # become None here (R6 C1) or the box prints "nan% P&L".
+    return _today_rows.astype(object).where(_today_rows.notna(), None).to_dict("records"), False
 
 
 def _daily_action_fingerprint(
