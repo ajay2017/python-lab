@@ -171,7 +171,7 @@ import sys
 # (>450s). Short of the 3x rule above, a deliberate trade against a genuine
 # hang costing 15 minutes. Revisit on a completed run >= ~600s or any timeout
 # at 900, and cut the slowest tests (`pytest --durations=40`) rather than
-# raising this again. Run hook-bearing `git commit` / `git push` from Claude
+# raising this again (superseded 2026-12-11 by the owner's raise; see below). Run hook-bearing `git commit` / `git push` from Claude
 # Code with run_in_background: its foreground cap (600s) is below this, and a
 # tool kill skips _kill_process_tree and the last-hook-block.log write.
 #
@@ -181,7 +181,18 @@ import sys
 # ~600 s, trim the slowest tests first; if a quiet 9-worker run still passes
 # ~600 s (or a loaded one ~780 s), raising the workers or this cap is an owner
 # call. DRISHTA_HOOK_PYTEST_WORKERS overrides the worker count for a one-off.
-_PYTEST_TIMEOUT_SEC = 900
+#
+# 2026-12-11: raised 900 -> 1500 (owner decision, option (a) of three: raise the cap /
+# drop to 4 workers / leave it). The suite is now ~24,800 tests at the owner's
+# DRISHTA_HOOK_PYTEST_WORKERS=5. Completed green runs that day: 666 s, 893 s (an
+# idle laptop, 7 s under the old cap) and 652 s; memory-bound runs (free RAM under
+# 1 GB, 5 workers at ~1.2-2.3 GB each) timed out at 900 three times, and one ran
+# to completion in 1709 s. 1500 is ~1.7x the slowest idle green run. A real hang
+# now costs 25 minutes instead of 15, the accepted trade. Trimming the slowest
+# tests (bug register HookNearCap) is still the way to win the margin back.
+# Memory-bound runs still exceed 1500 (the 1709 s run): the fix for those is not
+# running other suites or heavy apps during the hook, not a higher cap.
+_PYTEST_TIMEOUT_SEC = 1500
 
 # The antipattern scan's own limit. It FAILS OPEN on timeout (reported as
 # "SKIPPED" in the pass line, commit allowed), so a too-tight value does not

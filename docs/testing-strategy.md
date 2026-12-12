@@ -146,8 +146,8 @@ pytest tests/ -v
   start) the pytest gate **BLOCKS** (fail-closed since 2026-08-27,
   `git_hook_adapter.py` "pytest COULD NOT RUN"); a line is also appended to
   `.claude/hooks/.venv_fail_open.log`, a historical name. **A pytest timeout
-  also BLOCKS** (`_finish_pytest`): `_PYTEST_TIMEOUT_SEC` is 900 s since
-  2026-10-27 (was 450). Every block is written to `last-hook-block.log`. Only the
+  also BLOCKS** (`_finish_pytest`): `_PYTEST_TIMEOUT_SEC` is 1500 s since
+  2026-12-11 (900 from 2026-10-27, 450 before). Every block is written to `last-hook-block.log`. Only the
   antipattern scan fails open (a missing script or its own timeout).
 - **AST cache warmed before the xdist workers start (2026-11-27, `dfa2ea32`).**
   Many tests parse `app.py` through `tests/_ast_cache.py`. A cold parse of that
