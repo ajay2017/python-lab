@@ -224,5 +224,5 @@ def test_the_match_link_never_reaches_the_record_literal_or_save_trade():
     assert "_tj_match_link" not in _slice(t, "record = {", "# SnapTrade dedup key")
     tree = parse_file_cached(_APP)
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "save_trade":
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("save_trade", "save_trade_result"):
             assert "_tj_match_link" not in ast.unparse(n)

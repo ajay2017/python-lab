@@ -191,7 +191,7 @@ def find_duplicate_entries(new: dict, journal: "pd.DataFrame | None", *,
             hard.append({"kind": KIND_BROKER_TXN,
                          "row": _summarise(rec, KIND_BROKER_TXN, None)})
             continue
-        if broker_path and txn_row is not None:
+        if broker_path and txn_new is not None and txn_row is not None:
             continue                    # a linked row is a different fill
         if _norm(rec.get("ticker")) != t_new or _norm(rec.get("action")) != a_new:
             continue
@@ -329,6 +329,34 @@ def pending_import_to_flip(stash, saved_record):
     if pid is None or txn is None or saved is None or txn != saved:
         return None
     return pid
+
+
+NOTICE_ALREADY_LOGGED = ("This Robinhood fill is already in the journal — "
+                         "nothing saved, holdings unchanged")
+
+
+def confirm_outcome(result, has_db: bool) -> dict:
+    """What a Confirm press does after `db.save_trade_result` (R6 C7, HoldDup).
+
+    `result`: "saved" | "already_logged" | "failed". -> {"apply_holdings": bool,
+    "flip_pending": bool, "notice": str | None}.
+
+    - "saved", or no DB (the local-session mode, where the save always reports
+      "failed" and the handler still applies the trade to the session): apply
+      the trade to holdings and close the matching pending import.
+    - "already_logged": the SAME Robinhood fill (its `broker_txn_id`) is already a
+      journal row, so the holdings already include it. Applying it again would
+      double-count: holdings unchanged, the pending import is still closed (the
+      fill IS logged), and the owner is told why nothing was saved.
+    - "failed" (or anything unrecognised): nothing is applied or closed and no
+      notice (the save already showed its own error).
+    """
+    if not has_db or result == "saved":
+        return {"apply_holdings": True, "flip_pending": True, "notice": None}
+    if result == "already_logged":
+        return {"apply_holdings": False, "flip_pending": True,
+                "notice": NOTICE_ALREADY_LOGGED}
+    return {"apply_holdings": False, "flip_pending": False, "notice": None}
 
 
 def _entry_ticks_are_wide(entry_findings) -> bool:

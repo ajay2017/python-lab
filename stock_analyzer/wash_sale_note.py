@@ -17,9 +17,15 @@ How a "loss" is read (must agree with the Q7 pre-registration in the plan):
     net gain is not skipped when one lot lost;
   * `gain < 0` is a loss;
   * a lot with `gain is None` (cost unknown) is `unknown_cost`;
-  * a lot closed by a SELL with no price is `unknown_cost` too: the ledger reads a
-    missing SELL price as proceeds 0 (tax_report.py `_opt(...) or 0.0`), which would
-    fabricate a full loss, so it is never counted as one here;
+  * a lot closed by a SELL with no price is `unknown_cost` too: the ledger gives it
+    `proceeds=None`, `gain=None`, `proceeds_known=False` (R6 C9; it used to read the
+    missing price as proceeds 0 and book a full loss), so it is never counted as a loss;
+  * residual, kept on purpose for now: a genuine $0 sale (price 0.0, proceeds 0.0) is
+    ALSO `unknown_cost` here, not a loss, because `lot_kind` tests `not proceeds`.
+    `rebuy_after_loss_readout` (a pre-registered readout) counts lots through
+    `lot_kind`, so its rule is not changed under it. It cannot arise from the journal
+    today: the trades DDL (stock_analyzer/db.py) declares `price numeric not null
+    check (price > 0)`;
   * gains are dropped.
 
 Dates are America/New_York (the ledger converts each trade's timestamp to ET, so a
@@ -49,8 +55,12 @@ def lot_kind(row) -> str:
     """Classify one `tax_report.build_realized_lot_ledger` row: "loss", "unknown_cost" or
     "gain". The single per-lot rule (the re-buy readout imports it too):
       * a NaN or missing `gain` is unknown;
-      * no sale proceeds (a SELL with no price, which the ledger reads as proceeds 0 and so
-        shows as a full loss) is unknown_cost, never a loss;
+      * no sale proceeds (`not proceeds`) is unknown_cost, never a loss. A SELL with no
+        price now arrives as `proceeds=None` / `proceeds_known=False` (R6 C9). A genuine
+        $0 sale (proceeds 0.0) is ALSO unknown_cost, a named residual kept on purpose
+        because the pre-registered re-buy readout counts lots through this function.
+        It cannot arise from the journal today (the trades DDL has
+        `price numeric not null check (price > 0)`, db.py);
       * `gain < 0` is a loss; anything else is a gain."""
     gain, proceeds = row.get("gain"), row.get("proceeds")
     if gain is not None and gain != gain:      # NaN

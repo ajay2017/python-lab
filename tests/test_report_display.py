@@ -328,9 +328,9 @@ def test_tax_total_table_row_cells():
 
 def test_tax_total_table_row_unknown_and_no_wash():
     t = rd.tax_total_table_row([_lot(100.0, 80.0, 20.0), _lot(50.0, None, None)])
-    assert t["Ticker"] == "Total (excl. 1 lot with unknown cost)"
+    assert t["Ticker"] == "Total (excl. 1 lot with unknown cost or price)"
     t2 = rd.tax_total_table_row([_lot(1.0, None, None), _lot(2.0, None, None), _lot(100.0, 80.0, 20.0)])
-    assert t2["Ticker"] == "Total (excl. 2 lots with unknown cost)"
+    assert t2["Ticker"] == "Total (excl. 2 lots with unknown cost or price)"
     assert t["Wash Sale"] == ""
 
 

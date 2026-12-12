@@ -1532,3 +1532,31 @@ def stop_distance_delta(price, stop) -> "tuple[str | None, str]":
     if s < p:
         return f"{pct:.1f}%", "off"
     return f"{pct:+.1f}% · price at/below stop", "red"
+
+
+def todays_macro_regime(items: Any, today_et: Any) -> "dict | None":
+    """Today's macro-regime reading from the session-state cache, or None.
+
+    The app caches `detect_macro_regime` under
+    ``f"_macro_regime_{today_et}_{bool(fred_key)}"`` (the date is the ET trading
+    date, written by `_today_et()`; pass the same kind of value, a date). A
+    first-match scan of every `_macro_regime_*` key could return a PRIOR day's
+    reading after the ET date changed (StaleRegimePersisted), which then got
+    written into a journal record or a pre-mortem prompt as if it were today's.
+
+    Only today's two keys are read: the `True` key (a FRED key was present, the
+    full seven-signal read) wins over the `False` key. A value that is not a
+    non-empty dict counts as absent. Nothing found, or `items` not readable ->
+    None, so the caller records no regime rather than an old one.
+    """
+    get = getattr(items, "get", None)
+    if get is None:
+        return None
+    for flag in (True, False):
+        try:
+            v = get(f"_macro_regime_{today_et}_{flag}")
+        except Exception:
+            return None
+        if isinstance(v, dict) and v:
+            return v
+    return None

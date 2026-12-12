@@ -253,6 +253,31 @@ def test_cron_capture_persists_pillar_columns_from_the_bundle():
     assert r["avg_sent"] == 0.1
 
 
+def test_cron_capture_carries_asset_type_from_the_bundle():
+    """R6 C9 (EtfWeightsVersion), a SECOND-CALLER regression like the pillar one
+    above: the cron narrows the bundle to `_PILLAR_KEYS` plus the availability
+    flags, so `asset_type` never reached `build_enter_now_rows` on this lane,
+    and the cron's row is the one ON CONFLICT DO NOTHING keeps on most days."""
+    for value in ("etf", "stock"):
+        result = _run_watchlist_entries(
+            watchlist=("AAPL",),
+            bundle={"sector": "Technology", "t_score": 80.0, "asset_type": value},
+        )
+        rows = result["_save_mock"].call_args[0][0]
+        assert len(rows) == 1
+        assert rows[0]["asset_type"] == value
+
+
+def test_cron_capture_asset_type_is_none_when_the_bundle_lacks_it():
+    result = _run_watchlist_entries(
+        watchlist=("AAPL",),
+        bundle={"sector": "Technology", "t_score": 80.0},
+    )
+    rows = result["_save_mock"].call_args[0][0]
+    assert len(rows) == 1
+    assert rows[0]["asset_type"] is None
+
+
 def _cron_capture_t_score(**flags):
     # build_watchlist_recommendation is stubbed (see _run_watchlist_entries), so
     # an ENTER_NOW card reaches the capture even for a t-unavailable bundle --

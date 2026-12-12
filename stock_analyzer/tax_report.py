@@ -65,6 +65,7 @@ def _empty_ledger(tax_year: int) -> dict:
         "unknown_gain":          0.0,
         "total_proceeds":        0.0,
         "total_cost":            0.0,
+        "n_unknown_proceeds":    0,
         "stored_realized_total": 0.0,
         "reconciles":            True,
     }
@@ -82,9 +83,13 @@ def build_realized_lot_ledger(
     for a genuinely empty year or an empty/columnless journal.
 
     Return shape: {tax_year, rows: [...], st_gain, lt_gain, unknown_gain,
-    total_proceeds, total_cost, stored_realized_total, reconciles}. Each row:
-    {ticker, buy_date, sell_date, shares, proceeds, cost, gain, days_held,
-    term: "ST"|"LT"|"Unknown", wash_sale_status: dict | None}.
+    total_proceeds, total_cost, n_unknown_proceeds, stored_realized_total,
+    reconciles}. Each row:
+    {ticker, buy_date, sell_date, shares, proceeds, proceeds_known, cost, gain,
+    days_held, term: "ST"|"LT"|"Unknown", wash_sale_status: dict | None}.
+    A SELL with a None price has `proceeds` / `gain` None and `proceeds_known`
+    False (term still from the dates); a real 0.0 price is a $0 sale. Such lots
+    are left out of the money totals and counted in `n_unknown_proceeds`.
     """
     if trades_df is None:
         return None
@@ -145,17 +150,22 @@ def build_realized_lot_ledger(
                 })
 
             elif "SELL" in action:
-                sell_price = _opt(r.get("price")) or 0.0
+                # A None price means the proceeds are unknown (R6 C9,
+                # LedgerPricelessSell): never book it as a $0 sale, which would
+                # read as a full loss. A real 0.0 price stays a $0 sale, so this
+                # tests `is None`, not truthiness.
+                sell_price = _opt(r.get("price"))
+                proceeds_known = sell_price is not None
                 sell_date = d
                 total_sell_shares = sh
                 remaining = sh
                 while remaining > 1e-6 and lots:
                     lot = lots[0]
                     matched = min(lot["shares"], remaining)
-                    proceeds = matched * sell_price
+                    proceeds = matched * sell_price if proceeds_known else None
                     if lot["cost_known"]:
                         cost      = matched * lot["cost_per_share"]
-                        gain      = proceeds - cost
+                        gain      = (proceeds - cost) if proceeds_known else None
                         days_held = (sell_date - lot["buy_date"]).days
                         term      = "LT" if days_held >= TAX_STCG_THRESHOLD_DAYS else "ST"
                     else:
@@ -166,6 +176,7 @@ def build_realized_lot_ledger(
                         "sell_date": sell_date,
                         "shares":    matched,
                         "proceeds":  proceeds,
+                        "proceeds_known": proceeds_known,
                         "cost":      cost,
                         "gain":      gain,
                         "days_held": days_held,
@@ -183,10 +194,14 @@ def build_realized_lot_ledger(
                     # stored average-cost fields, prorated to the unmatched
                     # fraction of this sell.
                     frac = remaining / total_sell_shares if total_sell_shares > 1e-6 else 0.0
-                    proceeds = remaining * sell_price
+                    proceeds = remaining * sell_price if proceeds_known else None
                     cb   = _opt(r.get("cost_basis"))
                     rpnl = _opt(r.get("realized_pnl"))
-                    if cb is not None and cb > 0:
+                    if not proceeds_known:
+                        # Same rule as the matched branch: no price, no gain.
+                        gain = None
+                        cost = remaining * cb if (cb is not None and cb > 0) else None
+                    elif cb is not None and cb > 0:
                         cost = remaining * cb
                         gain = proceeds - cost
                     elif rpnl is not None:
@@ -200,6 +215,7 @@ def build_realized_lot_ledger(
                         "sell_date": sell_date,
                         "shares":    remaining,
                         "proceeds":  proceeds,
+                        "proceeds_known": proceeds_known,
                         "cost":      cost,
                         "gain":      gain,
                         "days_held": None,
@@ -211,8 +227,12 @@ def build_realized_lot_ledger(
     st_gain      = sum(r["gain"] for r in year_rows if r["term"] == "ST" and r["gain"] is not None)
     lt_gain      = sum(r["gain"] for r in year_rows if r["term"] == "LT" and r["gain"] is not None)
     unknown_gain = sum(r["gain"] for r in year_rows if r["term"] == "Unknown" and r["gain"] is not None)
-    total_proceeds = sum(r["proceeds"] for r in year_rows)
-    total_cost     = sum(r["cost"] for r in year_rows if r["cost"] is not None)
+    # Lots whose sale had no recorded price are left out of every money total
+    # (proceeds AND cost, so proceeds - cost stays coherent) and counted instead.
+    priced_rows = [r for r in year_rows if r["proceeds_known"]]
+    n_unknown_proceeds = len(year_rows) - len(priced_rows)
+    total_proceeds = sum(r["proceeds"] for r in priced_rows)
+    total_cost     = sum(r["cost"] for r in priced_rows if r["cost"] is not None)
 
     # Independent reconciliation total: the stored average-cost realized_pnl
     # for every real SELL (excluding SPLIT rows) whose ET sale-date year
@@ -248,9 +268,26 @@ def build_realized_lot_ledger(
         "unknown_gain":          unknown_gain,
         "total_proceeds":        total_proceeds,
         "total_cost":            total_cost,
+        "n_unknown_proceeds":    n_unknown_proceeds,
         "stored_realized_total": stored_realized_total,
         "reconciles":            reconciles,
     }
+
+
+def unknown_proceeds_note(ledger: dict | None) -> str | None:
+    """Caption text for the 🧾 Tax Report when some lots were closed by a SELL with
+    no recorded price (`ledger["n_unknown_proceeds"]`); None when there are none.
+    Those lots keep their term but have no proceeds or gain, and are left out of
+    every total, so the totals above are partial: a lot with no recorded price
+    could have been a gain or a loss, so they are neither a floor nor a ceiling."""
+    if not ledger:
+        return None
+    n = int(ledger.get("n_unknown_proceeds") or 0)
+    if n <= 0:
+        return None
+    return (f"ℹ️ {n} closed lot{'s' if n != 1 else ''} came from a sale with no recorded price. "
+            "Proceeds and gain are shown as unknown and left out of the totals above. "
+            "Add the sale price to the journal entry to include them.")
 
 
 def available_tax_years(trades_df: pd.DataFrame | None) -> list[int]:
@@ -342,6 +379,8 @@ def format_ledger_markdown(ledger: dict) -> str:
         f"- Unknown-term gain/loss: ${ledger.get('unknown_gain', 0.0):,.2f}",
         f"- Total proceeds: ${ledger.get('total_proceeds', 0.0):,.2f}",
         f"- Total cost basis (FIFO): ${ledger.get('total_cost', 0.0):,.2f}",
+        *([f"- Lots with no recorded sale price (left out of the totals above): "
+           f"{ledger.get('n_unknown_proceeds')}"] if ledger.get("n_unknown_proceeds") else []),
         f"- Stored (average-cost) realized total: ${ledger.get('stored_realized_total', 0.0):,.2f}",
         "- Reconciles: " + (
             "Yes — FIFO and stored average-cost totals agree."
@@ -362,14 +401,16 @@ def format_ledger_markdown(ledger: dict) -> str:
         lines.append("| — | — | — | — | — | — | — | — | — | — |")
     for r in rows:
         ws_label = wash_sale_label(r, emoji=False)
+        proceeds = r.get("proceeds")
         cost = r.get("cost")
         gain = r.get("gain")
+        proceeds_str = f"${proceeds:,.2f}" if proceeds is not None else "—"
         cost_str = f"${cost:,.2f}" if cost is not None else "—"
         gain_str = f"${gain:,.2f}" if gain is not None else "—"
         days_str = str(r.get("days_held")) if r.get("days_held") is not None else "—"
         lines.append(
             f"| {r.get('ticker')} | {r.get('buy_date') or '—'} | {r.get('sell_date')} | "
-            f"{r.get('shares'):.4f} | ${r.get('proceeds', 0.0):,.2f} | {cost_str} | "
+            f"{r.get('shares'):.4f} | {proceeds_str} | {cost_str} | "
             f"{gain_str} | {days_str} | {r.get('term')} | {ws_label} |"
         )
     lines += [

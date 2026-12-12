@@ -183,8 +183,9 @@ def test_sell_with_no_history_and_no_stored_cost_is_unknown_cost():
 
 
 def test_a_priceless_sell_is_unknown_cost_never_a_fabricated_loss():
-    # tax_report reads a SELL with no price as proceeds 0, so the ledger would call
-    # it a full loss; here it must be unknown_cost.
+    # Since R6 C9 tax_report gives a SELL with no price proceeds None (proceeds_known
+    # False) instead of proceeds 0; either way it must be unknown_cost, never a loss.
+    # The 0.0 case pins the named residual: a genuine $0 sale also reads unknown_cost.
     for price in (None, float("nan"), 0.0):
         df = _loss_journal(date(2026, 6, 1), sell=price)
         out = wsn.loss_sales(df, "AAA", date(2026, 6, 10), today=_TODAY)

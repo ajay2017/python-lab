@@ -254,7 +254,7 @@ def tax_total_table_row(rows) -> dict:
     t = tax_total_row(rows)
     n_unk, n_wash = t["n_unknown_gain"], t["n_wash"]
     return {
-        "Ticker": (f"Total (excl. {n_unk} lot{'s' if n_unk != 1 else ''} with unknown cost)"
+        "Ticker": (f"Total (excl. {n_unk} lot{'s' if n_unk != 1 else ''} with unknown cost or price)"
                    if n_unk > 0 else "Total"),
         "Buy Date": "", "Sell Date": "", "Shares": None,
         "Proceeds": t["proceeds"], "Cost": t["cost"], "Gain": t["gain"],

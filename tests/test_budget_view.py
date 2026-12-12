@@ -468,7 +468,7 @@ def test_publish_helper_sets_the_cache_from_the_pure_result_only():
 
 
 def test_every_trade_write_site_drops_the_strict_trades_cache_right_after():
-    sites = [m.start() for m in re.finditer(r"^[^#\n]*?db\.(save_trade|delete_trade)\(", _SRC, re.M)]
+    sites = [m.start() for m in re.finditer(r"^[^#\n]*?db\.(save_trade_result|save_trade|delete_trade)\(", _SRC, re.M)]
     assert len(sites) >= 6, "expected the SPLIT, SELL, BUY, delete and two import sites"
     for at in sites:
         # The pop must come right after the write -- before any holdings write

@@ -27,9 +27,10 @@ def test_no_lenient_trades_df_assignment_remains():
     assert not re.search(r"session_state\.trades_df\s*=\s*_ai_db\.load_trades\(\)", _SRC)
 
 
-def test_four_sites_call_the_helper():
-    # three trade-journal write sites + the thesis-save reload
-    assert len(re.findall(r"^\s+_reload_trades_after_write\(\)\s*$", _SRC, re.M)) == 4
+def test_five_sites_call_the_helper():
+    # three trade-journal write sites + the thesis-save reload + (R6 C7) the
+    # already-logged close in _tj_close_already_logged
+    assert len(re.findall(r"^\s+_reload_trades_after_write\(\)\s*$", _SRC, re.M)) == 5
 
 
 def test_helper_reads_strictly_and_records_the_failure():

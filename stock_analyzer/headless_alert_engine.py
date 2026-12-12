@@ -1765,6 +1765,12 @@ def compute_watchlist_entries(
             _entry["val_available"] = data.get("val_available", True)
             _entry["t_available"] = data.get("t_available", True)
             _entry["sentiment_available"] = bool(data.get("headlines"))
+            # R6 C9 (EtfWeightsVersion): carry the asset-type tag, a bare string
+            # (no memory cost), so the cron's enter_now row is tagged "etf" /
+            # "stock". This lane usually writes first and ON CONFLICT DO NOTHING
+            # keeps its row. `.get`, not `if k in data`: the consumer reads it
+            # with `.get` and None means "not tagged" (reads as stock downstream).
+            _entry["asset_type"] = data.get("asset_type")
         else:
             _entry = {}
         bundle_map[_t_key] = _entry

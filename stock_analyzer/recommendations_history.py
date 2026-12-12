@@ -201,6 +201,18 @@ def build_enter_now_rows(recs: list[dict], held_tickers: set, rec_date,
             "bq_score":         bq_score_or_none(_b.get("bq_score", _b.get("f_score")), _b),
             "val_score":        val_score_or_none(_b.get("val_score"), _b),
             "already_held":     tk_upper in held_upper,
+            # Asset-type tag (R6 C9, EtfWeightsVersion), raw from the bundle
+            # ("stock" / "etf"; None when the bundle is absent or lacks it, which
+            # reads as "stock" downstream via asset_type.normalize). Going forward
+            # only, no backfill. NOT folded into `weights_version`: the writer
+            # (db.save_recommendations) stamps that with the equity
+            # COMPOSITE_WEIGHTS_VERSION on EVERY row, ETF rows included, while an
+            # ETF's composite is built under constants.ETF_COMPOSITE_WEIGHTS_VERSION
+            # (1 at HEAD). Predictive Analytics scopes ETFs out on `asset_type`,
+            # not on `weights_version`. Before any bump of
+            # ETF_COMPOSITE_WEIGHTS_VERSION, add an `etf_weights_version` column
+            # (DoD #8).
+            "asset_type":       _b.get("asset_type"),
         })
     return rows
 

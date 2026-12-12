@@ -553,7 +553,7 @@ def test_findings_never_reach_save_trade():
     tree = parse_file_cached(_APP)
     saves = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-             and n.func.attr == "save_trade"]
+             and n.func.attr in ("save_trade", "save_trade_result")]
     assert saves
     for call in saves:
         assert "dup" not in ast.unparse(call).lower(), ast.unparse(call)
@@ -578,8 +578,8 @@ def test_entry_keys_are_staged_beside_the_record_and_popped_with_it():
     assert t.count('st.session_state.pop("_tj_pending_entry_buy", None)') == 2
     # the entry stage never goes into the record that db.save_trade receives
     assert "_entry_stage" not in _slice(t, "record = {", "# SnapTrade dedup key")
-    assert "_entry" not in _slice(t, "_ps_saved = db.save_trade(_pending_sell)",
-                                  "if _ps_saved or not db.has_db()")
+    assert "_entry" not in _slice(t, "_ps_saved = db.save_trade_result(_pending_sell)",
+                                  "_ps_out = trade_confirm.confirm_outcome(")
 
 
 def test_manual_traded_at_comes_from_resolve_traded_at_and_the_old_branches_are_gone():

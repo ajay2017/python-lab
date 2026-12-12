@@ -2318,12 +2318,34 @@ def load_trades() -> pd.DataFrame:
 
 
 def save_trade(record: dict) -> bool:
-    if is_readonly(): return False  # read-only viewer: no-op
+    """True when the trade is in the journal (saved now, or already there under
+    the same idempotency key / broker_txn_id); False when it could not be saved.
+    Callers that apply holdings after the save and whose record can carry a
+    `broker_txn_id` use `save_trade_result` instead (R6 C7, HoldDup)."""
+    return save_trade_result(record) != "failed"
+
+
+def save_trade_result(record: dict) -> str:
+    """Insert one `trades` row. -> "saved" | "already_logged" | "failed".
+
+    "already_logged" is ONLY a unique violation on the `broker_txn_id` key: that
+    exact Robinhood fill is already a journal row, so the caller must NOT apply
+    it to holdings a second time (HoldDup). An idempotency-key duplicate (a
+    double-clicked Confirm whose first insert already won) stays "saved", as
+    before, so the caller applies holdings again. That is safe only because a
+    rerun that cut the first press short before it updated the session's
+    `holdings_df` re-applies from the same starting book. A narrow window remains
+    when the cut comes after that update: the same class as HoldDup, not fixed
+    here. Separate gap, also not fixed here: the optional-column retry below drops
+    `broker_txn_id` and `idempotency_key` with the rest, so on a schema-cache miss
+    it can insert a keyless twin and report "saved". "failed" = nothing was written
+    (read-only viewer, no DB, or an insert error, which also shows st.error)."""
+    if is_readonly(): return "failed"  # read-only viewer: no-op
     if not has_db():
-        return False
+        return "failed"
     try:
         _client().table("trades").insert(record).execute()
-        return True
+        return "saved"
     except Exception as e:
         _err_str = str(e)
         # DB-level idempotency backstop (2026-08-04 audit finding): a unique-
@@ -2336,11 +2358,12 @@ def save_trade(record: dict) -> bool:
             "idempotency_key" in _err_str
             and ("duplicate key" in _err_str or "23505" in _err_str)
         ):
-            return True
+            return "saved"
         # Same idempotency backstop for the SnapTrade dedup key: a unique-
         # violation naming trades_broker_txn_id_unique means this exact
         # broker transaction was already logged (e.g. the cron re-synced an
-        # overlapping window). Treat as an idempotent no-op — return True
+        # overlapping window). Treat as an idempotent no-op (R6 C7: reported as
+        # "already_logged" so the caller leaves holdings alone) — return
         # BEFORE the drop-and-retry block below, whose bare substring match
         # on "broker_txn_id" would otherwise catch this same error, strip
         # the column, and silently insert a duplicate trades row with no
@@ -2349,7 +2372,7 @@ def save_trade(record: dict) -> bool:
             "broker_txn_id" in _err_str
             and ("duplicate key" in _err_str or "23505" in _err_str)
         ):
-            return True
+            return "already_logged"
         # Graceful degradation: additive optional columns (thesis_source, F-5;
         # decision_context, Concept E; premortem_case_against/premortem_commitment,
         # Concept C; idempotency_key, 2026-08-04; broker_txn_id, SnapTrade
@@ -2369,13 +2392,13 @@ def save_trade(record: dict) -> bool:
                 _client().table("trades").insert(
                     {k: v for k, v in record.items() if k not in _to_drop}
                 ).execute()
-                return True
+                return "saved"
             except Exception as e2:
                 e = e2
         from stock_analyzer import api_health as _ah
         _record_db_error(str(e)[:120])
         st.error(f"⛔ Failed to save trade: {str(e)[:300]}")
-        return False
+        return "failed"
 
 
 def delete_trade(trade_id: int) -> bool:
@@ -7566,10 +7589,12 @@ def backfill_trade_broker_txn_id(trade_id, broker_txn_id: str) -> bool:
     if not has_db():
         return False
     try:
-        _client().table("trades").update(
+        res = _client().table("trades").update(
             {"broker_txn_id": str(broker_txn_id)}
         ).eq("id", trade_id).execute()
-        return True
+        # R6 C7: a 0-row update (the id matched no row) is NOT a backfill, so
+        # the cron must not read it as one and close that pending import.
+        return bool(res.data)
     except Exception:
         return False
 

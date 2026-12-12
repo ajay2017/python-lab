@@ -475,6 +475,7 @@ from stock_analyzer.perf_backtest import backtest_vs_spy
 from stock_analyzer.util import sizing_cap_lines as _sizing_cap_lines
 from stock_analyzer.util import sizing_unavailable_caption as _sizing_unavailable_caption
 from stock_analyzer.util import get_or_offline as _get_or_offline
+from stock_analyzer.util import todays_macro_regime as _todays_macro_regime
 from stock_analyzer.util import numeric_or as _numeric_or
 from stock_analyzer.util import finite_or_none as _finite_or_none
 from stock_analyzer.text_fmt import signed_dollars as _signed_usd
@@ -2024,6 +2025,44 @@ def _reset_tj_decision_context() -> None:
     st.session_state["_tj_lesson_category_pending"] = "— (skip)"
     st.session_state["_tj_lesson_pending"] = ""
     st.session_state["_tj_deviation_reason_pending"] = ""
+    # TjCategoryCarry: the BUY form's "What kind of read was this?" answer is
+    # saved into the record too, so it must not carry into the next trade.
+    st.session_state["_tj_situational_category_pending"] = "— (skip)"
+
+
+def _tj_close_already_logged(side: str, record: dict, notice: str) -> None:
+    """HoldDup (R6 C7): finish a Confirm press whose Robinhood fill was already a
+    journal row (`trade_confirm.confirm_outcome` -> "already_logged").
+
+    Nothing was saved and holdings are NOT touched. The fill IS logged, so its
+    pending import is closed (same helper and txn check as a normal save), the
+    staged card and form state are cleared as after a save, and `notice` is left
+    in `_tj_confirm_flash` for the rerun to show (the caller ends in st.rerun(),
+    which would swallow a message shown now). `side` is "sell" or "buy".
+    `_tj_broker_prefill` is dropped only when the import was closed, as in the
+    normal save path. Trades are re-read: this session's journal was read before
+    the existing row got its txn id, so it may lack the row the notice names."""
+    _pid = trade_confirm.pending_import_to_flip(
+        st.session_state.pop("_tj_pending_broker_id", None), record)
+    if _pid is not None:
+        db.mark_snaptrade_pending_import_logged(_pid)
+        st.session_state.pop("_tj_broker_prefill", None)
+    st.session_state["_tj_confirm_flash"] = notice
+    _keys = [f"_tj_pending_{side}", f"_tj_pending_dup_{side}",
+             f"_tj_pending_entry_{side}", "_tj_prefill",
+             "_tj_override_price", "_tj_override_ticker", "_tj_override_sell",
+             "_tj_drift_checked", "_tj_drift_state", "_tj_trade_date",
+             "_tj_fill_time"]
+    if side == "buy":
+        _keys += ["_tj_pending_buy_trigger_note", "_tj_thesis_draft_text",
+                  "_tj_thesis_draft_for", "_tj_thesis_seed", "_tj_premortem_case",
+                  "_tj_premortem_case_for", "_tj_premortem_commitment",
+                  "_tj_premortem_commitment_for"]
+        st.session_state["_tj_thesis_loaded_for"] = None
+    for _k in _keys:
+        st.session_state.pop(_k, None)
+    _reset_tj_decision_context()
+    _reload_trades_after_write()
 
 
 def _rec_events_frame_or_none():
@@ -2207,10 +2246,11 @@ def _build_premortem_case(ticker: str) -> dict | None:
 
     _pm_macro: dict = {}
     try:
-        for _pm_k, _pm_v in st.session_state.items():
-            if isinstance(_pm_k, str) and _pm_k.startswith("_macro_regime_") and _pm_v:
-                _pm_macro = {"label": _pm_v.get("label"), "confidence": _pm_v.get("confidence")}
-                break
+        # StaleRegimePersisted: today's reading only, never an earlier day's key.
+        _pm_regime = _todays_macro_regime(st.session_state, _today_et())
+        if _pm_regime is not None:
+            _pm_macro = {"label": _pm_regime.get("label"),
+                         "confidence": _pm_regime.get("confidence")}
     except Exception:
         pass
 
@@ -34508,7 +34548,8 @@ elif page == "📒 Trade Journal":
         st.session_state["_tj_signal_seen"] = st.session_state.pop("_tj_signal_seen_pending")
     if "_tj_followed_pending" in st.session_state:
         st.session_state["_tj_followed"] = st.session_state.pop("_tj_followed_pending")
-    for _tj_dc_key in ("_tj_lesson_category", "_tj_lesson", "_tj_deviation_reason"):
+    for _tj_dc_key in ("_tj_lesson_category", "_tj_lesson", "_tj_deviation_reason",
+                       "_tj_situational_category"):
         if f"{_tj_dc_key}_pending" in st.session_state:
             st.session_state[_tj_dc_key] = st.session_state.pop(f"{_tj_dc_key}_pending")
 
@@ -34642,6 +34683,12 @@ elif page == "📒 Trade Journal":
             _out_f.append(trade_entry_checks.broker_unchecked_finding())
         return {"findings": _out_f, "link": _link}
 
+    # HoldDup: what the last Confirm did when the fill was already in the journal
+    # (set by `_tj_close_already_logged` before its st.rerun(), shown once).
+    _tj_flash = st.session_state.pop("_tj_confirm_flash", None)
+    if _tj_flash:
+        st.info(_tj_flash)
+
     # ── SELL confirmation card ─────────────────────────────────────────────
     _pending_sell = st.session_state.get("_tj_pending_sell")
     if _pending_sell:
@@ -34708,9 +34755,15 @@ elif page == "📒 Trade Journal":
                           disabled=(st.session_state.get("_readonly", False)
                                     or _ps_gate["hard"]
                                     or (_ps_gate["needs_tick"] and not _ps_ack))):
-            _ps_saved = db.save_trade(_pending_sell)
+            _ps_saved = db.save_trade_result(_pending_sell)
             st.session_state.pop("_budget_trades_cache", None)
-            if _ps_saved or not db.has_db():
+            # HoldDup: the decision (apply holdings / close the pending import /
+            # what to tell the owner) is trade_confirm.confirm_outcome's.
+            _ps_out = trade_confirm.confirm_outcome(_ps_saved, db.has_db())
+            if _ps_out["flip_pending"] and not _ps_out["apply_holdings"]:
+                _tj_close_already_logged("sell", _pending_sell, _ps_out["notice"])
+                st.rerun()
+            if _ps_out["apply_holdings"]:
                 _ps_broker_pid = trade_confirm.pending_import_to_flip(
                     st.session_state.pop("_tj_pending_broker_id", None), _pending_sell)
                 if _ps_broker_pid is not None:
@@ -34755,7 +34808,8 @@ elif page == "📒 Trade Journal":
                     # aggregate didn't persist, which "Rebuild from trades"
                     # repairs; session_state must never run ahead of the DB.
                     # `or not db.has_db()`: mirrors this handler's OWN entry
-                    # gate a few lines up (`_ps_saved or not db.has_db()`).
+                    # gate a few lines up (`_ps_out["apply_holdings"]`, which
+                    # is also true with no DB).
                     # save_holdings() returns False for BOTH a genuine write
                     # failure AND the intentional no-DB/local-session-only
                     # mode (db.py:1356-1357) -- without this, every trade in
@@ -34937,9 +34991,14 @@ elif page == "📒 Trade Journal":
                           disabled=(st.session_state.get("_readonly", False)
                                     or _pb_gate["hard"]
                                     or (_pb_gate["needs_tick"] and not _pb_ack))):
-            _pb_saved = db.save_trade(_pending_buy)
+            _pb_saved = db.save_trade_result(_pending_buy)
             st.session_state.pop("_budget_trades_cache", None)
-            if _pb_saved or not db.has_db():
+            # HoldDup: same decision as the SELL handler above (confirm_outcome).
+            _pb_out = trade_confirm.confirm_outcome(_pb_saved, db.has_db())
+            if _pb_out["flip_pending"] and not _pb_out["apply_holdings"]:
+                _tj_close_already_logged("buy", _pending_buy, _pb_out["notice"])
+                st.rerun()
+            if _pb_out["apply_holdings"]:
                 _pb_broker_pid = trade_confirm.pending_import_to_flip(
                     st.session_state.pop("_tj_pending_broker_id", None), _pending_buy)
                 if _pb_broker_pid is not None:
@@ -35008,8 +35067,8 @@ elif page == "📒 Trade Journal":
                 # gate rather than left to run on an unsaved book.
                 # `or not db.has_db()`: same fix as the SELL-confirm flow
                 # above, for the identical reason -- mirrors this handler's
-                # own entry gate at `_pb_saved = db.save_trade(...); if
-                # _pb_saved or not db.has_db():` a few lines up. See the
+                # own entry gate at `_pb_out["apply_holdings"]` (from
+                # confirm_outcome; also true with no DB) a few lines up. See the
                 # SELL-side comment for the full rationale.
                 if db.save_holdings(_pb_h_df) or not db.has_db():
                     st.success(_pb_msg)
@@ -36322,11 +36381,9 @@ elif page == "📒 Trade Journal":
                 _dc_snapshot = None
                 try:
                     _dc_pr = st.session_state.get("_port_risk_cache") or {}
-                    _dc_regime = None
-                    for _dc_k, _dc_v in st.session_state.items():
-                        if isinstance(_dc_k, str) and _dc_k.startswith("_macro_regime_") and _dc_v:
-                            _dc_regime = _dc_v
-                            break
+                    # StaleRegimePersisted: today's reading only (None, not an
+                    # earlier day's regime, once the ET date has changed).
+                    _dc_regime = _todays_macro_regime(st.session_state, _today_et())
                     _dc_snapshot = _dctx.build_snapshot(
                         ticker=ticker_input,
                         action=action,
@@ -47838,6 +47895,11 @@ elif page == "📄 Reports":
                             "bought at different prices — FIFO and average-cost allocate the same "
                             "overall gain differently; both are valid, they just split it differently."
                         )
+                    # R6 C9 (LedgerPricelessSell): lots closed by a SELL with no
+                    # recorded price are left out of the totals, never booked as a loss.
+                    _rpt_unk_note = _tax_report.unknown_proceeds_note(_rpt_ledger)
+                    if _rpt_unk_note:
+                        st.caption(_rpt_unk_note)
 
                     _rpt_table_rows = []
                     for _rr in _rpt_ledger["rows"]:
@@ -49679,7 +49741,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 
 **8. 📄 Reports — its own page in the left menu (MAIN, right below 💰 Account), with four report types:** 📈 Performance Review (opens first) and 🧾 Tax Report, owner-only and described below, plus the 🗓️ Weekly Debrief and the 🧭 Monthly Decision Review (AI), which a read-only viewer can also open (see the 🧠 AI section of this guide).
 
-**Tax Report:** pick a tax year and see your realized gains/losses split into short-term vs. long-term, reconstructed lot-by-lot in the order you actually bought (FIFO) rather than the single blended average-cost number shown elsewhere in the app. Each closed lot also gets a wash-sale flag (⛔ wash sale (loss deferred, all or part), shortened on screen to "⛔ wash sale (deferred)" while the downloads keep the full wording / ⏳ pending / ✅ clean) reusing the same check the Tax lens on 🥧 Portfolio Overview already applies to harvested losses. A reconciliation line compares this report's total to the app's own stored average-cost total — they can legitimately differ on a position you sold in parts at different prices, and the report says so rather than picking one silently. The table ends with a **Total** row over the lots whose gain is known (a lot with an unknown cost is left out of all three totals and the row says how many), and with 🙈 Hide values on its money columns read ••••••. Download the full lot table as CSV or a formatted Markdown report (the buttons appear under the not-tax-advice note, only when the year has sales). **This is not tax advice** — it's an informational reconciliation tool; verify every figure against your broker's official 1099-B before filing.
+**Tax Report:** pick a tax year and see your realized gains/losses split into short-term vs. long-term, reconstructed lot-by-lot in the order you actually bought (FIFO) rather than the single blended average-cost number shown elsewhere in the app. Each closed lot also gets a wash-sale flag (⛔ wash sale (loss deferred, all or part), shortened on screen to "⛔ wash sale (deferred)" while the downloads keep the full wording / ⏳ pending / ✅ clean) reusing the same check the Tax lens on 🥧 Portfolio Overview already applies to harvested losses. A reconciliation line compares this report's total to the app's own stored average-cost total — they can legitimately differ on a position you sold in parts at different prices, and the report says so rather than picking one silently. The table ends with a **Total** row over the lots whose gain is known (a lot with an unknown cost, or closed by a sale with no recorded price, is left out of all three totals and the row says how many; a caption above the table counts the no-price sales), and with 🙈 Hide values on its money columns read ••••••. Download the full lot table as CSV or a formatted Markdown report (the buttons appear under the not-tax-advice note, only when the year has sales). **This is not tax advice** — it's an informational reconciliation tool; verify every figure against your broker's official 1099-B before filing.
 
 **Performance Review:** pick a period (Last week — the last completed Mon–Sun — Last month, This quarter, Last quarter, This tax year, Since tracking once your account history covers enough, or a custom date range) for a point-in-time, downloadable snapshot. **At the top: a data-trust strip, then "1 · Period result" and "3 · Leverage & margin"** (see the paragraph below). Everything described next sits under a **"More from this period"** expander: **Account Return vs SPY** (your real account return, read from your recorded account value just before the period started and at its end, adjusted for any deposits/withdrawals in between, next to SPY's return over those SAME dates — a "Month by month" expander breaks it down by calendar month; shown only when your daily account history covers the start of the period, otherwise withheld with a note on what sub-range IS covered); **Return on Capital Cycled Through Closed Trades** (realized P&L divided by the summed cost basis of every closed lot that period — capital reused across several round trips is counted once per trade, so this reads closer to an average per-trade return than a period return, and it's **not your account's own return**; realized only, doesn't include gains/losses still sitting unrealized in open positions); **Trade Behavior** (trades closed, total realized P&L, win rate, trigger breakdown, monthly trend); **Recommendations Acted vs Skipped** and **Gates Fired** (period counts pulled from the same ledgers behind 🎖️ Recommendation Outcomes and 🛑 The Road Not Taken — a short period will usually sit below those pages' minimum-sample floor, so this shows plain counts rather than a "verdict," which always stays on the two standalone pages so the two can never disagree); **Risk Discipline** (R-Multiple — closed trades' realized P&L measured against the planned risk at entry, reconstructed from the app's ATR-baseline or your own saved risk plan; per-trade detail always shown, plus mean/median/worst-loss stats once enough matured episodes exist); and **Portfolio Risk Drift** (start-vs-end change over the period, reusing your existing risk-snapshot history; the old leverage-cushion drift now lives in section 3). Downloads as CSV or Markdown, same as the Tax Report.
 

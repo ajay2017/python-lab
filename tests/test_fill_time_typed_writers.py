@@ -26,10 +26,15 @@ def _app_text():
     return _APP.read_text(encoding="utf-8")
 
 
+# R6 C7: the two journal Confirm handlers call `save_trade_result` (a broker_txn_id
+# duplicate must not move holdings); the other three sites still call `save_trade`.
+_SAVE_NAMES = ("save_trade", "save_trade_result")
+
+
 def _save_trade_calls(tree):
     return [n for n in ast.walk(tree)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-            and n.func.attr == "save_trade"]
+            and n.func.attr in _SAVE_NAMES]
 
 
 def _dict_assigns(tree, name):
@@ -168,8 +173,9 @@ def test_only_db_save_trade_inserts_trades_rows():
         calls = _trades_write_calls(tree, {"insert", "upsert"})
         if path.name == "db.py":
             funcs = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
-            inside = {id(x) for x in ast.walk(funcs["save_trade"])}
-            assert calls and all(id(c) in inside for c in calls), "an insert outside save_trade"
+            # R6 C7: the insert lives in save_trade_result; save_trade wraps it.
+            inside = {id(x) for x in ast.walk(funcs["save_trade_result"])}
+            assert calls and all(id(c) in inside for c in calls), "an insert outside save_trade_result"
         else:
             assert not calls, f"{path.name} writes trades outside db.save_trade"
 
@@ -189,8 +195,10 @@ def test_no_save_trade_call_outside_app():
             continue
         calls = [n for n in ast.walk(ast.parse(src))
                  if isinstance(n, ast.Call)
-                 and ((isinstance(n.func, ast.Attribute) and n.func.attr == "save_trade")
-                      or (isinstance(n.func, ast.Name) and n.func.id == "save_trade"))]
+                 and ((isinstance(n.func, ast.Attribute) and n.func.attr in _SAVE_NAMES)
+                      or (isinstance(n.func, ast.Name) and n.func.id in _SAVE_NAMES
+                          # db.save_trade's own wrapper call is not a caller
+                          and not (path.name == "db.py" and n.func.id == "save_trade_result")))]
         assert not calls, f"{path.name} calls save_trade outside app.py"
 
 
