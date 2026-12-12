@@ -40957,7 +40957,7 @@ elif page == "📊 Predictive Analytics":
                 return ""
 
             st.dataframe(
-                _pac_hm_df.style.applymap(_pac_color_cell),
+                _pac_hm_df.style.map(_pac_color_cell),
                 width="stretch",
             )
         else:
@@ -42848,7 +42848,7 @@ elif page == "🩺 System Trust":
                     if _aim_u.get("last_error") and _aim_u.get("last_error_at")
                     else (_aim_u.get("last_error") or "—")),
             })
-        st.dataframe(_aim_table, hide_index=True, use_container_width=True)
+        st.dataframe(_aim_table, hide_index=True, width="stretch")
         st.caption(_ai_models_view.todays_model_counts_line().replace("$", "\\$"))
         for _aim_r in _aim_rows:
             for _aim_n in _aim_r["notes"]:
@@ -43710,7 +43710,7 @@ elif page == "⚙️ App Settings":
             [{"Role": r["role"], "What it does": r["description"],
               "Model": r["model"], "Why it is locked": r["lock_reason"] or "—"}
              for r in _aims_locked],
-            hide_index=True, use_container_width=True,
+            hide_index=True, width="stretch",
         )
         for _aims_r in _aims_locked:
             for _n in _aims_r["notes"]:
