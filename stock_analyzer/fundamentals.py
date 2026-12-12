@@ -56,6 +56,33 @@ def resolve_fundamentals(
             return cached_financials, cached_count, "cache", cached_age_days
     return live, live_count, "live", 0
 
+
+def should_write_through(
+    live: dict | None,
+    cached_fin: dict | None,
+    cached_age_days: int | None,
+    max_age_days: int,
+) -> bool:
+    """Should a live fundamentals read that cleared the gate overwrite the saved copy?
+
+    The saved copy is the last-known-good fallback `resolve_fundamentals` serves when
+    live fails entirely. A thin live read (e.g. 1 of 4 core metrics) must not replace a
+    fuller saved copy that fallback could still serve. Returns False (keep the saved
+    copy) ONLY when all hold: the saved copy is a non-empty dict, its age is known and
+    within `max_age_days` (the same bound the fallback applies), and it carries MORE core
+    metrics than live. Equal counts write (live is fresher); anything else writes.
+    Never raises: unreadable input reads as "write" (the pre-guard behaviour).
+    """
+    try:
+        if not isinstance(cached_fin, dict) or not cached_fin:
+            return True
+        if cached_age_days is None or cached_age_days > max_age_days:
+            return True
+        return not (count_core_metrics(cached_fin) > count_core_metrics(live))
+    except Exception:
+        return True
+
+
 # Sector-relative benchmarks.
 # Keys: pe_cheap, pe_fair_hi, pe_exp  (forward P/E tier boundaries)
 #       rev_strong, rev_healthy        (revenue growth %, annual)

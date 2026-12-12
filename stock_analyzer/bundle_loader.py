@@ -45,6 +45,7 @@ from stock_analyzer.technicals import compute_indicators, technical_score, techn
 from stock_analyzer.fundamentals import (
     business_quality_score, fundamental_score,
     upside_potential, count_core_metrics, resolve_fundamentals, CORE_BQ_KEYS,
+    should_write_through,
 )
 from stock_analyzer.valuation import valuation_score
 from stock_analyzer.valuation_target import choose_pt_target, pt_short_tag, pt_label, base_target_note
@@ -205,7 +206,33 @@ def load_bundle(ticker: str, period: str = "6mo", spy_df=None, rfr: float = 0.04
     _fund_cache_age_days = None
     _fund_cache_fetched_at = None   # the cache row's own fetch time (NB-1a)
     if count_core_metrics(financials) >= FUNDAMENTALS_GATE_MIN_METRICS:
-        db.save_fundamentals_cache(ticker, financials)            # write-through
+        # Write-through, guarded (R6 C4): a thin live read must not overwrite a fuller
+        # saved copy the fallback could still serve. A complete live read (every core
+        # metric) can't be beaten, so it writes without reading the cache.
+        if count_core_metrics(financials) == len(CORE_BQ_KEYS):
+            db.save_fundamentals_cache(ticker, financials)
+        else:
+            _saved = db.load_fundamentals_cache_or_none(ticker)
+            if _saved is None:
+                # Read failed: fail safe. The cache is only a fallback, so a skipped
+                # write costs one day's freshness; a blind write could destroy a
+                # fuller copy.
+                _log.warning(
+                    "fundamentals_cache: read failed for %s; write-through skipped "
+                    "(fail-safe: the cache is only a fallback)", ticker)
+            elif not _saved:
+                db.save_fundamentals_cache(ticker, financials)
+            elif should_write_through(
+                    financials, _saved.get("financials"),
+                    _cache_age_in_days(_saved.get("fetched_at")),
+                    FUNDAMENTALS_CACHE_MAX_AGE_DAYS):
+                db.save_fundamentals_cache(ticker, financials)
+            else:
+                _log.info(
+                    "fundamentals_cache: kept the fuller saved copy for %s "
+                    "(saved %d of %d core metrics, live %d)", ticker,
+                    count_core_metrics(_saved.get("financials")), len(CORE_BQ_KEYS),
+                    count_core_metrics(financials))
     else:
         _cached = db.load_fundamentals_cache(ticker)
         _fund_cache_fetched_at = (_cached or {}).get("fetched_at")

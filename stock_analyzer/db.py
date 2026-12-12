@@ -5865,6 +5865,33 @@ def load_fundamentals_cache(ticker: str) -> dict | None:
         return None
 
 
+def load_fundamentals_cache_or_none(ticker: str) -> dict | None:
+    """Three-state read of the fundamentals cache, for the write-through guard
+    (R6 C4). Same table and columns as `load_fundamentals_cache`, which the fallback
+    path keeps using.
+
+    None = the read FAILED (exception); {} = no row, a malformed row (financials not
+    a non-empty dict), or no DB (the save is a no-op then anyway); dict =
+    {"financials": {...}, "fetched_at": "<iso>"}. Never raises."""
+    t = str(ticker or "").upper().strip()
+    if not t or not has_db():
+        return {}
+    try:
+        rows = (
+            _client().table("fundamentals_cache")
+            .select("financials,fetched_at")
+            .eq("ticker", t).limit(1).execute().data
+        )
+        if not rows:
+            return {}
+        row = rows[0]
+        fin = row.get("financials")
+        if not isinstance(fin, dict) or not fin:
+            return {}
+        return {"financials": fin, "fetched_at": row.get("fetched_at")}
+    except Exception:
+        return None
+
 
 def save_fundamentals_cache(ticker: str, financials: dict) -> bool:
     """Upsert the last-known-good fundamentals for a ticker (write-through on a
