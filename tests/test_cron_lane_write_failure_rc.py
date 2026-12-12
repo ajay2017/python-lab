@@ -274,7 +274,8 @@ def _run_thesis(monkeypatch, *, save_ok):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
         "ok": True, "errors": [],
-        "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {}, "headlines": []}},
+        "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {},
+                                  "headlines": [{"headline": "news"}]}},
     })
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([{
         "ticker": "AAPL", "action": "BUY", "user_thesis": "thesis",
@@ -454,7 +455,10 @@ def _thesis_with_llm(monkeypatch, results, tickers=("AAPL", "MSFT")):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
         "ok": True, "errors": [],
-        "held_data": {t: {"history": pd.DataFrame(), "info": {}, "headlines": []} for t in tickers},
+        # one real headline each: R6 C6 skips a name whose evidence is empty, and
+        # this test is about the LLM calls for names that do have evidence
+        "held_data": {t: {"history": pd.DataFrame(), "info": {},
+                          "headlines": [{"headline": f"{t} news"}]} for t in tickers},
     })
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([
         {"ticker": t, "action": "BUY", "user_thesis": "thesis",

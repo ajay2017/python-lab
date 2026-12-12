@@ -26,7 +26,7 @@ def _trades_df(tickers):
 def _held_data(tickers, totals=None):
     totals = totals or {}
     return {
-        t: {"history": pd.DataFrame(), "info": {}, "headlines": [],
+        t: {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}],
             "total": totals.get(t)}
         for t in tickers
     }
@@ -170,7 +170,7 @@ def test_composite_resolves_from_port_df_not_raw_held_data_total(monkeypatch):
         lambda today: {
             "ok": True,
             "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {},
-                                    "headlines": [], "total": 50.0}},
+                                    "headlines": [{"headline": "news"}], "total": 50.0}},
             "port_df": pd.DataFrame([{"Ticker": "AAPL", "Score": float("nan")}]),
             "errors": [],
         },
@@ -208,7 +208,7 @@ def test_composite_resolves_a_real_value_from_port_df_not_held_data_total(monkey
         lambda today: {
             "ok": True,
             "held_data": {"SPY": {"history": pd.DataFrame(), "info": {},
-                                   "headlines": [], "total": 50.0}},
+                                   "headlines": [{"headline": "news"}], "total": 50.0}},
             "port_df": pd.DataFrame([{"Ticker": "SPY", "Score": 63.0}]),
             "errors": [],
         },

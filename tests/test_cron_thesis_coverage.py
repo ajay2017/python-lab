@@ -128,7 +128,7 @@ def _harness(monkeypatch, cr, *, held, reviewable, thesis_for, errors=(), batch=
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
         "ok": True,
-        "held_data": {t: {"history": pd.DataFrame(), "info": {}, "headlines": [],
+        "held_data": {t: {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}],
                           "total": 50.0} for t in reviewable},
         "port_df": pd.DataFrame([{"Ticker": t, "Score": 50.0} for t in reviewable]),
         "holdings_df": pd.DataFrame({"Ticker": held}),

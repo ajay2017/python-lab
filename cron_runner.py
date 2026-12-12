@@ -1732,7 +1732,8 @@ def _run_eod(now_et, force: bool) -> int:
                  else f"{len(_unpriced)} holding(s) unpriced: {', '.join(_shown[:8])}"
                       + (" ..." if len(_unpriced) > 8 else ""))
         failures.append(f"partial_price_outage: {_what} -- account snapshot skipped, "
-                        f"risk-row book metrics withheld. To recover today's rows once "
+                        f"risk-row book metrics withheld, rec_events capture skipped, "
+                        f"vol-forecast PORTFOLIO row skipped. To recover today's rows once "
                         f"prices load, re-run the eod lane the same evening with "
                         f"ALERT_FORCE=1 (the writes are idempotent by date)")
         _log(f"PARTIAL PRICE OUTAGE — {_what}; not recording an understated book.")
@@ -1900,47 +1901,57 @@ def _run_eod(now_et, force: bool) -> int:
         # Never gates anything — retrospective attribution capture only. A
         # failed write is logged distinctly from a successful no-op, same
         # convention as 1b/1c above.
-        try:
-            from stock_analyzer.reference_data import resolve_universe_or_none
-            _re_sc, _, _re_sc_err = resolve_universe_or_none("sector_candidates")
-            _re_du, _, _re_du_err = resolve_universe_or_none("discovery_universe")
-            if _re_sc_err:
-                _log(f"rec_events: sector_candidates unavailable this run ({_re_sc_err}) — using {{}}.")
-            if _re_du_err:
-                _log(f"rec_events: discovery_universe unavailable this run ({_re_du_err}) — using {{}}.")
+        # R6 C5 (owner decision Q2): skipped on a partial price outage, the same
+        # rule as the risk row's book metrics above. The capture reads the same
+        # understated book and saved-copy prices, so a night that is missing a
+        # name must not record it. No failure line of its own: the
+        # partial_price_outage line already names the recovery (an ALERT_FORCE=1
+        # re-run the same evening writes normally).
+        if _partial_outage:
+            _log(f"rec_events: skipped — partial price outage (same rule as the risk "
+                 f"row's book metrics) (date={today_str}).")
+        else:
+            try:
+                from stock_analyzer.reference_data import resolve_universe_or_none
+                _re_sc, _, _re_sc_err = resolve_universe_or_none("sector_candidates")
+                _re_du, _, _re_du_err = resolve_universe_or_none("discovery_universe")
+                if _re_sc_err:
+                    _log(f"rec_events: sector_candidates unavailable this run ({_re_sc_err}) — using {{}}.")
+                if _re_du_err:
+                    _log(f"rec_events: discovery_universe unavailable this run ({_re_du_err}) — using {{}}.")
 
-            def _rec_events_price_fn(ticker: str):
-                import stock_analyzer.data as _data
-                hist = _data.fetch_price_history(ticker, period="5d")
-                if hist is None or hist.empty or "Close" not in hist.columns:
-                    return None
-                closes = hist["Close"].dropna()
-                return float(closes.iloc[-1]) if len(closes) else None
+                def _rec_events_price_fn(ticker: str):
+                    import stock_analyzer.data as _data
+                    hist = _data.fetch_price_history(ticker, period="5d")
+                    if hist is None or hist.empty or "Close" not in hist.columns:
+                        return None
+                    closes = hist["Close"].dropna()
+                    return float(closes.iloc[-1]) if len(closes) else None
 
-            _re_trades_df = db.load_trades()
-            _re_rows = build_rec_event_rows(
-                now_et.date(),
-                payload.get("port_df"), payload.get("port_risk"),
-                payload.get("held_data", {}), _re_trades_df, _risk_row,
-                _re_sc or {}, _re_du or {},
-                None,  # portfolio_value: not needed by the ADD-generation path this
-                       # capture reads (add_dollars is not a persisted field) —
-                       # see rec_events_capture._build_diversify_add_rows.
-                price_fn=_rec_events_price_fn,
-            )
-            if not _re_rows:
-                _log("rec_events: 0 qualifying row(s) this run — nothing to write.")
-            else:
-                _re_result = db.save_rec_events(_re_rows)
-                if _re_result.get("saved"):
-                    _log(f"rec_events written ({_re_result['saved']} row(s), date={today_str}).")
+                _re_trades_df = db.load_trades()
+                _re_rows = build_rec_event_rows(
+                    now_et.date(),
+                    payload.get("port_df"), payload.get("port_risk"),
+                    payload.get("held_data", {}), _re_trades_df, _risk_row,
+                    _re_sc or {}, _re_du or {},
+                    None,  # portfolio_value: not needed by the ADD-generation path this
+                           # capture reads (add_dollars is not a persisted field) —
+                           # see rec_events_capture._build_diversify_add_rows.
+                    price_fn=_rec_events_price_fn,
+                )
+                if not _re_rows:
+                    _log("rec_events: 0 qualifying row(s) this run — nothing to write.")
                 else:
-                    _log(f"rec_events NOT written ({len(_re_rows)} candidate row(s); "
-                         f"DB offline / table missing — {_re_result.get('error')}).")
-                    failures.append("rec_events")
-        except Exception as e:
-            _log(f"rec_events FAILED — {str(e)[:120]} — continuing.")
-            failures.append(f"rec_events: {str(e)[:120]}")
+                    _re_result = db.save_rec_events(_re_rows)
+                    if _re_result.get("saved"):
+                        _log(f"rec_events written ({_re_result['saved']} row(s), date={today_str}).")
+                    else:
+                        _log(f"rec_events NOT written ({len(_re_rows)} candidate row(s); "
+                             f"DB offline / table missing — {_re_result.get('error')}).")
+                        failures.append("rec_events")
+            except Exception as e:
+                _log(f"rec_events FAILED — {str(e)[:120]} — continuing.")
+                failures.append(f"rec_events: {str(e)[:120]}")
 
     # 2. Sentiment snapshot: persist VADER + Finnhub readings for all held tickers
     # so Tier 3 sentiment-vs-price-move analysis has a growing daily series.
@@ -2057,8 +2068,14 @@ def _run_eod(now_et, force: bool) -> int:
     # ["df"]["Close"]) — no new fetch. Skips (writes nothing) for any ticker
     # whose bars are too thin/unavailable, rather than logging a guessed
     # forecast from a known-offline bundle (design doc §1.6b, mockup state 3).
+    # R6 C5: on a partial price outage no PORTFOLIO aggregate row is written (the
+    # book is incomplete); a saved-copy name is skipped inside the writer.
+    if _partial_outage:
+        _log(f"vol_forecast_ewma: PORTFOLIO row skipped — partial price outage "
+             f"(date={today_str}).")
     try:
-        _pred_result = _write_live_vol_predictions(now_et, payload, _regime_tag)
+        _pred_result = _write_live_vol_predictions(
+            now_et, payload, _regime_tag, partial_outage=_partial_outage)
         _pred_n, _pred_saved, _pred_err = (
             _pred_result["candidates"], _pred_result["saved"], _pred_result["error"],
         )
@@ -2215,7 +2232,8 @@ def _run_eod(now_et, force: bool) -> int:
     return 1 if failures else 0
 
 
-def _write_live_vol_predictions(now_et, payload: dict, regime_tag: str | None) -> dict:
+def _write_live_vol_predictions(now_et, payload: dict, regime_tag: str | None,
+                                *, partial_outage: bool = False) -> dict:
     """Compute + persist one 'live' model_predictions row per held ticker +
     the portfolio aggregate, from the bars already fetched by this EOD run's
     _build_context (payload['held_data'][t]['df']) — NO new fetch.
@@ -2228,7 +2246,12 @@ def _write_live_vol_predictions(now_et, payload: dict, regime_tag: str | None) -
     candidates > 0, saved == 0, error set). A bare int made these two cases
     log identically as "0 row(s) written", silently hiding a failed write
     behind a legitimate no-op. Never raises; the caller already wraps this
-    call in its own try/except for defense in depth."""
+    call in its own try/except for defense in depth.
+
+    R6 C5: a saved-copy name (`payload["eod_withheld"]`, read only when it is a list)
+    gets no per-ticker row and does not enter the portfolio aggregate, and
+    `partial_outage=True` (the EOD's `_partial_outage`) writes no PORTFOLIO row at
+    all: the aggregate is built from an incomplete book. The caller logs that skip."""
     import pandas as pd
 
     from stock_analyzer.constants import VOL_FORECAST_EWMA_LAMBDA, VOL_FORECAST_HORIZON_DAYS
@@ -2249,10 +2272,15 @@ def _write_live_vol_predictions(now_et, payload: dict, regime_tag: str | None) -
     made_at = datetime.combine(now_et.date(), datetime.min.time(), tzinfo=now_et.tzinfo).isoformat()
     rows: list[dict] = []
     returns_by_ticker: dict[str, "pd.Series"] = {}
+    _wh_raw = payload.get("eod_withheld")
+    _withheld_vol = ({str(w).strip().upper() for w in _wh_raw}
+                     if isinstance(_wh_raw, list) else set())
 
     for t, bundle in held_data.items():
         if not isinstance(bundle, dict):
             continue
+        if str(t).strip().upper() in _withheld_vol:
+            continue        # saved-copy price: never recorded as today's reading
         df = bundle.get("df")
         if df is None or getattr(df, "empty", True) or "Close" not in df.columns:
             continue
@@ -2291,7 +2319,7 @@ def _write_live_vol_predictions(now_et, payload: dict, regime_tag: str | None) -
             market_values[t] = mv
     total_mv = sum(market_values.values())
     usable = [t for t in market_values if t in returns_by_ticker]
-    if total_mv > 0 and usable:
+    if total_mv > 0 and usable and not partial_outage:
         aligned = pd.DataFrame({t: returns_by_ticker[t] for t in usable}).dropna()
         if not aligned.empty:
             weights = pd.Series({t: market_values[t] for t in aligned.columns}, dtype=float)
@@ -3859,12 +3887,20 @@ def _run_thesis(now_et, force: bool) -> int:
     # Build positions list for batch review
     positions = []
     snapshot_map: dict = {}
+    _no_evidence: list = []
     for _, row in buys_with_thesis.iterrows():
         ticker = str(row["ticker"]).upper()
         # Bundle evidence via the shared extractor (same path as the app's
         # on-demand review) — reads financials/df/headlines, not indicators/
         # revenue_growth/news, so the weekly review actually sees current data.
         ev = _ta.bundle_evidence(held_data.get(ticker, {}))
+        # R6 C6 (Batch5aTidy): no evidence loaded (every leg None / NaN, no headlines)
+        # = no review and no save, the same refusal as the app's on-demand
+        # Re-evaluate. A verdict built from nothing is not a review.
+        if _ta.evidence_is_empty(ev):
+            _log(f"thesis review: {ticker} skipped — no evidence loaded (no review, no save)")
+            _no_evidence.append(ticker)
+            continue
         # Enrich with newest saved analyst coverage (if any)
         _cov_cron = db.load_analyst_coverage(ticker=ticker, limit=1)
         _ac_cons_cron: dict = {}
@@ -3951,6 +3987,19 @@ def _run_thesis(now_et, force: bool) -> int:
             ),
             regime=None,
         )
+
+    if _no_evidence:
+        _log(f"thesis: skipped {len(_no_evidence)} position(s) with no evidence: "
+             + ", ".join(_no_evidence))
+    if not positions:
+        # Every candidate had no evidence: the weekly review did not happen. A blind
+        # run, never a healthy one (same path as `thesis_blind` above: main()'s thesis
+        # wrapper treats a non-zero return as already emailed, so email here).
+        _LAST_LANE_FAILURE_DETAIL = (f"thesis_blind: no evidence loaded for any of "
+                                     f"{len(_no_evidence)} position(s), 0 reviews")
+        _notify_failure("thesis", _LAST_LANE_FAILURE_DETAIL)
+        _log("thesis done · reviewed=0 · saved=0 · NO EVIDENCE FOR ANY POSITION")
+        return 1
 
     _dropped: list = []
     results = _ta.run_batch_review(positions, api_key=api_key, dropped=_dropped)
@@ -5120,12 +5169,24 @@ def _run_broker(now_et, force: bool) -> int:
     #    NOTE (2026-08-17 review): this sub-job has no explicit DB-outage
     #    probe of its own — it relies on sub-job ① above as the outage
     #    sentinel, same as _run_maintenance's ① (analyst backfill) covers ②
-    #    (vol backfill). Every write here is idempotent/self-healing on the
-    #    next fire (ignore_duplicates / re-synced bounded window / re-run
-    #    Tier-2 match), so a mid-run outage beginning strictly AFTER ①
-    #    succeeds silently logs "0 synced" rather than emailing — acceptable
-    #    because nothing here feeds a gate or the composite score. Don't
-    #    reorder ① after ② without re-adding an equivalent probe.
+    #    (vol backfill). Don't reorder ① after ② without re-adding an
+    #    equivalent probe.
+    #    What a mid-run outage beginning AFTER ① does here (R6 C6, checked write
+    #    by write; the loader/writer names are in the code below):
+    #      - REPORTED (failure line + rc=1): the trades read
+    #        (`load_trades_or_none()` None: ② is skipped), the SnapTrade activities
+    #        fetch (None), the close of pending imports already in the journal
+    #        (`close_linked_pending_imports` None), and any exception in ②.
+    #      - NOT reported: `load_snaptrade_income_events()` (a failed read is [],
+    #        which only turns the income cross-path dedup off), and the writes
+    #        `save_snaptrade_pending_imports`, `save_snaptrade_income_events`,
+    #        `backfill_trade_broker_txn_id` and `save_account_flows`, whose failure
+    #        reads as 0 / False and logs "0 synced" or a short count. A failed
+    #        pending-imports save and a possibly-truncated window are each logged
+    #        and withhold the completed-sync stamp (below); the others leave no
+    #        trace but the count. The next fire re-syncs the same bounded window
+    #        (writes use ignore_duplicates, the backfill re-runs its match), so a
+    #        missed write is retried rather than lost.
     _txn_sync_clean = False     # set only when every part of ② below completed
     try:
         raw_txns = snaptrade_client.get_account_activities(
@@ -5143,6 +5204,13 @@ def _run_broker(now_et, force: bool) -> int:
             )
             rc = 1
             classified = None
+            # R6 C6: a failed activities fetch (None) must not hide behind the
+            # trades-read failure; report both when both failed. A single failure
+            # keeps its single line (the fetch-only case is the `classified is None`
+            # branch below).
+            if raw_txns is None:
+                _log("broker/transactions: SnapTrade activities also unavailable")
+                failures.append("transactions: SnapTrade activities unavailable")
         else:
             existing_income_events = db.load_snaptrade_income_events()
             classified = broker_sync.classify_transactions(

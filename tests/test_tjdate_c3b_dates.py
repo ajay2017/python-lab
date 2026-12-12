@@ -72,7 +72,7 @@ def _run_thesis_positions(monkeypatch, traded_at):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
         "ok": True, "errors": [],
-        "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {}, "headlines": []}}})
+        "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}]}}})
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([{
         "ticker": "AAPL", "action": "BUY", "user_thesis": "AAPL thesis text",
         "traded_at": traded_at}]))

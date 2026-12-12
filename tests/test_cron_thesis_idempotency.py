@@ -32,7 +32,7 @@ def _trades_df(tickers):
 
 
 def _held_data(tickers):
-    return {t: {"history": pd.DataFrame(), "info": {}, "headlines": []} for t in tickers}
+    return {t: {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}]} for t in tickers}
 
 
 def _setup(monkeypatch, cr, tickers, already_reviewed_tickers, now_et):

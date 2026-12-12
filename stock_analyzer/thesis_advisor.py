@@ -20,6 +20,7 @@ Entry points:
 
 import hashlib
 import json
+import math
 from datetime import date, datetime, timezone
 
 from stock_analyzer import earnings_date, llm
@@ -127,16 +128,20 @@ def _format_prompt(ticker: str, user_thesis: str, inputs: dict) -> str:
 
     tech = inputs.get("technical", {})
     if tech:
-        trend = "above" if tech.get("above_sma50") else "below"
         rsi   = tech.get("rsi")
         mom   = tech.get("momentum_1m_pct")
-        parts = [f"Price is {trend} the 50-day moving average."]
+        parts = []
+        # an unknown 50-day reading (None) is left out, never worded as "below"
+        if tech.get("above_sma50") is not None:
+            trend = "above" if tech.get("above_sma50") else "below"
+            parts.append(f"Price is {trend} the 50-day moving average.")
         if rsi is not None:
             zone = "overbought (>70)" if rsi > 70 else ("oversold (<30)" if rsi < 30 else "neutral")
             parts.append(f"RSI {rsi:.0f} ({zone}).")
         if mom is not None:
             parts.append(f"1-month price change: {mom:+.1f}%.")
-        lines.append("Technical: " + " ".join(parts))
+        if parts:
+            lines.append("Technical: " + " ".join(parts))
 
     fund = inputs.get("fundamentals", {})
     if fund:
@@ -630,13 +635,17 @@ def _format_authoring_prompt(ticker: str, inputs: dict) -> str:
 
     tech = inputs.get("technical", {})
     if tech:
-        trend = "above" if tech.get("above_sma50") else "below"
-        parts = [f"Price is {trend} the 50-day moving average."]
+        parts = []
+        # an unknown 50-day reading (None) is left out, never worded as "below"
+        if tech.get("above_sma50") is not None:
+            trend = "above" if tech.get("above_sma50") else "below"
+            parts.append(f"Price is {trend} the 50-day moving average.")
         if tech.get("rsi") is not None:
             parts.append(f"RSI {tech['rsi']:.0f}.")
         if tech.get("momentum_1m_pct") is not None:
             parts.append(f"1-month change {tech['momentum_1m_pct']:+.1f}%.")
-        lines.append("Entry timing (NOT the thesis): " + " ".join(parts))
+        if parts:
+            lines.append("Entry timing (NOT the thesis): " + " ".join(parts))
 
     if inputs.get("regime"):
         lines.append(f"Market regime: {inputs['regime']}.")
@@ -753,9 +762,11 @@ def bundle_evidence(bundle: dict) -> dict:
 
     def _pct(x):
         try:
-            return float(x) * 100
+            v = float(x) * 100
         except Exception:
             return None
+        # a NaN / inf input is no reading (never a number the LLM is shown)
+        return v if math.isfinite(v) else None
 
     technical = {}
     df = bundle.get("df")
@@ -763,11 +774,19 @@ def bundle_evidence(bundle: dict) -> dict:
         if df is not None and not df.empty:
             close = df["Close"].dropna()
             sma50 = df["SMA_50"].iloc[-1] if "SMA_50" in df.columns else None
+            # a NaN 50-day average (a listing with < 50 bars) or last close is no
+            # reading: `close > nan` is False, which would read as "below" the average
+            _sma_ok = (sma50 is not None and not close.empty
+                       and math.isfinite(float(sma50))
+                       and math.isfinite(float(close.iloc[-1])))
+            try:
+                _rsi_last = float(df["RSI"].iloc[-1]) if "RSI" in df.columns else None
+            except (TypeError, ValueError):
+                _rsi_last = None     # non-numeric last RSI (e.g. None in an object column)
             technical = {
-                "above_sma50": (bool(close.iloc[-1] > sma50)
-                                if sma50 is not None and not close.empty else None),
-                "rsi": (float(df["RSI"].iloc[-1])
-                        if "RSI" in df.columns and not df["RSI"].dropna().empty else None),
+                "above_sma50": (bool(close.iloc[-1] > sma50) if _sma_ok else None),
+                "rsi": (_rsi_last if _rsi_last is not None and math.isfinite(_rsi_last)
+                        else None),
                 "momentum_1m_pct": (float((close.iloc[-1] / close.iloc[-21] - 1) * 100)
                                     if len(close) > 21 else None),
             }
@@ -777,7 +796,7 @@ def bundle_evidence(bundle: dict) -> dict:
     eg = fin.get("earnings_growth")
     earnings_trend = None
     try:
-        if eg is not None:
+        if eg is not None and math.isfinite(float(eg)):
             earnings_trend = (f"{'growing' if float(eg) >= 0 else 'contracting'} "
                               f"~{abs(float(eg)) * 100:.0f}% YoY")
     except Exception:
@@ -802,10 +821,13 @@ def bundle_evidence(bundle: dict) -> dict:
 
 
 def _leg_has_data(leg) -> bool:
-    """True when an evidence leg is a dict with at least one value that is not None
-    (`bundle_evidence` always returns its fundamentals / technical keys, with None
-    values when nothing loaded, so key presence alone is not evidence)."""
-    return isinstance(leg, dict) and any(v is not None for v in leg.values())
+    """True when an evidence leg is a dict with at least one value that is neither
+    None nor a float NaN (`bundle_evidence` always returns its fundamentals /
+    technical keys, with None values when nothing loaded, so key presence alone is
+    not evidence; a NaN is an absent reading too, never a number)."""
+    return isinstance(leg, dict) and any(
+        v is not None and not (isinstance(v, float) and math.isnan(v))
+        for v in leg.values())
 
 
 def evidence_is_empty(ev) -> bool:
