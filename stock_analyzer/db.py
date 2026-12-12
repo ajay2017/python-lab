@@ -2444,6 +2444,12 @@ _THESIS_REVIEW_COLS = ["id", "ticker", "trade_date", "reviewed_at",
                        "status", "summary", "inputs_hash", "created_at",
                        "evidence_snapshot"]
 
+# PostgREST's server-side row cap -- see _RECOMMENDATIONS_PAGE_SIZE's docstring.
+# thesis_reviews had 298 rows on 2026-12-12 (R7 C2b: growth-proofing, nothing
+# was truncated yet). Ordered (reviewed_at desc, id desc): `reviewed_at` alone
+# can tie, `id` (the primary key) makes the page boundaries deterministic.
+_THESIS_REVIEWS_PAGE_SIZE = 1000
+
 
 def load_thesis_reviews() -> pd.DataFrame:
     """Return all thesis reviews, most-recent first. Empty DataFrame when table
@@ -2452,11 +2458,14 @@ def load_thesis_reviews() -> pd.DataFrame:
     if not has_db():
         return empty
     try:
-        rows = (
-            _client().table("thesis_reviews")
-            .select("*")
-            .order("reviewed_at", desc=True)
-            .execute().data
+        rows = _read_all_pages(
+            lambda: (
+                _client().table("thesis_reviews")
+                .select("*")
+                .order("reviewed_at", desc=True).order("id", desc=True)
+            ),
+            _THESIS_REVIEWS_PAGE_SIZE,
+            dedupe_key="id",
         )
         if rows:
             df = pd.DataFrame(rows)
@@ -2489,16 +2498,19 @@ def load_thesis_reviews_or_none(ticker: "str | None" = None) -> "pd.DataFrame | 
     Optional server-side `ticker` filter narrows to one ticker (case-
     insensitive, matching the uppercase convention every writer already
     saves) instead of the caller filtering client-side. Ordered by
-    reviewed_at desc, same as load_thesis_reviews().
+    reviewed_at desc, id desc, same as load_thesis_reviews().
     """
     empty = pd.DataFrame(columns=_THESIS_REVIEW_COLS)
     if not has_db():
         return None
     try:
-        q = _client().table("thesis_reviews").select("*")
-        if ticker:
-            q = q.eq("ticker", ticker.strip().upper())
-        rows = q.order("reviewed_at", desc=True).execute().data
+        def _build():
+            q = _client().table("thesis_reviews").select("*")
+            if ticker:
+                q = q.eq("ticker", ticker.strip().upper())
+            return q.order("reviewed_at", desc=True).order("id", desc=True)
+
+        rows = _read_all_pages(_build, _THESIS_REVIEWS_PAGE_SIZE, dedupe_key="id")
         if not rows:
             return empty
         df = pd.DataFrame(rows)
@@ -6757,6 +6769,14 @@ def load_max_trade_id_or_none() -> "int | None":
         return None
 
 
+# PostgREST's server-side row cap -- see _RECOMMENDATIONS_PAGE_SIZE's docstring.
+# account_daily_snapshots had 66 rows and portfolio_risk_snapshots 63 on
+# 2026-12-12 (R7 C2b: growth-proofing). Both have `snapshot_date` as their
+# PRIMARY KEY, so ordering by it alone is already unique and deterministic.
+_ACCOUNT_SNAPSHOTS_PAGE_SIZE = 1000
+_RISK_SNAPSHOTS_PAGE_SIZE = 1000
+
+
 def load_account_daily_snapshots(start_date=None, end_date=None) -> "pd.DataFrame | None":
     """Load account_daily_snapshots for an optional date range, oldest-first.
 
@@ -6769,12 +6789,16 @@ def load_account_daily_snapshots(start_date=None, end_date=None) -> "pd.DataFram
     if not has_db():
         return None
     try:
-        q = _client().table("account_daily_snapshots").select("*")
-        if start_date is not None:
-            q = q.gte("snapshot_date", str(start_date)[:10])
-        if end_date is not None:
-            q = q.lte("snapshot_date", str(end_date)[:10])
-        rows = q.order("snapshot_date", desc=False).execute().data
+        def _build():
+            q = _client().table("account_daily_snapshots").select("*")
+            if start_date is not None:
+                q = q.gte("snapshot_date", str(start_date)[:10])
+            if end_date is not None:
+                q = q.lte("snapshot_date", str(end_date)[:10])
+            return q.order("snapshot_date", desc=False)
+
+        rows = _read_all_pages(_build, _ACCOUNT_SNAPSHOTS_PAGE_SIZE,
+                               dedupe_key="snapshot_date")
         return pd.DataFrame(rows) if rows else pd.DataFrame(
             columns=["snapshot_date", "gross_book", "cash_balance", "net_equity",
                      "leverage", "cushion", "call_distance_pct", "maintenance_rate",
@@ -6829,12 +6853,16 @@ def load_portfolio_risk_snapshots(start_date=None, end_date=None) -> "pd.DataFra
     if not has_db():
         return None
     try:
-        q = _client().table("portfolio_risk_snapshots").select("*")
-        if start_date is not None:
-            q = q.gte("snapshot_date", str(start_date)[:10])
-        if end_date is not None:
-            q = q.lte("snapshot_date", str(end_date)[:10])
-        rows = q.order("snapshot_date", desc=False).execute().data
+        def _build():
+            q = _client().table("portfolio_risk_snapshots").select("*")
+            if start_date is not None:
+                q = q.gte("snapshot_date", str(start_date)[:10])
+            if end_date is not None:
+                q = q.lte("snapshot_date", str(end_date)[:10])
+            return q.order("snapshot_date", desc=False)
+
+        rows = _read_all_pages(_build, _RISK_SNAPSHOTS_PAGE_SIZE,
+                               dedupe_key="snapshot_date")
         return pd.DataFrame(rows) if rows else pd.DataFrame(
             columns=["snapshot_date", "portfolio_beta", "top_sector",
                      "top_sector_pct", "max_single_name_pct", "avg_pairwise_corr",
@@ -7049,17 +7077,26 @@ def load_rec_events() -> "list[dict] | None":
     if not has_db():
         return None
     try:
-        # rec_events has no `id` column -> no dedupe key.
+        # rec_events has no `id` column: the composite primary key is the
+        # dedupe key, so a row repeated across a page boundary (another writer
+        # inserted between pages and shifted the offsets) is kept once.
         return _read_all_pages(
             lambda: (
                 _client().table("rec_events").select("*")
                 .order("fired_date").order("ticker").order("rec_type").order("source")
             ),
             _REC_EVENTS_PAGE_SIZE,
-            dedupe_key=None,
+            dedupe_key=("rec_type", "ticker", "fired_date", "source"),
         )
     except Exception:
         return None
+
+
+# PostgREST's server-side row cap -- see _RECOMMENDATIONS_PAGE_SIZE's docstring.
+# account_flows had 1 row on 2026-12-12 (R7 C2b: growth-proofing). Ordered
+# (flow_date, id): `flow_date` ties across same-day flows, `id` (the primary
+# key) makes the page boundaries deterministic.
+_ACCOUNT_FLOWS_PAGE_SIZE = 1000
 
 
 def load_account_flows() -> list[dict]:
@@ -7069,12 +7106,15 @@ def load_account_flows() -> list[dict]:
     if not has_db():
         return []
     try:
-        rows = (
-            _client().table("account_flows")
-            .select("id,flow_date,flow_type,amount,note")
-            .order("flow_date", desc=False).order("id", desc=False)
-            .execute().data
-        ) or []
+        rows = _read_all_pages(
+            lambda: (
+                _client().table("account_flows")
+                .select("id,flow_date,flow_type,amount,note")
+                .order("flow_date", desc=False).order("id", desc=False)
+            ),
+            _ACCOUNT_FLOWS_PAGE_SIZE,
+            dedupe_key="id",
+        )
         out = []
         for r in rows:
             out.append({
@@ -7099,13 +7139,15 @@ def load_account_flows_for_dedup_check() -> "list[dict] | None":
     if not has_db():
         return None
     try:
-        rows = (
-            _client().table("account_flows")
-            .select("id,flow_date,flow_type,amount,note,snaptrade_txn_id,created_at")
-            .order("flow_date", desc=False).order("id", desc=False)
-            .execute().data
+        return _read_all_pages(
+            lambda: (
+                _client().table("account_flows")
+                .select("id,flow_date,flow_type,amount,note,snaptrade_txn_id,created_at")
+                .order("flow_date", desc=False).order("id", desc=False)
+            ),
+            _ACCOUNT_FLOWS_PAGE_SIZE,
+            dedupe_key="id",
         )
-        return rows if rows is not None else []
     except Exception:
         return None
 
@@ -7602,6 +7644,13 @@ def backfill_trade_broker_txn_id(trade_id, broker_txn_id: str) -> bool:
 # snaptrade_income_events: dividends/interest/fees — DISPLAY/TREND ONLY.
 # Deliberately never read by account.py's Modified Dietz return math.
 
+# PostgREST's server-side row cap -- see _RECOMMENDATIONS_PAGE_SIZE's docstring.
+# 52 rows on 2026-12-12 (R7 C2b: growth-proofing). Both loaders order
+# (event_date, id): `event_date` ties across same-day events, `id` (the
+# primary key) makes the page boundaries deterministic.
+_INCOME_EVENTS_PAGE_SIZE = 1000
+
+
 def load_snaptrade_income_events(since_date: str | None = None) -> list[dict]:
     """Return income events (dividend/interest/fee), oldest-first, optionally
     filtered to event_date >= since_date, or [] (DB offline / table missing /
@@ -7616,16 +7665,15 @@ def load_snaptrade_income_events(since_date: str | None = None) -> list[dict]:
         # explicit list naming a not-yet-existing column would 500 on every
         # call until the migration runs; select("*") degrades gracefully
         # instead — rows simply omit the key, and callers use `.get("raw_code")`.
-        q = _client().table("snaptrade_income_events").select("*")
-        if since_date:
-            q = q.gte("event_date", since_date)
-        rows = q.order("event_date", desc=False).execute().data
-        return rows or []
+        def _build():
+            q = _client().table("snaptrade_income_events").select("*")
+            if since_date:
+                q = q.gte("event_date", since_date)
+            return q.order("event_date", desc=False).order("id", desc=False)
+
+        return _read_all_pages(_build, _INCOME_EVENTS_PAGE_SIZE, dedupe_key="id")
     except Exception:
         return []
-
-
-_INCOME_EVENTS_PAGE_SIZE = 1000
 
 
 def load_snaptrade_income_events_or_none(since_date: str | None = None) -> "list[dict] | None":

@@ -585,13 +585,20 @@ def test_add_account_flow_end_to_end_rejects_duplicate_insert(monkeypatch):
         def order(self, *_a, **_kw):
             return self
 
+        def range(self, start, _end):
+            # R7 C2b: the dedup check pages through _read_all_pages; serve the
+            # one row on the first page, then an empty page ends the read.
+            self._start = start
+            return self
+
         def insert(self, record):
             self.insert_called = True
             return self
 
         def execute(self):
             from types import SimpleNamespace
-            return SimpleNamespace(data=[existing])
+            return SimpleNamespace(
+                data=[existing] if getattr(self, "_start", 0) == 0 else [])
 
     fake_table = _FakeTable()
 

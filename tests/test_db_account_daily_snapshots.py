@@ -38,6 +38,11 @@ class _FakeQueryBuilder:
     def order(self, *_a, **_kw):
         return self
 
+    def range(self, start, end):
+        # R7 C2b: the loaders page through _read_all_pages; serve rows[start:end+1]
+        self._range = (start, end)
+        return self
+
     def upsert(self, payload, on_conflict=None):
         self.upsert_calls.append((payload, on_conflict))
         return self
@@ -45,6 +50,9 @@ class _FakeQueryBuilder:
     def execute(self):
         if self._raise:
             raise RuntimeError("simulated relation does not exist / transient failure")
+        rng = getattr(self, "_range", None)
+        if rng is not None:
+            return _FakeExecResult(self._rows[rng[0]: rng[1] + 1])
         return _FakeExecResult(self._rows)
 
 

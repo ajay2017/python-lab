@@ -195,9 +195,17 @@ class _FakeQueryBuilder:
         self.order_calls.append((_a, _kw))
         return self
 
+    def range(self, start, end):
+        # R7 C2b: the loaders page through _read_all_pages; serve rows[start:end+1]
+        self._range = (start, end)
+        return self
+
     def execute(self):
         if self._raise:
             raise RuntimeError("simulated transient Supabase failure")
+        rng = getattr(self, "_range", None)
+        if rng is not None:
+            return _FakeExecuteResult(self._rows[rng[0]: rng[1] + 1])
         return _FakeExecuteResult(self._rows)
 
 
@@ -278,7 +286,11 @@ def test_ordered_by_reviewed_at_desc(monkeypatch):
     fake = _FakeQueryClient(rows=[{"ticker": "AAPL"}])
     monkeypatch.setattr(db, "_client", lambda: fake)
     db.load_thesis_reviews_or_none()
-    assert fake.builders[0].order_calls == [(("reviewed_at",), {"desc": True})]
+    # R7 C2b: `id` (the primary key) is the unique final tie-break for paging
+    assert fake.builders[0].order_calls == [
+        (("reviewed_at",), {"desc": True}),
+        (("id",), {"desc": True}),
+    ]
 
 
 # ── _THESIS_REVIEW_COLS backfill generically covers the new column ─────────
