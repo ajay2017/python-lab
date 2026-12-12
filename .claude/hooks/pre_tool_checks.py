@@ -1428,6 +1428,22 @@ _GATE_FILES = {
     # "~N%" book line carries a "measured on N of M holdings" / approximate caveat; a wrong call
     # presents a partly measured figure as the whole book, or misstates what it was measured on.
     "stock_analyzer/pullback_book.py",
+    # Added 2026-12-12 (R7 C3, RiskNoPriceShare + UnpricedBookBeta G-06 leg): the cost-estimated
+    # weight of holdings that couldn't be priced, the one over-cap predicate shared by the risk
+    # disclosure and the G-06 buy gate (beta_fit masks the book beta when it binds); a wrong call
+    # lets a high-beta buy through on a partly priced book, or holds buys on a fully priced one.
+    "stock_analyzer/unpriced_share.py",
+    # Added 2026-12-12 (R7 C6, DebriefEnterNow cause 3): decides which of the week's trades no
+    # app call stands behind for the weekly Debrief (a buy with no entry call or add card on or
+    # before it; a sale with no protective signal or trim / concentration card in the window;
+    # owner-tagged trades never named); a wrong call tells the owner a followed signal was
+    # "unprompted", or calls an unchecked sale clean.
+    "stock_analyzer/debrief_unprompted.py",
+    # Added 2026-12-12 (R7 C6, with C7 readers to follow): the one reading of a trade's
+    # followed_signal field (yes / no / discretionary / blank); debrief_unprompted uses it to skip
+    # a trade the owner tagged as app-prompted; a wrong reading names a followed trade as
+    # unprompted, or hides an unprompted one.
+    "stock_analyzer/followed_signal.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

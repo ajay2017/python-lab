@@ -4213,8 +4213,11 @@ def _run_debrief(now_et, force: bool) -> int:
     # SAYS its protective section is missing, and the lane reports a failure
     # (heartbeat + notification). The debrief itself still saves and sends,
     # degraded and disclosed -- never blocked.
+    # R7 C6: reach EXIT_SIGNAL_ACT_WINDOW_DAYS further back so a sale early in the
+    # week can be checked against the signals before it (exit_signals_covered_from
+    # below tells the package how far the frame reaches).
     exit_signals_df = db.load_exit_signals_or_none(
-        days_back=_da.signal_days_back(now_et.date(), week_start))
+        days_back=_da.exit_signal_days_back(now_et.date(), week_start))
     exit_signals_unavailable = exit_signals_df is None
     if exit_signals_unavailable:
         _log("debrief: exit_signals lookup failed — this week's debrief will "
@@ -4224,6 +4227,17 @@ def _run_debrief(now_et, force: bool) -> int:
         # so the heartbeat flips and the one failure email names it
         _repair_failures = list(_repair_failures) + [
             "debrief: exit_signals unreadable — protective section disclosed as unavailable"]
+
+    # Trim / concentration / add cards (rec_events), read only by the "trades made
+    # without an app signal" check: a sale one of those cards asked for is not
+    # unprompted. None = unreadable -> the debrief says it couldn't check against
+    # the cards (never a claim), and the lane reports it like the other inputs.
+    rec_events = db.load_rec_events()
+    if rec_events is None:
+        _log("debrief: rec_events lookup failed — trades are not checked against "
+             "the trim / add cards this week (disclosed in the debrief).")
+        _repair_failures = list(_repair_failures) + [
+            "debrief: rec_events unreadable — trade-vs-card check disclosed as unavailable"]
 
     # SPY closes by date -- same provider path as Reports' _cached_spy("2y")
     # (data.fetch_spy); None on any failure so the account result stays
@@ -4252,7 +4266,16 @@ def _run_debrief(now_et, force: bool) -> int:
         exit_signals_unavailable = exit_signals_unavailable,
         recs_unavailable = recs_unavailable,
         suppressions  = gate_suppressions,
+        unprompted_check = True,
+        exit_signals_from = _da.exit_signals_covered_from(week_start),
+        rec_events    = rec_events,
     )
+    _unp = package.get("unprompted")
+    if isinstance(_unp, dict) and _unp.get("failed"):
+        # the check itself raised (not a read): disclosed in the debrief, lane red
+        _log("debrief: the unprompted-trade check failed; disclosed in the debrief.")
+        _repair_failures = list(_repair_failures) + [
+            "debrief: trade-vs-signal check failed — disclosed as unavailable"]
     if package.get("recs_status") == "unavailable" and not recs_unavailable:
         # the read worked but the entry-call module failed (or the frame was unusable):
         # the debrief still goes out disclosed, and the lane goes red like any other

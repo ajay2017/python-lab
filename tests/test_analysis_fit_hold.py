@@ -422,6 +422,10 @@ def test_analysis_builds_beta_fit_from_a_fresh_port_risk_cache_via_get_or_offlin
     assert m, "the Analysis page must build _an_beta_fit with beta_fit_inputs"
     args = m.group(1)
     assert "_an_risk_cache" in args and "_an_last_held" in args and "_an_pdf" in args
+    # R7 C3: the held rows here are bare ticker strings with no cost, so the journal's rows
+    # supply the shares and cost the unpriced-share estimate needs (else every high-beta Buy
+    # would be held on Analysis while Home passes)
+    assert 'cost_rows=st.session_state.get("holdings_df")' in args
     # the cache is passed only when stamped at the CURRENT epoch (one freshness per
     # number); read through get_or_offline, never the sentinel-collapsing form
     j = block.index("_an_risk_cache = (")

@@ -248,6 +248,7 @@ def _full_lane(monkeypatch, *, generate, saved, notified, repair=None, calls=Non
     monkeypatch.setattr(cr.db, "load_thesis_reviews_or_none", lambda: pd.DataFrame())
     monkeypatch.setattr(cr.db, "load_holdings_or_none", lambda: pd.DataFrame({"Ticker": []}))
     monkeypatch.setattr(cr.db, "load_weekly_debriefs", lambda limit=1: pd.DataFrame())
+    monkeypatch.setattr(cr.db, "load_rec_events", lambda: [])   # R7 C6: trim / add cards
     calls = [] if calls is None else calls
     monkeypatch.setattr(cr.db, "save_weekly_debrief", lambda rec: calls.append("save") or saved)
     monkeypatch.setattr(da, "build_debrief_package",
@@ -314,7 +315,10 @@ def test_run_debrief_reads_exit_signals_back_to_the_weeks_first_day(monkeypatch)
     monkeypatch.setattr(cr.db, "load_exit_signals_or_none",
                         lambda days_back=10: seen.append(days_back) or pd.DataFrame())
     cr._run_debrief(cr._ET.localize(datetime.datetime(2026, 8, 14, 9, 0, 0)), force=True)  # Friday retry
-    assert seen == [da.signal_days_back(datetime.date(2026, 8, 14), datetime.date(2026, 8, 3))] == [12]
+    # R7 C6: the read also reaches EXIT_SIGNAL_ACT_WINDOW_DAYS before the week's first day
+    # (the unprompted-sell check), so it is signal_days_back (12) plus that window (7)
+    wk, today = datetime.date(2026, 8, 3), datetime.date(2026, 8, 14)
+    assert seen == [da.exit_signal_days_back(today, wk)] == [da.signal_days_back(today, wk) + 7] == [19]
     assert orig is cr.db
 
 
@@ -962,3 +966,45 @@ def test_run_monthly_report_loads_recs_back_to_recs_load_start_of_the_period(mon
     assert seen["start_date"] == dec.recs_load_start(datetime.date(2026, 11, 1))
     assert seen["start_date"] < datetime.date(2026, 11, 1)
     assert seen["end_date"] == datetime.date(2026, 11, 30)
+
+
+# ── R7 C6: the unprompted-trade check's inputs ride the lane like the others ──
+
+_REC_EVENTS_LINE = "debrief: rec_events unreadable — trade-vs-card check disclosed as unavailable"
+_UNPROMPTED_FAILED_LINE = "debrief: trade-vs-signal check failed — disclosed as unavailable"
+
+
+def _lane_c6(monkeypatch, *, rec_events, package_extra=None):
+    from stock_analyzer import debrief_advisor as da
+    notified, kws = [], []
+    _full_lane(monkeypatch, generate=dict(_RESULT), saved=True, notified=notified)
+    monkeypatch.setattr(cr.db, "load_rec_events", lambda: rec_events)
+    monkeypatch.setattr(da, "build_debrief_package",
+                        lambda **k: kws.append(k) or dict(
+                            {"narratable": True, "result_status": "ok",
+                             "week_ending": "2026-08-09"}, **(package_extra or {})))
+    notified.clear()
+    monkeypatch.setattr(cr, "_LAST_LANE_FAILURE_DETAIL", None)
+    rc = cr._run_debrief(cr._ET.localize(datetime.datetime(2026, 8, 9, 18, 0, 0)), force=False)
+    return rc, notified, kws
+
+
+def test_run_debrief_opts_in_to_the_unprompted_check_and_passes_the_readable_inputs(monkeypatch):
+    ev = [{"rec_type": "rebal_trim", "ticker": "AAA", "fired_date": "2026-08-05"}]
+    rc, notified, kws = _lane_c6(monkeypatch, rec_events=ev)
+    assert rc == 0 and notified == []
+    k = kws[0]
+    assert k["unprompted_check"] is True and k["rec_events"] == ev
+    assert k["exit_signals_from"] == datetime.date(2026, 8, 3) - datetime.timedelta(days=8)
+
+
+def test_run_debrief_unreadable_rec_events_is_passed_on_and_fails_the_heartbeat(monkeypatch):
+    rc, notified, kws = _lane_c6(monkeypatch, rec_events=None)
+    assert kws[0]["rec_events"] is None
+    assert rc == 1 and notified == [("debrief", "debrief saved; " + _REC_EVENTS_LINE)]
+
+
+def test_run_debrief_a_failed_unprompted_check_fails_the_heartbeat(monkeypatch):
+    rc, notified, kws = _lane_c6(monkeypatch, rec_events=[],
+                                 package_extra={"unprompted": {"failed": True}})
+    assert rc == 1 and notified == [("debrief", "debrief saved; " + _UNPROMPTED_FAILED_LINE)]

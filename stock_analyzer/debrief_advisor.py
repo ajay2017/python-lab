@@ -16,11 +16,13 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 from stock_analyzer import debrief_entry_calls as _dec
+from stock_analyzer import debrief_unprompted as _dun
 from stock_analyzer import entry_call_action as _eca
 from stock_analyzer import llm
 from stock_analyzer.constants import (
     BEHAVIORAL_MEANINGFUL_ACTION_RATE_DELTA_PP,
     ENTRY_CALL_ACTION_WINDOW_TRADING_DAYS,
+    EXIT_SIGNAL_ACT_WINDOW_DAYS,
     LLM_REQUEST_TIMEOUT_SEC,
 )
 
@@ -164,6 +166,21 @@ def signal_days_back(today, week_start) -> int:
     first day: measured from today, so a Friday click or a Saturday retry needs
     more than a fixed 10 days.  (today - week_start) + 1, never below 1."""
     return max(1, (today - week_start).days + 1)
+
+
+def exit_signal_days_back(today, week_start) -> int:
+    """`days_back` for a protective-signal read that must ALSO let the unprompted-
+    sell check look `EXIT_SIGNAL_ACT_WINDOW_DAYS` back from a sale on the week's
+    first day: `signal_days_back` plus that window.  Pair it with
+    `exit_signals_covered_from(week_start)` so the package knows how far back the
+    frame reaches."""
+    return signal_days_back(today, week_start) + EXIT_SIGNAL_ACT_WINDOW_DAYS
+
+
+def exit_signals_covered_from(week_start) -> date:
+    """Earliest signal date a frame loaded with `exit_signal_days_back` reaches
+    (the day before `week_start`, less the act window)."""
+    return week_start - timedelta(days=1 + EXIT_SIGNAL_ACT_WINDOW_DAYS)
 
 
 # The protective-signal read (exit_signals) can fail while the debrief is still
@@ -359,6 +376,9 @@ def build_debrief_package(
     exit_signals_unavailable: bool = False,
     recs_unavailable: bool = False,
     suppressions=None,
+    exit_signals_from=None,
+    unprompted_check: bool = False,
+    rec_events=None,
 ) -> dict:
     """
     Assemble the structured data package for the LLM.
@@ -390,6 +410,18 @@ def build_debrief_package(
                   Now call the app held later the same day reads "withdrawn", not
                   "not acted on" (entry_call_action, SameDayWithdrawnCall); None
                   keeps the older judging and claims no withdrawn call.
+    unprompted_check: True = also name this week's trades made with no app signal
+                  behind them (debrief_unprompted).  Off by default, so a caller
+                  that has not opted in gets today's package and text unchanged.
+    rec_events:   `db.load_rec_events()` (trim / concentration / add cards); read only
+                  by the unprompted check.  None = that read failed: the check then
+                  says it couldn't check against the cards, never a claim.
+    exit_signals_from: the earliest `signal_date` the supplied exit_signals_df is
+                  known to reach (`exit_signals_covered_from`, when the caller
+                  loads with `exit_signal_days_back`).  None = it reaches the
+                  week's first day only (what `signal_days_back` loads), so a
+                  sale whose 7-day signal window starts earlier is named as
+                  "couldn't check", never as "no sell signal".
 
     Returns a dict consumed by generate_debrief().  `narratable` is False when
     the engine is offline -- generate_debrief() then writes nothing.
@@ -446,6 +478,9 @@ def build_debrief_package(
         "protective_signals_status": protective_signals_status(
             exit_signals_df, exit_signals_unavailable),
         "recs_status":            recs_status(recs_df, recs_unavailable),
+        # trades made with no app signal behind them (debrief_unprompted.unprompted);
+        # None = not checked (no readable journal), {"failed": True} = the check raised
+        "unprompted":             None,
         # the entry-call block (debrief_entry_calls.weekly_entry_calls); None / []
         # until it has run, so a package without it reads "no entry info"
         "entry_carried_over":     [],
@@ -626,11 +661,15 @@ def build_debrief_package(
         if not _week_sig.empty:
             week_sells: set[str] = set()
             if trades_df is not None and not (hasattr(trades_df, "empty") and trades_df.empty):
-                _ta_dates4 = _traded_at_et_dates(trades_df)
-                _week_sells_df = trades_df[
+                # the re-anchored journal (an imported midnight-UTC fill is its ET
+                # trade day, as the acted rule and the unprompted check read it)
+                from stock_analyzer.trade_time import normalize_traded_at as _norm_ta4
+                _tr4 = _norm_ta4(trades_df)
+                _ta_dates4 = _traded_at_et_dates(_tr4)
+                _week_sells_df = _tr4[
                     (_ta_dates4 >= week_start) &
                     (_ta_dates4 <= week_ending) &
-                    (trades_df["action"].str.upper() == "SELL")
+                    (_tr4["action"].str.upper() == "SELL")
                 ]
                 week_sells = set(_week_sells_df["ticker"].astype(str).str.upper())
 
@@ -666,6 +705,39 @@ def build_debrief_package(
                 key=lambda x: _tier_rank.get(x["tier"], 0),
                 reverse=True,
             )
+
+    # ── Trades made without an app signal (DebriefEnterNow cause 3) ──────────
+    # A BUY with no entry call inside the shared acted window, a SELL with no
+    # exit_signals row inside EXIT_SIGNAL_ACT_WINDOW_DAYS.  A claim of absence is
+    # made only from an input that was read: recs unavailable -> BUYs not judged,
+    # protective history unavailable / short -> SELLs named "couldn't check".
+    # The week's trades are re-anchored first (the same ET-date reading the acted
+    # rule uses).  An unreadable journal is already disclosed by the entry block
+    # (judge_state), so it adds nothing here.
+    if (unprompted_check and trades_df is not None and hasattr(trades_df, "columns")
+            and all(c in trades_df.columns for c in ("ticker", "action", "traded_at"))):
+        try:
+            from stock_analyzer.trade_time import normalize_traded_at as _norm_ta
+            _tn = _norm_ta(trades_df)
+            _trades_week = _tn
+            if len(_tn):
+                # an unreadable traded_at (NaT) is in no week, never a crash
+                _in_week = [d is not None and d == d and week_start <= d <= week_ending
+                            for d in _traded_at_et_dates(_tn)]
+                _trades_week = _tn[_in_week]
+            package["unprompted"] = _dun.unprompted(
+                _trades_week,
+                recs_df if package["recs_status"] == _dec.RECS_OK else None,
+                exit_signals_df,
+                exit_unavailable=exit_signals_unavailable,
+                rec_events=rec_events,
+                exit_covered_from=(exit_signals_from if exit_signals_from is not None
+                                   else week_start),
+                week_start=week_start, week_ending=week_ending,
+                window_trading_days=package["entry_window_days"],
+            )
+        except Exception:
+            package["unprompted"] = {"failed": True}
 
     # ── Behavioral fingerprint patterns (all-time, buy-side) ─────────────────
     # Uses the full rec history (all_recs_df) rather than the week-scoped recs_df
@@ -917,6 +989,10 @@ def _format_prompt(package: dict) -> str:
 
     lines.append("")
     lines.extend(_entry_prompt_lines(package))
+    _unp_prompt = _dun.prompt_line(package.get("unprompted"))
+    if _unp_prompt:
+        lines.append("")
+        lines.append(_unp_prompt)
 
     if package.get("protective_signals_status") in _PROTECTIVE_UNVERIFIED:
         lines.append("")
@@ -1086,8 +1162,10 @@ def generate_debrief(
         # UD-5: the app writes the entry-signal bullets, so a model bullet that opens
         # with an entry name (other than a protective / closed one) is dropped; only
         # the Decisions section, never Patterns.
-        _entry_names = [r_["ticker"] for r_ in _as_list(package.get("recs_surfaced"))
-                        + _as_list(package.get("entry_carried_over"))]
+        _entry_names = ([r_["ticker"] for r_ in _as_list(package.get("recs_surfaced"))
+                         + _as_list(package.get("entry_carried_over"))]
+                        # the unprompted-trade bullets are the app's too
+                        + _dun.tickers(package.get("unprompted")))
         _keep_names = ([p_["ticker"] for p_ in _as_list(package.get("protective_signals"))]
                        + _as_list(package.get("closed_positions")))
         sections["section_decisions"] = _dec.drop_ai_entry_bullets(
@@ -1101,14 +1179,17 @@ def generate_debrief(
         # signal section reads as a quiet week).
         _parts = []
         _entry_lines = _entry_bullet_lines(package)
-        if _entry_lines:
-            _parts.append("\n".join(_entry_lines))
+        # trades made with no app signal behind them (app-written, never the model's)
+        _unp_lines = _dun.lines(package.get("unprompted"))
+        _app_lines = _entry_lines + _unp_lines
+        if _app_lines:
+            _parts.append("\n".join(_app_lines))
         _ai_dec = (sections.get("section_decisions") or "").strip()
         if _ai_dec:
             # DebriefHeading: under the app's entry block the model's bullets would
             # read as more of the last header's list, so they get their own header
             # (directly above them, like the entry headers).
-            _parts.append(f"{AI_DECISIONS_HEADING}\n{_ai_dec}" if _entry_lines else _ai_dec)
+            _parts.append(f"{AI_DECISIONS_HEADING}\n{_ai_dec}" if _app_lines else _ai_dec)
         for _note in (protective_unavailable_note(package),
                       recs_unavailable_note(package)):
             if _note:

@@ -14,7 +14,7 @@ from stock_analyzer import stop_proximity as _stop_proximity   # R7 C1: the at-r
 from stock_analyzer import risk_window as _risk_window
 from stock_analyzer import corr_window
 from stock_analyzer.pillar_availability import unmeasured_pillars, verdict_basis
-from stock_analyzer.sector_vocab import to_curated as _to_curated_sector
+from stock_analyzer.sector_vocab import is_not_a_sector as _is_not_a_sector, to_curated as _to_curated_sector
 
 
 def _safe_float(val, default: float = 0.0) -> float:
@@ -307,7 +307,10 @@ def resolve_sector(ticker: str, fallback: str = "") -> str:
     return (
         TICKER_SECTORS.get(str(ticker).strip().upper())
         or (_to_curated_sector(_fb) if _fb else None)
-        or _fb
+        # R7 C3 (MacroGap leg 2): a provider label that isn't a sector ("nan", "Unknown",
+        # "None", "Watchlist", "Other") is the unclassified bucket, not a one-name sector
+        # of its own: two such held names must not form a fake sector that trips the cap.
+        or (None if _is_not_a_sector(_fb) else _fb)
         or UNCLASSIFIED_SECTOR
     )
 

@@ -354,7 +354,11 @@ def _calls(src, dotted):
 def test_the_watchlist_block_calls_the_pure_source_and_fit_state_helpers():
     blk = _wl_fit_block()
     assert len(_calls(blk, "watchlist_fit_source.decide_source")) == 1
-    assert len(_calls(blk, "buy_check_state.fit_state")) == 1
+    # R7 C3: the beta and the fit state both come from ONE `unpriced_share.beta_fit` call
+    # (the one G-06 producer); the block no longer builds either by hand
+    assert len(_calls(blk, "unpriced_share.beta_fit")) == 1
+    assert _calls(blk, "buy_check_state.fit_state") == []
+    assert _calls(blk, "buy_check_state.beta_or_none") == []
     assert len(_calls(blk, "watchlist_fit_source.banner")) == 1
     assert len(_calls(blk, "watchlist_fit_source.beta_note")) == 1
 

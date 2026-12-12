@@ -35,6 +35,7 @@ from __future__ import annotations
 from stock_analyzer import buy_check_state, entry_eligibility, journal_read, macro_read
 from stock_analyzer import macro_sector_gate, sector_fit, sector_unpriced
 from stock_analyzer import beta_fit_gate
+from stock_analyzer import unpriced_share
 from stock_analyzer import trend_hold
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import PORTFOLIO_BETA_CEILING, TICKER_BETA_CRITICAL
@@ -174,18 +175,17 @@ def held_tickers(held_rows, port_df) -> "set | None":
         return None
 
 
-def beta_fit_inputs(port_risk, held_rows, port_df) -> dict:
+def beta_fit_inputs(port_risk, held_rows, port_df, *, cost_rows=None) -> dict:
     """``{"portfolio_beta", "fit_state"}`` the way 🏠 Home's `_brief_beta_fit` gives it to
     Grow Today: the book beta from `port_risk` (None = unread, kept None) and
-    `buy_check_state.fit_state(held_rows, port_df)`. Never raises."""
-    try:
-        pb = port_risk.get("beta") if isinstance(port_risk, dict) else None
-        return {"portfolio_beta": buy_check_state.beta_or_none(pb),
-                "fit_state": buy_check_state.fit_state(held_rows, port_df)}
-    except Exception:
-        return {"portfolio_beta": None,
-                "fit_state": {"state": buy_check_state.FIT_UNKNOWN,
-                              "unpriced_sectors": None, "unpriced": None}}
+    `buy_check_state.fit_state(held_rows, port_df)`. A one-line delegate to
+    `unpriced_share.beta_fit` (R7 C3, the ONE G-06 producer): when a holding the frame
+    left out is more of the book than the unmeasured cap allows (alone or with the young
+    holdings), the beta reads None, so G-06 holds a high-beta buy as `beta_unknown`.
+    `cost_rows` supplies shares and cost when `held_rows` are bare ticker strings. The
+    extra `beta_unpriced` key is for logging; every caller reads the two keys above.
+    Never raises."""
+    return unpriced_share.beta_fit(port_risk, held_rows, port_df, cost_rows=cost_rows)
 
 
 def _grow_is_today(grow, *, brief_date, today, brief_epoch, epoch) -> bool:

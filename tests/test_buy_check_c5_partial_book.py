@@ -716,7 +716,16 @@ def test_watchlist_cron_holds_a_name_in_the_unpriced_sector_and_lists_it():
 
 
 def test_watchlist_cron_other_sector_unpriced_holding_holds_nothing():
-    r, _s, spy, *_ = _wle(entry_context=FLAT_CTX, ctx=_ok_ctx(), held=("HELD1", "XOM"))
+    # R7 C3: an unpriced holding now also meets the buy-side beta gate through
+    # `unpriced_share.beta_fit`, which needs its cost (a small, readable one here) and the
+    # risk build's coverage; with both, a 5% unpriced name in another sector holds nothing.
+    def _costed(tickers):
+        return pd.DataFrame([{"Ticker": t, "Shares": 1.0, "Avg Cost ($)": 100.0}
+                             for t in tickers])
+    ctx = _ok_ctx()
+    ctx["port_risk"] = {"beta": 1.0, "coverage": {"state": "full", "unmeasured_pct": 0.0}}
+    with patch("tests.test_watchlist_entry_cron._holdings", side_effect=_costed):
+        r, _s, spy, *_ = _wle(entry_context=FLAT_CTX, ctx=ctx, held=("HELD1", "XOM"))
     assert spy[0][3]["action"] == "ENTER_NOW"
     assert [e["ticker"] for e in r["entries"]] == [SEMIS]
     assert r["checks_held"]["fit_unpriced"] == []

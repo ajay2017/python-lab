@@ -23,8 +23,9 @@ new library dependency.
 import numpy as np
 import pandas as pd
 
-from stock_analyzer.constants import CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD
+from stock_analyzer.constants import BETA_MIN_RETURNS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD
 from stock_analyzer.portfolio import _to_tz_naive, correlation_sample_state, CORR_SAMPLE_TRUSTED
+from stock_analyzer.risk_window import classify_holdings
 from stock_analyzer.stress_test import _MIN_STRESS_WINDOW_DAYS
 
 
@@ -334,6 +335,15 @@ def risk_budget(
     This is realized/historical — a look backward at how positions have
     actually moved together, not a forecast of future risk.
 
+    Young holdings (RiskBudgetYoung, docs/plans/r7-failed-reads.md C4): the matrix
+    is built from the COUNTED holdings only, `risk_window.classify_holdings(...,
+    min_returns=BETA_MIN_RETURNS)` -- the one definition of a young / unpriced name
+    the book return series and the correlation matrix share. A holding with fewer
+    daily returns than that, or none usable, is left out and named in `left_out`,
+    instead of shrinking every figure to its few days. Weights are NOT renormalized
+    to the counted set (unchanged). The matrix is still joint over the counted set,
+    so a counted late starter still sets the window; `n_days` says how long it is.
+
     held_data: {ticker: {"df" or "history": DataFrame with "Close", ...}}
     weights:   {ticker: weight_pct} — capital weight, NOT renormalized to
                the subset actually included in this calculation.
@@ -347,27 +357,33 @@ def risk_budget(
             ],  # sorted by risk_pct descending
             "portfolio_vol_annualized_pct": float or None,
             "n_included": int,
+            "left_out": [{"ticker", "reason": "short_history" | "no_prices",
+                          "n_returns"}, ...],  # sorted by ticker; [] for a full book
+            "n_days": int,  # daily returns in the matrix (0 when empty)
         }
     Never raises — returns the empty shape on any unusable input/exception.
     """
-    _empty = {"positions": [], "portfolio_vol_annualized_pct": None, "n_included": 0}
+    left_out: list = []
+
+    def _empty() -> dict:
+        return {"positions": [], "portfolio_vol_annualized_pct": None,
+                "n_included": 0, "left_out": left_out, "n_days": 0}
+
     try:
         if not held_data:
-            return _empty
+            return _empty()
 
-        # ── Build aligned returns (mirrors portfolio.correlation_matrix) ────
-        series = {}
-        for ticker, data in held_data.items():
-            hist = data.get("df") if data.get("df") is not None else data.get("history")
-            if hist is not None and not hist.empty and "Close" in hist.columns:
-                series[ticker] = hist["Close"]
-        if len(series) < 2:
-            return _empty
+        # ── Build aligned returns over the COUNTED holdings only ────────────
+        counted, _left = classify_holdings(
+            held_data, list(held_data.keys()), min_returns=BETA_MIN_RETURNS)
+        left_out = sorted(_left, key=lambda x: str(x["ticker"]))
+        if len(counted) < 2:
+            return _empty()
 
-        prices = pd.DataFrame(series).dropna()
+        prices = pd.DataFrame(counted).dropna()
         returns = prices.pct_change().dropna()
         if returns.empty or returns.shape[1] < 2:
-            return _empty
+            return _empty()
 
         vol = returns.std() * (trading_days ** 0.5)
         corr = returns.corr()
@@ -375,7 +391,7 @@ def risk_budget(
         all_tickers = returns.columns.tolist()
         tickers = [t for t in all_tickers if float(weights.get(t, 0.0) or 0.0) >= 0]
         if not tickers or not any(t in (weights or {}) for t in tickers):
-            return _empty
+            return _empty()
 
         w = np.array([float(weights.get(t, 0.0) or 0.0) / 100.0 for t in tickers])
         vol_arr = vol[tickers].values
@@ -411,9 +427,11 @@ def risk_budget(
             "positions": positions,
             "portfolio_vol_annualized_pct": round(port_vol * 100, 1) if port_vol > 0 else None,
             "n_included": len(tickers),
+            "left_out": left_out,
+            "n_days": int(len(returns)),
         }
     except Exception:
-        return _empty
+        return _empty()
 
 
 def factor_tilt(

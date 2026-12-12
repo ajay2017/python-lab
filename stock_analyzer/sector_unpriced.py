@@ -10,6 +10,7 @@ wording every surface reads:
   page_line(unpriced)                the Watchlist page's one amber line
   email_line(fit_state)              the one line in the two cron emails
   analysis_tile(sector, unpriced)    the Analysis "Sector cap" tile's (None, detail)
+  sell_card_note(sector, unpriced)   the one line on a sector Hard Cap SELL card (R7 C3)
 
 `unpriced` is `buy_check_state.unpriced_holdings` / `fit_state["unpriced"]`:
 {TICKER: curated sector | UNPRICED_ALL}. A holding whose sector the app can't name
@@ -204,5 +205,43 @@ def analysis_tile(sector, unpriced, current_ok=None) -> "tuple | None":
         if d is None:
             return None
         return (None, f"Weight incomplete ({', '.join(d['tickers'])} unpriced)")
+    except Exception:
+        return None
+
+
+def sell_card_note(sector, unpriced) -> "str | None":
+    """The one plain line on a sector Hard Cap SELL card (Home, Risk Analysis) when a
+    holding the priced frame left out makes the card's weights incomplete (R7 C3,
+    SectorTrimUnpriced), else None. WORDING ONLY: the card's size is unchanged (owner QA2).
+
+    Same sector as an unpriced holding: "This sector's weight leaves out NAME, which
+    couldn't be priced, so its real weight is likely higher than shown; the trim is sized
+    on the priced part." An unpriced holding whose sector isn't known (`UNPRICED_ALL`) reads
+    "may leave out" instead; both kinds: "leaves out A and may leave out B, which ...". Any
+    other sector: "NAME couldn't be priced, so this weight is measured on the priced part of
+    the book and can read slightly high." Unlike `decide`, an unclassified sector is not
+    skipped (a card's sector is whatever the cap was judged on). No dollar sign, no bold
+    marker. Never raises."""
+    try:
+        m = _clean_map(unpriced)
+        if not m:
+            return None
+        sec = str(sector).strip() if sector is not None else ""
+        unk = sorted(t for t, s in m.items() if s == UNPRICED_ALL)
+        same = sorted(t for t, s in m.items() if s != UNPRICED_ALL and sec and s == sec)
+        if unk or same:
+            # A name in this card's sector IS left out of its weight; a name whose sector
+            # isn't known only MAY belong to it.
+            if same and unk:
+                left = f"leaves out {_join(same)} and may leave out {_join(unk)}"
+            elif same:
+                left = f"leaves out {_join(same)}"
+            else:
+                left = f"may leave out {_join(unk)}"
+            return (f"This sector's weight {left}, which couldn't be "
+                    f"priced, so its real weight is likely higher than shown; the trim is "
+                    f"sized on the priced part.")
+        return (f"{_join(sorted(m))} couldn't be priced, so this weight is measured on the "
+                f"priced part of the book and can read slightly high.")
     except Exception:
         return None

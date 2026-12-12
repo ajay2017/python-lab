@@ -1,6 +1,6 @@
 # R7: Other failed reads that read as "none" (design plan)
 
-**Status (2026-12-12):** Wave 1 DONE: C1 + C2 shipped `0c9bdf73` (live-checked on Signals the same day), C2b committed after it (Opus SHIP on each; C1 and C2 after one FIX-FIRST round each). Next: wave 2 (C3 + C4), after the G-06 planner-light pass and the owner's Q9 glance. Owner answered §5 on 2026-12-12: all 13 recommendations accepted **as revised by the risk check** (§5a), and the RiskNoPriceShare G-06 leg stays in R7 C3 (Q6). S1, S2, S3 and the Rebuild preview were run the same day (§2 results). The Q9 sector glance is still owed before C3. A short planner pass on the C3 G-06 wiring is due before C3 (it was designed out of R7, then put back by the owner). Risk check: Opus planner (claude-opus-5-5) against `e70dbd5d`, 6 KEEP / 6 CHANGE / 1 ASK; its corrections are folded into §0 and §3 below. Design: designed 2026-12-12 against HEAD `e70dbd5d` (Opus planner, claude-opus-5-5, PROCEED WITH CHANGES). Rows: docs/bug-register.md R7 line, plus the moved-in and owner-added rows. Triage evidence: docs/reviews/2026-12-10-register-staleness-triage.md. I checked every row below against HEAD myself; none was fixed by R3–R6.
+**Status (2026-12-12, later):** Wave 2 DONE plus C6 from wave 3: C3 + C4 + C6 in one commit (Opus SHIP on each; C6 after two FIX-FIRST rounds; C3's non-blocking wording gaps fixed before the commit and confirmed). C6 went out ahead of C7, not with it as §3 planned; C7's review reads C6's Debrief lines alongside its own. The G-06 planner-light pass is §3a (owner Q14, Q15 in §5a). The owner's Q9 glance found every held sector a real curated label, so nothing moves to "Other". C4 leaves a young name out of the Risk Budget chart and the Blast Radius map with no caption until C11 ships. Next: wave 3 (C5), then wave 4 (C7). **Earlier (2026-12-12):** Wave 1 DONE: C1 + C2 shipped `0c9bdf73` (live-checked on Signals the same day), C2b shipped `3ce3b10e` (Opus SHIP on each; C1 and C2 after one FIX-FIRST round each). Owner answered §5 on 2026-12-12: all 13 recommendations accepted **as revised by the risk check** (§5a), and the RiskNoPriceShare G-06 leg stays in R7 C3 (Q6). S1, S2, S3 and the Rebuild preview were run the same day (§2 results). Risk check: Opus planner (claude-opus-5-5) against `e70dbd5d`, 6 KEEP / 6 CHANGE / 1 ASK; its corrections are folded into §0 and §3 below. Design: designed 2026-12-12 against HEAD `e70dbd5d` (Opus planner, claude-opus-5-5, PROCEED WITH CHANGES). Rows: docs/bug-register.md R7 line, plus the moved-in and owner-added rows. Triage evidence: docs/reviews/2026-12-10-register-staleness-triage.md. I checked every row below against HEAD myself; none was fixed by R3–R6.
 
 ---
 
@@ -190,6 +190,173 @@ Two lanes at most, on disjoint files. Lane A is the only lane that touches `app.
 - `portfolio_intelligence.risk_budget` (`:316-389`) builds the matrix from `risk_window.classify_holdings(held_data, tickers, min_returns=BETA_MIN_RETURNS)` counted only. It returns additive `left_out` and `n_days`; existing keys are unchanged.
 - Leg 7: a test pinning the `isin` crossing (`daily_briefing.py:~4691`) for a translated held row.
 - **Risk check:** `risk_budget` feeds `structural_scanner.blast_radius` and `db.save_structural_scan_cache` (`app.py:23915-23921`), a DB write. It stays safe only because `_ss_record_ok` blocks saving on a partly measured day, so C4 goes to the Opus reviewer with C3 (same wave), and the reviewer confirms that guard.
+
+### 3a. C3 G-06 wiring design (planner-light, 2026-12-12, Opus planner claude-opus-5-5 against 3ce3b10e)
+
+This section is the C3 build spec for the G-06 leg and supersedes the C3 bullets above where they differ. Owner questions in it are answered in §5a (Q14, Q15).
+
+DESIGN VERDICT: PROCEED WITH CHANGES
+
+The G-06 leg can be built without a per-surface comparison and without touching `risk_window.book_returns`, `build_portfolio_df` Weight (%), `port_risk` or `fragility`. Every G-06 consumer already takes the pair `{portfolio_beta, fit_state}`. So one producer function can blank `portfolio_beta` when the unpriced weight puts the unmeasured share over the cap. That is exactly how an over-cap young holding reaches G-06 today: `book_returns` gives None, the beta is None, and the result is `beta_unknown`.
+
+Four changes to the §3 C3 text:
+- (a) Use one producer seam, not edits per surface.
+- (b) Two surfaces pass ticker strings with no cost, so they need a `cost_rows` input.
+- (c) The disclosure and the G-06 gate share one over-cap test.
+- (d) The line numbers below are current; app.py moved +32 lines after 0c9bdf73.
+
+All reading was against HEAD 3ce3b10e.
+
+#### Q1. How G-06 holds today when a young holding is over the cap
+
+The book beta becomes None because `risk.compute_portfolio_risk_metrics` → `risk_window.book_returns` (risk_window.py:332-334) returns None when the share is above `PORTFOLIO_RISK_UNMEASURED_MAX_PCT` + 1e-9. At-cap is still measured.
+
+`beta_fit_gate.decide` (beta_fit_gate.py:64-92) then runs in this order:
+1. A readable breach blocks.
+2. A fit that isn't ready/flat gives `fit_unknown`.
+3. A flat fit passes.
+4. Both betas read: pass.
+5. Otherwise, if `buy_check_state.beta_leg_could_bind` (buy_check_state.py:419-440) is true (ticker beta above `TICKER_BETA_CRITICAL`, or unread), the result is `beta_unknown`. Otherwise pass.
+
+So only a high-beta buy is held. That is calm-posture correct.
+
+G-06 call sites and where each gets its beta:
+- **Home Grow Today (picks, adds, ETF):** app.py:8148-8157 `_brief_beta_fit(_pr)` builds `beta_or_none(_pr["beta"])` and `fit_state(holdings_df, port_df)`. It flows to `daily_briefing._beta_decision` (daily_briefing.py:1287-1297), used at 1378-1390 (adds), 2101-2120 (picks), 2556-2561 (ETF) and 3088/3112 (adds text).
+- **Watchlist (app):** the beta comes from app.py:32704-32705 (Home `_port_risk_cache`) or 32722-32728 (self-built risk). `fit_state` is at 32732. The `ctx` is at 32928/32933. `watchlist_advisor._portfolio_risk_gate` (watchlist_advisor.py:249 breached, 311-323 `beta_unknown`) and `watchlist_fit_source.beta_note` (32787) consume them.
+- **Analysis:** app.py:29094 `redeploy_buy_check.beta_fit_inputs(_an_risk_cache, _an_last_held, _an_pdf)` feeds `analysis_fit_hold.apply`/`etf_hold` (analysis_fit_hold.py:170-190), which go through `watchlist_advisor.portfolio_fit_hold`.
+- **Redeploy headline / Signals buy check:** app.py:3022 (`_redeploy_buy_check` → `beta_fit_inputs`). It is called from 14540 (Home headline; `held_rows` = holdings_df) and 20160 (Signals; `held_rows` = `_last_held_tickers`, which are strings). `redeploy_buy_check.decide` runs at 434, with wording in `_beta_legs` at 252-284. Sites 14537 and 19992 read only `["fit_state"]`, and that is unaffected.
+- **Cron picks lanes (scan cron_runner.py:2968, intraday 3619):** headless_alert_engine.py:1180-1185.
+- **Cron Watchlist lane (scan, 3017):** headless_alert_engine.py:1600-1607 (`portfolio_beta`, `beta_read` → `gate_degraded` 1626 → the email box at notify.py:1577-1606), with the `ctx` at 1783/1786.
+- **entry_eligibility:** not a G-06 caller. It only words the kinds (`_FIT_HELD_KINDS` 790-791, text at 906), so it inherits the change.
+- **gate_ledger:** `beta_unknown` is never ledgered (gate_ledger.py:77-78). G-06g covers the blocked buckets only (102-103), and the Watchlist "beta" kind maps to G-06 (258).
+
+#### Q2. The minimal single decision
+
+New file `stock_analyzer/unpriced_share.py`, added to `_GATE_FILES` with its reason line in docs/review-policy.md. It is pure: no clock, never raises, and imports only constants and `buy_check_state`.
+
+- `priced_value(port_df)`: the sum of `Market Value` over the frame. It returns None if the result is not finite or is ≤ 0.
+- `estimate(holdings_rows, unpriced, priced_value)` returns `{"pct", "names", "unknown"}`. It accepts the same row shapes as `unpriced_holdings`.
+  - Shares are read from `Shares`/`shares`; cost from `Avg Cost ($)` (the holdings_df column) or `avg_cost`.
+  - A name whose shares are unreadable, or whose cost is missing, ≤ 0 or NaN, goes to `unknown`. So does a string row. Then `pct` is None.
+  - If the priced value is None while names exist, every name goes to `unknown`.
+  - `unpriced` None returns None; `{}` returns pct 0.0 with no names.
+- `combined_unmeasured(coverage, est)` = young × (1 − pct/100) + pct. Young is `coverage["unmeasured_pct"]`, and it must be finite. The result is None if either side is unknown.
+- `over_cap(coverage, est)` is the ONE predicate, read by both the disclosure and G-06.
+  - True when est has names AND any of: `unknown` is non-empty, combined is None, or combined > `PORTFOLIO_RISK_UNMEASURED_MAX_PCT` + `_SHARE_EPS`.
+  - `_SHARE_EPS` = 1e-9, a float tolerance only, with the same comment as risk_window.py:44-46.
+  - False when there are no names, or when est is None. In that case `fit_state` is not ready, so G-06 already holds as `fit_unknown`.
+- `beta_fit(port_risk, held_rows, port_df, *, cost_rows=None)` returns `{"portfolio_beta", "fit_state", "beta_unpriced"}`.
+  - `pb = beta_or_none(port_risk["beta"])` and `fs = buy_check_state.fit_state(held_rows, port_df)`, both unchanged.
+  - Only when pb is readable, fs is ready and `fs["unpriced"]` is non-empty: compute `est = estimate(cost_rows if cost_rows is not None else held_rows, fs["unpriced"], priced_value(port_df))`.
+  - If `over_cap(port_risk.get("coverage"), est)` is true, set `portfolio_beta` to None and `beta_unpriced = {"names", "unknown", "pct", "combined_pct"}`. Otherwise `beta_unpriced` is None.
+  - `fit_state` is never modified. `port_risk` is never mutated.
+  - Any exception gives `portfolio_beta` None and `fit_state` as `fit_state(...)` (or unknown). That fails closed.
+
+Signature changes. Old behaviour is kept whenever no holding is unpriced.
+- `redeploy_buy_check.beta_fit_inputs(port_risk, held_rows, port_df, *, cost_rows=None)` becomes a one-line delegate to `unpriced_share.beta_fit`. This is the existing gate file, and its 4 callers keep the name.
+- Wiring, with no comparisons, so `POLICY_DECISION_IN_RENDER` stays clean:
+  - Home app.py:8154-8157: the `_brief_beta_fit` body becomes `unpriced_share.beta_fit(_pr, st.session_state.get("holdings_df"), port_df)`.
+  - Watchlist app.py:32699-32734: keep a `_wl_port_risk` (Home's cache, the self-built `_wl_fit_risk`, or None), then derive `_wl_port_beta` and `_wl_fit_state` from one `beta_fit(_wl_port_risk, _wl_hold_rows, frame-or-None-when-FLAT)`. The FLAT and self-build failure paths must stay byte-identical.
+  - Analysis app.py:29094: add `cost_rows=st.session_state.get("holdings_df")`.
+  - `_redeploy_buy_check` app.py:3022: add the same `cost_rows=`.
+  - headless_alert_engine.py:1180-1185 and 1600-1607: call `beta_fit(ctx port_risk, holdings rows, port_df)`. `portfolio_beta` and `beta_read` take the masked value.
+  - When `beta_unpriced` is set, log it with logging.info, not `errors`.
+
+Where the inputs come from:
+- **Home:** holdings_df rows (Ticker / Shares / Avg Cost ($)), `port_df` (Market Value) and `_pr["coverage"]`. These are the same inputs `_synth_unpriced` (8202) uses.
+- **Cron:** every lane knows. `_build_context` carries holdings_df, port_df and `port_risk`, which has `coverage` (headless 420-470). The Watchlist lane does its own strict holdings read (1564).
+- **Analysis (29045) and Signals (20160):** they pass `_last_held_tickers`, which are strings with no cost. Without `cost_rows` they would fail closed and hold every high-beta Buy while Home passes. `holdings_df` is loaded at app start (3946-3960; a failed read hard-stops the app). Costs come from it; the name set still comes from Home's frame. If Home's risk cache is stale, Analysis already gets pb None, so the two freshness sources never combine on a live verdict.
+
+#### Q3. Hold wording
+
+My recommendation is to reuse the existing wording: no new owner sentence.
+- The masked beta lands on the existing `beta_unknown` text. That is `beta_fit_gate.hold_text` ("Held — portfolio beta couldn't be checked: the book's beta couldn't be computed. …"), `watchlist_advisor.beta_unknown_why`, `redeploy_buy_check._beta_legs`, `watchlist_fit_source._BETA_NOTE_TEXT` and the email "Portfolio-beta fit check unavailable" box.
+- This matches the young case, which doesn't name ANT either.
+- The unpriced name is already shown on each surface:
+  - Watchlist banner: `watchlist_fit_source.banner` with `unpriced`.
+  - Email box: `book_unpriced_line` is appended to the same box (notify.py:1603-1604).
+  - Home and Risk Analysis: the C3 disclosure.
+
+#### Q4. Interactions
+
+- **Risk-off and beta sell cards:** unchanged. `port_risk`, `fragility`, `risk_off_armed` and the Tune-up beta card are never read through `beta_fit`. A parity test is required.
+- **gate_ledger:** no new kind and no version bump. A survivor-beta breach on an over-cap book becomes an unledgered `beta_unknown` instead of a G-06/G-06g row, the same as the young case. The commit should name this.
+- **coord_freshness:** no new cache.
+- **`_SYNTH_SCHEMA_VER`:** no bump needed. The output shape is unchanged (`beta_unknown_picks` already exists). The memo signature already carries the unpriced map (app.py:8271), Avg Cost and the risk build. A deploy restarts the process. This agrees with §6 "only C1 bumps". The pin in tests/test_beta_gate_grow_today.py:499-505 (`_brief_beta_fit` body: `_get_or_offline(_pr, "beta")` and `buy_check_state.fit_state(`) must be updated to the new call. The regex at tests/test_analysis_fit_hold.py:420 must accept the `cost_rows` kwarg.
+
+#### Q5. Time-context matrix
+
+- `unpriced_share` has no clock. A weekend, holiday, pre-open or after-hours visit judges on the last close plus cost, the same as a weekday.
+- A trade logged a day late counts at shares × cost if it is unpriced.
+- Home (08:00) and the cron (10:45 / ~11:30) can disagree when a provider fails in only one of them. Each decides on its own read. The hold is an abstention that clears "at the next Home build or scan that can read it". This already happens for beta reads; acceptable, and it should be named.
+- The Home memo rebuilds when the unpriced map changes. Intraday price drift of the 10% line is judged at build time, like every memoised gate.
+
+#### Q6. Gate files touched (one Opus review for the whole C3 chunk)
+
+- New: unpriced_share.py
+- redeploy_buy_check.py
+- headless_alert_engine.py
+- sector_unpriced.py
+- portfolio.py (`resolve_sector`)
+- app.py (not in `_GATE_FILES`, but review is required anyway)
+
+beta_fit_gate.py, buy_check_state.py, watchlist_advisor.py, analysis_fit_hold.py and risk_window.py are NOT edited.
+
+#### The rest of §3, checked against the code
+
+- `estimate`, `combined_unmeasured` and `disclosure`: as spec'd, plus the cost keys, the `over_cap` predicate and the priced-value rule above.
+- Disclosure render sites, current lines:
+  - Home app.py:11207 (measured branch, `_port_risk_cache` coverage) and 11222 (live unmeasured branch).
+  - Risk Analysis 20483 and 20866.
+- `sell_card_note` sites, current lines: Home ~13893-13900 (beside `trim_unscored_note` in the Hard Cap body) and Risk Analysis ~21294-21300.
+- QuickResearchUnpriced is now app.py:11309-11334. `sector_unpriced` lane "analysis" exists (sector_unpriced.py:39).
+
+USER DECISIONS NEEDED:
+  - Hold wording: reuse the existing "portfolio beta couldn't be checked: the book's beta couldn't be computed", the same as the young case? Recommend yes. A clause naming the holding would touch 4 wording sites. If wanted, the proposed text is "{NAME} couldn't be priced, and with it more of the book is unmeasured than the 10% limit". That is new wording; recommend parking it as an R8 row.
+  - Confirm (it follows from "exactly as for an over-cap young holding"): when the survivor beta is itself above 1.4 and the unpriced share is over the cap, the hold reads "couldn't be checked" with no G-06 ledger row, not a measured G-06 block. Recommend yes.
+  - Before deploy, read-only checks:
+    - (a) Any holdings row with shares > 0 and Avg Cost ($) ≤ 0 or null? **Owner ran it 2026-12-12: no rows** (the table also has `check (shares > 0)` / `check (avg_cost > 0)`). Under the owner's fail-closed rule that would hold every high-beta buy from deploy onward.
+    - (b) Any holding that is regularly unpriced and over ~10% at cost?
+
+PLAN:
+  1. unpriced_share.py pure functions (`priced_value`, `estimate`, `combined_unmeasured`, `over_cap`, `beta_fit`, `disclosure`, sell-side note) plus tests; add to `_GATE_FILES` and the review-policy line — [decision-bearing] — new stock_analyzer/unpriced_share.py, .claude/hooks/pre_tool_checks.py, docs/review-policy.md
+  2. `beta_fit_inputs` delegate plus `cost_rows`; both headless sites — [mechanical, gate files → review] — redeploy_buy_check.py, headless_alert_engine.py
+  3. app.py wiring: `_brief_beta_fit`, the Watchlist block, Analysis and `_redeploy_buy_check` `cost_rows`; the disclosure and `sell_card_note` render sites; QuickResearch caption — [mechanical; screenshot legs] — app.py
+  4. `sector_unpriced.sell_card_note`; `resolve_sector` MacroGap leg 2 — [decision-bearing] — sector_unpriced.py, portfolio.py
+  5. Update the pinned AST tests (test_beta_gate_grow_today.py:499-505, test_analysis_fit_hold.py:420) — [mechanical]
+  6. Docs: the G-06 F-ID in requirements.md (grep "G-06"), the User Guide G-06 line, the register rows RiskNoPriceShare and UnpricedBookBeta (G-06 leg closed), and the plan Status — [lead, policy text]
+
+RISKS / COORDINATION:
+  - Any G-06 producer that is not routed through `beta_fit` fails open for the unpriced leg. An AST test is needed that pins both ends.
+  - String-row surfaces (Analysis, Signals) without `cost_rows` would hold too much and disagree with Home.
+  - When the unpriced leg masks the beta, the email box text "could not be computed headlessly" is a reused, generic sentence. The appended unpriced line gives the reason.
+  - Cost basis understates a big winner's weight, so the 10% limit is judged on cost (owner-noted).
+
+TESTS THE BUILD MUST INCLUDE:
+  - `estimate`: 15% unpriced (P = 85,000, E = 15,000) gives 15.0. Unknown cases: string row, cost 0/NaN/missing, shares None, P ≤ 0. `unpriced` None gives None; `{}` gives 0.0.
+  - Boundary through `over_cap` and Grow Today: E = 10,000 on P = 90,000 (10.0%) is not held; E = 10,001 is held; a float sum that lands on 10.0 is not held.
+  - Young plus unpriced, rescaled: young 5.2 + 5% = 9.94, not held (a plain sum would hold it); young 6.0 + 5% = 10.7, held.
+  - Unknown cost is held. Coverage None or missing with names is held.
+  - Owner 12-09 test, at Brief level: one 15% unpriced name (in a different sector from the pick) with a β 2.0 pick ends up in `beta_unknown_picks`. A β 1.5 pick passes. Risk-off cards, `risk_off_armed`, `port_risk` (deep-equal, not mutated) and every card size are identical to the fully priced build.
+  - A priced book below the cap is unchanged: pb 1.2 passes; pb 1.5 with β 2.0 still gives a G-06g ledger row. Masking a survivor breach produces no ledger row.
+  - Watchlist `_portfolio_risk_gate` through `analysis_fit_hold.portfolio_ctx(beta_fit(...))` gives `beta_unknown`, hard.
+  - Cron and Home agree: `compute_morning_picks` and `compute_watchlist_entries` on a stubbed `ctx` hold the same β 2.0 name, with `beta_read` False.
+  - `cost_rows` with string `held_rows` gives the same verdict as full rows.
+  - Weekend visit with one provider failing (Friday-close frame) matches the weekday result; an AST check that unpriced_share imports no clock.
+  - Exception inside `beta_fit` gives `portfolio_beta` None.
+  - An AST test that every G-06 producer calls `unpriced_share.beta_fit` / `beta_fit_inputs`, and no hand-built `"portfolio_beta": …beta_or_none(` remains in app.py or headless.
+  - Plus §6 C3's disclosure, `sell_card_note` and `resolve_sector` cases as written.
+
+Key files:
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\beta_fit_gate.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\buy_check_state.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\redeploy_buy_check.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\headless_alert_engine.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\watchlist_advisor.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\analysis_fit_hold.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\stock_analyzer\risk_window.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\app.py
+- c:\Users\ajay.x.ku\python-lab\python-lab\docs\plans\r7-failed-reads.md
 
 ### Wave 3
 
@@ -388,6 +555,8 @@ The recommendations above were risk-checked against the code before the owner de
 | 11 | The `capture_failed` list; §0's DB-write premise was wrong. |
 | 12 | **Keep the line with a caveat** ("measured on N of M holdings; NAME had no live closing price"), not withhold it (C2). |
 | 13 | Close all listed. TrPage (1) holds only if Supabase's max-rows equals the 1,000 page size; state that assumption in the close. |
+| 14 | (G-06 design) Hold wording: reuse the existing "portfolio beta couldn't be checked" text, as for a young holding; the unpriced name is already shown by the Watchlist banner, the email box line and the C3 disclosure. Owner confirmed 2026-12-12. |
+| 15 | (G-06 design) When the survivor beta is itself above the limit and the unpriced share is over the cap, the hold reads "couldn't be checked" with no G-06 ledger row (as for a young holding), not a measured G-06 block. Owner confirmed 2026-12-12. |
 
 ---
 

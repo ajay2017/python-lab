@@ -150,6 +150,7 @@ from stock_analyzer import entry_day_view    # round (b) C2: says whether a Grow
 from stock_analyzer import macro_read        # buy-check C4m: an unreadable macro calendar holds new buys
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
+from stock_analyzer import unpriced_share   # R7 C3: the unpriced share of the book; the one G-06 beta/fit producer
 from stock_analyzer import watchlist_offline   # WatchlistOfflineMislabel: which cross-check is offline, named plainly (Watchlist banner / Analysis note)
 from stock_analyzer import trend_hold          # entry-holds Batch A1: the S&P 500 trend holds new entries (G-37 / G-37g)
 from stock_analyzer import market_trend_fetch   # entry-holds Batch A1: the ONE network read of the market trend (shared with the cron)
@@ -3019,7 +3020,8 @@ def _redeploy_buy_check(ticker, bundle, *, lane, held_rows, port_df, port_risk,
         ticker=ticker, bundle=bundle, port_df=port_df, macro_map=_macro_map,
         trades_read=trades is not None, sold_today=tickers_sold_on(trades, _today),
         held=redeploy_buy_check.held_tickers(held_rows, port_df),
-        beta_fit=redeploy_buy_check.beta_fit_inputs(port_risk, held_rows, port_df),
+        beta_fit=redeploy_buy_check.beta_fit_inputs(
+            port_risk, held_rows, port_df, cost_rows=st.session_state.get("holdings_df")),
         news_items=_news, today=_today, grow_item=grow_item, lane=lane,
         trend_state=_trend_state_now())
 
@@ -8150,11 +8152,11 @@ if page == "🏠 Home":
         build_daily_briefing, from the SAME `_port_risk` the Brief is memoised with
         (so the Brief and the portfolio beta it was built on never disagree) and the
         same fit_state read the Watchlist uses. `_get_or_offline` keeps a None
-        `_port_risk` as None (beta unread), never a collapsed {}."""
-        return {
-            "portfolio_beta": buy_check_state.beta_or_none(_get_or_offline(_pr, "beta")),
-            "fit_state": buy_check_state.fit_state(st.session_state.get("holdings_df"), port_df),
-        }
+        `_port_risk` as None (beta unread), never a collapsed {}. R7 C3: built by
+        `unpriced_share.beta_fit`, the one G-06 producer, so a book whose unpriced holdings
+        are more than the unmeasured cap reads its beta as unmeasured (G-06 `beta_unknown`)
+        on every surface the same way."""
+        return unpriced_share.beta_fit(_pr, st.session_state.get("holdings_df"), port_df)
     # The portfolio beta and fit state are derived from the holdings, the date and the
     # price history this signature already covers (the risk build is memoised WITH the
     # Brief), so they are not added to it; the schema version below invalidates a Brief
@@ -10917,6 +10919,17 @@ if page == "🏠 Home":
     _db_act    = _daily_brief["act_today"]
     _db_review = _daily_brief["review_list"]
     _db_grow   = _daily_brief.get("grow_today", {})
+    # R7 C3 (RiskNoPriceShare): how much of the book a holding that couldn't be priced is
+    # (an estimate from cost; None = every holding was priced). Read by the risk
+    # disclosure, the sell-side "measured on about X%" notes and the Hard Cap card note.
+    # Display only: no card size, arming or gate reads it (the buy-side G-06 reads the same
+    # estimate through `unpriced_share.beta_fit`, not through this).
+    _home_unpriced_est = unpriced_share.book_estimate(
+        holdings, port_df, cost_rows=st.session_state.get("holdings_df"))
+    _home_pr_cov_src = st.session_state.get("_port_risk_cache")
+    _home_unpriced_sell_note = unpriced_share.sell_note(
+        _home_unpriced_est,
+        _home_pr_cov_src.get("coverage") if isinstance(_home_pr_cov_src, dict) else None)
     _db_tuneup = _daily_brief.get("portfolio_tuneup", []) or []
     # Sell-check 3C C2b: which Tune-up checks did not run (None = all ran; an older
     # memoized Brief lacks the key). Shown whether or not there are Tune-up cards.
@@ -11209,6 +11222,14 @@ if page == "🏠 Home":
                         )
                         if _fg_cov_note is not None:
                             st.caption("ℹ️ " + _fg_cov_note)
+                        # R7 C3: what the beta above was measured on when a holding couldn't
+                        # be priced (display only; the buy-side beta gate reads the same
+                        # estimate through `unpriced_share.beta_fit`).
+                        _fg_up_note = unpriced_share.disclosure(
+                            _pr_c.get("coverage") if isinstance(_pr_c, dict) else None,
+                            _home_unpriced_est)
+                        if _fg_up_note is not None:
+                            st.caption("ℹ️ " + _fg_up_note)
                 else:
                     # Withhold VISIBLY (never silently): holdings exist but beta couldn't be
                     # computed — say so rather than imply zero exposure. Matches the
@@ -11237,6 +11258,10 @@ if page == "🏠 Home":
                             unsafe_allow_html=True,
                         )
                         st.caption(_fg_live_note)
+                        _fg_live_up = unpriced_share.disclosure(
+                            _fg_live_cov, _home_unpriced_est, measured=False)
+                        if _fg_live_up is not None:
+                            st.caption(_fg_live_up)
 
     # Cross-asset macro note — shown when ≥ CROSS_ASSET_STRESS_BRIEF_SCORE signals are stressed
     from stock_analyzer.constants import CROSS_ASSET_STRESS_BRIEF_SCORE as _CA_BRIEF_MIN
@@ -11338,7 +11363,15 @@ if page == "🏠 Home":
                                           if a.get("ticker") == _t],
                     "sector_act_today":  _qr_sector_acts,
                 }
-                st.session_state["_qr_result"] = _qr_research(_t, _qr_raw, portfolio_ctx=_qr_ctx)
+                _qr_out = _qr_research(_t, _qr_raw, portfolio_ctx=_qr_ctx)
+                # R7 C3 (QuickResearchUnpriced): when a holding that couldn't be priced sits
+                # in this name's sector (or its sector isn't known), the sector weight above
+                # reads low; say so under it. Words only, no size (decision in
+                # `sector_unpriced.decide`, lane "analysis").
+                _qr_unp = sector_unpriced.decide(_qr_sector, _synth_unpriced, lane="analysis")
+                if isinstance(_qr_out, dict) and _qr_unp is not None:
+                    _qr_out = {**_qr_out, "sector_unpriced_note": _qr_unp["reason"]}
+                st.session_state["_qr_result"] = _qr_out
             except Exception as _qr_e:
                 # Previously only `str(_qr_e)` was kept, discarding the traceback --
                 # a recurrence was undiagnosable even from Railway logs. exc_info=True
@@ -11420,6 +11453,9 @@ if page == "🏠 Home":
             # 4-bullet actionable summary
             for _qr_b in _qr_res["bullets"]:
                 st.markdown(f"- {_qr_b}")
+            _qr_unp_note = _qr_res.get("sector_unpriced_note")
+            if isinstance(_qr_unp_note, str) and _qr_unp_note:
+                st.caption("⚠️ " + _qr_unp_note + ".")
             # Recent headlines (top 3)
             if _qr_res.get("headlines"):
                 st.markdown(
@@ -13898,6 +13934,16 @@ if page == "🏠 Home":
                     f"<div style='color:#d1d5db;font-size:0.8em;margin-top:6px'>"
                     f"{_safe_html(_tu_note)}</div>"
                 )
+            # R7 C3 (SectorTrimUnpriced): a holding that couldn't be priced makes the card's
+            # sector weights read low (its own sector) or slightly high (any other). Words
+            # only, the size is unchanged; text decided in `sector_unpriced.sell_card_note`.
+            _sc_up_note = (sector_unpriced.sell_card_note(_rebal_flag.get("sector"), _synth_unpriced)
+                           if _rebal_flag is not None else None)
+            if isinstance(_sc_up_note, str) and _sc_up_note:
+                _body += (
+                    f"<div style='color:#d1d5db;font-size:0.8em;margin-top:6px'>"
+                    f"{_safe_html(_sc_up_note)}</div>"
+                )
             # Back-compat: anything without the new fields still shows reason.
             if not _body and _db_item.get("reason"):
                 _body = (
@@ -13935,6 +13981,14 @@ if page == "🏠 Home":
                 _body += (
                     f"<div style='color:#a8a29e;font-size:0.76em;margin-top:4px'>"
                     f"{_safe_text(_ro_news)}</div>"
+                )
+            # R7 C3 (RiskNoPriceShare): the de-risk trim is ranked on a beta measured on the
+            # priced part of the book; say so when a holding couldn't be priced (render-time
+            # words, no Brief change, no size change).
+            if _db_item.get("kind") == "risk_off_derisk" and _home_unpriced_sell_note:
+                _body += (
+                    f"<div style='color:#a8a29e;font-size:0.76em;margin-top:4px'>"
+                    f"{_safe_html(_home_unpriced_sell_note)}</div>"
                 )
 
             # Concept F: tax holding-period note on exit-direction cards only
@@ -15293,6 +15347,10 @@ if page == "🏠 Home":
                     + "</div>",
                     unsafe_allow_html=True,
                 )
+                # R7 C3: the beta card's beta was measured on the priced part of the book
+                # (plain text, so st.caption; render-time words, no size change).
+                if _tu.get("type") == "beta" and _home_unpriced_sell_note:
+                    st.caption(_home_unpriced_sell_note)
             st.caption(
                 "These lift risk-adjusted quality over time — act on them when you're "
                 "rebalancing or have fresh capital, not on the clock."
@@ -20367,6 +20425,12 @@ elif page == "🔗 Risk Analysis":
     _ra_risk_cov = watchlist_offline.todays_risk_coverage(
         _get_or_offline(st.session_state, "_home_synth_cache"),
         _today_et().isoformat(), epoch=_coord_epoch())
+    # R7 C3: holdings this page's frame left out for want of a price ({TICKER: sector}; None =
+    # unreadable) and how much of the book they are (an estimate from cost; None = none).
+    # Display only: words on the dashboard and the Hard Cap card, no size or gate reads them.
+    _ra_unpriced = buy_check_state.unpriced_holdings(held_tickers, port_df)
+    _ra_unpriced_est = unpriced_share.book_estimate(
+        held_tickers, port_df, cost_rows=st.session_state.get("holdings_df"))
     corr_df             = st.session_state.get("_corr_df_cache")
     div_score           = st.session_state.get("_div_score_cache")
     avg_corr            = st.session_state.get("_avg_corr_cache")
@@ -20483,6 +20547,13 @@ elif page == "🔗 Risk Analysis":
             _ra_cov_note = risk_window.display_note(_pr.get("coverage"))
             if _ra_cov_note is not None:
                 st.caption("ℹ️ " + _ra_cov_note)
+            # R7 C3 (RiskNoPriceShare): what the book's risk was measured on when a holding
+            # couldn't be priced (display only; the buy-side beta gate reads the same estimate).
+            _ra_up_note = unpriced_share.disclosure(_pr.get("coverage"), _ra_unpriced_est)
+            # The beta tile's sell-side note, on the same coverage as the disclosure above.
+            _ra_unpriced_sell_note = unpriced_share.sell_note(_ra_unpriced_est, _pr.get("coverage"))
+            if _ra_up_note is not None:
+                st.caption("ℹ️ " + _ra_up_note)
             _beta = _pr.get("beta")
             _vol  = _pr.get("ann_volatility")
             _sh   = _pr.get("sharpe")
@@ -20499,6 +20570,8 @@ elif page == "🔗 Risk Analysis":
                 _rm1.metric("Portfolio Beta", f"{_beta:.2f}", _beta_lbl,
                             delta_color="inverse" if _beta > 1.4 else "off",
                             help=_tip("Portfolio Beta"))
+                if _ra_unpriced_sell_note:
+                    _rm1.caption(_ra_unpriced_sell_note)   # R7 C3: what the beta was measured on
             else:
                 _rm1.metric("Portfolio Beta", "—", help=_tip("Portfolio Beta"))
 
@@ -20866,6 +20939,10 @@ elif page == "🔗 Risk Analysis":
                 _ra_live_note = risk_window.display_note(_ra_live_cov)
                 if _ra_live_note is not None:
                     st.caption("Checked now on this page (not 🏠 Home's risk build): " + _ra_live_note)
+                    _ra_live_up = unpriced_share.disclosure(
+                        _ra_live_cov, _ra_unpriced_est, measured=False)
+                    if _ra_live_up is not None:
+                        st.caption(_ra_live_up)
 
         # ── Diversification & Correlation ─────────────────────────────────────
         # `is None` FIRST: _corr_df_cache can be absent when _last_held_data was
@@ -21298,6 +21375,11 @@ elif page == "🔗 Risk Analysis":
                         _ra_tu_note = _rec.get("trim_unscored_note")
                         if isinstance(_ra_tu_note, str) and _ra_tu_note:
                             st.caption(_ra_tu_note)
+                        # R7 C3 (SectorTrimUnpriced): a holding that couldn't be priced makes
+                        # this card's weights incomplete; words only, the size is unchanged.
+                        _ra_su_note = sector_unpriced.sell_card_note(_rec.get("sector"), _ra_unpriced)
+                        if isinstance(_ra_su_note, str) and _ra_su_note:
+                            st.caption(_ra_su_note)
 
                     _left, _right = st.columns([1, 1])
 
@@ -23944,7 +24026,7 @@ elif page == "🧩 Intelligence":
                             _ss_narrative = structural_scanner.generate_structural_narrative(
                                 _ss_evidence, _ss_api_key
                             )
-                        if _ss_narrative and _ss_record_ok:
+                        if _ss_narrative and _ss_record_ok and not _ss_rb.get("left_out"):
                             db.save_structural_scan_cache(
                                 scan_date=_ss_scan_date,
                                 narrative=_ss_narrative,
@@ -29092,7 +29174,8 @@ elif page == "📈 Analysis":
             == coord_freshness.FRESH
             else None)
         _an_beta_fit = redeploy_buy_check.beta_fit_inputs(
-            _an_risk_cache, _an_last_held, _an_pdf)
+            _an_risk_cache, _an_last_held, _an_pdf,
+            cost_rows=st.session_state.get("holdings_df"))
         for _t in list(_an_entry):
             if (str(_t).strip().upper() in _an_held_set
                     or str(_t).strip().upper() in _an_unpriced):
@@ -32697,12 +32780,14 @@ elif page == "📋 Watchlist":
         home_stale=_portfolio_snapshot_stale(),
     )
     _wl_port_df = pd.DataFrame()
-    _wl_port_beta = None
+    # R7 C3: the risk dict the beta is read from (Home's cache, this page's self-built one,
+    # or None), so ONE `unpriced_share.beta_fit` call below derives the beta AND the fit
+    # state; an unpriced share over the unmeasured cap reads the beta as unmeasured.
+    _wl_port_risk = None
     _wl_fit_built_at = None
     if _wl_fit_source == watchlist_fit_source.SOURCE_HOME:
         _wl_port_df = _wl_home_df
-        _wl_port_beta = buy_check_state.beta_or_none(
-            _get_or_offline(st.session_state.get("_port_risk_cache"), "beta"))
+        _wl_port_risk = st.session_state.get("_port_risk_cache")
     elif _wl_fit_source == watchlist_fit_source.SOURCE_SELF:
         try:
             _wl_fit_held = sorted({
@@ -32720,18 +32805,18 @@ elif page == "📋 Watchlist":
                            else pd.DataFrame())
             _wl_fit_built_at = _now_et().strftime("%I:%M %p ET").lstrip("0")
             try:
-                _wl_fit_risk = compute_portfolio_risk_metrics(
+                _wl_port_risk = compute_portfolio_risk_metrics(
                     _wl_port_df, _wl_fit_bundles, _cached_spy("6mo"), _get_rfr())
-                _wl_port_beta = buy_check_state.beta_or_none(
-                    _get_or_offline(_wl_fit_risk, "beta"))
             except Exception:
-                _wl_port_beta = None   # frame kept; the beta note + advisor abstention speak
+                _wl_port_risk = None   # frame kept; the beta note + advisor abstention speak
         except Exception:
             _wl_port_df = pd.DataFrame()   # no frame -> fit "unknown" -> names held
-            _wl_port_beta = None
-    _wl_fit_state = buy_check_state.fit_state(
-        _wl_hold_rows,
+            _wl_port_risk = None
+    _wl_beta_fit = unpriced_share.beta_fit(
+        _wl_port_risk, _wl_hold_rows,
         _wl_port_df if _wl_fit_source != watchlist_fit_source.SOURCE_FLAT else None)
+    _wl_port_beta = _wl_beta_fit["portfolio_beta"]
+    _wl_fit_state = _wl_beta_fit["fit_state"]
     _wl_high_alerts = st.session_state.get("_risk_high_alerts_cache", []) or []
     _wl_grow_sectors_raw = st.session_state.get("_grow_today_sectors_cache")
     _wl_grow_sectors = set(_wl_grow_sectors_raw or [])
@@ -47089,12 +47174,15 @@ elif page == "📄 Reports":
                         _wd_all_recs = _ai_db.load_recommendations_or_none()
                         # None = ledger unreadable: no "withdrawn" claim, judged as before.
                         _wd_suppressions = _ai_db.load_gate_suppressions()
+                        # R7 C6: trim / add cards for the unprompted-trade check (None = unreadable;
+                        # the check then says it couldn't check, never "none").
+                        _wd_rec_events = _ai_db.load_rec_events()
                         if _wd_recs is None:
                             st.warning(
                                 "Recommendations couldn't be read, so this debrief will say "
                                 "its entry signals are missing.")
                         _wd_exit_sigs = _ai_db.load_exit_signals_or_none(
-                            days_back=_dba.signal_days_back(_today_et(), _wd_start))
+                            days_back=_dba.exit_signal_days_back(_today_et(), _wd_start))
                         # Latest review per ticker, current holdings only (a thesis
                         # that recovered, or a name since sold, is not "broken").
                         # Holdings unknown (no session key) -> no filter, never
@@ -47127,6 +47215,9 @@ elif page == "📄 Reports":
                             exit_signals_unavailable = (_wd_exit_sigs is None),
                             recs_unavailable = (_wd_recs is None),
                             suppressions  = _wd_suppressions,
+                            unprompted_check = True,
+                            exit_signals_from = _dba.exit_signals_covered_from(_wd_start),
+                            rec_events = _wd_rec_events,
                         )
                         _wd_result = _dba.generate_debrief(_wd_pkg, _ai_api_key)
                         if _wd_result is None:
@@ -49379,7 +49470,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **A pick with no size today (since 2026-12-01).** A pick can clear every check and still get no share count, for example when today's new-position budget is already used. Grow Today then says so instead of calling it ready: the header says the picks cleared the checks but none has a size today, with the reason; the 🆕 New Positions banner turns grey and says the list is for reference, not an entry today; the → verdict line on each card turns amber and says it isn't sized today and, when the app knows, why; Today's Actions reads *"2 Grow Today (none sized)"*; and the Shares cell of 📈 Analysis's Summary Scorecard reads *"— (no size today: budget used)"* instead of a bare dash. When only some picks are sized, the header and banner count the others (*"2 of 3 not sized today"*), and Today's Actions reads *"3 Grow Today (1 sized)"*. On a day no pick has a size, the "each size is at most that idea's own maximum" note doesn't show. Nothing about which names are picked, held or sized changes; this only stops the page from calling an unsized pick ready.
 
-**Portfolio beta (since 2026-11-26).** When your book's beta is above 1.4 and a candidate's own beta is above 1.8, Grow Today doesn't open it: it shows under **"⛔ Portfolio beta"** with both numbers and no size, the same hold the 📋 Watchlist applies, and it clears when the book's beta is back at or under 1.4. An add to a high-beta name you hold is paused the same way. If one of the two betas couldn't be read and the other is already over its line, the name shows under **"⏸ Beta couldn't be checked"** instead of being sized: a reason to pause, not a green light. Neither appears in the morning or 11:30 emails. **A holding that couldn't be priced (since 2026-11-27).** If one of your holdings has no price today, its sector's weight reads low, so Grow Today holds every new pick and add in that sector under **"⏸ Sector weight incomplete"** (or in every sector when the app can't tell the holding's sector), naming the holding and what clears it; both emails carry one line about it. A real sector-cap breach still shows as its own suppression first.
+**Portfolio beta (since 2026-11-26).** When your book's beta is above 1.4 and a candidate's own beta is above 1.8, Grow Today doesn't open it: it shows under **"⛔ Portfolio beta"** with both numbers and no size, the same hold the 📋 Watchlist applies, and it clears when the book's beta is back at or under 1.4. An add to a high-beta name you hold is paused the same way. If one of the two betas couldn't be read and the other is already over its line, the name shows under **"⏸ Beta couldn't be checked"** instead of being sized: a reason to pause, not a green light. Neither appears in the morning or 11:30 emails. **A holding that couldn't be priced (since 2026-11-27).** If one of your holdings has no price today, its sector's weight reads low, so Grow Today holds every new pick and add in that sector under **"⏸ Sector weight incomplete"** (or in every sector when the app can't tell the holding's sector), naming the holding and what clears it; both emails carry one line about it. A real sector-cap breach still shows as its own suppression first. **Since 2026-12-12** that holding also counts toward the 10% of the book that may go unmeasured, at its cost-basis weight and together with any holding too new to measure. Over that limit, or when its cost can't be read, the book's beta counts as couldn't-be-checked, so a high-beta buy is held as above. Sell cards keep using the beta measured on the priced part and say so ("Measured on about X% of the book; NAME couldn't be priced").
 
 **Two places issue buys: Grow Today and 📋 Watchlist's Ready to Enter** (corrected 2026-12-01; this section used to say Grow Today was the only one). They share the one daily new-position budget (and the same entry checks, below), but Grow Today's daily pick limits don't bind the Watchlist. At 9:45 AM the scan run sizes the top Grow Today Go pick and every newly Ready to Enter name the morning email's Watchlist section carries together, highest composite first, and sends them in one morning email (two emails until 2026-12-05); each emailed size stays reserved for the rest of the day whether or not you buy it, so the morning email's Watchlist names can leave a later Grow Today pick with no size. A later round will merge the two into one buy window. (Until 2026-10-15 a separate "More Buy Candidates" list showed scanner names labelled "BUY — Scanner Pick" on momentum alone; most of them had a composite below the Buy bar, so it was retired.) Below the sized picks you may see these, none with a share size or a trade button — open any of them with ▶ Analyze:
 - **"✔ Also cleared every check — not one of today's picks"** — names that passed every check but were held back only by pacing: the daily pick limit, the one-per-sector slot or the breakout limit (the reason is named). A 📋 tag shows when the name is on your Watchlist.

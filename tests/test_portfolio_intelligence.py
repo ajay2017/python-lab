@@ -396,7 +396,9 @@ def _held_data(tickers_vols):
 
 def test_risk_budget_empty_held_data_returns_empty_shape():
     result = pi.risk_budget({}, {})
-    assert result == {"positions": [], "portfolio_vol_annualized_pct": None, "n_included": 0}
+    # R7 C4: the empty shape keeps its three keys and gains `left_out` / `n_days`.
+    assert result == {"positions": [], "portfolio_vol_annualized_pct": None, "n_included": 0,
+                      "left_out": [], "n_days": 0}
 
 
 def test_risk_budget_single_usable_ticker_returns_empty_shape():

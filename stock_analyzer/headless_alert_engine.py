@@ -16,6 +16,7 @@ not "reach me now" decisions. Inputs come from Supabase (holdings/trades/stops)
 
 from __future__ import annotations
 
+import logging
 import math
 from datetime import date, datetime, timedelta
 
@@ -51,6 +52,7 @@ from stock_analyzer import market_trend
 from stock_analyzer import market_trend_fetch
 from stock_analyzer import trend_hold
 from stock_analyzer import buy_check_state as _buy_check_state
+from stock_analyzer import unpriced_share as _unpriced_share
 from stock_analyzer import margin as _margin_mod
 from stock_analyzer import account_cash_state as _account_cash_state
 from stock_analyzer.bundle_loader import load_bundle
@@ -107,6 +109,22 @@ def _f(v, default=None):
     except (TypeError, ValueError):
         return default
     return default if math.isnan(f) else f
+
+
+def _log_beta_unpriced(beta_fit_result, lane: str) -> None:
+    """Log (info, not an error) when `unpriced_share.beta_fit` blanked the book beta because
+    holdings that couldn't be priced are more of the book than the unmeasured cap allows
+    (R7 C3). Never raises."""
+    try:
+        info = beta_fit_result.get("beta_unpriced") if isinstance(beta_fit_result, dict) else None
+        if info:
+            logging.getLogger(__name__).info(
+                "beta_unpriced lane=%s names=%s unknown=%s pct=%s combined_pct=%s: book beta "
+                "treated as unmeasured for the G-06 buy gate",
+                lane, ",".join(info.get("names", [])), ",".join(info.get("unknown", [])),
+                info.get("pct"), info.get("combined_pct"))
+    except Exception:
+        pass
 
 
 def _vix_read() -> tuple:
@@ -1177,12 +1195,12 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     # Beta-gate C2 (G-06 on Grow Today): the portfolio beta and fit state the
     # Watchlist lane reads (compute_watchlist_entries), so both emails hold the
     # same name for the same reason. ctx is ok here, so the book was non-empty.
-    _bf_port_risk = ctx.get("port_risk")
-    _beta_fit = {
-        "portfolio_beta": (_buy_check_state.beta_or_none(_bf_port_risk.get("beta"))
-                           if _bf_port_risk else None),
-        "fit_state": _buy_check_state.fit_state(holdings_df.to_dict("records") or [{}], port_df),
-    }
+    # R7 C3 (RiskNoPriceShare): the pair comes from `unpriced_share.beta_fit`, the one G-06
+    # producer, so a book whose unpriced holdings (alone or with the young ones) are more than
+    # the unmeasured cap reads its beta as unmeasured here exactly as on Home and the Watchlist.
+    _beta_fit = _unpriced_share.beta_fit(
+        ctx.get("port_risk"), holdings_df.to_dict("records") or [{}], port_df)
+    _log_beta_unpriced(_beta_fit, "picks")
     try:
         brief = build_daily_briefing(
             port_df=port_df, alert_list=[], risk_recs=[], news_items=news_items,
@@ -1598,13 +1616,18 @@ def compute_watchlist_entries(
         port_df = ctx["port_df"]
         spy_for_bundles = ctx.get("spy_6mo")
         port_risk = ctx.get("port_risk")
-        portfolio_beta = _f(port_risk.get("beta")) if port_risk else None
-        beta_read = portfolio_beta is not None
         # ctx ok proves the book was non-empty when the frame was built; the strict
         # holdings read above is the same rows. If that read came back empty while
         # ctx says ok, don't let the mismatch read as "flat": stay on the frame.
         _fit_rows = holdings_df.to_dict("records") or [{}]
-        _fit_state = _buy_check_state.fit_state(_fit_rows, port_df)
+        # R7 C3 (RiskNoPriceShare): the one G-06 producer; an unpriced share over the
+        # unmeasured cap blanks the beta (so `beta_read` is False and the email says the
+        # portfolio-beta fit check was unavailable), never the fit state.
+        _wl_bf = _unpriced_share.beta_fit(port_risk, _fit_rows, port_df)
+        _log_beta_unpriced(_wl_bf, "watchlist")
+        portfolio_beta = _f(_wl_bf["portfolio_beta"])
+        beta_read = portfolio_beta is not None
+        _fit_state = _wl_bf["fit_state"]
     else:
         # _build_context always sets "errors" to a list on both its ok and
         # not-ok branches (never omits or nulls it) — direct index, not
