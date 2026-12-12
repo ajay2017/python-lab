@@ -306,6 +306,18 @@ def test_count_discipline_without_withdrawn_is_unchanged():
         assert "withdrawn the same day = " not in text
 
 
+def test_prose_count_sentence_names_withdrawn_only_when_there_are_some():
+    # Batch5aTidy (3), R6 C10: the prose sentence above COUNT DISCIPLINE names the
+    # withdrawn names too, so its numbers sum to surfaced; with none it is unchanged.
+    text = ir._format_prompt(_pkg(n_surfaced=12, n_withdrawn=2))
+    assert ("0 not judged; 2 withdrawn the same day (neither acted on nor skipped). "
+            "Every count here") in text
+    for kw in ({}, {"n_withdrawn": 0}):
+        text = ir._format_prompt(_pkg(**kw))
+        assert "0 not judged. Every count here" in text
+        assert "(neither acted on nor skipped)" not in text
+
+
 def test_count_discipline_adds_withdrawn_and_the_counts_sum_to_surfaced():
     package = _pkg(n_surfaced=12, n_total=10, n_withdrawn=2,
                    withdrawn_names=[{"ticker": "AAA"}, {"ticker": "BBB"}])

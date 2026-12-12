@@ -157,6 +157,7 @@
 - **F-305 (d), the overflow-vs-picks readout:** build only once ≥ `GATE_LEDGER_MIN_CALLS` matured paired days exist (pre-registered in `docs/plans/grow-today-owns-buys.md`).
 - **F-234 Phase 3:** wire ONE validated predictive signal into ONE protective gate, **tightening-only**, only if its skill score > 0 across a real window including ≥ 1 stress episode. Needs planner + reviewer and fresh explicit approval.
 - **F-308 revisit trigger D-G:** ≥ 5 Review news WATCH cards on 3 of the first 5 trading days.
+- **ETF weights version tripwire (R6 EtfWeightsVersion, 2026-12-12):** before any `ETF_COMPOSITE_WEIGHTS_VERSION` bump, add an `etf_weights_version` column to `recommendations` (DoD #8). ETF `new_pick` rows carry `COMPOSITE_WEIGHTS_VERSION` today and the ETF constant has no reader; Enter Now rows record `asset_type` from `59643b6e`. Also: the ExitSignalFlicker read-only measurement over `exit_tier_sightings` (capture live since `7563a9d6`, 2026-12-11; no tier change until read).
 
 ### Parked or declined — don't re-propose without the stated trigger (reasons in docs/queue.md)
 

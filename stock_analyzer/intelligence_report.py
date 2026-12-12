@@ -413,7 +413,10 @@ def _format_prompt(package: dict) -> str:
         f"Distinct entry-call names surfaced this period: {n_surf}. "
         f"You acted on {package['n_acted']} and did not act on {package['n_missed']}; "
         f"{n_open} still open at the period end (decision window runs past "
-        f"{package['period_end']}); {n_unk} not judged. "
+        f"{package['period_end']}); {n_unk} not judged"
+        + (f"; {package['n_withdrawn']} withdrawn the same day (neither acted on "
+           "nor skipped)" if package.get("n_withdrawn") else "")
+        + ". "
         "Every count here is a DISTINCT ticker — a name that surfaced on many days counts "
         "once. These are the only name counts that exist for this report.",
         "",

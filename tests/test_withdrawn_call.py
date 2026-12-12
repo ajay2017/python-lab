@@ -364,3 +364,27 @@ def test_the_lanes_and_pages_pass_the_ledger_through():
     app = (root / "app.py").read_text(encoding="utf-8")
     assert "suppressions  = _wd_suppressions" in app
     assert app.count("suppressions=_ai_db.load_gate_suppressions()") == 2
+
+
+def test_monthly_counts_sum_to_surfaced_and_match_the_flow():
+    # Batch5aTidy (4), R6 C10: the identity is pinned on build_month's own counts,
+    # not on a hand-built fixture, together with the flow chart it feeds.
+    recs = [call("AAPL", id_=1, rec_date="2026-11-10", surfaced_at="2026-11-10T14:45:00+00:00"),
+            call("AMD", id_=2, rec_date="2026-11-10", surfaced_at="2026-11-10T14:45:00+00:00"),
+            call("NVDA", id_=3, rec_date="2026-11-10", surfaced_at="2026-11-10T14:45:00+00:00"),
+            call("MSFT", id_=4, rec_date="2026-11-30", surfaced_at="2026-11-30T15:45:00+00:00")]
+    s = [supp("NVDA", rec_date="2026-11-10", suppressed_at="2026-11-10T20:00:00+00:00")]
+    t = trades_of(trade(1, "AAPL", "BUY", "2026-11-11T15:00:00+00:00"))
+    res = _month(recs, t, s, as_of=D("2026-12-01"))
+    st = {n["ticker"]: n["status"] for n in res["names"]}
+    assert st == {"AAPL": "acted", "AMD": "not_acted", "NVDA": "withdrawn",
+                  "MSFT": "still_open"}
+    c = res["counts"]
+    assert (c["n_acted"] + c["n_not_acted"] + c["n_open"] + c["n_unknown"]
+            + c["n_withdrawn"]) == c["n_surfaced"] == 4
+    flow = res["viz"]["flow"]
+    assert (flow["n_acted"], flow["n_missed"]) == (c["n_acted"], c["n_not_acted"])
+    assert flow["n_total"] == c["n_acted"] + c["n_not_acted"]
+    assert res["viz"]["entry"]["n_withdrawn"] == c["n_withdrawn"]
+    assert res["viz"]["entry"]["n_open"] == c["n_open"]
+
