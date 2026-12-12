@@ -777,7 +777,9 @@ def test_pin_home_stores_only_a_list_under_the_day_key():
 
 def test_pin_home_readers_are_none_safe():
     assert ("_cc_catalysts = ([] if _macro_events is None else [") in _APP_SRC
-    assert ('_pm["events"] = [] if _macro_events is None else [') in _APP_SRC
+    # R7 C1 (MacroTrimUnread): the pre-market events keep None ("couldn't be read"), never []
+    assert ('_pm["events"] = None if _macro_events is None else [') in _APP_SRC
+    assert ('_pm["events"] = [] if _macro_events is None else [') not in _APP_SRC
     assert "for e in (_macro_events or [])" in _APP_SRC          # the source label
 
 

@@ -64,6 +64,11 @@ def assemble_inputs(
         inputs["global_markets"] = (premarket_brief.get("global_markets") or [])[:5]
         inputs["movers"]         = (premarket_brief.get("movers")         or [])[:6]
         inputs["events"]         = (premarket_brief.get("events")         or [])[:3]
+        # R7 C1 (MacroTrimUnread): an explicit None is "the macro calendar couldn't be read",
+        # not "no events today" ([] = checked, none). The key is added only then, so every
+        # other input dict (and the prompt built from it) is byte-identical to before.
+        if "events" in premarket_brief and premarket_brief["events"] is None:
+            inputs["events_unread"] = True
     if regime:
         inputs["regime_label"]     = str(regime.get("label", "—"))
         inputs["regime_rationale"] = str(regime.get("rationale", ""))
@@ -99,7 +104,12 @@ def format_user_prompt(inputs: dict) -> str:
                 for g in inputs["global_markets"]
             )
         )
-    if inputs.get("events"):
+    if inputs.get("events_unread"):
+        parts.append(
+            "Today's macro events: UNKNOWN. The macro-event calendar couldn't be read, so do not "
+            "say there are no events today; say today's calendar is unread."
+        )
+    elif inputs.get("events"):
         parts.append(
             "Today's macro events: " + " · ".join(
                 f"{e.get('event','?')} ({e.get('time','?')}, impact: {e.get('impact','?')})"

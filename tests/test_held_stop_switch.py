@@ -129,7 +129,7 @@ def test_no_old_stop_engine_left_in_app():
 def test_synth_sig_has_held_sig_and_hit_test_uses_brief_breached_set():
     m = re.search(r"_synth_sig = \((.*?)\n    \)\n", _APP, re.S)
     assert m and "held_sig(" in m.group(1)
-    assert "_SYNTH_SCHEMA_VER = 62" in _APP   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert "_SYNTH_SCHEMA_VER = 63" in _APP   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
     hit = re.search(r"_breached_now = .*?_synth_hit = \(.*?\)\n", _APP, re.S)
     assert hit and "brief_breached_set(" in hit.group(0)
     assert "_breached_now - _breached_at_build" in hit.group(0)
@@ -257,7 +257,8 @@ def test_signals_alert_for_a_breach_is_danger_and_not_within_wording(gap, want):
 def test_signals_alert_just_above_the_stop_is_unchanged():
     df, _ = _alert_df(0.1)
     out = [a for a in pf.alerts(df, None) if a["category"] == "stop"]
-    assert out and out[0]["msg"] == "🔴 **AAA** is within 0.1% of stop $99.90 — review immediately"
+    assert out and out[0]["msg"] == (
+        "🔴 **AAA** is within 0.1% of stop $99.90. A close below it is a full exit at the next open.")
 
 
 def test_stop_noun_never_doubles_stop():

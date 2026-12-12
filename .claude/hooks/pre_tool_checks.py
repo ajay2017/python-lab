@@ -1419,6 +1419,15 @@ _GATE_FILES = {
     # exit_signals history row built from a saved price copy; a wrong call lets a stale price anchor
     # the protective track record, or blanks the signal / score the protective readers still need.
     "stock_analyzer/exit_signal_capture.py",
+    # Added 2026-12-12 (R7 C1, AtRiskBriefSilent): the one at-risk stop band (0 < gap <=
+    # POSITION_AT_RISK_GAP_PCT) shared by the Brief, Signals, the sector card and the lifecycle, and
+    # the Awareness item for a near-stop name whose stop needs no change; a wrong call hides a name
+    # sitting just above its stop, or flips Home's banner to "Action Required" at the wrong gap.
+    "stock_analyzer/stop_proximity.py",
+    # Added 2026-12-12 (R7 C2, EodSavedCopyWriters leg 5): decides when the EOD pullback email's
+    # "~N%" book line carries a "measured on N of M holdings" / approximate caveat; a wrong call
+    # presents a partly measured figure as the whole book, or misstates what it was measured on.
+    "stock_analyzer/pullback_book.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

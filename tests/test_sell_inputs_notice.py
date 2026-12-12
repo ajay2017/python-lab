@@ -83,8 +83,8 @@ def test_k1_one_name():
     assert its[0]["text"] == (
         "ANT was left out of today's portfolio figures (no price from any provider, or its "
         "shares or cost on record can't be used), so its stop, exit and de-risk checks didn't "
-        "run and the sector and single-name size limits were measured without it. Check it at "
-        "your broker before relying on today's calls.")
+        "run and the sector and single-name size limits and the portfolio beta were measured "
+        "without it. Check it at your broker before relying on today's calls.")
 
 
 def test_k1_several_names_sorted_and_plural():
@@ -93,8 +93,9 @@ def test_k1_several_names_sorted_and_plural():
     assert its[0]["text"] == (
         "ANT, BBB and CCC were left out of today's portfolio figures (no price from any "
         "provider, or their shares or cost on record can't be used), so their stop, exit and "
-        "de-risk checks didn't run and the sector and single-name size limits were measured "
-        "without them. Check them at your broker before relying on today's calls.")
+        "de-risk checks didn't run and the sector and single-name size limits and the portfolio "
+        "beta were measured without them. Check them at your broker before relying on today's "
+        "calls.")
 
 
 def test_k1_two_names_join_with_and():

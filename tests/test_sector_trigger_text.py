@@ -73,9 +73,11 @@ def _body(gap, weak_weight=8.0):
     return r, stt.body(r, EARLY)
 
 
-def test_near_stop_clause_only_strictly_between_zero_and_threshold():
+def test_near_stop_clause_only_above_zero_and_up_to_the_threshold_inclusive():
+    # R7 C1: the band is inclusive at POSITION_AT_RISK_GAP_PCT (stop_proximity.in_at_risk_band)
     for gap, expect in [(1.1, True), (0.01, True), (POSITION_AT_RISK_GAP_PCT - 0.01, True),
-                        (0.0, False), (-1.0, False), (POSITION_AT_RISK_GAP_PCT, False),
+                        (POSITION_AT_RISK_GAP_PCT, True),
+                        (0.0, False), (-1.0, False), (POSITION_AT_RISK_GAP_PCT + 0.01, False),
                         (9.0, False), (None, False), (float("nan"), False)]:
         r, b = _body(gap)
         assert r["weakest_tickers"][0]["near_stop"] is expect, gap

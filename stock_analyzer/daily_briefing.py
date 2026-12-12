@@ -32,6 +32,7 @@ import pandas as pd
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import trim_landing as _trim_landing   # R4 C8: where a whole-share trim lands (the card prints it beside the target)
 from stock_analyzer import stop_breach_text as _stop_breach_text
+from stock_analyzer import stop_proximity as _stop_proximity   # R7 C1: the at-risk band, decided once
 from stock_analyzer import stop_breach_timing as _stop_breach_timing
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
@@ -54,6 +55,7 @@ from stock_analyzer.constants import (
     ADD_WINNER_MIN_GAP_PCT,
     ADD_WINNER_COOLDOWN_DAYS,
     APPROACHING_STOP_GAP_PCT,
+    POSITION_AT_RISK_GAP_PCT,
     LARGE_POSITION_WEIGHT_PCT,
     WEAK_CONVICTION_SCORE,
     NEWS_SENTIMENT_CRITICAL,
@@ -4211,9 +4213,11 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
 
     # 1 — Approaching stop (0–8% gap)
     # Action policy:
-    #   - If gap critical (<3%) AND P&L < profit-lock threshold: just tighten stop.
+    #   - If gap critical (within POSITION_AT_RISK_GAP_PCT) AND P&L < profit-lock threshold:
+    #     just tighten stop.
     #   - If gap critical AND P&L ≥ profit-lock threshold: trim partial AND tighten.
-    #   - If gap 3-8%: tighten stop only (still room to run).
+    #   - If gap is above POSITION_AT_RISK_GAP_PCT and up to APPROACHING_STOP_GAP_PCT:
+    #     tighten stop only (still room to run).
     # New stop = price − STOP_TIGHTEN_ATR_MULT × ATR.
     #
     # Suppression: if the current active stop (manual override or ratchet) is
@@ -4221,6 +4225,24 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # user has already actioned (manual_stops table) or the ratchet has already
     # provided equivalent protection. Closes the loop the user's "Mark Done"
     # button opens.
+    #
+    # R7 C1 (AtRiskBriefSilent): an at-risk name (gap within POSITION_AT_RISK_GAP_PCT, the same
+    # band Signals flags red: `stop_proximity.in_at_risk_band`) whose card is suppressed by
+    # either rule above is NOT silent: it gets one Awareness WATCH saying the stop needs no
+    # change today. Not for a name an Act card already fully exits or breaches. The profit-lock
+    # trim stays suppressed with the card (Q1b).
+    _breach_tickers = {
+        str(a.get("ticker", "")).upper() for a in (act_today or [])
+        if a.get("kind") == "stop_breach"
+    }
+    # A critical-news Act card on the name already carries a stop ask ("consider setting a
+    # tighter manual stop"): an Awareness item saying the stop needs no change would contradict
+    # it on the same screen, so that name gets none.
+    _crit_news_tickers = {
+        str(a.get("ticker", "")).upper() for a in (act_today or [])
+        if a.get("kind") == "critical_news"
+    }
+    _at_risk_aware: set = set()
     for _, row in port_df.iterrows():
         gap = _f(row.get("Gap to Stop (%)"), None)
         if gap is None:
@@ -4238,21 +4260,38 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         # Suppress if current stop already meets the recommendation. A 1-cent
         # buffer absorbs floating-point rounding so a manual stop set at exactly
         # the recommended level doesn't keep re-firing on rounding noise.
+        # R7 C1: the at-risk band is decided BEFORE the two skips (it used to be after them,
+        # so an at-risk name with a suppressed card read as silence in the Brief).
+        is_critical = _stop_proximity.in_at_risk_band(gap)
+        _skip_reason = None
         if new_stop is not None and current_stop >= new_stop - 0.01:
-            continue
+            _skip_reason = _stop_proximity.REASON_MEETS
         # Minimum-step gate: the recommended stop trails price, so without this
         # every small up-tick re-fires a "raise stop" for a trivial amount (TSLA
         # 2026-10-27: +$1.59 ≈ 0.4% on a manual stop set that morning). Applies
         # to the critical band too; the profit-lock trim rides on the same card,
         # so it is skipped with it (as the meets-it check above already does).
-        if (new_stop is not None and price > 0
+        elif (new_stop is not None and price > 0
                 and (new_stop - current_stop) < price * STOP_RAISE_MIN_STEP_PCT / 100):
+            _skip_reason = _stop_proximity.REASON_MIN_STEP
+        if _skip_reason is not None:
+            _tk_up = ticker.upper()
+            if (is_critical and _tk_up not in _full_exit_tickers
+                    and _tk_up not in _breach_tickers and _tk_up not in _crit_news_tickers
+                    and _tk_up not in _at_risk_aware):
+                _at_risk_aware.add(_tk_up)
+                items.append(_stop_proximity.awareness_item(
+                    ticker, gap, current_stop, row.get("Stop Type", ""), weight, pnl_pct,
+                    reason=_skip_reason,
+                    lifecycle=classify_position_state(
+                        (held_data or {}).get(ticker, {}).get("position_age_days"),
+                        pnl_pct, gap, has_exit_signal=_tk_up in _exit_tickers),
+                ))
             continue
-        is_critical = gap <= 3.0
         # Lifecycle / settling grace: a freshly-opened position (held <
         # POSITION_SETTLING_DAYS) sits at its normal entry-to-stop distance by
         # construction — don't nudge it to tighten while it's still finding its
-        # feet. Exits and critical-gap (≤3%) items are unaffected (precedence in
+        # feet. Exits and critical-gap (within POSITION_AT_RISK_GAP_PCT, inclusive) items are unaffected (precedence in
         # classify_position_state + the `not is_critical` guard). age None (no
         # journal) never yields "settling" → management is never silenced blind.
         _under_reduce = ticker.upper() in _full_exit_tickers
@@ -4262,13 +4301,13 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         )
         if _lifecycle == "settling" and not is_critical:
             continue
-        # Profit-aware gate: a position that still has ROOM (gap > 3%) with no
+        # Profit-aware gate: a position that still has ROOM (gap above POSITION_AT_RISK_GAP_PCT) with no
         # gain to protect yet is NOT nudged to tighten — that's premature
-        # micromanagement. A freshly-opened/flat position sits 3–8% above its
-        # own ATR stop by construction (the MSFT case: gap 6.2%, P&L -0.0%);
+        # micromanagement. A freshly-opened/flat position sits above its
+        # own ATR stop by construction (between POSITION_AT_RISK_GAP_PCT and APPROACHING_STOP_GAP_PCT) (the MSFT case: gap 6.2%, P&L -0.0%);
         # tightening toward break-even removes the room the wider entry stop
         # deliberately gave it and reads as day-trading churn. Let the original
-        # stop work until there's an actual gain to lock. CRITICAL-gap (≤3%,
+        # stop work until there's an actual gain to lock. CRITICAL-gap (within POSITION_AT_RISK_GAP_PCT,
         # about to be stopped out) positions still surface regardless of P&L.
         if not is_critical and pnl_pct < STOP_TIGHTEN_MIN_GAIN_PCT:
             continue
@@ -4294,7 +4333,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "new_stop":     new_stop,
             }
             why = (
-                f"Gap critical ({gap:.1f}% < 3%) and P&L +{pnl_pct:.1f}% above "
+                f"Gap critical ({gap:.1f}%, within {POSITION_AT_RISK_GAP_PCT:g}%) and P&L +{pnl_pct:.1f}% above "
                 f"{STOP_PROFIT_LOCK_PNL_PCT:.0f}% — lock part of the gain, tighten stop on the rest."
             )
         elif is_critical and lock_profits:
@@ -4303,7 +4342,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             # "still has room" wording, which a critical gap contradicts.
             action = {"type": "TIGHTEN_ONLY", "new_stop": new_stop}
             why = (
-                f"Gap critical ({gap:.1f}% < 3%) and P&L +{pnl_pct:.1f}%. A "
+                f"Gap critical ({gap:.1f}%, within {POSITION_AT_RISK_GAP_PCT:g}%) and P&L +{pnl_pct:.1f}%. A "
                 f"{STOP_PROFIT_LOCK_TRIM_PCT:.0f}% trim is under one share, so only "
                 "the stop is tightened."
             )
@@ -5227,10 +5266,11 @@ def build_daily_briefing(
     sell_inputs:     optional ((1b) SellInputsNotice) what the caller knows about the sell
                      checks' inputs, {"manual_stops_unread": bool, "stopless": [{ticker, reason,
                      bars, need}], "unpriced": dict | {} | None, "spy_6mo_stale": {last_bar,
-                     sessions_old} | None}. Echoed unchanged as the result's `sell_inputs` for
-                     `sell_check_notice` to word; it changes no card and is read by no gate.
-                     None (the default: not wired, the cron, tests) = nothing is said for those
-                     four inputs.
+                     sessions_old} | None, "macro_unread": bool (R7 C1: the macro-event calendar
+                     couldn't be read; absent = not wired, says nothing)}. Echoed unchanged as the
+                     result's `sell_inputs` for `sell_check_notice` to word; it changes no card and
+                     is read by no gate. None (the default: not wired, the cron, tests) = nothing
+                     is said for those inputs.
 
     Returns dict with: act_today, review_list, grow_today, portfolio_tuneup,
     split_withheld (sorted tickers, always present), tuneup_unchecked_note (always

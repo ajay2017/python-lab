@@ -21,7 +21,9 @@ decision-consistency plan registers this as the single source for "not an all-cl
 (K2), no_stop (K3), premortem_unread (K4) and deterioration_benchmark_stale (K5, a "read old
 data" kind: `STALE_KINDS`). One input is one count: K3's names fold into K2 when the manual stops
 are unread, and K3 leaves out every K1 ticker. A Brief without `sell_inputs` (not wired, or
-memoised before it existed) says nothing for K1, K2, K3 and K5.
+memoised before it existed) says nothing for K1, K2, K3 and K5. R7 C1 adds K6 (macro_unread, from
+`sell_inputs["macro_unread"] is True`): the macro-event calendar couldn't be read, so no pre-event
+trim or macro card could be raised; an absent key or False says nothing.
 
 Display only: it never creates, removes or resizes a card, and arming of the
 risk-off trim is untouched. No constant, no threshold. Reads a Brief with `.get`, so
@@ -45,6 +47,7 @@ KIND_DET_BENCHMARK = "deterioration_benchmark_stale"
 KIND_RISK_OFF = "risk_off"
 KIND_BENCHMARK = "benchmark_stale"
 KIND_PREMORTEM = "premortem_unread"
+KIND_MACRO_UNREAD = "macro_unread"
 # "Read old data" kinds: the check ran, on an old bar. Every other kind is "couldn't run".
 STALE_KINDS = frozenset({KIND_BENCHMARK, KIND_DET_BENCHMARK})
 
@@ -148,7 +151,7 @@ def _unpriced_item(si):
             f"(no price from any provider, or {'its' if one else 'their'} shares or cost on "
             "record can't be used), so "
             f"{'its' if one else 'their'} stop, exit and de-risk checks didn't run and the sector "
-            "and single-name size limits were measured without "
+            "and single-name size limits and the portfolio beta were measured without "
             f"{'it' if one else 'them'}. Check {'it' if one else 'them'} at your broker before "
             "relying on today's calls.")
     short = f"{names[0]} couldn't be checked" if one else f"{len(names)} holdings couldn't be checked"
@@ -214,9 +217,26 @@ def _no_stop_item(rows):
                      "Set your own stops on 🏠 Home or at your broker.")}
 
 
+# The chip text the Home catalyst surfaces (TODAY'S CATALYSTS, the UPCOMING CATALYSTS strip) show
+# in place of an empty list when the calendar couldn't be read.
+MACRO_CALENDAR_UNREAD_CHIP = "Macro calendar couldn't be read"
+_K6_TEXT = ("The macro-event calendar couldn't be read this run, so no pre-event trim or macro "
+            "card could be raised today. Check the Economic Calendar before relying on today's "
+            "calls.")
+
+
+def _macro_unread_item(si):
+    """K6 (R7 C1, MacroTrimUnread): the macro-event calendar couldn't be read, so the Brief's
+    pre-event trim and macro cards couldn't be built. Only `si["macro_unread"] is True` says it
+    (a Brief memoised before the key existed, or a caller that doesn't wire it, says nothing)."""
+    if si.get("macro_unread") is not True:
+        return None
+    return {"kind": KIND_MACRO_UNREAD, "short": "macro calendar couldn't be read", "text": _K6_TEXT}
+
+
 def _sell_input_items(si) -> list:
-    """K1, then K2 or K3 (never both: K3's names fold into K2), from the Brief's `sell_inputs`
-    dict. [] when `si` isn't a dict (not wired)."""
+    """K1, then K2 or K3 (never both: K3's names fold into K2), then K6, from the Brief's
+    `sell_inputs` dict. [] when `si` isn't a dict (not wired)."""
     if not isinstance(si, dict):
         return []
     out = []
@@ -230,6 +250,9 @@ def _sell_input_items(si) -> list:
         k3 = _no_stop_item(rows)
         if k3 is not None:
             out.append(k3)
+    k6 = _macro_unread_item(si)
+    if k6 is not None:
+        out.append(k6)
     return out
 
 
@@ -257,7 +280,7 @@ def _premortem_item():
 
 def items(daily_brief):
     """[{"kind", "short", "text"}] of the sell checks that couldn't fully run (or read old data),
-    in the order holding_unpriced, manual_stops_unread / no_stop, deterioration_depth_only /
+    in the order holding_unpriced, manual_stops_unread / no_stop, macro_unread, deterioration_depth_only /
     deterioration_benchmark_stale, risk_off, benchmark_stale, premortem_unread. A stale VIX / S&P 500
     leg is worded INSIDE the risk_off item's text when that item exists (dropped or kept); it gets
     its own benchmark_stale item only when a kept (tripped) leg produced de-risk trims

@@ -794,11 +794,16 @@ def render_db_outage_email(lane: str, lane_label: str, what_did_not_run: str,
     return subject, body
 
 
-def render_pullback_email(pb: dict, built_at: str) -> tuple[str, str]:
+def render_pullback_email(pb: dict, built_at: str,
+                          book_state: "dict | None" = None) -> tuple[str, str]:
     """Reactive pullback-awareness email (subject, html) — the market actually fell
     today. AWARENESS, not an action: it reports exposure (reality observed), while
     the actionable de-risk, if warranted, comes in the pre-market protective email.
-    Caller guarantees `pb` is a real pullback (index_pct ≤ threshold)."""
+    Caller guarantees `pb` is a real pullback (index_pct ≤ threshold).
+
+    `book_state` (R7 C2, `pullback_book.state`): when its `caveat` is True the "~N%"
+    line is KEPT and a one-line note under it says what it was measured on. None, or
+    caveat False, renders exactly as before."""
     idx = pb.get("index_pct", 0.0)
     book = pb.get("book_implied_pct")
     mult = pb.get("mult")
@@ -812,6 +817,24 @@ def render_pullback_email(pb: dict, built_at: str) -> tuple[str, str]:
                      f"exposure → roughly <b style=\"color:#f87171\">{book:+.1f}%</b> today"
                      + (f" ({_html.escape(str(sev))})." if sev else "."))
     exposed_line = ("Most exposed: " + _html.escape(", ".join(exposed))) if exposed else ""
+    book_caveat = ""
+    if book_line and isinstance(book_state, dict) and book_state.get("caveat"):
+        _raw_names = book_state.get("names")
+        _names = [str(n) for n in _raw_names] if isinstance(_raw_names, (list, tuple)) else []
+        _nm, _nh = book_state.get("n_measured"), book_state.get("n_held")
+        _raw_saved = book_state.get("saved")
+        _saved = [str(n) for n in _raw_saved] if isinstance(_raw_saved, (list, tuple)) else []
+        _unv = bool(book_state.get("unverified"))
+        _parts = []
+        if _names and not _unv and _nm is not None and _nh is not None:
+            _parts.append(f"Measured on {int(_nm)} of {int(_nh)} holdings; "
+                          f"{_html.escape(', '.join(_names))} had no live closing price.")
+        if _unv or _saved or not _parts:
+            _parts.append("Tonight's prices couldn't be confirmed for every holding, "
+                          "so treat this figure as approximate.")
+        book_caveat = "".join(
+            f'<div style="color:#a8a29e;font-size:12px;margin-top:6px">{t}</div>'
+            for t in _parts)
 
     body = _dark_shell(f"""
       <div style="max-width:640px;margin:0 auto;font-family:Arial,Helvetica,sans-serif">
@@ -821,7 +844,7 @@ def render_pullback_email(pb: dict, built_at: str) -> tuple[str, str]:
           <div style="color:#f87171;font-weight:700;font-size:14px">
             📉 S&amp;P 500 closed <b>{idx:+.1f}%</b> today.
           </div>
-          {f'<div style="color:#f1f5f9;font-size:14px;margin-top:8px">{book_line}</div>' if book_line else ''}
+          {f'<div style="color:#f1f5f9;font-size:14px;margin-top:8px">{book_line}</div>' if book_line else ''}{book_caveat}
           {f'<div style="color:#a8a29e;font-size:12px;margin-top:6px">{exposed_line}</div>' if exposed_line else ''}
         </div>
         <div style="color:#a8a29e;font-size:13px">

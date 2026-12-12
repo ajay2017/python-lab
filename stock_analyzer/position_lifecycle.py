@@ -14,9 +14,9 @@ port_df + held_data) so this stays trivially unit-testable.
 
 from stock_analyzer.constants import (
     POSITION_SETTLING_DAYS,
-    POSITION_AT_RISK_GAP_PCT,
     POSITION_WINNING_PNL_PCT,
 )
+from stock_analyzer.stop_proximity import in_at_risk_band
 
 
 def classify_position_state(
@@ -51,7 +51,7 @@ def classify_position_state(
     """
     if has_exit_signal or (gap_to_stop_pct is not None and gap_to_stop_pct <= 0):
         return "exit"
-    if gap_to_stop_pct is not None and gap_to_stop_pct <= POSITION_AT_RISK_GAP_PCT:
+    if in_at_risk_band(gap_to_stop_pct):     # R7 C1: the one at-risk band (0 < gap <= the constant)
         return "at_risk"
     if age_days is not None and age_days < POSITION_SETTLING_DAYS:
         return "settling"

@@ -3462,8 +3462,12 @@ def test_stop_raise_above_min_step_is_nudged():
 def test_stop_raise_min_step_applies_in_critical_band_too():
     # Critical gap with a profit-lock gain would otherwise be TRIM_AND_TIGHTEN;
     # a trivial raise skips the whole card (owner decision 2026-10-27).
-    assert _stop_cards(_raise_case(_RAISE_STEP - 0.5, gap=2.0,
-                                   pnl=_LOCK_PNL + 5, shares=100)) == []
+    below = _stop_cards(_raise_case(_RAISE_STEP - 0.5, gap=2.0,
+                                    pnl=_LOCK_PNL + 5, shares=100))
+    # R7 C1 (AtRiskBriefSilent): no stop card and no trim, but an at-risk name is not silent:
+    # exactly one Awareness WATCH ("nothing to change on the stop today") stands in for it.
+    assert [c for c in below if c["action"]["type"] != "WATCH"] == []
+    assert len(below) == 1 and below[0]["headline"].startswith("within ")
     cards = _stop_cards(_raise_case(_RAISE_STEP + 0.5, gap=2.0,
                                     pnl=_LOCK_PNL + 5, shares=100))
     assert len(cards) == 1

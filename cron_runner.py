@@ -121,6 +121,7 @@ from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import protective_coverage
+from stock_analyzer import pullback_book
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
 from stock_analyzer import young_coverage
@@ -1712,6 +1713,10 @@ def _run_eod(now_et, force: bool) -> int:
     _withheld_raw = payload.get("eod_withheld")
     _withheld = (sorted({str(t).strip().upper() for t in _withheld_raw if str(t).strip()})
                  if isinstance(_withheld_raw, list) else [])
+    # R7 C2: the pre-merge list (held names with NO price). A saved-copy name has a
+    # port_df price and is inside the pullback book figure, so the pullback caveat
+    # needs the two kinds apart.
+    _unpriced_no_px = _unpriced
     if isinstance(_unpriced, list) and _withheld:
         _unpriced = sorted(set(_unpriced) | set(_withheld))
     _partial_outage = _unpriced is None or bool(_unpriced)
@@ -1720,8 +1725,10 @@ def _run_eod(now_et, force: bool) -> int:
     # and a saved-copy price may be recorded tonight. Red, never silent (the
     # premarket's held_coverage_unverified rule). Keyed on the key being present:
     # an older payload shape has no coverage at all.
-    if ("coverage" in payload and payload.get("coverage") is None
-            and not _book_outage and isinstance(_held_raw, (list, tuple)) and _held_raw):
+    _held_coverage_unverified = bool(
+        "coverage" in payload and payload.get("coverage") is None
+        and not _book_outage and isinstance(_held_raw, (list, tuple)) and _held_raw)
+    if _held_coverage_unverified:
         failures.append("held_coverage_unverified -- the EOD couldn't check which held "
                         "names were priced from a saved copy, so tonight's records may "
                         "carry a saved-copy price for some names")
@@ -2047,7 +2054,25 @@ def _run_eod(now_et, force: bool) -> int:
         if state.get("last_emailed_date") == today_str and not force:
             _log("pullback already emailed today — skip.")
         else:
-            subject, html = render_pullback_email(pb, payload.get("built_at", today_str))
+            # R7 C2: keep the "~N%" book line but say what it was measured on when a
+            # held name had no live close (the same facts `_partial_outage` uses).
+            _pb_book = pullback_book.state(
+                held=(list(_held_raw) if isinstance(_held_raw, (list, tuple)) else None),
+                unpriced=_unpriced_no_px, saved_copy=_withheld,
+                coverage_unverified=_held_coverage_unverified)
+            if _pb_book["caveat"]:
+                _pb_why = []
+                if _pb_book["unverified"]:
+                    _pb_why.append("prices couldn't be confirmed for every holding")
+                if _pb_book["names"]:
+                    _pb_why.append(f"{len(_pb_book['names'])} holding(s) had no live closing "
+                                   f"price: {', '.join(_pb_book['names'][:8])}")
+                if _pb_book["saved"]:
+                    _pb_why.append("saved-copy price only: "
+                                   + ", ".join(_pb_book["saved"][:8]))
+                _log("pullback: book line caveated -- " + "; ".join(_pb_why) + ".")
+            subject, html = render_pullback_email(
+                pb, payload.get("built_at", today_str), book_state=_pb_book)
             sent = _send_email("pullback", subject, html)
             # Save dedup state ONLY on a real send — so a transient Resend failure
             # (key present, send errored) is retried by the later DST slot rather

@@ -3,13 +3,14 @@ import pandas as pd
 import numbers
 import numpy as np
 
-from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_SELL, DIVERSIFY_SCAN_CAP, UNCLASSIFIED_SECTOR, SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER, SECTOR_CEILING, SECTOR_REDUCE_TRIGGER, ATR_STOP_MULT, GAP_TO_STOP_ROUND_DECIMALS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD, POSITION_AT_RISK_GAP_PCT, APPROACHING_STOP_GAP_PCT, ALERT_PNL_PROFIT_TAKE_PCT, ALERT_PNL_STOP_LOSS_PCT, REBALANCE_TRIM_PNL_PCT, REBALANCE_ADD_MIN_SCORE, REBALANCE_ADD_UNDERSIZED_PCT, REBALANCE_REVIEW_GAP_PCT, DIVERSIFY_REDUCE_HIGH_URGENCY_PCT, DIVERSIFY_ADD_SKIP_PCT, DIVERSIFY_ADD_TARGET_PCT, PT_TARGET_LOOKBACK_DAYS, STOP_RATCHET_LEVELS, EARNINGS_IMMINENT_DAYS, EARNINGS_CRITICAL_DAYS, REDEPLOY_CORR_DIVERSIFIER_MAX, REDEPLOY_CORR_CORRELATED_MIN, CORR_MIN_OBS_TRUSTED, BETA_MIN_RETURNS
+from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_SELL, DIVERSIFY_SCAN_CAP, UNCLASSIFIED_SECTOR, SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER, SECTOR_CEILING, SECTOR_REDUCE_TRIGGER, ATR_STOP_MULT, GAP_TO_STOP_ROUND_DECIMALS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD, APPROACHING_STOP_GAP_PCT, ALERT_PNL_PROFIT_TAKE_PCT, ALERT_PNL_STOP_LOSS_PCT, REBALANCE_TRIM_PNL_PCT, REBALANCE_ADD_MIN_SCORE, REBALANCE_ADD_UNDERSIZED_PCT, REBALANCE_REVIEW_GAP_PCT, DIVERSIFY_REDUCE_HIGH_URGENCY_PCT, DIVERSIFY_ADD_SKIP_PCT, DIVERSIFY_ADD_TARGET_PCT, PT_TARGET_LOOKBACK_DAYS, STOP_RATCHET_LEVELS, EARNINGS_IMMINENT_DAYS, EARNINGS_CRITICAL_DAYS, REDEPLOY_CORR_DIVERSIFIER_MAX, REDEPLOY_CORR_CORRELATED_MIN, CORR_MIN_OBS_TRUSTED, BETA_MIN_RETURNS
 from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer import asset_type
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import market_time as _market_time
 from stock_analyzer import stop_breach_timing
+from stock_analyzer import stop_proximity as _stop_proximity   # R7 C1: the at-risk band, decided once
 from stock_analyzer import risk_window as _risk_window
 from stock_analyzer import corr_window
 from stock_analyzer.pillar_availability import unmeasured_pillars, verdict_basis
@@ -849,10 +850,13 @@ def alerts(
                 "breached": True, "timing": _t, "gap": gap, "stop": row["Stop"],
                 "msg": alert_breach_msg(ticker, gap, row["Stop"], timing=_t),
             })
-        elif gap < POSITION_AT_RISK_GAP_PCT:
+        elif _stop_proximity.in_at_risk_band(gap):
+            # R7 C1: inclusive at POSITION_AT_RISK_GAP_PCT, the same band the Brief and the
+            # position lifecycle use (it was strict `<` here: a gap of exactly the constant read
+            # "monitor closely" on this page and at risk everywhere else).
             result.append({
                 "level": "danger", "category": "stop", "ticker": ticker,
-                "msg": f"🔴 **{ticker}** is within {gap:.1f}% of stop ${row['Stop']:.2f} — review immediately",
+                "msg": f"🔴 **{ticker}** is within {gap:.1f}% of stop ${row['Stop']:.2f}. A close below it is a full exit at the next open.",
             })
         elif gap < APPROACHING_STOP_GAP_PCT:
             result.append({
@@ -2364,12 +2368,12 @@ def diversification_recommendations(
             sector_rows = sector_rows.sort_values("Score")
             weakest = []
             for _, row in sector_rows.head(2).iterrows():
-                # Near-stop fact for the card's wording: a gap strictly between
-                # 0 and POSITION_AT_RISK_GAP_PCT (the band behind Signals'
-                # "within X% of stop"). gap <= 0 is a breach, which Act Today
-                # owns; a missing / NaN gap is "unknown", never near.
+                # Near-stop fact for the card's wording: a gap above 0 and up to
+                # POSITION_AT_RISK_GAP_PCT inclusive (the band behind Signals'
+                # "within X% of stop"; `stop_proximity.in_at_risk_band`). gap <= 0 is a
+                # breach, which Act Today owns; a missing / NaN gap is "unknown", never near.
                 _gap = _num_or_none(row.get("Gap to Stop (%)"))
-                _near = _gap is not None and 0 < _gap < POSITION_AT_RISK_GAP_PCT
+                _near = _stop_proximity.in_at_risk_band(_gap)
                 weakest.append({
                     "ticker":  row["Ticker"],
                     # Unrounded: the card prints it via composite_score_text,
