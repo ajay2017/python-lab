@@ -315,6 +315,59 @@ def thesis_write_allowed(state, reduce_fresh) -> bool:
     return state == "current" and reduce_fresh is True
 
 
+def summary_green_state(memo_state, cache_state) -> str:
+    """R7 C11 SummaryPreChangeGreens: may a green "all clear" render over a Home cache?
+    `memo_state` is `memo_state()`'s value for Home's Brief memo; `cache_state` is
+    `coord_freshness.classify`'s FRESH / STALE / ABSENT for the cache the green reads.
+    "fresh": a memo built today at the current epoch AND a FRESH stamp (the only state a
+    green may render in). "stale": the book changed after the Brief ("book_changed") or the
+    stamp is STALE. "unchecked": everything else (no memo, a memo from another day, no
+    stamp, or an input that isn't one of the known values: fail closed, never "fresh")."""
+    if memo_state == "book_changed" or cache_state == coord_freshness.STALE:
+        return "stale"
+    if memo_state == "current" and cache_state == coord_freshness.FRESH:
+        return "fresh"
+    return "unchecked"
+
+
+_SUMMARY_STALE_LINE = "Not re-checked since your holdings changed; open Home."
+_SUMMARY_UNCHECKED_LINE = "Not checked against today's Home build; open Home."
+
+
+def summary_green_line(state):
+    """The line shown in place of a green for a `summary_green_state`: None for "fresh"
+    (the green may render); the "holdings changed" line for "stale"; the "not checked"
+    line for "unchecked" and for any unknown state. Plain text: no HTML, no `$`."""
+    if state == "fresh":
+        return None
+    if state == "stale":
+        return _SUMMARY_STALE_LINE
+    return _SUMMARY_UNCHECKED_LINE
+
+
+def summary_green_heading(state):
+    """The short heading shown in place of a green card value: None for "fresh", "Not
+    re-checked" for "stale" (it was checked, before the holdings changed), "Not checked"
+    for "unchecked" and any unknown state (nothing is known to have been checked)."""
+    if state == "fresh":
+        return None
+    return "Not re-checked" if state == "stale" else "Not checked"
+
+
+def diversification_green_line(cache_state):
+    """📡 Signals' Diversification tab green ("No major diversification gaps") reads
+    `_div_recs_cache`; `cache_state` is `coord_freshness.classify` for that key. None when
+    FRESH (the green may render). STALE says it was last checked before the holdings
+    changed; ABSENT and any unknown value read the "not checked" line (nothing is known
+    to have been checked, so "before your holdings changed" would overclaim)."""
+    if cache_state == coord_freshness.FRESH:
+        return None
+    if cache_state == coord_freshness.STALE:
+        return ("Diversification was last checked before your holdings changed; "
+                "open Home to re-check.")
+    return _SUMMARY_UNCHECKED_LINE
+
+
 def signals_step_down(head, state):
     """A Signals "clear" headline over a Brief that is not current steps down to
     "unchecked" (rendered amber, never green). Every other kind, and any head over a

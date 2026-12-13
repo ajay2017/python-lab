@@ -434,6 +434,40 @@ def risk_budget(
         return _empty()
 
 
+_LEFT_OUT_WHY = {"short_history": "too few days of history", "no_prices": "no usable prices"}
+
+
+def risk_budget_sample_note(rb) -> "str | None":
+    """R7 C11 RiskBudgetYoung: the caption for a `risk_budget` result that left holdings out
+    (its `left_out` list, C4). "Measured on {N} holdings over {D} trading days; left out:
+    {T} (too few days of history)." -- a name with no usable prices is worded apart ("no
+    usable prices"). With no matrix at all (fewer than two counted holdings, `n_days` 0)
+    it says only what was left out. None for a full book, or an input that isn't a
+    risk_budget dict. Plain text: no HTML, no `$`. Never raises."""
+    try:
+        if not isinstance(rb, dict):
+            return None
+        raw = rb.get("left_out")
+        if not isinstance(raw, list) or not raw:
+            return None
+        groups: dict = {}
+        for item in raw:
+            if not isinstance(item, dict) or not item.get("ticker"):
+                continue
+            why = _LEFT_OUT_WHY.get(item.get("reason"), "not enough usable data")
+            groups.setdefault(why, []).append(str(item["ticker"]))
+        if not groups:
+            return None
+        left = "; ".join(f"{', '.join(tk)} ({why})" for why, tk in groups.items())
+        n, d = rb.get("n_included"), rb.get("n_days")
+        if isinstance(n, int) and isinstance(d, int) and not isinstance(n, bool) and n > 0 and d > 0:
+            return (f"Measured on {n} holding{'s' if n != 1 else ''} over {d} trading "
+                    f"day{'s' if d != 1 else ''}; left out: {left}.")
+        return f"Left out of the risk measure: {left}."
+    except Exception:
+        return None
+
+
 def factor_tilt(
     held_data: dict,
     weights: dict,

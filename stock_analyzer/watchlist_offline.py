@@ -130,6 +130,32 @@ def analysis_context_note(*, port_risk, risk_coverage) -> "str | None":
         return NOTE_ANALYSIS_UNAVAILABLE
 
 
+def beta_envelope_unchecked_note(*, port_risk, ticker_beta) -> "str | None":
+    """R7 C11 (AnalysisBetaEnvelopeSilent, leg B): the Trade Plan's beta-envelope check
+    needs portfolio beta and this stock's beta. With the portfolio risk metrics present but
+    their ``beta`` None, say the check didn't run (plus the coverage note when Home's build
+    left holdings out); with portfolio beta present and the stock's beta None, say that.
+    None when both betas are there, or when there are no portfolio metrics at all (that case
+    is ``analysis_context_note``'s). A beta of 0.0 is a value, not missing. Never raises."""
+    try:
+        if not isinstance(port_risk, dict) or not port_risk:
+            return None
+        if port_risk.get("beta") is None:
+            note = _PORT_BETA_UNCHECKED
+            cov = risk_window.display_note(port_risk.get("coverage"))
+            return f"{note} {cov}" if cov else note
+        if ticker_beta is None:
+            return _TICKER_BETA_UNCHECKED
+        return None
+    except Exception:
+        return None
+
+
+_PORT_BETA_UNCHECKED = ("Beta envelope not checked: portfolio beta isn't available in "
+                        "Home's latest build.")
+_TICKER_BETA_UNCHECKED = "Beta envelope not checked: this stock's beta isn't available."
+
+
 # ── 🔗 Risk Analysis / 📡 Signals while portfolio risk is unmeasured (sell-check 3C, C3) ──────
 # `concentration_recs` builds the sector / single-name size-limit cards without the risk
 # metrics, so an unmeasured book (a young holding above PORTFOLIO_RISK_UNMEASURED_MAX_PCT)

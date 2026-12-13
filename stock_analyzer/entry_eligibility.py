@@ -266,7 +266,8 @@ def check_tone(ctx):
 def check_macro(ctx):
     bundle = ctx.get("bundle")
     is_etf = isinstance(bundle, dict) and bundle.get("asset_type") == ASSET_TYPE_ETF
-    d = _msg.decide(ctx.get("sector"), ctx.get("macro_map"), is_etf=is_etf)
+    d = _msg.decide(ctx.get("sector"), ctx.get("macro_map"), is_etf=is_etf,
+                    sector_error=ctx.get("sector_error") is True)
     if d["state"] == "unchecked":
         # buy-check C4m: an unreadable calendar HOLDS the name (never "no event").
         return {**_mr.entry_hold()}
@@ -410,7 +411,7 @@ def _binding_hold(holds):
 def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
                 news=None, earnings_days=None, gate_ids=None, checks=None,
                 ticker=None, news_read_failed=False, trades_read=None,
-                trend_state=None) -> dict:
+                trend_state=None, sector_error=False) -> dict:
     """Run every check; never returns None.
 
     Returns ``eligible``/``holds``/``binding`` plus ``unchecked`` (checks that
@@ -427,13 +428,16 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     (not wired) and True hold nothing. ``trend_state`` is ``trend_hold.state_from``'s
     result: ``hold`` holds the name (``trend``, ledger id from ``gate_ids["trend"]``),
     ``unknown`` holds it as the abstention ``trend_unread``, ``clear`` and None (not
-    wired) hold nothing.
+    wired) hold nothing. ``sector_error`` True (R7 C11) = the surface's sector resolution
+    crashed, so an unknown-sector macro hold says "couldn't be resolved" rather than
+    "no sector label from the data provider".
     """
     ctx = {
         "bundle": bundle, "tone_state": tone_state, "sector": sector,
         "macro_map": macro_map, "news": news, "earnings_days": earnings_days,
         "gate_ids": gate_ids, "ticker": ticker, "news_read_failed": news_read_failed,
         "trades_read": trades_read, "trend_state": trend_state,
+        "sector_error": sector_error,
     }
     holds: list = []
     unchecked: list = []
@@ -503,7 +507,8 @@ def watchlist_run_ctx(tone_state, macro_events, today: date, now_et,
             "trend_state": trend_state}
 
 
-def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items) -> dict:
+def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items,
+                         sector_error=False) -> dict:
     """The full per-ticker ``entry_ctx``. ``sector`` is the curated
     ``sector_gate_context`` sector and is passed ONLY when ``classified`` (else
     None -> check_macro holds it as "sector unknown" while a sector-keyed event
@@ -519,6 +524,7 @@ def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items) -> dict:
         "news": news_ctx_from_items(news_items),
         "news_read_failed": news_items is None,
         "sector": sector if classified else None,
+        "sector_error": sector_error is True,
     }
 
 
@@ -1044,7 +1050,7 @@ def analysis_needs_check(basis, label, held) -> bool:
 
 def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                             classified, news_items, earnings, today: date,
-                            ticker=None) -> dict:
+                            ticker=None, sector_error=False) -> dict:
     """Build the per-ticker context with the Watchlist's own helpers, run
     ``entry_check`` and decide.  A crash anywhere in the check fails CLOSED
     (``reason_if_no_size`` = "entry check couldn't run"); a held name or a
@@ -1058,7 +1064,7 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
     if needs_check:
         try:
             tctx = watchlist_ticker_ctx(run_ctx, sector=sector, classified=classified,
-                                        news_items=news_items)
+                                        news_items=news_items, sector_error=sector_error)
             entry = entry_check(
                 bundle=bundle, tone_state=tctx["tone_state"], sector=tctx["sector"],
                 macro_map=tctx["macro_map"], news=tctx["news"],
@@ -1066,6 +1072,7 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                 ticker=ticker, news_read_failed=tctx["news_read_failed"],
                 trades_read=tctx["trades_read"],
                 trend_state=tctx["trend_state"],
+                sector_error=tctx["sector_error"],
             )
         except Exception:
             entry, crashed = None, True
@@ -1148,6 +1155,19 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
             tiles.append({"label": label, "state": True, "detail": detail})
     if _th.status(trend_state) is not None:
         tiles.append(_trend_tile(decision, trend_state, crashed=crashed))
+    # R7 C11 (AnalysisGateTileJournal): the hold state already on the decision also
+    # carries the journal checks, which have no chip of their own among the five above;
+    # without these a held size read as if every chip had run. Last, so the trend tile
+    # keeps its fifth place.
+    if not crashed:
+        if any(isinstance(h, dict) and h.get("check") == _jr.CHECK_UNREAD for h in holds):
+            tiles.append({"label": "Journal", "state": False,
+                          "detail": "couldn't be read"})
+        sold = next((h for h in holds
+                     if isinstance(h, dict) and h.get("check") == _jr.CHECK_SOLD_TODAY), None)
+        if sold is not None:
+            tiles.append({"label": "Sold today", "state": False,
+                          "detail": str(sold.get("reason") or "held")})
     return tiles
 
 

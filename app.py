@@ -95,6 +95,7 @@ from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import risk_window
+from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
@@ -3578,6 +3579,9 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             # check" and clear its stamp rather than leave it fresh-stamped.
             st.session_state["_new_position_budget_cache"] = None
             _stamp_coord(["_new_position_budget_cache"])
+            # R7 C11: the trade IS written, so the book changed even though the
+            # rebuild didn't run; without the bump the memo still reads "current".
+            _bump_coord_epoch()
             return
 
         # Atomic commit: build every value first, then assign in one block. A
@@ -3648,6 +3652,11 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             _stamp_coord(["_new_position_budget_cache"])
         except Exception:
             pass
+        # R7 C11: a failed rebuild after a written trade still moved the book; bump so
+        # the memo and every epoch reader read STALE. Not idempotent: if `_stamp_coord`
+        # raised after the success-path bump the epoch rises by 2, which is harmless
+        # because nothing was stamped at the intermediate value.
+        _bump_coord_epoch()
 
 
 def _fill_news_slot(slot, items: list) -> None:
@@ -6733,6 +6742,8 @@ if page == "🏠 Home":
     # (Phase 0) persists the same opinions separately for Phase 2's future
     # grading harness.
     st.session_state["_judgment_opinions_today"] = []
+    # R7 C11: the witnesses whose build or save failed this run (the Judge names them); reset with the list.
+    st.session_state["_judgment_capture_failed"] = []
 
     # The dock's Home digest (C1b): None while this build is in progress, so an
     # interrupted or crashed run never leaves an older answer standing as "Home's
@@ -7781,7 +7792,10 @@ if page == "🏠 Home":
             db.save_judgment_opinions_batch([_jo_conc_opinion])
             st.session_state["_judgment_opinions_today"].append(_jo_conc_opinion)
         except Exception:
-            pass
+            # R7 C11: name the missing witness instead of leaving a partial set that reads complete.
+            st.session_state["_judgment_capture_failed"] = judgment_opinion.record_capture_failure(
+                st.session_state.get("_judgment_capture_failed"),
+                [judgment_opinion.CONCENTRATION_WITNESS])
 
     # ── Leverage / margin AWARENESS (text-only — NEVER gates) ──────────────────
     # Net capital = invested equity + signed net cash (negative cash = margin
@@ -9874,7 +9888,10 @@ if page == "🏠 Home":
             db.save_judgment_opinions_batch(_jo_batch)
             st.session_state["_judgment_opinions_today"].extend(_jo_batch)
     except Exception:
-        pass
+        # R7 C11: the batch is built and saved as one, so an exception drops all five witnesses.
+        st.session_state["_judgment_capture_failed"] = judgment_opinion.record_capture_failure(
+            st.session_state.get("_judgment_capture_failed"),
+            judgment_opinion.BATCH_WITNESSES)
 
     # ── Structural alert banner — NOW ALSO SUPPRESSES (G-25), not pure
     # awareness anymore ───────────────────────────────────────────────────────
@@ -16668,6 +16685,15 @@ elif page == "🧑‍⚖️ The Judge":
 
     _jo_today = st.session_state.get("_judgment_opinions_today")
     _jr = None
+    # R7 C11: a witness whose build or save failed leaves a PARTIAL set that otherwise
+    # reads complete; name it above the verdict. None / absent / [] say nothing. With no
+    # opinions at all there is no verdict below to leave them out of, so the note drops
+    # that sentence.
+    _jo_capture_failed_note = judgment_opinion.capture_failed_note(
+        _get_or_offline(st.session_state, "_judgment_capture_failed"),
+        verdict_shown=_jo_today is not None and len(_jo_today) > 0)
+    if _jo_capture_failed_note is not None:
+        st.warning(f"⚠️ {_jo_capture_failed_note}")
     # Absent (Home not opened) and [] (Home ran, no opinions) show the same line.
     if _jo_today is None or len(_jo_today) == 0:
         st.info(
@@ -17086,7 +17112,14 @@ elif page == "🧾 Summary":
             _lgb_snap_key = f"_account_daily_snapshots_full_cache_{_lgb_today.isoformat()}"
             if st.session_state.get(_lgb_snap_key) is None:
                 st.session_state[_lgb_snap_key] = db.load_account_daily_snapshots()
-            _lgb_snaps = st.session_state[_lgb_snap_key]
+            # R7 C11 (N1-Readers): a row whose stored book no longer matches the journal
+            # (or can't be checked: the strict journal read is None) reads as an invalid
+            # row here, same as Performance Review; the left-out line is shown below.
+            _lgb_snaps, _lgb_excluded = _art_mod.exclude_stale_rows(
+                st.session_state[_lgb_snap_key], _budget_strict_trades())
+            # every row left out because the journal couldn't be read -> None, so the
+            # disclosure's "couldn't be loaded ... not evaluated" line shows (never "0 days")
+            _lgb_snaps = _art_mod.giveback_snapshots(_lgb_snaps, _lgb_excluded)
 
             # Offline-sentinel-preserving loader (None on failure), never
             # db.load_account_flows() — same reasoning as Performance
@@ -17145,6 +17178,9 @@ elif page == "🧾 Summary":
                             st.caption(_lgb_text)
                         else:
                             st.caption(f"*{_lgb_text}*")
+            _lgb_excl_line = _art_mod.excluded_line_all(_lgb_excluded)
+            if _lgb_excl_line is not None:
+                st.caption("⚠️ " + _lgb_excl_line)
         except Exception:
             # A crash here must not look identical to the "unlevered" state
             # (which also renders nothing) — reuse disclosure_lines()'s own
@@ -18370,12 +18406,29 @@ elif page == "🧾 Summary":
                 )
                 st.caption("ADD suggestions suppressed on these.")
             else:
-                st.markdown(
-                    "<div style='font-size:1.15em;font-weight:600;color:#22c55e'>"
-                    "None active</div>",
-                    unsafe_allow_html=True,
-                )
-                st.caption("No position is under a reduce/exit call.")
+                # R7 C11: the green needs a Brief built today at the current book and a
+                # FRESH `_reduce_calls`; after a trade it steps down (the banner above
+                # already warns, this card no longer contradicts it).
+                _sm_veto_state = home_currency.summary_green_state(
+                    _sm_memo_state,
+                    coord_freshness.classify(
+                        st.session_state.get("_coord_stamps"), _coord_epoch(),
+                        "_reduce_calls"))
+                _sm_veto_line = home_currency.summary_green_line(_sm_veto_state)
+                if _sm_veto_line is None:
+                    st.markdown(
+                        "<div style='font-size:1.15em;font-weight:600;color:#22c55e'>"
+                        "None active</div>",
+                        unsafe_allow_html=True,
+                    )
+                    st.caption("No position is under a reduce/exit call.")
+                else:
+                    st.markdown(
+                        "<div style='color:#9ca3af;font-size:0.95em'>"
+                        f"{_safe_html(home_currency.summary_green_heading(_sm_veto_state))}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    st.caption(_sm_veto_line)
             if st.button("→ The Judge", key="sm_ph_veto_btn", type="tertiary"):
                 st.session_state["_pending_page"] = "🧑‍⚖️ The Judge"
                 st.rerun()
@@ -18880,6 +18933,14 @@ elif page == "🧾 Summary":
                     _pthc_shift = sum(
                         1 for v in (_pth_ledger or {}).values() if v["status"] == "shifted"
                     )
+                    # R7 C11: the green ALL HELD needs the Brief this standing view was
+                    # composed from to be today's and current (same decision as Active Vetoes).
+                    _pthc_green_state = home_currency.summary_green_state(
+                        _pth_memo_state,
+                        coord_freshness.classify(
+                            st.session_state.get("_coord_stamps"), _coord_epoch(),
+                            "_reduce_calls"))
+                    _pthc_green_line = home_currency.summary_green_line(_pthc_green_state)
                     _pthc_tag = (
                         f"<span style='font-size:0.62rem;font-weight:700;padding:2px 7px;"
                         f"border-radius:4px;color:#f59e0b;background:#f59e0b22;"
@@ -18888,6 +18949,10 @@ elif page == "🧾 Summary":
                         "<span style='font-size:0.62rem;font-weight:700;padding:2px 7px;"
                         "border-radius:4px;color:#22c55e;background:#22c55e22;"
                         "border:1px solid #22c55e'>ALL HELD</span>"
+                        if _pth_ledger and _pthc_green_line is None else
+                        "<span style='font-size:0.62rem;color:#9ca3af'>"
+                        f"{_safe_html(str(home_currency.summary_green_heading(_pthc_green_state)).upper())}"
+                        "</span>"
                         if _pth_ledger else
                         "<span style='font-size:0.62rem;color:#6b7280'>FIRST VIEW</span>"
                     )
@@ -18941,6 +19006,8 @@ elif page == "🧾 Summary":
                             f"{_pthc_tag}</div>" + "".join(_pthc_rows),
                             unsafe_allow_html=True,
                         )
+                        if _pth_ledger and not _pthc_shift and _pthc_green_line is not None:
+                            st.caption(_pthc_green_line)   # why ALL HELD isn't shown
                         st.caption("Full ledger + last week's comparison below.")
                 except Exception:
                     # Slot keeps its placeholder — never a blank column.
@@ -20197,7 +20264,13 @@ elif page == "📡 Signals & Advice":
             _sa_unchecked = st.session_state.get("_corr_unchecked_cache")
             _sa_cov = st.session_state.get("_corr_coverage_cache")
             _sa_corr_ok = correlation_claim_verified(_sa_unchecked, _sa_cov)
-            if _sa_corr_ok:
+            # R7 C11: the green also needs `_div_recs_cache` FRESH for the current book.
+            _sa_div_line = home_currency.diversification_green_line(
+                coord_freshness.classify(
+                    st.session_state.get("_coord_stamps"), _coord_epoch(), "_div_recs_cache"))
+            if _sa_div_line is not None:
+                st.info(_sa_div_line)
+            elif _sa_corr_ok:
                 st.success("✅ No major diversification gaps — your portfolio is well balanced.")
             else:
                 st.info(
@@ -22742,6 +22815,10 @@ elif page == "🔗 Risk Analysis":
                     if not _rs_rb["positions"]:
                         st.info("Not enough price history to compute a regime-aware scenario this session.")
                     else:
+                        # R7 C11 (RiskBudgetYoung): name the holdings the risk measure left out.
+                        _rs_rb_note = portfolio_intelligence.risk_budget_sample_note(_rs_rb)
+                        if _rs_rb_note:
+                            st.caption(_rs_rb_note)
                         _rs_blast = structural_scanner.blast_radius(_rs_corr_df, _rs_rb["positions"])
 
                         # Reuse the existing regime cache — byte-for-byte identical
@@ -22864,6 +22941,10 @@ elif page == "🔗 Risk Analysis":
                     if not _cs_rb["positions"]:
                         st.info("Not enough price history to compute catalyst-specific stress this session.")
                     else:
+                        # R7 C11 (RiskBudgetYoung): name the holdings the risk measure left out.
+                        _cs_rb_note = portfolio_intelligence.risk_budget_sample_note(_cs_rb)
+                        if _cs_rb_note:
+                            st.caption(_cs_rb_note)
                         # Recomputed independently of P5's own local _rs_blast/_rs_clusters
                         # (never published to session_state) — see plan's render-order
                         # decision. Cheap pure Python, same cost P5 itself already pays.
@@ -24075,6 +24156,10 @@ elif page == "🧩 Intelligence":
                 "Portfolio Annualized Volatility",
                 f"{_pi_rb_port_vol:.1f}%" if _pi_rb_port_vol is not None else "—",
             )
+            # R7 C11 (RiskBudgetYoung): name the holdings the risk measure left out.
+            _pi_rb_note = portfolio_intelligence.risk_budget_sample_note(_pi_rb)
+            if _pi_rb_note:
+                st.caption(_pi_rb_note)
 
             _pi_rb_tickers = [p["ticker"] for p in _pi_rb["positions"]]
             _pi_rb_weight_vals = [p["weight_pct"] for p in _pi_rb["positions"]]
@@ -24285,6 +24370,10 @@ elif page == "🧩 Intelligence":
                 _ss_blast = structural_scanner.blast_radius(_ss_corr_df, _ss_rb["positions"])
 
                 st.markdown("**💥 Blast Radius Map**")
+                # R7 C11 (RiskBudgetYoung): name the holdings the risk measure left out.
+                _ss_rb_note = portfolio_intelligence.risk_budget_sample_note(_ss_rb)
+                if _ss_rb_note:
+                    st.caption(_ss_rb_note)
                 _ss_corr_ok = correlation_claim_verified(_ss_unchecked, _ss_cov)
                 if not _ss_blast:
                     st.caption("Not enough correlated positions to estimate a cascade this session.")
@@ -29454,7 +29543,9 @@ elif page == "📈 Analysis":
         try:
             _an_sctx = sector_fit.sector_gate_context(_t, _r.get("sector"), _an_pdf)
         except Exception:
-            _an_sctx = {"sector": None, "classified": False}
+            # R7 C11 (MacroGap leg 1): `error` lets the macro hold say "couldn't be
+            # resolved" instead of "no sector label from the data provider".
+            _an_sctx = {"sector": None, "classified": False, "error": True}
         _an_sctx_by[_t] = _an_sctx
         try:
             _an_news_items = curate_news_items({_t: _r})
@@ -29464,7 +29555,8 @@ elif page == "📈 Analysis":
             bundle=_r, basis=_b, label=_l, held=str(_t).strip().upper() in _an_held_set,
             run_ctx=_an_run_ctx, sector=_an_sctx["sector"],
             classified=_an_sctx["classified"], news_items=_an_news_items,
-            earnings=_r.get("earnings"), today=_today_et(), ticker=_t)
+            earnings=_r.get("earnings"), today=_today_et(), ticker=_t,
+            sector_error=_an_sctx.get("error") is True)
     # ── S-D C2: a HELD name's add is Grow Today's call, never decided here ──
     # Holdings state first (D4): when the book can't be read, no ticker gets a
     # size -- a held name would otherwise be sized as a fresh entry. Then, for
@@ -31357,6 +31449,11 @@ elif page == "📈 Analysis":
                                 st.info(_wo_note)
                         _sa_port_beta = _sa_port_risk.get("beta")
                         _sa_tick_beta = (r.get("risk_metrics") or {}).get("beta")
+                        # R7 C11: a missing beta on either side used to skip the check silently.
+                        _sa_be_note = watchlist_offline.beta_envelope_unchecked_note(
+                            port_risk=_sa_port_risk, ticker_beta=_sa_tick_beta)
+                        if _sa_be_note is not None:
+                            st.caption(_sa_be_note)
                         if _sa_tick_beta and _sa_port_beta:
                             if _sa_tick_beta > TICKER_BETA_HIGH and _sa_port_beta > PORTFOLIO_BETA_ELEVATED:
                                 st.warning(
@@ -45122,6 +45219,16 @@ elif page == "💰 Account":
             _lev_hist = st.session_state[_acct_snap_cache_key]
         except Exception:
             pass
+        # R7 C11 (N1-Readers): a row whose stored book no longer matches the journal (or
+        # can't be checked when the strict journal read is None) is left out of the chart,
+        # and the left-out line says so. The session cache above stays raw.
+        _lev_excl_line = None
+        if _lev_hist is not None:
+            _lev_hist, _lev_excluded = _art_mod.exclude_stale_rows(
+                _lev_hist, _budget_strict_trades())
+            _lev_excl_line = _art_mod.excluded_line_all(_lev_excluded)
+        if _lev_excl_line is not None:
+            st.caption("⚠️ " + _lev_excl_line)
 
         if _lev_hist is None or len(_lev_hist) < 3:
             st.info(
@@ -46738,10 +46845,14 @@ elif page == "📄 Reports":
             # before it to anchor a return FROM, so using it directly as
             # period_start would make this preset's own headline always
             # read "pre_coverage" (found in Opus review, 2026-10-01).
-            # Reads the RAW frame (the trades aren't loaded yet): safe, because
-            # the earliest valid row is a 2026-09 legacy row (NULL provenance),
-            # which `account_row_trust` never masks.
-            _perf_first_measurable = _perf_review_mod.first_measurable_period_start(_perf_acct_snap_full_df)
+            # R7 C11 (N1-Readers): reads the MASKED frame (N1 C6: a row whose stored book
+            # no longer matches the journal is invalid), so a stale row can never be the
+            # tracking start. The strict journal read is hoisted here; the session cache
+            # above stays raw. The masked frame and excluded list are reused below.
+            _perf_trades_df = db.load_trades_or_none()
+            _perf_acct_snap_full_m, _perf_acct_excluded = _art_mod.exclude_stale_rows(
+                _perf_acct_snap_full_df, _perf_trades_df)
+            _perf_first_measurable = _perf_review_mod.first_measurable_period_start(_perf_acct_snap_full_m)
 
             # One period drives BOTH the period-report sections (S1/S3) and the
             # existing build_review sections below (docs/plans/period-report.md,
@@ -46785,7 +46896,8 @@ elif page == "📄 Reports":
                 # 🛑 The Road Not Taken (SPY/gate rows) and
                 # 🎖️ Recommendation Outcomes (risk snapshots/trades/
                 # protective tickers), app.py ~L32060-32101/~L32207-32277.
-                _perf_trades_df = db.load_trades_or_none()
+                # `_perf_trades_df` (strict journal read) was loaded above, with the masked
+                # account frame, so the tracking start and the sections share one read.
 
                 # R-multiple (chunks 4/5) OHLC lookup — only fetched for
                 # tickers with a SELL inside this window (a cheap pre-
@@ -46834,8 +46946,6 @@ elif page == "📄 Reports":
                 # None money fields IN MEMORY (copies; the session cache above stays
                 # raw), so every account reader takes its invalid-row path. The
                 # excluded list from the full frame feeds the visible caption.
-                _perf_acct_snap_full_m, _perf_acct_excluded = _art_mod.exclude_stale_rows(
-                    _perf_acct_snap_full_df, _perf_trades_df)
                 _perf_acct_snap_m, _ = _art_mod.exclude_stale_rows(
                     _perf_acct_snap_df, _perf_trades_df)
                 _perf_excl_line = _art_mod.excluded_line(
@@ -49902,7 +50012,7 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 **Right — three lanes, by urgency:**
 - **🔴 Act Today (decisions only)** — genuine trade decisions for *today*: a stop breached, a sell signal, a **deterioration trim or exit** on a position that's rolling over (see *loss protection* below), a sized trim, breaking critical news (two or more tier-1/2 headlines at or below −0.25 on a holding since midnight ET of the previous trading day — every holding is checked, and the card names the window, e.g. "since Fri Oct 16"). **A stop breach says when to sell.** During market hours, a close below the stop reads **"Sell all N shares now"**. If only today's price is below the stop (the last close was above it), the card reads **WATCH THE CLOSE**: not the exit signal yet; sell at the next open only if today closes below. Before the open it reads "at today's open"; after the close, on a weekend or a holiday, "at the next open" with the day. When the app can't confirm the last close, it says so and gives both cases. If there's nothing here you'll see **"✅ Nothing to act on — you're set for today."** One exception: when a sell check couldn't fully run, the header steps down instead, in amber, and a warning under it says which check and why. **"⚠️ Act Today — de-risk check couldn't run"** (or **"… couldn't fully run"** when only one of the two market readings, VIX or the S&P 500 trend, is missing) means the de-risk trim wasn't (fully) considered. **"⚠️ Act Today — exit check couldn't fully run"** means the S&P 500 history didn't load or was too short, so the deterioration exits were judged on how far each name has fallen alone, without the lagging-the-market leg. Two or more read **"N sell checks couldn't fully run"**. The header also steps down when your manual stops couldn't be read (**"stop check couldn't fully run"**: breaches were checked against the automatic stops only), when a holding has no stop at all (**"ANT has no stop"**), when a holding was left out of today's figures because it had no price or its shares or cost on record couldn't be used (**"ANT couldn't be checked"**: its stop, exit and de-risk checks didn't run), when the S&P 500 6-month history the exit check compares against is older than the previous trading day (**"exit check read old S&P 500 data"**: a lagging-the-market trim or exit may be missing or wrong), and when the trade journal couldn't be read (**"pre-commitment check couldn't run"**: the Pre-Mortem exit commitments you wrote at each buy weren't checked, and the automatic stops couldn't be checked against your buys either: each holding's stop stays at or above yesterday's saved stop where that still applies, otherwise a simpler stop from the last close; one with no usable price history has none, listed separately). A check that ran on old data is counted apart: **"N sell checks read old data"**, or a mix such as **"1 sell check couldn't fully run, 1 read old data"**. On any of these days, and on a day a position only Robinhood holds is not protected, a risk chip that would read **All Clear** reads **Check Incomplete** instead (Monitor and Action Required are unchanged). A market reading whose last close is older than the previous trading day counts as missing when it reads calm (the warning names its date), and as present when it reads risk-off, with a line to check today's value before acting. That happens on a risk-off day when your portfolio beta couldn't be measured (for example a holding too new to measure is a large part of your book), and also on a day the market regime itself couldn't be read (VIX or the S&P 500's 1-year history didn't load) while your book is more volatile than the market or its beta is unmeasured; a book that moves roughly with the market gets no warning, because the de-risk check can't arm on it. 🧾 Summary, the dock line, 📡 Signals and the 🧠 AI snapshot say the same instead of an all-clear, and the pre-market run emails it (in the alert email's footer, or as a failure email when there is no alert). **Stop-breach cards are re-evaluated against the live intraday price on every render** — the Brief is memoized on portfolio composition (not price), so a breach can fire from yesterday's close even when the live price has already recovered. When the live price is more than 0.5% above the stop, the card is demoted to an amber **"⚠️ Stop Breach — Resolved"** section below Act Today rather than staying in the action lane; when live price data is not yet available the card stays in Act Today with a note to verify the current price before acting. **Tickers you sell during a session are immediately suppressed from Grow Today** — so an exit call you acted on won't re-appear as a BUY recommendation in the same session. **One sell card per name** (since 2026-11-29): a stop breach beats a deterioration exit, which beats a sell signal, which beats a deterioration trim; when a sell signal and a deterioration exit hit the same name you see the exit card, with "The composite signal is also Sell …" added to its Why. **One card per sale** (since 2026-12-06): when a risk-off de-risk trim names a holding that another Act Today card already sells at least as much of (or exits), Home shows that one card with a line such as "🛡️ Today's risk-off de-risk also names X; this sale sells at least as much, so it is one sale, not two."; a smaller or unsized same-name sale keeps both cards. The morning email still lists both. When an earnings-week trim or watch on a name is folded into that name's Sell or deterioration-trim card, the card keeps the earnings line ("📅 Earnings in Nd: …", the stop-versus-expected-move warning) and any analyst-rating line ("⚑ …"). **A trim to a target weight is sold in whole shares, rounded down** (since 2026-12-06), so it can stop a little above the target: the card then says where the sale lands and names the target, e.g. "Trim 12.4% → ≈9.3% (1 share ≈ \\$X; target 8.0%)". The weights are on today's book, as the sizing is: if the cash stays uninvested the share of the account is a little higher. **When Robinhood's share count differs from your journal's**, a sell card keeps the journal count and adds a dated "Robinhood showed N shares …" line (sell every share you hold on an exit; fix the journal for a trim; since 2026-12-06 also on a sized Review trim shown in Act Today, and on a macro protective trim, which is sized from your book's value rather than your share count, a plain "Robinhood showed N shares of X, your journal M" line); a position only Robinhood holds gets a "⚠️ Not protected" line above Act Today, because no stop or exit check runs on shares the journal doesn't have; on a day with no other call the header turns amber ("⚠️ Act Today — Robinhood position not protected") instead of saying you're set. **If the trade journal couldn't be read**, a deterioration card says its peak may be from before you bought. A holding flagged for an unaccounted split has its deterioration signal withheld, with a note.
 - **⚠️ Stop Breach — Resolved** (appears between Act Today and Monitoring when present) — a stop-breach signal from overnight's close that the live intraday price has since cleared. Not a directive to act — the breach resolved — but kept visible for one session as context. An Analyze link bridges to the full signal picture for the name. If the breach had hidden other calls on that name (a sell signal, a deterioration trim or exit, critical news, an earnings-week or low-score trim), they come back in Act Today or Monitoring once the stop recovers, each with a "↩️ Shown because …" line, and the Resolved card says the name still has its own Act Today call.
-- **👁️ Monitoring / Awareness (FYI)** — things to *know*, not act on: an early **deterioration watch** on a weakening hold, negative news on a holding (any headline at or below −0.05 since the previous trading day; the card says how many more tier-1/2 headlines would move it to Act Today), a broad macro event to hold through. Only headlines whose title names the company (or its ticker) count — a story that just mentions it in passing, like a market wrap or a rival's earnings, is ignored everywhere news is used; 📈 Analysis lists those under "Not counted" (if the app has no usable company name for a ticker, every tagged headline still counts, and Analysis says so). If the optional AI news noise filter is set up and couldn't check some negative headlines, a one-line note above this section says so — those cards use raw sentiment. When it does run, a line in the same place says how many headlines it re-read and how many it raised. While a hold is on a deterioration watch, the app also **won't nudge you to add to it** — even if its score still reads Strong Buy — and shows a "🟡 Add Suppressed — Early Deterioration Watch" note instead (don't add to a weakening name).
+- **👁️ Monitoring / Awareness (FYI)** — things to *know*, not act on: an early **deterioration watch** on a weakening hold, negative news on a holding (any headline at or below −0.05 since the previous trading day; the card says how many more tier-1/2 headlines would move it to Act Today), a broad macro event to hold through. Only headlines whose title names the company (or its ticker) count — a story that just mentions it in passing, like a market wrap or a rival's earnings, is ignored everywhere news is used; 📈 Analysis lists those under "Not counted" (if the app has no usable company name for a ticker, every tagged headline still counts, and Analysis says so). If the optional AI news noise filter is set up and couldn't check some negative headlines, a one-line note above this section says so — those cards use raw sentiment. When it does run, a line in the same place says how many headlines it re-read and how many it raised. While a hold is on a deterioration watch, the app also **won't nudge you to add to it** — even if its score still reads Strong Buy — and shows a "🟡 Add Suppressed — Early Deterioration Watch" note instead (don't add to a weakening name). A held name whose close is within 3% of its stop (and still above it) but whose stop needs no raise today shows here as a 📍 **WATCH** item — "within X% of its stop" — saying why there is nothing to change on the stop. It isn't shown for a breached stop, a full exit, or a name whose critical news already has an Act card asking for a tighter stop.
 - **🔧 Portfolio Tune-up (standing quality)** — slow-moving risk-metric improvements (Sharpe, drawdown, a single name over the 15% ceiling). *Not* time-sensitive — act on these when you rebalance or have fresh capital, not on the clock. When Act Today already sells a name, its single-name ceiling card steps aside with one line ("🔧 X already has a sell in today's Act Today call; …") and comes back if the name is still over 15% after that sell. That happens only when the Act Today sell is an exit or sells at least as many shares as the card; a smaller sell (or one whose size can't be compared) keeps the card with a line telling you to do the Act Today sale first, after which the card is re-sized from your new book. **While portfolio risk can't be measured** (a holding too new to measure is more than 10% of your book), the beta, Sharpe, volatility, drawdown and tail-risk cards are off and a note under the 🔧 Portfolio Tune-up heading says so and why; the sector and single-name size limits (35% sector cap, 25% sector warning, 15% single name) still run, and the chip reads **"(some checks off)"** so a zero count is never an all-clear. The sector Hard Cap card (an Act Today card) says when its sector holds a name with no score yet, which isn't ranked in the trim order. The beta card only names a holding whose own beta is above your portfolio's (trimming a lower-beta name wouldn't lower it); when none is, it says so and suggests no trim. When the beta card and the single-name card would both sell the same holding, Home keeps the larger ask and shows a 🔧 line for the other (one sale, not two), or keeps both with a "not a second sale" line when the sizes can't be compared; 🔗 Risk Analysis keeps both with a caption.
 
 **Where a low-score trim's cash can go (since 2026-11-30).** A trim of a large, low-scoring holding down to 8% may end with *"Reallocate to: …"*. It names only a 🏠 Grow Today pick or add that Grow Today actually sized today and whose entry R:R is at least 2:1 (the bar 📋 Watchlist and 📈 Analysis apply); any other Grow Today name is listed after *"Not listed:"* with the reason (no size today, R:R below 2:1, no upside to its target at today's price, or R:R couldn't be measured). When none qualifies the card says *"No reallocation target today: … Hold the cash."* (adding *"or see 📋 Watchlist"* when a name was left out for its R:R, since today's budget may still have room then; the Watchlist says itself if it can't size anything).
@@ -50268,7 +50378,7 @@ DRISHTA uses AI across **fourteen touchpoints** organised into two tracks. A **f
 
 - **🎯 Post-earnings Thesis Checkpoint** — Within 14 days of a held position reporting earnings, a prompt surfaces on AI Insights → Positions. Claude compares the result (actual vs estimated EPS, beat/miss, surprise %) against your thesis and suggests INTACT / WEAKENING / BROKEN. Confirming the suggestion writes a timestamped review row tagged as an earnings checkpoint. Suggestion-only — never auto-saves or auto-changes a recommendation.
 
-- **🗓️ Weekly Debrief — "what happened, and what did I do?"** A short narrative recap of the past week: how your portfolio did *versus the market*, your biggest contributors and detractors, the decisions you made, and one thing to watch next week. Delivered by email every Sunday and available on demand. Lives on the 📄 Reports page, and uses the same numbers as 📄 Reports → Performance Review → Last week when it is generated; your account's net-equity change vs SPY over the same dates. A saved debrief keeps the figures it was generated with, and the page says when they differ from Performance Review → Last week (for example after the account record was repaired, or when it is for an earlier week). Regenerating a week that was already emailed shows the new version as a preview and keeps the emailed one; only **Replace the emailed version** overwrites it. **The entry-signal bullets at the top of "Decisions you made" are written by the app, not the AI.** When the entry-signal list is shown, the AI's bullets for protective signals and closed positions follow under "Protective signals and closed positions this week:" (debriefs saved before 2026-11-23 don't have this header). A New position, Add to winner or Enter Now call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A call whose window runs past the week's end shows as **still open** and is judged in the next week's debrief under "Carried over from last week" (and counted in that week's follow-through share, which counts each name once and leaves out still-open and not-judged names). A debrief saved under the earlier rule (any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed) carries a caption saying so.
+- **🗓️ Weekly Debrief — "what happened, and what did I do?"** A short narrative recap of the past week: how your portfolio did *versus the market*, your biggest contributors and detractors, the decisions you made, and one thing to watch next week. Delivered by email every Sunday and available on demand. Lives on the 📄 Reports page, and uses the same numbers as 📄 Reports → Performance Review → Last week when it is generated; your account's net-equity change vs SPY over the same dates. A saved debrief keeps the figures it was generated with, and the page says when they differ from Performance Review → Last week (for example after the account record was repaired, or when it is for an earlier week). Regenerating a week that was already emailed shows the new version as a preview and keeps the emailed one; only **Replace the emailed version** overwrites it. **The entry-signal bullets at the top of "Decisions you made" are written by the app, not the AI.** When the entry-signal list is shown, the AI's bullets for protective signals and closed positions follow under "Protective signals and closed positions this week:" (debriefs saved before 2026-11-23 don't have this header). A New position, Add to winner or Enter Now call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A call whose window runs past the week's end shows as **still open** and is judged in the next week's debrief under "Carried over from last week" (and counted in that week's follow-through share, which counts each name once and leaves out still-open and not-judged names). A debrief saved under the earlier rule (any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed) carries a caption saying so. A **"Trades made without an app signal:"** section names a buy with no entry call or Diversification Add card on that name before it, and a sale with no protective signal or trim card on record in the 7 days up to it (stop breaches aren't logged, so the line says so); trades you tagged with a trigger or as following the app are never named, and if the history it needs couldn't be read it says "couldn't check" rather than nothing.
 
 - **🧭 Monthly Decision Review (AI) — "is the engine picking well, and am I acting well?"** Lives on the 📄 Reports page. A once-a-month retrospective on two questions: **Entry quality** — of the names the engine surfaced as high-conviction picks, did they beat the market? Broken down by conviction tier so you can see whether the highest-conviction calls really did best. **Signal discipline** — of the app's **entry calls** (New Position, Add to Winner and Enter Now; an Enter Now on a name you already held is left out), which did you act on, and did acting help or hurt? Shows what you skipped and what that cost or saved. A call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A name is judged on its closed calls; only a name whose every call's window runs past the month's end shows as **still open**: it is listed by name at the end of Signal discipline, is not counted as bought or skipped, and is not revisited in next month's report; a name the app couldn't judge is listed as **not judged** the same way. A skipped name you bought during the month, but not within any of its calls' windows (earlier calls whose windows reach into the month included), stays skipped and is listed as **bought outside the window** with its buy dates. Two tiles open it: **Names you bought** and **Names you skipped**, each a count of distinct names with its average alpha vs SPY in percentage points (bought: over the matured surfacings you acted on, from your fill price; skipped: over every matured surfacing of the names you didn't buy within a call's decision window). The conviction-tier bar prices every call from its **call-day price**, whether or not you bought it. 📜 Recommendations History and the other pages that count acted calls still use the older rule (a same-day trade tagged as a recommendation), so their counts can differ; a report saved under the older rule (only that same-day trade counted, and only New Position calls were listed) carries a caption saying so. The skipped average is saved from the first report generated after this update (2026-11-14); an older report says it wasn't saved rather than recomputing it. The report is visual (funnel chart with each step's count, conviction-tier bar, "what you skipped" table), counts distinct names, and is **frozen as an immutable artifact** the moment it's generated — a month picker lets you browse past reports without them changing. Each report covers **one calendar month** (the email on the first Sunday of December covers 1–30 November), and each pick's result is measured up to the day the report was generated. **Generate** rebuilds the last completed month, or the month you picked in the picker; reports made before 2026-11-17 covered the 4 weeks ending on a Sunday and show their own dates. Regenerating a month that was already emailed shows a preview and keeps the emailed version; only **Replace the emailed version** overwrites it. If your trade journal or the recommendations can't be read, no report is built (it would otherwise read every name as skipped).
 
@@ -50356,7 +50466,7 @@ The app doesn't auto-connect to your brokerage yet, so you keep it current with 
 **7. ⚡ Broker Sync (optional) — automates the two manual habits above for Robinhood.** Open the 💰 Account page's **"🔌 Brokerage Trend"** tab for the "⚡ Broker Sync" section, which connects Robinhood via **SnapTrade** (a middleman service — the app never sees your Robinhood login). Once connected, a background job keeps your **cash balance** current automatically (the "Cash as of" line at the top of the Account page shows when it last synced), and shows:
 - **Position drift** — a live comparison of what Robinhood actually holds vs. what's logged in this app (three buckets: Robinhood-only, App-only, quantity mismatches). Awareness only — it never edits your trades or holdings for you; you reconcile it yourself the same way you always have.
 - **Pending trade imports** — buy/sell activity Robinhood reports that couldn't be auto-matched to a trade you already logged (the auto-match requires an exact date and price, so a manually-logged trade with a slightly different date or price can land here; its verdict then tells you it is already in your journal). This is a **different, stricter check than Position Drift above** — a row can appear here even when that ticker's drift is completely clean. Each pending fill is compared, one by one, with your journal, and its row says which of these it is: **✅ Already in your journal**, **⚠️ In your journal, but the details differ** (a different date, price or share count), **🆕 Not in your journal**, or a plain note that it is unclear, couldn't be compared, is an option trade, is older than the comparison window, or wasn't compared this render (each with its reason). A line under the list says how far the comparison reaches, which is the last completed transaction sync. The buttons follow the verdict. Nothing is written automatically: **"Log This Trade →"** opens the Trade Journal with ticker, shares and price locked in from the real fill, and the date locked when it is known (otherwise you pick it) — you still choose a trigger reason and write the required pre-mortem (labeled "Retrospective" since the trade already happened), same as any other Buy. It is switched off when the fill is already in your journal (logging it would count it twice), is an option trade, has a fill date after today, or has a date the app can't read, and the row says why. When the comparison names a journal row that could already be this fill, it asks you to tick "I've checked #N: this fill is a separate trade" first. **"Already logged"** clears the row from Pending Imports and never logs or edits a trade; it is the main button when the fill is already in your journal or is an option trade, and when the comparison says the fill is not in your journal it asks you to tick "I've checked: this fill is already in my journal under a row the comparison didn't match" first. When your journal or Robinhood's records couldn't be read, the rows say so and both buttons stay plain, so check each fill in Robinhood and 📋 History yourself. A ✗ button lets you back out of a locked import at any point without logging it. A logged Robinhood fill is dated by Robinhood's fill time when the app has one (a fill at or after 8 PM ET counts as the next trading day). Without a fill time, an order placed at or after 8 PM ET, or on a day the market was closed, is dated to the next trading day. An order placed after the close but before 8 PM ET on a trading day may have filled that day or the next, so once the next trading day has come the Trade Journal asks you to pick the fill date (check 'Filled' in Robinhood); logged the same evening, it is dated to the order's day. A pending row whose fill the sync has linked to a trade in your journal usually clears itself on the next sync (until it does, its row says the fill is in your journal).
-- **🧾 Journal vs Robinhood** — below Pending Imports, your recent journal rows are compared with Robinhood's own fill records, including fills you marked "Already logged". The list says what differs (a Robinhood fill missing from your journal, a journal row with no Robinhood fill, a different share count, price or date), where the dates differ but the journal may be right, what couldn't be matched automatically, and, folded away, what isn't compared yet and what agrees. Each item that needs a look says what to check in Robinhood, and each item says the date it leaves the comparison; the line above the list names the window. A fill still waiting in Pending Imports isn't listed again: the summary line counts it ("N more are in 📥 Pending Imports above"), and when the Pending Imports list couldn't be read every fill is listed here instead. Nothing is changed automatically, and a correction that also repairs past account figures isn't built yet. The one action is **"Log This Trade →"** for a Robinhood fill that is in no journal row but was marked Already logged earlier, or shows as logged with no journal row linked to it: tick that you've checked first. It is switched off, and the item says why, when a matching fill in Pending Imports above offers Log for the same trade, or when Robinhood's record for the fill couldn't be found. On 🏠 Home, one line in the ⚠️ Notices tab of the bottom dock, under the broker-drift notice, points here: a warning when a difference changes share counts, a quieter note when only a price or date differs, a "not checked" note when your journal or Robinhood's fills couldn't be read, and nothing when there is nothing to say (it never says "all clear"). A share-count difference the broker-drift notice already shows isn't counted again; the line points to that notice instead.
+- **🧾 Journal vs Robinhood** — below Pending Imports, your recent journal rows are compared with Robinhood's own fill records, including fills you marked "Already logged". The list says what differs (a Robinhood fill missing from your journal, a journal row with no Robinhood fill, a different share count, price or date), where the dates differ but the journal may be right, what couldn't be matched automatically, and, folded away, what isn't compared yet and what agrees. Each item that needs a look says what to check in Robinhood, and each item says the date it leaves the comparison; the line above the list names the window. A fill still waiting in Pending Imports isn't listed again: the summary line counts it ("N more are in 📥 Pending Imports above"), and when the Pending Imports list couldn't be read every fill is listed here instead. Nothing is changed automatically, and a correction that also repairs past account figures isn't built yet. The one action is **"Log This Trade →"** for a Robinhood fill that is in no journal row but was marked Already logged earlier, or shows as logged with no journal row linked to it: tick that you've checked first. It is switched off, and the item says why, when a Pending Imports row above covers the same fill (the item gives that row's reason when its own Log is off), when Robinhood's record for the fill couldn't be found, when the fill's date is after today, or when the fill's date can't be read. On 🏠 Home, one line in the ⚠️ Notices tab of the bottom dock, under the broker-drift notice, points here: a warning when a difference changes share counts, a quieter note when only a price or date differs, a "not checked" note when your journal or Robinhood's fills couldn't be read, and nothing when there is nothing to say (it never says "all clear"). A share-count difference the broker-drift notice already shows isn't counted again; the line points to that notice instead.
 - **Cash Activity** — a trend of dividends, interest, and fees, purely for visibility (it never feeds your Growth/Return numbers above — those stay driven by the deposits/withdrawals you log). Pick **View by** (Monthly / Quarterly / Yearly) and **Range** (Last 12 months / This year / All time); the YTD lines under the chart always cover Jan 1 to today whatever you pick. Bars are signed: dividends and interest earned above zero, **margin interest** and fees below, so a Gold credit never hides that month's margin interest. The broker sync labels margin interest as a "fee"; since your only genuine fee is the annual Gold fee, those charges are counted as margin interest and listed under the chart. The chart pulls from your **SnapTrade broker sync**; your **Robinhood statement** is the source of truth, so upload it via the "📥 Import from Robinhood Statement" expander below the chart (download a CSV from your broker's Statements page) and its rows replace any matching broker-synced ones. A **Realized P&L (trades)** line is overlaid on the same chart, showing how much your closed trades actually made or lost each month — the same avg-cost figure your 📒 Trade Journal's Monthly Realized P&L Trend already shows, so the two never disagree. Hover any month to see dividends, interest, fees, and realized P&L together in one tooltip. A **"📋 Last statement import"** caption shows how current your statement upload is and how many broker-synced events haven't been cross-checked against one yet; a **"⚠️ possible unreconciled duplicate(s)"** expander appears only if the app finds a broker-sync event and a statement event that look like the same real transaction but weren't automatically recognized as one — worth a manual look, never something the app merges or hides on its own.
 
 Setup is a one-time, three-step process shown on the page itself (it needs a free SnapTrade Personal API Key and one Railway environment variable pair — not something done from inside the app in one click). Broker Sync **supplements** the manual habits above — you can still enter cash by hand and log trades manually any time, connected or not.

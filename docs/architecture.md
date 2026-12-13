@@ -252,6 +252,16 @@ python-lab/
     ├── trend_hold.py               Batch A1 (2026-11-30, F-325, G-37 / G-37g): the ONE trend-hold decision for every buy surface (`state_from` → rule A of `entry_regime`, `entry_hold`, `grow_hold`, `apply_to_grow` final pass, `signature`, `failure_line`, `banner`)
     ├── corr_add_unread.py          Batch A1 (2026-11-30, CorrNoneProceeds, G-34 corr_unread leg): a Home add is held when the G-25 or G-26 correlation map couldn't be built (`decide(pair_blocks, cluster_blocks, wired)`)
     ├── market_trend_fetch.py       Batch A1 (2026-11-30): the one trend download (`fetch` raises, `fetch_or_none`) shared by the dock tiles, 🌐 Macro, the app trend hold and the cron (network; not a gate file)
+    ├── stop_proximity.py           R7 C1 (2026-12-12, AtRiskBriefSilent): the ONE "at risk" band, 0 < gap <= `POSITION_AT_RISK_GAP_PCT` (`in_at_risk_band`), shared by Signals, the Brief, the sector card and the lifecycle; `awareness_item` = the WATCH item for a held name in the band whose approaching-stop card was skipped; pure (gate file)
+    ├── pullback_book.py            R7 C2 (2026-12-12): what the EOD pullback email's "~N%" book line was measured on (`state`); a partly priced night keeps the line and adds a caveat; pure (gate file)
+    ├── unpriced_share.py           R7 C3 (2026-12-12, RiskNoPriceShare / UnpricedBookBeta G-06 leg): the unpriced weight estimated from cost (`estimate`, `combined_unmeasured` with the young share, `over_cap`); `beta_fit` blanks the book beta for every G-06 producer when it binds; `disclosure` / `sell_note` for the sell side (survivor beta kept and labelled); pure (gate file)
+    ├── debrief_unprompted.py       R7 C6 (2026-12-12, DebriefEnterNow cause 3): trades made without an app signal, for the weekly Debrief (`unprompted`, `lines`, `prompt_line`); owner-tagged trades never named; an unreadable input says "couldn't check"; pure (gate file)
+    ├── followed_signal.py          R7 C6/C7 (2026-12-12): the one reading of the journal's `followed_signal` text ("yes" / "no" / "discretionary" / NULL) every reader shares (`normalise`); pure (gate file)
+    ├── sell_trigger_prefill.py     R7 C7 (2026-12-12, SellTriggerAutofill): the "why did you sell" text for a manual SELL (`prefill_for`, `signal_seen_for_save`): the active sell call from a fresh `_reduce_calls`, else "Composite: …"; pure (gate file)
+    ├── split_row_notice.py         R7 C8 (2026-12-13): SPLIT-row journal integrity: the persistent "SPLIT row not saved" notice and its retry flashes (`still_missing`, `notice`), and the Rebuild preview's split tick (`preview_split_warnings`, `SPLIT_PREVIEW_RATIO_REL_TOL` / `SPLIT_PREVIEW_FACTORS`); pure (gate file)
+    ├── sector_fund_coverage.py     R7 C9 (2026-12-13, SectorRetsPartial): which requested sector funds a price frame doesn't cover (`sector_fund_coverage`, `missing_fund_sectors`, `attribution_partial_note`); reports coverage only; pure
+    ├── fill_session.py             R7J (2026-12-13): the ONE place a Robinhood fill is dated (`fill_dates`, `fill_dates_for_row`: known fill time → its session, at or after `OVERNIGHT_SESSION_START_ET` the next; fallback → the placement's session plus `AFTER_CLOSE_FILL_EXTRA_SESSIONS`); the Log This Trade prefill (`prefill_date_fields`, `broker_entry_date`, `broker_banner_date_text`); pure (gate file)
+    ├── broker_orders.py            R7J (2026-12-13): parses SnapTrade v1 orders and joins them one-to-one to BUY / SELL activities (`parse_v1_order`, `executed_times_by_txn`; `ORDER_ACTIVITY_PLACED_MATCH_SEC`); None when the orders read failed; pure (gate file)
     ├── risk_off_pool.py            Brief consolidation C2 (2026-11-27): the ONE risk-off trim exclusion for 🏠 Home, the 08:00 email and the forward simulator (`full_exit_names`) and the Brief's same-name reconcile (`settle_brief`) (gate file)
     ├── macro_trim_target.py        Brief consolidation C3 (2026-11-27): which affected holding the macro pre-event trim lands on and its size (`size_trim`, `pick`, `all_covered_why`, `skipped_sentence`) (gate file)
     ├── gate_registry.py            Frozen APPEND-ONLY gate_id → label map (ids the capture half can emit)
@@ -2126,6 +2136,7 @@ CREATE TABLE IF NOT EXISTS snaptrade_pending_imports (
     raw_json         JSONB,
     status           TEXT NOT NULL DEFAULT 'pending',  -- 'pending' | 'logged' | 'dismissed'
     fetched_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    executed_at      TIMESTAMPTZ,                      -- R7J (2026-12-13): Robinhood's fill time (UTC); NULL = unknown
     UNIQUE (snaptrade_txn_id)
 );
 
@@ -2143,6 +2154,8 @@ re-fetch of an overlapping sync window is a true no-op. An earlier version
 used a merge-upsert with `status` hardcoded to `'pending'`, which would have
 silently flipped an already-`'logged'` or `'dismissed'` row back to `'pending'`
 on every re-sync — caught and fixed in the 2026-08-17 review before ship.
+
+**`executed_at` (R7J, 2026-12-13; DDL `docs/sql/snaptrade-pending-imports-executed-at.sql`).** `trade_date` stays the order's PLACEMENT ET date (SnapTrade's activity `trade_date`). The `broker` cron joins Robinhood's orders (`snaptrade_client.get_account_orders`, `broker_orders.executed_times_by_txn`: an exact one-to-one join) and stores the fill time on new rows, and backfills it onto older rows where it is null (`db.set_pending_import_executed_at` updates only `executed_at`, never `status`). Every reader dates a fill through `fill_session.fill_dates` / `fill_dates_for_row` (§ F-244d in requirements). The writer and the loaders retry without the column when PostgREST says it doesn't exist. An orders-read failure leaves `executed_at` NULL and the fill falls back to its placement session.
 
 ### 6.35 `snaptrade_income_events` table
 

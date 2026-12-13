@@ -46,13 +46,19 @@ def _first_event_reason(sectors, reasons) -> str:
     return _GENERIC_EVENT_PHRASE
 
 
-def unknown_reason(label, event_reason: str, *, is_etf: bool = False) -> str:
-    """Why an unknown-sector name is held: true on every path."""
+def unknown_reason(label, event_reason: str, *, is_etf: bool = False,
+                   sector_error: bool = False) -> str:
+    """Why an unknown-sector name is held: true on every path. ``sector_error`` (R7 C11,
+    MacroGap leg 1): the page's sector resolution itself failed, so there was no label to
+    read; that is not "no sector label from the data provider"."""
     if is_etf:
         return (f"an ETF has no single sector in the app's map, so it's held while "
                 f"{event_reason} (the same rule Grow Today uses for ETF picks)")
     if label:
         return (f"sector unknown — “{label}” isn't on the app's sector map, so the "
+                f"macro-event check couldn't run while {event_reason}")
+    if sector_error:
+        return ("sector unknown — the sector couldn't be resolved, so the "
                 f"macro-event check couldn't run while {event_reason}")
     return ("sector unknown — no sector label from the data provider, so the "
             f"macro-event check couldn't run while {event_reason}")
@@ -65,7 +71,7 @@ def unknown_clears_when(*, is_etf: bool = False) -> str:
             "map that the event doesn't affect")
 
 
-def decide(sector, block_map, *, is_etf: bool = False) -> dict:
+def decide(sector, block_map, *, is_etf: bool = False, sector_error: bool = False) -> dict:
     """``{"state", "reason", "event_reason", "label"}``.
 
     state: "unchecked" (the map is missing or malformed), "blocked" (the sector
@@ -73,7 +79,9 @@ def decide(sector, block_map, *, is_etf: bool = False) -> dict:
     or "unknown" (the sector can't be matched against a non-empty block set).
     ``reason`` is the user-facing sentence for unchecked / unknown (None
     otherwise); ``event_reason`` the event text for blocked / unknown; ``label``
-    the raw provider label on the unknown branch (None when there was none)."""
+    the raw provider label on the unknown branch (None when there was none).
+    ``sector_error`` True words an unknown sector with no label as "couldn't be
+    resolved"; it changes only that sentence, never the state."""
     out = {"state": "clear", "reason": None, "event_reason": None, "label": None}
     if block_map is None:
         out.update(state="unchecked", reason=UNCHECKED_NO_MAP)
@@ -110,7 +118,7 @@ def decide(sector, block_map, *, is_etf: bool = False) -> dict:
         return out
     ev = _first_event_reason(sectors, reasons)
     out.update(state="unknown", event_reason=ev, label=label,
-               reason=unknown_reason(label, ev))
+               reason=unknown_reason(label, ev, sector_error=sector_error))
     return out
 
 

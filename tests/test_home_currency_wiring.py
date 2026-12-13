@@ -153,7 +153,9 @@ def test_republisher_stamps_inside_its_atomic_block():
     assert "home_currency.snapshot_stamp(" not in src
     assert "st.session_state.pop('_snapshot_expired_from', None)" in src
     # the stamp is assigned next to the atomic-commit writes, before the epoch bump
-    assert src.index("republish_stamp") < src.index("_bump_coord_epoch()")
+    # R7 C11: the outage branch also bumps (before its return), so "the bump" is the
+    # first one AFTER the stamp: the success path's, not the outage branch's.
+    assert "_bump_coord_epoch()" in src[src.index("republish_stamp"):]
     assert src.index("republish_stamp") > src.index("st.session_state['_portfolio_value']")
 
 

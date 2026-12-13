@@ -87,6 +87,38 @@ def build_opinion(
     }
 
 
+# R7 C11 JudgeOpinionsPartialFresh: the witnesses Home builds, by the `source` the Judge
+# prints. The concentration witness is built and saved on its own; the other five are
+# built and saved as ONE batch, so an exception in the batch drops all five.
+CONCENTRATION_WITNESS = "concentration_gate"
+BATCH_WITNESSES = (
+    "fragility_gauge", "exit_advisor", "composite_score",
+    "scanner_momentum", "verdict_reconciliation",
+)
+
+
+def record_capture_failure(failed, witnesses) -> list:
+    """The `_judgment_capture_failed` list after `witnesses` failed to capture: the old
+    entries (None reads as empty), then each new witness once, in order. Returns a new
+    list; the input is never mutated."""
+    out = list(failed) if failed else []
+    for w in witnesses:
+        if w not in out:
+            out.append(w)
+    return out
+
+
+def capture_failed_note(failed, *, verdict_shown: bool = True):
+    """The sentence The Judge shows when a witness failed to build or save this run, or
+    None when none did (or the list is unpublished). `verdict_shown` False (no opinions
+    at all, so no verdict below) drops the "leaves them out" sentence. Plain text: no
+    HTML, no `$`."""
+    if not failed:
+        return None
+    head = f"This run couldn't capture: {', '.join(failed)}."
+    return f"{head} The verdict below leaves them out." if verdict_shown else head
+
+
 def is_protective(dimension: str) -> bool:
     return dimension in PROTECTIVE_DIMENSIONS
 

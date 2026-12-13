@@ -292,6 +292,15 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "start of each Home run); 🧑‍⚖️ The Judge synthesizes and audits "
                "them, so after a logged trade it would grade the pre-trade book",
     },
+    # R7 C11 JudgeOpinionsPartialFresh: the witnesses whose build or save failed this Home
+    # build (reset to [] with the opinions list each run). Same producer, tier and
+    # surface as `_judgment_opinions_today`: it says which witnesses that list lacks.
+    "_judgment_capture_failed": {
+        "producer": "home", "tier": TIER_DECISION,
+        "why": "the witnesses whose opinion build or save failed this Home build, so 🧑‍⚖️ The "
+               "Judge can say its verdict leaves them out rather than read a partial "
+               "set as complete (reset at the start of each Home run)",
+    },
 }
 
 FRESH, STALE, ABSENT = "fresh", "stale", "absent"
@@ -491,6 +500,7 @@ _DIMENSION_LABELS = {
     "_n_warning_cache": "portfolio alerts",
     "_earnings_posture_alerts_cache": "earnings alerts",
     "_judgment_opinions_today": "Judge opinions",
+    "_judgment_capture_failed": "Judge opinions",
 }
 
 
@@ -581,7 +591,7 @@ SURFACE_KEYS: dict[str, tuple] = {
               "_home_synth_cache"),
     # `_judgment_opinions_today` added with R3 RegistryGaps: The Judge reads the
     # list Home's witnesses built (app.py ~15942) and synthesizes / audits it.
-    "judge": ("_reduce_calls", "_judgment_opinions_today"),
+    "judge": ("_reduce_calls", "_judgment_opinions_today", "_judgment_capture_failed"),
     "tj":    ("_acct_gate_cache", "_actions_cache", "_grow_composites", "_highbeta_share",
               "_port_risk_cache", "_wl_held_cache", "_home_synth_cache"),
     "tr":    (),

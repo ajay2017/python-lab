@@ -41,6 +41,8 @@ _CHECK_ERRORED = "the check failed with an error, so this day couldn't be checke
 
 _NO_REASON = "the reason wasn't recorded"
 
+_PERIOD_PREFIX = "Left out of this period's account figures: "
+
 # Presentation cap on the date list of the "left out" line (display only).
 _MAX_DATES_SHOWN = 6
 
@@ -131,7 +133,45 @@ def excluded_line(excluded, period_start, period_end):
     if not groups:
         return None
     parts = [f"{_dates_text(ds)} — {reason or _NO_REASON}" for reason, ds in groups.items()]
-    return "Left out of this period's account figures: " + "; ".join(parts) + "."
+    return _PERIOD_PREFIX + "; ".join(parts) + "."
+
+
+_ALL_PREFIX = "Left out of these account figures: "
+
+
+def excluded_line_all(excluded):
+    """`excluded_line` over the whole span of the excluded rows themselves, for the
+    readers that have no period of their own (R7 C11 N1-Readers: the Account leverage
+    chart and Summary's giveback disclosure read the whole history). The same grouping
+    as `excluded_line` with a period-free prefix ("Left out of these account figures:").
+    None when nothing was excluded (or no excluded row has a readable date)."""
+    ds = [d for d in (_parse_date(x.get("snapshot_date")) for x in excluded or [])
+          if d is not None]
+    if not ds:
+        return None
+    line = excluded_line(excluded, min(ds), max(ds))
+    if line is None:
+        return None
+    return _ALL_PREFIX + line[len(_PERIOD_PREFIX):]
+
+
+def giveback_snapshots(masked_df, excluded):
+    """The frame Summary's leverage-giveback reads. A masked frame in which every row was
+    left out because the journal couldn't be read (no row keeps a usable `net_equity`, and
+    every excluded reason is the unreadable-journal one) is None, so the giveback says it
+    "couldn't be loaded ... not evaluated" instead of counting "0 settled days on record".
+    Anything else, including rows left out for a mismatch, is returned unchanged."""
+    if masked_df is None or not excluded:
+        return masked_df
+    if any(x.get("reason") != _JOURNAL_UNREADABLE for x in excluded):
+        return masked_df
+    try:
+        if "net_equity" in masked_df.columns and \
+                pd.to_numeric(masked_df["net_equity"], errors="coerce").notna().any():
+            return masked_df
+    except Exception:  # noqa: BLE001 -- an unreadable frame is left as the caller's
+        return masked_df
+    return None
 
 
 # -- wording for the sites that would otherwise read a masked row as missing (C6b) -----
