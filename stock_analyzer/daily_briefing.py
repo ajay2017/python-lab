@@ -115,6 +115,7 @@ from stock_analyzer import held_news_check
 from stock_analyzer import act_sell_cover
 from stock_analyzer import risk_off_pool
 from stock_analyzer import sell_card_owner
+from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import macro_trim_target
 from stock_analyzer import held_trim_owner
 from stock_analyzer import brief_trim_merge
@@ -3510,6 +3511,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     now_et (StopBreachNextOpenInSession): the clock the stop-breach card's timing is decided
     at (`stop_breach_timing`); None reads `market_time.now_et()`. The card's `kind` stays
     "stop_breach" in every case; only its action / directive / trigger wording change.
+
+    B1 (`conditional_exit`): a stop that is below only on today's live price with the last close
+    above it ("watch the close") sells nothing today. When the same name has a definite sell
+    (deterioration EXIT > Sell > deterioration TRIM) that card owns the name and carries the
+    stop's sentence (`stop_watch`, appended to `trigger`); the stop card is dropped
+    (`conditional_exit.fold`, after section 2.5). A conditional stop with no such owner keeps its
+    own card.
     """
     items: list[dict] = []
     _now = now_et if now_et is not None else _market_time.now_et()
@@ -3549,7 +3557,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     # EXIT-tier name builds no card here; section 2.5 builds the EXIT card and the Sell
     # reason rides on it (`_sell_riders`, `sell_also`). A split-flagged name has no
     # deterioration payload (withheld upstream), so its Sell still shows.
+    # B1 (conditional_exit): a stop that is below only on today's live price, with the last
+    # close above it ("watch the close"), sells nothing today. It qualifies `breached` for
+    # `owner_kind` and is ignored by the same-name guards below, so a definite sell owns the name
+    # and `conditional_exit.fold` (after section 2.5) carries the stop's sentence on that card.
+    _cond_now = conditional_exit.conditional_tickers(items)
     _breached_now = {str(i["ticker"]).upper() for i in items if i.get("kind") == "stop_breach"}
+    _definite_now = _breached_now - _cond_now
     _exit_tier = sell_card_owner.exit_tier_tickers(deterioration)
     _sell_riders: dict[str, dict] = {}
     _sell_tickers: set[str] = set()
@@ -3559,11 +3573,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             continue
         _tk_up = str(row["Ticker"]).upper()
         _sell_tickers.add(_tk_up)
-        if row["Ticker"] in {i["ticker"] for i in items}:
+        if row["Ticker"] in {i["ticker"] for i in items
+                             if not conditional_exit.is_conditional(i)}:
             continue
         _owner = sell_card_owner.owner_kind(
             breached=_tk_up in _breached_now, sell_signal=True,
-            det_tier="EXIT" if _tk_up in _exit_tier else None)
+            det_tier="EXIT" if _tk_up in _exit_tier else None,
+            breach_conditional=_tk_up in _cond_now and _tk_up not in _definite_now)
         if _owner != "sell_signal":
             _rider = sell_card_owner.sell_rider(sig, _f(row.get("Score"), None))
             if _rider is not None:
@@ -3582,7 +3598,12 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                 f"Composite score {composite_score_text(_f(row.get('Score')))}/100 in the Sell zone. "
                 f"P&L {_f(row.get('P&L (%)')):+.1f}%, weight {_f(row.get('Weight (%)')):.1f}%."
             ),
-            "trigger": f"Confirm {_act_window.act_by_phrase(_market_time.now_et())}; if price is also below stop, exit fully.",
+            # A conditional stop on this name rides on the card as the folded rider (it sells
+            # nothing today), so the card does not also say "exit fully".
+            "trigger": (f"Confirm {_act_window.act_by_phrase(_market_time.now_et())}."
+                        if _tk_up in _cond_now and _tk_up not in _definite_now
+                        else f"Confirm {_act_window.act_by_phrase(_market_time.now_et())}; "
+                             "if price is also below stop, exit fully."),
             "weight":  _f(row.get("Weight (%)")),
             "pnl_pct": _f(row.get("P&L (%)")),
         })
@@ -3594,7 +3615,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     # already added above wins (single-surface), so skip a ticker already present;
     # the one exception is the EXIT tier, which outranks a Sell (section 2 built no
     # Sell card for it), so the EXIT card is built here and carries the Sell as a rider.
-    _existing = {i["ticker"] for i in items}
+    _existing = {i["ticker"] for i in items if not conditional_exit.is_conditional(i)}
     for d in (deterioration or []):
         if d.get("tier") not in ("TRIM", "EXIT"):
             continue
@@ -3604,7 +3625,8 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
         _d_kind = "deterioration_exit" if d["tier"] == "EXIT" else "deterioration_trim"
         if sell_card_owner.owner_kind(
                 breached=_d_up in _breached_now, sell_signal=_d_up in _sell_tickers,
-                det_tier=d["tier"]) != _d_kind:
+                det_tier=d["tier"],
+                breach_conditional=_d_up in _cond_now and _d_up not in _definite_now) != _d_kind:
             continue
         _is_exit = d["tier"] == "EXIT"
         _pnl = d.get("pnl_pct") or 0.0
@@ -3707,6 +3729,14 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             # ({signal, score}), present only when the name also reads Sell.
             **({"sell_also": _rider} if _rider is not None else {}),
         })
+
+    # 2.55 — B1 fold: a conditional ("watch the close") stop whose name has a definite
+    # same-name sell (deterioration EXIT > Sell > deterioration TRIM) is dropped and its one
+    # sentence rides on that card (`stop_watch`, appended to `trigger`). A conditional stop with
+    # no such owner keeps its own card. Runs here, before every later reader of `items`
+    # (critical news, macro, risk, `_consolidate_act_today`) and so before the Brief's
+    # risk-off / consolidation / cover readers of the Act list.
+    items = conditional_exit.fold(items)
 
     # 2.6 — Pre-Commitment Enforcement (docs/plans/premortem-enforcement.md):
     # a fired pre-commitment trigger is a genuinely DIFFERENT reason from the

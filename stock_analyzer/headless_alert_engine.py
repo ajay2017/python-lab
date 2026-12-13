@@ -27,6 +27,7 @@ from stock_analyzer import db
 from stock_analyzer import broker_qty_check
 from stock_analyzer import broker_sync
 from stock_analyzer import sell_card_owner
+from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import exit_advisor
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import risk_off_check as _risk_off_check
@@ -598,7 +599,7 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         t = str(row.get("Ticker", "")).upper()
         shares = _trim_sizing.exact_shares(row)
         _bt = _stop_breach_timing.decide_for_row(row, _now)
-        alerts.append({
+        _stop_alert = {
             "kind": "stop_breach", "ticker": t, "action": _stop_breach_timing.action(_bt),
             # EmailStopNoRecheck: states the live re-check (🏠 Home resolves a breach above
             # stop + STOP_RECOVERY_MARGIN_PCT); an unsized / unknown-stop alert keeps the old text.
@@ -613,8 +614,13 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             # Additive (protective-email Batch 1): the re-send decision's size, and the
             # gap the 09:45 exit box re-checks against `util.stop_recovery_state`.
             "shares": shares if shares and shares > 0 else None, "gap_pct": gap,
-        })
-        reduced.add(t)
+        }
+        alerts.append(_stop_alert)
+        # B1: a conditional ("watch the close") stop sells nothing today, so it does not
+        # claim the name: a deterioration EXIT on it is still built below and `fold` carries
+        # the stop's sentence on that card.
+        if not conditional_exit.is_conditional(_stop_alert):
+            reduced.add(t)
 
     # 1b. Split-safety gate (D1): a ticker whose stored avg_cost is currently
     # unreliable (an unaccounted split) can have classify_deterioration_tier's
@@ -750,6 +756,14 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             "shares": None,   # the directive prints no share count
         })
         reduced.add(t)
+
+    # B1 fold (the Brief's `_act_today` runs the same function at the same point): a conditional
+    # stop whose name has a deterioration EXIT alert is dropped and its sentence rides on the
+    # EXIT alert (`stop_watch`, appended to `trigger`). It runs before the risk-off step, so the
+    # email and Home name the same top-beta names. This engine has no Sell / TRIM alert kinds, so a
+    # conditional stop on a Sell-only or TRIM-only name stays its own stop alert here (named
+    # residual, docs/plans/b1-conditional-exit.md).
+    alerts = conditional_exit.fold(alerts)
 
     # 3. Risk-off de-risk (lowest priority). Brief consolidation C2: the exclusion is
     # the ONE shared rule Home uses (`risk_off_pool.full_exit_names`: a stop breach or
