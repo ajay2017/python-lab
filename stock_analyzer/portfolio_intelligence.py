@@ -381,7 +381,7 @@ def risk_budget(
             return _empty()
 
         prices = pd.DataFrame(counted).dropna()
-        returns = prices.pct_change().dropna()
+        returns = prices.pct_change(fill_method=None).dropna()
         if returns.empty or returns.shape[1] < 2:
             return _empty()
 
@@ -535,7 +535,7 @@ def factor_tilt(
         for ticker, data in held_data.items():
             hist = data.get("df") if data.get("df") is not None else data.get("history")
             if hist is not None and not hist.empty and "Close" in hist.columns:
-                rets = _to_tz_naive(hist["Close"].pct_change().dropna())
+                rets = _to_tz_naive(hist["Close"].pct_change(fill_method=None).dropna())
                 if len(rets) >= 2:
                     ticker_rets[ticker] = rets
 

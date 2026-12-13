@@ -471,7 +471,7 @@ def fetch_stress_window_returns(
         return None
 
     prices = pd.DataFrame(closes)
-    returns = prices.pct_change().dropna()
+    returns = prices.pct_change(fill_method=None).dropna()
     if returns.empty:
         return None
     return returns

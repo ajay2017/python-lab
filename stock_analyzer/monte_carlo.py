@@ -88,7 +88,7 @@ def build_return_matrix(
         return pd.DataFrame(), excluded
 
     prices = pd.DataFrame(series).dropna()
-    returns = prices.pct_change().dropna()
+    returns = prices.pct_change(fill_method=None).dropna()
     return returns, excluded
 
 

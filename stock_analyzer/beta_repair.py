@@ -295,8 +295,8 @@ def aligned_beta(
     if candidate_close is None or spy_close is None or on_index is None:
         return None, 0
     try:
-        cand_ret = _to_tz_naive(pd.Series(candidate_close)).pct_change().dropna()
-        spy_ret  = _to_tz_naive(pd.Series(spy_close)).pct_change().dropna()
+        cand_ret = _to_tz_naive(pd.Series(candidate_close)).pct_change(fill_method=None).dropna()
+        spy_ret  = _to_tz_naive(pd.Series(spy_close)).pct_change(fill_method=None).dropna()
 
         # Index-only tz normalization -- deliberately NOT routed through
         # _to_tz_naive, which calls .dropna() on its input Series; an

@@ -77,6 +77,14 @@ Rules (each an AST signature, low false-positive by design):
       This rule currently baselines at ZERO, so any hit is a real finding.
       Memory `feedback_pandas_mixed_tz_parsing`.
 
+  PCT_CHANGE_FILL_DEFAULT    — a `.pct_change(...)` call with no `fill_method=`
+      keyword. pandas 2.x (production / CI, 2.3.3) defaults to `fill_method="pad"`,
+      forward-filling a NaN close into a fake 0.0 return; pandas 3 (the dev
+      laptop) defaults to no fill. The implicit default made `beta_vs_market`
+      count one more return than `risk_window.book_returns` on prod only
+      (register row CiRiskWindowStack). Pass `fill_method=None` explicitly.
+      Baselines at ZERO.
+
   SENTINEL_BARE_TRUTHINESS — `_v = st.session_state.get("<coordination key>")`
       (no default) followed by a bare `if _v:` / `if not _v:` on that name. This is
       the SAME offline-sentinel collapse as the rule above, in the one form that
@@ -757,6 +765,25 @@ class _Visitor(ast.NodeVisitor):
             # broad rule would bury the signal.
             if "traded_at" in self._seg(node):
                 self.hits.append(("MIXED_TZ_PARSE", self._seg(node)))
+        # PCT_CHANGE_FILL_DEFAULT — `.pct_change(...)` without an explicit
+        # `fill_method=` keyword. pandas 2.x defaults to fill_method="pad", which
+        # forward-fills a NaN close into a fake 0.0 return (and spans an interior
+        # gap); pandas 3 defaults to no fill. Production/CI run 2.3.3, the dev
+        # laptop runs 3.x, so an implicit default gives different returns (and a
+        # different beta / correlation / volatility) on the two. Pass
+        # `fill_method=None` (the pandas-3 behaviour) everywhere. Only a literal
+        # `fill_method=None` passes: `fill_method="pad"` pads on 2.x exactly like
+        # the default and raises ValueError on pandas 3. Blind spots (accepted;
+        # no repo code uses them): `getattr(df, "pct_change")()`, a method
+        # reference such as `df.apply(pd.Series.pct_change)`, and `scripts/`,
+        # which TARGETS does not scan.
+        if _fn == "pct_change" and not any(
+            kw.arg == "fill_method"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is None
+            for kw in node.keywords
+        ):
+            self.hits.append(("PCT_CHANGE_FILL_DEFAULT", self._seg(node)))
         # `datetime.now().astimezone()` is tz-AWARE — the .astimezone() supplies
         # the offset, and aware-minus-aware arithmetic is correct regardless of
         # which zone each side carries. This visitor reaches the OUTER
@@ -1046,6 +1073,9 @@ def main() -> int:
             "(f\"\\\\${x:,.0f}\"). st.metric needs no escape.\n"
             "  HTML_LITERAL_BOLD         → a literal `**bold**` in an unsafe_allow_html string that starts with a block tag (<div, <p, ...) prints "
             "the asterisks. Wrap the text in _md_bold(...) (stock_analyzer.util.md_bold_to_html).\n"
+            "  PCT_CHANGE_FILL_DEFAULT   → pass fill_method=None to pct_change(): pandas 2.x (prod/CI) "
+            "forward-fills a NaN close into a fake 0.0 return, pandas 3 (dev laptop) does not. "
+            "This rule baselines at ZERO; do NOT --init past it.\n"
             "If an instance is genuinely acceptable, regenerate the baseline "
             "deliberately: python scripts/check_antipatterns.py --init\n"
         )

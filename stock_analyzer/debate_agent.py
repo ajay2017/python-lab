@@ -246,14 +246,14 @@ def build_entry_corpus(ticker, grow_candidate_row, grow_bundle, spy_close_series
         pass
 
     try:
-        _m5 = float(grow_bundle["history"]["Close"].pct_change(5).iloc[-1] * 100)
+        _m5 = float(grow_bundle["history"]["Close"].dropna().pct_change(5, fill_method=None).iloc[-1] * 100)
         if math.isfinite(_m5):
             corpus["momentum_5d_pct"] = round(_m5, 1)
     except Exception:
         pass
 
     try:
-        _m20 = float(grow_bundle["history"]["Close"].pct_change(20).iloc[-1] * 100)
+        _m20 = float(grow_bundle["history"]["Close"].dropna().pct_change(20, fill_method=None).iloc[-1] * 100)
         if math.isfinite(_m20):
             corpus["momentum_20d_pct"] = round(_m20, 1)
     except Exception:
@@ -382,7 +382,7 @@ def build_exit_corpus(ticker, port_df_row, held_data_bundle, erosion_cache_row,
 
     try:
         if _hist is not None and not _hist.empty and "Close" in _hist.columns:
-            _m5 = float(_hist["Close"].pct_change(5).iloc[-1] * 100)
+            _m5 = float(_hist["Close"].dropna().pct_change(5, fill_method=None).iloc[-1] * 100)
             if math.isfinite(_m5):
                 corpus["momentum_5d_pct"] = round(_m5, 1)
     except Exception:
@@ -390,7 +390,7 @@ def build_exit_corpus(ticker, port_df_row, held_data_bundle, erosion_cache_row,
 
     try:
         if _hist is not None and not _hist.empty and "Close" in _hist.columns:
-            _m20 = float(_hist["Close"].pct_change(20).iloc[-1] * 100)
+            _m20 = float(_hist["Close"].dropna().pct_change(20, fill_method=None).iloc[-1] * 100)
             if math.isfinite(_m20):
                 corpus["momentum_20d_pct"] = round(_m20, 1)
     except Exception:

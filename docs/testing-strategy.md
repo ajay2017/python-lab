@@ -135,7 +135,10 @@ pytest tests/ -v
   runs `scripts/check_antipatterns.py` and **blocks** (exit 2) if a change
   introduces a NEW instance of a bug-class our audits keep re-finding
   (offline-sentinel collapse `.get(...) or []`, dynamic `unsafe_allow_html`,
-  naive `utcnow()`/`date.today()`). It is baseline-gated
+  naive `utcnow()`/`date.today()`, and since 2026-12-13 `PCT_CHANGE_FILL_DEFAULT`:
+  a `pct_change(...)` without a literal `fill_method=None`, because pandas 2.x
+  (production and CI) pads a missing close into a fake 0.0 return while the
+  laptop's pandas 3 does not). It is baseline-gated
   (`scripts/antipattern_baseline.json`), so the existing tail passes and only
   new instances fail. Fix at the source (see the shared helpers
   `stock_analyzer/util.py` `get_or_offline`/`safe_html` and

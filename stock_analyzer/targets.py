@@ -99,7 +99,7 @@ def compute_price_targets(
     nearest_resistance = sr["nearest_resistance"]
 
     # Momentum-based upside: 6-month price trend extrapolated
-    returns_6m = df["Close"].pct_change().dropna()
+    returns_6m = df["Close"].pct_change(fill_method=None).dropna()
     monthly_drift = float(returns_6m.mean()) * 21  # ~1 month forward
     momentum_target = round(current_price * (1 + monthly_drift * 3), 2)  # 3-month projection
 

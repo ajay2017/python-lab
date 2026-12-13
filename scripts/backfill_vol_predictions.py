@@ -83,7 +83,7 @@ def _backfill_ticker(ticker: str) -> tuple[int, str | None]:
         return 0, "no price history returned"
 
     closes = hist["Close"].dropna()
-    returns = closes.pct_change().dropna()
+    returns = closes.pct_change(fill_method=None).dropna()
     n = len(returns)
     if n <= VOL_FORECAST_HORIZON_DAYS:
         return 0, f"insufficient history ({n} return obs)"

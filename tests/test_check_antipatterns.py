@@ -183,6 +183,40 @@ class TestDateMath:
         assert "NAIVE_UTCNOW" not in r and "NAIVE_DATE_TODAY" not in r
 
 
+class TestPctChangeFillDefault:
+    """CiRiskWindowStack: pandas 2.x pads a NaN close into a fake 0.0 return,
+    pandas 3 does not; an implicit pct_change() default differs prod vs laptop."""
+
+    @pytest.mark.parametrize("code", [
+        "r = df['Close'].pct_change()",
+        "r = df['Close'].pct_change().dropna()",
+        "m = hist['Close'].pct_change(5).iloc[-1]",
+        "r = prices.pct_change(periods=20)",
+        # 'pad' pads on pandas 2.x like the default and raises on pandas 3.
+        "r = prices.pct_change(fill_method='pad')",
+        "r = prices.pct_change(fill_method=method)",
+    ])
+    def test_flags_implicit_fill(self, code):
+        assert "PCT_CHANGE_FILL_DEFAULT" in _rules(code)
+
+    @pytest.mark.parametrize("code", [
+        "r = df['Close'].pct_change(fill_method=None)",
+        "m = hist['Close'].dropna().pct_change(5, fill_method=None).iloc[-1]",
+        "r = df.diff()",
+    ])
+    def test_ignores_explicit_fill(self, code):
+        assert "PCT_CHANGE_FILL_DEFAULT" not in _rules(code)
+
+    @_REAL_REPO_GROUP
+    def test_real_repo_has_zero_instances(self):
+        # Baselines at ZERO: any hit in the scanned paths is a real finding.
+        hits = [
+            (rel, seg) for rel, ctr in _real_scan().items()
+            for (rule, seg) in ctr if rule == "PCT_CHANGE_FILL_DEFAULT"
+        ]
+        assert hits == []
+
+
 class TestBaselineRoundTrip:
     def test_serialize_load_round_trip(self, tmp_path, monkeypatch):
         scanned = {"a.py": Counter({("NAIVE_UTCNOW", "datetime.utcnow()"): 2})}

@@ -68,7 +68,7 @@ def _pair_returns(a: pd.Series, b: pd.Series):
     if len(shared) < 2:
         return None
     pa, pb = a.loc[shared], b.loc[shared]
-    return pa.pct_change().iloc[1:], pb.pct_change().iloc[1:]
+    return pa.pct_change(fill_method=None).iloc[1:], pb.pct_change(fill_method=None).iloc[1:]
 
 
 def _corr(x: pd.Series, y: pd.Series) -> float:
@@ -83,10 +83,10 @@ def _matrix(counted: dict) -> pd.DataFrame:
         # Every counted holding on the same dates: the old listwise builder
         # exactly (same calls), so an aligned book changes by not a digit.
         prices = pd.DataFrame(counted)
-        returns = prices.pct_change().dropna()
+        returns = prices.pct_change(fill_method=None).dropna()
         return returns.corr().round(3)
     out = pd.DataFrame(float("nan"), index=names, columns=names)
-    own = {t: counted[t].pct_change().iloc[1:] for t in names}
+    own = {t: counted[t].pct_change(fill_method=None).iloc[1:] for t in names}
     for t in names:
         out.loc[t, t] = _corr(own[t], own[t])   # NaN = zero variance (flat), as before
     for a, b in itertools.combinations(names, 2):

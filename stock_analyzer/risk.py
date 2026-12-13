@@ -329,7 +329,7 @@ def capital_equivalent_risk(
 
 
 def sharpe_ratio(df: pd.DataFrame, risk_free_annual: float = 0.045) -> float:
-    returns = df["Close"].pct_change().dropna()
+    returns = df["Close"].pct_change(fill_method=None).dropna()
     rf_daily = risk_free_annual / 252
     excess = returns - rf_daily
     std = excess.std()
@@ -339,7 +339,7 @@ def sharpe_ratio(df: pd.DataFrame, risk_free_annual: float = 0.045) -> float:
 
 
 def sortino_ratio(df: pd.DataFrame, risk_free_annual: float = 0.045) -> float:
-    returns = df["Close"].pct_change().dropna()
+    returns = df["Close"].pct_change(fill_method=None).dropna()
     rf_daily = risk_free_annual / 252
     excess = returns - rf_daily
     downside = excess[excess < 0]
@@ -361,13 +361,13 @@ def max_drawdown_pct(df: pd.DataFrame) -> float:
 
 def var_95_daily(df: pd.DataFrame) -> float:
     """One-day 95% VaR as % of position value (negative = loss)."""
-    returns = df["Close"].pct_change().dropna()
+    returns = df["Close"].pct_change(fill_method=None).dropna()
     return round(float(np.percentile(returns, 5) * 100), 2)
 
 
 def beta_vs_market(df: pd.DataFrame, market_df: pd.DataFrame) -> float | None:
-    stock_ret = df["Close"].pct_change().dropna()
-    mkt_ret = market_df["Close"].pct_change().dropna()
+    stock_ret = df["Close"].pct_change(fill_method=None).dropna()
+    mkt_ret = market_df["Close"].pct_change(fill_method=None).dropna()
     combined = pd.concat([stock_ret, mkt_ret], axis=1, keys=["s", "m"]).dropna()
     if len(combined) < BETA_MIN_RETURNS:
         return None
@@ -385,8 +385,8 @@ def pearson_corr_vs_benchmark(df: pd.DataFrame, benchmark_df: pd.DataFrame) -> f
     correlation is the −1..+1 co-movement coefficient (direction + strength).
     Both require ≥20 overlapping trading days; returns None when unavailable.
     """
-    stock_ret = df["Close"].pct_change().dropna()
-    bench_ret = benchmark_df["Close"].pct_change().dropna()
+    stock_ret = df["Close"].pct_change(fill_method=None).dropna()
+    bench_ret = benchmark_df["Close"].pct_change(fill_method=None).dropna()
     combined = pd.concat([stock_ret, bench_ret], axis=1, keys=["s", "b"]).dropna()
     if len(combined) < BETA_MIN_RETURNS:
         return None
@@ -565,7 +565,7 @@ def compute_portfolio_risk_metrics(
         # series, so an intraday-stamped or tz-shifted bar still joins its day.
         spy_closes = risk_window.session_closes(spy_df)
         if spy_closes is not None:
-            spy_ret = spy_closes.pct_change().dropna()
+            spy_ret = spy_closes.pct_change(fill_method=None).dropna()
             combined = pd.concat([port_returns, spy_ret], axis=1, keys=["port", "spy"]).dropna()
             if len(combined) >= BETA_MIN_RETURNS:
                 cov_val = combined.cov().loc["port", "spy"]

@@ -1972,7 +1972,7 @@ def correlation_to_portfolio(
         return None
     try:
         cand = _to_tz_naive(pd.Series(candidate_close))
-        cand_ret = cand.pct_change().dropna()
+        cand_ret = cand.pct_change(fill_method=None).dropna()
         book_ret = _to_tz_naive(pd.Series(port_returns))
         joined = pd.concat([cand_ret, book_ret], axis=1, join="inner").dropna()
         if len(joined) < max(2, min_overlap):

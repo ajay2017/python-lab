@@ -5693,7 +5693,7 @@ def _fetch_factor_etf_returns_ok() -> dict:
             col = close[etf].dropna()
             if len(col) < 2:
                 continue
-            out[label] = col.pct_change().dropna().tail(FACTOR_TILT_WINDOW_DAYS)
+            out[label] = col.pct_change(fill_method=None).dropna().tail(FACTOR_TILT_WINDOW_DAYS)
         except Exception:
             continue
     if not out:
@@ -31872,7 +31872,7 @@ elif page == "📈 Analysis":
                 rc1, rc2 = st.columns(2)
                 with rc1:
                     with st.expander("Return Distribution"):
-                        rets = df["Close"].pct_change().dropna() * 100
+                        rets = df["Close"].pct_change(fill_method=None).dropna() * 100
                         hfig = go.Figure(go.Histogram(
                             x=rets, nbinsx=40, marker_color="#4a9eff", opacity=0.75,
                         ))

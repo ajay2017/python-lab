@@ -2311,7 +2311,7 @@ def _write_live_vol_predictions(now_et, payload: dict, regime_tag: str | None,
         if df is None or getattr(df, "empty", True) or "Close" not in df.columns:
             continue
         closes = df["Close"].dropna()
-        rets = closes.pct_change().dropna()
+        rets = closes.pct_change(fill_method=None).dropna()
         if rets.empty:
             continue
         returns_by_ticker[t] = rets
@@ -2467,7 +2467,7 @@ def _mature_vol_predictions(now_et) -> dict:
             # scoring one fewer trading day than the stated horizon. Mirrors
             # the same full-series-then-slice order _write_live_vol_predictions
             # already uses for its baseline.
-            rets_full = closes.pct_change().dropna()
+            rets_full = closes.pct_change(fill_method=None).dropna()
             idx_dates = pd.to_datetime(rets_full.index).date
             # Cap the upper edge to exactly `horizon_int` forward returns —
             # NOT to `today`. If a cron slot gets skipped (this project has
