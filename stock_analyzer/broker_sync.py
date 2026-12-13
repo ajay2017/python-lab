@@ -55,6 +55,7 @@ from stock_analyzer.constants import (
     INCOME_EVENT_DEDUP_DATE_TOL_DAYS,
 )
 from stock_analyzer import asset_type
+from stock_analyzer import fill_session
 from stock_analyzer import sync_timing
 from stock_analyzer import trade_time
 from stock_analyzer.daily_pnl import _is_split
@@ -344,9 +345,11 @@ def _activity_date(txn: dict):
 
 
 def _trade_activity_et_date(txn: dict):
-    """The trade date of a BUY/SELL activity: the ET calendar date of the fill.
+    """The ET calendar date of a BUY/SELL activity's `trade_date`, which is the
+    order's PLACEMENT time, not the fill (R7J, probe 2026-12-13; the real fill time
+    comes from the orders feed, see `classify_transactions`' `executed_by_txn`).
 
-    A fill after 20:00 EDT (00:00 UTC) carries the NEXT day's UTC date, which
+    A placement after 20:00 EDT (00:00 UTC) carries the NEXT day's UTC date, which
     broke the Tier-2 content match against a journal row dated in ET (HoldDup).
     A value that is exactly 00:00:00.000000 UTC is a bare date SnapTrade meant
     as that calendar day (same rule as `trade_time.is_midnight_utc`), so it
@@ -364,6 +367,7 @@ def classify_transactions(
     rh_txns: list[dict] | None,
     existing_trades: pd.DataFrame,
     existing_income_events: "list[dict] | None" = None,
+    executed_by_txn: "dict | None" = None,
 ) -> dict | None:
     """Classify raw SnapTrade activities into pending-import / income-event /
     cash-flow buckets, applying the two-tier dedup against `existing_trades`.
@@ -383,14 +387,27 @@ def classify_transactions(
         Optional and backward-compatible: omitting it (None, the default)
         disables that dedup rather than raising — callers that haven't been
         updated to pass it yet keep working exactly as before.
+    executed_by_txn : dict | None
+        R7J: `{activity id (text): execution time}` from
+        `broker_orders.executed_times_by_txn` (aware UTC datetimes or ISO text).
+        None (the default, and what the caller passes when the orders read failed)
+        gives exactly the pre-R7J output: the Tier-2 key is the placement ET date
+        and `new_pending` rows carry no `executed_at` key. A dict (even an empty
+        one) adds `executed_at` (UTC ISO or None) to every `new_pending` row, and an
+        activity with a trusted execution time (`fill_session.fill_dates`, basis
+        "executed") is keyed on its fill date instead of its placement date.
 
     Returns
     -------
     None when `rh_txns` is None. Otherwise a dict:
         new_pending             : [{snaptrade_txn_id, ticker, action, shares,
-                                     price, trade_date, raw_json}, ...]
+                                     price, trade_date, raw_json[, executed_at]}, ...]
                                    BUY/SELL activities with no existing match —
                                    candidates for snaptrade_pending_imports.
+                                   `trade_date` stays the ET date of the order's
+                                   PLACEMENT; `executed_at` (only when
+                                   `executed_by_txn` was passed) is the UTC ISO
+                                   execution time or None (unknown).
         backfill_broker_txn_id  : [{trade_id, broker_txn_id}, ...]
                                    BUY/SELL activities that content-match an
                                    existing trades row lacking broker_txn_id
@@ -427,10 +444,12 @@ def classify_transactions(
                                    import row for them. Tier-2 backfills are in
                                    `backfill_broker_txn_id`.
 
-    BUY/SELL dates are the ET calendar date of the fill
-    (`_trade_activity_et_date`) and the journal side of the Tier-2 key is
-    `trade_time.et_trade_date` of the normalized `traded_at`, so a fill logged
-    after 20:00 EDT matches its journal row.
+    BUY/SELL `trade_date`s are the ET calendar date of the order's PLACEMENT
+    (`_trade_activity_et_date`); the journal side of the Tier-2 key is
+    `trade_time.et_trade_date` of the normalized `traded_at`. The Tier-2 key's date
+    is the placement date, except for an activity whose Robinhood fill time is known
+    (`executed_by_txn`): that one is keyed on `fill_session.fill_dates`' primary date
+    (R7J, owner Q2), and a fallback or secondary date is never used as a key.
     """
     if rh_txns is None:
         return None
@@ -529,7 +548,15 @@ def classify_transactions(
             if txn_id is not None:
                 seen_txn_ids.add(str(txn_id))
 
-            key = (trade_date, ticker, ttype, shares_r, price_r)
+            executed = None
+            key_date = trade_date
+            if executed_by_txn is not None and txn_id is not None:
+                fd = fill_session.fill_dates(trade_date, txn.get("trade_date"),
+                                             executed_by_txn.get(str(txn_id)))
+                if fd["basis"] == fill_session.BASIS_EXECUTED:
+                    executed, key_date = fd["executed_at"], fd["primary"]
+
+            key = (key_date, ticker, ttype, shares_r, price_r)
             if content_seen[key] < content_counts[key]:
                 # Tier 2: content-match against a pre-existing (e.g. CSV
                 # imported) row that has no broker_txn_id yet — backfill it
@@ -541,7 +568,7 @@ def classify_transactions(
                     backfill.append({"trade_id": trade_id, "broker_txn_id": str(txn_id)})
                 continue
 
-            new_pending.append({
+            pending_row = {
                 "snaptrade_txn_id": str(txn_id) if txn_id is not None else None,
                 "ticker": ticker,
                 "action": ttype,
@@ -549,7 +576,10 @@ def classify_transactions(
                 "price": price_r,
                 "trade_date": trade_date.isoformat(),
                 "raw_json": txn,
-            })
+            }
+            if executed_by_txn is not None:
+                pending_row["executed_at"] = None if executed is None else executed.isoformat()
+            new_pending.append(pending_row)
 
         elif ttype in _INCOME_TYPES:
             amount = txn.get("amount")

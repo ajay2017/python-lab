@@ -44,15 +44,19 @@ def frame(*rows):
     return pd.DataFrame(list(rows), columns=_COLS)
 
 
-def fl(pid, txn, tk, act, sh, px, placed, status="pending", placed_at=None, raw=None):
+def fl(pid, txn, tk, act, sh, px, placed, status="pending", placed_at=None, raw=None,
+       executed_at=None):
     r = {"price": px}
     if placed_at is not None:
         r["trade_date"] = placed_at.isoformat()
     if raw is not None:
         r.update(raw)
-    return {"id": pid, "snaptrade_txn_id": txn, "ticker": tk, "action": act,
-            "shares": sh, "price": round(px, 2), "trade_date": placed.isoformat(),
-            "raw_json": r, "status": status}
+    row = {"id": pid, "snaptrade_txn_id": txn, "ticker": tk, "action": act,
+           "shares": sh, "price": round(px, 2), "trade_date": placed.isoformat(),
+           "raw_json": r, "status": status}
+    if executed_at is not None:                       # R7J: Robinhood's real fill time (absent = unknown)
+        row["executed_at"] = executed_at.isoformat()
+    return row
 
 
 def run(journal_rows, fills, synced=SYNC, now=NOW):
@@ -372,13 +376,19 @@ def test_redate_logged_one_session_late_in_both_actions(act):
 
 
 def test_redate_pre_open_log_names_both_possibilities():
-    j = [jrow(1, "X", "BUY", 5, 100.0, et(2026, 11, 5, 7, 30))]
+    # R7J (owner Q1): an order placed at or after 20:00 ET belongs to the NEXT session, so a
+    # 20:30 placement on Wed 11-04 is Thu 11-05 and a journal row on 11-05 is now a LINK
+    # (it was a REDATE while "an evening placement is never shifted").
     f = [fl(1, "T1", "X", "BUY", 5, 100.0, date(2026, 11, 4), placed_at=et(2026, 11, 4, 20, 30))]
-    r = run(j, f)[0]
+    res = run([jrow(1, "X", "BUY", 5, 100.0, et(2026, 11, 5, 7, 30))], f)
+    assert kinds(res) == ["LINK"] and res[0]["fill_dates"] == [date(2026, 11, 5)]
+    # a row a session later is the REDATE, and its text still names both possibilities
+    r = run([jrow(1, "X", "BUY", 5, 100.0, et(2026, 11, 6, 7, 30))], f)[0]
     assert r["kind"] == "REDATE" and r["requires_fill_date_check"] is True
     assert "placed 8:30 PM ET" in r["text"]
-    assert "if it filled on Wed Nov 4, the journal date is wrong" in r["text"]
-    assert "if the order waited and filled on Thu Nov 5, the journal is right" in r["text"]
+    assert "if it filled on Thu Nov 5, the journal date is wrong" in r["text"]
+    assert "if the order waited and filled on Fri Nov 6, the journal is right" in r["text"]
+    assert "(placed Wed Nov 4, so its fill counts as Thu Nov 5 or later)" in r["text"]    # an evening placement
 
 
 def test_redate_before_the_repair_cutoff_is_not_one_click():
@@ -558,11 +568,14 @@ def test_evening_log_reads_as_its_et_date_link_not_redate():
 
 
 def test_dst_fill_placed_20_30_edt_on_10_30_vs_a_16_00_est_anchor_on_11_02_is_redate():
-    j = [jrow(1, "X", "BUY", 5, 100.0, "2026-11-02T21:00:00Z")]                # 16:00 EST, Mon 11-02
+    # R7J (owner Q1): placed Fri 10-30 20:30 EDT belongs to the next SESSION, Mon 11-02, so the
+    # 16:00 EST anchor on Mon 11-02 is a LINK (it was a REDATE on 10-30); the REDATE is a day later.
     f = [fl(1, "T1", "X", "BUY", 5, 100.0, date(2026, 10, 30),
             placed_at=datetime.fromisoformat("2026-10-31T00:30:00+00:00"))]
-    r = run(j, f)[0]
-    assert r["kind"] == "REDATE" and r["fill_dates"] == [date(2026, 10, 30)]
+    res = run([jrow(1, "X", "BUY", 5, 100.0, "2026-11-02T21:00:00Z")], f)       # 16:00 EST, Mon 11-02
+    assert kinds(res) == ["LINK"] and res[0]["fill_dates"] == [date(2026, 11, 2)]
+    r = run([jrow(1, "X", "BUY", 5, 100.0, "2026-11-03T21:00:00Z")], f)[0]      # 16:00 EST, Tue 11-03
+    assert r["kind"] == "REDATE" and r["fill_dates"] == [date(2026, 11, 2)]
     assert "placed 8:30 PM ET" in r["text"]
 
 
@@ -626,8 +639,11 @@ def test_fills_read_since_is_the_day_after_the_trading_day_before_the_pool_start
     pool_start = tec.fills_since(now.date() - timedelta(days=C.JOURNAL_MATCH_LOOKBACK_DAYS))
     assert pool_start == date(2026, 10, 5)                                       # a Monday
     got = jbm.fills_read_since(now)
-    assert got == tec._previous_trading_day(pool_start) + timedelta(days=1) == date(2026, 10, 3)
-    assert got <= pool_start and not tec._is_trading_day(got)                     # the Saturday that rolls to Monday
+    # R7J: one more session back (AFTER_CLOSE_FILL_EXTRA_SESSIONS), because an order placed in the
+    # evening of the trading day before the pool start belongs to the pool start's session
+    prev = tec._previous_trading_day(pool_start)
+    assert got == tec._previous_trading_day(prev) + timedelta(days=1) == date(2026, 10, 2)
+    assert got <= prev and tec._is_trading_day(got) and got < pool_start           # Friday 10-02
     with pytest.raises(ValueError):
         jbm.fills_read_since(datetime(2026, 11, 12))
 
@@ -985,3 +1001,28 @@ def test_c2b_and_c5_agree_on_mrvl_and_okta():
     c2b = tec.pending_fill_findings(oentry, _unlinked_for_c2b(of, []))
     assert [x["kind"] for x in c2b] == ["PRICE_DIFFERS"]
     assert kinds(run([jrow(1, "OKTA", "BUY", 3, 171.88, "2026-11-02T22:08:00Z")], of)) == ["PRICE_FIX"]
+
+
+def test_c2b_and_c5_agree_on_fill_time_rows():
+    # R7J: AAPL SELL 4 @ 345, placed Thu 12-03 22:14 ET, Robinhood's fill time Fri 12-04 00:06 ET.
+    placed, ex = et(2026, 12, 3, 22, 14), et(2026, 12, 4, 0, 6)
+    now = et(2026, 12, 8, 12)
+    f = [fl(1, "A1", "AAPL", "SELL", 4, 345.0, date(2026, 12, 3), placed_at=placed, executed_at=ex)]
+    for d, c2b_kind, c5_kind in ((date(2026, 12, 4), "MATCH_SAME_DAY", "LINK"),
+                                 (date(2026, 12, 3), "OTHER_DATE", "FORWARD"),
+                                 (date(2026, 12, 7), "OTHER_DATE", "REDATE_FILLED")):
+        entry = {"ticker": "AAPL", "action": "SELL", "shares": 4, "price": 345.0, "trade_date": d}
+        c2b = tec.pending_fill_findings(entry, _unlinked_for_c2b(f, []))
+        assert [x["kind"] for x in c2b] == [c2b_kind], d
+        res = run([jrow(1, "AAPL", "SELL", 4, 345.0, et(d.year, d.month, d.day, 11))], f, synced=now, now=now)
+        assert kinds(res) == [c5_kind], d
+        if c5_kind == "LINK":
+            assert res[0]["txn_ids"] == c2b[0]["txn_ids"] == ["A1"]
+    # the same order with no fill time: the placement day and the primary day both link, on both sides
+    fb = [fl(1, "A1", "AAPL", "SELL", 4, 345.0, date(2026, 12, 3), placed_at=placed)]
+    for d in (date(2026, 12, 3), date(2026, 12, 4)):
+        entry = {"ticker": "AAPL", "action": "SELL", "shares": 4, "price": 345.0, "trade_date": d}
+        assert [x["kind"] for x in tec.pending_fill_findings(entry, _unlinked_for_c2b(fb, []))] == ["MATCH_SAME_DAY"]
+        assert kinds(run([jrow(1, "AAPL", "SELL", 4, 345.0, et(d.year, d.month, d.day, 11))], fb,
+                         synced=now, now=now)) == ["LINK"]
+

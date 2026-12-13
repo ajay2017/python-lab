@@ -65,8 +65,9 @@ from datetime import date, datetime, time as _time, timedelta
 
 import pandas as pd
 
-from stock_analyzer import trade_time
+from stock_analyzer import fill_session, trade_time
 from stock_analyzer.constants import (
+    AFTER_CLOSE_FILL_EXTRA_SESSIONS,
     BROKER_DRIFT_SHARE_TOL,
     IMPORTED_TRADE_ANCHOR_ET_HOUR,
     JOURNAL_MATCH_PRICE_TOL_USD,
@@ -245,6 +246,20 @@ def _fmt_shares(x: float) -> str:
 def _fmt_price(x: float) -> str:
     """A price to cents, no currency symbol (the caller adds one)."""
     return f"{x:.2f}"
+
+
+def _fill_time_text(executed_at, primary: "date | None") -> str:
+    """Robinhood's fill time as 'Fri Dec 4, 12:06 AM ET', with ' (counted as Fri Dec 4)'
+    when the session the fill belongs to is not its ET calendar day (a 21:00 fill
+    counts as the next session). '' when the time can't be read."""
+    label = fill_session.fill_time_label(executed_at)
+    if not label:
+        return ""
+    dt = fill_session.parse_utc(executed_at)
+    cal = dt.astimezone(ET).date()
+    if primary is not None and primary != cal:
+        label += f" (counted as {_fmt_date(primary)})"
+    return label
 
 
 # ── time ─────────────────────────────────────────────────────────────────────
@@ -1210,12 +1225,22 @@ def pending_fill_findings(entry, fills) -> "list | None":
     date, txn id), OTHER_DATE_SPLIT (by fill date), SHARES_SHORT. Every finding
     carries `"group": "broker"`.
 
-    A fill's date is SnapTrade's ORDER PLACEMENT date (P0 probe 2026-11-06), not
-    necessarily the execution date, so OTHER_DATE is a hint, not proof, and its
-    text says so. For C2: `trades.broker_txn_id` is one column, so a MATCH_SAME_DAY
-    links `txn_ids[0]` only; and the broker-prefill path locks the entry's date
-    to that SnapTrade placement date. SHARES_SHORT counts UNLINKED fills, which
-    can include a fill the owner already hand-logged, hence its wording.
+    A fill's `trade_date` is its PRIMARY date from `fill_session.fill_dates` (R7J):
+    when Robinhood's fill time is known (`basis` "executed") that is the session of
+    the real fill; otherwise it is the session of SnapTrade's ORDER PLACEMENT time
+    (P0 probe 2026-11-06), which can be earlier than the fill, so OTHER_DATE is then a
+    hint, not proof, and its text says so. Each fill may also carry `accepted` (the
+    dates that count as "the same day" for a link), `basis`, `executed_at` and
+    `placed` (the placement date); a fill without them is read as a single-date,
+    placement-basis fill. Only MATCH_SAME_DAY uses `accepted`: a fill whose primary
+    date is the entry's matches first, then (only when exactly one fill would match
+    that way, the same rule as the matcher's second LINK pass) a fill that merely
+    accepts the entry's date. PRICE_DIFFERS, SHARES_SHORT and the near-date findings
+    stay on the primary date. For C2: `trades.broker_txn_id` is one column, so a
+    MATCH_SAME_DAY links `txn_ids[0]` only; and the broker-prefill path locks the
+    entry's date to the fill date (`fill_session.prefill_date_fields`). SHARES_SHORT
+    counts UNLINKED fills, which can include a fill the owner already hand-logged,
+    hence its wording.
     """
     if fills is None:
         return None
@@ -1239,7 +1264,14 @@ def pending_fill_findings(entry, fills) -> "list | None":
         sh, px, fd = _num(f.get("shares")), _num(f.get("price")), _as_date(f.get("trade_date"))
         if sh is None or sh <= 0 or px is None or px <= 0 or fd is None:
             return None     # an unreadable same-name fill: can't call it clean
-        cand.append({"txn": f.get("snaptrade_txn_id"), "shares": sh, "price": px, "date": fd})
+        raw_acc = f.get("accepted")
+        acc = frozenset(d for d in (_as_date(x) for x in (raw_acc if raw_acc is not None else ()))
+                        if d is not None)
+        cand.append({"txn": f.get("snaptrade_txn_id"), "shares": sh, "price": px, "date": fd,
+                     "accepted": acc | {fd},
+                     "known": f.get("basis") == fill_session.BASIS_EXECUTED,
+                     "executed_at": f.get("executed_at"),
+                     "placed": _as_date(f.get("placed")) or fd})
     cand.sort(key=lambda c: (c["date"], str(c["txn"]), c["shares"], c["price"]))
 
     ed = _fmt_date(e_date)
@@ -1247,12 +1279,26 @@ def pending_fill_findings(entry, fills) -> "list | None":
 
     same_day = [c for c in cand if c["date"] == e_date]
     match = [c for c in same_day if _same_shares(c["shares"], e_sh) and _same_price(c["price"], e_px)]
+    if not match:
+        # Second pass (R7J): a fill whose primary date is another day but that accepts the
+        # entry's date (a 21:00 fill counted as the next session, or an after-close order
+        # that may have filled on its own day). Weaker evidence, so only a single candidate.
+        accepted_only = [c for c in cand if c["date"] != e_date and e_date in c["accepted"]
+                         and _same_shares(c["shares"], e_sh) and _same_price(c["price"], e_px)]
+        if len(accepted_only) == 1:
+            match = accepted_only
     if match:
+        m0 = match[0]
+        if m0["known"]:
+            text = (f"Robinhood's fill time for this order is "
+                    f"{_fill_time_text(m0['executed_at'], m0['date'])}: {desc} at "
+                    f"{_fmt_price(m0['price'])}. This entry will be linked to it.")
+        else:
+            text = (f"Robinhood's record of this order is dated {_fmt_date(m0['placed'])}: "
+                    f"{desc} at {_fmt_price(m0['price'])}. This entry will be linked to it.")
         return [{
             "kind": KIND_MATCH_SAME_DAY, "severity": SEV_INFO, "group": GROUP_BROKER,
-            "text": (f"Robinhood's record of this order is dated {ed}: {desc} at "
-                     f"{_fmt_price(match[0]['price'])}. This entry will be linked to it."),
-            "txn_ids": _txn_ids(match), "fill_date": e_date,
+            "text": text, "txn_ids": _txn_ids(match), "fill_date": e_date,
         }]
 
     out: list = []
@@ -1282,13 +1328,22 @@ def pending_fill_findings(entry, fills) -> "list | None":
 
     for c in near:
         if _same_shares(c["shares"], e_sh) and _same_price(c["price"], e_px):
+            if c["known"]:
+                text = (f"Robinhood's fill time for this order ({desc} at {_fmt_price(c['price'])}) "
+                        f"is {_fill_time_text(c['executed_at'], c['date'])}, not {ed}. Check the "
+                        "'Filled' date in Robinhood.")
+            elif c["placed"] == e_date:
+                text = (f"Robinhood's record of this order ({desc} at {_fmt_price(c['price'])}) "
+                        f"was placed on {ed} and its fill counts as {_fmt_date(c['date'])} or later; "
+                        "check the 'Filled' date in Robinhood.")
+            else:
+                text = (f"Robinhood's record of this order ({desc} at {_fmt_price(c['price'])}) "
+                        f"is dated {_fmt_date(c['placed'])}, not {ed}. That is the date the "
+                        "order was placed, which can be earlier than the fill; check the "
+                        "'Filled' date in Robinhood.")
             out.append({
                 "kind": KIND_OTHER_DATE, "severity": SEV_TICK, "group": GROUP_BROKER,
-                "text": (f"Robinhood's record of this order ({desc} at {_fmt_price(c['price'])}) "
-                         f"is dated {_fmt_date(c['date'])}, not {ed}. That is the date the "
-                         "order was placed, which can be earlier than the fill; check the "
-                         "'Filled' date in Robinhood."),
-                "txn_ids": _txn_ids([c]), "fill_date": c["date"],
+                "text": text, "txn_ids": _txn_ids([c]), "fill_date": c["date"],
             })
 
     by_date: dict = {}
@@ -1301,13 +1356,23 @@ def pending_fill_findings(entry, fills) -> "list | None":
         total = sum(c["shares"] for c in grp)
         vwap = sum(c["shares"] * c["price"] for c in grp) / total
         if _same_shares(total, e_sh) and _same_price(vwap, e_px):
+            if all(c["known"] for c in grp):
+                text = (f"Robinhood's fill times for {len(grp)} fills totalling {_fmt_shares(total)} "
+                        f"{tk} {act} (average {_fmt_price(vwap)}) put them on {_fmt_date(fd)}, "
+                        f"not {ed}. Check the 'Filled' dates in Robinhood.")
+            elif {c["placed"] for c in grp} == {e_date}:
+                text = (f"Robinhood's records of {len(grp)} fills totalling {_fmt_shares(total)} "
+                        f"{tk} {act} (average {_fmt_price(vwap)}) were placed on {ed} and their "
+                        f"fills count as {_fmt_date(fd)} or later; check the 'Filled' dates in Robinhood.")
+            else:
+                placed = ", ".join(_fmt_date(d) for d in sorted({c["placed"] for c in grp}))
+                text = (f"Robinhood's records of {len(grp)} fills totalling {_fmt_shares(total)} "
+                        f"{tk} {act} (average {_fmt_price(vwap)}) are dated {placed}, "
+                        f"not {ed}. That is the date the orders were placed, which can be "
+                        "earlier than the fills; check the 'Filled' dates in Robinhood.")
             out.append({
                 "kind": KIND_OTHER_DATE_SPLIT, "severity": SEV_TICK, "group": GROUP_BROKER,
-                "text": (f"Robinhood's records of {len(grp)} fills totalling {_fmt_shares(total)} "
-                         f"{tk} {act} (average {_fmt_price(vwap)}) are dated {_fmt_date(fd)}, "
-                         f"not {ed}. That is the date the orders were placed, which can be "
-                         "earlier than the fills; check the 'Filled' dates in Robinhood."),
-                "txn_ids": _txn_ids(grp), "fill_date": fd,
+                "text": text, "txn_ids": _txn_ids(grp), "fill_date": fd,
             })
 
     if same_day:
@@ -1366,11 +1431,14 @@ def unlinked_fills(rows, journal) -> "list | None":
     Drops rows whose `snaptrade_txn_id` is on a journal row (text compare,
     stripped; NaN / None ignored). Each remaining row becomes
     `{"snaptrade_txn_id", "pending_id", "ticker", "action", "shares", "price",
-    "trade_date"}`: price is the exact `raw_json` price when it has one, else the
-    row's `price`; `trade_date` is the ET date of the stored value (a Postgres
-    `date`, already the ET fill date since TJDate C4). A field that can't be read
-    becomes None, which makes `pending_fill_findings` return None for that
-    ticker and action (its malformed-fill rule), never a clean result.
+    "trade_date", "accepted", "basis", "executed_at", "placed"}`: price is the
+    exact `raw_json` price when it has one, else the row's `price`; `trade_date` is
+    the PRIMARY date `fill_session.fill_dates_for_row` gives (R7J: the session of
+    Robinhood's fill time when the row carries one, else the session of the order's
+    placement), `accepted` / `basis` / `executed_at` come from the same call and
+    `placed` is the stored placement date. A field that can't be read becomes None,
+    which makes `pending_fill_findings` return None for that ticker and action (its
+    malformed-fill rule), never a clean result.
     """
     if rows is None or journal is None or not isinstance(journal, pd.DataFrame):
         return None
@@ -1393,6 +1461,7 @@ def unlinked_fills(rows, journal) -> "list | None":
         px = _raw_price(r.get("raw_json"))
         if px is None:
             px = _num(r.get("price"))
+        fd = fill_session.fill_dates_for_row(r)
         out.append({
             "snaptrade_txn_id": txn,
             "pending_id": r.get("id"),
@@ -1400,7 +1469,9 @@ def unlinked_fills(rows, journal) -> "list | None":
             "action": str(r.get("action") or "").strip().upper(),
             "shares": sh if sh is not None and sh > 0 else None,
             "price": px if px is not None and px > 0 else None,
-            "trade_date": _as_date(r.get("trade_date")),
+            "trade_date": fd["primary"],
+            "accepted": fd["accepted"], "basis": fd["basis"],
+            "executed_at": fd["executed_at"], "placed": fd["placed"],
         })
     return out
 
@@ -1443,17 +1514,32 @@ def has_same_day_fill(entry, fills) -> bool:
 
 def fills_since(trade_date) -> date:
     """The earliest fill date `pending_fill_findings` could still call near
-    `trade_date`: the lower bound for the pending-fills read. Fills dated
-    `JOURNAL_MATCH_WINDOW_SESSIONS` trading sessions back count, so a trading
-    day steps back that many sessions; a weekend or holiday date has the same
-    window as the session before it (sessions are counted in
-    `(fill date, trade date]`), so it steps from there."""
+    `trade_date`: fills dated `JOURNAL_MATCH_WINDOW_SESSIONS` trading sessions back
+    count, so a trading day steps back that many sessions; a weekend or holiday date
+    has the same window as the session before it (sessions are counted in
+    `(fill date, trade date]`), so it steps from there. This is the WINDOW EDGE, in
+    the primary dates of `fill_session`; the lower bound of the pending-fills READ is
+    `fills_read_floor` (R7J)."""
     d = _as_date(trade_date)
     if d is None:
         raise ValueError("fills_since needs a trade date")
     if not _is_trading_day(d):
         d = _previous_trading_day(d)
     for _ in range(int(JOURNAL_MATCH_WINDOW_SESSIONS)):
+        d = _previous_trading_day(d)
+    return d
+
+
+def fills_read_floor(trade_date) -> date:
+    """The lower bound for the pending-fills read near `trade_date` (R7J): the window
+    edge `fills_since` stepped back `AFTER_CLOSE_FILL_EXTRA_SESSIONS` more sessions.
+    A pending row stores the order's PLACEMENT date, and an order placed in the
+    evening (at or after `OVERNIGHT_SESSION_START_ET`) belongs to the next session,
+    so a fill whose primary date is inside the window can be stored that many
+    sessions earlier. Read from here, then let `pending_fill_findings` apply the
+    window to the primary dates."""
+    d = fills_since(trade_date)
+    for _ in range(int(AFTER_CLOSE_FILL_EXTRA_SESSIONS)):
         d = _previous_trading_day(d)
     return d
 

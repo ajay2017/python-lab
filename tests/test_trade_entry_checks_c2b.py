@@ -554,8 +554,11 @@ def test_unlinked_fills_drops_rows_whose_txn_is_on_a_journal_row():
 def test_unlinked_fills_maps_the_fill_shape():
     out = tec.unlinked_fills(
         [_row(7, "T1", tk=" okta ", act="buy", sh=3, px=189.14, td="2026-11-02")], _trades())
+    # R7J: also `accepted` / `basis` / `executed_at` / `placed` from fill_session.fill_dates_for_row
     assert out == [{"snaptrade_txn_id": "T1", "pending_id": 7, "ticker": "OKTA", "action": "BUY",
-                    "shares": 3.0, "price": 189.14, "trade_date": date(2026, 11, 2)}]
+                    "shares": 3.0, "price": 189.14, "trade_date": date(2026, 11, 2),
+                    "accepted": frozenset({date(2026, 11, 2)}), "basis": "placed",
+                    "executed_at": None, "placed": date(2026, 11, 2)}]
 
 
 def test_unlinked_fills_prefers_the_exact_raw_json_price():

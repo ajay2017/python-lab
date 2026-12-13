@@ -127,9 +127,11 @@ def test_group_order_and_titles_are_pinned():
 def test_home_counted_kinds_are_severity_differs_minus_redate_and_split():
     differs = {k for k, s in jbm._SEVERITY.items() if s == jbm.SEV_DIFFERS}
     assert jmv.HOME_COUNTED_KINDS == differs - {K.KIND_REDATE, K.KIND_SPLIT}
+    # R7J (owner Q5): the _FILLED kinds, where Robinhood's fill time is known, ARE counted
     assert jmv.HOME_COUNTED_KINDS == {
         K.KIND_UNLOGGED, K.KIND_JOURNAL_ONLY, K.KIND_QTY_MISMATCH, K.KIND_PRICE_FIX,
-        K.KIND_FORWARD, K.KIND_MERGED_FILLS, K.KIND_LINKED_DIFFERS}
+        K.KIND_FORWARD, K.KIND_MERGED_FILLS, K.KIND_LINKED_DIFFERS,
+        K.KIND_REDATE_FILLED, K.KIND_SPLIT_FILLED}
     assert isinstance(jmv.HOME_COUNTED_KINDS, frozenset)
 
 
@@ -781,8 +783,11 @@ def test_account_view_twin_ids_are_ignored_when_pending_rows_is_not_a_list_or_ha
 
 def test_account_view_log_prefill_comes_from_the_fills_record():
     it = _by_ticker(_view(fills=_two_dismissed_sells()), "TSLA")
+    # R7J: the date fields come from fill_session.prefill_date_fields (a locked date here)
     assert it["log_prefill"] == {"ticker": "TSLA", "action": "SELL", "shares": 5, "price": 400.0,
-                                 "trade_date": "2026-11-10", "snaptrade_txn_id": "T1",
+                                 "trade_date": date(2026, 11, 10),
+                                 "date_choices": (date(2026, 11, 10),), "date_basis": "placed",
+                                 "log_block_reason": "", "snaptrade_txn_id": "T1",
                                  "pending_id": 1}
 
 
@@ -1090,7 +1095,7 @@ def test_module_is_pure_no_streamlit_db_data_import_and_no_clock_read():
     assert not any(m and (m.startswith("streamlit") or m in ("stock_analyzer.db", "stock_analyzer.data"))
                    for m in mods), mods
     own = {m for m in mods if m and m.startswith("stock_analyzer")}
-    assert own <= {"stock_analyzer", "stock_analyzer.journal_broker_match",
+    assert own <= {"stock_analyzer", "stock_analyzer.journal_broker_match", "stock_analyzer.fill_session",
                    "stock_analyzer.trade_entry_checks", "stock_analyzer.constants",
                    "stock_analyzer.constants.JOURNAL_MATCH_LOOKBACK_DAYS",
                    "stock_analyzer.constants.JOURNAL_MATCH_BROKER_LAG_SESSIONS"}, own

@@ -2326,6 +2326,14 @@ JOURNAL_MATCH_BROKER_LAG_SESSIONS = 2   # a journal row with no Robinhood record
 JOURNAL_MATCH_MAX_FILLS           = 6   # most fills tried as the combination behind one journal row (a whole day's fills are always tried together, whatever their number)
 JOURNAL_MATCH_MAX_CANDIDATES      = 12  # more unmatched fills than this near one journal row: no subset search, reads "too many fills"
 
+# ── Robinhood fill dating (fill_session.py, broker_orders.py; R7J OvernightFillSession, owner 2026-12-13,
+# docs/plans/r7j-overnight-fill.md). SnapTrade's activity `trade_date` is the order PLACEMENT time; the orders feed
+# carries the real fill time (`time_executed`).
+AFTER_CLOSE_FILL_EXTRA_SESSIONS   = 1          # an order placed after the close on a session day, with no known fill time, may have filled on its own day or this many sessions later (fallback choices)
+OVERNIGHT_SESSION_START_ET        = (20, 0)    # (hour, minute) ET: a fill executed at or after this clock belongs to the NEXT trading session; earlier fills (00:00-04:00 included) keep their own ET day
+ORDER_ACTIVITY_PLACED_MATCH_SEC   = 60         # an order joins an activity only when its `time_placed` is within this many seconds of the activity's `trade_date` (also the slack allowed for an execution time before the placement time)
+SNAPTRADE_ORDERS_MAX_DAYS         = 90         # SnapTrade's cap on `days` for the orders endpoint (an API limit, not a policy choice)
+
 # Truncation-ambiguity bound for daily_pnl.reconcile_baseline()'s qty_drift
 # unit guard. A DIFFERENT question from BROKER_DRIFT_SHARE_TOL above: that one
 # absorbs float rounding noise (~0.001 shares); this one absorbs int()

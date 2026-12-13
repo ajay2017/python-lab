@@ -33,6 +33,7 @@ from datetime import timedelta
 
 import pandas as pd
 
+from stock_analyzer import fill_session as _fs
 from stock_analyzer import journal_broker_match as _jbm
 from stock_analyzer import trade_entry_checks as _tec
 from stock_analyzer.constants import JOURNAL_MATCH_LOOKBACK_DAYS
@@ -58,6 +59,8 @@ _VERDICT_OF_KIND = {
     _jbm.KIND_RECONCILED: V_IN_JOURNAL,
     _jbm.KIND_REDATE: V_DIFFERS,
     _jbm.KIND_SPLIT: V_DIFFERS,
+    _jbm.KIND_REDATE_FILLED: V_DIFFERS,
+    _jbm.KIND_SPLIT_FILLED: V_DIFFERS,
     _jbm.KIND_FORWARD: V_DIFFERS,
     _jbm.KIND_PRICE_FIX: V_DIFFERS,
     _jbm.KIND_MERGED_FILLS: V_DIFFERS,
@@ -157,14 +160,18 @@ def _in_journal_reason(ids) -> str:
 
 
 def _facts(rec) -> "dict | None":
-    """Ticker, action, ET session, shares and price of one fill record (a pending
-    row or a fills-read row), or None when it isn't a dict. The price is the exact
-    one in `raw_json` (the column is rounded to 2 dp), like the matcher reads it;
-    any field may be None when unreadable."""
+    """Ticker, action, the fill's dates, shares and price of one fill record (a
+    pending row or a fills-read row), or None when it isn't a dict. The dates come
+    from `fill_session.fill_dates_for_row` (the matcher's own derivation): `placed`
+    (the order's placement date), `session` (the primary date), `accepted` (the
+    dates that count as the same day), `basis` ("executed" when Robinhood's fill time
+    is known, else "placed") and `executed_at`. The price is the exact one in
+    `raw_json` (the column is rounded to 2 dp), like the matcher reads it; any field
+    may be None when unreadable."""
     if not isinstance(rec, dict):
         return None
-    placed = _tec._as_date(rec.get("trade_date"))
-    session = _jbm._session_on_or_after(placed) if placed is not None else None
+    fd = _fs.fill_dates_for_row(rec)
+    placed, session = fd["placed"], fd["primary"]
     sh = _tec._num(rec.get("shares"))
     sh = sh if sh is not None and sh > 0 else None
     px = _tec._raw_price(rec.get("raw_json"))
@@ -172,12 +179,15 @@ def _facts(rec) -> "dict | None":
         px = _tec._num(rec.get("price"))
         px = px if px is not None and px > 0 else None
     return {"ticker": _upper(rec.get("ticker")), "act": _upper(rec.get("action")),
-            "placed": placed, "session": session, "shares": sh, "price": px}
+            "placed": placed, "session": session, "accepted": fd["accepted"],
+            "basis": fd["basis"], "executed_at": fd["executed_at"],
+            "shares": sh, "price": px}
 
 
 def _headline(facts: dict) -> str:
     """'BUY 3 CSCO at 102.00, placed Wed Nov 4' (no currency symbol); parts that
-    can't be read are left out."""
+    can't be read are left out. When Robinhood's fill time is known it adds
+    ', filled Fri Dec 4, 12:06 AM ET'."""
     head = " ".join(p for p in (
         facts["act"], _tec._fmt_shares(facts["shares"]) if facts["shares"] is not None else "",
         facts["ticker"]) if p)
@@ -187,16 +197,29 @@ def _headline(facts: dict) -> str:
         head += f" at {_tec._fmt_price(facts['price'])}"
     if facts["placed"] is not None:
         head += f", placed {_tec._fmt_date(facts['placed'])}"
+    if facts.get("basis") == _fs.BASIS_EXECUTED:
+        label = _fs.fill_time_label(facts.get("executed_at"))
+        if label:
+            head += f", filled {label}"
     return head
 
 
 def _same_fill(a: dict, b: dict) -> bool:
-    """Interchangeable fills: same ticker, action and session, and the same shares
-    and price within the matcher's own tolerances."""
+    """Interchangeable fills: same ticker and action, the same shares and price within
+    the matcher's own tolerances, and the same day: when BOTH fills have a known fill
+    time their primary dates must be equal (a Thursday 21:00 fill that counts as
+    Friday is not a twin of a Thursday 10:00 fill); when either is a fallback, their
+    accepted-date sets must intersect."""
     if any(x is None for x in (a["session"], a["shares"], a["price"],
                                b["session"], b["shares"], b["price"])):
         return False
-    return (a["ticker"] == b["ticker"] and a["act"] == b["act"] and a["session"] == b["session"]
+    acc_a = a.get("accepted") or {a["session"]}
+    acc_b = b.get("accepted") or {b["session"]}
+    if a.get("basis") == _fs.BASIS_EXECUTED and b.get("basis") == _fs.BASIS_EXECUTED:
+        same_day = a["session"] == b["session"]
+    else:
+        same_day = bool(set(acc_a) & set(acc_b))
+    return (a["ticker"] == b["ticker"] and a["act"] == b["act"] and same_day
             and _tec._same_shares(a["shares"], b["shares"])
             and _tec._same_price(a["price"], b["price"]))
 
@@ -407,6 +430,8 @@ def _unlogged_twins(findings: list, fill_by_txn: dict, fill_by_pid: dict,
             dates = _list(f.get("fill_dates"))
             facts = {"ticker": _upper(f.get("ticker")), "act": _upper(f.get("action")),
                      "placed": None, "session": dates[0] if dates else None,
+                     "accepted": frozenset(dates[:1]), "basis": _fs.BASIS_PLACED,
+                     "executed_at": None,
                      "shares": f.get("broker_shares"), "price": f.get("broker_price")}
         out.append((txn or "", facts, f))
     out.sort(key=lambda t: t[0])

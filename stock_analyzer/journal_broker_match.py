@@ -16,8 +16,17 @@ Facts the rules rest on:
   * SnapTrade's `trade_date` is the ORDER PLACEMENT time (P0 probe), so a
     journal row dated after a fill is "dates differ", not "the journal is wrong":
     the REDATE / SPLIT text says so, and its later one-click needs the owner to
-    confirm Robinhood's 'Filled' date. A fill placed on a weekend or holiday is
-    read as the next trading session; an evening placement is never shifted.
+    confirm Robinhood's 'Filled' date. Every fill's dates come from ONE place,
+    `fill_session.fill_dates` (R7J, docs/plans/r7j-overnight-fill.md): when the
+    pending row carries Robinhood's real fill time (`executed_at`, from the orders
+    feed) the fill is dated by it (an execution at or after 20:00 ET counts as the
+    next session) and a journal row on another date is a real difference
+    (REDATE_FILLED / SPLIT_FILLED, counted on Home); with no fill time the fill is
+    dated by its placement (an evening placement belongs to the next session, an
+    after-close placement may have filled on either of two sessions, a weekend or
+    holiday placement is the next session) and the old "dates differ; the journal
+    may be right" reading stays. A fill's `session` is its primary date;
+    `accepted` is the set of journal dates that count as the same day.
   * Fills of EVERY status take part (owner D3): the status is the owner's
     workflow state, not a fact about the fill. "Linked" is decided only by
     `trades.broker_txn_id`.
@@ -54,9 +63,11 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
+from stock_analyzer import fill_session as _fs
 from stock_analyzer import trade_entry_checks as _tec, trade_time
 from stock_analyzer.constants import (
     ACCOUNT_SNAPSHOT_REPAIR_LOOKBACK_DAYS,
+    AFTER_CLOSE_FILL_EXTRA_SESSIONS,
     BROKER_DRIFT_SHARE_TOL,
     JOURNAL_MATCH_BROKER_LAG_SESSIONS,
     JOURNAL_MATCH_LOOKBACK_DAYS,
@@ -72,6 +83,8 @@ KIND_QTY_MISMATCH = "QTY_MISMATCH"
 KIND_PRICE_FIX = "PRICE_FIX"
 KIND_REDATE = "REDATE"
 KIND_SPLIT = "SPLIT"
+KIND_REDATE_FILLED = "REDATE_FILLED"     # REDATE where Robinhood's fill time is known
+KIND_SPLIT_FILLED = "SPLIT_FILLED"       # SPLIT where at least one fill's time is known
 KIND_MERGED_FILLS = "MERGED_FILLS"
 KIND_FORWARD = "FORWARD"
 KIND_LINKED_DIFFERS = "LINKED_DIFFERS"
@@ -92,6 +105,7 @@ _SEVERITY = {
     KIND_UNLOGGED: SEV_DIFFERS, KIND_JOURNAL_ONLY: SEV_DIFFERS,
     KIND_QTY_MISMATCH: SEV_DIFFERS, KIND_PRICE_FIX: SEV_DIFFERS,
     KIND_REDATE: SEV_DIFFERS, KIND_SPLIT: SEV_DIFFERS, KIND_FORWARD: SEV_DIFFERS,
+    KIND_REDATE_FILLED: SEV_DIFFERS, KIND_SPLIT_FILLED: SEV_DIFFERS,
     KIND_MERGED_FILLS: SEV_DIFFERS,
     KIND_LINKED_DIFFERS: SEV_DIFFERS,
     KIND_AMBIGUOUS: SEV_UNRESOLVED, KIND_TOO_MANY: SEV_UNRESOLVED,
@@ -102,7 +116,8 @@ _SEVERITY = {
 # Rank (owner D5). UNLOGGED / QTY_MISMATCH / JOURNAL_ONLY depend on the action or
 # the sign of `holdings_effect` and are resolved in `_rank`.
 _RANK = {
-    KIND_PRICE_FIX: 70, KIND_REDATE: 80, KIND_SPLIT: 90, KIND_MERGED_FILLS: 95,
+    KIND_PRICE_FIX: 70, KIND_REDATE: 80, KIND_REDATE_FILLED: 81, KIND_SPLIT: 90,
+    KIND_SPLIT_FILLED: 91, KIND_MERGED_FILLS: 95,
     KIND_FORWARD: 100,
     KIND_LINKED_DIFFERS: 110, KIND_AMBIGUOUS: 120, KIND_TOO_MANY: 130,
     KIND_UNCHECKED: 140, KIND_NOT_YET_COMPARED: 150, KIND_LINK: 160,
@@ -121,12 +136,27 @@ _JOURNAL_COLUMNS = ("id", "ticker", "action", "shares", "price", "traded_at",
 
 # ── calendar and coverage ────────────────────────────────────────────────────
 
-def _session_on_or_after(d: date) -> date:
-    """`d` if it is a trading session, else the next one (a weekend or holiday
-    placement is read as the next session; no shift for evening times)."""
-    while not _tec._is_trading_day(d):
-        d += timedelta(days=1)
-    return d
+# Moved to `fill_session` (R7J); kept under its old name for the callers and tests.
+_session_on_or_after = _fs.session_on_or_after
+
+
+def _known(f) -> bool:
+    """True when Robinhood's real fill time dates this fill."""
+    return f["basis"] == _fs.BASIS_EXECUTED
+
+
+def _so_it_filled(placed_at, session) -> str:
+    """'so it filled Mon Nov 9 or later' (a weekend or holiday placement) or, for an
+    evening placement (at or after the overnight start), 'so its fill counts as Thu
+    Nov 5 or later': the order may well have filled that evening."""
+    if _fs.is_overnight_placement(placed_at):
+        return f"so its fill counts as {_fd(session)} or later"
+    return f"so it filled {_fd(session)} or later"
+
+
+def _ftime(f) -> str:
+    """'Fri Dec 4, 12:06 AM ET' (plus ' (counted as ...)' for an evening fill)."""
+    return _tec._fill_time_text(f["executed_at"], f["session"])
 
 
 def _judged(d: date, s) -> bool:
@@ -159,12 +189,17 @@ def fills_read_since(now_et) -> date:
     C5b loader (`db.load_snaptrade_fills_or_none(fills_read_since(now).isoformat())`).
     The pool starts at session `pool_start = fills_since(today - LOOKBACK)` (the
     window start stepped back `JOURNAL_MATCH_WINDOW_SESSIONS` sessions) and a fill
-    belongs to it by its SESSION, so a Saturday or Sunday placement that rolls to
-    `pool_start` must be read too: the bound is the day AFTER the trading day before
+    belongs to it by its primary date, so a placement that rolls forward to
+    `pool_start` must be read too: a Saturday or Sunday one, or (R7J) an evening one
+    placed up to `AFTER_CLOSE_FILL_EXTRA_SESSIONS` sessions earlier. The bound is the
+    day AFTER the trading day that many sessions before the trading day before
     `pool_start`."""
     start = _tec._aware_et(now_et).date() - timedelta(days=int(JOURNAL_MATCH_LOOKBACK_DAYS))
     pool_start = _tec.fills_since(start)
-    return _tec._previous_trading_day(pool_start) + timedelta(days=1)
+    d = _tec._previous_trading_day(pool_start)
+    for _ in range(int(AFTER_CLOSE_FILL_EXTRA_SESSIONS)):
+        d = _tec._previous_trading_day(d)
+    return d + timedelta(days=1)
 
 
 def match_coverage(synced_at) -> dict:
@@ -281,8 +316,8 @@ def _parse_fills(fills):
             seen.add(txn)
         raw = _parse_raw(f.get("raw_json"))
         nonequity = raw is not None and _tec._txn_text(raw.get("option_symbol")) is not None
-        placed = _tec._as_date(f.get("trade_date"))
-        session = _session_on_or_after(placed) if placed is not None else None
+        fd = _fs.fill_dates_for_row(f)           # the one place a fill's dates are derived
+        placed, session = fd["placed"], fd["primary"]
         placed_at = None
         if raw is not None and raw.get("trade_date") is not None:
             try:
@@ -301,6 +336,7 @@ def _parse_fills(fills):
         out.append({
             "pid": pid, "txn": txn, "ticker": _s(f.get("ticker")).upper(),
             "act": _s(f.get("action")).upper(), "placed": placed, "session": session,
+            "accepted": fd["accepted"], "basis": fd["basis"], "executed_at": fd["executed_at"],
             "placed_at": placed_at, "shares": sh, "price": px, "status": status,
             "nonequity": nonequity,
             "ok": placed is not None and sh is not None and px is not None,
@@ -359,8 +395,8 @@ def _one_click(ctx, kind, jrows, ffills):
     has_txn = all(f["txn"] for f in ffills) and bool(ffills)
     if kind == KIND_LINK:
         return ("link", has_txn, None if has_txn else BLOCK_NO_TXN_ID, False)
-    if kind in (KIND_REDATE, KIND_SPLIT):
-        shape = "redate" if kind == KIND_REDATE else "split"
+    if kind in (KIND_REDATE, KIND_SPLIT, KIND_REDATE_FILLED, KIND_SPLIT_FILLED):
+        shape = "redate" if kind in (KIND_REDATE, KIND_REDATE_FILLED) else "split"
         earliest = min(f["session"] for f in ffills)
         if not has_txn:
             return (shape, False, BLOCK_NO_TXN_ID, True)
@@ -449,13 +485,23 @@ def _classify(j, S, whole_day: bool):
     v = _vwap(S)
     sh_ok = _tec._same_shares(sh, j["shares"])
     px_ok = _tec._same_price(v, j["price"])
-    same_day = all(f["session"] == j["date"] for f in S)
+    same_day = all(j["date"] in f["accepted"] for f in S)
     if sh_ok and px_ok:
         if same_day:
-            return (1, KIND_RECONCILED) if len(S) >= 2 else None
+            if len(S) >= 2:
+                return (1, KIND_RECONCILED)
+            # One fill on the row's date: LINK's job. Reached only when LINK didn't take
+            # it (identical twins); a fill that merely ACCEPTS the row's later date reads
+            # like today's REDATE, anything else stays None.
+            return (2, KIND_REDATE) if S[0]["session"] < j["date"] else None
         if any(f["session"] > j["date"] for f in S):
             return (2, KIND_FORWARD)
-        return (2, KIND_REDATE if len(S) == 1 else KIND_SPLIT)
+        # Counted on Home only when a KNOWN fill time puts a fill on another date than the
+        # row's (owner Q5); a fallback fill that differs stays "the journal may be right".
+        known = any(_known(f) and j["date"] not in f["accepted"] for f in S)
+        if len(S) == 1:
+            return (2, KIND_REDATE_FILLED if known else KIND_REDATE)
+        return (2, KIND_SPLIT_FILLED if known else KIND_SPLIT)
     if sh_ok:
         if same_day:
             return (2, KIND_PRICE_FIX)      # the price is what differs
@@ -480,7 +526,7 @@ def _explain(j, F):
     """Everything the remaining fills `F` could say about journal row `j`.
     -> {"C": candidates, "E": [(tier, kind, fills, signature)], "too_many": bool}."""
     C = [f for f in F if _dist(j, f) <= JOURNAL_MATCH_WINDOW_SESSIONS]
-    Cd = [f for f in C if f["session"] == j["date"]]
+    Cd = [f for f in C if j["date"] in f["accepted"]]
     cd_keys = {f["k"] for f in Cd}
     E: list = []
     seen: set = set()
@@ -536,7 +582,20 @@ def _group_findings(ctx, tk, act, jrows, fills, linked_rows, diff_rows=()):
     rows = sorted(jrows, key=lambda j: (j["ts"], j["id"]), reverse=True)
 
     # Step 2: LINK, greedy, newest journal row first (the Tier-2 key of
-    # broker_sync.classify_transactions).
+    # broker_sync.classify_transactions). Pass 1 takes fills whose PRIMARY date is the
+    # row's; pass 2 (R7J) takes, for the rows left, a fill that merely ACCEPTS the
+    # row's date, only when exactly one such fill matches, so a weaker match never
+    # takes a fill another row owns by primary date.
+    def _link(j, f):
+        nonlocal F
+        F = [x for x in F if x is not f]
+        matched.append(j)
+        out.append(_finding(
+            ctx, KIND_LINK, tk, act, [j], [f],
+            f"Your journal's {act} {_sh(j['shares'])} {tk} on {_fd(j['date'])} "
+            f"(#{j['id']}) matches Robinhood's record of this order but isn't linked "
+            "to it yet."))
+
     left: list = []
     for j in rows:
         cands = [f for f in F if f["session"] == j["date"]
@@ -545,16 +604,17 @@ def _group_findings(ctx, tk, act, jrows, fills, linked_rows, diff_rows=()):
         if not cands:
             left.append(j)
             continue
-        f = min(cands, key=lambda f: (abs(f["price"] - j["price"]), f["txn"] or "",
-                                      f["sk"][2]))
-        F = [x for x in F if x is not f]
-        matched.append(j)
-        out.append(_finding(
-            ctx, KIND_LINK, tk, act, [j], [f],
-            f"Your journal's {act} {_sh(j['shares'])} {tk} on {_fd(j['date'])} "
-            f"(#{j['id']}) matches Robinhood's record of this order but isn't linked "
-            "to it yet."))
-    rows = left
+        _link(j, min(cands, key=lambda f: (abs(f["price"] - j["price"]), f["txn"] or "",
+                                           f["sk"][2])))
+    rows = []
+    for j in left:
+        cands = [f for f in F if j["date"] in f["accepted"]
+                 and _tec._same_shares(f["shares"], j["shares"])
+                 and _tec._same_price(f["price"], j["price"])]
+        if len(cands) == 1:
+            _link(j, cands[0])
+        else:
+            rows.append(j)
 
     # Step 3: the explanation loop.
     while rows:
@@ -682,6 +742,12 @@ def _resolved(ctx, tk, act, j, chosen):
     if kind == KIND_RECONCILED:
         text = (f"Your journal's {desc} on {dj} ({jid}) is Robinhood's {len(S)} fills "
                 f"that day combined (average {_px(bpx)}).")
+    elif kind == KIND_REDATE_FILLED:
+        f = S[0]
+        text = (f"Robinhood's record of {act} {_sh(bsh)} {tk} at {_px(f['price'])}: Robinhood's "
+                f"fill time is {_ftime(f)}, but your journal ({jid}) has it on {dj}. Check the "
+                "'Filled' date in Robinhood: if it matches Robinhood's fill time, the journal "
+                "date is wrong.")
     elif kind == KIND_REDATE:
         f = S[0]
         text = (f"Robinhood's record of {act} {_sh(bsh)} {tk} at {_px(f['price'])} is dated "
@@ -693,33 +759,56 @@ def _resolved(ctx, tk, act, j, chosen):
                  f"the journal date is wrong; if the order waited and filled on {dj}, the "
                  "journal is right.")
         if f["placed"] != f["session"]:
-            text += (f" (placed {_fd(f['placed'])}, so it filled {_fd(f['session'])} or "
-                     "later)")
+            text += f" (placed {_fd(f['placed'])}, {_so_it_filled(f['placed_at'], f['session'])})"
     elif kind == KIND_FORWARD:
         g = max(S, key=lambda x: x["sk"])
-        text = (f"Your journal ({jid}) has {desc} at {_px(jpx)} on {dj}, but Robinhood's "
-                f"record of this order is dated {_fd(g['placed'])}, the day it was placed, "
-                f"so it can't have filled on {dj}.")
-        if g["placed"] != g["session"]:
-            text += (f" (placed {_fd(g['placed'])}, so it filled {_fd(g['session'])} or "
-                     "later)")
-        text += " Check the 'Filled' date in Robinhood."
+        if _known(g):
+            text = (f"Your journal ({jid}) has {desc} at {_px(jpx)} on {dj}, but Robinhood's "
+                    f"fill time for this order is {_ftime(g)}, so it can't have filled on "
+                    f"{dj}. Check the 'Filled' date in Robinhood.")
+        else:
+            text = (f"Your journal ({jid}) has {desc} at {_px(jpx)} on {dj}, but Robinhood's "
+                    f"record of this order is dated {_fd(g['placed'])}, the day it was placed, "
+                    f"so it can't have filled on {dj}.")
+            if g["placed"] != g["session"]:
+                text += f" (placed {_fd(g['placed'])}, {_so_it_filled(g['placed_at'], g['session'])})"
+            text += " Check the 'Filled' date in Robinhood."
+    elif kind == KIND_SPLIT_FILLED:
+        parts = "; ".join(
+            f"{_shares_text(f['shares'])} at {_px(f['price'])}, "
+            + (f"Robinhood's fill time {_ftime(f)}" if _known(f)
+               else f"order placed {_fd(f['placed'])}")
+            for f in S)
+        text = (f"Your journal's {desc} at {_px(jpx)} on {dj} ({jid}) matches {len(S)} "
+                f"Robinhood fills, average {_px(bpx)}: {parts}. Check the 'Filled' dates in "
+                "Robinhood.")
     elif kind == KIND_SPLIT:
         dates = ", ".join(_fd(d) for d in sorted({f["session"] for f in S}))
         text = (f"Your journal's {desc} at {_px(jpx)} on {dj} ({jid}) matches {len(S)} "
                 f"Robinhood fills dated {dates}, average {_px(bpx)}. Robinhood dates each "
                 "fill by when its order was placed; check the 'Filled' dates.")
     elif kind == KIND_MERGED_FILLS:
-        dates = ", ".join(_fd(d) for d in sorted({f["placed"] for f in S}))
+        dates = ", ".join(_fd(d) for d in sorted(
+            {(f["session"] if _known(f) else f["placed"]) for f in S}))
         n = len(S)
         text = (f"Your journal's {desc} at {_px(jpx)} on {dj} ({jid}) matches {n} Robinhood "
                 f"{'fill' if n == 1 else 'fills'} dated {dates} totalling {_shares_text(bsh)} "
                 f"at an average of {_px(bpx)}, not {_px(jpx)}.")
-        for pl, se in sorted({(f["placed"], f["session"]) for f in S if f["placed"] != f["session"]}):
-            text += f" (placed {_fd(pl)}, so it filled {_fd(se)} or later)"
-        text += (" Robinhood dates each fill by when its order was placed; check the "
-                 "'Filled' dates. If these were separate trades, a Robinhood fill is "
-                 "missing from your journal.")
+        for pl, se, ev in sorted({(f["placed"], f["session"],
+                                   _fs.is_overnight_placement(f["placed_at"])) for f in S
+                                  if not _known(f) and f["placed"] != f["session"]}):
+            so = (f"so its fill counts as {_fd(se)} or later" if ev
+                  else f"so it filled {_fd(se)} or later")
+            text += f" (placed {_fd(pl)}, {so})"
+        if all(_known(f) for f in S):
+            how = " The dates are Robinhood's fill times; check the 'Filled' dates."
+        elif any(_known(f) for f in S):
+            how = (" Some dates are Robinhood's fill times, the rest are the days the orders "
+                   "were placed; check the 'Filled' dates.")
+        else:
+            how = " Robinhood dates each fill by when its order was placed; check the 'Filled' dates."
+        text += (how + " If these were separate trades, a Robinhood fill is missing from your "
+                 "journal.")
     elif kind == KIND_PRICE_FIX:
         if len(S) == 1:
             text = (f"Robinhood's record of {desc} on {dj} is at {_px(bpx)}, not "
@@ -833,7 +922,7 @@ def match_journal_to_broker(journal, fills, synced_at, now_et) -> "list | None":
     or fills input), `[]` (checked, nothing to say) or findings, each a dict with
     `kind`, `severity` ("differs" | "unresolved" | "unchecked" | "info"), `rank`
     (lower = more urgent), `ticker`, `action`, `journal_ids` + `journal_dates`,
-    `txn_ids` + `pending_ids` / `fill_dates` (the ET session) / `placed_dates` /
+    `txn_ids` + `pending_ids` / `fill_dates` (the primary ET session, `fill_session`) / `placed_dates` /
     `fill_statuses` (parallel), `journal_shares`, `journal_price`, `broker_shares`,
     `broker_price`, `holdings_effect` (journal-over shares; positive = the journal
     overstates holdings; None for unresolved / unchecked / info), `correction_shape`,
@@ -913,10 +1002,14 @@ def match_journal_to_broker(journal, fills, synced_at, now_et) -> "list | None":
             on.append("price")
             diffs.append(f"price {_px(j['price'])} in the journal, {_px(f['price'])} "
                          "in Robinhood")
-        if j["date"] not in (f["placed"], f["session"]):
+        if j["date"] not in f["accepted"]:
             on.append("date")
-            diffs.append(f"date {_fd(j['date'])} in the journal, {_fd(f['session'])} in "
-                         "Robinhood")
+            if _known(f):
+                diffs.append(f"date {_fd(j['date'])} in the journal, Robinhood's fill time is "
+                             f"{_ftime(f)}")
+            else:
+                diffs.append(f"date {_fd(j['date'])} in the journal, {_fd(f['session'])} in "
+                             "Robinhood")
         if not diffs:
             continue
         if not _tec._same_shares(j["shares"], f["shares"]):

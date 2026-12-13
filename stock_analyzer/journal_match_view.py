@@ -34,19 +34,22 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
+from stock_analyzer import fill_session as _fs
 from stock_analyzer import journal_broker_match as _jbm
 from stock_analyzer import trade_entry_checks as _tec
 from stock_analyzer.constants import JOURNAL_MATCH_BROKER_LAG_SESSIONS, JOURNAL_MATCH_LOOKBACK_DAYS
 
 # ── what Home counts (UE-1) ──────────────────────────────────────────────────
 # severity "differs" minus REDATE and SPLIT (both read as "an order placed one day
-# and filled on the journal's date"; listed on Account under "dates differ"). A test
+# and filled on the journal's date"; listed on Account under "dates differ"). R7J
+# (owner Q5, 2026-12-13): REDATE_FILLED and SPLIT_FILLED, where Robinhood's real fill
+# time is known and the journal's date differs from it, ARE counted. A test
 # classifies every key of `journal_broker_match._SEVERITY` into exactly one Account
 # group, so a new matcher kind fails until it is placed here.
 HOME_COUNTED_KINDS = frozenset({
     _jbm.KIND_UNLOGGED, _jbm.KIND_JOURNAL_ONLY, _jbm.KIND_QTY_MISMATCH,
     _jbm.KIND_PRICE_FIX, _jbm.KIND_FORWARD, _jbm.KIND_MERGED_FILLS,
-    _jbm.KIND_LINKED_DIFFERS,
+    _jbm.KIND_LINKED_DIFFERS, _jbm.KIND_REDATE_FILLED, _jbm.KIND_SPLIT_FILLED,
 })
 
 # (key, title, kinds) in display order. A kind in no group (an unknown future one)
@@ -96,6 +99,8 @@ _FIX_TEXT = {
                              f"{NOT_BUILT}"),
     _jbm.KIND_PRICE_FIX: f"Check the price in Robinhood. {NOT_BUILT}",
     _jbm.KIND_FORWARD: f"{CHECK_FILLED} {NOT_BUILT}",
+    _jbm.KIND_REDATE_FILLED: f"{CHECK_FILLED} {NOT_BUILT}",
+    _jbm.KIND_SPLIT_FILLED: f"{CHECK_FILLED} {NOT_BUILT}",
     _jbm.KIND_MERGED_FILLS: ("Check in Robinhood whether these fills were one order or separate "
                              f"trades. {NOT_BUILT}"),
     _jbm.KIND_LINKED_DIFFERS: ("Compare this journal row with Robinhood's record to see which "
@@ -187,15 +192,16 @@ def changes_holdings(f: dict) -> bool:
 
 def diff_bucket(f: dict) -> str:
     """"price" or "date": which bucket a counted finding that doesn't change holdings
-    reads in on Home's caption ("{k} price, {d} date"). PRICE_FIX is price; FORWARD and
-    MERGED_FILLS are date; LINKED_DIFFERS is price when "price" is in its `differs_on`,
+    reads in on Home's caption ("{k} price, {d} date"). PRICE_FIX is price; FORWARD,
+    MERGED_FILLS, REDATE_FILLED and SPLIT_FILLED are date; LINKED_DIFFERS is price when "price" is in its `differs_on`,
     else date (the price comparison below only when `differs_on` is absent); anything else
     (a share-changing kind whose effect is inside the tolerance) is price when both prices
     are known and differ, else date. Exactly one bucket for every finding."""
     kind = f.get("kind")
     if kind == _jbm.KIND_PRICE_FIX:
         return "price"
-    if kind in (_jbm.KIND_FORWARD, _jbm.KIND_MERGED_FILLS):
+    if kind in (_jbm.KIND_FORWARD, _jbm.KIND_MERGED_FILLS, _jbm.KIND_REDATE_FILLED,
+                _jbm.KIND_SPLIT_FILLED):
         return "date"
     if kind == _jbm.KIND_LINKED_DIFFERS:
         on = _differs_on(f)
@@ -596,9 +602,13 @@ def decide_account_view(journal, fills, txn_synced_at, now_et, pending_rows) -> 
     (`twin_txn_id`) is turned off, with `TWIN_LOG_OFF_REASON`, so one missing trade never
     gets two Log buttons. Prefill: an item whose Log is still on gets its fill record from
     `fills` (by the pending id, else the transaction id) as `log_prefill`
-    `{ticker, action, shares, price, trade_date, snaptrade_txn_id, pending_id}`; a record
-    that is missing or ambiguous turns Log off (fails closed). `log_prefill` is None
-    whenever Log is off.
+    `{ticker, action, shares, price, trade_date, date_choices, date_basis,
+    log_block_reason, snaptrade_txn_id, pending_id}`; a record that is missing or ambiguous
+    turns Log off (fails closed). The date fields come from
+    `fill_session.prefill_date_fields` (R7J): `trade_date` is the locked fill date (None
+    when the owner must pick one of `date_choices`; save through
+    `fill_session.broker_entry_date`), and a fill date after today turns Log off with
+    that reason. `log_prefill` is None whenever Log is off.
     """
     now = _tec._aware_et(now_et)
     offline_parts = [name for name, v in (("journal", journal), ("fills", fills)) if v is None]
@@ -631,10 +641,24 @@ def decide_account_view(journal, fills, txn_synced_at, now_et, pending_rows) -> 
                 _log_off(item, NO_RECORD_REASON)
                 continue
             rec = hits[0]
+            dates = _fs.prefill_date_fields(rec, now.date())
+            if dates["log_block_reason"]:
+                _log_off(item, dates["log_block_reason"])
+                continue
+            # Removed by R7J C3: until the Trade Journal's broker date is a required pick, a
+            # prefill with no locked date (two or more choices) would be shown with today's
+            # date and saved with the database's now(), so Log fails closed here.
+            if dates["trade_date"] is None and len(dates["date_choices"]) >= 2:
+                names = [_tec._fmt_date(d) for d in dates["date_choices"]]
+                _log_off(item, ("Robinhood's record doesn't say whether this filled on "
+                                f"{', '.join(names[:-1])} or {names[-1]}; log it in the "
+                                "📒 Trade Journal with the 'Filled' date from Robinhood."))
+                continue
             item["log_prefill"] = {
                 "ticker": rec.get("ticker"), "action": rec.get("action"),
                 "shares": rec.get("shares"), "price": rec.get("price"),
-                "trade_date": rec.get("trade_date"),
+                "trade_date": dates["trade_date"], "date_choices": dates["date_choices"],
+                "date_basis": dates["date_basis"], "log_block_reason": "",
                 "snaptrade_txn_id": rec.get("snaptrade_txn_id"), "pending_id": rec.get("id"),
             }
     return view

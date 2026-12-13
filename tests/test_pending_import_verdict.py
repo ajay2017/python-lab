@@ -574,10 +574,13 @@ def test_morning_and_evening_visits_on_the_same_et_date_are_identical():
 
 
 def test_dst_fill_placed_in_the_evening_edt_reads_as_a_redate_difference():
-    j = [jrow(1, "X", "BUY", 5, 100.0, "2026-11-02T21:00:00Z")]                # 16:00 EST Mon 11-02
+    # R7J (owner Q1): the Friday 8:30 PM EDT placement belongs to Monday's session, so the 16:00 EST
+    # anchor on Mon 11-02 is "already in your journal"; the REDATE difference is a session later.
     f = [fl(1, "T1", "X", "BUY", 5, 100.0, D30,
             placed_at=datetime.fromisoformat("2026-10-31T00:30:00+00:00"))]     # 8:30 PM EDT Fri 10-30
-    r = decide(j, f)["rows"][0]
+    r = decide([jrow(1, "X", "BUY", 5, 100.0, "2026-11-02T21:00:00Z")], f)["rows"][0]   # 16:00 EST Mon 11-02
+    assert r["verdict"] == pv.V_IN_JOURNAL and r["kind"] == "LINK" and not r["log_enabled"]
+    r = decide([jrow(1, "X", "BUY", 5, 100.0, "2026-11-03T21:00:00Z")], f)["rows"][0]   # 16:00 EST Tue 11-03
     assert r["verdict"] == pv.V_DIFFERS and r["kind"] == "REDATE" and not r["log_enabled"]
 
 
