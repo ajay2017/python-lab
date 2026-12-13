@@ -21,8 +21,10 @@ Also here (all pure, all part of the same batch):
     `decide` treats them like an open call (re-sent every trading day, "day N"), the
     fingerprint and the send / empty conditions read them, but they are never a stop,
     a size or a lane failure.
-  * `open_breach_tickers` / `book_gaps`  the 09:45 box's hysteresis inputs
-    (ProtectiveEmailTidy 1).
+  * `open_breach_tickers` / `book_gaps` / `book_timings`  the 09:45 box's hysteresis inputs
+    (ProtectiveEmailTidy 1; `book_timings` is B1: a hysteresis name's stop-breach timing).
+  * `box_label` / `card_headline`  the B1 wording of a conditional ("watch the close") stop:
+    the exit box label and the premarket alert card's headline (docs/plans/b1-conditional-exit.md).
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import json
 import math
 from datetime import date
 
+from stock_analyzer import conditional_exit
 from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
 from stock_analyzer.util import stop_recovery_state
 
@@ -52,9 +55,41 @@ _BOX_LABEL = {
     "risk_off_derisk": "RISK-OFF TRIM",
 }
 _TRIM_LABEL = "TRIM"
+# B1: a stop below only on today's live price sells nothing today, so the box does not call it
+# "STOP BREACHED" (ExitBoxIntradayLabel). No "below": a hysteresis item is inside the recovery
+# band or its gap is unknown. Display text, not a threshold.
+WATCH_BOX_LABEL = "STOP — WATCH CLOSE"
+WATCH_CARD_HEADLINE = "🛑 BELOW STOP — WATCH THE CLOSE"
 # Engine faults that mean the protective read did not really run (a hard-alert read
 # of `[]` then is not "checked, nothing").
 _UNREAD_REASONS = ("db_unavailable", "no_bundles", "empty_port_df")
+
+
+# ── B1 labels: a "watch the close" stop is not a sale ─────────────────────────
+
+def box_label(kind, timing) -> "str | None":
+    """The 09:45 exit box label for an alert `kind` with a stop-breach `timing`
+    (`stop_breach_timing.decide` result): `WATCH_BOX_LABEL` for a conditional stop (kind
+    stop_breach and `is_watch_close(timing)`), else today's `_BOX_LABEL[kind]` (None for a
+    kind the box does not label). Missing, junk or any other timing is a sale: "STOP BREACHED"."""
+    try:
+        if conditional_exit.is_conditional({"kind": kind, "breach_timing": timing}):
+            return WATCH_BOX_LABEL
+    except Exception:
+        pass
+    return _BOX_LABEL.get(kind)
+
+
+def card_headline(alert, default) -> str:
+    """The headline of a premarket protective alert card: `WATCH_CARD_HEADLINE` for a
+    conditional stop alert (`alert` carries `breach_timing`), else `default` (the kind's
+    usual label). Never raises."""
+    try:
+        if conditional_exit.is_conditional(alert):
+            return WATCH_CARD_HEADLINE
+    except Exception:
+        pass
+    return default
 
 
 # ── keys and shares ──────────────────────────────────────────────────────────
@@ -320,6 +355,27 @@ def book_gaps(port_df, held_tickers=None) -> dict:
     return out
 
 
+def book_timings(port_df, now_et) -> dict:
+    """{TICKER: stop-breach timing} for every row of the priced book frame, from
+    `stop_breach_timing.decide_for_row(row, now_et)`; the exit box's hysteresis items
+    (breached at 08:00, no alert now) take their label from it. Fail-quiet: an empty or
+    unreadable frame is {}, and a name this can't decide for is simply absent (the box
+    then keeps "STOP BREACHED": a sale)."""
+    out: dict = {}
+    try:
+        if port_df is None or getattr(port_df, "empty", True) \
+                or "Ticker" not in port_df.columns:
+            return {}
+        from stock_analyzer import stop_breach_timing
+        for _, row in port_df.iterrows():
+            t = str(row.get("Ticker") or "").strip().upper()
+            if t:
+                out[t] = stop_breach_timing.decide_for_row(row, now_et)
+    except Exception:
+        return {}
+    return out
+
+
 def _frame_gaps(port_df) -> dict:
     out: dict = {}
     try:
@@ -369,7 +425,8 @@ def box_rechecked(payload) -> bool:
 
 def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
                    margin_pct: float = STOP_RECOVERY_MARGIN_PCT,
-                   breached_today=None, gaps=None) -> tuple[list[dict], bool]:
+                   breached_today=None, gaps=None,
+                   timings=None) -> tuple[list[dict], bool]:
     """(items, check_unavailable) for the 09:45 "handle exits first" box.
 
     The box is (a) today's hard protective alerts at THIS run's prices, a stop breach
@@ -388,6 +445,11 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
     keep such a name while `stop_recovery_state` is "active" or "unavailable"; a name
     gone from the book (absent from `gaps`) or recovered above the band is dropped.
     Omit either and the box behaves as before.
+
+    B1: a stop-breach item carries its `breach_timing` (the alert's; a hysteresis item's from
+    `timings`, `book_timings(port_df, now)`) and its label comes from `box_label`: a
+    watch-the-close stop reads "STOP — WATCH CLOSE", every other or missing timing
+    "STOP BREACHED". Omit `timings` and a hysteresis item reads "STOP BREACHED" as before.
 
     `check_unavailable` (the email's "could not check" disclosure) is set when the saved
     rows couldn't be read, the engine could not run, a deterioration / risk-off leg
@@ -422,10 +484,14 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
             if kind == "stop_breach" and a.get("gap_pct") is not None:
                 if stop_recovery_state(a.get("gap_pct"), margin_pct) == "recovered":
                     continue
-            items.append({"ticker": t, "kind": kind, "signal_type": _BOX_LABEL[kind],
-                          "pnl_pct": a.get("pnl_pct"),
-                          "dd_from_peak_pct": (dd_by_ticker.get(t)
-                                               if kind == "deterioration_exit" else None)})
+            _item = {"ticker": t, "kind": kind,
+                     "signal_type": box_label(kind, a.get("breach_timing")),
+                     "pnl_pct": a.get("pnl_pct"),
+                     "dd_from_peak_pct": (dd_by_ticker.get(t)
+                                          if kind == "deterioration_exit" else None)}
+            if kind == "stop_breach":
+                _item["breach_timing"] = a.get("breach_timing")
+            items.append(_item)
             seen.add(t)
         # Hysteresis: breached at 08:00, no alert now, still inside the recovery band.
         if breached_today and isinstance(gaps, dict):
@@ -437,9 +503,11 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
                     g = {}
                 if stop_recovery_state(g.get("gap_pct"), margin_pct) == "recovered":
                     continue
+                _bt = timings.get(t) if isinstance(timings, dict) else None
                 items.append({"ticker": t, "kind": "stop_breach",
-                              "signal_type": _BOX_LABEL["stop_breach"],
-                              "pnl_pct": g.get("pnl_pct"), "dd_from_peak_pct": None})
+                              "signal_type": box_label("stop_breach", _bt),
+                              "pnl_pct": g.get("pnl_pct"), "dd_from_peak_pct": None,
+                              "breach_timing": _bt})
                 seen.add(t)
         # Saved 8am EXIT / TRIM rows for tickers the re-check didn't list: a
         # deterioration EXIT the live prices no longer reproduce stays in the box

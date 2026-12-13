@@ -29,11 +29,15 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from stock_analyzer import coord_freshness
+from stock_analyzer import conditional_exit, coord_freshness
 from stock_analyzer.broker_qty_check import REVIEW_TRIM_TYPES
 
 SELL_TRIGGER_PREFIX = "Sell trigger"
 BRIEF_TRIM_LABEL = "Sell trigger: Brief trim"
+# B1: a "watch the close" stop is a conditional exit, so a manual SELL of it is the owner's own
+# call, not "stop breach". Same "Sell trigger" prefix, so `keep_at_save` drops it on a BUY and a
+# backdated sell exactly as it does the mapped texts.
+CONDITIONAL_STOP_TEXT = "Sell trigger: stop below intraday (before the close)"
 
 # Act-item `kind` -> the text. decision_bucket's reduce kinds, one each.
 _TEXT_BY_KIND = {
@@ -49,7 +53,8 @@ _TEXT_BY_KIND = {
 _UNMAPPED_KINDS = frozenset({"risk"})
 
 _PREFILL_TEXTS_LOWER = frozenset(
-    {t.lower() for t in _TEXT_BY_KIND.values()} | {BRIEF_TRIM_LABEL.lower()})
+    {t.lower() for t in _TEXT_BY_KIND.values()} | {BRIEF_TRIM_LABEL.lower(),
+                                                  CONDITIONAL_STOP_TEXT.lower()})
 
 
 def _as_date(v) -> "date | None":
@@ -77,6 +82,8 @@ def _text_for_item(item) -> "str | None":
     kind = item.get("kind")
     if isinstance(kind, str) and kind in _UNMAPPED_KINDS:
         return None
+    if conditional_exit.is_conditional(item):
+        return CONDITIONAL_STOP_TEXT
     if isinstance(kind, str) and kind in _TEXT_BY_KIND:
         return _TEXT_BY_KIND[kind]
     action = item.get("action")

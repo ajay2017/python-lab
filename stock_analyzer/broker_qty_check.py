@@ -53,6 +53,7 @@ import math
 
 import pandas as pd
 
+from stock_analyzer import conditional_exit
 from stock_analyzer.text_fmt import share_word
 from stock_analyzer.trim_sizing import fmt_shares
 
@@ -251,7 +252,9 @@ def item_has_size(item) -> bool:
     try:
         if not isinstance(item, dict):
             return False
-        kind = item.get("kind")
+        # B1: a "watch the close" stop is not a sale today (STOP_WATCH is in no kind set), so
+        # it prints no size and `card_line` gives it no line.
+        kind = conditional_exit.sale_kind(item)
         if kind in FULL_EXIT_KINDS:
             return True
         mt = item.get("min_trim")

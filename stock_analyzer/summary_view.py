@@ -1,6 +1,7 @@
 """Pure view-helpers for the Summary page. No Streamlit, no DB."""
 from __future__ import annotations
 
+from stock_analyzer import conditional_exit as _conditional_exit
 from stock_analyzer import margin as _margin
 # The EXIT/TRIM severity split is OWNED by decision_bucket (derived there from
 # _REDUCE_ACT_KINDS). Imported rather than re-declared so a badge here can never
@@ -458,7 +459,9 @@ def _badge_label_from_reduce_call(item: dict) -> str:
     """Map a reduce-call item to an EXIT / TRIM / WATCH display label."""
     src = item.get("_source")
     if src == "act":
-        kind = str(item.get("kind", ""))
+        # B1: a "watch the close" stop is not a sale today: `sale_kind` gives STOP_WATCH, in
+        # neither set, so the badge falls to WATCH.
+        kind = str(_conditional_exit.sale_kind(item) or "")
         if kind in _EXIT_KINDS:
             return "EXIT"
         if kind in _TRIM_KINDS:

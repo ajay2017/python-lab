@@ -7,7 +7,7 @@ module holds that email's pure decisions so no test has to import `cron_runner`:
 
   * `buy_names`      -- the names the email buys: the top scan pick, then the Watchlist
                         names, upper-cased and de-duplicated.
-  * `subject`        -- short verbs ("Sell KO, DELL · Buy LIN, HUBB +1 more"), at most
+  * `subject`        -- short verbs ("Sell KO, DELL · Watch AAA · Buy LIN, HUBB +1 more"), at most
                         four names, then the "no sizes" / "Watchlist not checked" /
                         "new: ROK" suffixes. None without a buy (the caller never sends
                         without one).
@@ -23,7 +23,9 @@ module holds that email's pure decisions so no test has to import `cron_runner`:
                         (they never send an email on their own).
 
 The verb is "Sell", not "Exit": an exit box also lists RISK-OFF TRIM and TRIM calls, which
-are not exits.
+are not exits. A "watch the close" stop (B1, docs/plans/b1-conditional-exit.md) is not a sale
+today, so it is not in `sell_tickers`; `watch_tickers` lists it and the subject / preview give
+it the verb "Watch".
 
 Pure: no streamlit, no I/O, no clock reads. Inputs are never mutated. Every text is plain;
 the caller escapes it at the HTML sink. No threshold lives here (the caps below are
@@ -37,6 +39,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+
+from stock_analyzer import conditional_exit
 
 _PREFIX = "DRISHTA · "
 _SUBJECT_NAMES = 4        # names shown in the subject before "+N more" (display length)
@@ -72,8 +76,17 @@ def buy_names(top_pick, entries) -> "list[str]":
 
 def sell_tickers(exit_alerts) -> "list[str]":
     """The exit box's tickers in box order (upper-cased, blanks skipped), for the subject
-    and the preview. Includes RISK-OFF TRIM / TRIM rows: that is why the verb is "Sell"."""
-    return [t for t in (_tk(a.get("ticker")) for a in (exit_alerts or []) if isinstance(a, dict)) if t]
+    and the preview. Includes RISK-OFF TRIM / TRIM rows: that is why the verb is "Sell".
+    A conditional "watch the close" stop item is left out (see `watch_tickers`)."""
+    return [t for t in (_tk(a.get("ticker")) for a in (exit_alerts or [])
+                        if isinstance(a, dict) and not conditional_exit.is_conditional(a)) if t]
+
+
+def watch_tickers(exit_alerts) -> "list[str]":
+    """The exit box's conditional "watch the close" stop tickers in box order (upper-cased,
+    blanks skipped): below the stop on today's live price only, so not a sale today."""
+    return [t for t in (_tk(a.get("ticker")) for a in (exit_alerts or [])
+                        if isinstance(a, dict) and conditional_exit.is_conditional(a)) if t]
 
 
 def _share_cost(item, is_pick=False):
@@ -122,17 +135,22 @@ def _dedupe(tickers) -> "list[str]":
 
 
 def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked: bool,
-            new_names, watchlist_not_shown: bool = False) -> "str | None":
+            new_names, watchlist_not_shown: bool = False,
+            watch_tickers=()) -> "str | None":
     """'DRISHTA · Sell KO, DELL · Buy LIN, HUBB +1 more · no sizes · Watchlist not checked
     · new: ROK'. Sells first, then buys; the first four names are shown, consecutive names
     with the same verb are joined, and a longer list ends '+N more'. Suffixes in this
     order: 'no sizes' (no emailed card carries a size), 'Watchlist not checked', 'new: A, B'
     (two names, then ' +N'). `watchlist_not_shown` (the render-crash fallback) words the
-    Watchlist suffix 'Watchlist not shown' instead. None when there is no buy."""
+    Watchlist suffix 'Watchlist not shown' instead. `watch_tickers` (B1, `watch_tickers` of the
+    exit box) get the verb 'Watch', between the sells and the buys, and count toward the four
+    names. None when there is no buy."""
     sells, buys = _dedupe(sell_tickers), _dedupe(buy_tickers)
     if not buys:
         return None
-    names = [("Sell", t) for t in sells] + [("Buy", t) for t in buys]
+    watches = [t for t in _dedupe(watch_tickers) if t not in sells]
+    names = ([("Sell", t) for t in sells] + [("Watch", t) for t in watches]
+             + [("Buy", t) for t in buys])
     shown = names[:_SUBJECT_NAMES]
     groups: "list[list]" = []        # [verb, [tickers]] in order
     for verb, t in shown:
@@ -157,13 +175,13 @@ def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked
 
 
 def preview(sell_tickers, buys, *, watchlist_unchecked: bool, new_since_at,
-            new_names, watchlist_not_shown: bool = False) -> str:
+            new_names, watchlist_not_shown: bool = False, watch_tickers=()) -> str:
     """The hidden inbox-preview line, parts joined with ' · ': 'Watchlist not checked this
     run', 'New since 9:45 AM: ROK', 'Sell KO, DELL first', then up to four buys ('LIN 9 sh
     (~$1,593)', 'LIN 9 sh' without dollars, 'LIN (no size)' without shares) and '+N more'.
     `buys` = [(ticker, shares | None, dollars | None)]. `watchlist_not_shown` (the render-crash
     fallback) leads with 'Watchlist names not shown this run' instead. Cut at 140
-    characters, ending '…'."""
+    characters, ending '…'. `watch_tickers` (B1) add 'Watch DELL' after the 'Sell ... first' part."""
     parts: "list[str]" = []
     if watchlist_unchecked:
         parts.append("Watchlist names not shown this run" if watchlist_not_shown
@@ -174,6 +192,9 @@ def preview(sell_tickers, buys, *, watchlist_unchecked: bool, new_since_at,
     sells = _dedupe(sell_tickers)
     if sells:
         parts.append("Sell " + ", ".join(sells) + " first")
+    watches = [t for t in _dedupe(watch_tickers) if t not in sells]
+    if watches:
+        parts.append("Watch " + ", ".join(watches))
     rows = list(buys or [])
     for t, sh, dollars in rows[:_PREVIEW_BUYS]:
         if sh:

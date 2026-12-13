@@ -838,7 +838,7 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             if broker_map:
                 _tk = str(_a.get("ticker") or "").strip().upper()
                 _line = broker_qty_check.card_line(
-                    broker_map.get(_tk), _tk, _a.get("kind"),
+                    broker_map.get(_tk), _tk, conditional_exit.sale_kind(_a),
                     has_size=_protective_resend.alert_shares(_a) is not None)
         except Exception:   # noqa: BLE001 - a raising line must not drop the card
             _line = None

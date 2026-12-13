@@ -409,6 +409,16 @@ def _pr_key(a) -> str:
     return alert_key(a)
 
 
+def _pr_card_headline(a, default) -> str:
+    from stock_analyzer.protective_resend import card_headline
+    return card_headline(a, default)
+
+
+def _pr_watch_box_label() -> str:
+    from stock_analyzer.protective_resend import WATCH_BOX_LABEL
+    return WATCH_BOX_LABEL
+
+
 def _fmt_first_emailed(iso) -> str:
     """"Mon Nov 23" from an ISO date, "" when it can't be read."""
     try:
@@ -522,6 +532,7 @@ def render_alert_email(
     cards = []
     for a in alerts:
         accent, label = _KIND_STYLE.get(a.get("kind", ""), ("#f59e0b", "ACTION"))
+        label = _pr_card_headline(a, label)     # B1: a watch-the-close stop is not "STOP BREACH"
         ticker = _html.escape(str(a.get("ticker") or ""))
         directive = _html.escape(str(a.get("directive") or ""))
         why = _html.escape(str(a.get("why") or ""))
@@ -1108,7 +1119,9 @@ def render_daily_action_email(
             pnl_str = f"{float(pnl):+.1f}% P&L" if pnl is not None and pnl == pnl else ""
             dd_str  = f"{float(dd):.1f}% from peak" if dd is not None and dd == dd else ""
             detail  = "  ·  ".join(x for x in [pnl_str, dd_str] if x)
-            color   = "#ef4444" if tier in ("EXIT", "STOP BREACHED") else "#f97316"
+            # B1: a watch-the-close stop is not yet a sale, so amber rather than the exit red
+            color   = ("#f59e0b" if tier == _html.escape(_pr_watch_box_label())
+                       else "#ef4444" if tier in ("EXIT", "STOP BREACHED") else "#f97316")
             rows.append(
                 f"<div style='margin:3px 0'>"
                 f"<span style='color:{color};font-weight:700'>{tier}</span>"

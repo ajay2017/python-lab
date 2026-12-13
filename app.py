@@ -103,6 +103,7 @@ from stock_analyzer import split_row_notice as _split_row_notice
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
+from stock_analyzer import conditional_exit
 from stock_analyzer import protective_coverage
 from stock_analyzer import exit_signal_capture as _exit_signal_capture
 from stock_analyzer import forward_sim as _fsim
@@ -11084,12 +11085,14 @@ if page == "🏠 Home":
                         _act_badge = ""
                         _act_tooltip = ""
                         if _mv_act:
-                            _act_action = str(_mv_act.get("action", ""))
-                            if "SELL" in _act_action or "Stop" in _act_action:
+                            # B1: the badge kind is decided in `conditional_exit.mover_badge`
+                            # (a watch-the-close stop is not a SELL SIGNAL).
+                            _mv_badge = conditional_exit.mover_badge(_mv_act)
+                            if _mv_badge == "sell":
                                 _act_badge = ("<span style='background:#7f1d1d;color:#fca5a5;"
                                               "padding:0 5px;border-radius:4px;font-size:0.7em;"
                                               "font-weight:700'>⚠ SELL SIGNAL</span> ")
-                            elif "RISK" in _act_action:
+                            elif _mv_badge == "risk":
                                 _act_badge = ("<span style='background:#422006;color:#fcd34d;"
                                               "padding:0 5px;border-radius:4px;font-size:0.7em;"
                                               "font-weight:700'>⚠ Act Today</span> ")
@@ -14158,7 +14161,7 @@ if page == "🏠 Home":
                 try:
                     _bq_line = broker_qty_check.card_line(
                         _bq_map.get(str(_db_ticker).upper()) if _bq_map else None,
-                        _db_ticker, _db_item.get("kind"),
+                        _db_ticker, conditional_exit.sale_kind(_db_item),
                         has_size=broker_qty_check.item_has_size(_db_item), fmt=_bq_fmt)
                 except Exception:   # a raising line must never drop the card
                     _bq_line = None
@@ -14253,12 +14256,15 @@ if page == "🏠 Home":
                 # here that benefits from an Analysis detour, so offer a direct
                 # sell log alongside Analyze rather than instead of it (same
                 # log-the-trade pattern as the review card's "Log this trim").
+                # B1: what the area offers is decided in `conditional_exit.sell_log_offer`: a
+                # watch-the-close stop has no sale to log (a caption, no button); a finite
+                # positive share count on a stop / EXIT card gets the button below.
                 _db_sell_kind   = _db_item.get("kind")
-                _db_sell_shares = (
-                    _db_item.get("shares")
-                    if _db_sell_kind in ("stop_breach", "deterioration_exit")
-                    else None
-                )
+                _db_offer       = conditional_exit.sell_log_offer(_db_item)
+                _db_sell_shares = _db_offer["shares"]
+                if _db_offer["caption"]:
+                    with _act_cols[1]:
+                        st.caption(_db_offer["caption"])
                 if _db_sell_shares:
                     with _act_cols[1]:
                         _db_sell_px = (st.session_state.get("_live_prices", {}).get(_db_ticker, {}) or {}).get("price")

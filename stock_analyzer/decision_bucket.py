@@ -13,6 +13,7 @@ sits in the Act bucket; an act-origin macro item renders as an act card but
 sits in Awareness.
 """
 
+from stock_analyzer import conditional_exit
 from stock_analyzer.constants import (
     BUCKET_TIGHTEN_ONLY_IS_ACT,
     BUCKET_CRITICAL_NEWS_IS_ACT,
@@ -240,6 +241,9 @@ def reduce_call_items(act_today: list | None, review_list: list | None) -> dict[
     ACT bucket. A name carrying BOTH will have the deterioration item first (act_today
     is iterated before review_list); first-per-ticker wins. The gate is unaffected
     (suppression fires regardless); only the banner's displayed reason differs.
+    Exception (B1): a conditional "watch the close" stop is replaced by a later NON-conditional
+    reduce item on the same ticker, so the Summary badge, the sell-trigger prefill and the
+    Analysis banner name the sale that is actually on the card list. The key set is unchanged.
     Pure; safe on None/empty.
     """
     _split = split_defensive(act_today, review_list)
@@ -247,7 +251,16 @@ def reduce_call_items(act_today: list | None, review_list: list | None) -> dict[
     for it in (_split["act"] + _split["aware"]):
         if _is_reduce(it):
             t = _ticker(it)
-            if t and t not in out:
+            if not t:
+                continue
+            # B1: a "watch the close" stop sells nothing today, so a real sale on the same name
+            # (a risk-off or Review trim, a Sell) replaces it as the name's reduce call; every
+            # other pair keeps the first item. An Act `risk` card never replaces it: its ticker
+            # is an attribution (e.g. the sector's largest holding), not a sale of that name
+            # (memory card_ticker_semantics; register ReduceCallFirstItemHides).
+            if t not in out or (conditional_exit.is_conditional(out[t])
+                                and not conditional_exit.is_conditional(it)
+                                and str(it.get("kind") or "") != "risk"):
                 out[t] = it
     return out
 
@@ -297,7 +310,9 @@ def bucket_act_by_type(act_items: list[dict] | None) -> dict:
     for item in (act_items or []):
         src = item.get("_source")
         if src == "act":
-            kind = str(item.get("kind", ""))
+            # B1: a "watch the close" stop sells nothing today, so `sale_kind` (STOP_WATCH, in
+            # no sale set) puts it in WATCH; every other timing keeps the item's own kind.
+            kind = str(conditional_exit.sale_kind(item) or "")
             if kind in EXIT_KINDS:
                 exit_items.append(item)
             elif kind in TRIM_KINDS:
@@ -388,7 +403,9 @@ def _card_label(item: dict, source: str) -> str:
     if source == "act":
         kind = str(item.get("kind", ""))
         suffix = (
-            "EXIT" if kind in EXIT_KINDS
+            # B1: the stop is not a sale today (the card still pauses an add)
+            "stop — watch the close" if conditional_exit.is_conditional(item)
+            else "EXIT" if kind in EXIT_KINDS
             else "TRIM" if kind in TRIM_KINDS
             else "critical news" if kind == "critical_news"
             else "pre-mortem trigger" if kind == "premortem_triggered"

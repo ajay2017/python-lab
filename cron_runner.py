@@ -3328,9 +3328,13 @@ def _run_scan(now_et, force: bool) -> int:
         # was priced (ProtectiveEmailTidy 2 / 3), never on a partial read.
         _box_rechecked = _protective_resend.box_rechecked(_box_payload)
         _box_engine_down = _protective_resend.protective_read_failed(_box_payload)
+        # B1: a name breached at 08:00 with no alert now takes its stop-breach timing from its
+        # book row, so a watch-the-close stop is labelled as one, not "STOP BREACHED".
+        _bx_timings = _protective_resend.book_timings(
+            _scan_ctx.get("port_df") if isinstance(_scan_ctx, dict) else None, now_et)
         exit_alerts, exit_check_unavailable = _protective_resend.exit_box_items(
             _box_payload, exit_alerts, exit_check_unavailable,
-            breached_today=_bx_breached, gaps=_bx_gaps)
+            breached_today=_bx_breached, gaps=_bx_gaps, timings=_bx_timings)
         if _bx_state is None:
             _log("exit box: today's open-breach row (alert_state 10) could not be read — "
                  "an 08:00 breach inside the recovery band may be missing; disclosing it.")
@@ -3403,14 +3407,16 @@ def _run_scan(now_et, force: bool) -> int:
                           if _wle_payload.get(k) is not None}
                 _wl_kw["gate_degraded"] = _wle_payload.get("gate_degraded", False)
             _sells = morning_email.sell_tickers(exit_alerts)
+            _watch = morning_email.watch_tickers(exit_alerts)   # B1: watch-the-close stops
             _sizes = morning_email.sizes_shown(top_pick, _wle_entries)
             _wl_unchecked = _wl_state != "ok"
             subject = morning_email.subject(
                 _sells, _names, sizes_shown=_sizes,
-                watchlist_unchecked=_wl_unchecked, new_names=_new)
+                watchlist_unchecked=_wl_unchecked, new_names=_new, watch_tickers=_watch)
             preview = morning_email.preview(
                 _sells, morning_email.buy_rows(top_pick, _wle_entries),
-                watchlist_unchecked=_wl_unchecked, new_since_at=_at, new_names=_new)
+                watchlist_unchecked=_wl_unchecked, new_since_at=_at, new_names=_new,
+                watch_tickers=_watch)
             _sent_names = _names
             _wl_in_email = len(_wle_entries)
             html = None
@@ -3449,11 +3455,12 @@ def _run_scan(now_et, force: bool) -> int:
                     _wl_in_email = 0
                     subject = morning_email.subject(
                         _sells, _sent_names, sizes_shown=morning_email.sizes_shown(top_pick, []),
-                        watchlist_unchecked=True, new_names=[], watchlist_not_shown=True)
+                        watchlist_unchecked=True, new_names=[], watchlist_not_shown=True,
+                        watch_tickers=_watch)
                     preview = morning_email.preview(
                         _sells, morning_email.buy_rows(top_pick, []),
                         watchlist_unchecked=True, new_since_at=None, new_names=[],
-                        watchlist_not_shown=True)
+                        watchlist_not_shown=True, watch_tickers=_watch)
                     subject, html = render_daily_action_email(
                         top_pick=top_pick,
                         exit_alerts=exit_alerts,
