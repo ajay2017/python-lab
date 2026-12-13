@@ -365,13 +365,14 @@ def test_engine_conditional_name_with_only_a_sell_signal_emails_the_stop_alone()
 
 # ── the memo schema version ──────────────────────────────────────────────────
 
-def test_synth_schema_version_is_64_with_the_b1_c2_clause_first():
+def test_synth_schema_version_keeps_the_b1_c2_clause_in_its_history():
+    # C2 bumped 63 -> 64; C3a bumped 64 -> 65 and put its own clause first (tests/test_b1_c3a_cover_map.py)
     src = (_ROOT / "app.py").read_text(encoding="utf-8")
     line = next(ln for ln in src.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 64  # bumped: ")
-    head = line.split("was 63:", 1)[0]
-    assert "watch-the-close stop" in head and "stop_watch" in head and "B1 C2" in head
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 65  # bumped: ")
+    c2 = line.split("was 64:", 1)[1].split("was 63:", 1)[0]
+    assert "watch-the-close stop" in c2 and "stop_watch" in c2 and "B1 C2" in c2
     assert re.search(r"was 63: the Brief Review list may carry the at-risk Awareness WATCH", line)
 
 

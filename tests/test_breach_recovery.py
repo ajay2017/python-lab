@@ -549,7 +549,7 @@ def test_restored_tag_cases():
     assert br.restored_tag(None) is None
     tag = br.restored_tag({**_item("deterioration_exit", "aaa"), br.RESTORED_KEY: True})
     assert tag == ("↩️ Shown because AAA's stop breach recovered (live price back above the stop); "
-                   "this call was in today's Brief behind that sell.")
+                   "this call was in today's Brief behind that stop card.")
     assert br.restored_tag({**_review("bbb"), br.RESTORED_KEY: True}).startswith("↩️ Shown because BBB's")
 
 

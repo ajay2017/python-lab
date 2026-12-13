@@ -5100,7 +5100,7 @@ def _rewrite_macro_affected(act: list[dict], reduced: set[str],
 
 def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_events,
                            held_data, today, portfolio_value, act, deterioration,
-                           premortem_triggers, news_ts, news_label, now_et=None):
+                           premortem_triggers, news_ts, news_label, now_et=None, review=None):
     """BriefBreachRestore: T's other per-name calls with the breach rows skipped.
 
     A stop breach on T makes the main pass skip T's sell signal, deterioration EXIT / TRIM,
@@ -5112,6 +5112,14 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
     reader of them are never touched. Cross-name picks (the macro pre-event trim via
     `macro_exclude`, risk-off, the macro affected list, Grow Today, the Tune-up) stay as
     built (owner Q2).
+
+    B1: for a CONDITIONAL ("watch the close") stop the alternates keep only the calls that stop
+    hides (critical news, the deterioration WATCH, the news WATCH): its sell, EXIT / TRIM and
+    earnings-week / weak-large trims are built beside it in the main pass
+    (`breach_recovery.alternates_for(conditional=)`), so a recovery adds no duplicate. `act` /
+    `review` are the FINAL lists (after the risk-off trims and the macro trim): a conditional
+    name with a same-day sale there (`sold=`) gets its restored WATCHes marked `covered_by`, so a
+    recovery never shows a plain "watching" Watch beside that trim.
 
     No second call when nothing is breached ({}); None when the pass raised (the main lists
     are unchanged, the view reports the names unchecked). Shared inputs (`port_df`,
@@ -5134,7 +5142,11 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
             portfolio_value=portfolio_value, act_today=act_alt,
             deterioration=deterioration, news_window_start_ts=news_ts,
             news_window_label=news_label, macro_exclude=breach)
-        return breach_recovery.alternates_for(breach, act_alt, review_alt)
+        _cond = conditional_exit.conditional_tickers(act)
+        _cover = act_sell_cover.sell_cover_summary(act, review)
+        _sold = frozenset(t for t in _cond if act_sell_cover.cover_for(_cover, t) is not None)
+        return breach_recovery.alternates_for(
+            breach, act_alt, review_alt, conditional=_cond, sold=_sold)
     except Exception as exc:
         _log.warning(
             "brief breach-alternate pass failed, nothing restorable on a recovery: %s: %s",
@@ -5534,7 +5546,7 @@ def build_daily_briefing(
     _breach_alts = _breach_alternate_pass(
         port_df, alert_list, risk_recs, news_items, macro_events, held_data, today,
         portfolio_value, act, deterioration, premortem_triggers, _news_ts, _news_label,
-        now_et=now_et)
+        now_et=now_et, review=review)
     _det_basis = protective_coverage.deterioration_basis(spy_df)
     # R6 C2 (ExitSignalFlicker): what this build saw of every held name, for the
     # `exit_tier_sightings` capture. Computed here, inside a try, so a fault in this

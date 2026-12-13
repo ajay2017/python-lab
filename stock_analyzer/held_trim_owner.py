@@ -15,7 +15,8 @@ render-only:
       `action.trim_ticker`). NEVER kind `risk`: that card's ticker is an
       attribution (the largest holding of an over-ceiling sector), not a name
       being sold, so keying on it would hide a real ceiling card
-      (memory card_ticker_semantics). Also never `critical_news`,
+      (memory card_ticker_semantics). Also never a conditional ("watch the close") stop
+      breach (B1, `conditional_exit.is_conditional`: it sells nothing today), `critical_news`,
       `premortem_triggered`, a macro act item, or a WATCH / HOLD review item.
   brief_sell_tickers(act_today, review) -> set[str]   (upper-cased; the key set of
       `act_sell_cover.sell_cover_summary`)
@@ -40,7 +41,7 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer import act_sell_cover, trim_sizing
+from stock_analyzer import act_sell_cover, conditional_exit, trim_sizing
 from stock_analyzer.constants import SINGLE_NAME_CEILING
 from stock_analyzer.decision_bucket import EXIT_KINDS, _ACT_REVIEW_TYPES
 
@@ -59,6 +60,8 @@ def brief_sell_names_ticker(item, ticker) -> bool:
     want = _norm(ticker)
     if not want or not isinstance(item, dict):
         return False
+    if conditional_exit.is_conditional(item):
+        return False          # B1: a "watch the close" stop sells nothing today
     kind = item.get("kind")
     if kind:
         if kind in EXIT_KINDS or kind in _EXTRA_SELL_KINDS:

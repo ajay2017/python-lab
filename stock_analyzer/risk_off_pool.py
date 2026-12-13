@@ -12,7 +12,9 @@ the email named the real one. This module settles that once:
 
   full_exit_names(items, deterioration) -> frozenset[str]
       The upper-cased names whose WHOLE position is already being sold: an item of kind
-      `stop_breach` or `deterioration_exit`, plus every deterioration payload whose tier
+      `stop_breach` or `deterioration_exit` (B1: not a conditional "watch the close" stop,
+      `conditional_exit.is_conditional`: below the stop only on today's live price, it sells
+      nothing today, so the risk-off trim may land on that name), plus every deterioration payload whose tier
       is EXIT (a backstop since sell-cards Batch 3: a composite-Sell name at tier EXIT
       now gets its EXIT card, so the card and the payload agree; `_review_list` reads
       this same rule for its own full-exit names). The one `exclude_tickers` input for Home, the
@@ -40,7 +42,7 @@ the unsettled lists on any exception.
 """
 from __future__ import annotations
 
-from stock_analyzer import act_sell_cover
+from stock_analyzer import act_sell_cover, conditional_exit
 from stock_analyzer.decision_bucket import _ticker
 
 # Item kinds that sell the whole position. Deliberately NOT `sell_signal`: a Sell is a
@@ -65,7 +67,8 @@ def full_exit_names(items, deterioration) -> frozenset:
     out: set = set()
     if isinstance(items, (list, tuple)):
         for it in items:
-            if isinstance(it, dict) and it.get("kind") in _FULL_EXIT_KINDS:
+            if (isinstance(it, dict) and it.get("kind") in _FULL_EXIT_KINDS
+                    and not conditional_exit.is_conditional(it)):
                 t = _norm(it.get("ticker"))
                 if t:
                     out.add(t)

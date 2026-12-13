@@ -19,7 +19,7 @@ pre-event trim, risk-off, Grow Today, Tune-up) stay as built: a recovered name n
 becomes the pre-event / risk-off pick mid-day (owner Q2).
 
   breach_tickers(act_today)               -> frozenset of upper-cased breach tickers
-  alternates_for(breach, act_alt, review_alt) -> {T: {"act": [...], "review": [...]}}
+  alternates_for(breach, act_alt, review_alt, conditional=(), sold=None) -> {T: {"act": [...], "review": [...]}}
   augment(brief, resolved)                -> {"act", "review", "unchecked", "restored"} | None
   restored_tag(item)                      -> str | None
   resolved_card_line(view, ticker)        -> str
@@ -53,6 +53,13 @@ RESTORED_KEY = "_restored_after_recovery"
 _EXCLUDED_ACT_KINDS = frozenset(
     {"stop_breach", "premortem_triggered", "macro", "risk_off_derisk", "risk"})
 
+# B1 (conditional_exit): the Act kind and the Review cards a CONDITIONAL ("watch the close") stop
+# hides, i.e. the only calls a recovery of that stop restores. Its other per-name calls (a sell,
+# a deterioration EXIT / TRIM, the earnings-week and weak-large trims) are built beside it in the
+# main pass, so restoring them would show a duplicate.
+_CONDITIONAL_ACT_KINDS = frozenset({"critical_news"})
+_CONDITIONAL_REVIEW_TYPES = frozenset({"DETERIORATION_WATCH"})
+
 _PLAIN_LINE = "Monitor the position; re-evaluate if price returns to or below the stop."
 
 
@@ -75,16 +82,36 @@ def breach_tickers(act_today) -> frozenset:
     return frozenset(out)
 
 
-def alternates_for(breach, act_alt, review_alt) -> dict:
+def alternates_for(breach, act_alt, review_alt, conditional=frozenset(), sold=None) -> dict:
     """{T: {"act": [...], "review": [...]}} for EVERY T in `breach`.
 
     act: items of `act_alt` on T whose kind is not in `_EXCLUDED_ACT_KINDS`.
     review: items of `review_alt` on T whose action (when a dict) names no
     `trim_ticker` (a macro pre-event trim is a cross-name pick and stays as built).
     Items are deep-copied (the alternate lists are discarded, but the result is
-    memoized in the Brief). Order is the order the items had in the input lists."""
+    memoized in the Brief). Order is the order the items had in the input lists.
+
+    B1: for a ticker in `conditional` (the names whose breach is a conditional "watch the
+    close" stop, `conditional_exit.conditional_tickers(act)`) only the calls that stop hides
+    are kept: the Act critical news, the deterioration WATCH and the news WATCH. Everything
+    else the no-breach pass built on it (a sell, a deterioration EXIT / TRIM, the earnings-week
+    and weak-large trims) is built beside a conditional stop in the main pass, so restoring it
+    on a recovery would show a duplicate. `conditional` is matched case-insensitively; None /
+    empty = every ticker as before.
+
+    `sold` (the names with a same-day sale in the FINAL Act / Review lists, as a set or a cover
+    map, or None): a conditional ticker in it has a risk-off / macro / earnings-week trim built
+    on it in the main pass while its WATCHes stayed hidden behind the stop, so each restored
+    WATCH (the deterioration WATCH and the news WATCH, both action type WATCH-family) gets
+    `action["covered_by"] = T`, the key and value `risk_off_pool.settle_brief` writes, so it
+    reads "covered by today's Act Today trim of T; no separate trade." instead of a plain
+    "watching for follow-through" beside the trim. The action type is kept; the item is the copy.
+    A definite stop's alternates and a conditional ticker not in `sold` are unchanged."""
+    cond = {_norm(c) for c in (conditional or ()) if _norm(c)}
+    sold_set = {_norm(s) for s in (sold or ()) if _norm(s)}
     out: dict = {}
     for t in sorted(_norm(b) for b in (breach or ()) if _norm(b)):
+        only_hidden = t in cond
         act: list = []
         for it in (act_alt or []):
             if not isinstance(it, dict):
@@ -92,6 +119,8 @@ def alternates_for(breach, act_alt, review_alt) -> dict:
             if decision_bucket._ticker(it) != t:
                 continue
             if it.get("kind") in _EXCLUDED_ACT_KINDS:
+                continue
+            if only_hidden and it.get("kind") not in _CONDITIONAL_ACT_KINDS:
                 continue
             act.append(copy.deepcopy(it))
         review: list = []
@@ -103,7 +132,15 @@ def alternates_for(breach, act_alt, review_alt) -> dict:
             action = it.get("action")
             if isinstance(action, dict) and action.get("trim_ticker"):
                 continue
-            review.append(copy.deepcopy(it))
+            if only_hidden and not (
+                    (isinstance(action, dict) and action.get("type") in _CONDITIONAL_REVIEW_TYPES)
+                    or it.get("watch_kind") == "news"):
+                continue
+            item = copy.deepcopy(it)
+            if (only_hidden and t in sold_set and isinstance(action, dict)
+                    and not action.get("covered_by")):
+                item["action"] = {**item["action"], "covered_by": t}
+            review.append(item)
         out[t] = {"act": act, "review": review}
     return out
 
@@ -178,7 +215,7 @@ def restored_tag(item) -> str | None:
     if not t:
         return None
     return (f"↩️ Shown because {t}'s stop breach recovered (live price back above the "
-            f"stop); this call was in today's Brief behind that sell.")
+            f"stop); this call was in today's Brief behind that stop card.")
 
 
 def _still_sold(view, ticker) -> bool:

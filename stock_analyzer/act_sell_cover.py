@@ -23,8 +23,9 @@ count any one sell on the name commits to (U6: "at least N" sells do not add), N
 sold but no structured count (unknown). Per ticker: any exit wins; else the largest
 valid count; else unknown.
 
-Never a sell (same membership as `held_trim_owner.brief_sell_names_ticker`): Act kind
-`risk` (its ticker is an attribution), `critical_news`, `premortem_triggered`, a macro
+Never a sell (same membership as `held_trim_owner.brief_sell_names_ticker`): a conditional
+("watch the close") stop breach (B1, `conditional_exit.is_conditional`: below the stop only on
+today's live price), Act kind `risk` (its ticker is an attribution), `critical_news`, `premortem_triggered`, a macro
 Act item, a WATCH / HOLD / TIGHTEN_ONLY review item. `risk_off_derisk` is a sell of
 unknown size (owner Q2: never a full cover, since its smallest sale is zero). A
 `sell_signal` covers only up to its `min_trim` shares (owner Q1), else unknown. A
@@ -43,6 +44,7 @@ from __future__ import annotations
 import math
 import numbers
 
+from stock_analyzer import conditional_exit
 from stock_analyzer.decision_bucket import EXIT_KINDS, _ACT_REVIEW_TYPES
 
 # Act kinds that sell the whole position. `sell_signal` is in EXIT_KINDS but is a
@@ -94,8 +96,14 @@ def item_covers(item) -> dict:
     """The cover(s) one Act / Review item gives: {TICKER: {"exit", "shares"}}.
 
     Empty dict = the item is not a sell. Membership equals
-    `held_trim_owner.brief_sell_names_ticker` (see module doc)."""
+    `held_trim_owner.brief_sell_names_ticker` (see module doc).
+
+    B1 (`conditional_exit`): a stop breach below the stop only on today's live price, with the
+    last close above it ("watch the close"), sells nothing today, so it is not a sale here. Any
+    other stop breach (a definite timing, or an unknown / missing / malformed one) is a full exit."""
     if not isinstance(item, dict):
+        return {}
+    if conditional_exit.is_conditional(item):
         return {}
     kind = item.get("kind")
     if kind:
