@@ -98,6 +98,7 @@ from stock_analyzer import risk_window
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
+from stock_analyzer import split_row_notice as _split_row_notice
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
@@ -7434,6 +7435,42 @@ if page == "🏠 Home":
         # R5 C9c: what Apply Adjustment did on the last run (it ends in st.rerun(), which
         # used to swallow its messages): set before the rerun, shown once here.
         _render_split_flash("_split_apply_flash")
+        # R7 C8: a split applied to holdings whose SPLIT row didn't save stays here every
+        # Home run until a strict journal read shows the row (or Save succeeds). The
+        # decisions (cleared / can't confirm / text) live in `split_row_notice`.
+        _sp_unsaved_all = st.session_state.get("_split_row_unsaved")
+        if isinstance(_sp_unsaved_all, dict) and _sp_unsaved_all:
+            _sp_unsaved_tdf = _budget_strict_trades()
+            for _sp_ut, _sp_ue in list(_sp_unsaved_all.items()):
+                _sp_nt = _split_row_notice.notice(
+                    _sp_ue, _split_row_notice.still_missing(_sp_ue, _sp_unsaved_tdf))
+                if _sp_nt is None:
+                    _sp_unsaved_all.pop(_sp_ut, None)      # the journal has the row now
+                    continue
+                st.warning(_young_holding_stop.md_dollars(_sp_nt["text"]))
+                _home_notice("split", _sp_nt["level"])
+                if st.button(_sp_nt["button"], key=f"_sp_row_save_{_sp_ut}",
+                             disabled=st.session_state.get("_readonly", False),
+                             help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else None):
+                    _sp_re_err = None
+                    try:
+                        _sp_re_ok = bool(db.save_trade(_sp_ue["record"]))
+                    except Exception as _sp_re_e:
+                        _sp_re_ok, _sp_re_err = False, _sp_re_e
+                    if _sp_re_ok:
+                        st.session_state.pop("_budget_trades_cache", None)
+                        _reload_trades_after_write()
+                        _sp_unsaved_all.pop(_sp_ut, None)
+                        # next Trade Journal visit re-checks drift against the new row
+                        st.session_state.pop("_tj_drift_checked", None)
+                        st.session_state.pop("_tj_drift_state", None)
+                        st.session_state["_split_apply_flash"] = [
+                            _split_row_notice.saved_flash(_sp_ut)]
+                    else:
+                        st.session_state.pop("_budget_trades_cache", None)
+                        st.session_state["_split_apply_flash"] = [
+                            _split_row_notice.retry_failed_flash(_sp_ut, _sp_re_err)]
+                    st.rerun()
         if _pending_splits:
             _home_notice("split", "warning")
         for _sp in _pending_splits:
@@ -7490,32 +7527,55 @@ if page == "🏠 Home":
                         # overwrite the user's approved post-split state.
                         # action='SPLIT' is special-cased in recalculate_from_trades
                         # to overwrite (not accumulate) the holding.
+                        # R7 C8: save_trade returns False on a failed insert (it does not
+                        # raise), so False takes the same branch as an exception: the row
+                        # is remembered in `_split_row_unsaved` and Home keeps a notice
+                        # with a retry button until the journal shows it.
+                        _sp_rec = {
+                            "ticker":       str(_sp["ticker"]).upper(),
+                            "action":       "SPLIT",
+                            "shares":       float(_sp["adj_shares"]),
+                            "price":        float(_sp["adj_avg_cost"]),
+                            "cost_basis":   None,
+                            "realized_pnl": None,
+                            "notes":        (
+                                f"{_sp.get('ratio_str','')} {_sp.get('split_type','')} split — "
+                                f"adjusted from {_sp['orig_shares']:g}sh @ ${_sp['orig_avg_cost']:,.2f} "
+                                f"to {_sp['adj_shares']:g}sh @ ${_sp['adj_avg_cost']:,.2f}"
+                            ),
+                            "trigger_type": "REBALANCE",
+                            # RecTime: no fill time was typed, so `fill_time_typed` stays
+                            # False. The row is stamped with the Apply moment (ET) HERE,
+                            # not by the DB at insert time: a retry hours later re-saves
+                            # this same record, and a later-stamped SPLIT row would sort
+                            # after any BUY/SELL logged in between and wipe it on replay.
+                            "traded_at": _now_et().isoformat(),
+                            "fill_time_typed": False,
+                            # one key per Apply: a retry after an insert that did land is
+                            # a no-op success (db.save_trade treats a key duplicate as saved)
+                            "idempotency_key": str(uuid.uuid4()),
+                        }
+                        _sp_row_saved, _split_err = False, None
                         try:
-                            db.save_trade({
-                                "ticker":       str(_sp["ticker"]).upper(),
-                                "action":       "SPLIT",
-                                "shares":       float(_sp["adj_shares"]),
-                                "price":        float(_sp["adj_avg_cost"]),
-                                "cost_basis":   None,
-                                "realized_pnl": None,
-                                "notes":        (
-                                    f"{_sp.get('ratio_str','')} {_sp.get('split_type','')} split — "
-                                    f"adjusted from {_sp['orig_shares']:g}sh @ ${_sp['orig_avg_cost']:,.2f} "
-                                    f"to {_sp['adj_shares']:g}sh @ ${_sp['adj_avg_cost']:,.2f}"
-                                ),
-                                "trigger_type": "REBALANCE",
-                                # RecTime: no fill time was typed (the row has no
-                                # traded_at; the DB stamps its own now()).
-                                "fill_time_typed": False,
-                            })
-                            st.session_state.pop("_budget_trades_cache", None)
+                            _sp_row_saved = bool(db.save_trade(_sp_rec))
+                        except Exception as _split_err_e:
+                            _split_err = _split_err_e
+                        # the reload is outside the save's try, so a raising reload is
+                        # never reported as an unsaved row
+                        st.session_state.pop("_budget_trades_cache", None)
+                        if _sp_row_saved:
                             _reload_trades_after_write()
-                        except Exception as _split_err:
-                            _sp_flash.append(("warning",
-                                f"Split applied to holdings but the SPLIT history row was not saved "
-                                f"({_split_err}). Do not use 'Rebuild from trades' until this is "
-                                f"corrected — replaying pre-split BUYs would overwrite your holdings."
-                            ))
+                        else:
+                            _sp_unsaved = st.session_state.get("_split_row_unsaved")
+                            if not isinstance(_sp_unsaved, dict):
+                                _sp_unsaved = {}
+                            _sp_unsaved[str(_sp["ticker"]).upper()] = {
+                                "split_date": _sp["split_date"],
+                                "ratio_str":  _sp.get("ratio_str", ""),
+                                "record":     _sp_rec,
+                            }
+                            st.session_state["_split_row_unsaved"] = _sp_unsaved
+                            _sp_flash.append(_split_row_notice.apply_flash(_sp["ticker"], _split_err))
                         # Invalidate caches so portfolio rebuilds with new values
                         for _k in list(st.session_state.keys()):
                             if _k.startswith("_split_check_") or _k.startswith("_live_prices"):
@@ -36925,7 +36985,9 @@ elif page == "📒 Trade Journal":
                             record, _dup_journal,
                             broker_path=_is_broker_trade or bool(record.get("broker_txn_id")))
                     except Exception:
-                        _dup_check = None       # confirm card shows "couldn't check"
+                        # R7 C8: the check itself failed; the card says so (info only,
+                        # never blocks the save), distinct from "journal couldn't be read".
+                        _dup_check = trade_confirm.check_error()
                     if action == "SELL":
                         st.session_state["_tj_pending_sell"] = record
                         st.session_state["_tj_pending_dup_sell"] = _dup_check
@@ -37741,9 +37803,16 @@ elif page == "📒 Trade Journal":
                 else:
                     _pending_ids = st.session_state["_tj_delete_confirm_pending"]
                     _pn = len(_pending_ids)
+                    # R7 C8 (TJDeleteNoRepair): the nightly repair adds late trades only.
                     st.warning(
                         f"⚠️ **Permanently delete {_pn} trade{'s' if _pn > 1 else ''}?** "
-                        "This rewrites your P&L history and cannot be undone.",
+                        "This rewrites your P&L history and cannot be undone. "
+                        + ("Daily account figures already saved for days these trades were in "
+                           "the journal keep them; the nightly repair adds late trades but never "
+                           "removes deleted ones." if _pn > 1 else
+                           "Daily account figures already saved for days this trade was in "
+                           "the journal keep it; the nightly repair adds late trades but never "
+                           "removes deleted ones."),
                     )
                     _dc1, _dc2 = st.columns(2)
                     with _dc1:
@@ -37840,6 +37909,7 @@ elif page == "📒 Trade Journal":
                                         })
                                         st.session_state.pop("_tj_drift_checked", None)
                                         st.session_state.pop("_tj_drift_state", None)
+                                        st.session_state.trades_df = fresh_trades
                                     elif db.save_holdings(recalc["holdings_df"], allow_empty=_decision["allow_empty"]):
                                         st.session_state.holdings_df = recalc["holdings_df"]
                                         _refresh_portfolio_cache_after_trade(recalc["holdings_df"])
@@ -37849,6 +37919,10 @@ elif page == "📒 Trade Journal":
                                                 _tid, _c["realized_pnl"], cost_basis=_c["cost_basis"]
                                             ):
                                                 _n_corrected += 1
+                                        # R7 C8 (RebuildStaleTradesFrame): the corrections just
+                                        # changed stored P&L, so re-read the journal; the frame
+                                        # read before the loop is pre-correction.
+                                        _reload_trades_after_write()
                                         if _n_corrected:
                                             _tj_notes.append({
                                                 "level": "info",
@@ -37874,7 +37948,7 @@ elif page == "📒 Trade Journal":
                                                 "Fix drift between trades and holdings → Run rebuild now."
                                             ),
                                         })
-                                    st.session_state.trades_df = fresh_trades
+                                        st.session_state.trades_df = fresh_trades
                             st.session_state["_tj_rebuild_warning"] = _tj_notes
                             st.rerun()
                     with _dc2:
@@ -37931,13 +38005,20 @@ elif page == "📒 Trade Journal":
                         for _tid in corrs:
                             _match = fresh[fresh["id"] == _tid]
                             _rb_corr_tickers[_tid] = str(_match.iloc[0]["ticker"]) if not _match.empty else "?"
+                        _rb_diff0 = _journal_diff_holdings(db.load_holdings_or_none(), new_h)
+                        # R7 C8: a share change that is exactly a whole split ratio with no
+                        # SPLIT row after the last BUY may be undoing an unsaved split;
+                        # computed from the journal this replay just read (no extra read).
+                        st.session_state.pop("_tj_rebuild_split_ack", None)
                         st.session_state["_tj_rebuild_preview"] = {
                             "holdings_df":  new_h,
                             "corrs":        corrs,
                             "corr_tickers": _rb_corr_tickers,
                             "warns":        warns,
-                            "diff":         _journal_diff_holdings(db.load_holdings_or_none(), new_h),
+                            "diff":         _rb_diff0,
                             "n_trades":     len(fresh),
+                            "split_warns":  _split_row_notice.preview_split_warnings(
+                                _rb_diff0["changed"] if _rb_diff0 is not None else [], fresh),
                         }
                 _rb_prev = st.session_state.get("_tj_rebuild_preview")
                 if _rb_prev is not None:
@@ -37989,11 +38070,24 @@ elif page == "📒 Trade Journal":
                         if not (_rb_diff["removed"] or _rb_diff["added"]
                                 or _rb_diff["changed"] or _rb_corrs):
                             st.caption("No changes: holdings already match the trade history.")
+                    # R7 C8: a share change that is exactly a whole split ratio, with no
+                    # SPLIT row after the last BUY, needs an explicit tick before Apply.
+                    _rb_split_w = _rb_prev.get("split_warns", [])
+                    for _rb_sw in _rb_split_w:
+                        st.warning(f"⚠️ {_rb_sw}")
+                    _rb_split_ack = True
+                    if _rb_split_w:
+                        _rb_split_ack = st.checkbox(
+                            "I've checked: these share changes are not a split missing "
+                            "from the journal, so apply anyway.",
+                            key="_tj_rebuild_split_ack",
+                        )
                     _rb_c1, _rb_c2 = st.columns(2)
                     with _rb_c1:
                         _rb_apply = st.button(
                             "✅ Apply rebuild", key="_tj_rebuild_apply_btn", type="primary",
-                            disabled=st.session_state.get("_readonly", False) or _rb_diff is None,
+                            disabled=(st.session_state.get("_readonly", False) or _rb_diff is None
+                                      or not _rb_split_ack),
                             help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else None,
                         )
                     with _rb_c2:
@@ -38047,7 +38141,9 @@ elif page == "📒 Trade Journal":
                                             _tid, _c["realized_pnl"], cost_basis=_c["cost_basis"]
                                         ):
                                             _applied += 1
-                                    st.session_state.trades_df = fresh2
+                                    # R7 C8 (RebuildStaleTradesFrame): re-read after the
+                                    # corrections; `fresh2` was read before the loop.
+                                    _reload_trades_after_write()
                                     st.session_state.pop("_tj_rebuild_preview", None)
                                     # Invalidate the page-load drift banner — we just resolved it.
                                     st.session_state.pop("_tj_drift_checked", None)
@@ -38324,6 +38420,11 @@ elif page == "📒 Trade Journal":
                                                         cost_basis=_bi_c["cost_basis"],
                                                     ):
                                                         _bi_n_corrected += 1
+                                                # R7 C8 (RebuildStaleTradesFrame): re-read after
+                                                # the corrections (`_bi_fresh` is pre-correction).
+                                                # The drift flags are popped just below, in the
+                                                # `_bi_warn is None` block (always true here).
+                                                _reload_trades_after_write()
                                             else:
                                                 _bi_warn = (
                                                     f"⚠️ Imported {_bi_n_ok} trade(s), but the holdings "
@@ -38683,6 +38784,9 @@ elif page == "📒 Trade Journal":
                                                         cost_basis=_ss_c["cost_basis"],
                                                     ):
                                                         _ss_n_corrected += 1
+                                                # R7 C8 (RebuildStaleTradesFrame): as in the CSV
+                                                # import; the drift flags are popped just below.
+                                                _reload_trades_after_write()
                                             else:
                                                 _ss_warn = (
                                                     f"⚠️ Imported {_ss_n_ok} trade(s), but the holdings "

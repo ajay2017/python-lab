@@ -1577,6 +1577,12 @@ BUNDLE_CACHE_MAX_AGE_DAYS = 5
 SPLIT_DETECT_LOOKBACK_DAYS    = 730   # 2 years of split history to fetch
 SPLIT_DETECT_MIN_DISTORTION   = 0.35  # skip investigating unless |cost vs price| gap exceeds this
 SPLIT_DETECT_MAX_ADJ_DISTANCE = 0.60  # adjusted cost must land within this fraction of current price to confirm
+# R7 C8 (owner 2026-12-13): the Rebuild preview asks for one extra tick before Apply when a
+# share change equals a whole split ratio (held ~ N x replay: a forward split missing from the
+# journal; replay ~ N x held: the reverse). Data-integrity tuning, not an investment threshold:
+# it gates no buy, sell or size. 1.5 reads as 3:2 / 2:3.
+SPLIT_PREVIEW_RATIO_REL_TOL = 0.005   # relative rounding tolerance when matching a ratio
+SPLIT_PREVIEW_FACTORS = (1.5, 2, 3, 4, 5, 10, 20)  # split factors the preview recognises
 
 # Max fundamentals age (days) allowed for a new-position recommendation.
 # Older fundamentals can make a deteriorating ticker appear composite-healthy.

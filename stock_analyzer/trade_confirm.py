@@ -52,6 +52,9 @@ KIND_BROKER_TXN = "broker_txn_present"
 _KIND_ORDER = {KIND_SAME_PRICE: 0, KIND_SAME_SIZE_DIFF_PRICE: 1, KIND_ADJACENT: 2}
 
 TITLE_UNCHECKED = "Couldn't check for a duplicate: the trade journal couldn't be read."
+# R7 C8 (TJDup f/u 2): the duplicate check itself raised (not "the journal couldn't be read").
+TITLE_CHECK_ERROR = ("Couldn't check for a duplicate: the check itself failed. "
+                     "Look at the trade history before confirming.")
 TITLE_HARD = "Robinhood fill already in the journal"
 TITLE_POSSIBLE = "Possible duplicate — this looks like a trade already in your journal"
 LINE_HARD_NEXT = "Use 💰 Account → Broker Sync → Pending Imports → Already logged instead."
@@ -262,8 +265,18 @@ def _kind_phrase(m: dict) -> str:
             else "same price, the previous trading day")
 
 
+def check_error() -> dict:
+    """The finding for a duplicate check that RAISED (R7 C8, TJDup f/u 2): the same shape
+    as `find_duplicate_entries`, with state "error" so the card can say the check failed
+    rather than that the journal couldn't be read. Info only; never blocks the save."""
+    return {"state": "error", "hard": [], "matches": []}
+
+
 def _findings(dup: "dict | None") -> list:
     """Every finding as {"hard", "ids", "block"}. C2 extends this list."""
+    if isinstance(dup, dict) and dup.get("state") == "error":
+        return [{"hard": False, "ids": [], "block": {
+            "level": "info", "title": TITLE_CHECK_ERROR, "lines": []}}]
     if dup is None or dup.get("state") != "checked":
         return [{"hard": False, "ids": [], "block": {
             "level": "info", "title": TITLE_UNCHECKED, "lines": []}}]

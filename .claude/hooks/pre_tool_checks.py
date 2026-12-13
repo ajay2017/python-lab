@@ -1450,6 +1450,7 @@ _GATE_FILES = {
     # wrong call writes a stale or opposite signal into trades.signal_seen, a history field the
     # E3 audit and the Track Record read.
     "stock_analyzer/sell_trigger_prefill.py",
+    "stock_analyzer/split_row_notice.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

@@ -71,9 +71,11 @@ def _record_col_assigns(tree):
     return out
 
 
-def test_app_has_exactly_five_save_trade_call_sites():
-    """A new writer must be classified here (and set the column) before it ships."""
-    assert len(_save_trade_calls(_app_tree())) == 5
+def test_app_has_exactly_six_save_trade_call_sites():
+    """A new writer must be classified here (and set the column) before it ships.
+    Six since R7 C8: the two journal Confirms, the two import loops, the SPLIT row at
+    Apply (`_sp_rec`) and its Home retry, which re-saves that same stored record."""
+    assert len(_save_trade_calls(_app_tree())) == 6
 
 
 def test_every_save_trade_call_site_passes_a_record_carrying_the_column():
@@ -84,6 +86,12 @@ def test_every_save_trade_call_site_passes_a_record_carrying_the_column():
         if isinstance(arg, ast.Dict):                       # the SPLIT row, inline
             assert _COL in _keys(arg), ast.unparse(call)
             assert _col_value(arg) == "False"
+        elif isinstance(arg, ast.Subscript):                # R7 C8: the SPLIT-row retry
+            assert ast.unparse(arg) == "_sp_ue['record']", ast.unparse(call)
+            # ...re-saves the record stored at Apply, which is `_sp_rec` (checked below)
+            assert '"record":     _sp_rec,' in _app_text()
+            lits = _dict_assigns(tree, "_sp_rec")
+            assert lits and all(_col_value(lit) == "False" for lit in lits)
         else:
             assert isinstance(arg, ast.Name), ast.unparse(call)
             name = _STAGED.get(arg.id, arg.id)

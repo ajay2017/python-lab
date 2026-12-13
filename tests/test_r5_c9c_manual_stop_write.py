@@ -440,7 +440,7 @@ def _apply_block():
 
 def test_apply_calls_the_compare_and_set_after_the_split_row_and_before_the_rerun():
     b = _apply_block()
-    i_row = b.index("db.save_trade({")
+    i_row = b.index("db.save_trade(_sp_rec)")   # R7 C8: the record is built first, the return checked
     i_cas = b.index("db.adjust_manual_stop_for_split(**_sp_ms_wv)")
     i_flash = b.index('st.session_state["_split_apply_flash"] = _sp_flash')
     i_rerun = b.rindex("st.rerun()")          # the call (the first mention is a comment)
@@ -456,9 +456,8 @@ def test_apply_calls_the_compare_and_set_after_the_split_row_and_before_the_reru
 
 def test_the_flash_is_rendered_and_popped_at_the_top_of_the_split_section():
     i = _APP.index("with _alert_ph_split.container():")
-    seg = _APP[i:i + 600]
+    seg = _APP[i:_APP.index("if _pending_splits:\n            _home_notice", i)]   # R7 C8 adds the unsaved-row notice between
     assert '_render_split_flash("_split_apply_flash")' in seg
-    assert seg.index('_render_split_flash("_split_apply_flash")') < seg.index("if _pending_splits:")
     d = _APP.index("def _render_split_flash(")
     body = _APP[d:d + 1500]
     assert "st.session_state.pop(key, None)" in body and "md_dollars" in body

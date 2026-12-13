@@ -388,8 +388,10 @@ def test_only_the_two_handlers_use_save_trade_result_and_the_rest_keep_save_trad
     res = [n for n in ast.walk(_TREE) if _call_attr(n) == "save_trade_result"]
     plain = [n for n in ast.walk(_TREE) if _call_attr(n) == "save_trade"]
     assert sorted(ast.unparse(n.args[0]) for n in res) == ["_pending_buy", "_pending_sell"]
-    # SPLIT row + the two import loops: no broker_txn_id in their records
-    assert len(plain) == 3
+    # SPLIT row (at Apply, and its R7 C8 Home retry of the same stored record) + the
+    # two import loops: no broker_txn_id in their records
+    assert len(plain) == 4
+    assert [ast.unparse(n.args[0]) for n in plain].count("_sp_ue['record']") == 1
 
 
 def test_the_already_logged_helper_never_touches_holdings_and_closes_the_import():

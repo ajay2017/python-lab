@@ -351,7 +351,7 @@ def test_pillar_ceiling_is_a_gate_file():
     sys.path.insert(0, str(_ROOT / ".claude" / "hooks"))
     import pre_tool_checks as p
     assert "stock_analyzer/pillar_ceiling.py" in p._GATE_FILES
-    assert len(p._GATE_FILES) == 176   # 175 + sell_trigger_prefill.py (R7 C7); 172 + unpriced_share.py (R7 C3) + debrief_unprompted.py + followed_signal.py (R7 C6); 170 + stop_proximity.py (R7 C1) + pullback_book.py (R7 C2); 169 + exit_signal_capture.py (R6 C1); 168 + beta_trim_size.py (R6 C3); 167 + manual_stop_split.py (R5 C9); 166 + split_detector.py (R5 C4); 165 + breach_retime.py (BreachTimingMemoAfterClose); 164 + stop_breach_timing.py (StopBreachNextOpenInSession); 163 + cron_fire_day.py (ThesisLaneKilledByDeploy); 162 + act_name_collapse.py (R4 C3); 161 + standing_trim_settle.py (R4 C2); 160 + home_currency.py (R3 CostOnlySig)
+    assert len(p._GATE_FILES) == 177   # 176 + split_row_notice.py (R7 C8); 175 + sell_trigger_prefill.py (R7 C7); 172 + unpriced_share.py (R7 C3) + debrief_unprompted.py + followed_signal.py (R7 C6); 170 + stop_proximity.py (R7 C1) + pullback_book.py (R7 C2); 169 + exit_signal_capture.py (R6 C1); 168 + beta_trim_size.py (R6 C3); 167 + manual_stop_split.py (R5 C9); 166 + split_detector.py (R5 C4); 165 + breach_retime.py (BreachTimingMemoAfterClose); 164 + stop_breach_timing.py (StopBreachNextOpenInSession); 163 + cron_fire_day.py (ThesisLaneKilledByDeploy); 162 + act_name_collapse.py (R4 C3); 161 + standing_trim_settle.py (R4 C2); 160 + home_currency.py (R3 CostOnlySig)
 
 
 # ── app.py wiring (AST pins; conftest forbids parsing app.py directly) ─────
