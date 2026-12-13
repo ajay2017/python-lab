@@ -122,6 +122,7 @@ from stock_analyzer import trade_time
 from stock_analyzer import sync_timing
 from stock_analyzer import trade_confirm
 from stock_analyzer import trade_entry_checks
+from stock_analyzer import fill_session
 from stock_analyzer import journal_broker_match
 from stock_analyzer import pending_import_verdict
 from stock_analyzer import journal_match_view
@@ -2056,6 +2057,7 @@ def _tj_close_already_logged(side: str, record: dict, notice: str) -> None:
     if _pid is not None:
         db.mark_snaptrade_pending_import_logged(_pid)
         st.session_state.pop("_tj_broker_prefill", None)
+        st.session_state.pop("_tj_broker_date_pick", None)
     st.session_state["_tj_confirm_flash"] = notice
     _keys = [f"_tj_pending_{side}", f"_tj_pending_dup_{side}",
              f"_tj_pending_entry_{side}", "_tj_prefill",
@@ -35127,7 +35129,7 @@ elif page == "📒 Trade Journal":
             elif _bk_cfg is not False and _bk_cfg.get("status") == "connected":
                 _bk_fills = trade_entry_checks.unlinked_fills(
                     db.load_snaptrade_pending_fills_or_none(
-                        trade_entry_checks.fills_since(_d).isoformat()),
+                        trade_entry_checks.fills_read_floor(_d).isoformat()),
                     _journal)
                 _bk_entry = {"ticker": _tk, "action": _act, "shares": _sh, "price": _px,
                              "trade_date": _d}
@@ -35243,6 +35245,7 @@ elif page == "📒 Trade Journal":
                 if _ps_broker_pid is not None:
                     db.mark_snaptrade_pending_import_logged(_ps_broker_pid)
                     st.session_state.pop("_tj_broker_prefill", None)
+                    st.session_state.pop("_tj_broker_date_pick", None)
                 if not db.has_db():
                     _ps_new_row = pd.DataFrame([{**_pending_sell, "id": None,
                                                  "traded_at": _pending_sell.get("traded_at") or _now_et().isoformat()}])
@@ -35340,6 +35343,7 @@ elif page == "📒 Trade Journal":
             # way to actually edit anything.
             st.session_state.pop("_tj_pending_broker_id", None)
             st.session_state.pop("_tj_broker_prefill", None)
+            st.session_state.pop("_tj_broker_date_pick", None)
             st.rerun()
 
     # ── BUY confirmation card ──────────────────────────────────────────────
@@ -35478,6 +35482,7 @@ elif page == "📒 Trade Journal":
                 if _pb_broker_pid is not None:
                     db.mark_snaptrade_pending_import_logged(_pb_broker_pid)
                     st.session_state.pop("_tj_broker_prefill", None)
+                    st.session_state.pop("_tj_broker_date_pick", None)
                 st.session_state["_tj_thesis_loaded_for"] = None
                 st.session_state.pop("_tj_thesis_draft_text", None)
                 st.session_state.pop("_tj_thesis_draft_for", None)
@@ -35686,6 +35691,7 @@ elif page == "📒 Trade Journal":
             # See the matching SELL-cancel comment above — unlock the form.
             st.session_state.pop("_tj_pending_broker_id", None)
             st.session_state.pop("_tj_broker_prefill", None)
+            st.session_state.pop("_tj_broker_date_pick", None)
             st.rerun()
 
     # `.get(key, db.load_trades())` evaluates the default eagerly, so the
@@ -35713,8 +35719,9 @@ elif page == "📒 Trade Journal":
                 "border-left:4px solid #0ea5e9;border-radius:8px;"
                 "padding:10px 16px;margin:8px 0;color:#bae6fd'>"
                 "🏦 <b>Logging a Robinhood trade</b> (synced via SnapTrade) — "
-                "ticker, action, shares, price, and date are locked from your "
-                "broker's fill. Decision context is auto-captured now, at save "
+                "ticker, action, shares and price are locked from your "
+                f"broker's fill. {_safe_html(fill_session.broker_banner_date_text(_broker_prefill))} "
+                "Decision context is auto-captured now, at save "
                 "time — not at the moment the order actually filled."
                 "</div>",
                 unsafe_allow_html=True,
@@ -35728,6 +35735,7 @@ elif page == "📒 Trade Journal":
             # it stays in the queue, safe to log later.
             if st.button("✗ Not now — unlock the form", key="_tj_broker_abandon"):
                 st.session_state.pop("_tj_broker_prefill", None)
+                st.session_state.pop("_tj_broker_date_pick", None)
                 st.session_state.pop("_tj_pending_broker_id", None)
                 st.rerun()
         # ── Action + Ticker + Date live OUTSIDE the form so changes trigger a
@@ -35758,15 +35766,28 @@ elif page == "📒 Trade Journal":
             # fields, rather than editable.
             _tj_date_reset_this_run = False
             if _is_broker_trade:
-                _bp_raw_date = _broker_prefill.get("trade_date")
-                try:
-                    _tj_picked_date = date.fromisoformat(str(_bp_raw_date)[:10]) if _bp_raw_date else _today_et()
-                except (ValueError, TypeError):
-                    _tj_picked_date = _today_et()
-                st.date_input(
-                    "Trade date", value=_tj_picked_date,
-                    disabled=True, key="_tj_trade_date_locked",
-                )
+                # R7J C3: never today by itself. The date is the fill's own (locked), or
+                # one the owner picks from the choices Robinhood's record leaves open
+                # (no default), or None (an unreadable date / a block reason): the
+                # save is refused below. The decision is `fill_session.broker_entry_date`.
+                _tj_pick_choices = fill_session.broker_pick_choices(_broker_prefill)
+                _tj_picked = None
+                if _tj_pick_choices:
+                    _tj_picked = st.radio(
+                        "Fill date (pick one)", options=list(_tj_pick_choices), index=None,
+                        format_func=fill_session.date_label, key="_tj_broker_date_pick",
+                        help="The app couldn't get a fill time for this fill from Robinhood. "
+                             "Pick the date shown as 'Filled' in Robinhood.",
+                    )
+                _tj_picked_date = fill_session.broker_entry_date(_broker_prefill, _tj_picked)
+                if not _tj_pick_choices:
+                    if _tj_picked_date is not None:
+                        st.date_input(
+                            "Trade date", value=_tj_picked_date,
+                            disabled=True, key="_tj_trade_date_locked",
+                        )
+                    else:
+                        st.caption("Trade date: not set")
             else:
                 # TJDate C2a (owner U2 option (c), 2026-11-09): before the open on
                 # a trading day no date is pre-filled; the owner must pick one.
@@ -35809,6 +35830,13 @@ elif page == "📒 Trade Journal":
                     "Fill time (ET)", value=None, step=60, key="_tj_fill_time",
                     help="The time of the fill in Robinhood, Eastern Time.",
                 )
+        # R7J C3: a broker trade with no date yet says why, and Record Trade refuses it
+        # (the validation chain below) until it has one.
+        if _is_broker_trade and _tj_picked_date is None:
+            if fill_session.broker_pick_choices(_broker_prefill):
+                st.warning(fill_session.broker_date_problem(_broker_prefill))
+            else:
+                st.error(fill_session.broker_date_problem(_broker_prefill))
         # True only for a manual entry whose picked date isn't today — a
         # broker-sourced trade is never "manual backdated" even though its
         # own date is also in the past (it already gets Retrospective
@@ -36513,9 +36541,13 @@ elif page == "📒 Trade Journal":
             else:
                 user_thesis_val = None
 
+            # R7J C3: a broker trade with no date yet can't be recorded (the date line above
+            # says why; the validation chain below refuses it too).
+            _tj_broker_no_date = _is_broker_trade and _tj_picked_date is None
             submitted = st.form_submit_button("✅ Record Trade", type="primary",
-                                               disabled=st.session_state.get("_readonly", False),
-                                               help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else None)
+                                               disabled=st.session_state.get("_readonly", False) or _tj_broker_no_date,
+                                               help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else (
+                                                   "Set the trade date above first" if _tj_broker_no_date else None))
 
         # Read action + ticker from session state (set by widgets outside the form)
         action       = st.session_state.get("_tj_action", "BUY")
@@ -36701,6 +36733,15 @@ elif page == "📒 Trade Journal":
                     st.session_state["_tj_thesis_seed_pending"] = True
             elif not _is_broker_trade and _tj_picked_date is None:
                 st.error("Pick the trade date.")
+                st.session_state["_tj_prefill"] = _stash_failed_entry
+                if action == "BUY":  # F-5: restore the thesis field on a failed resubmit too
+                    st.session_state["_tj_thesis_seed"]         = _stash_failed_entry.get("user_thesis") or ""
+                    st.session_state["_tj_thesis_seed_pending"] = True
+            elif _is_broker_trade and _tj_picked_date is None:
+                # R7J C3: a broker trade is never dated today by default or left to the
+                # database's now(): no date (an unpicked fill date, a block reason, an
+                # unreadable date) means nothing is saved.
+                st.error(fill_session.broker_date_problem(_broker_prefill))
                 st.session_state["_tj_prefill"] = _stash_failed_entry
                 if action == "BUY":  # F-5: restore the thesis field on a failed resubmit too
                     st.session_state["_tj_thesis_seed"]         = _stash_failed_entry.get("user_thesis") or ""
@@ -36991,21 +37032,16 @@ elif page == "📒 Trade Journal":
                     # date — Postgres would cast that to midnight UTC, i.e. the
                     # prior EVENING in ET, dating the trade a day early for
                     # every ET reader. See market_time.et_anchor_iso.
-                    _bp_date = _broker_prefill.get("trade_date")
-                    if _bp_date:
-                        try:
-                            from datetime import date as _date
-                            _bp_date_obj = _date.fromisoformat(str(_bp_date)[:10])
-                            if not is_trading_day(_bp_date_obj):
-                                st.warning(
-                                    f"Broker trade date {_bp_date_obj.strftime('%A %b %d')} "
-                                    "is not a trading day — Trade Review's panic-window "
-                                    "and vs-SPY benchmark will be wrong for this row. "
-                                    "Verify the date in your broker statement before confirming."
-                                )
-                        except (ValueError, TypeError):
-                            pass  # unparseable date — let the anchor step fail loudly
-                        record["traded_at"] = _et_anchor_iso(_bp_date)
+                    # R7J C3: the fill date (locked, or the owner's pick), never the
+                    # database's now(): the validation chain above guarantees it is set.
+                    if not is_trading_day(_tj_picked_date):
+                        st.warning(
+                            f"Broker trade date {_tj_picked_date.strftime('%A %b %d')} "
+                            "is not a trading day — Trade Review's panic-window "
+                            "and vs-SPY benchmark will be wrong for this row. "
+                            "Verify the date in your broker statement before confirming."
+                        )
+                    record["traded_at"] = _et_anchor_iso(_tj_picked_date)
                     # Asset-type bridge (Phase 1 ETF support, F-279 §11):
                     # broker_sync.resolve_trade_asset_type owns the
                     # precedence (broker snapshot kinds -> an already-loaded
@@ -46046,8 +46082,8 @@ elif page == "💰 Account":
             # ── Pending Imports — Option A: never auto-written to `trades` ───────
             # TJDate U9b: every verdict and every button state comes from
             # pending_import_verdict (this render's strict journal + fills reads,
-            # `_pending_imports_decision`); this block only renders it. The prefill
-            # is mapped from the pending row itself, not from the verdict row.
+            # `_pending_imports_decision`); this block only renders it. The Log prefill
+            # is the verdict row's own `log_prefill` (R7J C3).
             st.markdown("#### 📥 Pending Imports")
             st.caption(
                 "Each Robinhood fill still pending is compared with your journal. "
@@ -46102,16 +46138,12 @@ elif page == "💰 Account":
                                  type="primary" if _pi_row["log_primary"] else "secondary",
                                  disabled=not pending_import_verdict.log_allowed(
                                      _pi_row, _pi_log_ticked)):
-                        if pending_import_verdict.log_allowed(_pi_row, _pi_log_ticked):
-                            st.session_state["_tj_broker_prefill"] = {
-                                "ticker": _pi["ticker"],
-                                "action": _pi["action"],
-                                "shares": _pi["shares"],
-                                "price": _pi["price"],
-                                "trade_date": _pi["trade_date"],
-                                "snaptrade_txn_id": _pi["snaptrade_txn_id"],
-                                "pending_id": _pi["id"],
-                            }
+                        # R7J C3: the prefill is built by the pure decision (the fill date,
+                        # not the placement date; a pick when it is unknown), never by hand here.
+                        if (pending_import_verdict.log_allowed(_pi_row, _pi_log_ticked)
+                                and _pi_row.get("log_prefill")):
+                            st.session_state["_tj_broker_prefill"] = dict(_pi_row["log_prefill"])
+                            st.session_state.pop("_tj_broker_date_pick", None)
                             st.session_state["_pending_page"] = "📒 Trade Journal"
                             st.rerun()
                     if not _pi_row["log_enabled"]:
@@ -46201,6 +46233,7 @@ elif page == "💰 Account":
                                          _jm_item, _jm_ticked)):
                             if pending_import_verdict.log_allowed(_jm_item, _jm_ticked):
                                 st.session_state["_tj_broker_prefill"] = dict(_jm_item["log_prefill"])
+                                st.session_state.pop("_tj_broker_date_pick", None)
                                 st.session_state["_pending_page"] = "📒 Trade Journal"
                                 st.rerun()
                     else:
@@ -50322,7 +50355,7 @@ The app doesn't auto-connect to your brokerage yet, so you keep it current with 
 
 **7. ⚡ Broker Sync (optional) — automates the two manual habits above for Robinhood.** Open the 💰 Account page's **"🔌 Brokerage Trend"** tab for the "⚡ Broker Sync" section, which connects Robinhood via **SnapTrade** (a middleman service — the app never sees your Robinhood login). Once connected, a background job keeps your **cash balance** current automatically (the "Cash as of" line at the top of the Account page shows when it last synced), and shows:
 - **Position drift** — a live comparison of what Robinhood actually holds vs. what's logged in this app (three buckets: Robinhood-only, App-only, quantity mismatches). Awareness only — it never edits your trades or holdings for you; you reconcile it yourself the same way you always have.
-- **Pending trade imports** — buy/sell activity Robinhood reports that couldn't be auto-matched to a trade you already logged (the auto-match requires an exact date and price, so a manually-logged trade with a slightly different date or price can land here; its verdict then tells you it is already in your journal). This is a **different, stricter check than Position Drift above** — a row can appear here even when that ticker's drift is completely clean. Each pending fill is compared, one by one, with your journal, and its row says which of these it is: **✅ Already in your journal**, **⚠️ In your journal, but the details differ** (a different date, price or share count), **🆕 Not in your journal**, or a plain note that it is unclear, couldn't be compared, is an option trade, is older than the comparison window, or wasn't compared this render (each with its reason). A line under the list says how far the comparison reaches, which is the last completed transaction sync. The buttons follow the verdict. Nothing is written automatically: **"Log This Trade →"** opens the Trade Journal with ticker/shares/price/date already locked in from the real fill — you still choose a trigger reason and write the required pre-mortem (labeled "Retrospective" since the trade already happened), same as any other Buy. It is switched off when the fill is already in your journal (logging it would count it twice) or is an option trade, and the row says why. When the comparison names a journal row that could already be this fill, it asks you to tick "I've checked #N: this fill is a separate trade" first. **"Already logged"** clears the row from Pending Imports and never logs or edits a trade; it is the main button when the fill is already in your journal or is an option trade, and when the comparison says the fill is not in your journal it asks you to tick "I've checked: this fill is already in my journal under a row the comparison didn't match" first. When your journal or Robinhood's records couldn't be read, the rows say so and both buttons stay plain, so check each fill in Robinhood and 📋 History yourself. A ✗ button lets you back out of a locked import at any point without logging it. Since 2026-11-07 the sync dates each fill by its US Eastern trading day (a fill after 8 PM ET no longer lands on the next day), and a pending row whose fill the sync has linked to a trade in your journal usually clears itself on the next sync (until it does, its row says the fill is in your journal).
+- **Pending trade imports** — buy/sell activity Robinhood reports that couldn't be auto-matched to a trade you already logged (the auto-match requires an exact date and price, so a manually-logged trade with a slightly different date or price can land here; its verdict then tells you it is already in your journal). This is a **different, stricter check than Position Drift above** — a row can appear here even when that ticker's drift is completely clean. Each pending fill is compared, one by one, with your journal, and its row says which of these it is: **✅ Already in your journal**, **⚠️ In your journal, but the details differ** (a different date, price or share count), **🆕 Not in your journal**, or a plain note that it is unclear, couldn't be compared, is an option trade, is older than the comparison window, or wasn't compared this render (each with its reason). A line under the list says how far the comparison reaches, which is the last completed transaction sync. The buttons follow the verdict. Nothing is written automatically: **"Log This Trade →"** opens the Trade Journal with ticker, shares and price locked in from the real fill, and the date locked when it is known (otherwise you pick it) — you still choose a trigger reason and write the required pre-mortem (labeled "Retrospective" since the trade already happened), same as any other Buy. It is switched off when the fill is already in your journal (logging it would count it twice), is an option trade, has a fill date after today, or has a date the app can't read, and the row says why. When the comparison names a journal row that could already be this fill, it asks you to tick "I've checked #N: this fill is a separate trade" first. **"Already logged"** clears the row from Pending Imports and never logs or edits a trade; it is the main button when the fill is already in your journal or is an option trade, and when the comparison says the fill is not in your journal it asks you to tick "I've checked: this fill is already in my journal under a row the comparison didn't match" first. When your journal or Robinhood's records couldn't be read, the rows say so and both buttons stay plain, so check each fill in Robinhood and 📋 History yourself. A ✗ button lets you back out of a locked import at any point without logging it. A logged Robinhood fill is dated by Robinhood's fill time when the app has one (a fill at or after 8 PM ET counts as the next trading day). Without a fill time, an order placed at or after 8 PM ET, or on a day the market was closed, is dated to the next trading day. An order placed after the close but before 8 PM ET on a trading day may have filled that day or the next, so once the next trading day has come the Trade Journal asks you to pick the fill date (check 'Filled' in Robinhood); logged the same evening, it is dated to the order's day. A pending row whose fill the sync has linked to a trade in your journal usually clears itself on the next sync (until it does, its row says the fill is in your journal).
 - **🧾 Journal vs Robinhood** — below Pending Imports, your recent journal rows are compared with Robinhood's own fill records, including fills you marked "Already logged". The list says what differs (a Robinhood fill missing from your journal, a journal row with no Robinhood fill, a different share count, price or date), where the dates differ but the journal may be right, what couldn't be matched automatically, and, folded away, what isn't compared yet and what agrees. Each item that needs a look says what to check in Robinhood, and each item says the date it leaves the comparison; the line above the list names the window. A fill still waiting in Pending Imports isn't listed again: the summary line counts it ("N more are in 📥 Pending Imports above"), and when the Pending Imports list couldn't be read every fill is listed here instead. Nothing is changed automatically, and a correction that also repairs past account figures isn't built yet. The one action is **"Log This Trade →"** for a Robinhood fill that is in no journal row but was marked Already logged earlier, or shows as logged with no journal row linked to it: tick that you've checked first. It is switched off, and the item says why, when a matching fill in Pending Imports above offers Log for the same trade, or when Robinhood's record for the fill couldn't be found. On 🏠 Home, one line in the ⚠️ Notices tab of the bottom dock, under the broker-drift notice, points here: a warning when a difference changes share counts, a quieter note when only a price or date differs, a "not checked" note when your journal or Robinhood's fills couldn't be read, and nothing when there is nothing to say (it never says "all clear"). A share-count difference the broker-drift notice already shows isn't counted again; the line points to that notice instead.
 - **Cash Activity** — a trend of dividends, interest, and fees, purely for visibility (it never feeds your Growth/Return numbers above — those stay driven by the deposits/withdrawals you log). Pick **View by** (Monthly / Quarterly / Yearly) and **Range** (Last 12 months / This year / All time); the YTD lines under the chart always cover Jan 1 to today whatever you pick. Bars are signed: dividends and interest earned above zero, **margin interest** and fees below, so a Gold credit never hides that month's margin interest. The broker sync labels margin interest as a "fee"; since your only genuine fee is the annual Gold fee, those charges are counted as margin interest and listed under the chart. The chart pulls from your **SnapTrade broker sync**; your **Robinhood statement** is the source of truth, so upload it via the "📥 Import from Robinhood Statement" expander below the chart (download a CSV from your broker's Statements page) and its rows replace any matching broker-synced ones. A **Realized P&L (trades)** line is overlaid on the same chart, showing how much your closed trades actually made or lost each month — the same avg-cost figure your 📒 Trade Journal's Monthly Realized P&L Trend already shows, so the two never disagree. Hover any month to see dividends, interest, fees, and realized P&L together in one tooltip. A **"📋 Last statement import"** caption shows how current your statement upload is and how many broker-synced events haven't been cross-checked against one yet; a **"⚠️ possible unreconciled duplicate(s)"** expander appears only if the app finds a broker-sync event and a statement event that look like the same real transaction but weren't automatically recognized as one — worth a manual look, never something the app merges or hides on its own.
 

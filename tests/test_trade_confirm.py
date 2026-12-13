@@ -593,7 +593,10 @@ def test_manual_traded_at_comes_from_resolve_traded_at_and_the_old_branches_are_
     # resolution reads the strict journal read made just above it
     assert seg.index("_dup_journal =") < seg.index("same_ticker_same_day(")
     assert "elif _is_manual_backdated:" not in t
-    assert "_et_anchor_iso(_tj_picked_date)" not in t
+    # R7J C3: the one `_et_anchor_iso(_tj_picked_date)` left is the BROKER save (the fill date,
+    # never the database's now()); a manual entry resolves through `resolve_traded_at` above.
+    assert "_et_anchor_iso(_tj_picked_date)" not in seg
+    assert t.count("_et_anchor_iso(_tj_picked_date)") == 1
 
 
 def test_date_input_defaults_through_default_trade_date_and_handles_none():

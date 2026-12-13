@@ -188,7 +188,7 @@ def test_stage_helper_reads_price_and_broker_through_the_pure_checks_only():
     body = _slice(t, "def _tj_price_broker_stage(", "# ── SELL confirmation card")
     for needle in ("price_check_needs_bar(", "bar_for_price_check(", "price_band_finding(",
                    "price_band_entry_finding(", "price_check_failed_finding()",
-                   "load_snaptrade_config()", "unlinked_fills(", "fills_since(",
+                   "load_snaptrade_config()", "unlinked_fills(", "fills_read_floor(",
                    "load_snaptrade_pending_fills_or_none(", "pending_fill_findings(",
                    "broker_check_coverage(", "broker_coverage_finding(", "broker_unchecked_finding()",
                    "load_snaptrade_txn_synced_at_or_none()", "pending_id_for_txn("):

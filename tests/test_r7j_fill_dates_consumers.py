@@ -440,19 +440,16 @@ def test_account_prefill_locks_a_known_fill_date():
     assert fs.broker_entry_date(p) == date(2026, 12, 4)
 
 
-def test_account_log_fails_closed_on_a_fallback_with_two_choices_until_c3():
-    # Removed by R7J C3 (the Trade Journal's required date pick). Until then app.py would show
-    # today's date for a prefill with no locked date and save the database's now().
+def test_account_log_stays_on_for_a_fallback_with_two_choices_and_hands_over_the_pick():
+    # R7J C3 removed the C1 fail-closed guard: the Trade Journal now asks for the pick
+    # (required, no default) and saves through `fill_session.broker_entry_date`.
     ant = _dismissed(prow(1, "ANT1", "ANT", "BUY", 1, 83.0, et(2026, 11, 18, 18, 33)))
     now = et(2026, 11, 24, 12)
     item = _log_item(jmv.decide_account_view(frame(), [ant], now, now, None))
-    assert item["log_enabled"] is False and item["log_prefill"] is None
-    assert item["log_disabled_reason"] == (
-        "Robinhood's record doesn't say whether this filled on Wed Nov 18 or Thu Nov 19; log it in "
-        "the 📒 Trade Journal with the 'Filled' date from Robinhood.")
-    # the date helpers still behave: a pick among the two choices decides the date
-    p = fs.prefill_date_fields(ant, now.date())
+    assert item["log_enabled"] is True and item["log_disabled_reason"] == ""
+    p = item["log_prefill"]
     assert p["trade_date"] is None and p["date_choices"] == (date(2026, 11, 18), date(2026, 11, 19))
+    assert p["date_basis"] == "placed" and p["log_block_reason"] == "" and p["executed_at"] is None
     assert fs.broker_entry_date(p) is None
     assert fs.broker_entry_date(p, date(2026, 11, 19)) == date(2026, 11, 19)
 

@@ -497,6 +497,39 @@ def _row_map(it: dict, by_txn: dict, by_pid: dict, linked: dict, start) -> dict:
     return _mapping(V_NOT_COMPARED, None, "no_finding_in_window", NOT_COMPARED_TEXT)
 
 
+def _attach_log_prefill(items: list, now) -> None:
+    """Give every row its `log_prefill` (R7J C3), built from the pending row itself
+    through `fill_session.prefill_date_fields`, and turn Log off (with that reason)
+    when the fill's date is after today. `log_prefill` is None whenever Log is off.
+    Mutates `items` (`it["map"]` may be replaced, `it["log_prefill"]` is set)."""
+    for it in items:
+        it["log_prefill"] = None
+        m = it["map"]
+        if not m["log_enabled"]:
+            continue
+        row = it["row"]
+        dates = _fs.prefill_date_fields(row, now.date())
+        if dates["log_block_reason"]:
+            it["map"] = dict(m, log_enabled=False, log_primary=False, log_needs_tick=False,
+                             log_tick_label="", log_disabled_reason=dates["log_block_reason"])
+            continue
+        if dates["trade_date"] is None and not dates["date_choices"]:
+            # An unreadable date: nothing to lock and nothing to pick (the Trade Journal
+            # refuses it too, as the backstop).
+            it["map"] = dict(m, log_enabled=False, log_primary=False, log_needs_tick=False,
+                             log_tick_label="",
+                             log_disabled_reason=_fs.UNREADABLE_DATE_LOG_OFF_REASON)
+            continue
+        it["log_prefill"] = {
+            "ticker": row.get("ticker"), "action": row.get("action"),
+            "shares": row.get("shares"), "price": row.get("price"),
+            "trade_date": dates["trade_date"], "date_choices": dates["date_choices"],
+            "date_basis": dates["date_basis"], "log_block_reason": "",
+            **_fs.prefill_provenance_fields(row, dates["date_basis"]),
+            "snaptrade_txn_id": row.get("snaptrade_txn_id"), "pending_id": row.get("id"),
+        }
+
+
 def _finish(it: dict) -> dict:
     m, row = it["map"], it["row"]
     return {
@@ -512,6 +545,7 @@ def _finish(it: dict) -> dict:
         "dismiss_needs_tick": bool(m["dismiss_needs_tick"]),
         "dismiss_tick_label": m["dismiss_tick_label"], "dismiss_note": m["dismiss_note"],
         "twin_txn_id": it.get("twin_txn"),
+        "log_prefill": it.get("log_prefill"),
     }
 
 
@@ -544,7 +578,17 @@ def decide_pending_imports(pending, journal, fills, synced_at, now_et) -> dict:
     `nearby_journal_ids`, `log_enabled`, `log_primary`, `log_needs_tick`,
     `log_tick_label`, `log_disabled_reason`, `dismiss_primary`, `dismiss_needs_tick`,
     `dismiss_tick_label`, `dismiss_note`, `twin_txn_id` (the txn text of the dismissed /
-    logged-but-unjournaled fill whose twin rule flipped this row, else None). Use
+    logged-but-unjournaled fill whose twin rule flipped this row, else None) and
+    `log_prefill` (R7J: what "Log This Trade" hands the Trade Journal, `{ticker, action,
+    shares, price, trade_date, date_choices, date_basis, log_block_reason, executed_at,
+    placed, placed_at, snaptrade_txn_id, pending_id}` built from the pending row through
+    `fill_session.prefill_date_fields`; `trade_date` is the locked fill date, None when
+    the owner must pick one of `date_choices`, saved through `fill_session.
+    broker_entry_date`; `executed_at` is Robinhood's fill time when it is trusted, else
+    None, `placed` / `placed_at` the order's ET placement date and trusted placement time
+    (for the Trade Journal banner); a fill date after today, or one that can't be read at all (no date, no
+    choices), turns Log off with the reason; None whenever Log is off, in the
+    compare-offline case too). Use
     `log_allowed` / `dismiss_allowed` for the button state. Every string is plain (the caller escapes any HTML it builds).
     """
     now = _tec._aware_et(now_et)
@@ -581,6 +625,7 @@ def decide_pending_imports(pending, journal, fills, synced_at, now_et) -> dict:
         banner = _offline_banner(journal_bad, fills_bad, ran)
         for it in items:
             it["map"] = _mapping(V_NOT_COMPARED, None, "compare_offline", OFFLINE_ROW_TEXT)
+        _attach_log_prefill(items, now)
         rows = [_finish(it) for it in items]
         return _result("rows", "", "offline", banner, "", _summary(rows, False), rows)
 
@@ -602,6 +647,7 @@ def decide_pending_imports(pending, journal, fills, synced_at, now_et) -> dict:
     pending_txns = {it["txn"] for it in items if it["txn"] is not None}
     pending_pids = {n for n in (_tec._num(it["row"].get("id")) for it in items) if n is not None}
     _apply_twin_rule(items, findings, fill_by_txn, fill_by_pid, pending_txns, pending_pids, linked)
+    _attach_log_prefill(items, now)
     rows = [_finish(it) for it in items]
     return _result("rows", "", "ok", "", _jbm.match_coverage(synced_at)["text"],
                    _summary(rows, True), rows)

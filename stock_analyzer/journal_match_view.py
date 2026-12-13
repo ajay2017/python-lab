@@ -599,16 +599,21 @@ def decide_account_view(journal, fills, txn_synced_at, now_et, pending_rows) -> 
     `log_prefill`.
 
     Twin suppression: a Log offered on a fill that a Pending Imports row used as its twin
-    (`twin_txn_id`) is turned off, with `TWIN_LOG_OFF_REASON`, so one missing trade never
-    gets two Log buttons. Prefill: an item whose Log is still on gets its fill record from
+    (`twin_txn_id`) is turned off, with `TWIN_LOG_OFF_REASON` (or, when that pending
+    row's own Log is off, its `log_disabled_reason`, since Pending Imports then offers no
+    Log), so one missing trade never gets two Log buttons. Prefill: an item whose Log is still on gets its fill record from
     `fills` (by the pending id, else the transaction id) as `log_prefill`
     `{ticker, action, shares, price, trade_date, date_choices, date_basis,
-    log_block_reason, snaptrade_txn_id, pending_id}`; a record that is missing or ambiguous
-    turns Log off (fails closed). The date fields come from
+    log_block_reason, executed_at, placed, placed_at, snaptrade_txn_id,
+    pending_id}`; a record that is missing
+    or ambiguous turns Log off (fails closed). The date fields come from
     `fill_session.prefill_date_fields` (R7J): `trade_date` is the locked fill date (None
-    when the owner must pick one of `date_choices`; save through
-    `fill_session.broker_entry_date`), and a fill date after today turns Log off with
-    that reason. `log_prefill` is None whenever Log is off.
+    when the owner must pick one of `date_choices`: the Trade Journal offers the required
+    pick and saves through `fill_session.broker_entry_date`), and a fill date after today
+    turns Log off with that reason, and so does a date that can't be read at all (no date,
+    no choices: `fill_session.UNREADABLE_DATE_LOG_OFF_REASON`). `executed_at` is Robinhood's fill time when it is
+    trusted (basis "executed"), else None; `placed` / `placed_at` are the order's ET placement
+    date and trusted placement time (the Trade Journal banner names them). `log_prefill` is None whenever Log is off.
     """
     now = _tec._aware_et(now_et)
     offline_parts = [name for name, v in (("journal", journal), ("fills", fills)) if v is None]
@@ -622,7 +627,11 @@ def decide_account_view(journal, fills, txn_synced_at, now_et, pending_rows) -> 
             findings = None
     pending_visible = isinstance(pending_rows, list) and len(pending_rows) > 0
     view = account_list(findings, txn_synced_at, now, pending_visible, offline_parts)
-    twins = {r["twin_txn_id"] for r in (pending_rows if isinstance(pending_rows, list) else [])
+    # twin txn -> the reason its pending row's own Log is off ("" when that Log is on, or when
+    # the row doesn't say): Pending Imports can't offer Log for a twin whose own Log is off.
+    twins = {r["twin_txn_id"]: (str(r.get("log_disabled_reason") or "")
+                                if r.get("log_enabled") is False else "")
+             for r in (pending_rows if isinstance(pending_rows, list) else [])
              if isinstance(r, dict) and r.get("twin_txn_id")}
     records = [r for r in _list(fills) if isinstance(r, dict)]
     for group in view["groups"]:
@@ -632,7 +641,7 @@ def decide_account_view(journal, fills, txn_synced_at, now_et, pending_rows) -> 
             if not item.get("log_enabled"):
                 continue
             if item.get("log_txn_id") in twins:
-                _log_off(item, TWIN_LOG_OFF_REASON)
+                _log_off(item, twins[item.get("log_txn_id")] or TWIN_LOG_OFF_REASON)
                 item["log_twin_suppressed"] = True
                 continue
             hits = [r for r in records
@@ -645,20 +654,15 @@ def decide_account_view(journal, fills, txn_synced_at, now_et, pending_rows) -> 
             if dates["log_block_reason"]:
                 _log_off(item, dates["log_block_reason"])
                 continue
-            # Removed by R7J C3: until the Trade Journal's broker date is a required pick, a
-            # prefill with no locked date (two or more choices) would be shown with today's
-            # date and saved with the database's now(), so Log fails closed here.
-            if dates["trade_date"] is None and len(dates["date_choices"]) >= 2:
-                names = [_tec._fmt_date(d) for d in dates["date_choices"]]
-                _log_off(item, ("Robinhood's record doesn't say whether this filled on "
-                                f"{', '.join(names[:-1])} or {names[-1]}; log it in the "
-                                "📒 Trade Journal with the 'Filled' date from Robinhood."))
+            if dates["trade_date"] is None and not dates["date_choices"]:
+                _log_off(item, _fs.UNREADABLE_DATE_LOG_OFF_REASON)   # nothing to lock or pick
                 continue
             item["log_prefill"] = {
                 "ticker": rec.get("ticker"), "action": rec.get("action"),
                 "shares": rec.get("shares"), "price": rec.get("price"),
                 "trade_date": dates["trade_date"], "date_choices": dates["date_choices"],
                 "date_basis": dates["date_basis"], "log_block_reason": "",
+                **_fs.prefill_provenance_fields(rec, dates["date_basis"]),
                 "snaptrade_txn_id": rec.get("snaptrade_txn_id"), "pending_id": rec.get("id"),
             }
     return view

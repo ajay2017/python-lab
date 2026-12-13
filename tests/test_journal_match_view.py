@@ -773,6 +773,20 @@ def test_account_view_a_twin_used_by_pending_imports_gets_no_log_of_its_own():
     assert_plain(v)
 
 
+def test_account_view_a_twin_whose_pending_log_is_off_says_that_reason_not_pending_imports_offers_log():
+    why = "Robinhood's fill time (Fri Dec 4, 9:00 PM ET) counts as Mon Dec 7, which is after today, so it can't be logged yet"
+    rows = [{"twin_txn_id": "T1", "log_enabled": False, "log_disabled_reason": why}]
+    tw = _by_ticker(_view(fills=_two_dismissed_sells(), pending_rows=rows), "TSLA")
+    assert tw["log_enabled"] is False and tw["log_twin_suppressed"] is True      # still suppressed
+    assert tw["log_disabled_reason"] == why and tw["log_prefill"] is None
+    assert tw["log_needs_tick"] is False and pv.log_allowed(tw, True) is False
+    # a pending twin whose Log is on (or a row that doesn't say) keeps the Pending Imports wording
+    for rows in ([{"twin_txn_id": "T1", "log_enabled": True, "log_disabled_reason": ""}],
+                 [{"twin_txn_id": "T1", "log_enabled": False, "log_disabled_reason": ""}]):
+        tw = _by_ticker(_view(fills=_two_dismissed_sells(), pending_rows=rows), "TSLA")
+        assert tw["log_disabled_reason"] == jmv.TWIN_LOG_OFF_REASON and tw["log_twin_suppressed"] is True
+
+
 def test_account_view_twin_ids_are_ignored_when_pending_rows_is_not_a_list_or_has_junk():
     fills = _two_dismissed_sells()
     for rows in (None, [], ["junk", 3, None], [{"twin_txn_id": ""}, {}]):
@@ -787,7 +801,9 @@ def test_account_view_log_prefill_comes_from_the_fills_record():
     assert it["log_prefill"] == {"ticker": "TSLA", "action": "SELL", "shares": 5, "price": 400.0,
                                  "trade_date": date(2026, 11, 10),
                                  "date_choices": (date(2026, 11, 10),), "date_basis": "placed",
-                                 "log_block_reason": "", "snaptrade_txn_id": "T1",
+                                 "log_block_reason": "", "executed_at": None,
+                                 "placed": date(2026, 11, 10), "placed_at": None,
+                                 "snaptrade_txn_id": "T1",
                                  "pending_id": 1}
 
 
@@ -829,6 +845,20 @@ def test_account_view_a_missing_or_duplicated_fill_record_turns_log_off(monkeypa
         monkeypatch.setattr(jmv._jbm, "match_journal_to_broker", lambda *a, _f=findings, **k: _f)
         it = items(_view(fills=[rec]))[0]
         assert it["log_enabled"] is True and it["log_prefill"]["snaptrade_txn_id"] == "T1"
+
+
+def test_account_view_an_unreadable_fill_date_turns_log_off(monkeypatch):
+    rec = dict(fl(1, "T1", "TSLA", "SELL", 5, 400.0, date(2026, 11, 10), status="dismissed"),
+               trade_date=None, raw_json={})
+    monkeypatch.setattr(jmv._jbm, "match_journal_to_broker",
+                        lambda *a, **k: [_fake_unlogged("T1", 1)])
+    it = items(_view(fills=[rec]))[0]
+    assert it["log_enabled"] is False and it["log_prefill"] is None
+    assert it["log_needs_tick"] is False and it["log_tick_label"] == ""
+    assert it["log_disabled_reason"] == (
+        "this fill's date couldn't be read, so it can't be logged here; log it in the "
+        "📒 Trade Journal by hand with the date from Robinhood")
+    assert pv.log_allowed(it, True) is False
 
 
 def test_account_view_clean_journal_and_fills_is_the_clean_state():

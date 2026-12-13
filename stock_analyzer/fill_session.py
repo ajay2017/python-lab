@@ -309,6 +309,102 @@ def prefill_date_fields(row, today_et) -> dict:
             "date_choices": choices, "date_basis": basis, "log_block_reason": ""}
 
 
+# Why Log is off for a fill whose date can't be read at all (no date, no choices); worded to
+# follow "Log is off because ".
+UNREADABLE_DATE_LOG_OFF_REASON = (
+    "this fill's date couldn't be read, so it can't be logged here; log it in the "
+    "📒 Trade Journal by hand with the date from Robinhood")
+
+
+def date_label(d) -> str:
+    """'Fri Dec 4' for a date (the label the fill-date pick shows), '' when unreadable."""
+    d = _as_date(d)
+    return "" if d is None else _fmt_date(d)
+
+
+def broker_pick_choices(prefill) -> tuple:
+    """The dates the owner must pick between for a broker-prefilled trade: the
+    prefill's `date_choices` (parsed, in order) when there are two or more and no
+    `log_block_reason`, else (). The same rule `broker_entry_date` uses to ask for a pick."""
+    if not isinstance(prefill, dict) or prefill.get("log_block_reason"):
+        return ()
+    raw = prefill.get("date_choices")
+    if raw is None:
+        return ()
+    choices = tuple(d for d in (_as_date(c) for c in raw) if d is not None)
+    return choices if len(choices) >= 2 else ()
+
+
+def broker_date_problem(prefill, picked=None) -> str:
+    """Why a broker-prefilled trade has no date yet, '' when `broker_entry_date`
+    has one. Plain text (the caller escapes any HTML it builds)."""
+    if broker_entry_date(prefill, picked) is not None:
+        return ""
+    reason = prefill.get("log_block_reason") if isinstance(prefill, dict) else None
+    if reason:
+        return f"Trade not recorded: {reason}."
+    if broker_pick_choices(prefill):
+        return ("Pick the fill date first: the app couldn't get a fill time for this fill from "
+                "Robinhood, so choose the date shown as 'Filled' in Robinhood.")
+    return "This fill's date couldn't be read, so the trade can't be recorded."
+
+
+def prefill_provenance_fields(row, basis) -> dict:
+    """What the banner needs besides the dates: `executed_at` (the fill time as stored,
+    only when `basis` is "executed", else None), `placed` (the order's ET placement date)
+    and `placed_at` (the trusted placement time, an aware UTC datetime, else None), from
+    `fill_dates_for_row`. Both Log This Trade prefills carry these three keys."""
+    fd = fill_dates_for_row(row)
+    ex = row.get("executed_at") if isinstance(row, dict) and basis == BASIS_EXECUTED else None
+    return {"executed_at": ex, "placed": fd["placed"], "placed_at": fd["placed_at"]}
+
+
+_NO_FILL_TIME = "the app couldn't get a fill time for this fill from Robinhood"
+
+
+def broker_banner_date_text(prefill) -> str:
+    """The date sentence of the "Logging a Robinhood trade" banner (plain text).
+
+    It never names a date or time that differs from the locked date without saying why.
+    Known fill time (`date_basis` "executed"): the date is Robinhood's fill time, with the
+    time when the prefill carries `executed_at`; when that time's ET calendar day is not
+    the locked date, ", which counts as <date>" follows. A fallback with one date: the
+    order's date when the order's ET placement day (`placed`) is that date, else the
+    trading day an order placed at `placed_at` (or on `placed`) counts toward; both say
+    the app couldn't get a fill time. A fallback with two or more: the owner picks. An
+    old-shape prefill (no `date_basis`) keeps the old meaning, locked from the broker's
+    fill. A block reason or an unreadable date says so."""
+    if not isinstance(prefill, dict):
+        return "The date couldn't be read."
+    if prefill.get("log_block_reason"):
+        return "The date can't be used yet."
+    basis = prefill.get("date_basis")
+    if basis is None:
+        return "The date is locked from your broker's fill."
+    locked = broker_entry_date(prefill)
+    if basis == BASIS_EXECUTED:
+        label = fill_time_label(prefill.get("executed_at"))
+        if not label:
+            return "The date is locked to Robinhood's fill time."
+        dt = parse_utc(prefill.get("executed_at"))
+        counts = ""
+        if dt is not None and locked is not None and dt.astimezone(ET).date() != locked:
+            counts = f", which counts as {_fmt_date(locked)}"
+        return f"The date is locked to Robinhood's fill time ({label}){counts}."
+    if broker_pick_choices(prefill):
+        return f"Pick the fill date below: {_NO_FILL_TIME}."
+    if locked is None:
+        return "The date couldn't be read."
+    placed = _as_date(prefill.get("placed"))
+    if placed is None:
+        return f"The date is locked to {_fmt_date(locked)} ({_NO_FILL_TIME})."
+    if placed == locked:
+        return f"The date is locked to the order's date ({_NO_FILL_TIME})."
+    when = fill_time_label(prefill.get("placed_at")) or _fmt_date(placed)
+    return (f"The date is locked to {_fmt_date(locked)}, the trading day an order placed "
+            f"{when} counts toward ({_NO_FILL_TIME}).")
+
+
 def broker_entry_date(prefill, picked=None) -> "date | None":
     """The date a broker-prefilled trade is saved on, or None while it is not yet
     decided. An old-shape prefill without `date_choices` is locked to its
