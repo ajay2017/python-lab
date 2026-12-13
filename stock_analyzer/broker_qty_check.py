@@ -23,6 +23,15 @@ int-truncated "Shares".
   card_line(entry, ticker, kind, ...)    the card's line, or None
   item_has_size(item)                    does the Act card print a share count of its own?
   review_card_line(item, tmap, ...)      the same line for a Review trim in the Act bucket
+  standing_map(verdict, v_epoch, epoch)  ticker_map for a standing page, only while the
+                                         verdict was published at the CURRENT journal epoch
+  entry_for(tmap, ticker)                one entry by normalised ticker, or None
+  standing_line(tmap, ticker, ...)       the same line for a standing surface that prints a
+                                         trim / sell size (Signals, Catalyst Watch, Rebalancer,
+                                         Home Tune-up, Risk Analysis); None for a None / {} map;
+                                         a beta card (dollar-sized) gets the neutral form
+  prefill_note(entry, ticker, ...)       the words under a "📒 Log this trim" button; never
+                                         changes the prefilled number
   unprotected(tmap) / unprotected_lines  the Robinhood-only positions and their sentences
   no_trade_note(tmap)                    the empty-state line that replaces "you're set"
   no_trade_header(tmap)                  the Act Today header on such a day (amber)
@@ -320,6 +329,114 @@ def review_card_line(item, tmap, *, fmt=None) -> str | None:
         n = _num(action.get("trim_shares"))
         return card_line(tmap.get(subject), subject, _REVIEW_LINE_KIND,
                          has_size=n is not None and n >= 1, fmt=fmt)
+    except Exception:
+        return None
+
+
+# ── standing surfaces (R7 C5, BrokerLineStandingSurfaces) ────────────────────
+
+# A standing card whose size is a DOLLAR slice of the book, not the name's journal shares: the beta
+# trim (`beta_trim_size.size` -> `beta_repair.dollars_to_target_trim`, a dollar amount of the whole
+# book / price), so "this size is from your journal's N shares ... the size follows" would be a
+# false cause. Same reason as `_DOLLAR_SIZED_REVIEW_TYPES`. "beta" is the card's `type` on both the
+# Home Tune-up card (`daily_briefing._portfolio_tuneup`) and the Risk Analysis rec
+# (`risk_advisor`'s beta rec); a single-name card (`single_name_concentration`) is journal-sized.
+_DOLLAR_SIZED_STANDING_TYPES = frozenset({"beta"})
+
+
+def standing_map(verdict, verdict_epoch, epoch) -> dict | None:
+    """The per-ticker map for a standing page (not 🏠 Home, which republishes every run).
+
+    `verdict` is the `_broker_drift_cache` Home published; `verdict_epoch` the `_coord_epoch` it
+    was published at; `epoch` the current one. The verdict's `book` counts are the journal at
+    that build, so after a trade or import (the epoch moved) they describe a journal that no
+    longer exists: None (not checked: no line), never the old counts. Both epochs must be ints
+    (not bool) and equal; anything else is None. Never raises."""
+    try:
+        for e in (verdict_epoch, epoch):
+            if isinstance(e, bool) or not isinstance(e, int):
+                return None
+        if verdict_epoch != epoch:
+            return None
+        return ticker_map(verdict)
+    except Exception:
+        return None
+
+
+def entry_for(tmap, ticker) -> dict | None:
+    """One `ticker_map` entry by ticker, normalised like the map's keys (strip, upper-case);
+    None for a None / {} map, a blank ticker or no entry. Never raises."""
+    try:
+        if not isinstance(tmap, dict) or not tmap:
+            return None
+        t = _norm(ticker)
+        e = tmap.get(t) if t else None
+        return e if isinstance(e, dict) else None
+    except Exception:
+        return None
+
+
+def standing_line(tmap, ticker, *, trim_shares=None, dollar_sized=False, card_type=None,
+                  has_size=None, fmt=None) -> str | None:
+    """The dated "Robinhood showed ..." line for a standing surface that prints a trim / sell
+    size (📡 Signals, 🔔 Catalyst Watch, the Rebalancer, the Home Tune-up, Risk Analysis), or
+    None. Same wording as a Review trim in the Act bucket (`review_card_line`).
+
+    `trim_shares` is the size the surface prints (journal shares); a finite number of at least
+    1 picks "This size is from your journal's N shares ...", anything else the neutral form.
+    `has_size` (True / False) overrides that derivation for a card that prints a size but carries
+    no separate count; None derives it from `trim_shares`. `dollar_sized` True, or a `card_type`
+    in `_DOLLAR_SIZED_STANDING_TYPES` (the beta card), always takes the neutral form, which makes
+    no claim about where the size came from. None when `tmap` is not a non-empty dict (not
+    checked / no mismatch: no line, never an all-clear), when the ticker has no entry, for a
+    Robinhood-only entry, and for any malformed input."""
+    try:
+        if not isinstance(tmap, dict) or not tmap:
+            return None
+        t = _norm(ticker)
+        if not t:
+            return None
+        entry = tmap.get(t)
+        if entry is None:
+            return None
+        if dollar_sized or card_type in _DOLLAR_SIZED_STANDING_TYPES:
+            return _neutral_review_line(entry, t, fmt)
+        if has_size is None:
+            n = _num(trim_shares)
+            has_size = n is not None and n >= 1
+        return card_line(entry, t, _REVIEW_LINE_KIND, has_size=bool(has_size), fmt=fmt)
+    except Exception:
+        return None
+
+
+def prefill_note(entry, ticker, trim_shares, fmt=None) -> str | None:
+    """The words under a "📒 Log this trim" button when Robinhood's last count differs from
+    the journal's, or None. It NEVER changes the prefilled number (blank beats a forced
+    guess): it only says what the owner may need to log instead. `entry` is one `ticker_map`
+    value. "rh_none" (the snapshot showed none) warns that the whole position may already be
+    gone; "rh_less" says to log what was actually sold; "rh_more", "rh_only" and any
+    malformed input give None. `trim_shares` is accepted for the call site's symmetry with
+    `standing_line` and does not change the text."""
+    try:
+        if not isinstance(entry, dict):
+            return None
+        case = entry.get("case")
+        if case not in (CASE_RH_NONE, CASE_RH_LESS):
+            return None
+        rh, book = _num(entry.get("rh")), _num(entry.get("book"))
+        if rh is None or book is None:
+            return None
+        t = _norm(ticker)
+        if not t:
+            return None
+        when = _when(entry)
+        book_txt = _count(book, fmt)
+        if case == CASE_RH_NONE:
+            return (f"Robinhood showed no {t} shares {when}. If you already sold the whole "
+                    f"position, log all {book_txt} {_shares_word(book, fmt)} from your "
+                    f"journal, not just this trim.")
+        return (f"Robinhood showed {_count(rh, fmt)} {_shares_word(rh, fmt)} {when}, fewer "
+                f"than your journal's {book_txt}; log what you actually sold.")
     except Exception:
         return None
 

@@ -6387,6 +6387,12 @@ def _render_holdings_earnings(port_df, held_data):
 
         st.markdown("")
 
+        # R7 C5: Robinhood's dated count per ticker (the verdict Home published; None = not
+        # checked = no line, never an all-clear).
+        _pb_bq_map = broker_qty_check.standing_map(
+            _get_or_offline(st.session_state, "_broker_drift_cache"),
+            st.session_state.get("_broker_drift_epoch"), _coord_epoch())
+
         for _pb in _playbook:
             _action   = _pb["action"]
             _priority = _pb["priority"]
@@ -6562,6 +6568,24 @@ def _render_holdings_earnings(port_df, held_data):
                     _pb["ticker"], _action, _pb_sells)
                 if _pb_sell_line:
                     st.info(_pb_sell_line)
+                # R7 C5 (BrokerLineStandingSurfaces): a REDUCE prints a whole-share trim (every
+                # REDUCE branch sizes at least 1 share, and the playbook row carries no separate
+                # trim count, so `has_size=True` is passed explicitly); an EXIT sells the whole
+                # position, so it takes the full-exit wording. The page prints shares unmasked,
+                # so no formatter.
+                if _action in ("REDUCE", "EXIT"):
+                    try:
+                        _pb_bq_line = (
+                            broker_qty_check.standing_line(
+                                _pb_bq_map, _pb["ticker"], has_size=True)
+                            if _action == "REDUCE" else
+                            broker_qty_check.card_line(
+                                broker_qty_check.entry_for(_pb_bq_map, _pb["ticker"]),
+                                _pb["ticker"], "deterioration_exit", has_size=True))
+                    except Exception:   # a raising line must never drop the card
+                        _pb_bq_line = None
+                    if _pb_bq_line:
+                        st.caption(_pb_bq_line)
                 # Buy-check C3c (c): a trim card says so when Yahoo and the FMP calendar
                 # disagree on the report date (the earlier one is used).
                 if _action == "REDUCE":
@@ -7845,6 +7869,9 @@ if page == "🏠 Home":
     # Published for the F-250 day-P&L captions below, which defer to this
     # banner for any ticker it already explains (see the qty_drift block).
     st.session_state["_broker_drift_cache"] = _drift_verdict
+    # R7 C5: the journal generation this verdict's `book` counts describe; a standing page reads
+    # it only while `_coord_epoch()` still equals this (`broker_qty_check.standing_map`).
+    st.session_state["_broker_drift_epoch"] = _coord_epoch()
 
     # ── TJDate U8c: Journal vs Robinhood (awareness only, never a gate) ──────
     # Skipped entirely (nothing published, nothing rendered) with no broker
@@ -14099,6 +14126,16 @@ if page == "🏠 Home":
                             key_suffix="mintrim",
                             label=f"📒 Log this trim ({_db_mt_sh} sh {_db_ticker})",
                         )
+                        # R7 C5: when Robinhood showed none / fewer shares than the journal,
+                        # say what to log instead; the prefilled number is unchanged.
+                        try:
+                            _db_mt_note = broker_qty_check.prefill_note(
+                                broker_qty_check.entry_for(_bq_map, _db_ticker),
+                                _db_ticker, _db_mt_sh, fmt=_bq_fmt)
+                        except Exception:   # a raising note must never drop the button
+                            _db_mt_note = None
+                        if _db_mt_note:
+                            st.caption(_db_mt_note)
                 # Combined elevated card: when BROKEN thesis + TRIM/EXIT coincide,
                 # show a lightweight AI note link (core card is complete without it).
                 if _broken_thesis_tickers and str(_db_ticker).upper() in _broken_thesis_tickers:
@@ -14957,6 +14994,16 @@ if page == "🏠 Home":
                             key_suffix=f"trimlog_{_card_idx}",
                             label=f"📒 Log this trim ({int(_trim_sh_f)} sh {_trim_tkr})",
                         )
+                        # R7 C5: when Robinhood showed none / fewer shares than the journal,
+                        # say what to log instead; the prefilled number is unchanged.
+                        try:
+                            _trim_pf_note = broker_qty_check.prefill_note(
+                                broker_qty_check.entry_for(_bq_map, _trim_tkr),
+                                _trim_tkr, _trim_sh_f, fmt=_bq_fmt)
+                        except Exception:   # a raising note must never drop the button
+                            _trim_pf_note = None
+                        if _trim_pf_note:
+                            st.caption(_trim_pf_note)
 
                 # "Mark Done" form for stop-raise actions. The app can't place
                 # the order at your brokerage — but it can record that YOU did,
@@ -15351,6 +15398,20 @@ if page == "🏠 Home":
                 # (plain text, so st.caption; render-time words, no size change).
                 if _tu.get("type") == "beta" and _home_unpriced_sell_note:
                     st.caption(_home_unpriced_sell_note)
+                # R7 C5 (BrokerLineStandingSurfaces): a beta / single-name card that sells a
+                # named name carries Robinhood's dated count too (`_bq_map` / `_bq_fmt` as for
+                # the Act cards; None map = not checked = no line). The card's `subject` is
+                # the name its text sells; Sharpe / volatility / drawdown / tail cards name none.
+                if _tu.get("subject"):
+                    try:
+                        _tu_bq_line = broker_qty_check.standing_line(
+                            _bq_map, _tu.get("subject"),
+                            trim_shares=_tu.get("trim_shares"),
+                            card_type=_tu.get("type"), fmt=_bq_fmt)
+                    except Exception:   # a raising line must never drop the card
+                        _tu_bq_line = None
+                    if _tu_bq_line:
+                        st.caption(_tu_bq_line)
             st.caption(
                 "These lift risk-adjusted quality over time — act on them when you're "
                 "rebalancing or have fresh capital, not on the clock."
@@ -19264,6 +19325,12 @@ elif page == "📡 Signals & Advice":
                 "Each recommendation shows exactly what triggered it, the score breakdown, "
                 "and a pre-evaluated decision checklist — so you decide, not an algorithm."
             )
+            # R7 C5 (BrokerLineStandingSurfaces): Robinhood's dated count beside a sell / trim
+            # size printed from the journal's shares (from the verdict Home published; None =
+            # not checked = no line, never an all-clear).
+            _sa_bq_map = broker_qty_check.standing_map(
+                _get_or_offline(st.session_state, "_broker_drift_cache"),
+                st.session_state.get("_broker_drift_epoch"), _coord_epoch())
             for act in actions:
                 ticker  = act["ticker"]
                 urgency = act["urgency"]
@@ -19822,6 +19889,20 @@ elif page == "📡 Signals & Advice":
                         )
                         st.markdown(action_text)
 
+                    # R7 C5: a "review" (half) or "trim" size is the journal's share count;
+                    # say when Robinhood's last snapshot differs. The size is unchanged. The
+                    # page prints shares unmasked, so no formatter.
+                    if act["type"] in ("review", "trim"):
+                        try:
+                            _sa_bq_line = broker_qty_check.standing_line(
+                                _sa_bq_map, ticker,
+                                trim_shares=(act.get("half_shares") if act["type"] == "review"
+                                             else act.get("trim_shares")))
+                        except Exception:   # a raising line must never drop the card
+                            _sa_bq_line = None
+                        if _sa_bq_line:
+                            st.caption(_sa_bq_line)
+
                     # ── Quick log button ──────────────────────────────────────
                     st.markdown("---")
                     log_col, note_col = st.columns([1, 2])
@@ -19880,6 +19961,18 @@ elif page == "📡 Signals & Advice":
                                 }
                                 st.session_state["_pending_page"] = "📒 Trade Journal"
                                 st.rerun()
+                            # R7 C5: the SELL prefill above is the journal's count; when
+                            # Robinhood showed none / fewer, say what to log instead (the
+                            # prefilled number is unchanged).
+                            if _default_action == "SELL":
+                                try:
+                                    _sa_pf_note = broker_qty_check.prefill_note(
+                                        broker_qty_check.entry_for(_sa_bq_map, ticker),
+                                        ticker, _default_shares)
+                                except Exception:   # a raising note must never drop the button
+                                    _sa_pf_note = None
+                                if _sa_pf_note:
+                                    st.caption(_sa_pf_note)
                     with note_col:
                         st.caption(
                             "⚠️ Algorithmic analysis — not personal financial advice. "
@@ -21266,6 +21359,14 @@ elif page == "🔗 Risk Analysis":
             # card the Home settle would drop gets a caption instead (never dropped here).
             _ra_same_name = standing_trim_settle.same_name_annotations(_sorted_recs)
 
+            # R7 C5 (BrokerLineStandingSurfaces): Robinhood's dated count beside a beta /
+            # single-name card's share size (the verdict Home published; None = not checked =
+            # no line, never an all-clear).
+            _ra_bq_map = broker_qty_check.standing_map(
+                _get_or_offline(st.session_state, "_broker_drift_cache"),
+                st.session_state.get("_broker_drift_epoch"), _coord_epoch())
+            _ra_bq_done: set = set()   # subjects whose line already printed this render
+
             for _rec_i, _rec in enumerate(_sorted_recs):
                 _pri   = _rec["priority"]
                 _rtype = _rec["type"]
@@ -21367,6 +21468,28 @@ elif page == "🔗 Risk Analysis":
                     _ra_sn_note = _ra_same_name.get(_rec_i)
                     if isinstance(_ra_sn_note, str) and _ra_sn_note:
                         st.caption(_ra_sn_note)
+
+                    # R7 C5: a beta / single-name card's size is the journal's share count; say
+                    # when Robinhood's last snapshot differs (the size is unchanged). The
+                    # subject is the name the card's text sells. The page prints shares
+                    # unmasked, so no formatter. A beta card's size is a dollar slice of the
+                    # book, not journal shares (`card_type` picks the neutral wording). A beta
+                    # and a single-name card on the same subject are one sale: the line prints
+                    # once per subject per render (`_ra_bq_done`).
+                    if _rtype in ("beta", "single_name_concentration"):
+                        try:
+                            _ra_bq_t = standing_trim_settle.rec_subject_need(_rec)[0]
+                            _ra_bq_line = (
+                                broker_qty_check.standing_line(
+                                    _ra_bq_map, _ra_bq_t, trim_shares=_rec.get("trim_shares"),
+                                    card_type=_rtype)
+                                if _ra_bq_t and _ra_bq_t not in _ra_bq_done else None)
+                            if _ra_bq_line:
+                                _ra_bq_done.add(_ra_bq_t)
+                        except Exception:   # a raising line must never drop the card
+                            _ra_bq_line = None
+                        if _ra_bq_line:
+                            st.caption(_ra_bq_line)
 
                     # Sell-check 3C C3: the Hard Cap card names members with no score (they
                     # are not in the trim order), as Home's card does. Text decided in
@@ -25402,6 +25525,11 @@ elif page == "🥧 Portfolio Overview":
                        f"{_dt['target_pct']:.1f}% ({_dt['drift_pp']:+.1f}pp)"
                        for _dt in _rb_plan["deferred_trims"]]
                 ))
+            # R7 C5 (BrokerLineStandingSurfaces): Robinhood's dated count beside a trim size
+            # (the verdict Home published; None = not checked = no line, never an all-clear).
+            _rb_bq_map = broker_qty_check.standing_map(
+                _get_or_offline(st.session_state, "_broker_drift_cache"),
+                st.session_state.get("_broker_drift_epoch"), _coord_epoch())
             for _tr in _rb_plan["trims"]:
                 _tr_pri  = _tr["priority"]
                 _tr_icon = "🔴" if _tr_pri == "HIGH" else "🟡"
@@ -25446,6 +25574,16 @@ elif page == "🥧 Portfolio Overview":
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+                    # R7 C5: the size above is the journal's share count; say when Robinhood's
+                    # last snapshot differs (the size is unchanged). No formatter: this page
+                    # prints shares unmasked.
+                    try:
+                        _tr_bq_line = broker_qty_check.standing_line(
+                            _rb_bq_map, _tr["ticker"], trim_shares=_tr.get("shares_delta"))
+                    except Exception:   # a raising line must never drop the row
+                        _tr_bq_line = None
+                    if _tr_bq_line:
+                        st.caption(_tr_bq_line)
                     _tr_earn = _tr.get("earnings_note")
                     if isinstance(_tr_earn, str) and _tr_earn:
                         st.caption(_tr_earn)
