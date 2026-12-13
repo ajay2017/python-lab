@@ -21774,6 +21774,21 @@ elif page == "🔗 Risk Analysis":
                     # are not in the trim order), as Home's card does. Text decided in
                     # concentration_recs.build; plain text, st.caption is not an HTML sink.
                     if _rtype == "sector_concentration":
+                        # B1 C6 (RaSectorCapCoverParity): what today's Act Today call already
+                        # sells of this sector, the line Home's card shows for the same
+                        # decision (pure, `sector_cap_cover.risk_analysis_line`; the raw rec
+                        # carries the Brief flag's fields). Cover None = Home not built /
+                        # stale: the "unverified" text says so instead of staying silent.
+                        try:
+                            _ra_sc = sector_cap_cover.risk_analysis_line(
+                                _rec, _verified_act_today_sell_cover())
+                            if _ra_sc["state"] in ("unverified", "line"):
+                                st.caption(_ra_sc["text"])
+                        except Exception as _ra_sc_err:
+                            import logging as _ra_sc_logging
+                            _ra_sc_logging.getLogger(__name__).warning(
+                                "Risk Analysis sector cap Act Today cross-check failed: %s",
+                                _ra_sc_err, exc_info=True)
                         _ra_tu_note = _rec.get("trim_unscored_note")
                         if isinstance(_ra_tu_note, str) and _ra_tu_note:
                             st.caption(_ra_tu_note)

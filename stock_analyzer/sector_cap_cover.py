@@ -36,6 +36,10 @@ kept as cash that sale raises the sector's share of what stays invested, so the 
 adds a re-check line (never netted; a shorter wording when the card is covered so it does
 not contradict "no other trim is needed").
 
+`surface` ("home" default, "risk_analysis") only changes the wording of the sentences that
+point at the plan: Home says "the 🔎 Rebalance plan below"; 🔗 Risk Analysis, which has no
+such plan, says "the trim on this card" (`risk_analysis_line`).
+
 Members come from `flag["sector_members"]`; a legacy memoized flag without it falls back
 to `trim_candidates` + `trim_excluded_recent`. Pure (no streamlit, no I/O; inputs are
 never mutated). `post_pct` = the sector's weight (percent of what stays invested) after
@@ -50,7 +54,7 @@ from __future__ import annotations
 import math
 import numbers
 
-from stock_analyzer import act_sell_cover, sector_trim_size
+from stock_analyzer import act_sell_cover, act_sell_mention, sector_trim_size
 from stock_analyzer.constants import SECTOR_ELEVATED
 
 # The only `trim_basis` values risk_advisor writes: the equity basis (the sale also
@@ -148,9 +152,14 @@ def _redeploy_line(sector: str, size, covered: bool = False) -> str | None:
     return txt
 
 
-def decide(flag, cover) -> dict:
+def decide(flag, cover, surface: str = "home") -> dict:
     """See the module doc. `flag` = the sector card's `sector_concentration` risk flag;
-    `cover` = `act_sell_cover.view_sell_cover(act_view)` (None = view offline)."""
+    `cover` = `act_sell_cover.view_sell_cover(act_view)` (None = view offline).
+    `surface` only picks the wording of the "plan was sized before the sale" sentences:
+    "home" (default) points at the 🔎 Rebalance plan below the card; "risk_analysis" (the
+    🔗 Risk Analysis card, which has no such plan) points at the trim on the card itself.
+    Nothing but `line` depends on it; an unknown surface reads as "home"."""
+    ra = surface == "risk_analysis"
     f = flag if isinstance(flag, dict) else {}
     cands = _list(f.get("trim_candidates"))
     sector = str(f.get("sector") or "").strip() or "sector"
@@ -227,22 +236,36 @@ def decide(flag, cover) -> dict:
         elif out["netted"]:
             parts.append(
                 f"🏠 Today's Act Today call already sells all of {_names(ex_names)} ({sector}). "
-                "That sale counts toward this sector trim; the 🔎 Rebalance plan below sizes "
-                "only the rest.")
+                + ("That sale counts toward this sector trim, but the trim on this card was "
+                   "sized before it: subtract it, or re-check once the sale is logged." if ra else
+                   "That sale counts toward this sector trim; the 🔎 Rebalance plan below sizes "
+                   "only the rest."))
         else:
             parts.append(
                 f"🏠 Today's Act Today call already sells all of {_names(ex_names)} ({sector}). "
-                "The 🔎 Rebalance plan below was sized before that sale; re-check it once the "
-                "sale is logged.")
+                + ("The trim on this card was sized before that sale; re-check it once the "
+                   "sale is logged." if ra else
+                   "The 🔎 Rebalance plan below was sized before that sale; re-check it once the "
+                   "sale is logged."))
 
     if also:
         one = len(also) == 1
-        sent = (f"{_names(also)} also {'has' if one else 'have'} "
-                f"{'its' if one else 'their'} own sell in today's Act Today call; the "
-                f"🔎 Rebalance plan was sized before {'that sale' if one else 'those sales'} "
-                f"and shrinks once {'it is' if one else 'they are'} logged; for "
-                f"{'that name' if one else 'those names'}, sell the larger of the two "
-                "amounts, not the two added together.")
+        if ra:
+            # The Risk Analysis card shows only the sector total, no per-name amount, so it
+            # must not tell the reader to "sell the larger of the two amounts".
+            sent = (f"{_names(also)} also {'has its own sell' if one else 'have their own sells'} "
+                    f"in today's Act Today call; "
+                    f"{'that sale counts' if one else 'those sales count'} toward this sector "
+                    f"trim, which was sized before {'it' if one else 'them'}, so re-check the "
+                    f"trim once {'the sale is' if one else 'the sales are'} logged rather than "
+                    f"adding {'the two' if one else 'them'} together.")
+        else:
+            sent = (f"{_names(also)} also {'has' if one else 'have'} "
+                    f"{'its' if one else 'their'} own sell in today's Act Today call; the "
+                    f"🔎 Rebalance plan was sized before {'that sale' if one else 'those sales'} "
+                    f"and shrinks once {'it is' if one else 'they are'} logged; for "
+                    f"{'that name' if one else 'those names'}, sell the larger of the two "
+                    "amounts, not the two added together.")
         parts.append(sent if parts else "🏠 " + sent)
 
     if outside:
@@ -257,3 +280,26 @@ def decide(flag, cover) -> dict:
 
     out["line"] = " ".join(parts)
     return out
+
+
+def risk_analysis_line(rec, cover) -> dict:
+    """The 🔗 Risk Analysis Risk Action Plan's sector Hard Cap card note (B1 C6,
+    RaSectorCapCoverParity): the same decision 🏠 Home's card renders. `rec` is the raw
+    risk_advisor `sector_concentration` rec (it carries every field the Brief copies onto
+    its flag, so `decide` reads it as-is); `cover` = the verified Act Today sell cover
+    (`_verified_act_today_sell_cover`), None = couldn't check.
+
+      {"state": "unverified", "text": caption}  cover None: the sales weren't checked
+      {"state": "line",       "text": decide's line}
+      {"state": "none",       "text": None}     checked, nothing to say
+
+    Plain text (st.caption); the cover None never reads as "nothing sold"."""
+    r = rec if isinstance(rec, dict) else {}
+    if cover is None:
+        sector = str(r.get("sector") or "").strip()
+        return {"state": "unverified",
+                "text": act_sell_mention.unverified_caption("risk_sector", sector)}
+    line = decide(r, cover, surface="risk_analysis")["line"]
+    if line:
+        return {"state": "line", "text": line}
+    return {"state": "none", "text": None}

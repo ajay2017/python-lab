@@ -75,6 +75,13 @@ _RISK_CAPTION = (
     f"(🏠 Home's Act Today isn't available for the current book: not built yet, failed, "
     f"{_EARLIER_DAY}), so it may repeat a sell Act Today already sizes for {{who}}."
 )
+# B1 C6 (RaSectorCapCoverParity): the 🔗 Risk Analysis sector Hard Cap card's twin of the
+# Home cover line; `{sector}` is the sector name as written.
+_RISK_SECTOR_CAPTION = (
+    "⚠️ Today's Act Today sales weren't checked for the {sector} trim "
+    f"(🏠 Home's Act Today isn't available for the current book: not built yet, failed, "
+    f"{_EARLIER_DAY}), so it is sized before any same-day sale; open 🏠 Home first."
+)
 _REBALANCER_CAPTION = (
     "⚠️ Trim rows below aren't checked against today's Act Today calls "
     f"(🏠 Home's Act Today isn't available for the current book: not built yet, failed, "
@@ -140,7 +147,9 @@ def unverified_caption(surface, ticker=None) -> str:
     """The caption shown INSTEAD of a mention when `verified_sells` is None.
 
     surface "signals" / "catalyst" (the new pages), "risk" (🔗 Risk Analysis single-name
-    card; `ticker` names the card's ticker, "that name" when omitted), "rebalancer"
+    card; `ticker` names the card's ticker, "that name" when omitted), "risk_sector"
+    (🔗 Risk Analysis sector Hard Cap card; `ticker` is the SECTOR name as written, "sector"
+    when omitted), "rebalancer"
     (⚖️ trim rows) and "analysis" (📈 Analysis Trade Plan for a held name; `ticker`
     names it, "this name" when omitted). An unknown surface gets the Signals / Catalyst
     text (never raises)."""
@@ -151,6 +160,8 @@ def unverified_caption(surface, ticker=None) -> str:
     if surface == "risk":
         who = _norm(ticker) or "that name"
         return _RISK_CAPTION.format(who=who)
+    if surface == "risk_sector":
+        return _RISK_SECTOR_CAPTION.format(sector=str(ticker or "").strip() or "sector")
     if surface == "rebalancer":
         return _REBALANCER_CAPTION
     return _SIGNALS_CATALYST_CAPTION
