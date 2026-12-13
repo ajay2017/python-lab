@@ -246,6 +246,7 @@ python-lab/
     ├── sector_cap_cover.py         Brief consolidation C1b (2026-11-28): what today's Act Today call already sells of the sector Hard Cap card's sector (`decide(flag, cover)`: the one line, full exits netted out of the trim target) (gate file); since SectorTrimCashDenom (2026-11-28) it nets on the cash basis from the flag's `sector_value` / `trim_basis`, and a flag without them is never netted
     ├── sector_trim_size.py         SectorTrimCashDenom (2026-11-28): the sector Hard Cap trim size on a cash basis (`cash_trim_dollars`, `post_sale_pct`, `redeployed_pct`; equity basis (S − E·d)/(1 − E), net-capital basis S − E·d; None when it can't be computed, never the reinvest figure) (gate file)
     ├── sell_card_owner.py          Sell-cards Batch 3 (2026-11-29): which sell card owns a name, the Sell rider, the peak basis caveat (gate file)
+    ├── conditional_exit.py         B1 (2026-12-13): a watch-the-close stop is a conditional exit, not a sale: is_conditional / sale_kind / fold / mover_badge / sell_log_offer (gate file, F-337)
     ├── broker_qty_check.py         Sell-cards Batch 3 (2026-11-29): Robinhood vs journal share line on sell cards + Robinhood-only positions (gate file)
     ├── redeploy_buy_check.py       Decision-leak Batch 4 (2026-11-29, F-324): the one buy check the redeploy headlines read (`decide`, `held_tickers`, `beta_fit_inputs`, `grow_ticker_hold`, `grow_day_hold`, `classified_sectors`, `section_unpriced_caption`, `not_listed_caption`); pure, no clock (gate file)
     ├── analysis_fit_hold.py        Decision-leak Batch 4b (2026-11-29): 📈 Analysis's portfolio-fit hold on a not-held Buy (`apply`, `etf_hold`, `portfolio_ctx`, `hold`): stocks through `watchlist_advisor.portfolio_fit_hold`, funds through `beta_fit_gate.decide`; pure, no clock (gate file)
@@ -909,6 +910,13 @@ daily_briefing.build_daily_briefing(
         │         (`sell_card_owner.owner_kind`; a Sell on an EXIT-tier name rides on
         │         the EXIT card as `sell_also` + a Why rider); the Review lane's full
         │         exits = `risk_off_pool.full_exit_names(act_today, deterioration)`
+        │       2026-12-13 (B1, F-337): a watch-the-close stop (`conditional_exit`)
+        │         ranks last: stop (definite) > EXIT > Sell > TRIM > stop (watch the
+        │         close); `conditional_exit.fold` drops it into a same-name definite
+        │         sell card (`stop_watch` + one Trigger line), here and in the email
+        │         engine, before every reader of the Act list; it covers no trim
+        │         (`act_sell_cover.item_covers`, `held_trim_owner`,
+        │         `risk_off_pool.full_exit_names` skip it)
         ├── Buy Candidates ← scanner picks, each cross-referenced via _cross_reference()
         │       (de-duped in app.py against everything already shown in Grow Today)
         ├── Grow Today    ← market-tone-aware new picks + add-to-winners

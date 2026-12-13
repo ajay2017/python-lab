@@ -1,5 +1,7 @@
 # B1 — A "watch the close" stop is a conditional exit, not a sale
 
+**Status (2026-12-13, evening): DONE, C1–C7 shipped** (`27a176fc` C1, `369fe88d` C2 + `46eab0aa` C3a pushed together, `283a402f` C3b–C5, `3ab66f8e` C6, C7 docs; every chunk Opus 5.5 SHIP, 0 blocking, after FIX-FIRST rounds on C1, C3a, C3b–C5 and C6). Requirements F-337. Residuals in docs/bug-register.md (R10): WatchCardSellAllAfterTrim, TradeReviewWatchCloseCompliant, SignalsStopRuleFolded, ExitBoxHeaderWatchOnly; ReduceCallFirstItemHides partly; AfterHoursQuoteBreach waits for the Mon 12-14 after-16:00 ET quote probe. Live check owed: Home and the morning email on the first watch-the-close day.
+
 **Status (2026-12-13, afternoon): DESIGNED; owner answered Q1 = yes, including deterioration TRIM, and Q2 = (a) no button (2026-12-13). C1 next.** Opus planner (claude-opus-5-5) verdict PROCEED WITH CHANGES at HEAD `9ab266f4`. Lead spot-checked the core claims against HEAD (`sell_card_owner.owner_kind` order, `stop_breach_timing.is_watch_close`, `risk_off_pool.full_exit_names`, `act_sell_cover.item_covers`, app.py movers badge and Log-this-sell sites, `_SYNTH_SCHEMA_VER` 63). Nothing built yet.
 
 Register rows: StopIntradayHidesExit, ExitBoxIntradayLabel, RaSectorCapCoverParity (docs/bug-register.md). AfterHoursQuoteBreach is not designed here (needs a live quote probe after 16:00 ET on a trading day). Batch order: docs/reviews/2026-12-13-register-reassessment.md (B1). Line numbers below are the planner's at `9ab266f4`; re-locate them at build time.

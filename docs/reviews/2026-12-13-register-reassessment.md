@@ -1,6 +1,6 @@
 # Bug register reassessment — 2026-12-13 (after R7)
 
-**Status:** PROPOSAL for the owner (2026-12-13, ~13:00 ET). Asked by the owner 2026-12-13: "finish R7 and then reassess the bug register to analyze and plan next". R7 and R7J are DONE (`b423386e`).
+**Status:** ORDER AGREED by the owner 2026-12-13 (B0 → B1 → B2 → B3 as proposed in §3), **then changed the same evening: B3 moves ahead of B2.** The owner's reasons: B3's keyless retry can write a trade twice (wrong holdings and sizes, hard to undo), and B2 edits the Brief code B1 just rewrote, so B1 should see a live trading day first. Running order since then: ~~B0~~ DONE `9ab266f4` → ~~B1~~ DONE (C1–C7, `docs/plans/b1-conditional-exit.md`) → CsgpUncurated → the Mon 12-14 after-16:00 ET quote probe (AfterHoursQuoteBreach) → B3 → **stop and wait for the owner's go** → B2 → B5 fills gaps. The proposal as first written follows (2026-12-13, ~13:00 ET). Asked by the owner 2026-12-13: "finish R7 and then reassess the bug register to analyze and plan next". R7 and R7J are DONE (`b423386e`).
 
 **Method** (owner's 2026-12-05 pipeline): three read-only Sonnet triage agents checked all 150 rows of `docs/bug-register.md` that did not read as closed, against HEAD `b423386e` (verdict LIVE / PARTLY / FIXED / DUPLICATE / MOOT, impact class, effort, files, evidence; full tables in the appendix). The lead re-checked every FIXED / DUPLICATE / MOOT claim in code and git before closing anything (none was taken on the agent's word). LIVE verdicts are the agents'; each is re-checked when its batch is specced.
 
