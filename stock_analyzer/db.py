@@ -804,6 +804,7 @@ the user acted on it):
         raw_json          jsonb,
         status            text not null default 'pending',  -- 'pending' | 'logged' | 'dismissed'
         fetched_at        timestamptz not null default now(),
+        executed_at       timestamptz,  -- R7J: Robinhood's fill time (UTC); NULL = unknown. trade_date stays the order PLACEMENT ET date. DDL: docs/sql/snaptrade-pending-imports-executed-at.sql
         unique (snaptrade_txn_id)
     );
     alter table public.snaptrade_pending_imports enable row level security;
@@ -7398,6 +7399,33 @@ def load_snaptrade_pending_imports(status: str = "pending") -> list[dict]:
 _PENDING_FILLS_PAGE_SIZE = 1000
 
 
+def _read_pending_pages(cols: str, apply) -> list:
+    """Every page of a `snaptrade_pending_imports` read: `cols` plus `executed_at`
+    (R7J: Robinhood's fill time), where `apply(q)` adds the filters and order to a
+    select builder. When PostgREST says `executed_at` doesn't exist (the DDL
+    docs/sql/snaptrade-pending-imports-executed-at.sql not applied) the read is
+    repeated without it and each row carries `executed_at: None`. Any other error
+    raises, so the callers' None-on-failure contracts are unchanged."""
+    def _read(c: str) -> list:
+        return _read_all_pages(
+            lambda: apply(_client().table("snaptrade_pending_imports").select(c)),
+            _PENDING_FILLS_PAGE_SIZE,
+            dedupe_key="id",
+        )
+    try:
+        return _read(cols + ",executed_at")
+    except Exception as e:
+        if not _is_missing_column_error(e):
+            raise
+        print("snaptrade_pending_imports: executed_at column missing "
+              f"({type(e).__name__}); reading without it (DDL may be missing).")
+        rows = _read(cols)
+        for r in rows:
+            if isinstance(r, dict):
+                r.setdefault("executed_at", None)
+        return rows
+
+
 def load_snaptrade_pending_imports_or_none() -> "list | None":
     """Every `status = 'pending'` import row, newest first, for 📥 Pending Imports
     (TJDate U9), or None.
@@ -7406,7 +7434,8 @@ def load_snaptrade_pending_imports_or_none() -> "list | None":
     failure, so an outage read as "No pending imports"): [] means "read, nothing is
     pending", None means "couldn't read" (no DB, or any page failed). No date bound.
     Same columns and order as the lenient loader (`id`, `snaptrade_txn_id`, `ticker`,
-    `action`, `shares`, `price`, `trade_date`, `raw_json`, `status`, `fetched_at`; by
+    `action`, `shares`, `price`, `trade_date`, `raw_json`, `status`, `fetched_at`, plus
+    `executed_at` from R7J (None before the DDL); by
     `trade_date` then `id`, newest first), every page via `_read_all_pages` so a
     server-side cap can't truncate the read (TrPage). The lenient loader stays for
     `data_maintenance`.
@@ -7414,15 +7443,10 @@ def load_snaptrade_pending_imports_or_none() -> "list | None":
     if not has_db():
         return None
     try:
-        return _read_all_pages(
-            lambda: (
-                _client().table("snaptrade_pending_imports")
-                .select("id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status,fetched_at")
-                .eq("status", "pending")
-                .order("trade_date", desc=True).order("id", desc=True)
-            ),
-            _PENDING_FILLS_PAGE_SIZE,
-            dedupe_key="id",
+        return _read_pending_pages(
+            "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status,fetched_at",
+            lambda q: q.eq("status", "pending")
+                       .order("trade_date", desc=True).order("id", desc=True),
         )
     except Exception:
         return None
@@ -7439,22 +7463,18 @@ def load_snaptrade_pending_fills_or_none(since_date: str) -> "list | None":
     `status = 'pending'` rows (a logged or dismissed fill is not a candidate),
     newest first, every page via `_read_all_pages` so a server-side cap can't
     truncate the read (TrPage). Columns: id, snaptrade_txn_id, ticker, action,
-    shares, price, trade_date, raw_json. The caller drops rows already linked to
+    shares, price, trade_date, raw_json, executed_at (R7J; None before the DDL).
+    The caller drops rows already linked to
     a journal row (`trade_entry_checks.unlinked_fills`).
     """
     if not has_db():
         return None
     try:
-        return _read_all_pages(
-            lambda: (
-                _client().table("snaptrade_pending_imports")
-                .select("id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json")
-                .eq("status", "pending")
-                .gte("trade_date", str(since_date))
-                .order("trade_date", desc=True).order("id", desc=True)
-            ),
-            _PENDING_FILLS_PAGE_SIZE,
-            dedupe_key="id",
+        return _read_pending_pages(
+            "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json",
+            lambda q: q.eq("status", "pending")
+                       .gte("trade_date", str(since_date))
+                       .order("trade_date", desc=True).order("id", desc=True),
         )
     except Exception:
         return None
@@ -7470,21 +7490,17 @@ def load_snaptrade_fills_or_none(since_date: str) -> "list | None":
     status is the owner's workflow state, not a fact about the fill (owner D3), and
     "linked" is decided only by `trades.broker_txn_id`. Newest first, every page
     via `_read_all_pages` (TrPage). Columns: id, snaptrade_txn_id, ticker, action,
-    shares, price, trade_date, raw_json, status. The C2b pending-only loader stays
+    shares, price, trade_date, raw_json, status, executed_at (R7J; None before the
+    DDL). The C2b pending-only loader stays
     as it is.
     """
     if not has_db():
         return None
     try:
-        return _read_all_pages(
-            lambda: (
-                _client().table("snaptrade_pending_imports")
-                .select("id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status")
-                .gte("trade_date", str(since_date))
-                .order("trade_date", desc=True).order("id", desc=True)
-            ),
-            _PENDING_FILLS_PAGE_SIZE,
-            dedupe_key="id",
+        return _read_pending_pages(
+            "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status",
+            lambda q: q.gte("trade_date", str(since_date))
+                       .order("trade_date", desc=True).order("id", desc=True),
         )
     except Exception:
         return None
@@ -7521,6 +7537,36 @@ def save_snaptrade_pending_imports(rows: list[dict]) -> int:
     } for r in rows if r.get("snaptrade_txn_id")]
     if not records:
         return 0
+    # R7J: Robinhood's fill time rides along only when classify_transactions
+    # produced it (its rows carry the key only when the orders read worked), so a
+    # run without orders writes exactly the pre-R7J record.
+    _kept = [r for r in rows if r.get("snaptrade_txn_id")]
+    _with_exec = any("executed_at" in r for r in _kept)
+    if _with_exec:
+        for rec, r in zip(records, _kept):
+            rec["executed_at"] = r.get("executed_at")
+    try:
+        return _save_pending_records(records, raise_missing_exec=_with_exec)
+    except Exception as e:
+        if not (_with_exec and _is_missing_column_error(e)):
+            return 0
+    # `executed_at` doesn't exist yet (DDL not applied): save without it, so a
+    # pending import is never lost to a missing optional column.
+    print("save_snaptrade_pending_imports: executed_at column missing; "
+          "saving without it (DDL may be missing).")
+    for rec in records:
+        rec.pop("executed_at", None)
+    try:
+        return _save_pending_records(records, raise_missing_exec=False)
+    except Exception:
+        return 0
+
+
+def _save_pending_records(records: list[dict], *, raise_missing_exec: bool) -> int:
+    """The write inside `save_snaptrade_pending_imports`. Swallows failures (0)
+    as before, except a missing-column error while `raise_missing_exec` is set,
+    which is re-raised so the caller can retry without `executed_at`."""
+    if is_readonly(): return 0  # read-only viewer: no-op (the caller guards too)
     try:
         _client().table("snaptrade_pending_imports").upsert(
             records, on_conflict="snaptrade_txn_id", ignore_duplicates=True,
@@ -7537,14 +7583,76 @@ def save_snaptrade_pending_imports(rows: list[dict]) -> int:
                 _client().table("snaptrade_pending_imports").insert(rec).execute()
                 saved += 1
             except Exception as e2:
+                if raise_missing_exec and _is_missing_column_error(e2):
+                    raise
                 _err = str(e2)
                 if "snaptrade_txn_id" in _err and (
                     "duplicate key" in _err or "23505" in _err
                 ):
                     continue
         return saved
-    except Exception:
+    except Exception as e:
+        if raise_missing_exec and _is_missing_column_error(e):
+            raise
         return 0
+
+
+def load_pending_imports_missing_executed_or_none(since_date: str) -> "list | None":
+    """R7J: the `snaptrade_pending_imports` rows (any status) dated `since_date`
+    (an ISO `YYYY-MM-DD`) or later whose `executed_at` is still NULL, so the broker
+    cron can backfill Robinhood's fill time onto fills saved before it was known.
+    Columns: id, snaptrade_txn_id, trade_date, status.
+
+    None = couldn't read (no DB, or any page failed). [] = read, none missing; it
+    is also returned, with one log line, when the `executed_at` column doesn't
+    exist yet (the DDL docs/sql/snaptrade-pending-imports-executed-at.sql is not
+    applied), because nothing can be backfilled then. Every page via
+    `_read_all_pages`."""
+    if not has_db():
+        return None
+    try:
+        return _read_all_pages(
+            lambda: (
+                _client().table("snaptrade_pending_imports")
+                .select("id,snaptrade_txn_id,trade_date,status")
+                .is_("executed_at", "null")
+                .gte("trade_date", str(since_date))
+                .order("trade_date", desc=True).order("id", desc=True)
+            ),
+            _PENDING_FILLS_PAGE_SIZE,
+            dedupe_key="id",
+        )
+    except Exception as e:
+        if _is_missing_column_error(e):
+            print("load_pending_imports_missing_executed_or_none: executed_at "
+                  "column missing; nothing to backfill (DDL may be missing).")
+            return []
+        return None
+
+
+def set_pending_import_executed_at(txn_id, executed_at_iso: str) -> bool:
+    """R7J: set `executed_at` on ONE existing `snaptrade_pending_imports` row,
+    found by `snaptrade_txn_id`, only while it is still NULL. The payload is
+    exactly `{"executed_at": ...}`: it never touches `status`, so a row the owner
+    already logged or dismissed keeps that state (the 2026-08-17 no-clobber rule
+    of `save_snaptrade_pending_imports`). True when a row was updated; False for
+    no match (already set, or no such id), a missing column (DDL not applied), a
+    failure, no DB, or the read-only viewer. Best-effort, like
+    `backfill_trade_broker_txn_id`."""
+    if is_readonly(): return False  # read-only viewer: no-op
+    if not has_db() or txn_id is None or not str(txn_id).strip():
+        return False
+    try:
+        res = (
+            _client().table("snaptrade_pending_imports")
+            .update({"executed_at": str(executed_at_iso)})
+            .eq("snaptrade_txn_id", str(txn_id))
+            .is_("executed_at", "null")
+            .execute()
+        )
+        return bool(res.data)
+    except Exception:
+        return False
 
 
 def mark_snaptrade_pending_import_logged(pending_id) -> bool:

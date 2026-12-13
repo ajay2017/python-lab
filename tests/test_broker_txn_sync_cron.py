@@ -36,14 +36,19 @@ def _classified(**over):
 
 def _run(monkeypatch, *, trades, classified=None, backfill_ok=None, close_result=0,
          save_pending_result=None, stamp_result=True, config_calls=None,
-         classify_none=False, activities=None):
+         classify_none=False, activities=None, orders=None,
+         missing_executed=(), set_executed_ok=True):
     """Drive `_run_broker` through sub-job ②. `trades` is what
     `db.load_trades_or_none` returns; `save_pending_result` overrides what
     `db.save_snaptrade_pending_imports` returns (default: rows attempted);
     `stamp_result` is what `db.save_snaptrade_txn_synced_at` returns (an
     Exception instance is raised); `config_calls` collects the
-    `save_snaptrade_config` kwargs. Returns (rc, recorders)."""
-    rec = {"classify": [], "save_pending": [], "backfill": [], "close": [], "stamp": []}
+    `save_snaptrade_config` kwargs; `orders` is what `get_account_orders` returns
+    (R7J: None = the orders read failed, so no real SnapTrade call is ever made); the
+    backfill's db read / write are stubbed too (`missing_executed`, `set_executed_ok`).
+    Returns (rc, recorders)."""
+    rec = {"classify": [], "save_pending": [], "backfill": [], "close": [], "stamp": [],
+           "orders_calls": [], "executed_by_txn": [], "load_missing": [], "set_executed": []}
     backfill_ok = backfill_ok or {}
 
     monkeypatch.setattr(cr.snaptrade_client, "has_snaptrade", lambda: True)
@@ -53,6 +58,23 @@ def _run(monkeypatch, *, trades, classified=None, backfill_ok=None, close_result
     monkeypatch.setattr(cr.snaptrade_client, "get_account_balance", lambda _a: {"cash": 1.0})
     monkeypatch.setattr(cr.snaptrade_client, "get_account_activities",
                         lambda *_a, **_k: [] if activities is None else activities)
+    def _get_orders(*a, **_k):
+        rec["orders_calls"].append(a)
+        return orders
+
+    monkeypatch.setattr(cr.snaptrade_client, "get_account_orders", _get_orders)
+    # R7J backfill: never reach the real db functions. `missing_executed` is what the
+    # read returns (None = failed), `set_executed_ok` what each write returns.
+    def _load_missing(since):
+        rec["load_missing"].append(since)
+        return missing_executed
+
+    def _set_executed(tid, iso):
+        rec["set_executed"].append((tid, iso))
+        return set_executed_ok
+
+    monkeypatch.setattr(cr.db, "load_pending_imports_missing_executed_or_none", _load_missing)
+    monkeypatch.setattr(cr.db, "set_pending_import_executed_at", _set_executed)
     monkeypatch.setattr(cr.broker_sync, "map_balances_to_cash",
                         lambda raw: {"cash_balance": 1.0, "note": "test"})
     monkeypatch.setattr(cr.db, "save_broker_position_snapshot", lambda *_a, **_k: True)
@@ -64,8 +86,9 @@ def _run(monkeypatch, *, trades, classified=None, backfill_ok=None, close_result
     monkeypatch.setattr(cr.db, "save_account_flows", lambda *_a, **_k: 0)
     monkeypatch.setattr(cr.db, "save_snaptrade_income_events", lambda *_a, **_k: 0)
 
-    def _classify(raw, existing, existing_income_events=None):
+    def _classify(raw, existing, existing_income_events=None, executed_by_txn=None):
         rec["classify"].append(existing)
+        rec["executed_by_txn"].append(executed_by_txn)
         if classify_none:
             return None             # SnapTrade's activities were unavailable
         return classified if classified is not None else _classified()

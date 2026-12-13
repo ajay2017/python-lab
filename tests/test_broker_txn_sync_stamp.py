@@ -220,7 +220,7 @@ def test_load_pending_fills_filters_status_and_date_and_pages(monkeypatch):
     assert [r["id"] for r in got] == list(range(1, 8))                  # every page read
     assert ("eq", "status", "pending") in c.log and ("gte", "trade_date", "2026-11-03") in c.log
     sel = [x for x in c.log if x[0] == "select"][0][1]
-    assert sel == "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json"
+    assert sel == "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,executed_at"
     assert set(c.tables) == {"snaptrade_pending_imports"}
 
 
@@ -278,7 +278,7 @@ def test_load_fills_has_no_status_filter_selects_status_and_pages(monkeypatch):
     assert not [x for x in c.log if x[0] == "eq"]                       # no status (or any) filter
     assert ("gte", "trade_date", "2026-11-03") in c.log
     sel = [x for x in c.log if x[0] == "select"][0][1]
-    assert sel == "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status"
+    assert sel == "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status,executed_at"
     assert ("order", "trade_date", True) in c.log and ("order", "id", True) in c.log
     assert set(c.tables) == {"snaptrade_pending_imports"}
 
@@ -327,7 +327,7 @@ def test_load_pending_imports_strict_filters_status_not_date_selects_and_pages(m
     assert ("eq", "status", "pending") in c.log
     assert not [x for x in c.log if x[0] == "gte"]                      # no date bound
     sel = [x for x in c.log if x[0] == "select"][0][1]
-    assert sel == "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status,fetched_at"
+    assert sel == "id,snaptrade_txn_id,ticker,action,shares,price,trade_date,raw_json,status,fetched_at,executed_at"
     assert ("order", "trade_date", True) in c.log and ("order", "id", True) in c.log
     assert set(c.tables) == {"snaptrade_pending_imports"}
 
@@ -339,7 +339,7 @@ def test_load_pending_imports_strict_selects_the_same_columns_as_the_lenient_loa
     c2 = _use(monkeypatch, _QClient([_pend_full(1)]))
     db.load_snaptrade_pending_imports_or_none()
     strict = [x for x in c2.log if x[0] == "select"][0][1]
-    assert lenient == strict
+    assert strict == lenient + ",executed_at"      # R7J: the strict loader adds only the fill time
 
 
 def test_load_pending_imports_strict_empty_is_a_list_and_every_failure_is_none(monkeypatch):

@@ -81,6 +81,7 @@ from datetime import datetime, timedelta
 import pytz
 
 from stock_analyzer import broker_connection
+from stock_analyzer import broker_orders
 from stock_analyzer import broker_sync
 from stock_analyzer import cron_fire_day
 from stock_analyzer import db
@@ -5225,7 +5226,13 @@ def _run_broker(now_et, force: bool) -> int:
     #        (`load_trades_or_none()` None: ② is skipped), the SnapTrade activities
     #        fetch (None), the close of pending imports already in the journal
     #        (`close_linked_pending_imports` None), and any exception in ②.
-    #      - NOT reported: `load_snaptrade_income_events()` (a failed read is [],
+    #      - NOT reported: the SnapTrade orders read and its join (R7J, owner Q6: a
+    #        failure or exception is one log line and fills keep their
+    #        order-placement dates), the `executed_at` backfill read
+    #        (`load_pending_imports_missing_executed_or_none`: None logs "backfill
+    #        read failed") and write (`set_pending_import_executed_at`: False just
+    #        counts as not backfilled),
+    #        `load_snaptrade_income_events()` (a failed read is [],
     #        which only turns the income cross-path dedup off), and the writes
     #        `save_snaptrade_pending_imports`, `save_snaptrade_income_events`,
     #        `backfill_trade_broker_txn_id` and `save_account_flows`, whose failure
@@ -5261,8 +5268,36 @@ def _run_broker(now_et, force: bool) -> int:
                 failures.append("transactions: SnapTrade activities unavailable")
         else:
             existing_income_events = db.load_snaptrade_income_events()
+            # R7J: activities date a fill by its order PLACEMENT, so read the orders
+            # (one more GET) to learn when each fill executed. Only when the
+            # activities came back with something to date and the trades read
+            # worked (this branch). {} = the read worked and nothing joined; None =
+            # the orders read failed, which (owner Q6) is a log line and the old
+            # order-time dating: no rc=1, the completed-sync stamp is not withheld.
+            executed_by_txn = None
+            _n_fills = 0
+            if raw_txns:
+                # ANY exception here (the fetch or the join) is the same fallback:
+                # the sync must never fail because of the orders read (owner Q6).
+                try:
+                    _n_fills = sum(
+                        1 for _t in raw_txns
+                        if str((_t.get("type") if hasattr(_t, "get") else getattr(_t, "type", None)) or ""
+                               ).strip().upper() in ("BUY", "SELL"))
+                    executed_by_txn = broker_orders.executed_times_by_txn(
+                        raw_txns,
+                        snaptrade_client.get_account_orders(
+                            account_id, SNAPTRADE_SYNC_MAX_TXN_LOOKBACK_DAYS),
+                    )
+                except Exception as _oexc:  # noqa: BLE001 - orders must never fail the sync
+                    _log(f"broker/transactions: orders step raised {type(_oexc).__name__}")
+                    executed_by_txn = None
+                if executed_by_txn is None:
+                    _log(f"broker/transactions: orders unavailable: {_n_fills} "
+                         "fills dated by order time")
             classified = broker_sync.classify_transactions(
-                raw_txns, existing_trades, existing_income_events=existing_income_events
+                raw_txns, existing_trades, existing_income_events=existing_income_events,
+                executed_by_txn=executed_by_txn,
             )
         if existing_trades is None:
             pass  # already reported above
@@ -5284,6 +5319,30 @@ def _run_broker(now_et, force: bool) -> int:
             for bf in classified["backfill_broker_txn_id"]:
                 if db.backfill_trade_broker_txn_id(bf["trade_id"], bf["broker_txn_id"]):
                     _backfilled_ids.append(str(bf["broker_txn_id"]))
+            # R7J: give Robinhood's fill time to pending rows saved before it was
+            # known (they stay NULL until a later fire's join matches them). Only
+            # rows whose txn this pass's join matched; set_pending_import_executed_at
+            # never touches status and only fills a NULL, so a logged or dismissed
+            # row keeps its state. A failed read or write just retries next fire.
+            _exec_backfilled = 0
+            if executed_by_txn:
+                _since = (now_et.date()
+                          - timedelta(days=SNAPTRADE_SYNC_MAX_TXN_LOOKBACK_DAYS)).isoformat()
+                _missing = db.load_pending_imports_missing_executed_or_none(_since)
+                if _missing is None:
+                    _log("broker/transactions: executed_at backfill read failed — skipped")
+                else:
+                    for _row in _missing:
+                        _tid = str(_row.get("snaptrade_txn_id"))
+                        _when = executed_by_txn.get(_tid)
+                        if _when is None:
+                            continue
+                        _iso = _when if isinstance(_when, str) else _when.isoformat()
+                        if db.set_pending_import_executed_at(_tid, _iso):
+                            _exec_backfilled += 1
+            if executed_by_txn is not None:
+                _log(f"broker/transactions: orders: {len(executed_by_txn)} of {_n_fills} "
+                     f"fills got Robinhood's fill time; {_exec_backfilled} backfilled")
             # Close pending rows whose fill is already linked to a journal row
             # (Tier 1 this fetch, or just backfilled by Tier 2) — a stale
             # "pending" row logged later would double-count holdings (HoldDup).

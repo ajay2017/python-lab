@@ -1,6 +1,6 @@
 # R7J — OvernightFillSession: date Robinhood fills by their fill time
 
-**Status (2026-12-13, late morning):** C1a + C1b built and reviewed (Opus FIX-FIRST round 1: SPLIT_FILLED counted a fallback-only mismatch; `_same_fill` twinned known fills on different dates; Account Log could save today's date before C3 — fixed with a fail-closed guard). Next: owner DDL, C2, C3, C4. Earlier: DESIGNED (Opus planner, PROCEED WITH CHANGES, after the owner's read-only orders probe); owner decisions Q1–Q6 taken 2026-12-13 (all recommendations). Build order C1a → C1b → owner DDL → C2 → C3 → C4. Nothing built yet.
+**Status (2026-12-13, midday):** C1a + C1b shipped `00e9f5ea`; owner DDL APPLIED ~09:20 ET; C2 (cron stores fill times + backfill) built and reviewed (Opus SHIP, 0 blocking; the AAPL #523 auto-link on the first post-deploy broker fire whose orders read joins was traced end to end). Next: C3 (app.py), C4 docs. Earlier: **Status (2026-12-13, late morning):** C1a + C1b built and reviewed (Opus FIX-FIRST round 1: SPLIT_FILLED counted a fallback-only mismatch; `_same_fill` twinned known fills on different dates; Account Log could save today's date before C3 — fixed with a fail-closed guard). Next: owner DDL, C2, C3, C4. Earlier: DESIGNED (Opus planner, PROCEED WITH CHANGES, after the owner's read-only orders probe); owner decisions Q1–Q6 taken 2026-12-13 (all recommendations). Build order C1a → C1b → owner DDL → C2 → C3 → C4. Nothing built yet.
 
 Register row: OvernightFillSession (docs/bug-register.md). Parent plan: docs/plans/r7-failed-reads.md (R7J).
 
@@ -60,7 +60,7 @@ Files: `stock_analyzer/constants.py`; new `stock_analyzer/fill_session.py` and `
 - Until C3, Pending Imports Log (app.py ~46106) passes the raw placement date while 💰 Account passes the primary date: transitional.
 - C4: list ranks 81 (`KIND_REDATE_FILLED`) and 91 (`KIND_SPLIT_FILLED`) in the D5 rank line (docs/plans/journal-broker-match-c5.md).
 
-### Owner DDL (before C2 deploys)
+### Owner DDL (before C2 deploys) — APPLIED 2026-12-13 ~09:20 ET (verify row: executed_at, timestamp with time zone, YES)
 `docs/sql/snaptrade-pending-imports-executed-at.sql`: `alter table public.snaptrade_pending_imports add column if not exists executed_at timestamptz;` + a comment ("NULL = unknown; trade_date stays the order PLACEMENT ET date").
 
 ### C2 — cron + db (DB-write path; Opus)

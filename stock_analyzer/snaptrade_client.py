@@ -33,7 +33,7 @@ import os
 from datetime import timedelta
 
 from stock_analyzer import api_health
-from stock_analyzer.constants import SNAPTRADE_REQUEST_TIMEOUT_SEC
+from stock_analyzer.constants import SNAPTRADE_ORDERS_MAX_DAYS, SNAPTRADE_REQUEST_TIMEOUT_SEC
 from stock_analyzer.market_time import today_et
 from stock_analyzer.providers.yfinance_provider import _call_with_timeout
 
@@ -250,4 +250,50 @@ def get_account_activities(account_id: str, lookback_days: int):
         return resp.body.get("data")
     except Exception as e:
         _record_error(e)
+        return None
+
+
+def get_account_orders(account_id: str, days: int):
+    """R7J: the raw list of v1 order entries (`state="all"`) for one SnapTrade
+    account over the last `days` days (capped at SNAPTRADE_ORDERS_MAX_DAYS, the
+    API's own limit), or None on failure. Read only to learn when a fill
+    executed (`broker_orders.executed_times_by_txn`): activities date a fill by
+    its order PLACEMENT.
+
+    Owner Q6 (2026-12-13): a failed orders read must not look like a broker
+    outage, so unlike every function above it records NOTHING in `api_health`
+    (neither the main "snaptrade" source, which 🩺 System Trust reads, nor a
+    new one, which would still reach the sidebar roll-up). It logs one line and
+    returns None; the caller falls back to order-placement dates."""
+    if not has_snaptrade():
+        return None
+    try:
+        resp = _call_with_timeout(
+            _client().account_information.get_user_account_orders,
+            (),
+            {
+                "account_id": account_id,
+                "state": "all",
+                "days": min(int(days), SNAPTRADE_ORDERS_MAX_DAYS),
+            },
+            SNAPTRADE_REQUEST_TIMEOUT_SEC,
+        )
+        body = resp.body
+        if isinstance(body, (list, tuple)):
+            return list(body)
+        try:
+            results = body.get("results")
+            if results is None:
+                results = body.get("orders")
+        except AttributeError:
+            results = None
+        if isinstance(results, (list, tuple)):
+            return list(results)
+        print("snaptrade_client.get_account_orders: unrecognised response shape "
+              f"({type(body).__name__}) — treated as a failed read")
+        return None
+    except Exception as e:
+        # Type and HTTP status only: an ApiException's str() leads with raw headers.
+        print(f"snaptrade_client.get_account_orders: failed ({type(e).__name__} "
+              f"{getattr(e, 'status', '')})")
         return None
