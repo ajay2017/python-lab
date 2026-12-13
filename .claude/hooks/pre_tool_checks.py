@@ -1750,6 +1750,13 @@ _GATE_FILES = {
     # sentence, and the 📡 Signals sector band and Watchlist offline wording; a wrong call reads
     # an unchecked size limit as clear, or a by-design unmeasured book as a failed build.
     "stock_analyzer/watchlist_offline.py",
+    # Added 2026-12-13 (B1 C1, docs/plans/b1-conditional-exit.md; owner Q1/Q2 2026-12-13): the
+    # one predicate for a "watch the close" stop (below the stop on today's price only), which
+    # is a conditional exit and not a sale: which stop items count as a sale, the rider that
+    # folds onto a same-name EXIT / Sell / TRIM card, the movers badge and the Log-this-sell
+    # offer; a wrong call reads a sale as a watch (an exit left unflagged) or a watch as a
+    # sale (a name sold or a trim suppressed on an intraday dip).
+    "stock_analyzer/conditional_exit.py",
 }
 
 

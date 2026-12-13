@@ -9,11 +9,18 @@ ONE order both read:
 
   stop_breach > deterioration_exit > sell_signal > deterioration_trim
 
+(B1: a "watch the close" stop, which sells nothing today, ranks last instead of first; see
+`conditional_exit` and `owner_kind(breach_conditional=)`. Every current caller still uses the
+default, where a breach always owns.)
+
   SELL_SIGNAL_WORDS / is_sell_signal(sig)   the composite-Signal words that make a Sell
                                             card (moved verbatim from `daily_briefing`)
   exit_tier_tickers(deterioration)          upper-cased names whose deterioration tier is EXIT
-  owner_kind(breached=, sell_signal=, det_tier=)
-                                            the one card kind that owns a name (or None)
+  owner_kind(breached=, sell_signal=, det_tier=, breach_conditional=False)
+                                            the one card kind that owns a name (or None);
+                                            a conditional ("watch the close") stop, B1, ranks
+                                            below every definite sell: stop_breach (definite)
+                                            > exit > sell > trim > stop_breach (conditional)
   sell_rider(sig, score) / rider_text(r)    the Sell reason that rides on an EXIT card
                                             ("The composite signal is also Sell (score 28/100).")
   peak_basis(trades_readable, lots, failed) / peak_caveat(basis, ticker)
@@ -72,13 +79,20 @@ def exit_tier_tickers(deterioration) -> frozenset:
     return frozenset(out)
 
 
-def owner_kind(*, breached: bool, sell_signal: bool, det_tier) -> str | None:
+def owner_kind(*, breached: bool, sell_signal: bool, det_tier,
+               breach_conditional: bool = False) -> str | None:
     """The one Act card kind that owns a held name, or None when none of the four applies.
 
     stop_breach > deterioration_exit > sell_signal > deterioration_trim. `det_tier` is the
     name's deterioration tier ("WATCH" / "TRIM" / "EXIT" / None); WATCH is a Review-lane
-    awareness card, never an Act owner."""
-    if breached:
+    awareness card, never an Act owner.
+
+    `breach_conditional` (B1, `conditional_exit`) says the breach is a "watch the close" stop,
+    which sells nothing today: it then loses to every definite sell, so the order is
+    stop_breach (definite) > deterioration_exit > sell_signal > deterioration_trim >
+    stop_breach (conditional). It only qualifies `breached`: with `breached` False the flag
+    is ignored. The default False keeps every caller's behaviour as before."""
+    if breached and not breach_conditional:
         return "stop_breach"
     if det_tier == _EXIT_TIER:
         return "deterioration_exit"
@@ -86,6 +100,8 @@ def owner_kind(*, breached: bool, sell_signal: bool, det_tier) -> str | None:
         return "sell_signal"
     if det_tier == _TRIM_TIER:
         return "deterioration_trim"
+    if breached:
+        return "stop_breach"
     return None
 
 
