@@ -425,6 +425,8 @@ from stock_analyzer import wash_sale_note   # entry-holds A2-3: wash-sale re-buy
 from stock_analyzer import pillar_ceiling   # MomentumNoFundamentalsLabel + JournalOffPlanBuy: why a strong trend isn't a Buy
 from stock_analyzer import act_sell_cover
 from stock_analyzer import broker_qty_check
+from stock_analyzer import sell_trigger_prefill   # R7 C7: the SELL "signal at time of trade" text and its save-time guard
+from stock_analyzer.followed_signal import normalise as _followed_normalise   # R7 C7: one reading of the journal's text "yes" / "no" / "discretionary"
 from stock_analyzer import account_cash_state
 from stock_analyzer import sell_card_owner
 from stock_analyzer import sector_cap_cover
@@ -14098,7 +14100,8 @@ if page == "🏠 Home":
                             shares=float(_db_sell_shares),
                             price=float(_db_sell_px) if _db_sell_px else None,
                             trigger="RECOMMENDATION",
-                            signal_context=_db_item.get("directive", "")[:140],
+                            signal_context=sell_trigger_prefill.staged_context(
+                                _db_sell_kind, _db_item.get("directive", "")),
                             followed_intent="yes",
                             notes=(f"{_db_sell_reason} — {_db_item.get('why', '')}")[:240],
                             key_suffix="stopsell",
@@ -14121,7 +14124,8 @@ if page == "🏠 Home":
                             price=float(_db_mt_px) if _db_mt_px else None,
                             trigger="RECOMMENDATION",
                             followed_intent="yes",
-                            signal_context=_db_item.get("directive", "")[:140],
+                            signal_context=(sell_trigger_prefill.BRIEF_TRIM_LABEL
+                                            + ": " + _db_item.get("directive", ""))[:140],
                             notes=("Trim per Today's Brief — " + _db_item.get("directive", ""))[:240],
                             key_suffix="mintrim",
                             label=f"📒 Log this trim ({_db_mt_sh} sh {_db_ticker})",
@@ -14988,7 +14992,8 @@ if page == "🏠 Home":
                             shares=_trim_sh_f,
                             price=float(_trim_px) if _trim_px else None,
                             trigger="RECOMMENDATION",
-                            signal_context=(f"{_act_label}: {_act_text}")[:140],
+                            signal_context=(sell_trigger_prefill.BRIEF_TRIM_LABEL
+                                            + f": {_act_label}: {_act_text}")[:140],
                             followed_intent="yes",
                             notes=(f"Trim per Today's Brief — {_act_text}")[:240],
                             key_suffix=f"trimlog_{_card_idx}",
@@ -15615,16 +15620,25 @@ if page == "🏠 Home":
 
     # ── Fetch intraday % for all tickers mentioned in plan + skip picks ─────
     # Cached for 5 min so repeated tab opens don't hammer yfinance.
+    # R7 C7: a failed read is never cached (the cached function RAISES on a failure, so
+    # nothing is stored, and the wrapper turns it into None). None = "today's move
+    # couldn't be read"; {} = read fine, nothing to grade.
     @st.cache_data(ttl=300, show_spinner=False)
-    def _ed_fetch_intraday(_tickers_key: tuple) -> dict:
+    def _ed_fetch_intraday_cached(_tickers_key: tuple) -> dict:
         if not _tickers_key:
             return {}
+        px = fetch_live_prices(list(_tickers_key))
+        out = {t: float(d["change_pct"]) for t, d in px.items()
+               if d.get("change_pct") is not None}
+        if not out:
+            raise RuntimeError("no intraday move could be read")
+        return out
+
+    def _ed_fetch_intraday(_tickers_key: tuple) -> "dict | None":
         try:
-            px = fetch_live_prices(list(_tickers_key))
-            return {t: float(d["change_pct"]) for t, d in px.items()
-                    if d.get("change_pct") is not None}
+            return _ed_fetch_intraday_cached(_tickers_key)
         except Exception:
-            return {}
+            return None
 
     _ed_tickers_needed: set[str] = set()
     if _ed_baseline_brief:
@@ -15647,7 +15661,7 @@ if page == "🏠 Home":
             held_data           = held_data,
             macro_events        = _macro_events,
             today               = _today_et(),
-            intraday_pct        = _ed_intraday_pct,
+            intraday_pct        = ({} if _ed_intraday_pct is None else _ed_intraday_pct),
             am_baseline_source  = _ed_baseline_source,
             am_baseline_at      = _ed_baseline_at,
         )
@@ -15706,11 +15720,22 @@ if page == "🏠 Home":
             "drift through the day. Always re-run Analysis before acting "
             "post-AM."
         )
+        if _ed_intraday_pct is None and (_ed_gos or _ed_skips):
+            st.warning(
+                "Today's move couldn't be read for these names (the price read failed), "
+                "so none of the picks below is graded on how it moved today. Reopen the "
+                "Debrief to retry."
+            )
         _ed_pvr_c1, _ed_pvr_c2 = st.columns(2)
 
         with _ed_pvr_c1:
             st.markdown("**✅ Go signals (AM)**")
-            if not _ed_gos:
+            # R7 C7: a held Home build isn't "no Go signals": say it was held.
+            _ed_held_base = _ed_pvr.get("held_baseline")
+            _ed_held_base = _ed_held_base if isinstance(_ed_held_base, str) and _ed_held_base else None
+            if not _ed_gos and _ed_held_base:
+                st.caption(_ed_held_base)
+            elif not _ed_gos:
                 st.caption("No Go signals in the AM read.")
             else:
                 for g in _ed_gos:
@@ -15767,7 +15792,9 @@ if page == "🏠 Home":
                     "Also held back this morning (not graded here): "
                     + ", ".join(f"{n} {lbl}" for lbl, n in _ed_other.items()) + "."
                 )
-            if not _ed_skips:
+            if not _ed_skips and _ed_held_base:
+                st.caption(_ed_held_base)
+            elif not _ed_skips:
                 st.caption(
                     "No other composite-filtered names to grade today." if _ed_mv_excl
                     else "No composite-filtered names to grade today."
@@ -15825,9 +15852,10 @@ if page == "🏠 Home":
             for t in _ed_trades:
                 _act_color = "#22c55e" if "BUY" in t["action"].upper() else "#ef4444"
                 _comp_chip = ""
-                if t.get("followed_signal") is True:
+                _ed_trade_fs = _followed_normalise(t.get("followed_signal"))
+                if _ed_trade_fs is True:
                     _comp_chip = "<span style='color:#86efac;font-size:0.78em'>✓ followed signal</span>"
-                elif t.get("followed_signal") is False:
+                elif _ed_trade_fs is False:
                     _comp_chip = "<span style='color:#fca5a5;font-size:0.78em'>✗ deviated from signal</span>"
                 _rpnl_str = (
                     f" · Realized <b>{_m(_signed_usd(t['realized_pnl'], 0))}</b>"
@@ -15858,7 +15886,11 @@ if page == "🏠 Home":
         _ed_t_c1, _ed_t_c2 = st.columns(2)
         with _ed_t_c1:
             st.markdown("**Macro events tomorrow**")
-            if not _ed_macros:
+            _ed_macro_note = _ed_tom.get("macro_note")
+            if isinstance(_ed_macro_note, str) and _ed_macro_note:
+                # R7 C7: an unread calendar is not "no releases": say it couldn't be read.
+                st.caption(f"{_ed_macro_note}, so tomorrow's releases are unknown.")
+            elif not _ed_macros:
                 st.caption("No scheduled macro releases tomorrow.")
             else:
                 for ev in _ed_macros:
@@ -32433,7 +32465,7 @@ elif page == "📈 Analysis":
                                     _pt_badges.append(":blue-background[EXIT: ENGINE]")
                                 else:
                                     _pt_badges.append(":violet-background[EXIT: YOUR CALL]")
-                            _pt_fs = _pt_ep.get("followed_signal")
+                            _pt_fs = _followed_normalise(_pt_ep.get("followed_signal"))
                             if _pt_fs is True:
                                 _pt_badges.append(":green-background[FOLLOWED]")
                             elif _pt_fs is False:
@@ -35705,7 +35737,20 @@ elif page == "📒 Trade Journal":
                     if not _dc_row.empty:
                         _dc_sig  = str(_dc_row.iloc[0].get("Signal", ""))
                         _dc_scr  = _dc_row.iloc[0].get("Score", "")
-                        _dc_signal_default = f"{_dc_sig} · Score {_score_text.composite_score_text(_dc_scr)}/100" if _dc_sig else ""
+                        _dc_signal_default = f"Composite: {_dc_sig} · Score {_score_text.composite_score_text(_dc_scr)}/100" if _dc_sig else ""
+        # R7 C7: a SELL dated today starts with the app's own reduce call on the name
+        # when there is a fresh one (so the trade isn't read against a Buy composite);
+        # a trade dated another day starts BLANK (today's composite isn't that day's).
+        # The same rule is enforced again at save (`signal_seen_for_save`), because a
+        # date change or a flip to BUY after this value is set keeps the typed text.
+        _dc_reduce_fresh = sell_trigger_prefill.reduce_fresh(
+            _coord_cache_state("_reduce_calls"),
+            st.session_state.get("_daily_brief_offline", False),
+            coord_freshness.classify(
+                st.session_state.get("_coord_stamps"), _coord_epoch(), "_reduce_calls"))
+        _dc_signal_default = sell_trigger_prefill.prefill_for(
+            _live_action, _live_ticker, _tj_picked_date, _today_et(),
+            st.session_state.get("_reduce_calls"), _dc_reduce_fresh, _dc_signal_default)
 
         with st.expander("📋 Decision Context (optional — builds your pattern library)", expanded=False):
             st.caption(
@@ -35727,8 +35772,9 @@ elif page == "📒 Trade Journal":
                     key="_tj_signal_seen",
                     placeholder="e.g. Sell · Score 42",
                     help=(
-                        f"Auto-filled from current portfolio signal if held"
-                        + (f" (as of {_tj_sig_ts})" if _tj_sig_ts else "")
+                        "On a sell dated today: the active sell trigger for this name, "
+                        "if any; otherwise the composite signal. Blank for a backdated trade"
+                        + (f" (signals as of {_tj_sig_ts})" if _tj_sig_ts else "")
                         + ". Signals are computed at page load — refresh if stale."
                     ),
                 )
@@ -35753,6 +35799,12 @@ elif page == "📒 Trade Journal":
                 key="_tj_lesson",
                 placeholder="e.g. Held past earnings because I expected a beat — didn't pan out",
             )
+        # R7 C7: the Decision Context expander is collapsed, so the save-time drop of an
+        # app-written sell text is said out here (the decision is `drop_notice`).
+        _dc_drop_note = sell_trigger_prefill.drop_notice(
+            st.session_state.get("_tj_signal_seen"), _live_action, _tj_picked_date, _today_et())
+        if _dc_drop_note:
+            st.caption(_dc_drop_note)
 
         # ── Behavioral Fingerprint — live decision-moment mirror ─────────────
         # Quiet, one-line-per-side mirror of the retrospective 🧬 Behavioral
@@ -36633,6 +36685,12 @@ elif page == "📒 Trade Journal":
                 # into _tj_pending_sell too, so it captures on SELL confirm as
                 # well. Broker/screenshot/split imports assemble their own
                 # record dicts elsewhere and never reach this block.
+                # R7 C7: the signal text written to the record. An app-written SELL text
+                # ("Sell trigger: ...", "Sell signal (composite)") survives only on a SELL
+                # dated today; on a BUY or a backdated trade it is saved as None, never the
+                # stale text (the E3 audit counts a BUY marked followed against it).
+                _signal_seen_final = sell_trigger_prefill.signal_seen_for_save(
+                    st.session_state.get("_tj_signal_seen"), action, _tj_picked_date, _today_et())
                 _dc_snapshot = None
                 try:
                     _dc_pr = st.session_state.get("_port_risk_cache") or {}
@@ -36642,7 +36700,7 @@ elif page == "📒 Trade Journal":
                     _dc_snapshot = _dctx.build_snapshot(
                         ticker=ticker_input,
                         action=action,
-                        signal_seen=(st.session_state.get("_tj_signal_seen") or "").strip() or None,
+                        signal_seen=_signal_seen_final,
                         portfolio_value=st.session_state.get("_portfolio_value"),
                         portfolio_beta=_dc_pr.get("beta"),
                         highbeta_share=st.session_state.get("_highbeta_share"),
@@ -36701,7 +36759,7 @@ elif page == "📒 Trade Journal":
                     "realized_pnl":     realized_pnl,
                     "notes":            notes_val or None,
                     "trigger_type":     trigger_type,
-                    "signal_seen":      (st.session_state.get("_tj_signal_seen") or "").strip() or None,
+                    "signal_seen":      _signal_seen_final,
                     "followed_signal":  _dc_followed,
                     "deviation_reason": (st.session_state.get("_tj_deviation_reason") or "").strip() or None,
                     "lesson":           (st.session_state.get("_tj_lesson") or "").strip() or None,
@@ -37414,15 +37472,15 @@ elif page == "📒 Trade Journal":
                         f"<div style='background:#1c1917;border-left:3px solid #ef4444;"
                         f"border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
                         f"<div style='color:#f9fafb;font-weight:600;font-size:0.88em'>"
-                        f"📉 <span style='color:#fbbf24'>{_cd['ticker']}</span> · "
-                        f"<span style='color:#ef4444'>{_signed_usd(_cd['realized_pnl'], 0)}</span> · "
-                        f"<span style='color:#9ca3af;font-weight:400'>{_cd['traded_at']}</span></div>"
+                        f"📉 <span style='color:#fbbf24'>{_safe_text(_cd['ticker'])}</span> · "
+                        f"<span style='color:#ef4444'>{_safe_text(_signed_usd(_cd['realized_pnl'], 0))}</span> · "
+                        f"<span style='color:#9ca3af;font-weight:400'>{_safe_text(_cd['traded_at'])}</span></div>"
                         + (f"<div style='color:#9ca3af;font-size:0.8em;margin-top:2px'>"
-                           f"Signal: {_cd['signal_seen']}</div>" if _cd["signal_seen"] else "")
+                           f"Signal: {_safe_text(_cd['signal_seen'])}</div>" if _cd["signal_seen"] else "")
                         + (f"<div style='color:#d1d5db;font-size:0.82em;margin-top:2px'>"
-                           f"Override reason: {_cd['deviation_reason']}</div>" if _cd["deviation_reason"] else "")
+                           f"Override reason: {_safe_text(_cd['deviation_reason'])}</div>" if _cd["deviation_reason"] else "")
                         + (f"<div style='background:#292524;border-radius:4px;padding:6px 10px;margin-top:6px;"
-                           f"color:#fbbf24;font-size:0.82em'>💡 {_cd['lesson']}</div>" if _cd["lesson"] else "")
+                           f"color:#fbbf24;font-size:0.82em'>💡 {_safe_text(_cd['lesson'])}</div>" if _cd["lesson"] else "")
                         + f"</div>",
                         unsafe_allow_html=True,
                     )
@@ -37435,13 +37493,13 @@ elif page == "📒 Trade Journal":
                             f"<div style='background:#1c1917;border-left:3px solid #22c55e;"
                             f"border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
                             f"<div style='color:#f9fafb;font-weight:600;font-size:0.88em'>"
-                            f"✅ <span style='color:#4ade80'>{_go_item['ticker']}</span> · "
-                            f"<span style='color:#22c55e'>{_signed_usd(_go_item['realized_pnl'], 0)}</span> · "
-                            f"<span style='color:#9ca3af;font-weight:400'>{_go_item['traded_at']}</span></div>"
+                            f"✅ <span style='color:#4ade80'>{_safe_text(_go_item['ticker'])}</span> · "
+                            f"<span style='color:#22c55e'>{_safe_text(_signed_usd(_go_item['realized_pnl'], 0))}</span> · "
+                            f"<span style='color:#9ca3af;font-weight:400'>{_safe_text(_go_item['traded_at'])}</span></div>"
                             + (f"<div style='color:#9ca3af;font-size:0.8em;margin-top:2px'>"
-                               f"Signal: {_go_item['signal_seen']}</div>" if _go_item["signal_seen"] else "")
+                               f"Signal: {_safe_text(_go_item['signal_seen'])}</div>" if _go_item["signal_seen"] else "")
                             + (f"<div style='color:#d1d5db;font-size:0.82em;margin-top:2px'>"
-                               f"Override reason: {_go_item['deviation_reason']}</div>" if _go_item["deviation_reason"] else "")
+                               f"Override reason: {_safe_text(_go_item['deviation_reason'])}</div>" if _go_item["deviation_reason"] else "")
                             + f"</div>",
                             unsafe_allow_html=True,
                         )
@@ -38925,6 +38983,9 @@ elif page == "🪞 Trade Review":
                     f"</div>",
                     unsafe_allow_html=True,
                 )
+
+        # R7 C7: what "followed" means for a sale (owner 2026-12-09: a SELL marked yes counts).
+        st.caption("For a sell, 'followed' includes acting on the app's stop or exit rule.")
 
         # ── 📈 Performance Trends — visual answer to "right direction?" ──────
         # Default-expanded so the user sees the trajectory at a glance without
@@ -49477,7 +49538,7 @@ Once your trades are logged and reconciled (see *First run* above), your daily r
 
 4. **Optionally check 📡 Signals & Advice and 🔗 Risk Analysis** if Home flagged anything in those directions, or if you want a deeper read on portfolio risk.
 
-5. **Log any trades you make.** If you acted on a Brief call — or made any trade independently — record it in 📒 Trade Journal before your next session. Stale holdings data is the one thing that makes the Brief confidently wrong.
+5. **Log any trades you make.** If you acted on a Brief call — or made any trade independently — record it in 📒 Trade Journal before your next session. Stale holdings data is the one thing that makes the Brief confidently wrong. **What the journal saves as the signal (since 2026-12-12):** on a sell dated today, "Signal at time of trade" fills in the Brief's sell trigger for that name (stop breach, deterioration exit or trim, risk-off trim, sell signal, Brief trim), otherwise "Composite: …"; for a trade dated an earlier day it starts blank, because today's signal isn't that day's. A sell-trigger text is saved only on a sell dated today, and a caption under the Decision Context box says so before you save. On a sell, answering yes to "did you follow the signal" counts as following the app, its stop or exit rule included. The 🌙 Evening Debrief also says when its morning baseline is a Home build that held Grow Today (after the close, before the open, or a failed read) instead of reading "No Go signals".
 
 6. **Glance at your safety numbers (1 minute).**
    - **Leverage:** 🧾 Summary → Book Safety. Grey means *not verified*, not safe.

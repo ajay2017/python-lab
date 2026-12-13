@@ -1444,6 +1444,12 @@ _GATE_FILES = {
     # a trade the owner tagged as app-prompted; a wrong reading names a followed trade as
     # unprompted, or hides an unprompted one.
     "stock_analyzer/followed_signal.py",
+    # Added 2026-12-12 (R7 C7, SellTriggerAutofill): what the Trade Journal's "Signal at time of
+    # trade" holds on a SELL (the active sell trigger for the name, today only, from a fresh
+    # _reduce_calls) and which prefill texts survive the save (only on a SELL dated today); a
+    # wrong call writes a stale or opposite signal into trades.signal_seen, a history field the
+    # E3 audit and the Track Record read.
+    "stock_analyzer/sell_trigger_prefill.py",
     # Added 2026-11-26 (beta gate C1, docs/plans/beta-gate-c1-spec.md): the one G-06
     # portfolio-beta predicate and its couldn't-check decision, shared by the Watchlist
     # and (from C2) Grow Today and the cron emails; a wrong call lets a high-beta buy

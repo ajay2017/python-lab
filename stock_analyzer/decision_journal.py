@@ -39,6 +39,7 @@ SITUATIONAL_CATEGORIES = [
 
 import pandas as pd
 
+from stock_analyzer import followed_signal
 from stock_analyzer.trade_time import et_trade_date
 
 
@@ -93,7 +94,11 @@ def compute_patterns(trades_df: pd.DataFrame) -> dict:
     if "followed_signal" not in df.columns:
         return empty
 
-    df["_followed"] = df["followed_signal"].fillna("").str.lower().str.strip()
+    # One meaning of the field (followed_signal.normalise): stored text "yes" / "no"
+    # (any case / spacing) and a real bool read the same; "discretionary", blank and
+    # None are neither answer ("" here), exactly as the old isin(["yes", "no"]) left them.
+    df["_followed"] = df["followed_signal"].apply(
+        lambda v: {True: "yes", False: "no"}.get(followed_signal.normalise(v), ""))
     df["_pnl"]      = df["realized_pnl"].apply(lambda x: _f(x, None))
     df["_won"]      = df["_pnl"].apply(lambda x: x is not None and x > 0)
 

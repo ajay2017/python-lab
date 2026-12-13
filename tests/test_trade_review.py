@@ -190,8 +190,11 @@ def test_classify_none_discretionary():
 
 
 def test_classify_non_bool_truthy_value_discretionary():
-    # Only literal True/False match — a stray truthy non-bool falls to discretionary.
-    assert tr._classify("yes") == "discretionary"
+    # R7 C7: the journal stores "yes" / "no" as TEXT, which now reads as followed /
+    # deviated; a stray truthy non-bool, non-text value still falls to discretionary.
+    assert tr._classify("yes") == "app_followed"
+    assert tr._classify("no") == "deviated"
+    assert tr._classify(1) == "discretionary"
 
 
 # ─── _build_spy_returns ─────────────────────────────────────────────────────

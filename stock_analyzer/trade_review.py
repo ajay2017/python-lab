@@ -27,6 +27,7 @@ Pure logic — no Streamlit, no API calls. Caller supplies:
 from datetime import date, timedelta
 from collections import defaultdict
 
+from stock_analyzer.followed_signal import normalise as _followed_normalise
 from stock_analyzer.text_fmt import signed_dollars as _sd
 from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
@@ -81,10 +82,14 @@ def _to_date(v) -> date | None:
 
 
 def _classify(followed_signal) -> str:
-    """Map the journal's followed_signal column to a primary category."""
-    if followed_signal is True:
+    """Map the journal's followed_signal column to a primary category.
+
+    The column is stored as text ("yes" / "no" / "discretionary" / NULL); the shared
+    `followed_signal.normalise` reads that and a real bool the same way."""
+    answer = _followed_normalise(followed_signal)
+    if answer is True:
         return "app_followed"
-    if followed_signal is False:
+    if answer is False:
         return "deviated"
     return "discretionary"
 

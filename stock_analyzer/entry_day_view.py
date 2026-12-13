@@ -132,7 +132,13 @@ def _footer_crashed(grow, called) -> bool:
 
 # ── hold fields ──────────────────────────────────────────────────────────────
 
-def _hold_kind(hold) -> "str | None":
+def hold_kind(hold) -> "str | None":
+    """The one classifier of an ``entry_hold``: ``pre_open`` / ``after_close`` /
+    ``closed_day`` / ``earlier_day`` / ``tone_unread`` / ``macro_unread`` /
+    ``trades_unread`` / ``trend`` / ``trend_unread``; None for a hold it doesn't
+    recognise and for anything that isn't a dict (never raises)."""
+    if not isinstance(hold, dict):
+        return None
     check = hold.get("check")
     if not isinstance(check, str):
         return None
@@ -140,6 +146,9 @@ def _hold_kind(hold) -> "str | None":
         phase = hold.get("phase")
         return phase if phase in _TIME_PHASES else None
     return _KIND_BY_CHECK.get(check)
+
+
+_hold_kind = hold_kind   # the old private name, kept so nothing importing it breaks
 
 
 def _text(v) -> "str | None":

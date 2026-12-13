@@ -18,7 +18,8 @@ testable and decoupled from yfinance.
 
 from datetime import date, timedelta
 
-from stock_analyzer import earnings_date
+from stock_analyzer import earnings_date, entry_day_view, tone_freshness
+from stock_analyzer.followed_signal import normalise as _followed_normalise
 from stock_analyzer.constants import MEANINGFUL_INTRADAY_PCT, EARNINGS_IMMINENT_DAYS
 from stock_analyzer.data import is_trading_day
 
@@ -106,11 +107,16 @@ def _plan_vs_reality(brief: dict | None, trades_today_list: list[dict],
                     sector-unknown, couldn't-score). Not graded here; counted
                     so the card never reads as "nothing was filtered" when
                     those fired. Zero-count buckets are omitted.
+      held_baseline — str | None: one sentence saying the Home build this Debrief
+                    was handed held Grow Today (so there is nothing to grade);
+                    None for no brief, no hold, the policy trend hold and any
+                    hold it doesn't recognise. Present on every return path.
     """
     if not brief:
         return {"go_picks": [], "skip_picks": [], "skip_movers_excluded": 0,
-                "held_back_other": {}}
+                "held_back_other": {}, "held_baseline": None}
 
+    held_baseline = _held_baseline(brief)
     grow      = brief.get("grow_today") or {}
     new_picks = grow.get("new_picks")    or []
     adds      = grow.get("add_positions") or []
@@ -225,7 +231,52 @@ def _plan_vs_reality(brief: dict | None, trades_today_list: list[dict],
 
     return {"go_picks": go_picks, "skip_picks": skip_picks,
             "skip_movers_excluded": skip_movers_excluded,
-            "held_back_other": held_back_other}
+            "held_back_other": held_back_other,
+            "held_baseline": held_baseline}
+
+
+# How each time-phase hold names the Home build the Debrief was handed.
+_HELD_BASELINE_PHASE = {
+    tone_freshness.PHASE_PRE_OPEN:     "before the open",
+    tone_freshness.PHASE_AFTER_CLOSE:  "after the close",
+    tone_freshness.PHASE_CLOSED_DAY:   "while the market was closed",
+    tone_freshness.PHASE_EARLIER_DAY:  "an earlier day",
+}
+_HELD_BASELINE_UNREAD = frozenset({"macro_unread", "trades_unread", "tone_unread",
+                                   "trend_unread"})
+_HELD_BASELINE_TAIL = "so today's picks can't be graded from it."
+
+
+def _held_baseline(brief) -> str | None:
+    """Why the Debrief has no Go / Skip picks to grade when the Home build it was handed
+    held Grow Today (``grow_today["entry_hold"]``): one sentence, or None.
+
+    The kind comes from `entry_day_view.hold_kind` (the one classifier). The policy
+    S&P 500 trend hold (``trend``) and a hold it doesn't recognise return None: a bear
+    day isn't an entry hold and keeps today's wording. A time-phase hold names the
+    build's phase; an unread-input hold names its own short reason. Never raises."""
+    try:
+        grow = brief.get("grow_today") if isinstance(brief, dict) else None
+        hold = grow.get("entry_hold") if isinstance(grow, dict) else None
+        kind = entry_day_view.hold_kind(hold)
+        if kind in _HELD_BASELINE_PHASE:
+            return (f"Your latest Home build is from {_HELD_BASELINE_PHASE[kind]}, "
+                    "so Grow Today was held and today's picks can't be graded from it.")
+        if kind in _HELD_BASELINE_UNREAD:
+            # A hold that carries a time phase names the phase (the build's age is what
+            # matters), even when an unread input also holds it.
+            phase = hold.get("phase")
+            if isinstance(phase, str) and phase in _HELD_BASELINE_PHASE:
+                return (f"Your latest Home build is from {_HELD_BASELINE_PHASE[phase]}, "
+                        "so Grow Today was held and today's picks can't be graded from it.")
+            reason = hold.get("reason")
+            reason = reason.strip().rstrip(".").strip() if isinstance(reason, str) else ""
+            held = (f"Grow Today was held in your latest Home build ({reason}), "
+                    if reason else "Grow Today was held in your latest Home build, ")
+            return held + _HELD_BASELINE_TAIL
+        return None
+    except Exception:
+        return None
 
 
 # Grow Today buckets the skip scorecard does NOT grade (it reads only
@@ -265,8 +316,12 @@ def _today_summary(trades_today_list: list[dict]) -> dict:
         for t in trades_today_list
         if "SELL" in t["action"].upper()
     )
-    followed = [t for t in trades_today_list if t.get("followed_signal") is True]
-    deviated = [t for t in trades_today_list if t.get("followed_signal") is False]
+    # The journal stores "yes" / "no" / "discretionary" text; normalise reads that and a
+    # real bool the same way (a SELL marked "yes" counts as app-followed, owner 2026-12-09).
+    followed = [t for t in trades_today_list
+                if _followed_normalise(t.get("followed_signal")) is True]
+    deviated = [t for t in trades_today_list
+                if _followed_normalise(t.get("followed_signal")) is False]
     return {
         "n_trades":      len(trades_today_list),
         "n_buys":        n_buy,
@@ -289,6 +344,9 @@ def _next_trading_day(d: date) -> date:
     while not is_trading_day(nxt):
         nxt += timedelta(days=1)
     return nxt
+
+
+MACRO_UNREAD_NOTE = "Macro calendar couldn't be read"
 
 
 def _tomorrow_setup(macro_events: list | None, held_data: dict | None,
@@ -357,8 +415,13 @@ def _tomorrow_setup(macro_events: list | None, held_data: dict | None,
     earnings_imminent.sort(key=lambda x: x["days"])
     earnings_unconfirmed.sort(key=lambda x: x["ticker"])
 
+    # None = the macro calendar couldn't be read (a failed read); [] = read, no events.
+    # Without this note an unread calendar rendered as an empty list: "no events".
+    macro_unread = macro_events is None
     return {
         "macro_tomorrow":    macro_tomorrow,
+        "macro_unread":      macro_unread,
+        "macro_note":        MACRO_UNREAD_NOTE if macro_unread else None,
         "earnings_imminent": earnings_imminent,
         "earnings_unconfirmed": earnings_unconfirmed,
         "tomorrow_date":     tomorrow.isoformat(),
@@ -383,8 +446,10 @@ def build_evening_debrief(
       plan_vs_reality    : {go_picks, skip_picks}
       today_trades       : list of normalized trade dicts
       today_summary      : aggregate stats
-      tomorrow_setup     : {macro_tomorrow, earnings_imminent, earnings_unconfirmed,
-                            tomorrow_date}
+      tomorrow_setup     : {macro_tomorrow, macro_unread, macro_note,
+                            earnings_imminent, earnings_unconfirmed, tomorrow_date}
+                           (macro_events=None -> macro_unread True and macro_note
+                           "Macro calendar couldn't be read"; [] -> no note)
     """
     trades_today_list = _trades_today(trades_df, today)
     intraday_pct      = intraday_pct or {}
