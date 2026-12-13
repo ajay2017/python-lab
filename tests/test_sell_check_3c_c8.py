@@ -596,10 +596,15 @@ def _fn(tree, name):
 
 def test_app_defines_the_dated_vix_read_and_the_one_helper():
     tree = _tree()
+    # R7 C10: the raising reader (30 min, success only) plus a 5-minute (None, None) wrapper.
+    ok = _fn(tree, "_cached_vix_read_ok")
+    assert any("cache_data" in ast.unparse(d) for d in ok.decorator_list)
+    assert "last_bar_session" in source_segment(_APP, ok)
     fn = _fn(tree, "_cached_vix_read")
     assert any("cache_data" in ast.unparse(d) for d in fn.decorator_list)
     seg = source_segment(_APP, fn)
-    assert "last_bar_session" in seg and "return None, None" in seg or "return (None, None)" in seg
+    assert "_cached_vix_read_ok" in seg
+    assert "return None, None" in seg or "return (None, None)" in seg
     helper = _fn(tree, "_regime_inputs")
     hseg = source_segment(_APP, helper)
     assert "_cached_vix_read()" in hseg and "benchmark_age.regime_inputs(" in hseg

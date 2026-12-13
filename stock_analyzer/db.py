@@ -3253,14 +3253,17 @@ def save_scanner_cache(results_df, scan_date, source: str = "cron") -> bool:
         return False
 
 
-def load_scanner_cache() -> dict | None:
-    """Return {"df": DataFrame, "scan_date": str|None, "source": str|None,
-    "scanned_at": str|None} for the latest persisted scan, or None (DB offline /
-    table missing / no scan yet / parse error). Never raises — None means "no
-    persisted scan", so the app behaves exactly as today (empty until a manual
-    scan)."""
+def load_scanner_cache_result() -> tuple:
+    """The saved scan with the read's outcome kept, so a failed read is not
+    mistaken for "no saved scan" (R7 C9, ScannerHydrateFailSilent):
+      ("ok", payload)   the payload `load_scanner_cache` returns
+      ("none", None)    genuinely nothing saved: no DB configured (not a failed
+                        read of a saved scan), no row, empty results_json, or an
+                        empty frame
+      ("failed", None)  the read or the parse raised (network, table, bad JSON)
+    Never raises."""
     if not has_db():
-        return None
+        return ("none", None)
     try:
         from io import StringIO
         rows = (
@@ -3269,22 +3272,33 @@ def load_scanner_cache() -> dict | None:
             .eq("id", 1).limit(1).execute().data
         )
         if not rows:
-            return None
+            return ("none", None)
         row = rows[0]
         _json = row.get("results_json")
         if not _json:
-            return None
+            return ("none", None)
         df = pd.read_json(StringIO(_json), orient="split")
         if df is None or df.empty:
-            return None
-        return {
+            return ("none", None)
+        return ("ok", {
             "df":         df,
             "scan_date":  row.get("scan_date"),
             "source":     row.get("source"),
             "scanned_at": row.get("scanned_at"),
-        }
+        })
     except Exception:
-        return None
+        return ("failed", None)
+
+
+def load_scanner_cache() -> dict | None:
+    """Return {"df": DataFrame, "scan_date": str|None, "source": str|None,
+    "scanned_at": str|None} for the latest persisted scan, or None (DB offline /
+    table missing / no scan yet / parse error). Never raises — None means "no
+    persisted scan", so the app behaves exactly as today (empty until a manual
+    scan). Callers that must tell "none saved" from "couldn't read" use
+    `load_scanner_cache_result`."""
+    status, payload = load_scanner_cache_result()
+    return payload if status == "ok" else None
 
 
 def save_recommendations(records: list[dict]) -> dict:

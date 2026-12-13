@@ -570,7 +570,9 @@ def test_rehydrate_rereads_any_non_fresh_scan_and_replaces_only_with_a_strictly_
     block = _APP[i:i + 1400]
     # any source, and no meta at all, re-reads whenever the scan isn't fresh ...
     assert 'from_cache' not in block.split("try:")[0]
-    assert "scan_freshness.decide(_rh_meta, _now_et())" in block
+    # R7 C10: the same decision, now told whether the saved-scan read failed
+    assert "scan_freshness.decide(" in block and "_rh_meta, _now_et()" in block
+    assert '_scanner_cache_read_failed' in block
     assert "!= scan_freshness.STATE_FRESH" in block
     # ... but only a strictly newer saved scan replaces it
     assert "scan_freshness.should_replace(_rh_meta, _rh_new_meta)" in block

@@ -80,15 +80,20 @@ def _next_session_from(today: date) -> date | None:
     return None
 
 
-def decide(scan_meta, now_et: datetime) -> dict:
+def decide(scan_meta, now_et: datetime, read_failed: bool = False) -> dict:
     """{"state": "fresh" | "stale" | "unknown",
         "why": "ok" | "pre_open" | "closed_day" | "older_session" |
-               "before_open_scan" | "no_meta" | "unreadable",
+               "before_open_scan" | "no_meta" | "read_failed" | "unreadable",
         "scanned_at_et": datetime | None, "scan_session": date | None,
-        "next_session": date | None}. Never raises."""
+        "next_session": date | None}. Never raises.
+
+    `read_failed` (the saved-scan read raised: `db.load_scanner_cache_result`
+    gave "failed") only changes the answer when there is no usable meta: that is
+    UNKNOWN / `read_failed`, not `no_meta` ("no saved scan yet"). A usable meta
+    wins: a scan actually read is judged on its own timestamp."""
     try:
         if not isinstance(scan_meta, dict) or not scan_meta.get("scanned_at"):
-            return _unknown("no_meta")
+            return _unknown("read_failed" if read_failed else "no_meta")
         if (not isinstance(now_et, datetime) or now_et.tzinfo is None
                 or now_et.tzinfo.utcoffset(now_et) is None):
             return _unknown("unreadable")
@@ -232,6 +237,12 @@ def hold_banner(decision, now_et=None) -> str | None:
                     "⏸ Market closed today, so no new-position sizes. The latest "
                     f"saved scan is from {when}; {nxt_txt}."
                 )
+        if why == "read_failed":
+            return (
+                "⏸ No new-position sizes: the saved scan couldn't be read. New "
+                "picks return after a successful read, the next scan or a "
+                "🔄 Refresh Signals once the market is open."
+            )
         if why == "no_meta":
             return (
                 "⏸ No new-position sizes: no saved scan to read yet. "

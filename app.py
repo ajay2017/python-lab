@@ -481,6 +481,11 @@ from stock_analyzer.util import sizing_unavailable_caption as _sizing_unavailabl
 from stock_analyzer.util import get_or_offline as _get_or_offline
 from stock_analyzer.util import todays_macro_regime as _todays_macro_regime
 from stock_analyzer.util import numeric_or as _numeric_or
+from stock_analyzer.util import day_cached_or_none as _day_cached_or_none
+from stock_analyzer.sector_fund_coverage import (
+    sector_fund_coverage, missing_fund_sectors as _missing_fund_sectors,
+    attribution_partial_note as _attribution_partial_note,
+)
 from stock_analyzer.util import finite_or_none as _finite_or_none
 from stock_analyzer.text_fmt import signed_dollars as _signed_usd
 from stock_analyzer.text_fmt import share_word as _share_word
@@ -3860,10 +3865,23 @@ def _set_scanner_results(df, meta: dict) -> None:
 # the morning scan ran can pick up the newer one (4b). Cache plumbing, not policy.
 _SCAN_REHYDRATE_TTL_S = 120
 
+# R7 C10: the one text for a failed read of a history table, so a screen that
+# can't read it never says "none" (RecsNone, ExitSignalsCachedFail). Display text.
+_RECS_UNREAD_CAPTION = (
+    "Recommendation history couldn't be read, so this section is empty for now; "
+    "that doesn't mean there were none."
+)
+_EXIT_SIGNALS_UNREAD_CAPTION = (
+    "Exit-signal history couldn't be read, so this can't say whether a signal was active."
+)
+
 
 @st.cache_data(ttl=_SCAN_REHYDRATE_TTL_S, show_spinner=False)
 def _load_scan_cache_rehydrate():
-    return db.load_scanner_cache()
+    # R7 C10 (ScannerHydrateFailSilent): the (status, payload) pair, so a failed
+    # read is not collapsed into "no saved scan". A failed pair is cached for the
+    # same short TTL as a good one (cache plumbing; the next window re-reads).
+    return db.load_scanner_cache_result()
 
 
 # One-time hydrate: pull the latest persisted scan (written by the headless cron
@@ -3876,9 +3894,13 @@ if (st.session_state.scanner_results is None
         and not st.session_state.get("_scanner_cache_checked")):
     st.session_state["_scanner_cache_checked"] = True
     try:
-        _persisted_scan = db.load_scanner_cache()
+        _persisted_status, _persisted_scan = db.load_scanner_cache_result()
     except Exception:
-        _persisted_scan = None
+        _persisted_status, _persisted_scan = "failed", None
+    # R7 C10 (ScannerHydrateFailSilent): a failed read of the saved scan is kept so
+    # scan_freshness says "couldn't be read", not "no saved scan yet". "ok" and
+    # "none" clear it; so does a later successful rehydrate below.
+    st.session_state["_scanner_cache_read_failed"] = (_persisted_status == "failed")
     if (_persisted_scan and _persisted_scan.get("df") is not None
             and not _persisted_scan["df"].empty):
         # _set_scanner_results also bumps _scanner_ver, so the Home synthesis
@@ -3895,10 +3917,13 @@ if (st.session_state.scanner_results is None
 # user just saved is never replaced by its own (older or equal) cache row. A failed
 # read keeps the current scan.
 _rh_meta = st.session_state.get("_scanner_results_meta")
-if (scan_freshness.decide(_rh_meta, _now_et())["state"]
-        != scan_freshness.STATE_FRESH):
+if (scan_freshness.decide(
+        _rh_meta, _now_et(),
+        read_failed=bool(st.session_state.get("_scanner_cache_read_failed"))
+        )["state"] != scan_freshness.STATE_FRESH):
     try:
-        _rh_scan = _load_scan_cache_rehydrate()
+        _rh_status, _rh_scan = _load_scan_cache_rehydrate()
+        st.session_state["_scanner_cache_read_failed"] = (_rh_status == "failed")
         if (_rh_scan and _rh_scan.get("df") is not None
                 and not _rh_scan["df"].empty):
             _rh_new_meta = {
@@ -4776,16 +4801,27 @@ def _cached_historical_close(ticker: str, start, end):
 # the bar's age too, so every regime-deciding site goes through `_regime_inputs` below; there
 # is deliberately no value-only VIX read left.
 @st.cache_data(ttl=1800)
+def _cached_vix_read_ok(period: str = "1mo"):
+    """The VIX read, cached 30 minutes ON SUCCESS ONLY: RAISES on a failed read, an
+    empty frame, no Close column or no non-NaN close, so st.cache_data never stores a
+    failure for the half hour (R7 C10, ScanMoversEmptyCached f/u)."""
+    _v = fetch_vix(period)
+    if _v is None or getattr(_v, "empty", True) or "Close" not in _v.columns:
+        raise RuntimeError("VIX read empty")
+    _c = _v["Close"].dropna()
+    if _c.empty:
+        raise RuntimeError("VIX has no closes")
+    _bar = protective_coverage.last_bar_session(_v)
+    return float(_c.iloc[-1]), (_bar.isoformat() if _bar is not None else None)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
 def _cached_vix_read(period: str = "1mo"):
+    """`_cached_vix_read_ok` with the failure turned into (None, None), cached 5 MINUTES
+    only (template: `_fetch_sector_returns`), so a Yahoo outage retries within 5 minutes
+    instead of holding "VIX unread" for 30, without making every rerun a refetch."""
     try:
-        _v = fetch_vix(period)
-        if _v is None or getattr(_v, "empty", True) or "Close" not in _v.columns:
-            return None, None
-        _c = _v["Close"].dropna()
-        if _c.empty:
-            return None, None
-        _bar = protective_coverage.last_bar_session(_v)
-        return float(_c.iloc[-1]), (_bar.isoformat() if _bar is not None else None)
+        return _cached_vix_read_ok(period)
     except Exception:
         return None, None
 
@@ -4961,11 +4997,22 @@ def _signal_flow_sankey(flow: dict, title: str, labels=None):
 # check, not a live feed, and it must not re-run on every Streamlit rerun or
 # burn the keyed quota. Keyed on the sorted ticker tuple.
 @st.cache_data(ttl=300, show_spinner=False)
-def _cached_price_xcheck(tickers_key: tuple) -> dict:
+def _cached_price_xcheck_ok(tickers_key: tuple) -> dict:
+    """The cross-check result, cached 5 minutes ON SUCCESS ONLY: RAISES when the
+    check itself fails, so st.cache_data never stores a failure ({} = the layer is
+    off or nothing was comparable, a real answer)."""
+    return crosscheck_prices(list(tickers_key))
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_price_xcheck(tickers_key: tuple) -> dict | None:
+    """`_cached_price_xcheck_ok` with a failure turned into None ("the cross-check
+    couldn't run", R7 C10), cached 5 minutes like the success (template:
+    `_fetch_sector_returns`). Never {}: {} reads as "checked, nothing to report"."""
     try:
-        return crosscheck_prices(list(tickers_key))
+        return _cached_price_xcheck_ok(tickers_key)
     except Exception:
-        return {}
+        return None
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -5298,9 +5345,15 @@ def _sector_returns_ok() -> pd.DataFrame:
     close = close.dropna(how="all")
     periods = {"1W": 5, "1M": 21, "3M": 63, "6M": 126}
     rows = []
+    # R7 C10 (SectorRetsPartial): a fund with no usable column is skipped, never
+    # given another fund's prices (the old `close.iloc[:, 0]` fallback), and the
+    # funds left out ride on the frame (`attrs["missing_funds"]`) for the captions.
+    _no_cover = set(sector_fund_coverage(unique_etfs, close))
     for etf in unique_etfs:
+        if etf in _no_cover:
+            continue
         try:
-            col = (close[etf] if etf in close.columns else close.iloc[:, 0]).dropna()
+            col = close[etf].dropna()
             if len(col) < 2:
                 continue
             row = {"ETF": etf}
@@ -5312,7 +5365,10 @@ def _sector_returns_ok() -> pd.DataFrame:
             continue
     if not rows:
         raise RuntimeError("no sector fund returns could be built")
-    return pd.DataFrame(rows)
+    _out = pd.DataFrame(rows)
+    _built = {r["ETF"] for r in rows}
+    _out.attrs["missing_funds"] = [e for e in unique_etfs if e not in _built]
+    return _out
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -5591,7 +5647,7 @@ def _render_playbook_vs_trend(fav: dict, trend_result, weights) -> None:
 
 # ── Factor-proxy ETF daily returns (for Portfolio Intelligence Factor Tilt) ──
 @st.cache_data(ttl=3600)
-def _fetch_factor_etf_returns() -> dict:
+def _fetch_factor_etf_returns_ok() -> dict:
     """Batch-download factor-proxy ETFs (FACTOR_ETF_TICKERS); return daily
     pct-change Close series per factor label, trimmed to the trailing
     FACTOR_TILT_WINDOW_DAYS. Mirrors _fetch_sector_returns's single-batch-
@@ -5601,29 +5657,48 @@ def _fetch_factor_etf_returns() -> dict:
     could otherwise leave the .tail() call short); FACTOR_TILT_WINDOW_DAYS is
     what actually bounds the analysis window fed to factor_tilt() — the
     single source of truth for the negotiated 6-month lookback, so changing
-    that constant genuinely changes the window rather than being inert."""
+    that constant genuinely changes the window rather than being inert.
+
+    R7 C10 (FactorEtfFallback): RAISES on a failed download or when no factor series
+    could be built, so st.cache_data never stores a failure for the hour; a factor
+    whose fund has no column is skipped, never given another fund's prices (the old
+    `close.iloc[:, 0]` fallback)."""
     import yfinance as yf
     from stock_analyzer.data import _retry
     tickers = list(FACTOR_ETF_TICKERS.values())
-    try:
-        raw = _retry(
-            yf.download, tickers,
-            period="9mo", auto_adjust=True, progress=False, threads=True,
-        )
-        close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
-        close = close.dropna(how="all")
-        out = {}
-        for label, etf in FACTOR_ETF_TICKERS.items():
-            try:
-                col = (close[etf] if etf in close.columns else close.iloc[:, 0]).dropna()
-                if len(col) < 2:
-                    continue
-                out[label] = col.pct_change().dropna().tail(FACTOR_TILT_WINDOW_DAYS)
-            except Exception:
+    raw = _retry(
+        yf.download, tickers,
+        period="9mo", auto_adjust=True, progress=False, threads=True,
+    )
+    if raw is None or raw.empty:
+        raise RuntimeError("empty download")
+    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
+    close = close.dropna(how="all")
+    out = {}
+    for label, etf in FACTOR_ETF_TICKERS.items():
+        try:
+            if etf not in close.columns:
                 continue
-        return out
-    except Exception:
-        return {}
+            col = close[etf].dropna()
+            if len(col) < 2:
+                continue
+            out[label] = col.pct_change().dropna().tail(FACTOR_TILT_WINDOW_DAYS)
+        except Exception:
+            continue
+    if not out:
+        raise RuntimeError("no factor fund returns could be built")
+    return out
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _fetch_factor_etf_returns() -> dict | None:
+    """`_fetch_factor_etf_returns_ok` with the failure turned into None (cached 5
+    minutes only, template `_fetch_sector_returns`). None = couldn't read; never {}."""
+    try:
+        return _fetch_factor_etf_returns_ok()
+    except Exception as _e:
+        print(f"[factor_etf] factor fund read failed: {type(_e).__name__}: {_e}")
+        return None
 
 
 # ── Market index strip — shown on every page ─────────────────────────────────
@@ -7028,6 +7103,11 @@ if page == "🏠 Home":
     # resumes as soon as the source recovers, matching the caption below.
     _xc = (_cached_price_xcheck(tuple(sorted(held_tickers)))
            if held_tickers and not _xc_validator_down else {})
+    # R7 C10: None = the cross-check itself failed (not "checked, all agree"). The
+    # bad-prev set stays empty by contract, so nothing is excluded on a failed check.
+    _xc_unread = _xc is None
+    if _xc_unread:
+        _xc = {}
     _xc_bad_prev_tickers = {t for t, r in _xc.items() if r.get("prev_ok") is False}
     st.session_state["_xc_bad_prev_tickers"] = _xc_bad_prev_tickers
 
@@ -7207,6 +7287,12 @@ if page == "🏠 Home":
                 st.caption(
                     f"ℹ️ Price cross-check paused — a price source ({_provider_label(_xc_validator_down)}) "
                     "is degraded; the integrity check resumes automatically when it recovers."
+                )
+            elif not _xc_bad and not _xc_quiet and _xc_unread:
+                _home_notice("xcheck", "caption")
+                st.caption(
+                    "ℹ️ Price cross-check couldn't run this time, so prices weren't "
+                    "checked against a second source. It tries again shortly."
                 )
 
     # Merge live prices into held_data so P&L uses the freshest price
@@ -8235,7 +8321,8 @@ if page == "🏠 Home":
     # Beta-gate C3 (ScanCacheAnyAge): whether the saved scan may size today's picks,
     # decided once per run and passed to BOTH build_daily_briefing calls below.
     _scan_decision = scan_freshness.decide(
-        st.session_state.get("_scanner_results_meta"), _now_et())
+        st.session_state.get("_scanner_results_meta"), _now_et(),
+        read_failed=bool(st.session_state.get("_scanner_cache_read_failed")))
     def _brief_beta_fit(_pr) -> dict:
         """Beta-gate C2 (G-06 on Grow Today): {"portfolio_beta", "fit_state"} for
         build_daily_briefing, from the SAME `_port_risk` the Brief is memoised with
@@ -10631,11 +10718,17 @@ if page == "🏠 Home":
                 else:
                     _rs_help = f"Signals last refreshed {_sig_age // 3600}h ago — stale, refresh recommended."
             elif scan_freshness.signals_tooltip(
-                    scan_freshness.decide(_ssm, _now_et()), _ssm.get("source")):
+                    scan_freshness.decide(
+                        _ssm, _now_et(),
+                        read_failed=bool(st.session_state.get("_scanner_cache_read_failed"))),
+                    _ssm.get("source")):
                 # Beta-gate C3: the same freshness decision that sizes picks (a
                 # scan_date-only test read a pre-open scan as today's).
                 _rs_help = scan_freshness.signals_tooltip(
-                    scan_freshness.decide(_ssm, _now_et()), _ssm.get("source"))
+                    scan_freshness.decide(
+                        _ssm, _now_et(),
+                        read_failed=bool(st.session_state.get("_scanner_cache_read_failed"))),
+                    _ssm.get("source"))
             else:
                 _rs_help = "Re-fetches live prices and re-runs the market scanner. Best used ~15 min after market open."
         _do_refresh = st.button(
@@ -17897,16 +17990,23 @@ elif page == "🧾 Summary":
             "acted_alpha": None, "missed_alpha": None,
             "n_acted_mature": 0, "since_date": None, "band": "building",
         }
+        # R7 C10 (RecsNone): a failed read of the recommendation history is not an
+        # empty history. Unread leaves the facet at "building" with a caption, and
+        # the day's cache is not dated, so the next run reads again.
+        _etr_recs_unread = False
         try:
-            _etr_recs_df = db.load_recommendations(
+            _etr_recs_df = db.load_recommendations_or_none(
                 start_date=_etr_start_d, end_date=_etr_today_d,
             )
+            if _etr_recs_df is None:
+                _etr_recs_unread = True
+                _etr_recs_df = pd.DataFrame()
             # Fetch live prices for the FULL rec-ticker universe (ALL rec_types).
             # This dict is written under the SHARED cache key Rec History also
             # reads (first-writer-wins), so it must be a proper superset — a
             # new_pick-only subset would poison Rec History's add_winner /
             # buy_candidate rows on a Summary-first visit.
-            if st.session_state.get(_etr_ph_key) is None:
+            if st.session_state.get(_etr_ph_key) is None and not _etr_recs_unread:
                 _etr_all_tickers = sorted({
                     str(t).strip().upper()
                     for t in _etr_recs_df["ticker"].dropna().tolist()
@@ -17924,7 +18024,9 @@ elif page == "🧾 Summary":
                     except Exception:
                         _etr_prices_fresh = {}
                 st.session_state[_etr_ph_key] = _etr_prices_fresh
-            _etr_prices = st.session_state[_etr_ph_key]
+            _etr_prices = st.session_state.get(_etr_ph_key)
+            if _etr_prices is None:
+                _etr_prices = {}
             # NB: trades_df is a DataFrame — `x or fallback` triggers the
             # ambiguous-truth-value ValueError, so branch on `is None` explicitly.
             _etr_trades = st.session_state.get("trades_df")
@@ -18011,9 +18113,11 @@ elif page == "🧾 Summary":
             pass   # DB offline or error — degrades to the same "building" state
 
         st.session_state["_etr_cache"] = {
-            "date":                _etr_today_d.isoformat(),
+            # An unread recommendation history is not cached for the day.
+            "date":                None if _etr_recs_unread else _etr_today_d.isoformat(),
             "headline":            _etr_headline_d,
             "protective_headline": _etr_prot_headline_d,
+            "recs_unread":         _etr_recs_unread,
         }
 
     _etr_h      = st.session_state["_etr_cache"]["headline"]
@@ -18417,6 +18521,8 @@ elif page == "🧾 Summary":
                 )
             _etr_cap.append("measured AFTER the warning, not a prediction of it")
             st.caption(" · ".join(_etr_cap) + ".")
+            if st.session_state["_etr_cache"].get("recs_unread"):
+                st.caption(_RECS_UNREAD_CAPTION)
             # 2026-09-24 app review, B2: replaces the old plain-text "Defense
             # has no detail page yet." Per the owner's decision, this closes
             # the gap by cross-referencing 🎯 My Edge's existing Self vs
@@ -24043,16 +24149,25 @@ elif page == "🧩 Intelligence":
         )
         if _pi_factor_load_clicked:
             _pi_factor_returns = _fetch_factor_etf_returns()
-            _pi_factor_weights = dict(zip(_pi_pdf["Ticker"], _pi_pdf["Weight (%)"]))
-            _pi_factor_cache = portfolio_intelligence.factor_tilt(
-                _pi_hd, _pi_factor_weights, _pi_factor_returns,
-            )
-            st.session_state["_pi_factor_tilt_cache"] = _pi_factor_cache
-            # Inside the button branch ONLY: this is the sole path that
-            # recomputes factor tilt, so it is the only place that may claim it
-            # is current. Stamping on every Intelligence render would mark a
-            # pre-trade reading fresh just for visiting the page.
-            _stamp_coord(coord_freshness.keys_for_producer("intelligence"))
+            if _pi_factor_returns is None:
+                # R7 C10 (FactorEtfFallback): the factor fund prices couldn't be
+                # read; nothing is stored (the cache stays as it was) and nothing
+                # is stamped current.
+                st.warning(
+                    "Factor-proxy fund prices couldn't be read, so factor exposure "
+                    "was not updated. Try again in a few minutes."
+                )
+            else:
+                _pi_factor_weights = dict(zip(_pi_pdf["Ticker"], _pi_pdf["Weight (%)"]))
+                _pi_factor_cache = portfolio_intelligence.factor_tilt(
+                    _pi_hd, _pi_factor_weights, _pi_factor_returns,
+                )
+                st.session_state["_pi_factor_tilt_cache"] = _pi_factor_cache
+                # Inside the button branch ONLY: this is the sole path that
+                # recomputes factor tilt, so it is the only place that may claim it
+                # is current. Stamping on every Intelligence render would mark a
+                # pre-trade reading fresh just for visiting the page.
+                _stamp_coord(coord_freshness.keys_for_producer("intelligence"))
 
         if _pi_factor_cache is None:
             st.caption("Not loaded this session yet — click the button above.")
@@ -26467,6 +26582,12 @@ elif page == "🥧 Portfolio Overview":
                             "1W": _sr.get("1W"), "1M": _sr.get("1M"),
                             "3M": _sr.get("3M"), "6M": _sr.get("6M"),
                         }
+                    # R7 C10 (SectorRetsPartial): a partial read names the sectors
+                    # whose fund is missing (their Alpha vs Sector stays blank).
+                    _attr_partial_note = _attribution_partial_note(_missing_fund_sectors(
+                        _sect_df.attrs.get("missing_funds"), SECTOR_ETF))
+                    if _attr_partial_note:
+                        st.caption(_attr_partial_note)
 
                 _attr_left_out: list = []
                 _attr_df = compute_attribution(
@@ -29738,7 +29859,13 @@ elif page == "📈 Analysis":
     _an_validator_down = crosscheck_validator_degraded()
     _an_xc = (_cached_price_xcheck(tuple(sorted(results.keys())))
               if not _an_validator_down else {})
-    if _an_xc:
+    if _an_xc is None:
+        # R7 C10: the check itself failed; say so rather than show nothing.
+        st.caption(
+            "ℹ️ Price cross-check couldn't run this time, so these prices weren't "
+            "checked against a second source."
+        )
+    elif _an_xc:
         # D23: same alarm-worthiness split as the Home banner — a settled
         # prev-close disagreement is always a real fault; a live-only gap
         # outside regular trading hours is usually two sources quoting
@@ -35932,21 +36059,26 @@ elif page == "📒 Trade Journal":
                         st.caption("An observed correlation in your own decisions, not a verdict on it.")
 
             elif _live_action == "SELL" and _live_ticker:
-                # Same lazy, session-cached exit-signals load the retrospective
+                # Same lazy, ET-day-cached exit-signals load the retrospective
                 # tab uses (_exit_signals_cache) — never a second cache for the
                 # same data.
-                if "_exit_signals_cache" not in st.session_state:
-                    st.session_state["_exit_signals_cache"] = db.load_exit_signals()
-                _bfl_exit_df = st.session_state.get("_exit_signals_cache")
+                # R7 C10 (ExitSignalsCachedFail): day-keyed, a failed read is never
+                # kept (None = couldn't read; retried on the next run).
+                _bfl_exit_df = _day_cached_or_none(
+                    st.session_state, "_exit_signals_cache",
+                    db.load_exit_signals_or_none, _today_et())
 
                 _bfl_trades_df = st.session_state.get("trades_df")
                 if _bfl_trades_df is None:
                     _bfl_trades_df = db.load_trades()
 
-                _bfl_sig_type = _bfl.latest_active_signal_type(
-                    _bfl_exit_df, _live_ticker, _bfl_today_et(), EXIT_SIGNAL_ACT_WINDOW_DAYS
-                )
-                if _bfl_sig_type:
+                _bfl_sig_type = (None if _bfl_exit_df is None else
+                                 _bfl.latest_active_signal_type(
+                                     _bfl_exit_df, _live_ticker, _bfl_today_et(),
+                                     EXIT_SIGNAL_ACT_WINDOW_DAYS))
+                if _bfl_exit_df is None:
+                    st.caption(_EXIT_SIGNALS_UNREAD_CAPTION)
+                elif _bfl_sig_type:
                     _bfl_sell = _bfl.classify_live_sell_signal(
                         _bfl_sig_type, _bfl_exit_df, _bfl_trades_df,
                         EXIT_SIGNAL_ACT_WINDOW_DAYS, BEHAVIORAL_MIN_SAMPLE_N,
@@ -37415,10 +37547,13 @@ elif page == "📒 Trade Journal":
                     missed_split as _oc_split,
                 )
                 from datetime import timedelta as _oc_td
-                _oc_recs_df = db.load_recommendations(
+                # R7 C10 (RecsNone): a failed read says so, not "no recommendations".
+                _oc_recs_df = db.load_recommendations_or_none(
                     start_date=(_today_et() - _oc_td(days=90)).isoformat(),
                 )
-                if _oc_recs_df.empty:
+                if _oc_recs_df is None:
+                    st.info(_RECS_UNREAD_CAPTION)
+                elif _oc_recs_df.empty:
                     st.info("No recommendations in the last 90 days to evaluate.")
                 else:
                     _oc_prices = {
@@ -37644,8 +37779,11 @@ elif page == "📒 Trade Journal":
                     compute_outcomes as _etb_outcomes,
                     engine_trust_by_band as _etb_fn,
                 )
-                _etb_recs_df = db.load_recommendations()
-                if _etb_recs_df.empty:
+                # R7 C10 (RecsNone): a failed read says so, not "no history found".
+                _etb_recs_df = db.load_recommendations_or_none()
+                if _etb_recs_df is None:
+                    st.info(_RECS_UNREAD_CAPTION)
+                elif _etb_recs_df.empty:
                     st.info("No recommendation history found — run a scan to generate recommendations.")
                 else:
                     _etb_prices = {
@@ -38885,18 +39023,39 @@ elif page == "🪞 Trade Review":
             _tr_spy_df = None
 
         # Current prices for open-position MTM. Reuse the Evening Debrief cache pattern.
+        # R7 C10: the price fetch RAISES on a failed read (st.cache_data never stores
+        # a failure) and drops a missing / non-positive / non-finite price, so the
+        # review marks that position unpriced instead of marking it at 0.
         @st.cache_data(ttl=300, show_spinner=False)
-        def _tr_fetch_prices(_tickers_key: tuple) -> dict:
+        def _tr_fetch_prices_ok(_tickers_key: tuple) -> dict:
             if not _tickers_key:
                 return {}
+            px = fetch_live_prices(list(_tickers_key))
+            _out: dict = {}
+            for t, d in px.items():
+                try:
+                    _p = float(d.get("price"))
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if _math.isfinite(_p) and _p > 0:
+                    _out[t] = _p
+            return _out
+
+        @st.cache_data(ttl=300, show_spinner=False)
+        def _tr_fetch_prices(_tickers_key: tuple) -> dict | None:
             try:
-                px = fetch_live_prices(list(_tickers_key))
-                return {t: float(d.get("price", 0)) for t, d in px.items()}
+                return _tr_fetch_prices_ok(_tickers_key)
             except Exception:
-                return {}
+                return None
 
         _tr_tickers = sorted({str(t).upper() for t in _tr_trades_df["ticker"].dropna().tolist()})
         _tr_prices  = _tr_fetch_prices(tuple(_tr_tickers))
+        if _tr_prices is None:
+            # None = the price read failed: every open position is shown unpriced.
+            st.caption(
+                "Current prices couldn't be read, so open positions are shown unpriced."
+            )
+            _tr_prices = {}
 
         # Build the review payload
         _tr_data = build_trade_review(
@@ -39841,7 +40000,8 @@ elif page == "📜 Recommendations History":
     # can carry the real last-surfaced date from the data (never an invented one;
     # omitted when no such row is in the selected range).
     with st.spinner("Loading recommendations history…"):
-        _rh_recs_df = db.load_recommendations(start_date=_rh_start, end_date=_rh_end)
+        # R7 C10 (RecsNone): None = the read failed (kept apart from an empty range).
+        _rh_recs_df = db.load_recommendations_or_none(start_date=_rh_start, end_date=_rh_end)
     _rh_bc_retired = None
     # Only when the range reaches today: a range that stops earlier would make
     # its own last row look like the retirement date.
@@ -39880,7 +40040,10 @@ elif page == "📜 Recommendations History":
         if _rh_trades_df is None:
             _rh_trades_df = db.load_trades()
 
-    if _rh_recs_df is None or _rh_recs_df.empty:
+    if _rh_recs_df is None:
+        st.info(_RECS_UNREAD_CAPTION)
+        st.stop()
+    if _rh_recs_df.empty:
         st.info(
             "No recommendations recorded for this range yet. As Today's Brief "
             "surfaces picks day after day, this page will fill in. "
@@ -53227,11 +53390,16 @@ elif page == "🧠 AI Insights":
                     if _qa_trades_df is None:
                         _qa_trades_df = db.load_trades()
 
+                    # R7 C10 (RecsNone): a failed read of the recommendation history
+                    # is kept apart from "no recommendation on record".
+                    _qa_recs_unread = False
                     if _qa_parsed["start_date"]:
                         _qa_rec_date = _qa_parsed["start_date"]
-                        _qa_recs_df  = db.load_recommendations(
+                        _qa_recs_df  = db.load_recommendations_or_none(
                             start_date=_qa_rec_date, end_date=_qa_rec_date
                         )
+                        if _qa_recs_df is None:
+                            _qa_recs_unread = True
                     else:
                         # No date given — fall back to the most recent recommendation
                         # on record for this ticker, and say so explicitly rather than
@@ -53244,23 +53412,30 @@ elif page == "🧠 AI Insights":
                         # parameter (a db.py change, gated on Opus review per
                         # _GATE_FILES) — deferred; this stops the repeat network
                         # cost within a session/day without touching the query.
-                        _qa_all_recs_cache_key = f"_qa_all_recs_cache_{_today_et().isoformat()}"
-                        if st.session_state.get(_qa_all_recs_cache_key) is None:
-                            st.session_state[_qa_all_recs_cache_key] = db.load_recommendations(
-                                start_date=None, end_date=None
-                            )
-                        _qa_all_recs = st.session_state[_qa_all_recs_cache_key]
-                        _qa_tk_recs  = (
-                            _qa_all_recs[_qa_all_recs["ticker"].astype(str).str.upper() == _qa_tk]
-                            if not _qa_all_recs.empty else _qa_all_recs
-                        )
-                        if _qa_tk_recs.empty:
-                            _qa_rec_date, _qa_recs_df = None, _qa_tk_recs
+                        # Day-keyed, and a failed read is never kept (R7 C10).
+                        _qa_all_recs = _day_cached_or_none(
+                            st.session_state, "_qa_all_recs_cache",
+                            lambda: db.load_recommendations_or_none(
+                                start_date=None, end_date=None),
+                            _today_et())
+                        if _qa_all_recs is None:
+                            _qa_recs_unread = True
+                            _qa_rec_date, _qa_recs_df = None, None
                         else:
-                            _qa_rec_date = str(_qa_tk_recs.iloc[0]["rec_date"])[:10]
-                            _qa_recs_df  = _qa_tk_recs
+                            _qa_tk_recs  = (
+                                _qa_all_recs[_qa_all_recs["ticker"].astype(str).str.upper() == _qa_tk]
+                                if not _qa_all_recs.empty else _qa_all_recs
+                            )
+                            if _qa_tk_recs.empty:
+                                _qa_rec_date, _qa_recs_df = None, _qa_tk_recs
+                            else:
+                                _qa_rec_date = str(_qa_tk_recs.iloc[0]["rec_date"])[:10]
+                                _qa_recs_df  = _qa_tk_recs
 
-                    if _qa_rec_date is None:
+                    if _qa_recs_unread:
+                        _qa_round["looking_at"] = f"Looking at: {_qa_tk} — recommendation history couldn't be read"
+                        _qa_facts = {"found": False, "reason": _RECS_UNREAD_CAPTION}
+                    elif _qa_rec_date is None:
                         _qa_round["looking_at"] = f"Looking at: {_qa_tk} — no recommendation on record"
                         _qa_facts = {"found": False, "reason": "no recommendation on record for that ticker"}
                     else:
@@ -55236,11 +55411,13 @@ elif page == "🎯 My Edge":
             "decisions, not a directive."
         )
 
-        # Load exit signals (lazy, cached for this session).
-        if "_exit_signals_cache" not in st.session_state:
-            st.session_state["_exit_signals_cache"] = db.load_exit_signals()
-        _bf_exit_df = st.session_state.get("_exit_signals_cache")
+        # Load exit signals (lazy, cached for the ET day; R7 C10, ExitSignalsCachedFail:
+        # a failed read is never kept, and says so instead of reading as "no signals").
+        _bf_exit_df = _day_cached_or_none(
+            st.session_state, "_exit_signals_cache",
+            db.load_exit_signals_or_none, _today_et())
         if _bf_exit_df is None:
+            st.caption(_EXIT_SIGNALS_UNREAD_CAPTION)
             _bf_exit_df = pd.DataFrame()
 
         # Trades are already loaded above; fall back to a fresh load if missing.

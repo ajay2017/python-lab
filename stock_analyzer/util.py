@@ -43,6 +43,29 @@ def get_or_offline(container: dict | None, key: str) -> Any:
     return container.get(key)
 
 
+def day_cached_or_none(state, prefix: str, loader, today) -> Any:
+    """A per-day cache read that never keeps a failed read (R7 C10,
+    ExitSignalsCachedFail).
+
+    Looks under ``f"{prefix}_{today.isoformat()}"`` in ``state`` (a mapping such
+    as ``st.session_state``); on a hit returns the stored value without calling
+    ``loader``. On a miss calls ``loader()`` once: a non-None result is stored
+    and returned, a None result (the loader's "couldn't read" sentinel) is NOT
+    stored and None is returned, so the next call retries instead of serving the
+    failure for the rest of the day. An empty DataFrame / list is a real read
+    ("checked, none") and is stored. ``today`` is the ET date, taken by the
+    caller from ``market_time.today_et``; a new ET day is a new key. A loader that
+    raises propagates (the strict loaders return None instead)."""
+    key = f"{prefix}_{today.isoformat()}"
+    cached = state.get(key)
+    if cached is not None:
+        return cached
+    value = loader()
+    if value is not None:
+        state[key] = value
+    return value
+
+
 def numeric_or(value: Any, default: float) -> float:
     """Numeric read that preserves a legitimate ``0.0`` — the safe replacement
     for ``x or 50`` / ``float(x or 0)``.
