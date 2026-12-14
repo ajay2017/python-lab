@@ -1447,6 +1447,12 @@ def _read_all_pages(build, page_size: int, *,
         page = build().range(start, start + page_size - 1).execute().data
         if not page:
             return rows
+        # A page that is not a list (a malformed response, or a test double such
+        # as a MagicMock, which is truthy, iterates empty and has len 0) can never
+        # end the read: it would run all 10,000 pages (B3 C1: 1.5 GB per call under
+        # a MagicMock client). Treat it as a failed read; callers keep their contract.
+        if not isinstance(page, list):
+            raise TypeError(f"paged read returned {type(page).__name__}, not a list")
         for row in page:
             key = None
             if dedupe_key and isinstance(row, dict):
@@ -2337,65 +2343,92 @@ def save_trade_result(record: dict) -> str:
     rerun that cut the first press short before it updated the session's
     `holdings_df` re-applies from the same starting book. A narrow window remains
     when the cut comes after that update: the same class as HoldDup, not fixed
-    here. Separate gap, also not fixed here: the optional-column retry below drops
-    `broker_txn_id` and `idempotency_key` with the rest, so on a schema-cache miss
-    it can insert a keyless twin and report "saved". "failed" = nothing was written
-    (read-only viewer, no DB, or an insert error, which also shows st.error)."""
+    here. The optional-column retry below drops only the columns the latest error
+    names (one retry per newly named column, bounded), and drops `broker_txn_id`
+    or `idempotency_key` only when the error says that column is missing, so it
+    never inserts a keyless twin on an unrelated error. "failed" = nothing was
+    written (read-only viewer, no DB, or an insert error, which also shows st.error)."""
     if is_readonly(): return "failed"  # read-only viewer: no-op
     if not has_db():
         return "failed"
-    try:
-        _client().table("trades").insert(record).execute()
-        return "saved"
-    except Exception as e:
-        _err_str = str(e)
+
+    def _unique_violation_result(err_str: str) -> str | None:
         # DB-level idempotency backstop (2026-08-04 audit finding): a unique-
         # violation naming trades_idempotency_key_unique means this exact
         # staged record (same UUID, generated once at app.py record-staging
         # time) was already inserted — e.g. a double-clicked Confirm past the
         # session-state dedup guard. The first insert already won; treat the
         # retry as an idempotent no-op success, not an error.
-        if "trades_idempotency_key_unique" in _err_str or (
-            "idempotency_key" in _err_str
-            and ("duplicate key" in _err_str or "23505" in _err_str)
+        if "trades_idempotency_key_unique" in err_str or (
+            "idempotency_key" in err_str
+            and ("duplicate key" in err_str or "23505" in err_str)
         ):
             return "saved"
         # Same idempotency backstop for the SnapTrade dedup key: a unique-
         # violation naming trades_broker_txn_id_unique means this exact
         # broker transaction was already logged (e.g. the cron re-synced an
         # overlapping window). Treat as an idempotent no-op (R6 C7: reported as
-        # "already_logged" so the caller leaves holdings alone) — return
-        # BEFORE the drop-and-retry block below, whose bare substring match
-        # on "broker_txn_id" would otherwise catch this same error, strip
-        # the column, and silently insert a duplicate trades row with no
-        # dedup key at all (2026-08-17 review finding).
-        if "trades_broker_txn_id_unique" in _err_str or (
-            "broker_txn_id" in _err_str
-            and ("duplicate key" in _err_str or "23505" in _err_str)
+        # "already_logged" so the caller leaves holdings alone) — checked
+        # BEFORE the drop-and-retry block below (2026-08-17 review finding: a
+        # bare substring match there once stripped the key on this very error and
+        # inserted a duplicate with no dedup key; since B3 C1 the retry's
+        # key-column guard refuses that drop too). Re-checked on every retry error.
+        if "trades_broker_txn_id_unique" in err_str or (
+            "broker_txn_id" in err_str
+            and ("duplicate key" in err_str or "23505" in err_str)
         ):
             return "already_logged"
+        return None
+
+    try:
+        _client().table("trades").insert(record).execute()
+        return "saved"
+    except Exception as e:
+        _dup = _unique_violation_result(str(e))
+        if _dup is not None:
+            return _dup
         # Graceful degradation: additive optional columns (thesis_source, F-5;
         # decision_context, Concept E; premortem_case_against/premortem_commitment,
         # Concept C; idempotency_key, 2026-08-04; broker_txn_id, SnapTrade
-        # integration) may not exist yet in Supabase (DDL not applied). If the
-        # error names ANY optional column (or is a PGRST204 schema-cache
-        # miss), drop ALL optional columns and retry once — a single retry
-        # handles the case where multiple columns are missing simultaneously.
+        # integration) may not exist yet in Supabase (DDL not applied). Each
+        # retry drops ONLY the optional columns the latest error names (PostgREST
+        # names one missing column per error, so several missing columns take
+        # several retries, at most len(_optional)). The two key columns are
+        # dropped only when the error says the column is MISSING (B3 C1,
+        # SaveTradeKeylessRetry); any other error naming them is a real failure.
         _optional = ("thesis_source", "decision_context",
                      "premortem_case_against", "premortem_commitment",
                      "premortem_trigger_price", "premortem_trigger_direction",
                      "lesson_category", "idempotency_key", "broker_txn_id",
                      "situational_category", "asset_type", "fill_time_typed")
-        _any_optional = any(c in _err_str for c in _optional)
-        if _any_optional:
-            _to_drop = {c for c in _optional if c in record}
+        _key_cols = ("idempotency_key", "broker_txn_id")
+        _missing_markers = ("PGRST204", "Could not find the", "schema cache",
+                            "does not exist", "42703")
+        _dropped: set = set()
+        for _ in range(len(_optional)):
+            _err_str = str(e)
+            _is_missing = any(m in _err_str for m in _missing_markers)
+            # A key column goes only when THIS error says that exact column is
+            # missing (PGRST204 "'c' column", Postgres 42703 'column "c"'), never
+            # because a hint or a failing-row detail elsewhere in the text names it.
+            _named = {c for c in _optional
+                      if c in _err_str and c in record and c not in _dropped
+                      and (c not in _key_cols
+                           or (_is_missing and (f"'{c}' column" in _err_str
+                                                or f'column "{c}"' in _err_str)))}
+            if not _named:
+                break
+            _dropped |= _named
             try:
                 _client().table("trades").insert(
-                    {k: v for k, v in record.items() if k not in _to_drop}
+                    {k: v for k, v in record.items() if k not in _dropped}
                 ).execute()
                 return "saved"
             except Exception as e2:
                 e = e2
+                _dup = _unique_violation_result(str(e))
+                if _dup is not None:
+                    return _dup
         from stock_analyzer import api_health as _ah
         _record_db_error(str(e)[:120])
         st.error(f"⛔ Failed to save trade: {str(e)[:300]}")
@@ -2430,8 +2463,9 @@ def update_trade_realized_pnl(trade_id: int, realized_pnl: float,
         update_record = {"realized_pnl": float(realized_pnl)}
         if cost_basis is not None:
             update_record["cost_basis"] = float(cost_basis)
-        _client().table("trades").update(update_record).eq("id", int(trade_id)).execute()
-        return True
+        res = _client().table("trades").update(update_record).eq("id", int(trade_id)).execute()
+        # a 0-row update (the id matched no row) is not a write
+        return bool(getattr(res, "data", None))
     except Exception as e:
         from stock_analyzer import api_health as _ah
         _record_db_error(str(e)[:120])
@@ -2597,8 +2631,9 @@ def update_user_thesis(ticker: str, thesis: str) -> bool:
         if not rows:
             return False
         trade_id = rows[0]["id"]
-        _client().table("trades").update({"user_thesis": thesis.strip()}).eq("id", trade_id).execute()
-        return True
+        res = _client().table("trades").update({"user_thesis": thesis.strip()}).eq("id", trade_id).execute()
+        # a 0-row update (the id matched no row) is not a write
+        return bool(getattr(res, "data", None))
     except Exception as e:
         from stock_analyzer import api_health as _ah
         _record_db_error(str(e)[:120])
@@ -2915,8 +2950,9 @@ def update_analyst_coverage_price(row_id, price: float) -> bool:
     if not has_db():
         return False
     try:
-        _client().table("analyst_coverage").update({"price_at_article_date": price}).eq("id", row_id).execute()
-        return True
+        res = _client().table("analyst_coverage").update({"price_at_article_date": price}).eq("id", row_id).execute()
+        # a 0-row update (the id matched no row) is not a write
+        return bool(getattr(res, "data", None))
     except Exception as e:
         from stock_analyzer import api_health as _ah
         _record_db_error(str(e)[:120])
@@ -3083,7 +3119,11 @@ def recalculate_from_trades(trades_df: pd.DataFrame) -> dict:
     Returns:
       {
         "holdings_df":             pd.DataFrame with columns
-                                    [Ticker, Shares, Avg Cost ($)],
+                                    [Ticker, Shares, Avg Cost ($), Asset Type]
+                                    ("etf" when ANY trade row for the ticker
+                                    carries asset_type "etf", else "stock"; a
+                                    trades frame with no asset_type column
+                                    reads all "stock"),
         "realized_pnl_corrections": dict mapping trade_id → corrected
                                     realized_pnl for SELL rows whose stored
                                     value differs from the replay result,
@@ -3092,13 +3132,15 @@ def recalculate_from_trades(trades_df: pd.DataFrame) -> dict:
                                     gap, can't compute correct cost basis),
       }
     """
+    from stock_analyzer import asset_type as _at
     holdings: dict[str, dict] = {}                # ticker → {shares, avg_cost}
     corrections: dict[int, dict] = {}             # trade_id → {realized_pnl, cost_basis}
     warnings: list[str] = []
+    etf_tickers: set[str] = set()                 # any trade row (BUY/SELL/SPLIT) says "etf"
 
     if trades_df is None or trades_df.empty:
         return {
-            "holdings_df":              pd.DataFrame(columns=["Ticker", "Shares", "Avg Cost ($)"]),
+            "holdings_df":              pd.DataFrame(columns=["Ticker", "Shares", "Avg Cost ($)", "Asset Type"]),
             "realized_pnl_corrections": {},
             "warnings":                 [],
         }
@@ -3120,6 +3162,10 @@ def recalculate_from_trades(trades_df: pd.DataFrame) -> dict:
     for _, row in df.iterrows():
         ticker = str(row.get("ticker", "")).upper().strip()
         action = str(row.get("action", "")).upper()
+        # RbAsset (B3 C1): collected BEFORE the share/price skip, so any row that
+        # names the ticker counts, and a rebuild re-saves an ETF as an ETF.
+        if ticker and _at.normalize(row.get("asset_type")) == _at.ASSET_TYPE_ETF:
+            etf_tickers.add(ticker)
         try:
             shares = float(row.get("shares") or 0)
             price  = float(row.get("price")  or 0)
@@ -3198,10 +3244,12 @@ def recalculate_from_trades(trades_df: pd.DataFrame) -> dict:
                 )
 
     holdings_list = [
-        {"Ticker": tk, "Shares": h["shares"], "Avg Cost ($)": round(h["avg_cost"], 4)}
+        {"Ticker": tk, "Shares": h["shares"], "Avg Cost ($)": round(h["avg_cost"], 4),
+         "Asset Type": _at.ASSET_TYPE_ETF if tk in etf_tickers else _at.ASSET_TYPE_STOCK}
         for tk, h in holdings.items()
     ]
-    holdings_df = pd.DataFrame(holdings_list, columns=["Ticker", "Shares", "Avg Cost ($)"])
+    holdings_df = pd.DataFrame(
+        holdings_list, columns=["Ticker", "Shares", "Avg Cost ($)", "Asset Type"])
 
     return {
         "holdings_df":              holdings_df,
@@ -4760,13 +4808,21 @@ def save_exit_signals_batch(signals: list[dict]) -> bool:
         types   = sorted({str(s["signal_type"]) for s in _safe_signals if s.get("signal_type")})
         if tickers and dates and types:
             cols = "ticker,signal_date,signal_type," + ",".join(_EXIT_SIGNAL_NULLABLE_COLS)
-            existing_rows = (
-                _client().table("exit_signals").select(cols)
-                .in_("ticker", tickers)
-                .in_("signal_date", dates)
-                .in_("signal_type", types)
-                .execute()
-            ).data or []
+            # Paged (B3 C1, TrPage f/u): an unpaged select is silently capped at
+            # PostgREST's row limit. A page failure lands in the except below.
+            def _build_existing():
+                return (
+                    _client().table("exit_signals").select(cols)
+                    .in_("ticker", tickers)
+                    .in_("signal_date", dates)
+                    .in_("signal_type", types)
+                    .order("ticker").order("signal_date").order("signal_type")
+                )
+
+            existing_rows = _read_all_pages(
+                _build_existing, _EXIT_SIGNALS_PAGE_SIZE,
+                dedupe_key=("ticker", "signal_date", "signal_type"),
+            )
             existing_by_key = {
                 (r.get("ticker"), str(r.get("signal_date")), r.get("signal_type")): r
                 for r in existing_rows
@@ -5465,10 +5521,16 @@ def load_unmatured_model_predictions(model_name: str | None = None) -> "pd.DataF
     if not has_db():
         return None
     try:
-        q = _client().table("model_predictions").select("*").is_("realized_value", "null")
-        if model_name:
-            q = q.eq("model_name", model_name)
-        rows = q.execute().data
+        # Paged (B3 C1, TrPage f/u): PostgREST silently caps an unpaginated select
+        # at its server-side row limit; see _RECOMMENDATIONS_PAGE_SIZE's docstring.
+        # Ordered by the primary key so the page boundaries are deterministic.
+        def _build():
+            q = _client().table("model_predictions").select("*").is_("realized_value", "null")
+            if model_name:
+                q = q.eq("model_name", model_name)
+            return q.order("id")
+
+        rows = _read_all_pages(_build, _MODEL_PREDICTIONS_PAGE_SIZE, dedupe_key="id")
         return pd.DataFrame(rows) if rows else pd.DataFrame(columns=_MODEL_PREDICTIONS_COLS)
     except Exception:
         return None
@@ -7663,10 +7725,11 @@ def mark_snaptrade_pending_import_logged(pending_id) -> bool:
     if not has_db():
         return False
     try:
-        _client().table("snaptrade_pending_imports").update(
+        res = _client().table("snaptrade_pending_imports").update(
             {"status": "logged"}
         ).eq("id", pending_id).execute()
-        return True
+        # a 0-row update (the id matched no row) is not a write
+        return bool(getattr(res, "data", None))
     except Exception:
         return False
 
@@ -7732,10 +7795,11 @@ def dismiss_snaptrade_pending_import(pending_id) -> bool:
     if not has_db():
         return False
     try:
-        _client().table("snaptrade_pending_imports").update(
+        res = _client().table("snaptrade_pending_imports").update(
             {"status": "dismissed"}
         ).eq("id", pending_id).execute()
-        return True
+        # a 0-row update (the id matched no row) is not a write
+        return bool(getattr(res, "data", None))
     except Exception:
         return False
 

@@ -158,19 +158,14 @@ def test_save_trade_missing_decision_context_column_degrades_and_retries():
     assert ok is True and not isinstance(ok, tuple) and not isinstance(ok, dict)
 
 
-def test_save_trade_missing_fill_time_typed_column_retry_drops_every_optional_column():
-    """RecTime: the retry after an error naming `fill_time_typed` is DROP-ALL,
-    not drop-the-named-column. db.py strips every optional column present in the
-    record (`_to_drop = {c for c in _optional if c in record}`), so the trade is
-    saved but loses `broker_txn_id` (Tier-1 dedup / broker link) and
-    `idempotency_key` (double-submit guard) along with `fill_time_typed`.
-
-    This pins TODAY's behaviour on purpose. It is why the DDL
-    `docs/sql/trades-fill-time-typed.sql` must be applied BEFORE any writer
-    sends the field (plan docs/plans/fill-time-typed.md S1, C2). The latent class
-    has its own follow-up (drop only the named column); when that ships this
-    test must change deliberately, to assert broker_txn_id and idempotency_key
-    SURVIVE."""
+def test_save_trade_missing_fill_time_typed_column_retry_drops_only_the_named_column():
+    """B3 C1 (SaveTradeKeylessRetry): the retry after an error naming
+    `fill_time_typed` drops ONLY that column. `broker_txn_id` (Tier-1 dedup /
+    broker link), `idempotency_key` (double-submit guard) and `asset_type` survive,
+    so a schema-cache miss on one additive column can never insert a keyless twin.
+    (Before B3 C1 the retry dropped every optional column present; the DDL
+    `docs/sql/trades-fill-time-typed.sql` is still applied before any writer sends
+    the field, plan docs/plans/fill-time-typed.md S1, C2.)"""
     exc = Exception("Could not find the 'fill_time_typed' column of 'trades' in the schema cache")
     fake = _FakeClient(raise_exc=exc, raise_on_call=1)
     import stock_analyzer.db as _db_mod
@@ -184,11 +179,10 @@ def test_save_trade_missing_fill_time_typed_column_retry_drops_every_optional_co
         _db_mod._CLIENT = None
     assert ok is True
     assert len(fake.calls) == 2
-    for col in ("fill_time_typed", "broker_txn_id", "idempotency_key", "asset_type"):
-        assert col in fake.calls[0]                   # first attempt carried it
-        assert col not in fake.calls[1]               # drop-all: all four gone
-    assert fake.calls[1] == {"ticker": "AAPL", "action": "BUY", "shares": 1.0,
-                             "price": 10.0}
+    assert "fill_time_typed" in fake.calls[0]         # first attempt carried it
+    assert fake.calls[1] == {k: v for k, v in record.items() if k != "fill_time_typed"}
+    for col in ("broker_txn_id", "idempotency_key", "asset_type"):
+        assert col in fake.calls[1]                   # the keys and asset_type SURVIVE
 
 
 def test_save_trade_keeps_fill_time_typed_when_the_column_exists():

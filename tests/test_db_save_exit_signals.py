@@ -32,9 +32,17 @@ class _FakeSelectBuilder:
     def __init__(self, store):
         self._store = store
         self._filters: dict[str, set] = {}
+        self._range = None
 
     def in_(self, col, values):
         self._filters[col] = {str(v) for v in values}
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
         return self
 
     def execute(self):
@@ -42,6 +50,8 @@ class _FakeSelectBuilder:
         for row in self._store.values():
             if all(str(row.get(col)) in vals for col, vals in self._filters.items()):
                 rows.append(dict(row))
+        if self._range is not None:      # B3 C1: the pre-read is paged
+            rows = rows[self._range[0]:self._range[1] + 1]
         return _FakeExecResult(rows)
 
 

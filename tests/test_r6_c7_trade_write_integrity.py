@@ -139,7 +139,8 @@ def test_optional_column_retry_still_works_and_is_saved():
     rec = dict(_REC, fill_time_typed=False)
     assert _run(fake, rec) == "saved"
     assert len(fake.calls) == 2
-    assert "broker_txn_id" not in fake.calls[1]      # drop-all, as before
+    assert "broker_txn_id" in fake.calls[1]          # B3 C1: drops only the named column
+    assert "fill_time_typed" not in fake.calls[1]
 
 
 def test_retry_that_also_fails_is_failed():

@@ -60,11 +60,21 @@ class _FakeSelectBuilder:
     path (Opus review, 2026-10-02 confirmation pass)."""
     def __init__(self, existing_rows):
         self._existing_rows = existing_rows
+        self._range = None
 
     def in_(self, col, values):
         return self
 
+    def order(self, *_a, **_k):
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
+
     def execute(self):
+        if self._range is not None:      # B3 C1: the pre-read is paged
+            return _FakeExecResult(self._existing_rows[self._range[0]:self._range[1] + 1])
         return _FakeExecResult(self._existing_rows)
 
 

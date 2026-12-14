@@ -220,15 +220,25 @@ class _Res:
 
 class _Sel:
     def __init__(self, store):
-        self._store, self._f = store, {}
+        self._store, self._f, self._range = store, {}, None
 
     def in_(self, col, values):
         self._f[col] = {str(v) for v in values}
         return self
 
+    def order(self, *_a, **_k):
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
+
     def execute(self):
-        return _Res([dict(r) for r in self._store.values()
-                     if all(str(r.get(c)) in v for c, v in self._f.items())])
+        rows = [dict(r) for r in self._store.values()
+                if all(str(r.get(c)) in v for c, v in self._f.items())]
+        if self._range is not None:      # B3 C1: the pre-read is paged
+            rows = rows[self._range[0]:self._range[1] + 1]
+        return _Res(rows)
 
 
 class _Up:

@@ -272,7 +272,8 @@ def _adapt_sector_exposure(data_bundle: dict) -> dict:
     portfolio by sector?") could only answer by POSITION COUNT, because no
     toolbox function surfaced a per-position market value or weight
     (recalculate_from_trades's holdings_df is deliberately just
-    [Ticker, Shares, Avg Cost ($)] -- market value/weight is out of scope for
+    [Ticker, Shares, Avg Cost ($)], plus Asset Type since 2026-12-13 (B3 C1,
+    RbAsset) -- market value/weight is out of scope for
     what that function exists to fix). Reuses portfolio_qa.sector_composition()
     verbatim (itself a thin, already-reviewed wrapper around
     portfolio.sector_exposure()) rather than re-deriving the sum/pct math --

@@ -90,6 +90,12 @@ class _Q:
             self._op[2][col] = val
         return self
 
+    def order(self, *_a, **_k):      # B3 C1: save_exit_signals_batch's pre-read is paged
+        return self
+
+    def range(self, *_a, **_k):
+        return self
+
     def in_(self, col, vals):
         if isinstance(self._op, list):
             self._op[2]["not_in:" + col] = list(vals)
