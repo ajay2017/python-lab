@@ -1411,6 +1411,19 @@ def test_ticker_sectors_2026_09_23_discovery_universe_gap_closed():
         )
 
 
+def test_ticker_sectors_csgp_curated_real_estate():
+    """CsgpUncurated (2026-12-13): held CSGP had no curated sector, so the
+    weekly data-quality email flagged it and its sector came from the
+    provider fallback. Owner 2026-12-13: Real Estate. Pinned so a later edit
+    can't drop it silently."""
+    from stock_analyzer.portfolio import TICKER_SECTORS, resolve_sector
+
+    assert TICKER_SECTORS.get("CSGP") == "Real Estate"
+    assert resolve_sector("CSGP") == "Real Estate"
+    # Curated wins over a provider label that disagrees.
+    assert resolve_sector("CSGP", "Technology") == "Real Estate"
+
+
 # ─── Discovery-universe macro-gate coverage — RETIRED 2026-09-01 ────────────
 # `DISCOVERY_UNIVERSE`, the module-level dict these content checks (curated-
 # sector coverage / macro-rate-known values / the specific removals-and-

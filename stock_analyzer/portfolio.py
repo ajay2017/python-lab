@@ -251,6 +251,11 @@ TICKER_SECTORS = {
     # discovery_universe gap.
     "CEG": "Utilities", "VST": "Utilities",
     "AMT": "Real Estate", "PLD": "Real Estate", "EQIX": "Real Estate", "O": "Real Estate", "SPG": "Real Estate",
+    # CSGP added 2026-12-13 (register row CsgpUncurated): held, but flagged by
+    # the Sat 2026-12-12 weekly data-quality email as missing here, so its
+    # sector came from the provider fallback. Owner 2026-12-13: Real Estate
+    # (CoStar runs property data and marketplaces; it is not a REIT).
+    "CSGP": "Real Estate",
     # DE/EMR/ETN/FDX/HON/ITW/MMM/PH/PWR/UNP/UPS added 2026-09-23 (Phase 3 C3):
     # all 11 sit in discovery_universe with no entry here, same raw-GICS-
     # shadow class as the fixes above -- classified alongside CAT/GE/GEV.
