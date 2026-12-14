@@ -615,5 +615,6 @@ def test_not_yet_flash_wording():
 def test_apply_adds_the_not_yet_line_only_for_a_ticker_with_an_unadjusted_stop():
     b = _apply_block()
     i = b.index("elif _manual_stop_split.stop_awaiting_split(")
-    assert b.index("if _sp_ms_wv:") < i < b.index('st.session_state["_split_apply_flash"]')
+    # B3 C1 added refusal flashes earlier in the Apply block: anchor on the success flash set
+    assert b.index("if _sp_ms_wv:") < i < b.index('st.session_state["_split_apply_flash"] = _sp_flash')
     assert "not_yet_flash(_sp[\"ticker\"])" in b[i:] and '_sp.get("split_date")' in b[i:i + 200]

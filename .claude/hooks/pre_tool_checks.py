@@ -1407,6 +1407,10 @@ _GATE_FILES = {
     "stock_analyzer/breach_retime.py",
     # Added 2026-12-09 (R5 C4, SplitDetectorTwoPaths): the split decision withholds deterioration calls and offers Apply.
     "stock_analyzer/split_detector.py",
+    # Added 2026-12-14 (B3 C1, SplitBrokerAdjusted + SplitRowRedated): reads an applied split by
+    # ratio, not by SPLIT-row date, and guards Apply; a wrong call re-flags an applied split (a
+    # second halving) or hides a real one behind a false "already applied".
+    "stock_analyzer/split_basis.py",
     # Added 2026-12-10 (R5 C9, ManualStopSplit): re-reads a manual stop set before a stock split
     # in today's share prices on every surface; a wrong call shows a false breach (a pre-split
     # stop twice too high) or cuts a stop that was typed after the split.

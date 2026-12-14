@@ -1583,6 +1583,11 @@ SPLIT_DETECT_MAX_ADJ_DISTANCE = 0.60  # adjusted cost must land within this frac
 # it gates no buy, sell or size. 1.5 reads as 3:2 / 2:3.
 SPLIT_PREVIEW_RATIO_REL_TOL = 0.005   # relative rounding tolerance when matching a ratio
 SPLIT_PREVIEW_FACTORS = (1.5, 2, 3, 4, 5, 10, 20)  # split factors the preview recognises
+# B3 C1 (owner 2026-12-14): `split_basis.by_ticker` trusts a journal SPLIT row's ratio only when
+# its share count agrees with (shares before x cost ratio) within max(this floor, 
+# SPLIT_PREVIEW_RATIO_REL_TOL x shares); Apply rounds shares to 2 places. A disagreeing row sends
+# the split check back to the old date rule. Data-integrity tuning: gates no buy, sell or size.
+SPLIT_BASIS_SHARE_AGREE_FLOOR_SH = 0.01   # shares
 
 # Max fundamentals age (days) allowed for a new-position recommendation.
 # Older fundamentals can make a deteriorating ticker appear composite-healthy.

@@ -100,6 +100,7 @@ from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / ma
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
+from stock_analyzer import split_basis as _split_basis   # B3 C1: ratio basis + the Apply guard
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
@@ -7606,13 +7607,57 @@ if page == "🏠 Home":
                     "wasn't already applied. Apply is off until the journal can be read; the "
                     "flag still holds back this name's Watch / Trim / Exit calls."
                 )
+            # B3 C1 (SplitBrokerAdjusted): the Apply guard, decided in `split_basis.apply_guard`
+            # from FRESH reads (holdings, the strict journal, the broker snapshot); a failed
+            # read is None, which the guard treats as unreadable (never as "clear"). Computed
+            # every run so a refusal shows as a caption, not only on click.
+            try:
+                _sp_hold = _split_basis.holdings_row(db.load_holdings_or_none(), _sp["ticker"])
+            except Exception:
+                _sp_hold = None
+            _sp_gj = _budget_strict_trades()
+            _sp_gb = _split_basis.by_ticker(_sp_gj)
+            try:
+                _sp_brk = _cached_broker_snapshot()   # the one 120 s snapshot read (U7 C3)
+            except Exception:
+                _sp_brk = None
+            _sp_guard = _split_basis.apply_guard(
+                _sp, _sp_hold,
+                _sp_gb.get(str(_sp["ticker"]).strip().upper()) if _sp_gb is not None else None,
+                _sp_brk, journal_unreadable=(_sp_journal_unread or _sp_gb is None))
+            if _sp_guard["refuse"] and not _sp_journal_unread:
+                st.caption(_sp_guard["refuse"])
+            _sp_ticked = True
+            if _sp_guard["tick"]:
+                _sp_ticked = st.checkbox(_sp_guard["tick"], key=f"_sp_tick_{_sp_key}")
             _sp_c1, _sp_c2, _sp_c3 = st.columns([2, 2, 8])
             with _sp_c1:
                 if st.button(f"✅ Apply Adjustment", key=f"_sp_apply_{_sp_key}",
                              type="primary", width="stretch",
                              disabled=(st.session_state.get("_readonly", False)
+                                       or bool(_sp_guard["refuse"])
+                                       or not _sp_ticked
                                        or _sp_journal_unread),
                              help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else None):
+                    # re-check on the click with a fresh holdings read: the card may be stale
+                    try:
+                        _sp_hold_now = _split_basis.holdings_row(
+                            db.load_holdings_or_none(), _sp["ticker"])
+                    except Exception:
+                        _sp_hold_now = None
+                    _sp_guard_now = _split_basis.apply_guard(
+                        _sp, _sp_hold_now,
+                        _sp_gb.get(str(_sp["ticker"]).strip().upper()) if _sp_gb is not None else None,
+                        _sp_brk, journal_unreadable=(_sp_journal_unread or _sp_gb is None))
+                    if _sp_guard_now["refuse"]:
+                        st.session_state["_split_apply_flash"] = [
+                            ("warning", f"{_sp['ticker']} was not adjusted. {_sp_guard_now['refuse']}")]
+                        st.rerun()
+                    if _sp_guard_now["tick"] and not _sp_ticked:
+                        st.session_state["_split_apply_flash"] = [
+                            ("warning", f"{_sp['ticker']} was not adjusted. {_sp_guard_now['tick']} "
+                                        "Tick the box, then press Apply again.")]
+                        st.rerun()
                     _hdf = st.session_state.holdings_df.copy()
                     _mask = _hdf["Ticker"] == _sp["ticker"]
                     _hdf.loc[_mask, "Shares"]      = _sp["adj_shares"]

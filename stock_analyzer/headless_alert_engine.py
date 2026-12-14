@@ -38,6 +38,7 @@ from stock_analyzer import regime_read
 from stock_analyzer import young_coverage
 from stock_analyzer import benchmark_age
 from stock_analyzer import split_detector
+from stock_analyzer import split_basis   # B3 C1: an applied split is read by ratio, not by SPLIT-row date
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import stop_breach_text as _stop_breach_text
 from stock_analyzer import stop_breach_timing as _stop_breach_timing
@@ -158,7 +159,8 @@ def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
     picks Brief, made once in `_build_context` (the Home banner makes the same call
     through `split_detector.detect_portfolio_splits`). `rows` = (ticker, shares,
     avg_cost, price); `trades_strict` is the STRICT journal (None = unreadable, which
-    keeps the journal-blind rule). Each name is checked on its own: a failure appends
+    keeps the journal-blind rule). B3 C1: an applied split is read by RATIO
+    (`split_basis.by_ticker`), the same rule Home uses, with the C4 date rule as fallback. Each name is checked on its own: a failure appends
     `split check failed for T: ...` to `errors` and never raises.
 
     Accepted fail-direction, not an oversight: `detect_split_adjustment`'s own
@@ -167,6 +169,7 @@ def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
     day (observable via api_health / Data Health).
     """
     through = split_detector.recorded_through_by_ticker(trades_strict)
+    bases = split_basis.by_ticker(trades_strict)
     flagged: set[str] = set()
     for t, shares, avg, price in rows:
         if not t or shares <= 0 or avg <= 0 or price <= 0:
@@ -174,7 +177,9 @@ def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
         try:
             adj = split_detector.detect_split_adjustment(
                 t, shares, avg, price,
-                recorded_through=(through.get(t) if through is not None else None))
+                recorded_through=(through.get(t) if through is not None else None),
+                basis=(bases.get(t) if bases is not None else None),
+                basis_known=bases is not None)
             if adj is not None:
                 flagged.add(t)
         except Exception as e:

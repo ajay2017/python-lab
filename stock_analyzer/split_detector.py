@@ -22,6 +22,14 @@ so everything up to that row's date is already in the holding. Without it the
 detector re-flagged an applied split after any later 35-69% fall from the new cost.
 An unreadable journal passes None and keeps the journal-blind rule (it withholds
 more, never less).
+
+Ratio basis (B3 C1, SplitBrokerAdjusted + SplitRowRedated): a SPLIT row is stamped with
+the Apply moment, not the ex-date, so the date rule alone re-flagged an applied split once
+the row was redated, the Yahoo ex-date moved, or the journal was rebaselined. With
+`basis_known=True` the in-scope splits come from `split_basis.pending` (does the journal's
+replay already hold the Yahoo splits' ratio since the position began?), which falls back to
+the date rule whenever the journal is inconsistent. `split_basis` is imported inside the
+functions that use it (it imports this module).
 """
 
 import math as _math
@@ -29,7 +37,7 @@ from fractions import Fraction as _Fraction
 
 import pandas as _pd
 import yfinance as _yf
-from datetime import datetime as _datetime
+from datetime import datetime as _datetime, timedelta as _timedelta
 import pytz as _pytz
 
 from stock_analyzer import trade_time as _trade_time
@@ -178,13 +186,18 @@ def detect_split_adjustment(
     *,
     splits: _pd.Series | None = None,
     recorded_through=None,
+    basis=None,
+    basis_known: bool = False,
 ) -> dict | None:
     """
     Returns a split adjustment dict if an unaccounted split is detected, else None.
 
     `splits` (injectable, tests / callers that already hold the history) replaces the
     Yahoo fetch; `recorded_through` is the ET date of the latest journal SPLIT row for
-    this ticker (see the module docstring): only splits dated after it count.
+    this ticker (see the module docstring): only splits dated after it count. With
+    `basis_known=True` the splits that count are `split_basis.pending(basis, splits)`
+    instead (`basis` = this ticker's `split_basis.by_ticker` entry, None = none; the
+    `recorded_through` date is then only the fallback for a name with no basis).
 
     Keys in returned dict
     ---------------------
@@ -204,7 +217,24 @@ def detect_split_adjustment(
 
     if splits is None:
         splits = fetch_splits(ticker, lookback_days)
-    splits = splits_after(splits, recorded_through)
+    if basis_known:
+        from stock_analyzer import split_basis as _split_basis
+        if _split_basis.holdings_match_journal(stored_shares, basis):
+            # `fetch_splits` keeps only the last `lookback_days` of Yahoo history; a position
+            # that began at or before that window's start may hold applied splits Yahoo no
+            # longer shows, so `pending` falls back to the date rule for it (injected splits
+            # are held to the same window). Today's date, not the fetch moment, so the
+            # boundary errs toward the fallback.
+            splits = _split_basis.pending(
+                basis, splits, fallback_through=recorded_through,
+                window_start=_today_et() - _timedelta(days=lookback_days))
+        else:
+            # the holdings disagree with the journal's replay (e.g. a SPLIT row redated
+            # before the ex-date while the holdings were never adjusted): the replay is not
+            # a basis for this name, so today's date rule decides
+            splits = splits_after(splits, recorded_through)
+    else:
+        splits = splits_after(splits, recorded_through)
     if splits.empty:
         return None
 
@@ -270,8 +300,9 @@ def detect_portfolio_splits(
     dismissed    : set of keys (f"{ticker}_{split_date}") to skip
     lookback_days: how far back to check yfinance splits
     trades_df    : the STRICT trade journal (None = unreadable). Its SPLIT rows say which
-                   splits the owner already applied (`recorded_through_by_ticker`); None
-                   keeps the journal-blind rule.
+                   splits the owner already applied: `split_basis.by_ticker` reads them by
+                   RATIO (B3 C1), with `recorded_through_by_ticker` as the fallback date
+                   rule; None keeps the journal-blind rule.
 
     Returns list of adjustment dicts, excluding already dismissed splits.
     """
@@ -281,6 +312,8 @@ def detect_portfolio_splits(
     dismissed = dismissed or set()
     results   = []
     through   = recorded_through_by_ticker(trades_df)
+    from stock_analyzer import split_basis as _split_basis
+    bases     = _split_basis.by_ticker(trades_df)
 
     for _, row in holdings_df.iterrows():
         ticker     = str(row.get("Ticker", ""))
@@ -291,10 +324,12 @@ def detect_portfolio_splits(
         if not ticker or shares <= 0 or avg_cost <= 0 or curr_price <= 0:
             continue
 
+        tk_up = ticker.strip().upper()
         adj = detect_split_adjustment(
             ticker, shares, avg_cost, curr_price, lookback_days,
-            recorded_through=(through.get(ticker.strip().upper())
-                              if through is not None else None))
+            recorded_through=(through.get(tk_up) if through is not None else None),
+            basis=(bases.get(tk_up) if bases is not None else None),
+            basis_known=bases is not None)
         if adj is None:
             continue
 
