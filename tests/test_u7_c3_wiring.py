@@ -61,15 +61,21 @@ def _assign_target_of(call):
 
 # ---------------------------------------------------------------- the helper
 def test_resolve_net_capital_is_called_exactly_three_times():
-    calls = _calls(_TREE, "resolve_net_capital")
+    # LenientCashReaders: the two awareness siblings now go through
+    # account_cash_state.resolve_basis (a strict read; a failed read is "unread"), which
+    # wraps margin.resolve_net_capital; so app.py calls it once (the helper) and
+    # resolve_basis twice.
+    calls = _calls(_TREE, "resolve_net_capital") + _calls(_TREE, "resolve_basis")
     assert len(calls) == 3
+    assert len(_calls(_TREE, "resolve_net_capital")) == 1
+    assert len(_calls(_TREE, "resolve_basis")) == 2
     helper = _top_def("_effective_net_capital")
     inside = _calls(helper, "resolve_net_capital")
     assert len(inside) == 1
     outside = set()
     for n in ast.walk(_TREE):
         if (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
-                and _name(n.value) == "resolve_net_capital"
+                and _name(n.value) in ("resolve_net_capital", "resolve_basis")
                 and n.value not in inside):
             tgt = n.targets[0]
             assert isinstance(tgt, ast.Tuple)

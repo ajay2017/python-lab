@@ -21931,8 +21931,8 @@ elif page == "🔗 Risk Analysis":
                         # unrelated portfolio's beta the way a truly
                         # independent read might.
                         _bl_current_beta = _port_risk.get("beta")
-                        _bl_acct_cash = db.load_account_cash()
-                        _bl_net_cap, _bl_basis = _margin_mod.resolve_net_capital(
+                        _bl_acct_cash = db.load_account_cash_or_none()
+                        _bl_net_cap, _bl_basis = account_cash_state.resolve_basis(
                             total_val, _bl_acct_cash, ACCOUNT_CASH_STALE_DAYS, _now_et()
                         )
                         # Read off the rec's own trim math rather than
@@ -21962,6 +21962,8 @@ elif page == "🔗 Risk Analysis":
                                 "📐 Leverage impact of this trim withheld — your "
                                 f"account's cash balance is stale (> {ACCOUNT_CASH_STALE_DAYS}d old)."
                             )
+                        elif _bl_state == "unread":
+                            st.caption(account_cash_state.UNREAD_TRIM_CAPTION)
                         elif _bl_state == "called":
                             st.warning(
                                 "🚨 Your account shows a margin-call condition on file — "
@@ -22488,8 +22490,10 @@ elif page == "🔗 Risk Analysis":
         _rgt_cash_pct = None
         _rgt_cash_debit_msg = None
         _rgt_cash_stale = False
+        _rgt_cash_unread = False
         try:
-            _rgt_acct = db.load_account_cash()
+            _rgt_acct = db.load_account_cash_or_none()
+            _rgt_cash_unread = account_cash_state.state(_rgt_acct) == account_cash_state.UNREAD
             if _rgt_acct and _rgt_acct.get("cash_balance") is not None and total_val:
                 if _rgt_acct.get("updated_at"):
                     _rgt_cash_age_days = (
@@ -22511,6 +22515,7 @@ elif page == "🔗 Risk Analysis":
         except Exception:
             _rgt_cash_pct = None
             _rgt_cash_debit_msg = None
+            _rgt_cash_unread = True
 
         _rgt_gap = _rgt_mod.regime_position_gap(
             regime_id=_rgt_regime["regime"],
@@ -22548,6 +22553,9 @@ elif page == "🔗 Risk Analysis":
                     f"Cash balance on 💰 Account is stale (> {ACCOUNT_CASH_STALE_DAYS}d old) "
                     "— update it to see the cash-floor read"
                 )
+            elif _rgt_cash_unread:
+                st.metric("Cash % vs Regime Floor", "—")
+                st.caption(account_cash_state.UNREAD_CASH_FLOOR_CAPTION)
             else:
                 st.metric("Cash % vs Regime Floor", "—")
                 st.caption("Set your cash balance on 💰 Account to see the cash-floor read")
@@ -23699,11 +23707,13 @@ elif page == "🔗 Risk Analysis":
             try:
                 st.divider()
                 st.markdown("##### 📐 What a shock would do to your margin cushion")
-                _mg_acct = db.load_account_cash()
-                _mg_net_cap, _mg_basis = _margin_mod.resolve_net_capital(
+                _mg_acct = db.load_account_cash_or_none()
+                _mg_net_cap, _mg_basis = account_cash_state.resolve_basis(
                     total_val, _mg_acct, ACCOUNT_CASH_STALE_DAYS, _now_et()
                 )
-                if _mg_basis == "unlevered":
+                if _mg_basis == account_cash_state.UNREAD_BASIS:
+                    st.caption(account_cash_state.UNREAD_SHOCK_CAPTION)
+                elif _mg_basis == "unlevered":
                     st.caption(
                         "📐 No margin debit on file — this scenario replay has "
                         "nothing to model here; a price shock can't trigger a call "
@@ -54254,7 +54264,8 @@ elif page == "🎯 My Edge":
             # Using bare invested-equity here (the old bug) ignores a margin
             # debit entirely, inflating "gain" by the full margin balance and
             # then exploding further once annualized.
-            _me_acct_cash_row = _me_db.load_account_cash()
+            _me_acct_cash_row = _me_db.load_account_cash_or_none()
+            _me_cash_unread = account_cash_state.state(_me_acct_cash_row) == account_cash_state.UNREAD
             _me_cash   = float(_me_acct_cash_row["cash_balance"]) if _me_acct_cash_row else None
             _me_pf_df  = st.session_state.get("_last_port_df")
             _me_have_pf = _me_pf_df is not None and hasattr(_me_pf_df, "empty") and not _me_pf_df.empty
@@ -54266,7 +54277,10 @@ elif page == "🎯 My Edge":
                 # No cash tracked this session — fall back to equity-only, same
                 # as the Account page's own fallback when cash isn't set.
                 _me_port_val  = _me_equity or 0.0
-                _me_val_basis = "invested equity only — set cash on 💰 Account for the full basis"
+                _me_val_basis = (
+                    account_cash_state.UNREAD_DIETZ_BASIS if _me_cash_unread
+                    else "invested equity only — set cash on 💰 Account for the full basis"
+                )
 
             # Actual MWR (reuse account.money_weighted_return)
             _me_actual_mwr = _me_acct.money_weighted_return(

@@ -6608,9 +6608,12 @@ def save_account_cash(cash_balance: float, note: str | None = None) -> bool:
         return False
     try:
         from datetime import datetime, timezone
+        bal = float(cash_balance)
+        if not math.isfinite(bal):
+            return False  # NaN / inf would be written as garbage the strict loader rejects
         record = {
             "id":           1,
-            "cash_balance": float(cash_balance),
+            "cash_balance": bal,
             "note":         (str(note) if note else None),
             "updated_at":   datetime.now(timezone.utc).isoformat(),
         }

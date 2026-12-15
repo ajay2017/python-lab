@@ -50,7 +50,8 @@ without changing equity itself), so ANY add grows gross book against a fixed
 equity, and ANY trim/swap shrinks or holds it -- see the function's own
 "_LEVER_GROSS_BOOK_DELTA_SIGN" comment for the accounting reasoning. Never
 computes a ratio when the account's leverage state is unmeasured (basis
-"unlevered"/"stale") or in a margin call ("called") -- those three
+"unlevered"/"stale"), unknown because the cash read failed ("unread",
+LenientCashReaders 2026-12-15) or in a margin call ("called") -- those four
 non-`measured` states carry no fabricated `direction`.
 
 `rank_defensive_candidates` (added for the candidate-selection fix) replaces
@@ -362,7 +363,7 @@ def leverage_side_effect(
     footgun) -- the caller must resolve net_capital independently and pass
     it through explicitly.
 
-    Returns a dict with an explicit "state", one of FOUR -- never collapsing
+    Returns a dict with an explicit "state", one of FIVE -- never collapsing
     "no debt" into "can't tell" or vice versa (the house None-vs-empty
     sentinel discipline, applied to a leverage read):
       "not_levered" (basis == "unlevered")  -- no debit on file. A true,
@@ -373,6 +374,9 @@ def leverage_side_effect(
           on file is too old to trust. Genuinely different from
           "not_levered" -- there IS something to measure, it just can't be
           measured reliably right now. Distinct copy required at the caller.
+      "unread"      (basis == "unread")     -- the account-cash read failed;
+          whether a debit exists is unknown. Distinct copy at the caller,
+          never "not_levered".
       "called"      (basis == "called", net_capital <= 0) -- the worst state
           a levered book can be in. For kind="trim", this does NOT withhold
           the lever -- trimming reduces exposure, which is exactly the right
@@ -402,6 +406,8 @@ def leverage_side_effect(
         return {"state": "stale", "kind": kind}
     if basis == "called":
         return {"state": "called", "kind": kind}
+    if basis == "unread":
+        return {"state": "unread", "kind": kind}
     if basis != "levered":
         return {"state": "stale", "kind": kind}
 
