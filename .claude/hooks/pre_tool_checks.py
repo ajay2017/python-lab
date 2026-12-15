@@ -1417,6 +1417,16 @@ _GATE_FILES = {
     # the user to tighten a stop that is already at the price, hides a TRIM trigger, or reads
     # "hold" beside a fired exit commitment.
     "stock_analyzer/news_card_text.py",
+    # Added 2026-12-14 (B2 C2, MacroAff leg 2): the "Affected" wording on the macro cards and its
+    # re-read when a stop breach that counted as a sale at build recovers live (the pre-event
+    # trim's "Not T: ... sells all of it", the all-covered Watch); a wrong call keeps telling the
+    # user a recovered name is being sold, or re-lists a name that is still sold.
+    "stock_analyzer/macro_affected.py",
+    # Added 2026-12-14 (B2 C2, BetaTrimNearBookNoop): writes the rec_events `beta_trim` history row,
+    # which the signal-calibration readers score; it now shares the beta card's one pick
+    # (`beta_trim_size.pick`) and its no-change guard, so a wrong call records a trim the card
+    # never asked for, or none where it did.
+    "stock_analyzer/rec_events_capture.py",
     # Added 2026-12-10 (R5 C9, ManualStopSplit): re-reads a manual stop set before a stock split
     # in today's share prices on every surface; a wrong call shows a false breach (a pre-split
     # stop twice too high) or cuts a stop that was typed after the split.

@@ -34,9 +34,11 @@ instead, so the two pages can no longer drift apart.
 import pandas as pd
 
 from stock_analyzer import act_name_collapse
+from stock_analyzer import act_sell_cover
 from stock_analyzer import breach_recovery
 from stock_analyzer import breach_retime
 from stock_analyzer import decision_bucket
+from stock_analyzer import macro_affected
 from stock_analyzer.macro_release import refresh_macro_card
 from stock_analyzer.util import stop_recovery_state
 
@@ -201,6 +203,15 @@ def act_today_view(
         split2 = decision_bucket.split_defensive(aug["act"], aug["review"])
         active, _ = _demote(split2["act"])
         aware = split2["aware"]
+
+    # B2 C2 (MacroAff leg 2): the macro cards were worded at build, when a breach that has since
+    # recovered still counted as a sale. Re-read their "Affected" text and the pre-event trim's
+    # "Not T: ... sells all of it" against the post-demotion Act bucket. Wording only: the pick
+    # is never re-made mid-day (owner Q2, 2026-11-26). Nothing resolved = the build's text.
+    if resolved:
+        _vc = act_sell_cover.sell_cover_summary(active, [])
+        active = macro_affected.refresh_after_recovery(active, resolved, _vc)
+        aware = macro_affected.refresh_after_recovery(aware, resolved, _vc)
 
     # Same-day macro release passed -> swap the pre-release wording here, once,
     # for every consumer of the view (the Brief is memoized, so the build can't).

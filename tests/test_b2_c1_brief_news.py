@@ -714,10 +714,11 @@ def test_det_watch_is_a_news_only_key():
     assert "det_watch" in dbk._NEWS_ONLY_KEYS
 
 
-def test_synth_schema_ver_is_66_with_this_chunks_reason():
-    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ([^;]*);", _APP)
-    assert m and m.group(1) == "66"
-    assert "critical-news" in m.group(2) or "news" in m.group(2)
+def test_synth_schema_ver_is_67_and_keeps_this_chunks_reason_as_was_66():
+    # B2 C2 bumped 66 -> 67; this chunk's reason stays in the line under "was 66:"
+    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ([^;]*); was 66: ([^;]*);", _APP)
+    assert m and m.group(1) == "67"
+    assert "critical-news" in m.group(3) or "news" in m.group(3)
 
 
 def test_no_new_literal_threshold_in_news_card_text():

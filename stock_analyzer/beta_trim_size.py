@@ -1,13 +1,20 @@
-"""The sized beta trim: how much of ONE position the Tune-up beta card sells, and the
-portfolio beta that leaves.
+"""The beta trim: which ONE position the Tune-up beta card sells (`pick`), how much of it, and the
+portfolio beta that leaves (`size`).
 
 Pure; extracted from `risk_advisor.build_risk_advisor_recommendations` (R6 C3,
 RecEventsBetaTrimFraction) so the 🔧 beta card and the `rec_events` `beta_trim` history row
 read ONE sizing instead of two forks (the history row used to assume a flat 50% sale). The
-caller picks the position (the trim pick lives with its same-day-BUY and below-book walk) and
-passes in `cap_f` (`BETA_TRIM_MAX_FRACTION`) and `target` (`PORTFOLIO_BETA_ELEVATED`); no
+caller passes in `cap_f` (`BETA_TRIM_MAX_FRACTION`) and `target` (`PORTFOLIO_BETA_ELEVATED`); no
 threshold lives here except the 0.3 beta floor and the 0.999 book-fraction guard, which are
 call-site arithmetic carried over unchanged (not policy values).
+
+B2 C2 (BetaTrimNearBookNoop, owner option (b) 2026-12-09): the PICK is shared too. The card and the
+rec_events row used to walk the contributors in beta x weight order and take the first name above
+the book's beta, so a large name barely above the book (book 1.38, a big beta 1.39 name) beat a
+small, much higher-beta one and produced a trim that changes nothing ("1.38 -> 1.38"). `pick`
+ranks the names strictly above the book by weight x (beta - book beta) instead, then `shows_no_change`
+turns a trim whose shown drop is 0.00 into no trim at all (display precision, 2 dp: not a new
+threshold).
 
 BetaTrimOvershoot (owner decision 2026-12-04, option i): sell the smaller of `cap_f` of the
 position and the target-reaching amount, rounded UP to whole shares so it still reaches the
@@ -20,6 +27,58 @@ import math
 
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer.beta_repair import dollars_to_target_trim, expected_beta_after_trim
+
+
+def pick(contribs, book_beta, bought_today) -> dict:
+    """The name the beta trim lands on.
+
+    contribs      one dict per holding with a measured beta > 0 and a weight > 0: `ticker`,
+                  `beta` (the UNROUNDED beta), `weight` (percent of the book); optionally
+                  `value` (the rounded beta the card prints) and `market_value`
+    book_beta     the portfolio's beta, unrounded
+    bought_today  upper-cased tickers with a same-day BUY (never picked, listed instead)
+
+    Candidates are the names whose own beta is strictly above the book's (trimming one at or
+    below it would not lower the book's beta). They rank by weight x (beta - book beta), largest
+    first, then by higher beta, then by ticker, so one book always gets the same call. A
+    candidate bought today is skipped and listed in `excluded_recent` (only when it would
+    otherwise have been the pick: the walk stops at the first name that is not bought today).
+
+    Returns {"row": the picked contrib dict | None, "excluded_recent": [{ticker, value, weight,
+    market_value}], "n_at_or_below_book": how many contribs sit at or below the book's beta}."""
+    cands: list[dict] = []
+    n_at_or_below = 0
+    for c in contribs or []:
+        b = c.get("beta")
+        if b is None or not math.isfinite(b):
+            continue
+        if b <= book_beta:
+            n_at_or_below += 1
+        else:
+            cands.append(c)
+    cands.sort(key=lambda c: (-(c["weight"] * (c["beta"] - book_beta)), -c["beta"],
+                              str(c["ticker"])))
+    bought = {str(t).upper() for t in (bought_today or ())}
+    excluded: list[dict] = []
+    row = None
+    for c in cands:
+        if str(c["ticker"]).upper() in bought:
+            excluded.append({
+                "ticker": c["ticker"],
+                "value": c["value"] if "value" in c else round(c["beta"], 2),
+                "weight": c["weight"],
+                "market_value": c.get("market_value"),
+            })
+            continue
+        row = c
+        break
+    return {"row": row, "excluded_recent": excluded, "n_at_or_below_book": n_at_or_below}
+
+
+def shows_no_change(beta, new_beta) -> bool:
+    """True when the card's own shown drop is 0.00: the book beta and the beta after the sale
+    print the same at 2 dp. Display precision, not a threshold: such a trim is no trim."""
+    return f"{beta:.2f}" == f"{new_beta:.2f}"
 
 
 def size(

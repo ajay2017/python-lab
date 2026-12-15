@@ -255,37 +255,60 @@ def build_risk_advisor_recommendations(
             # to the next one instead of filtering a list; a name skipped
             # here is surfaced in beta_trim_excluded_recent, not silently
             # dropped, so a resulting "no trim today" is explained on-screen.
-            # R4 C1 (owner Q1 (a), 2026-12-06): the walk covers the WHOLE b*w-ranked
-            # list and picks a name only when its own beta is strictly above the
+            # R4 C1 (owner Q1 (a), 2026-12-06): the pick considers the WHOLE contributor
+            # list and takes a name only when its own beta is strictly above the
             # book's (unrounded both sides): trimming a name at or below the book
             # beta would not lower it (a lower-beta name leaves the rest of the
             # book weighted higher). A name that is at or below the book is skipped
             # without being listed; a bought-today name is listed only when it would
             # otherwise have been picked. `top_beta` stays the attribution top 3.
-            trim_ticker = None
-            trim_row = None
-            beta_trim_excluded_recent = []
-            for _cand in contribs:
-                if tr_map[_cand["ticker"]]["beta"] <= beta:
-                    continue
-                if _cand["ticker"].upper() in _bought_today:
-                    beta_trim_excluded_recent.append({
-                        "ticker":       _cand["ticker"],
-                        "value":        _cand["value"],
-                        "weight":       _cand["weight"],
-                        "market_value": _cand["market_value"],
-                    })
-                    continue
-                trim_ticker = _cand["ticker"]
-                trim_row = _cand
-                break
+            # B2 C2 (BetaTrimNearBookNoop, owner option (b) 2026-12-09): the names above the
+            # book rank by weight x (beta - book beta), not beta x weight, so a large name
+            # barely above the book no longer beats a small, much higher-beta one; the pick is
+            # `beta_trim_size.pick`, shared with the rec_events row.
+            _pick = _beta_trim_size.pick(
+                [{**_c, "beta": tr_map[_c["ticker"]]["beta"]} for _c in contribs],
+                beta, _bought_today)
+            trim_row = (None if _pick["row"] is None else
+                        {_c["ticker"]: _c for _c in contribs}[_pick["row"]["ticker"]])
+            trim_ticker = trim_row["ticker"] if trim_row is not None else None
+            beta_trim_excluded_recent = _pick["excluded_recent"]
+            _n_below_book = _pick["n_at_or_below_book"]
+
+            # Size the card's trim of the picked contributor: the smaller
+            # of BETA_TRIM_MAX_FRACTION of the position and the amount that reaches the target
+            # (BetaTrimOvershoot 2026-12-04), and the exact new portfolio beta after it:
+            # new_beta = (beta - w_i × b_i × f) / (1 - w_i × f)
+            # where w_i is weight as fraction and f is the sell fraction. All of it (the
+            # arithmetic in beta_repair.expected_beta_after_trim, the >0.999 guard, the 0.3
+            # floor, the to-target clamp) is beta_trim_size.size (R6 C3). The sizing runs here,
+            # before the no-trim text, so a trim whose shown drop is 0.00 can be dropped (B2 C2).
+            _sz = None
+            _noop_ticker = None
+            if trim_row is not None:
+                _sz = _beta_trim_size.size(
+                    beta, pv, target, tr_map[trim_ticker]["beta"], trim_row["market_value"],
+                    trim_row["weight"], tr_map[trim_ticker]["price"],
+                    tr_map[trim_ticker].get("shares"), BETA_TRIM_MAX_FRACTION,
+                )
+                if _beta_trim_size.shows_no_change(beta, _sz["new_beta"]):
+                    # "1.38 -> 1.38" changes nothing: no trim, said so (display precision)
+                    _noop_ticker = trim_ticker
+                    trim_row = None
+                    trim_ticker = None
+                    _sz = None
 
             # R4 C1: why there is no name to sell (only read when trim_row is None).
             # Every name above the book's beta was bought today -> the original line;
             # some were and the rest sit at or below it -> both reasons; none is above
             # the book's beta -> the "no name lowers it" line; no beta data at all -> "".
-            _n_below_book = sum(1 for _c in contribs if tr_map[_c["ticker"]]["beta"] <= beta)
-            if beta_trim_excluded_recent and _n_below_book == 0:
+            # B2 C2: the pick's own sale would change nothing at 2 dp -> the no-change line.
+            if _noop_ticker is not None:
+                _no_trim_text = (
+                    f"Trimming **{_noop_ticker}** (the largest excess beta by weight) moves "
+                    "portfolio beta by less than 0.01, so no trim is suggested. "
+                )
+            elif beta_trim_excluded_recent and _n_below_book == 0:
                 _no_trim_text = (
                     "Your highest-beta contributors were all bought today — "
                     "giving them a day to settle before suggesting a trim; "
@@ -306,13 +329,6 @@ def build_risk_advisor_recommendations(
             else:
                 _no_trim_text = ""
 
-            # Size the card's trim of the top (same-day-BUY-excluded) contributor: the smaller
-            # of BETA_TRIM_MAX_FRACTION of the position and the amount that reaches the target
-            # (BetaTrimOvershoot 2026-12-04), and the exact new portfolio beta after it:
-            # new_beta = (beta - w_i × b_i × f) / (1 - w_i × f)
-            # where w_i is weight as fraction and f is the sell fraction. All of it (the
-            # arithmetic in beta_repair.expected_beta_after_trim, the >0.999 guard, the 0.3
-            # floor, the to-target clamp) is beta_trim_size.size (R6 C3).
             if trim_row is not None:
                 _tb   = trim_row["value"]                       # position beta (rounded: labels)
                 _tb_raw = tr_map[trim_ticker]["beta"]           # unrounded: all the math below
@@ -321,11 +337,8 @@ def build_risk_advisor_recommendations(
                 # R6 C3 (RecEventsBetaTrimFraction): the sizing -- the target-reaching amount,
                 # the BetaTrimOvershoot to-target / capped choice on whole shares, the new beta
                 # (0.3 floor, >0.999 guard, to-target clamp) -- lives in beta_trim_size, shared
-                # with the rec_events beta_trim history row. This card only words it.
-                _sz = _beta_trim_size.size(
-                    beta, pv, target, _tb_raw, trim_row["market_value"], trim_row["weight"],
-                    tr_map[trim_ticker]["price"], tr_map[trim_ticker].get("shares"), _cap_f,
-                )
+                # with the rec_events beta_trim history row (`_sz`, computed above with the pick).
+                # This card only words it.
                 _full_trim_dollar = _sz["full_trim_dollar"]
                 _full_trim_within_position = _sz["full_trim_within_position"]
                 _full_trim_pct = _sz["full_trim_pct"]
@@ -429,6 +442,15 @@ def build_risk_advisor_recommendations(
                 "root_cause": (
                     f"Highest weighted-beta contributors: {top_names}. "
                     "High-beta names dominate the book, amplifying both rallies and corrections."
+                ) + (
+                    # B2 C2: the sold name is picked by weight x (beta - book beta), so it can sit
+                    # outside the attribution top 3 above: say which name and why.
+                    f" The trim falls on **{trim_ticker}** (β {trim_row['value']:.2f} · "
+                    f"{trim_row['weight']:.1f}% of portfolio), outside that top three, because it "
+                    "has the largest weight × (its beta − your portfolio's beta) among holdings "
+                    "above your portfolio's beta."
+                    if (trim_row is not None
+                        and trim_ticker not in [_x["ticker"] for _x in top_beta]) else ""
                 ),
                 "root_tickers": top_beta,
                 "beta_trim_excluded_recent": beta_trim_excluded_recent,
@@ -485,7 +507,8 @@ def build_risk_advisor_recommendations(
                     # (a trim exists tomorrow).
                     "A cash-funded add of a lower-beta name is the lever that lowers it: "
                     "it dilutes the book rather than removing a source."
-                    if (trim_ticker is None and not beta_trim_excluded_recent) else
+                    if ((trim_ticker is None and not beta_trim_excluded_recent)
+                        or _noop_ticker is not None) else
                     "A cash-funded add of a defensive name reaches the same target "
                     "only with substantially more new capital than a trim needs, "
                     "since it dilutes the book rather than removing the source of "

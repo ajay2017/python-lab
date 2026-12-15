@@ -118,6 +118,7 @@ from stock_analyzer import risk_off_pool
 from stock_analyzer import sell_card_owner
 from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import macro_trim_target
+from stock_analyzer import macro_affected   # B2 C2: the macro "Affected" wording, shared with act_today_view
 from stock_analyzer import held_trim_owner
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import act_trim_fold
@@ -4843,6 +4844,12 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         # itself raises, no trim is shown and the card says it couldn't be sized.
         _pick = None
         _pick_failed = False
+        # B2 C2 (MacroAff leg 2): the pieces of the card's wording `macro_affected.
+        # refresh_after_recovery` re-reads when a stop breach it counted as a sale recovers live.
+        _m_why_base = None
+        _m_skipped = None
+        _m_beside = ""
+        _m_all_covered = None
         if (not _is_broad and exposure_pct > MACRO_AFFECTED_TRIM_THRESHOLD_PCT
                 and not sector_rows.empty and portfolio_value > 0):
             try:
@@ -4950,6 +4957,11 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                           for _s in _pick["skipped_ahead"]]
                 _beside = act_sell_cover.beside_note(
                     _pick["beside"], weak_ticker, "pre-event trim")
+                _m_why_base = why
+                _m_skipped = [{"ticker": str(_s["ticker"]), "reason": _s["reason"],
+                               "trim_shares": _pick["sizes"].get(str(_s["ticker"]).strip().upper())}
+                              for _s in _pick["skipped_ahead"]]
+                _m_beside = _beside or ""
                 if _beside:
                     _extra.append(_beside)
                 if _extra:
@@ -4963,9 +4975,10 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "from_exposure": exposure_pct,
                 "threshold":     MACRO_AFFECTED_TRIM_THRESHOLD_PCT,
             }
-            why = macro_trim_target.all_covered_why(
-                exposure_pct,
-                _affected_text(sorted(str(t) for t in sector_rows["Ticker"])))
+            _m_names = sorted(str(t) for t in sector_rows["Ticker"])
+            why = macro_trim_target.all_covered_why(exposure_pct, _affected_text(_m_names))
+            _m_all_covered = {"exposure_pct": exposure_pct, "names": _m_names,
+                              "trim_shares": dict(_pick["sizes"])}
         elif _pick_failed:
             action = {
                 "type":          "WATCH",
@@ -4989,7 +5002,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "no pre-event trim warranted."
             )
 
-        items.append({
+        _macro_item = {
             "priority": "low",
             "icon":     "🌐",
             "ticker":   None,
@@ -5012,7 +5025,14 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             "_affected_all": list(ev.get("affected_tickers", [])),
             "_headline_head": f"{ev.get('event','Macro event')} in {days}d ({ev_date})",
             "_u6_event_date": str(ev_date),
-        })
+        }
+        if _m_why_base is not None:
+            _macro_item["_macro_why_base"] = _m_why_base
+            _macro_item["_macro_skipped"] = _m_skipped
+            _macro_item["_macro_beside"] = _m_beside
+        if _m_all_covered is not None:
+            _macro_item["_macro_all_covered"] = _m_all_covered
+        items.append(_macro_item)
 
     # U6: one Act trim per name. The sections above size independently, so one
     # name can carry several Act trims (or an Act trim beside a Watch that says
@@ -5090,16 +5110,9 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     return items
 
 
-_MACRO_AFFECTED_SHOWN = 5  # display cap only, not a decision threshold
-
-
-def _affected_text(names) -> str:
-    """Comma-joined names, capped for display, with a "+N more" tail when cut."""
-    names = list(names or [])
-    out = ", ".join(names[:_MACRO_AFFECTED_SHOWN])
-    if len(names) > _MACRO_AFFECTED_SHOWN:
-        out += f" +{len(names) - _MACRO_AFFECTED_SHOWN} more"
-    return out
+# B2 C2: the "Affected" text builders live in `macro_affected` (build and `act_today_view` share
+# one wording); these names stay for the call sites and tests that import them from here.
+_affected_text = macro_affected.affected_text
 
 
 _MACRO_TRIGGER_FALLBACK = (
@@ -5108,11 +5121,7 @@ _MACRO_TRIGGER_FALLBACK = (
 )
 
 
-def _left_out_clause(n: int) -> str:
-    """U6 clause naming how many affected names were left off a macro card."""
-    if n == 1:
-        return "(1 affected name with its own Act Today call not listed)"
-    return f"({n} affected names with their own Act Today calls not listed)"
+_left_out_clause = macro_affected.left_out_clause
 
 
 def _rewrite_macro_review_items(review: list[dict], reduced: set[str]) -> None:
@@ -5130,14 +5139,13 @@ def _rewrite_macro_review_items(review: list[dict], reduced: set[str]) -> None:
             continue  # "macro-sensitive" headline — nothing to filter
         _act = it.get("action")
         own = str(_act.get("trim_ticker", "")).upper() if isinstance(_act, dict) else ""
-        remaining = [t for t in affected_all
-                     if str(t).upper() == own or str(t).upper() not in reduced]
-        dropped = len(affected_all) - len(remaining)
-        text = (_affected_text(remaining) if remaining
-                else "names already carrying their own Act Today calls")
-        if remaining and dropped:
-            text += " " + _left_out_clause(dropped)
-        it["headline"] = f"{it['_headline_head']} · affected: {text}"
+        dropped = [t for t in affected_all
+                   if str(t).upper() != own and str(t).upper() in reduced]
+        # B2 C2: the names left off, kept so `act_today_view` can list one again when its
+        # breach recovers live (`macro_affected.refresh_after_recovery`).
+        it["_affected_dropped"] = dropped
+        it["headline"] = macro_affected.review_headline(
+            it["_headline_head"], affected_all, dropped)
 
 
 def _rewrite_macro_affected(act: list[dict], reduced: set[str],
@@ -5171,17 +5179,10 @@ def _rewrite_macro_affected(act: list[dict], reduced: set[str],
         affected_all = it.get("_affected_all", [])
         if not affected_all:
             continue  # broad-market card ("Affected: broad market.") — nothing to filter
-        remaining = [t for t in affected_all if str(t).upper() not in reduced]
+        dropped = [t for t in affected_all if str(t).upper() in reduced]
         category = it.get("_event_category", "Economic")
-        if remaining:
-            it["why"] = f"{category} release today. Affected: {_affected_text(remaining)}."
-            if len(remaining) < len(affected_all):
-                it["why"] += " " + _left_out_clause(len(affected_all) - len(remaining))
-        else:
-            it["why"] = (
-                f"{category} release today. "
-                "Other affected names already carry today's own Act Today calls."
-            )
+        it["_affected_dropped"] = dropped        # B2 C2: see `_rewrite_macro_review_items`
+        it["why"] = macro_affected.act_why(category, affected_all, dropped)
         # `_act_today()`'s consolidation step already synthesized `reason` from
         # the original (unfiltered) directive+why for back-compat consumers
         # (quick_research, premarket movers) — keep it in sync so it can't

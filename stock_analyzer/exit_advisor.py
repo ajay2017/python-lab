@@ -629,6 +629,29 @@ def market_risk_posture(fragility, *, risk_off, reasons=None, regime_state="meas
     }
 
 
+def risk_off_trim_clause(shares, trim_pct, trim_shares, ticker) -> str:
+    """The trim sentence of a risk-off card (B2 C2, RiskOffTrimPctVsShares).
+
+    The card sizes `trim_shares` = floor(shares x trim_pct / 100) whole shares, so the share
+    count can deliver less than the policy percentage (1 of 5 is 20%, not 25%). When the share
+    count delivers the policy percentage (both rounded to a whole percent) the text is as it
+    always was; when it delivers less, the clause states what the count really is. Under one
+    whole share (and a known share count) it is today's text plus "(under one whole share)";
+    with an unknown share count (0 / None) it is today's text alone. The sizing is unchanged.
+    Home and the 08:00 email both read this card's `directive`."""
+    pct_txt = f"{trim_pct:.0f}"
+    plural = "" if trim_shares == 1 else "s"
+    if trim_shares > 0:
+        delivered = round(trim_shares / shares * 100)
+        if delivered == round(trim_pct):
+            return f"Trim ≈{pct_txt}% ({trim_shares} share{plural}) of {ticker}"
+        return (f"Trim {trim_shares} share{plural} of {ticker} (≈{delivered}% of the position; "
+                f"a {pct_txt}% trim rounds down to whole shares)")
+    if shares and shares > 0:
+        return f"Trim ≈{pct_txt}% of {ticker} (under one whole share)"
+    return f"Trim ≈{pct_txt}% of {ticker}"
+
+
 def assess_risk_off_derisk(
     port_df,
     held_data,
@@ -726,10 +749,7 @@ def assess_risk_off_derisk(
             new_stop = c["price"] - stop_tighten_atr_mult * float(c["atr"])
             if new_stop > 0:
                 tighten_txt = f" — or, if you'd rather not sell into weakness, tighten the stop to ≈${new_stop:.2f}"
-        trim_clause = (
-            f"Trim ≈{trim_pct:.0f}% ({trim_shares} share{'s' if trim_shares != 1 else ''}) of {t}"
-            if trim_shares > 0 else f"Trim ≈{trim_pct:.0f}% of {t}"
-        )
+        trim_clause = risk_off_trim_clause(c["shares"], trim_pct, trim_shares, t)
         cards.append({
             "priority": "high",
             "icon": "🛡️",

@@ -75,15 +75,23 @@ def test_a_name_at_exactly_the_book_beta_is_skipped():
     assert _trim_ticker(_rec(rows, 1.38)) == "HIGHB"
 
 
-def test_a_name_at_the_book_beta_plus_a_hundredth_is_picked():
+def test_a_name_at_the_book_beta_plus_a_hundredth_is_a_candidate_but_ranks_by_its_excess():
+    # B2 C2 (owner option (b) 2026-12-09): ranked by weight x (beta - book beta), the small high-beta
+    # name (5 x 0.62) beats the large near-book one (40 x 0.01), which used to be picked first.
     rows = [_row("JUSTABOVE", 1.39, 40.0), _row("HIGHB", 2.0, 5.0)]
-    assert _trim_ticker(_rec(rows, 1.38)) == "JUSTABOVE"
+    assert _trim_ticker(_rec(rows, 1.38)) == "HIGHB"
+    # alone it is the pick, and a sale that shows 1.38 -> 1.38 is no trim (the no-change line)
+    rec = _rec([_row("JUSTABOVE", 1.39, 40.0), _row("LOWB", 1.0, 10.0)], 1.38)
+    assert _trim_ticker(rec) is None and rec["trim_shares"] is None
+    assert "Trimming **JUSTABOVE** (the largest excess beta by weight)" in rec["recommendation"]
 
 
 def test_the_comparison_uses_unrounded_betas():
     # 1.384 rounds to 1.38 (the displayed book beta) but is above an unrounded 1.3799
     rows = [_row("TENTHOU", 1.384, 40.0), _row("LOWB", 1.0, 10.0)]
-    assert _trim_ticker(_rec(rows, 1.3799)) == "TENTHOU"
+    rec = _rec(rows, 1.3799)          # TENTHOU is the pick (above the unrounded book) ...
+    assert "Trimming **TENTHOU** (the largest excess beta by weight)" in rec["recommendation"]
+    assert _NO_ELIGIBLE not in rec["recommendation"]        # ... not "no name is above it"
     # ... and a name whose unrounded beta is BELOW the book is skipped though it rounds equal
     rows = [_row("BELOW", 1.376, 40.0), _row("LOWB", 1.0, 10.0)]
     assert _trim_ticker(_rec(rows, 1.38)) is None

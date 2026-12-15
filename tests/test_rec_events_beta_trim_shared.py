@@ -86,7 +86,7 @@ def test_row_equals_the_card_over_the_branches(case):
     book = {
         "cap_inclusive": lambda: _book(1714.3, 10),
         "round_up": lambda: _book(2000.0, 10),
-        "unreachable": lambda: _book(100.0, 10),                    # target out of reach
+        "unreachable": lambda: _book(100.0, 80),                    # target out of reach
         "fractional": lambda: _book(1000.0, 12.5),
         "high_beta_book": lambda: _book(50.0, 800, pos_beta=2.4, beta=1.65),
     }[case]()
@@ -126,18 +126,19 @@ def test_unknown_shares_dear_share_falls_to_the_capped_trim_like_the_card():
 
 
 def test_sub_share_position_row_is_sized_by_weight_like_the_card():
-    card, row = _card_and_row(_book(100.0, 0.5))
+    # half a share at $50,000 (B2 C2: a sub-share trim too small to show a change is no trim)
+    card, row = _card_and_row(_book(50_000.0, 0.5))
     lv = card["beta_levers"]["trim"]
     assert card["trim_shares"] == 0
-    assert row["rec_dollars"] == lv["trim_dollars"] == 25.0         # 50 of market value x 0.5
+    assert row["rec_dollars"] == lv["trim_dollars"] == 12_500.0     # 25,000 of market value x 0.5
     assert row["metric_predicted_after"] == lv["new_beta_after"]
 
 
 def test_the_row_cap_is_the_constant_not_a_literal():
     # a priceless, unreachable-target book falls to the capped trim by weight: the cap share
     # of the position's value, whatever BETA_TRIM_MAX_FRACTION is
-    card, row = _card_and_row(_book(100.0, 10, price=0.0))
-    assert row["rec_dollars"] == round(1000.0 * BETA_TRIM_MAX_FRACTION)
+    card, row = _card_and_row(_book(100.0, 80, price=0.0))
+    assert row["rec_dollars"] == round(8000.0 * BETA_TRIM_MAX_FRACTION)
     assert row["rec_dollars"] == card["beta_levers"]["trim"]["trim_dollars"]
 
 

@@ -205,14 +205,23 @@ def test_beta_trim_none_when_no_name_is_above_the_book_beta():
 
 
 def test_beta_trim_picks_an_eligible_name_ranked_fourth_or_lower():
+    # B2 C2: D must show a change (beta 2.5, not 1.9: 1.80 -> 1.78)
     port_df, held = _beta_book([("A", 1.2, 30.0), ("B", 1.15, 25.0), ("C", 1.1, 20.0),
-                                ("D", 1.9, 6.0)])
+                                ("D", 2.5, 6.0)])
     row = rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE)
     assert row is not None and row["ticker"] == "D"
 
 
 def test_beta_trim_equal_to_the_book_beta_is_skipped_and_a_hundredth_above_is_picked():
+    # B2 C2: the name a hundredth above the book is still THE pick (`beta_trim_size.pick`), but
+    # its sale shows 1.80 -> 1.80, which is no trim, so it writes no row
+    from stock_analyzer import beta_trim_size
     port_df, held = _beta_book([("EQ", 1.8, 40.0), ("UP", 1.81, 5.0)])
+    contribs = [{"ticker": "EQ", "beta": 1.8, "weight": 40.0},
+                {"ticker": "UP", "beta": 1.81, "weight": 5.0}]
+    assert beta_trim_size.pick(contribs, 1.8, set())["row"]["ticker"] == "UP"
+    assert rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE) is None
+    port_df, held = _beta_book([("EQ", 1.8, 40.0), ("UP", 2.5, 5.0)])
     row = rec._build_beta_trim_row(port_df, {"beta": 1.8}, held, None, FIRED_DATE)
     assert row is not None and row["ticker"] == "UP"
     port_df, held = _beta_book([("EQ", 1.8, 40.0)])

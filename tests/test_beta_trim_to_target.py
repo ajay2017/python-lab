@@ -168,12 +168,14 @@ def test_the_cap_is_judged_on_whole_shares_not_on_dollars():
 # -- the target is out of reach / has no solution --------------------------------
 
 def test_target_unreachable_within_the_position_is_capped_with_the_needs_more_sentence():
-    rec = _rec(_row(100.0, 10))                       # D 8,571 > position 1,000
+    # B2 C2: a position too small to show a change (10 sh) is no trim any more, so this one is
+    # sized to show 1.36 -> 1.33
+    rec = _rec(_row(100.0, 80))                       # D 8,571 > position 8,000
     lv = rec["beta_levers"]["trim"]
     assert lv["within_position"] is False and lv["reaches_target"] is False
     assert lv["dollars_to_target"] > lv["market_value"]
-    assert rec["trim_shares"] == 5
-    assert rec["recommendation"].startswith("Sell ≈50% of **HIGH** (5 sh, ≈$500): ")
+    assert rec["trim_shares"] == 40
+    assert rec["recommendation"].startswith("Sell ≈50% of **HIGH** (40 sh, ≈$4,000): ")
     assert "needs more than HIGH alone can supply" in rec["recommendation"]
     assert "Trimming further" not in rec["recommendation"]
 
@@ -277,11 +279,13 @@ def test_unknown_share_count_beyond_the_cap_keeps_todays_floor():
 
 
 def test_a_sub_share_position_capped_still_sizes_no_trade():
-    rec = _rec(_row(500.0, 1))                        # one share: the target needs it all
+    # half a share at $50,000 (25% of the book): the cap floors to 0 whole shares (B2 C2: a
+    # sub-share position too small to show a change is no trim, so this one is large enough to)
+    rec = _rec(_row(50_000.0, 0.5))
     assert rec["trim_shares"] == 0 and isinstance(rec["trim_shares"], int)
     assert rec["beta_levers"]["trim"]["reaches_target"] is False
     # sub-share: no shares to price, so the old flat text from the constant
-    assert rec["recommendation"].startswith("Sell 50% of **HIGH** (≈$250): ")
+    assert rec["recommendation"].startswith("Sell 50% of **HIGH** (≈$12,500): ")
     assert rec["expected_outcome"].startswith("Trimming 50% of **HIGH** reduces")
 
 
@@ -355,10 +359,11 @@ def test_sell_pct_label_never_reads_zero():
 
 
 def test_a_to_target_sale_under_half_a_percent_reads_less_than_one_percent():
-    # book beta 1.301: the target needs $142.86 of a $40,000 position -> 3 sh of 800 (0.375%)
-    rec = _rec(_row(50.0, 800), beta=1.301)
-    assert rec["trim_shares"] == 3 and rec["beta_levers"]["trim"]["reaches_target"] is True
-    assert rec["recommendation"].startswith("Sell <1% of **HIGH** (3 sh, ≈$150): ")
+    # book beta 1.31, a beta-4.0 position of $80,000: the target needs $370.37 -> 8 sh of 1,600
+    # (0.5%); B2 C2: the card must show a change (1.31 -> 1.30), so the book sits 0.01 above it
+    rec = _rec(_row(50.0, 1600, beta=4.0), beta=1.31)
+    assert rec["trim_shares"] == 8 and rec["beta_levers"]["trim"]["reaches_target"] is True
+    assert rec["recommendation"].startswith("Sell <1% of **HIGH** (8 sh, ≈$400): ")
     assert rec["expected_outcome"].startswith("Trimming <1% of **HIGH** reduces")
     assert "≈0%" not in rec["recommendation"] and "≈0%" not in rec["expected_outcome"]
 

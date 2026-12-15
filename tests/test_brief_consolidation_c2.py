@@ -109,7 +109,8 @@ def test_assess_risk_off_cards_carry_the_directives_trim_shares():
     assert [c["ticker"] for c in cards] == ["AAA", "BBB", "CCC"]
     for c in cards:
         assert isinstance(c["trim_shares"], int)
-        m = re.search(r"\((\d+) share", c["directive"])
+        # B2 C2: "(2 shares)" or, when the count delivers less than the policy %, "Trim 2 shares of"
+        m = re.search(r"(\d+) shares?\b", c["directive"])
         assert m and int(m.group(1)) == c["trim_shares"]
 
 
@@ -120,7 +121,9 @@ def test_assess_trim_shares_zero_when_the_trim_rounds_to_nothing():
         port, _held(), fragility={"severity": "fragile"}, spy_trend_df=_SPY_DOWN,
         vix_level=14.0)
     assert cards and all(c["trim_shares"] == 0 for c in cards)
-    assert all("share" not in c["directive"].split("tighten")[0] for c in cards)
+    # B2 C2: a sub-share trim says so, and prints no share count
+    assert all("(under one whole share)" in c["directive"] for c in cards)
+    assert all(not re.search(r"\d+ shares?", c["directive"].split("tighten")[0]) for c in cards)
 
 
 def test_assess_excludes_only_what_the_caller_passes():

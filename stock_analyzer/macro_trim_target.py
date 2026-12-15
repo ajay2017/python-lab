@@ -11,9 +11,12 @@ at least as much of it as this trim would, and the card says so.
 
   size_trim(weight, price, portfolio_value) -> {"reduction_pp", "trim_dollars", "trim_shares"}
   pick(rows, act_cover, portfolio_value, exclude=()) -> {
-      "target", "sizing", "conviction_unmeasured", "skipped_ahead", "all_covered", "beside"}
+      "target", "sizing", "conviction_unmeasured", "skipped_ahead", "all_covered", "beside",
+      "sizes"}
   all_covered_why(exposure_pct, names)      -> str
   skipped_sentence(ticker, reason)          -> str
+  recovered_sentence(ticker, target)        -> str   (B2 C2: the passed-over name's breach recovered)
+  all_covered_after_recovery_why(exposure_pct, names, recovered) -> str   (same, all-covered WATCH)
 
 `rows` = the affected holdings, each {"ticker", "score", "score_available", "weight",
 "price"} (`score` None / NaN = withheld). `act_cover` = `act_sell_cover.sell_cover_summary(
@@ -99,14 +102,17 @@ def pick(rows, act_cover, portfolio_value, exclude=()) -> dict:
     """The row the macro trim lands on. See the module doc. Returns
     {"target": row | None, "sizing": dict | None, "conviction_unmeasured": bool,
      "skipped_ahead": [{"ticker", "reason": "exit" | "covers"}],
-     "all_covered": bool, "beside": "partial" | "unknown" | None}.
+     "all_covered": bool, "beside": "partial" | "unknown" | None,
+     "sizes": {TICKER: trim_shares}}.
 
     `all_covered` = nothing is left to trim (every row was passed over for cover or
     excluded) while rows exist. `skipped_ahead` = passed-over rows that would have ranked
     before the target, in rank order. `beside` = the target's own cover state when the
-    Act call sells it too but not enough to cover this trim."""
+    Act call sells it too but not enough to cover this trim. `sizes` = the whole-share trim of
+    every row not silently excluded (B2 C2: the Brief stores each passed-over name's size so
+    the view can re-read its cover after a stop breach recovers)."""
     out = {"target": None, "sizing": None, "conviction_unmeasured": False,
-           "skipped_ahead": [], "all_covered": False, "beside": None}
+           "skipped_ahead": [], "all_covered": False, "beside": None, "sizes": {}}
     rows = [r for r in (rows or []) if isinstance(r, dict) and _norm(r.get("ticker"))]
     if not rows or not _finite(portfolio_value) or float(portfolio_value) <= 0:
         return out
@@ -121,6 +127,7 @@ def pick(rows, act_cover, portfolio_value, exclude=()) -> dict:
         sz = size_trim(float(w) if _finite(w) else 0.0,
                        float(px) if _finite(px) else 0.0, float(portfolio_value))
         entry = act_sell_cover.cover_for(act_cover, t)
+        out["sizes"][t] = sz["trim_shares"]
         pool.append((r, sz, act_sell_cover.cover_state(entry, sz["trim_shares"]), entry))
     eligible = [p for p in pool if p[2] != act_sell_cover.STATE_COVERED]
     if not eligible:
@@ -177,3 +184,30 @@ def skipped_sentence(ticker, reason) -> str:
     if reason == REASON_EXIT:
         return f"Not {t}: today's Act Today call already sells all of it."
     return f"Not {t}: today's Act Today call already sells at least this much of it."
+
+
+def recovered_sentence(ticker, target) -> str:
+    """The passed-over name whose stop breach recovered live after the Brief was built: the
+    trim was picked while that breach still counted as a sale, and it is not re-picked mid-day
+    (owner Q2, 2026-11-26), so it stays where it was. Wording only; no figures."""
+    return (f"Not {ticker}: its stop-breach sale is off (the live price is back above the "
+            f"stop); this trim was picked before that and stays on {target}.")
+
+
+def all_covered_after_recovery_why(exposure_pct, names, recovered) -> str:
+    """The all-covered WATCH after a stop breach on one of its names recovered live: the build
+    said every affected holding already had a large enough Act sale; `recovered` (the names that
+    no longer have one) says so. `names` is one ready-made string or an iterable of tickers;
+    `recovered` an iterable of tickers. No trim is picked mid-day."""
+    text = names if isinstance(names, str) else ", ".join(str(n) for n in (names or []))
+    rec = [str(n) for n in (recovered or [])]
+    gone = ", ".join(rec)
+    verb = "it is" if len(rec) == 1 else "they are"
+    return (
+        f"Affected-sector exposure {exposure_pct:.1f}% > "
+        f"{MACRO_AFFECTED_TRIM_THRESHOLD_PCT:.0f}% trim threshold. When this was built every "
+        f"affected holding ({text}) already had a sale at least this large in today's Act Today "
+        f"call; since then the stop-breach sale on {gone} is off (the live price is back above "
+        f"the stop), so {verb} no longer covered. The pre-event trim is not picked mid-day, so "
+        "none is shown."
+    )

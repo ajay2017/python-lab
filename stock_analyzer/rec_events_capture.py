@@ -244,12 +244,13 @@ def _beta_tr_map(port_df, held_data: dict) -> "dict[str, dict]":
 def _build_beta_trim_row(
     port_df, port_risk, held_data, trades_df, fired_date: date,
 ) -> "dict | None":
-    """Reproduces risk_advisor.py's beta-card trim pick (R4 C1: walk ALL contributors
-    in b*w order; skip a name whose own beta is at or below the book's, unrounded;
-    skip a same-day BUY; pick the first remaining name), then the card's own sized trim
+    """Reproduces risk_advisor.py's beta-card trim (B2 C2: the pick is `beta_trim_size.pick`,
+    the ONE pick the card also calls: names strictly above the book's beta, unrounded, ranked by
+    weight x (beta - book beta), a same-day BUY skipped), then the card's own sized trim
     (`beta_trim_size.size`, shared with the card: the smaller of BETA_TRIM_MAX_FRACTION
     and the target-reaching whole-share sale; R6 C3) for the predicted new beta and the
-    whole-share dollars — WITHOUT importing risk_advisor.py.
+    whole-share dollars — WITHOUT importing risk_advisor.py. A trim whose shown drop is 0.00
+    (`beta_trim_size.shows_no_change`) is no trim, so no row, as on the card.
 
     Only fires when the live card itself would fire (beta > PORTFOLIO_
     BETA_ELEVATED, i.e. `beta_priority` HIGH/MEDIUM) and at least one
@@ -275,17 +276,9 @@ def _build_beta_trim_row(
             })
     if not contribs:
         return None
-    contribs.sort(key=lambda x: -x["_contrib"])
 
     bought_today = _bought_today_tickers(trades_df, fired_date)
-    trim_row = None
-    for c in contribs:
-        if c["beta"] <= beta:           # R4 C1: trimming it would not lower the book beta
-            continue
-        if c["ticker"].upper() in bought_today:
-            continue
-        trim_row = c
-        break
+    trim_row = beta_trim_size.pick(contribs, beta, bought_today)["row"]
     if trim_row is None:
         return None
 
@@ -300,6 +293,8 @@ def _build_beta_trim_row(
         beta, pv, PORTFOLIO_BETA_ELEVATED, trim_row["beta"], trim_row["market_value"],
         trim_row["weight"], trim_row["price"], trim_row["shares"], BETA_TRIM_MAX_FRACTION,
     )
+    if beta_trim_size.shows_no_change(beta, sz["new_beta"]):
+        return None                      # the card shows "no trim" for this book: no row
     new_beta = sz["new_beta"]
     trim_dollar = sz["trim_dollar"]
 

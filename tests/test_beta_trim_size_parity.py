@@ -47,18 +47,18 @@ GRID = {
     "one_share_over_the_cap": ([_row(1714.2, 10)], _BETA, _PV),
     "cap_judged_on_whole_shares": ([_row(_D_PX, 11)], _BETA, _PV),
     "round_up_to_target": ([_row(2000.0, 10)], _BETA, _PV),
-    "target_unreachable_within_position": ([_row(100.0, 10)], _BETA, _PV),
+    "target_unreachable_within_position": ([_row(100.0, 80)], _BETA, _PV),
     "no_price_zero_to_target_by_dollars": ([_row(50.0, 400, price=0.0)], _BETA, _PV),
     "no_price_nan_to_target_by_dollars": ([_row(50.0, 400, price=float("nan"))], _BETA, _PV),
-    "no_price_capped_by_weight": ([_row(100.0, 10, price=0.0)], _BETA, _PV),
+    "no_price_capped_by_weight": ([_row(100.0, 80, price=0.0)], _BETA, _PV),
     "shares_unknown_to_target": (
         [_no_shares(px=50.0, sh=400)], _BETA, _PV),
     "shares_unknown_dear_share_capped": (
         [_no_shares(px=6000.0, sh=2)], _BETA, _PV),
     "shares_unknown_sub_share": (
-        [_no_shares(px=100.0, sh=1)], _BETA, _PV),
+        [_no_shares(px=20000.0, sh=1)], _BETA, _PV),
     "sub_share_position_known_shares": (
-        [_row(100.0, 0.5)], _BETA, _PV),
+        [_row(50_000.0, 0.5)], _BETA, _PV),
     "fractional_shares_capped": ([_row(1000.0, 12.5)], _BETA, _PV),
     "needs_more_than_held_whole_position": (
         [_row(8571.43 / 10.3, 10.4)], _BETA, _PV),
@@ -104,8 +104,14 @@ def test_grid_exercises_the_documented_branches():
     assert _beta_rec("sub_share_position_known_shares")["trim_shares"] == 0
     assert _beta_rec("shares_unknown_sub_share")["trim_shares"] == 0
     assert _beta_rec("shares_unknown_to_target")["trim_shares"] is not None
-    over = lv["book_frac_over_0_999_by_weight"]
-    assert over["new_beta_after"] == round(_BETA, 2)      # guard: beta unchanged
+    # B2 C2: the book_frac guard leaves the beta unchanged, which the card shows as "1.36 -> 1.36":
+    # no trim (`beta_trim_size.shows_no_change`), so the guard is pinned on `size` itself
+    assert lv["book_frac_over_0_999_by_weight"] is None
+    assert "less than 0.01, so no trim is suggested" in _beta_rec(
+        "book_frac_over_0_999_by_weight")["recommendation"]
+    from stock_analyzer import beta_trim_size
+    sz = beta_trim_size.size(_BETA, _PV, 1.3, _POS_BETA, 1000.0, 250.0, 0.0, 10, 0.5)
+    assert sz["book_frac"] > 0.999 and sz["new_beta"] == round(_BETA, 2)      # guard: beta unchanged
 
 
 if __name__ == "__main__":      # regenerate (see module docstring)
