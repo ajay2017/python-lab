@@ -151,11 +151,11 @@ def test_eod_cached_bar_yesterday_is_withheld():
                             deterioration_error="x", risk_off_error="y") == []
 
 
-def test_eod_fresh_read_bar_yesterday_is_behind_log_only():
+def test_eod_fresh_read_bar_yesterday_is_behind_and_withheld():
     exp = pc.expected_session(D("2026-12-01"), lane="eod")
     cov = _cov(["AAA"], {"AAA": _bundle(["2026-11-30"])}, exp=exp.isoformat())
     assert [b["ticker"] for b in cov["behind"]] == ["AAA"]
-    assert pc.eod_withheld(cov) == []
+    assert pc.eod_withheld(cov) == ["AAA"]   # U-D promoted 2026-12-15
     assert pc.lane_failures(cov, lane="eod", deterioration_basis="full",
                             deterioration_error=None, risk_off_error=None) == []
     assert "behind=AAA(last 2026-11-30, 1 behind)" in pc.log_lines(cov)[0]
@@ -409,7 +409,7 @@ def test_eod_withheld_sorted():
     cov = {**_gaps_cov(), "cached": [{"ticker": "ZZZ", "last_bar": None, "sessions_behind": None},
                                      {"ticker": "AAA", "last_bar": "2026-11-25",
                                       "sessions_behind": 0}]}
-    assert pc.eod_withheld(cov) == ["AAA", "ZZZ"]
+    assert pc.eod_withheld(cov) == ["AAA", "GHI", "ZZZ"]   # cached + behind (GHI), sorted
 
 
 def test_gap_tickers_union_sorted_and_excludes_not_dated():

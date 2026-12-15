@@ -424,13 +424,19 @@ def _scaling_ratio(fn=None):
 
 
 # Measured 2026-10-19 on AC: vectorised fast path 4.2-5.9x the calibration;
-# the old per-row scalar parse 10.3-15.4x. 8 sits between with margin both ways.
-_PER_ROW_RATIO_LIMIT = 8
+# the old per-row scalar parse 10.3-15.4x. 8 sat between with margin both ways.
+# Re-measured 2026-12-15 after the local .venv moved to pandas 2.3.3 (the prod
+# pin, rebuilt 12-13): the calibration got faster, so the unchanged fast path
+# reads 7.6-10.7x idle (it failed alone 1 of 3 runs at 8), while normalize plus
+# a per-row pd.Timestamp parse reads 16.2-24.3x (15 runs mostly 18.8+). 14 sits
+# between, ~1.3x each way.
+_PER_ROW_RATIO_LIMIT = 14
 
 # TradeTimeRatioFlake (2026-11-26 .. 12-02): idle the fast path now reads
 # 6.1-6.5x, and under the 5-worker pre-commit suite one measurement can cross 8.
 # A measurement only fails the guard if every one of up to this many attempts
-# does. A real per-row regression reads 10-15x on every attempt, so it still fails.
+# does. A real per-row regression reads above the limit on every attempt, so it
+# still fails.
 _RATIO_ATTEMPTS = 3
 
 

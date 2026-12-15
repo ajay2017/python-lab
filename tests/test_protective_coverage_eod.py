@@ -6,7 +6,8 @@ Invariant: at the EOD a cache-served held name counts as UNPRICED (the lane goes
 through the existing `partial_price_outage` failure, the account row is skipped, the
 risk row's book fields are blanked, the name is kept out of `snapshot_rows` /
 `book_positions` / `gross_book` and is NOT swept as sold); a fresh read whose last bar
-is before the session is LOG ONLY (shadow, never a failure); a payload without the new
+is before the session is withheld the same way (U-D promoted 2026-12-15, YahooNaN; the
+full C2 matrix lives in test_eod_price_basis_withheld.py); a payload without the new
 keys keeps its old outcome.  A saved-copy name's premarket exit signal is STILL
 recorded (the 09:45 email's exit block reads those rows) and named in the log.
 """
@@ -96,14 +97,15 @@ def test_market_value_fallback_still_runs_when_nothing_is_withheld():
     assert r["gross_book"] == 300.0, "legacy fallback unchanged when nothing is withheld"
 
 
-def test_fresh_but_behind_name_is_priced_and_logged_only():
+def test_fresh_but_behind_name_is_withheld_like_a_saved_copy():
     r = _eod(_port("DEF", "GHI"),
              {"DEF": _bundle("2026-11-25"), "GHI": _bundle("2026-11-24")},
              ["DEF", "GHI"])
-    assert r["eod_withheld"] == []
+    assert r["eod_withheld"] == ["GHI"]
     assert [b["ticker"] for b in r["coverage"]["behind"]] == ["GHI"]
-    assert [x["ticker"] for x in r["snapshot_rows"]] == ["DEF", "GHI"]
-    assert r["gross_book"] == 200.0
+    assert [x["ticker"] for x in r["snapshot_rows"]] == ["DEF"]
+    assert r["book_positions"] == {"DEF": {"shares": 10.0, "close": 10.0}}
+    assert r["gross_book"] == 100.0, "GHI's stale 100.0 is not in the gross"
 
 
 def test_clean_book_is_unchanged():
@@ -213,16 +215,18 @@ def test_plain_unpriced_names_print_unchanged_beside_a_saved_copy_name(monkeypat
             in cr._LAST_LANE_FAILURE_DETAIL)
 
 
-def test_fresh_behind_name_is_a_log_line_only_account_row_still_written(monkeypatch, capsys):
+def test_fresh_behind_name_makes_the_lane_red_and_skips_the_account_row(monkeypatch, capsys):
     _patch_defaults(monkeypatch, compute_eod=lambda **_k: _eod_payload(
-        cov=_cov(behind=["GHI"]), names=("DEF", "GHI")))
+        withheld=["GHI"], cov=_cov(behind=["GHI"]), names=("DEF", "GHI")))
     calls = _spy_book_writes(monkeypatch)
     rc = cr._run_eod(EOD_NOW, force=True)
     out = capsys.readouterr().out
-    assert rc == 0 and cr._LAST_LANE_FAILURE_DETAIL is None
-    assert calls["account"] == 1
-    assert ("eod price basis: GHI last bar 2026-11-24, expected 2026-11-25 "
-            "(shadow, not a failure)") in out
+    assert rc == 1
+    assert ("partial_price_outage: 1 holding(s) unpriced: GHI (price history ends Tue Nov 24)"
+            in cr._LAST_LANE_FAILURE_DETAIL)
+    assert "saved copy" not in cr._LAST_LANE_FAILURE_DETAIL
+    assert calls["account"] == 0
+    assert "eod price basis" not in out, "the shadow line is retired"
     assert "held coverage: 1 of 2 not flagged; behind=GHI(last 2026-11-24, 1 behind)" in out
 
 
@@ -317,12 +321,14 @@ def test_carry_writer_writes_nothing_for_a_saved_copy_name_and_does_not_sweep_it
     payload, now, *_ = _scene()
     T = next(iter(payload["held_stops"]))
     payload["eod_withheld"] = [T]
+    payload["coverage"] = _cov(cached=[T])     # the skip reads the cached list (U-E)
     assert cr._eod_held_stop_carry(payload, now) == []
     assert dbc["save"] == [], "a stop built from a cached frame is never saved"
     assert any(f"not written for saved-copy name(s): {T}" in m for m in logs)
     assert dbc["delete"] == [], "held_tickers keeps it: saved - held is empty"
     # the same scene without the key still writes (regression)
     payload.pop("eod_withheld")
+    payload.pop("coverage")
     logs.clear()
     cr._eod_held_stop_carry(payload, now)
     assert len(dbc["save"]) == 1
@@ -339,13 +345,17 @@ def test_carry_writer_filter_keeps_full_basis_and_fresh_names(monkeypatch):
     monkeypatch.setattr(cr, "_log", lambda *a, **k: None)
     now = datetime.datetime(2026, 11, 25, 17, 30)
     payload = {"held_stops": {"AAA": {"basis": "partial"}, "BBB": {"basis": "full"},
-                              "CCC": {"basis": "partial"}, "DDD": {"basis": "prior_session"}},
+                              "CCC": {"basis": "partial"}, "DDD": {"basis": "prior_session"},
+                              "EEE": {"basis": "partial"}},
                "held_stop_carry_readable": True, "held_stop_journal_readable": True,
                "held_stop_journal_sigs": {}, "held_stop_session_closes": {},
-               "held_stop_carry": {}, "held_tickers": ["AAA", "BBB", "CCC", "DDD"],
-               "eod_withheld": ["aaa", "BBB", "DDD"]}
+               "held_stop_carry": {}, "held_tickers": ["AAA", "BBB", "CCC", "DDD", "EEE"],
+               "eod_withheld": ["AAA", "BBB", "DDD", "EEE"],
+               "coverage": _cov(cached=["AAA", "BBB", "DDD"], behind=["EEE"])}
     cr._eod_held_stop_carry(payload, now)
-    assert seen["names"] == ["BBB", "CCC"], "full basis came from the fresh long history"
+    assert seen["names"] == ["BBB", "CCC", "EEE"], (
+        "full basis came from the fresh long history; a behind (not saved-copy) name "
+        "still advances its carry row")
 
 
 # ── premarket: exit_signals capture ──────────────────────────────────────────
@@ -372,7 +382,7 @@ def test_a_saved_copy_names_exit_signals_are_still_recorded_and_named_in_the_log
     # C5 review (blocking): the rows feed the 09:45 email's exit block, so they stay.
     assert sorted((r["ticker"], r["signal_type"]) for r in saved[0]) == [
         ("ABC", "RISK_OFF"), ("ABC", "TRIM"), ("DEF", "EXIT")]
-    assert "exit_signals: 1 name(s) recorded without price fields (computed from a saved price copy): ABC" in out
+    assert "exit_signals: 1 name(s) recorded without price fields (computed from a saved price copy or a price history that ends before the last session): ABC" in out
     assert len(sent) == 1
     assert rc == 1
 
@@ -405,33 +415,11 @@ def test_only_cached_signals_are_all_still_written(monkeypatch, capsys):
     _run_pm(monkeypatch, _pm_payload(coverage=_pm_coverage(cached=["ABC", "DEF"]),
                                      all_deterioration_signals=_DET))
     assert sorted(r["ticker"] for r in saved[0]) == ["ABC", "DEF"]
-    assert "exit_signals: 2 name(s) recorded without price fields (computed from a saved price copy): ABC, DEF" \
+    assert "exit_signals: 2 name(s) recorded without price fields (computed from a saved price copy or a price history that ends before the last session): ABC, DEF" \
         in capsys.readouterr().out
 
 
 # ── pure helpers ─────────────────────────────────────────────────────────────
-
-def test_eod_shadow_lines_use_iso_dates_and_the_exact_wording():
-    cov = _cov(behind=["GHI", "JKL"])
-    cov["behind"][1]["last_bar"] = "2026-11-21"
-    assert pc.eod_shadow_lines(cov) == [
-        "eod price basis: GHI last bar 2026-11-24, expected 2026-11-25 (shadow, not a failure)",
-        "eod price basis: JKL last bar 2026-11-21, expected 2026-11-25 (shadow, not a failure)"]
-
-
-@pytest.mark.parametrize("cov", [None, {}, {"behind": []}, _cov(), _cov(cached=["ABC"]),
-                                 "garbage", 7, [], {"behind": "x"}, {"behind": [None]},
-                                 {"behind": [{"ticker": "A"}]}])
-def test_eod_shadow_lines_are_empty_and_never_raise_when_nothing_or_garbage(cov):
-    assert pc.eod_shadow_lines(cov) == []
-
-
-def test_eod_shadow_lines_skip_one_malformed_entry_and_keep_the_rest():
-    cov = _cov(behind=["GHI"])
-    cov["behind"].insert(0, {"ticker": "BAD"})
-    assert pc.eod_shadow_lines(cov) == [
-        "eod price basis: GHI last bar 2026-11-24, expected 2026-11-25 (shadow, not a failure)"]
-
 
 def test_cached_tickers_sorted_and_empty_when_unknown():
     assert pc.cached_tickers(_cov(cached=["ZZZ", "ABC"])) == ["ABC", "ZZZ"]
@@ -469,9 +457,9 @@ def test_run_eod_reads_eod_withheld_into_unpriced_and_logs_the_coverage():
     fn = _func(_ROOT / "cron_runner.py", "_run_eod")
     src = ast.unparse(fn)
     assert "payload.get('eod_withheld')" in src
-    assert "(saved copy only)" in src
+    assert len(_attr_calls(fn, "protective_coverage", "eod_withheld_reason")) == 1
     assert len(_attr_calls(fn, "protective_coverage", "log_lines")) == 1
-    assert len(_attr_calls(fn, "protective_coverage", "eod_shadow_lines")) == 1
+    assert _attr_calls(fn, "protective_coverage", "eod_shadow_lines") == [], "retired"
     # the withheld names join `_unpriced` (the existing records-withhold rule reads it)
     assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)
                and any(isinstance(t, ast.Name) and t.id == "_unpriced" for t in n.targets)
@@ -479,6 +467,7 @@ def test_run_eod_reads_eod_withheld_into_unpriced_and_logs_the_coverage():
     assert assigns
 
 
-def test_premarket_capture_names_cached_names_via_cached_tickers():
+def test_premarket_capture_scrubs_cached_and_behind_names_via_stale_price_tickers():
     fn = _func(_ROOT / "cron_runner.py", "_run_premarket")
-    assert len(_attr_calls(fn, "protective_coverage", "cached_tickers")) == 1
+    assert len(_attr_calls(fn, "protective_coverage", "stale_price_tickers")) == 1
+    assert _attr_calls(fn, "protective_coverage", "cached_tickers") == []

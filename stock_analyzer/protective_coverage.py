@@ -286,8 +286,8 @@ def lane_failures(coverage, *, lane, deterioration_basis, deterioration_error,
     deterioration_depth_only / deterioration_failed / risk_off_failed.
 
     EOD returns [] always: its failures come through `eod_withheld` (the EOD
-    guard already handles an unverified list), and a behind name there is log
-    only.  An unknown lane follows the premarket rule."""
+    guard already handles an unverified list; a cached or behind name is withheld
+    there).  An unknown lane follows the premarket rule."""
     try:
         if lane == "eod":
             return []
@@ -426,21 +426,57 @@ def alert_note(coverage, ticker):
 
 
 def eod_withheld(coverage) -> list:
-    """Cached tickers the EOD lane treats as unpriced (U-E).  [] when unknown."""
+    """Held tickers the EOD lane treats as unpriced.  [] when unknown.
+
+    Every `cached` name (U-E: a saved copy is never recorded as today's close) PLUS every
+    `behind` name (U-D promoted 2026-12-15, YahooNaN: a fresh read whose last clean bar is
+    before the session being recorded is the same fact, a price not from that session).
+    `behind` is already plain-US-symbol only (`price_coverage`), so a foreign listing on
+    its own exchange calendar is never withheld; `not_dated` (no bar yet, a bar after the
+    session, no bundle) is never withheld either.  Strict by owner decision (Q3
+    2026-12-15): a holding whose bar is missing is withheld every EOD until the book is
+    right."""
     try:
         if coverage is None:
             return []
-        return sorted(c["ticker"] for c in _items(coverage, "cached"))
+        return sorted({i["ticker"] for key in ("cached", "behind")
+                       for i in _items(coverage, key)})
     except Exception:
         return []
+
+
+def eod_withheld_reason(coverage, ticker) -> str:
+    """Why the EOD withheld `ticker`, for the failure line.  A `behind` name reads
+    "price history ends Wed Dec 9" (people-format date), with ", N sessions behind: if it
+    was sold, delisted or renamed, record that" appended when it is more than one session
+    behind (a re-run once prices load cannot fix a delisted / renamed holding); one
+    session behind or an unknown count reads just "price history ends <date>".  Anything
+    else (a cached name, an unlisted one) is "saved copy only", which keeps the pre-U-D
+    wording.  Never raises."""
+    try:
+        t = _norm(ticker)
+        if coverage is not None:
+            if not any(c["ticker"] == t for c in _items(coverage, "cached")):
+                for b in _items(coverage, "behind"):
+                    if b["ticker"] == t:
+                        lb = b.get("last_bar")
+                        if not lb:
+                            return "price history ends before the session"
+                        out = f"price history ends {_fmt_date(lb)}"
+                        sb = b.get("sessions_behind")
+                        if isinstance(sb, int) and sb > 1:
+                            out += (f", {_sessions(sb)} behind: if it was sold, delisted "
+                                    "or renamed, record that")
+                        return out
+        return "saved copy only"
+    except Exception:
+        return "saved copy only"
 
 
 def cached_tickers(coverage) -> list:
-    """Sorted tickers served from the saved price copy.  The exit_signals capture
-    keeps their rows but nulls the price-derived fields
-    (`exit_signal_capture.scrub_for_saved_copy`); the other capture writers apply
-    their own rule (most skip them: a saved copy is never recorded as the day's own
-    reading).  [] when the coverage is unknown, so an unverified run keeps recording."""
+    """Sorted tickers served from the saved price copy.  [] when the coverage is
+    unknown.  The premarket `exit_signals` capture no longer calls this directly (it
+    uses `stale_price_tickers`, which adds the `behind` names)."""
     try:
         if coverage is None:
             return []
@@ -449,22 +485,18 @@ def cached_tickers(coverage) -> list:
         return []
 
 
-def eod_shadow_lines(coverage) -> list:
-    """EOD cron log lines for a fresh read whose last bar is before the session
-    being judged (U-D shadow: log only at the EOD, never a failure).  One line per
-    `behind` name, ISO dates; [] when none, unknown or malformed."""
-    out: list = []
+def stale_price_tickers(coverage) -> list:
+    """Sorted tickers whose price is a saved copy (`cached`) OR comes from a history that
+    ends before the session judged (`behind`, plain US symbols).  The exit_signals capture
+    keeps their rows but nulls the price-derived fields
+    (`exit_signal_capture.scrub_for_saved_copy`), so a stale close never anchors a measured
+    outcome; the other capture writers apply their own rule.  [] when the coverage is
+    unknown, so an unverified run keeps recording."""
     try:
         if coverage is None:
-            return out
-        exp = coverage.get("expected_session")
-        for b in _items(coverage, "behind"):
-            try:
-                out.append(f"eod price basis: {b['ticker']} last bar {b['last_bar']}, "
-                           f"expected {exp} (shadow, not a failure)")
-            except Exception:
-                continue
-        return out
+            return []
+        return sorted(set(cached_tickers(coverage))
+                      | {b["ticker"] for b in _items(coverage, "behind")})
     except Exception:
         return []
 

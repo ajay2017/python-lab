@@ -350,8 +350,11 @@ def _build_context(today: date) -> dict:
                 "errors": errors + ["no holdings could be loaded"]}
 
     # NB: no intraday live-price merge (unlike the live app). The pre-market run
-    # uses last close (stop rule = "CLOSED below stop"); the EOD run is post-close
-    # so last close IS today's final close — correct for the snapshot too.
+    # uses last close (stop rule = "CLOSED below stop"). The EOD run is post-close,
+    # but "last close" is only today's final close when the last clean bar IS dated
+    # today: a name whose last bar is before the expected session is withheld by
+    # `compute_eod` (`eod_withheld`: saved copy, or a price history that ends before
+    # the session, U-D promoted 2026-12-15) and never recorded as today's close.
     holdings = holdings_df.to_dict("records")
     # Saved full-history floors (#26 C3c), read ONCE for every holding: a REAL ticker
     # list (None would mean "nothing was asked"). None back = couldn't read: the floor
@@ -2459,8 +2462,9 @@ def compute_eod(today: date | None = None, pullback_threshold: float = PULLBACK_
     `gross_book`; {} for a real all-cash account, None = couldn't be built).
 
     Sell-check-unread C5, also returned: `coverage` (protective_coverage.price_coverage
-    at the EOD, None = couldn't verify) and `eod_withheld` (saved-copy held names, kept
-    out of snapshot_rows / book_positions / gross_book; the cron counts them unpriced).
+    at the EOD, None = couldn't verify) and `eod_withheld` (held names priced from a saved
+    copy OR whose price history ends before today's session, kept out of snapshot_rows /
+    book_positions / gross_book; the cron counts them unpriced).
 
     snapshot_rows shape matches db.save_daily_snapshot: {ticker, shares, close_price}.
     Reuses the SAME _build_context as the protective run (post-close → last close
@@ -2490,7 +2494,8 @@ def compute_eod(today: date | None = None, pullback_threshold: float = PULLBACK_
 
     port_df = ctx["port_df"]
     # Sell-check-unread C5 (U-E): a held name served from the Supabase last-known-
-    # good copy is NOT today's close. It counts as unpriced at the EOD: it is kept
+    # good copy is NOT today's close (nor is a US name whose last clean bar is before
+    # today's session, U-D promoted 2026-12-15). It counts as unpriced at the EOD: it is kept
     # out of snapshot_rows / book_positions / gross_book (so no cached price is
     # recorded as today's) and the cron turns it into the partial_price_outage
     # failure. Never raises: coverage None = unverified (nothing withheld here; the

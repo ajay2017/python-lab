@@ -1190,8 +1190,10 @@ def _run_premarket(now_et, force: bool) -> int:
     # them would hide a computed exit (U-H). R6 C1: the saved copy's price-derived
     # columns are NOT recorded (exit_signal_capture.scrub_for_saved_copy), so
     # protective_track_record never anchors a measured outcome on a stale price.
+    # YahooNaN (U-D promoted 2026-12-15): a name whose price history ends before the
+    # session judged (`behind`) is scrubbed the same way as a saved copy.
     # Coverage unknown (None / absent) = nothing to scrub (an unverified run keeps recording).
-    _cached_sig = set(protective_coverage.cached_tickers(payload.get("coverage")))
+    _cached_sig = set(protective_coverage.stale_price_tickers(payload.get("coverage")))
     if _cached_sig:
         _cached_rows = sorted({str(r.get("ticker") or "").strip().upper()
                                for r in exit_signal_rows
@@ -1203,7 +1205,8 @@ def _run_premarket(now_et, force: bool) -> int:
         ]
         if _cached_rows:
             _log(f"exit_signals: {len(_cached_rows)} name(s) recorded without price fields "
-                 f"(computed from a saved price copy): {', '.join(_cached_rows)}")
+                 f"(computed from a saved price copy or a price history that ends before "
+                 f"the last session): {', '.join(_cached_rows)}")
     if exit_signal_rows and not is_trading_day(now_et.date()):
         # Only reachable under ALERT_FORCE=1 (the trading-day gate above is
         # skipped when forced). db.save_exit_signals_batch drops non-trading-
@@ -1530,9 +1533,13 @@ def _eod_held_stop_carry(payload, now_et) -> list[str]:
         # FULL-basis stop (fresh long history, no cache fallback, and exempt from
         # the seed guard) still writes. The sweep below reads
         # `held_tickers`, so a skipped name is never swept as sold.
-        _wh_raw = payload.get("eod_withheld")
-        _wh = ({str(t).strip().upper() for t in _wh_raw}
-               if isinstance(_wh_raw, list) else set())
+        # YahooNaN (U-D promoted 2026-12-15): only a SAVED COPY is skipped here, not a
+        # `behind` name (also in `eod_withheld`): a behind name's stop is built only
+        # from bars before `as_of` (held_stop.py), and the seed guard already blocks a
+        # seed without a today-dated bar (headless_alert_engine.py), so it still advances
+        # its carry row; skipping it would let the row lapse next session. Unknown
+        # coverage -> [] -> nothing skipped (the same as an absent eod_withheld).
+        _wh = set(protective_coverage.cached_tickers(payload.get("coverage")))
         _skip_carry = sorted(
             str(t).strip().upper() for t, h in held_stops.items()
             if str(t).strip().upper() in _wh
@@ -1630,14 +1637,12 @@ def _run_eod(now_et, force: bool) -> int:
             "; ".join(payload.get("errors", [])) or "holdings unreadable")
     for e in payload.get("errors", []):
         _log(f"engine note: {e}")
-    # Sell-check-unread C5: the EOD price coverage, every run. A fresh read whose last
-    # bar is before the session is LOG ONLY here (U-D shadow, never a failure); a
-    # saved-copy name goes through `eod_withheld` below. Keyed on the key being
-    # present: an older payload shape logs nothing.
+    # Sell-check-unread C5: the EOD price coverage, every run. A saved-copy name AND a
+    # fresh read whose last bar is before the session (U-D promoted 2026-12-15,
+    # YahooNaN) both go through `eod_withheld` below. Keyed on the key being present:
+    # an older payload shape logs nothing.
     if "coverage" in payload:
         for _cl in protective_coverage.log_lines(payload.get("coverage")):
-            _log(_cl)
-        for _cl in protective_coverage.eod_shadow_lines(payload.get("coverage")):
             _log(_cl)
 
     # 2026-09-21 app-review Defect #2 fix: every write step below used to
@@ -1709,6 +1714,8 @@ def _run_eod(now_et, force: bool) -> int:
     # `_priced` above; the engine withheld it from every book figure, so it counts
     # as unpriced here (the existing records-withhold rule then skips the account row
     # and blanks the risk row; `held_tickers` keeps it from being swept as sold).
+    # YahooNaN (U-D promoted 2026-12-15): a US name whose price history ends before the
+    # session is withheld the same way (strict: a missing bar is withheld every EOD).
     # `eod_withheld` is read only when present as a list (an older payload has none);
     # an unverified held list (`_unpriced is None`) stays as it is.
     _withheld_raw = payload.get("eod_withheld")
@@ -1731,10 +1738,12 @@ def _run_eod(now_et, force: bool) -> int:
         and not _book_outage and isinstance(_held_raw, (list, tuple)) and _held_raw)
     if _held_coverage_unverified:
         failures.append("held_coverage_unverified -- the EOD couldn't check which held "
-                        "names were priced from a saved copy, so tonight's records may "
-                        "carry a saved-copy price for some names")
+                        "names had no confirmed close (saved copy or price history "
+                        "behind), so tonight's records may carry a stale price for some "
+                        "names")
     if _partial_outage:
-        _shown = ([f"{t} (saved copy only)" if t in _withheld else t for t in _unpriced]
+        _shown = ([f"{t} ({protective_coverage.eod_withheld_reason(payload.get('coverage'), t)})"
+                   if t in _withheld else t for t in _unpriced]
                   if _unpriced is not None else [])
         _what = ("held-ticker list unavailable, coverage unverified" if _unpriced is None
                  else f"{len(_unpriced)} holding(s) unpriced: {', '.join(_shown[:8])}"
@@ -2069,8 +2078,8 @@ def _run_eod(now_et, force: bool) -> int:
                     _pb_why.append(f"{len(_pb_book['names'])} holding(s) had no live closing "
                                    f"price: {', '.join(_pb_book['names'][:8])}")
                 if _pb_book["saved"]:
-                    _pb_why.append("saved-copy price only: "
-                                   + ", ".join(_pb_book["saved"][:8]))
+                    _pb_why.append("no confirmed close tonight (saved copy or price "
+                                   "history behind): " + ", ".join(_pb_book["saved"][:8]))
                 _log("pullback: book line caveated -- " + "; ".join(_pb_why) + ".")
             subject, html = render_pullback_email(
                 pb, payload.get("built_at", today_str), book_state=_pb_book)
