@@ -166,6 +166,7 @@ python-lab/
     ├── attribution_readiness.py    E2 alpha-attribution data-readiness audit (F-247): distinct-snapshot-date coverage vs NYSE sessions, gaps, concentration, turnover — measurement only, no thresholds
     ├── forward_sim.py              Forward Portfolio Simulator (F-245): replays the app's OWN rules (ratcheted stop, deterioration ladder, risk-off overlay) against a shocked book — read-only diagnostic
     ├── split_detector.py           Stock split detection and adjustment
+    ├── split_basis.py              B3 (2026-12-14): is a Yahoo split already in the journal? `by_ticker` replays the journal as `db.recalculate_from_trades` (start, agreeing SPLIT-row ratio, shares); `pending` = the splits still to apply (ratio rule, date-rule fallback, lookback-window fallback); `apply_guard` = Apply Adjustment's refusals and broker tick; pure (gate file)
     ├── decision_journal.py         Signal-vs-override pattern analysis
     ├── decision_context.py         Decision-context capture (Concept E) — freezes state at interactive BUY/SELL write as schema-versioned JSON blob
     ├── decision_quality.py         Decision Quality retrospective analytics (monthly/quarterly grades, prep-tier classification)

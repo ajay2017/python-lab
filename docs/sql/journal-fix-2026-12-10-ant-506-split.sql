@@ -1,4 +1,9 @@
 -- =====================================================================
+-- APPLIED by the owner Fri 2026-12-11 ~19:45 ET (steps a-f matched); step g
+-- verified Mon 2026-12-14 ~05:15 ET (the 11-19 account snapshot repaired at
+-- the Sun 12-13 18:03 ET thesis pre-step: ANT 15, max id 545); step h seen
+-- 12-14 ~05:25 ET (Journal vs Robinhood: no differences). Do not re-run.
+-- =====================================================================
 -- DRISHTA — one-off journal correction: split ANT #506 into its five real
 -- Robinhood fills (15 shares on Thu 11-19, 2 on Fri 11-20)
 -- Written 2026-12-10 (docs/bug-register.md row TJDate; R6 A5). Source: the

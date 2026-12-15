@@ -22,11 +22,13 @@ Pure: no I/O, no clock, no streamlit. Three decisions:
 
 Anything inconsistent falls back to the R5 C4 date rule (`splits_after`), which flags
 more, never less. The ratio tolerance is `SPLIT_PREVIEW_RATIO_REL_TOL` and the share
-tolerance is `BROKER_DRIFT_SHARE_TOL` (both owner-approved reuse, 2026-12-13); this
-module adds no constant of its own beyond the two named floors below.
+tolerance is `BROKER_DRIFT_SHARE_TOL` (both owner-approved reuse, 2026-12-13). The only
+number local to this module is `_FLAT_EPS`, a mirror of db.py's flat-position test; the
+share-agreement floor lives in constants.py (`SPLIT_BASIS_SHARE_AGREE_FLOOR_SH`).
 """
 
 import math as _math
+from datetime import timedelta as _timedelta
 
 import pandas as pd
 
@@ -206,7 +208,10 @@ def pending(basis_t, yahoo_splits, fallback_through=None, window_start=None) -> 
     `window_start` (a date) is the start of the Yahoo history the caller holds
     (`fetch_splits` keeps only SPLIT_DETECT_LOOKBACK_DAYS): a position that began on or
     before it may carry applied SPLIT rows whose Yahoo splits are outside the window, which
-    would cancel a new split of the same ratio, so that position takes the fallback."""
+    would cancel a new split of the same ratio, so that position takes the fallback. The
+    check is `start <= window_start + 1 day`: `fetch_splits` cuts the history at a UTC
+    instant while `window_start` is an ET date, so a start one day inside can still sit in
+    the gap of up to an hour between the two (B3 C1 review)."""
     if not isinstance(yahoo_splits, pd.Series) or yahoo_splits.empty:
         return _empty()
     through = (basis_t.get("recorded_through", fallback_through)
@@ -221,7 +226,7 @@ def pending(basis_t, yahoo_splits, fallback_through=None, window_start=None) -> 
     if start is None or jr is None or jr <= 0:
         return _fallback()
     try:
-        if window_start is not None and start <= window_start:
+        if window_start is not None and start <= window_start + _timedelta(days=1):
             return _fallback()
         keep = []
         for ix in yahoo_splits.index:
@@ -276,13 +281,16 @@ def _day_text(d) -> str:
     return f"{_DAYS[d.weekday()]} {_MONTHS[d.month - 1]} {d.day}"
 
 
-def apply_guard(flag, holdings_row, basis_t, broker_snapshot, *, journal_unreadable=False) -> dict:
+def apply_guard(flag, holdings_row, basis_t, broker_snapshot, *, journal_unreadable=False,
+                holdings_read_ok=None) -> dict:
     """May "Apply Adjustment" run for this flag? {"refuse": str | None, "tick": str | None}.
 
     Refusals (the first match wins; each says what to do):
       (a) `journal_unreadable`: the app can't confirm the split wasn't already applied;
       (b) the fresh holdings row is missing or unreadable (its own text), or its shares /
-          avg cost differ from the flag's `orig_*` (a stale card);
+          avg cost differ from the flag's `orig_*` (a stale card). A missing row when
+          `holdings_read_ok is True` (the holdings read fine and no longer hold the name)
+          reads as a stale card; with None / False it reads as "couldn't be read";
       (c) the holdings' shares differ from the journal replay's (`basis_t["shares"]`) by
           more than `BROKER_DRIFT_SHARE_TOL`: fix the drift first (skipped for a name the
           journal has no open position for).
@@ -301,6 +309,9 @@ def apply_guard(flag, holdings_row, basis_t, broker_snapshot, *, journal_unreada
     h_sh = _num(holdings_row.get("Shares")) if holdings_row is not None else None
     h_cost = _num(holdings_row.get("Avg Cost ($)")) if holdings_row is not None else None
     o_sh, o_cost = _num(flag.get("orig_shares")), _num(flag.get("orig_avg_cost"))
+    if holdings_row is None and holdings_read_ok is True:
+        out["refuse"] = REFUSE_STALE         # read fine, and the name is no longer held
+        return out
     if holdings_row is None or h_sh is None or h_cost is None:
         out["refuse"] = REFUSE_UNREAD        # the fresh holdings couldn't be read
         return out

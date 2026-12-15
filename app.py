@@ -7612,9 +7612,11 @@ if page == "🏠 Home":
             # read is None, which the guard treats as unreadable (never as "clear"). Computed
             # every run so a refusal shows as a caption, not only on click.
             try:
-                _sp_hold = _split_basis.holdings_row(db.load_holdings_or_none(), _sp["ticker"])
+                _sp_hdf = db.load_holdings_or_none()
+                _sp_hold = _split_basis.holdings_row(_sp_hdf, _sp["ticker"])
+                _sp_hold_ok = _sp_hdf is not None
             except Exception:
-                _sp_hold = None
+                _sp_hold, _sp_hold_ok = None, False
             _sp_gj = _budget_strict_trades()
             _sp_gb = _split_basis.by_ticker(_sp_gj)
             try:
@@ -7624,7 +7626,8 @@ if page == "🏠 Home":
             _sp_guard = _split_basis.apply_guard(
                 _sp, _sp_hold,
                 _sp_gb.get(str(_sp["ticker"]).strip().upper()) if _sp_gb is not None else None,
-                _sp_brk, journal_unreadable=(_sp_journal_unread or _sp_gb is None))
+                _sp_brk, journal_unreadable=(_sp_journal_unread or _sp_gb is None),
+                holdings_read_ok=_sp_hold_ok)
             if _sp_guard["refuse"] and not _sp_journal_unread:
                 st.caption(_sp_guard["refuse"])
             _sp_ticked = True
@@ -7641,14 +7644,16 @@ if page == "🏠 Home":
                              help="Read-only viewer — changes are disabled" if st.session_state.get("_readonly", False) else None):
                     # re-check on the click with a fresh holdings read: the card may be stale
                     try:
-                        _sp_hold_now = _split_basis.holdings_row(
-                            db.load_holdings_or_none(), _sp["ticker"])
+                        _sp_hdf_now = db.load_holdings_or_none()
+                        _sp_hold_now = _split_basis.holdings_row(_sp_hdf_now, _sp["ticker"])
+                        _sp_hold_ok_now = _sp_hdf_now is not None
                     except Exception:
-                        _sp_hold_now = None
+                        _sp_hold_now, _sp_hold_ok_now = None, False
                     _sp_guard_now = _split_basis.apply_guard(
                         _sp, _sp_hold_now,
                         _sp_gb.get(str(_sp["ticker"]).strip().upper()) if _sp_gb is not None else None,
-                        _sp_brk, journal_unreadable=(_sp_journal_unread or _sp_gb is None))
+                        _sp_brk, journal_unreadable=(_sp_journal_unread or _sp_gb is None),
+                        holdings_read_ok=_sp_hold_ok_now)
                     if _sp_guard_now["refuse"]:
                         st.session_state["_split_apply_flash"] = [
                             ("warning", f"{_sp['ticker']} was not adjusted. {_sp_guard_now['refuse']}")]
@@ -37302,6 +37307,19 @@ elif page == "📒 Trade Journal":
                                     ticker_input)
                             if _entry_so is not None:
                                 _entry_f.append(_entry_so)
+                        # B3 C2 (SplitBackdatedPostSplitTrade): a BUY / SELL dated before this
+                        # ticker's latest SPLIT row would be replayed first and then overwritten
+                        # by the split, so a Rebuild would not count it. A tick (owner Q2), for
+                        # any date and whether or not a fill time was typed. It guards itself: on an
+                        # exception the "couldn't check" info is appended, never a silent clean.
+                        try:
+                            _entry_sp = trade_entry_checks.split_row_order_finding(
+                                _dup_journal, ticker_input, action, record["traded_at"])
+                        except Exception:
+                            _entry_sp = trade_entry_checks.split_row_order_unchecked_finding(
+                                ticker_input)
+                        if _entry_sp is not None:
+                            _entry_f.append(_entry_sp)
                         # TJDate C2b: price band, then the Robinhood fills (the card
                         # reads time, replay, price, broker). Each half guards itself.
                         _entry_pb = _tj_price_broker_stage(
@@ -38409,14 +38427,14 @@ elif page == "📒 Trade Journal":
                             st.caption("No changes: holdings already match the trade history.")
                     # R7 C8: a share change that is exactly a whole split ratio, with no
                     # SPLIT row after the last BUY, needs an explicit tick before Apply.
+                    # B3 C2: so do trades entered after a SPLIT row but dated before it.
                     _rb_split_w = _rb_prev.get("split_warns", [])
                     for _rb_sw in _rb_split_w:
                         st.warning(f"⚠️ {_rb_sw}")
                     _rb_split_ack = True
                     if _rb_split_w:
                         _rb_split_ack = st.checkbox(
-                            "I've checked: these share changes are not a split missing "
-                            "from the journal, so apply anyway.",
+                            "I've checked these split warnings: apply anyway.",
                             key="_tj_rebuild_split_ack",
                         )
                     _rb_c1, _rb_c2 = st.columns(2)
@@ -50214,7 +50232,7 @@ When a ticker surfaces as a new position to initiate, the one thing you often al
 
 **When the journal has gaps, it says so.** A sell with no matching buy — from a rebaselined holding or history that pre-dates your imports — raises a visible banner and is left out of the totals rather than quietly producing a wrong number. A stock split inside a round trip is flagged too, because the per-share prices either side of it aren't comparable (the P&L figures still are).
 
-**Stock splits.** When a holding's cost looks 35% or more off its price and Yahoo lists a stock split for it in the last two years, 🏠 Home shows a **⚠️ Stock Split Detected** card with the before and after share count and cost. Until you press **✅ Apply Adjustment**, the app holds back that name's Watch / Trim / Exit calls on 🏠 Home and its Brief, in the 🛡️ Risk Analysis forward simulation and in the 08:00 email, because they would be built on the wrong cost; a stop breach on it still shows and is still emailed. Apply Adjustment fixes your shares and cost and records a split entry in your journal, and from then on that split no longer flags, even if the price later falls a long way. **Dismiss** hides the card on 🏠 Home for this session only, and Home says that the 08:00 email still holds the name's calls back. If your trade journal can't be read, the app can't tell whether you already applied the split, so the card shows with Apply Adjustment turned off until the journal can be read. **A manual stop you set before a split** is in the share prices of the day you set it, so after the split the app reads it in today's prices (divided by the split ratio, rounded down to the cent) everywhere it is used, and 🏠 Home says so: "…was set before the 2:1 split on <date>; it is read as <new stop> in today's share prices." Press **Save adjusted stop** under that line (Apply Adjustment does the same) to save it that way; if the stop changed since the page loaded, it isn't overwritten and Home tells you. If a manual stop can't be checked for a split (for example the split data didn't load), the app uses it as you saved it and Home warns you. The 08:00 email carries the same lines at the bottom.
+**Stock splits.** When a holding's cost looks 35% or more off its price and Yahoo lists a stock split for it in the last two years, 🏠 Home shows a **⚠️ Stock Split Detected** card with the before and after share count and cost. Until you press **✅ Apply Adjustment**, the app holds back that name's Watch / Trim / Exit calls on 🏠 Home and its Brief, in the 🛡️ Risk Analysis forward simulation and in the 08:00 email, because they would be built on the wrong cost; a stop breach on it still shows and is still emailed. Apply Adjustment fixes your shares and cost and records a split entry in your journal, and from then on that split no longer flags, even if the price later falls a long way. The app tells an applied split by its ratio: if your journal's history for the holding already includes the split's ratio, the split no longer flags, even if the split entry's date or Yahoo's date later moves; when the journal doesn't add up (or you have held the name for about two years or more), it falls back to the split entry's date. **Apply Adjustment is turned off, with the reason under the card,** when your holdings or trade journal can't be read, when your holdings changed since the card was built (or you no longer hold the name), or when your holdings and journal disagree on the share count. If Robinhood already shows your holdings' share count on or after the split date, the card asks you to tick a box first: if Robinhood already applied the split, don't Apply. In 📒 Trade Journal, a trade you log with a date and time before a name's split entry needs a tick, because a Rebuild would replay it before the split entry and the split entry would then replace that name's shares and cost; the Rebuild preview also lists such trades and asks for the same tick. **Dismiss** hides the card on 🏠 Home for this session only, and Home says that the 08:00 email still holds the name's calls back. If your trade journal can't be read, the app can't tell whether you already applied the split, so the card shows with Apply Adjustment turned off until the journal can be read. **A manual stop you set before a split** is in the share prices of the day you set it, so after the split the app reads it in today's prices (divided by the split ratio, rounded down to the cent) everywhere it is used, and 🏠 Home says so: "…was set before the 2:1 split on <date>; it is read as <new stop> in today's share prices." Press **Save adjusted stop** under that line (Apply Adjustment does the same) to save it that way; if the stop changed since the page loaded, it isn't overwritten and Home tells you. If a manual stop can't be checked for a split (for example the split data didn't load), the app uses it as you saved it and Home warns you. The 08:00 email carries the same lines at the bottom.
 
 **You don't have to go looking for it.** When a ticker you've traded before comes up, a one-line note appears on the **📋 Trade Plan** tab itself (and on **🚪 Exit Plan** when the verdict is a Sell), telling you how many round trips you've closed in that name, what they netted, and what your last exit price was against today's. It's deliberately **facts only** — a count and a number. It will never tell you whether your instinct in this name is good or bad, because that's a judgement about the decision you're in the middle of making, and it isn't the app's place to put its thumb on that scale.
 

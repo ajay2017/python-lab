@@ -448,7 +448,7 @@ def _both(monkeypatch, journal, yahoo, rows):
 @pytest.mark.parametrize("name", sorted(_PROPERTY_JOURNALS))
 @pytest.mark.parametrize("yn", sorted(_PROPERTY_YAHOO))
 def test_the_cron_and_home_flag_the_same_names(monkeypatch, name, yn):
-    rows = [("AAA", 40.0, 50.0, 30.0), ("AAA", 20.0, 100.0, 50.0)][:1]
+    rows = [("AAA", 40.0, 50.0, 30.0)]
     a, c = _both(monkeypatch, _PROPERTY_JOURNALS[name], _PROPERTY_YAHOO[yn], rows)
     assert a == c
 
@@ -536,13 +536,22 @@ def test_an_applied_split_older_than_the_window_cannot_cancel_a_new_one():
     assert new["adj_shares"] == pytest.approx(40.0)
 
 
-def test_a_position_one_day_inside_the_window_uses_the_ratio_rule():
-    start = WINDOW_START + timedelta(days=1)
+def test_a_position_two_days_inside_the_window_uses_the_ratio_rule():
+    # B3 C2: one day inside now falls back too (the <= 1 h DST gap between fetch_splits'
+    # UTC cutoff and the ET window date), so the ratio rule starts at +2 days.
+    start = WINDOW_START + timedelta(days=2)
     basis = {"start": start, "journal_ratio": 2.0, "shares": 40.0, "recorded_through": date(2025, 3, 1)}
     y = _splits(("2026-12-11", 2.0))
     # inside the window the Yahoo history is complete, so a lone 2:1 against a journal 2:1
     # reads as reflected (the old 2:1 would have been shown)
     assert sb.pending(basis, y, window_start=WINDOW_START).empty
+
+
+def test_a_position_one_day_past_the_window_start_falls_back():
+    basis = {"start": WINDOW_START + timedelta(days=1), "journal_ratio": 2.0, "shares": 40.0,
+             "recorded_through": date(2025, 3, 1)}
+    y = _splits(("2026-12-11", 2.0))
+    assert list(sb.pending(basis, y, window_start=WINDOW_START)) == [2.0]
 
 
 def test_a_position_starting_on_the_window_start_falls_back():

@@ -32,6 +32,8 @@ confirm card can word its tick-box for what it is checking.
     `fill_time_missing_text`.
   * Replay: `sell_replay_finding`, the as-of-time hard block for a SELL that
     `db.recalculate_from_trades` would replay before the BUY that covers it.
+    `split_row_order_finding` (B3 C2), a tick for a BUY / SELL dated before the
+    ticker's latest SPLIT row, which the replay would run first and then overwrite.
   * Price: `price_sanity` (typo guard against the market price),
     `price_band_finding`, a logged price against that session's split-adjusted,
     dividend-unadjusted low-high band, with `bar_for_price_check` choosing the
@@ -93,6 +95,8 @@ KIND_SELL_BEFORE_BUY = "SELL_BEFORE_BUY"
 KIND_SELL_REPLAY_UNCHECKED = "SELL_REPLAY_UNCHECKED"
 # Finding kind (a blank-time entry beside a same-ticker row logged the same day)
 KIND_SAME_DAY_ORDER = "SAME_DAY_ORDER"
+# Finding kind (a trade dated before the ticker's latest SPLIT row; B3 C2)
+KIND_BEFORE_SPLIT_ROW = "BEFORE_SPLIT_ROW"
 
 # Shown instead of staging when the form's trade date was reset for a new ET day
 # (or by the 09:30 flip) in the very run the owner pressed Record: what they saw
@@ -849,6 +853,72 @@ def same_day_order_finding(journal, ticker, action, traded_at) -> "dict | None":
                  f"{act_new} is placed at {_fmt_dt_clock(t_new)} (when you pressed "
                  "Record), so the journal orders them by those times. If that "
                  "order is wrong, type this trade's fill time from Robinhood."),
+    }
+
+
+def split_row_order_unchecked_finding(ticker) -> dict:
+    """The info finding for "the split-entry order check could not run" (never a silent
+    clean). One source for the text: `split_row_order_finding` returns it for an
+    unreadable journal, and the caller returns it when the check raised."""
+    tk = str(ticker or "").strip().upper()
+    return {
+        "kind": KIND_BEFORE_SPLIT_ROW, "severity": SEV_INFO, "group": GROUP_TIME,
+        "text": f"Couldn't check {tk}'s split entries (the journal couldn't be read).",
+    }
+
+
+def split_row_order_finding(journal, ticker, action, traded_at) -> "dict | None":
+    """A tick for a BUY / SELL timed before the ticker's latest SPLIT row (B3 C2,
+    docs/plans/b3-split-basis.md "Q2"; owner: a tick, not a block).
+
+    "Apply Adjustment" stamps its SPLIT row with the moment it was pressed.
+    `db.recalculate_from_trades` replays by `traded_at` then id and a SPLIT row
+    OVERWRITES the shares and cost, so a trade entered now but dated before that
+    stamp is replayed first and then replaced: a rebuild would not count it. A trade
+    at the very same instant is not flagged (the replay breaks a tie by id, and the
+    staged row has the highest id).
+
+    * Journal None, not a frame, or a non-empty frame missing `ticker` / `action` /
+      `traded_at`, or SPLIT rows for the ticker none of whose times can be read: the
+      info finding (`split_row_order_unchecked_finding`), never a silent clean.
+    * No SPLIT row for `ticker` (strip, upper; the action matched as a substring, as
+      the replay does): None.
+    * The latest SPLIT row (by parsed time, then id; an unreadable time is skipped)
+      is later than `traded_at`: a tick finding (group "time") naming when it was
+      recorded. Otherwise None.
+    `traded_at` unreadable -> ValueError. `action` is "BUY" / "SELL". Plain text, no `$`.
+    """
+    tk = str(ticker or "").strip().upper()
+    if (journal is None or not isinstance(journal, pd.DataFrame)
+            or (not journal.empty
+                and not {"ticker", "action", "traded_at"} <= set(journal.columns))):
+        return split_row_order_unchecked_finding(tk)
+    t_new = _to_et_datetime(traded_at)
+    if journal.empty or not tk:
+        return None
+    df = journal[journal["ticker"].astype(str).str.strip().str.upper() == tk]
+    df = df[df["action"].astype(str).str.upper().str.contains("SPLIT", regex=False)]
+    if df.empty:
+        return None
+    ts = pd.to_datetime(df["traded_at"], errors="coerce", utc=True, format="ISO8601")
+    ids = (pd.to_numeric(df["id"], errors="coerce") if "id" in df.columns
+           else pd.Series(0, index=df.index))
+    rows = [(t, -math.inf if pd.isna(i) else float(i)) for t, i in zip(ts, ids) if not pd.isna(t)]
+    if not rows:
+        return split_row_order_unchecked_finding(tk)
+    latest = max(rows)[0]
+    if not t_new < latest.to_pydatetime():
+        return None
+    s_et = latest.tz_convert("America/New_York")
+    act = str(action or "").strip().upper() or "trade"
+    return {
+        "kind": KIND_BEFORE_SPLIT_ROW, "severity": SEV_TICK, "group": GROUP_TIME,
+        "text": (f"{tk} has a split entry recorded {_fmt_date(s_et.date())} "
+                 f"{_fmt_clock(s_et.hour, s_et.minute)} (when Apply Adjustment was pressed). "
+                 f"This {act} is dated earlier, so a rebuild replays it before the split "
+                 f"entry, and the split entry then replaces {tk}'s shares and cost: this "
+                 "trade would not count. Use the real fill date and time from Robinhood; "
+                 "tick only if the split entry already includes this trade."),
     }
 
 

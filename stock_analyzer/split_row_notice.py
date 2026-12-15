@@ -13,6 +13,10 @@ Two pure decisions live here (no I/O, no Streamlit, plain text; the caller escap
 2. The Rebuild-preview cross-session guard (`preview_split_warnings`): a replay that
    would change a held share count by exactly a whole split ratio, with no SPLIT row
    after the ticker's last BUY, may be undoing a split whose row was never saved.
+3. B3 C2 (`rows_hidden_by_split`, also in `preview_split_warnings`): a BUY / SELL entered
+   after a SPLIT row (higher id) but dated before it (earlier `traded_at`). The replay
+   orders by `traded_at` then id, so it runs that trade BEFORE the SPLIT row, which then
+   overwrites the shares and cost: the trade would not count.
 """
 
 from __future__ import annotations
@@ -154,6 +158,10 @@ def _ratio_label(held: float, replay: float) -> "str | None":
     return None
 
 
+# Display cap on the ids `_hidden_line` lists (not a policy value).
+_HIDDEN_LIST_MAX = 3
+
+
 def _num(v) -> "float | None":
     try:
         f = float(v)
@@ -194,6 +202,71 @@ def _split_after_last_buy(trades_df: pd.DataFrame, ticker: str) -> "bool | None"
     return any("SPLIT" in a for a in seq[buys[-1] + 1:])
 
 
+def rows_hidden_by_split(trades_df) -> "list | None":
+    """BUY / SELL rows a Rebuild would replay before a SPLIT row that then overwrites them.
+
+    A row R is hidden by a SPLIT row S of the same ticker (stripped, upper-cased; the
+    action matched as a substring of the upper-cased text, as `recalculate_from_trades`
+    reads it) when R.id > S.id AND R.traded_at < S.traded_at (both parsed as the replay
+    parses them: UTC ISO8601). EQUAL timestamps are not hidden: the replay breaks a tie by
+    id, so the later id replays after S. A row whose time or id can't be read is skipped.
+    Each R is listed once, against the latest S (by time, then id) that hides it.
+
+    -> `[{"ticker", "id", "action", "traded_at_et", "split_id", "split_at_et"}]`, ordered
+    by ticker then `traded_at`; the two dates are ET dates. `[]` = checked and clean.
+    None = can't tell (not a frame, or a non-empty frame missing id / ticker / action /
+    traded_at): never read as clean.
+    """
+    if not isinstance(trades_df, pd.DataFrame):
+        return None
+    if trades_df.empty:
+        return []
+    if not {"id", "ticker", "action", "traded_at"} <= set(trades_df.columns):
+        return None
+    df = trades_df[["id", "ticker", "action", "traded_at"]].copy()
+    df["tk"] = df["ticker"].astype(str).str.strip().str.upper()
+    df["ac"] = df["action"].astype(str).str.upper()
+    df["ts"] = pd.to_datetime(df["traded_at"], errors="coerce", utc=True, format="ISO8601")
+    df["rid"] = pd.to_numeric(df["id"], errors="coerce")
+    df = df[df["ts"].notna() & df["rid"].notna()]
+
+    def _id(x):
+        return int(x) if float(x).is_integer() else float(x)
+
+    out: list = []
+    for tk, grp in df.groupby("tk", sort=True):
+        is_split = grp["ac"].str.contains("SPLIT", regex=False)
+        splits = sorted(grp[is_split].itertuples(), key=lambda r: (r.ts, r.rid), reverse=True)
+        if not splits:
+            continue
+        trades = grp[~is_split & (grp["ac"].str.contains("BUY", regex=False)
+                                 | grp["ac"].str.contains("SELL", regex=False))]
+        for r in sorted(trades.itertuples(), key=lambda r: (r.ts, r.rid)):
+            for s in splits:                       # latest first
+                if r.rid > s.rid and r.ts < s.ts:
+                    out.append({
+                        "ticker": tk,
+                        "id": _id(r.rid),
+                        # the replay reads BUY first, then SELL
+                        "action": "BUY" if "BUY" in r.ac else "SELL",
+                        "traded_at_et": trade_time.et_trade_date(r.ts),
+                        "split_id": _id(s.rid),
+                        "split_at_et": trade_time.et_trade_date(s.ts),
+                    })
+                    break
+    return out
+
+
+def _hidden_line(tk: str, rows: list) -> str:
+    shown = ", ".join(f"#{r['id']} {r['action']} {r['traded_at_et']:%b} {r['traded_at_et'].day}"
+                      for r in rows[:_HIDDEN_LIST_MAX])
+    if len(rows) > _HIDDEN_LIST_MAX:
+        shown += f", and {len(rows) - _HIDDEN_LIST_MAX} more"
+    return (f"{tk}: {len(rows)} trade(s) entered after the {tk} split entry but dated before "
+            f"it ({shown}): a rebuild replays them before the split entry, which then "
+            f"replaces {tk}'s shares and cost, so they would not count.")
+
+
 def preview_split_warnings(changes, trades_df) -> "list[str]":
     """One warning per changed ticker whose replay would change its held shares by
     exactly a whole split ratio and which has no SPLIT row after its last BUY.
@@ -205,6 +278,10 @@ def preview_split_warnings(changes, trades_df) -> "list[str]":
     with no BUY row in a readable journal is skipped: there is no split of bought shares
     to undo. The text only ever adds an explicit tick before Apply; nothing is blocked
     beyond that tick.
+
+    After those, one line per ticker with rows `rows_hidden_by_split` finds (named by id,
+    action and ET date, at most three, then "and N more"); "Couldn't check for trades
+    hidden by a split entry." when that check can't read a frame this function accepts.
     """
     out: list = []
     for c in (changes if isinstance(changes, (list, tuple)) else []):
@@ -224,4 +301,18 @@ def preview_split_warnings(changes, trades_df) -> "list[str]":
             f"{tk}: applying this would change {held:g} → {replay:g} shares, exactly a "
             f"{ratio} split. If {tk} split since you bought it, its SPLIT row is missing "
             "from the journal and applying would undo the split.")
+    # B3 C2: trades the replay would run before a later-entered SPLIT row (never raises)
+    if _readable(trades_df):
+        try:
+            hidden = rows_hidden_by_split(trades_df)
+        except Exception:
+            hidden = None
+        if hidden is None:
+            out.append("Couldn't check for trades hidden by a split entry.")
+        else:
+            by_tk: dict = {}
+            for r in hidden:
+                by_tk.setdefault(r["ticker"], []).append(r)
+            for tk in sorted(by_tk):
+                out.append(_hidden_line(tk, by_tk[tk]))
     return out
