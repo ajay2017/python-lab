@@ -37199,8 +37199,9 @@ elif page == "📒 Trade Journal":
                 if _is_broker_trade:
                     record["broker_txn_id"] = _broker_prefill.get("snaptrade_txn_id")
                     # RecTime: the prefill form has no fill-time input (it is shown
-                    # only for a manual entry), and the date below is a 16:00 ET
-                    # anchor, so no fill time was typed.
+                    # only for a manual entry), so no fill time was typed. The time
+                    # below is Robinhood's real fill time when it gave one after the
+                    # 16:00 ET anchor on the saved day, else the 16:00 ET anchor.
                     record["fill_time_typed"] = False
                     # Anchor to a real ET time rather than sending the bare
                     # date — Postgres would cast that to midnight UTC, i.e. the
@@ -37215,7 +37216,8 @@ elif page == "📒 Trade Journal":
                             "and vs-SPY benchmark will be wrong for this row. "
                             "Verify the date in your broker statement before confirming."
                         )
-                    record["traded_at"] = _et_anchor_iso(_tj_picked_date)
+                    record["traded_at"] = fill_session.broker_traded_at_iso(
+                        _broker_prefill, _tj_picked_date)
                     # Asset-type bridge (Phase 1 ETF support, F-279 §11):
                     # broker_sync.resolve_trade_asset_type owns the
                     # precedence (broker snapshot kinds -> an already-loaded

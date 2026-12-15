@@ -252,7 +252,9 @@ def test_trade_journal_broker_date_never_falls_back_to_today():
 
 def test_save_path_dates_every_broker_trade_by_the_picked_date():
     seg = _slice('record["broker_txn_id"] = _broker_prefill.get("snaptrade_txn_id")', "Asset-type bridge")
-    assert 'record["traded_at"] = _et_anchor_iso(_tj_picked_date)' in seg
+    # AfterHoursAnchorBeforeCashRead C1: the real after-hours fill time, else the 16:00 ET anchor
+    assert ('record["traded_at"] = fill_session.broker_traded_at_iso(\n'
+            '                        _broker_prefill, _tj_picked_date)') in seg
     assert "_bp_date" not in seg and "if _bp_date" not in seg
     assert "is_trading_day(_tj_picked_date)" in seg
     # the refusal sits in the validation chain, before the staging `else:`

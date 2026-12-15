@@ -791,8 +791,10 @@ def drift_excuses(trades_df, captured_at) -> dict:
     outright.
 
     UNTIMED = the other tickers that have rows with no fill time the app can
-    place against the sync (a blank-time hand log stores its Record time, an
-    import sits at the 16:00 ET anchor), with those rows' net BUY+/SELL- shares.
+    place against the sync (a blank-time hand log stores its Record time, a
+    broker-prefilled save sits at the 16:00 ET anchor unless Robinhood gave a
+    fill time after 16:00 on that session day, `fill_session.broker_traded_at_iso`),
+    with those rows' net BUY+/SELL- shares.
     Such a ticker's drift is excused only if it equals that net
     (`_split_awaiting`); a raw `traded_at > captured_at` used to excuse ANY
     drift on it, even when the sync already held the trade and the gap was
@@ -847,8 +849,9 @@ def tickers_traded_since(trades_df, captured_at) -> list:
     ignored.
 
     RecTime C4 (2026-11-14): this no longer compares the raw `traded_at` with
-    `captured_at`. A blank-time hand log stores its Record time and an import
-    sits at 16:00 ET, so a trade the sync ALREADY contained excused a real,
+    `captured_at`. A blank-time hand log stores its Record time and a
+    broker-prefilled save sits at 16:00 ET (unless Robinhood gave a fill time after
+    16:00 on that session day, `fill_session.broker_traded_at_iso`), so a trade the sync ALREADY contained excused a real,
     unrelated gap on that ticker. It now returns only the CERTAIN set from
     `drift_excuses`; the trades with no placeable fill time are handled by the
     exact-shares match in `_split_awaiting` (callers pass `drift_excuses`'s

@@ -773,6 +773,10 @@ def _same_day_order_row_label(action: str, t: datetime, kind: str) -> str:
         anchor = _fmt_clock(int(IMPORTED_TRADE_ANCHOR_ET_HOUR), 0)
         return f"{action} (no fill time, placed at {anchor})"
     if kind == trade_time.KIND_RECORDED:
+        # An after-hours broker row (real fill time, fill_time_typed False) is also
+        # KIND_RECORDED and would get this label, but `same_day_order_finding` runs
+        # only during today's regular hours, when such a row can't exist yet. Revisit
+        # the label if that precondition changes.
         return f"{action} at {_fmt_dt_clock(t)} (time you pressed Record)"
     return f"{action} at {_fmt_dt_clock(t)}"
 

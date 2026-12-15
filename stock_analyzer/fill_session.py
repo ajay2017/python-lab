@@ -38,13 +38,14 @@ import pandas as pd
 from stock_analyzer import trade_time
 from stock_analyzer.constants import (
     AFTER_CLOSE_FILL_EXTRA_SESSIONS,
+    IMPORTED_TRADE_ANCHOR_ET_HOUR,
     NYSE_EARLY_CLOSES,
     NYSE_HOLIDAYS,
     NYSE_REGULAR_CLOSE_ET,
     ORDER_ACTIVITY_PLACED_MATCH_SEC,
     OVERNIGHT_SESSION_START_ET,
 )
-from stock_analyzer.market_time import ET
+from stock_analyzer.market_time import ET, et_anchor_iso
 
 BASIS_EXECUTED = "executed"
 BASIS_PLACED = "placed"
@@ -423,3 +424,41 @@ def broker_entry_date(prefill, picked=None) -> "date | None":
     if len(choices) == 1:
         return choices[0]
     return _as_date(prefill.get("trade_date"))
+
+
+def broker_traded_at_iso(prefill, saved_date) -> str:
+    """The `traded_at` a broker-prefilled trade is saved with, as an ET ISO string.
+
+    AfterHoursAnchorBeforeCashRead: the save used to stamp every broker fill with
+    the `IMPORTED_TRADE_ANCHOR_ET_HOUR` anchor (16:00 ET). The account-snapshot
+    repair compares `traded_at <= cash_as_of`, and the broker lane reads cash after
+    the close (16:15 ET in EST, 17:15 ET in EDT), so an after-hours fill stamped
+    16:00 sorted before a cash read that never saw it and was added to that day's
+    equity / leverage. When Robinhood gave the real fill time, that time is stored
+    instead, but only where it is the true instant of the SAME session the row is
+    saved on and later than the anchor: `date_basis` is "executed", `executed_at`
+    is a usable time, `fill_session_date(executed_at) == saved_date`, its ET
+    calendar day is `saved_date`, and its ET clock is strictly after the anchor
+    hour (so it is before the overnight start). Everything else (a regular-hours
+    or early-close fill, a "placed" basis, an old-shape prefill, a missing or
+    unreadable time, a date the owner picked that is not the fill's session, a
+    fill that rolls to the next session) keeps `et_anchor_iso(saved_date)`.
+    Any unreadable `prefill` / `executed_at` gives the anchor; the result has the
+    same ISO shape (ET offset) as `et_anchor_iso`.
+    """
+    anchor = et_anchor_iso(saved_date)
+    try:
+        if not isinstance(prefill, dict) or prefill.get("date_basis") != BASIS_EXECUTED:
+            return anchor
+        ex = _usable_time(prefill.get("executed_at"))
+        saved = _as_date(saved_date)
+        if ex is None or saved is None or fill_session_date(ex) != saved:
+            return anchor
+        et = ex.astimezone(ET)
+        floor = ET.localize(datetime(saved.year, saved.month, saved.day,
+                                     int(IMPORTED_TRADE_ANCHOR_ET_HOUR)))
+        if et.date() != saved or et <= floor:
+            return anchor
+        return et.replace(microsecond=0).isoformat()
+    except Exception:
+        return anchor
