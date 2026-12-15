@@ -1411,6 +1411,12 @@ _GATE_FILES = {
     # ratio, not by SPLIT-row date, and guards Apply; a wrong call re-flags an applied split (a
     # second halving) or hides a real one behind a false "already applied".
     "stock_analyzer/split_basis.py",
+    # Added 2026-12-14 (B2 C1, docs/plans/b2-brief-news-pass.md): the sentences on a held name's
+    # critical-news Act card (the stop in force, the hidden deterioration Watch's escalation, the
+    # pre-mortem hand-off) and the headline folded onto a deterioration Watch; a wrong call tells
+    # the user to tighten a stop that is already at the price, hides a TRIM trigger, or reads
+    # "hold" beside a fired exit commitment.
+    "stock_analyzer/news_card_text.py",
     # Added 2026-12-10 (R5 C9, ManualStopSplit): re-reads a manual stop set before a stock split
     # in today's share prices on every surface; a wrong call shows a false breach (a pre-split
     # stop twice too high) or cuts a stop that was typed after the split.

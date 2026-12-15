@@ -861,10 +861,10 @@ def test_the_throttle_key_is_not_a_coordination_cache():
 def test_synth_schema_ver_is_bumped_for_the_new_brief_key():
     app_src = (_ROOT / "app.py").read_text(encoding="utf-8")
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)\s+# bumped: ([^;]*)", app_src)
-    # R7 C1 bumped 62 -> 63, B1 C2 63 -> 64 and B1 C3a 64 -> 65; the R6 C2 reason stays in the
-    # line's history under "was 62:"
-    assert m and int(m.group(1)) == 65
-    assert "B1 C3a" in m.group(2)
+    # R7 C1 bumped 62 -> 63, B1 C2 63 -> 64, B1 C3a 64 -> 65 and B2 C1 65 -> 66; the R6 C2
+    # reason stays in the line's history under "was 62:"
+    assert m and int(m.group(1)) == 66
+    assert "B2 C1" in m.group(2) and "B1 C3a" in app_src[m.start():app_src.index("\n", m.start())]
     line = app_src[m.start():app_src.index("\n", m.start())]
     assert "B1 C2" in line and "R7 C1" in line
     assert "was 62: the Brief result carries exit_sighting_inputs" in line and "R6 C2" in line

@@ -112,6 +112,7 @@ from stock_analyzer.entry_eligibility import data_trust_hold, macro_block_map
 from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer.analyst_intel import trustworthy_composite
 from stock_analyzer import held_news_check
+from stock_analyzer import news_card_text   # B2 C1: the news / watch card sentences (stop fact, det Watch line, pointer)
 from stock_analyzer import act_sell_cover
 from stock_analyzer import risk_off_pool
 from stock_analyzer import sell_card_owner
@@ -151,6 +152,13 @@ def _f(val, default=0.0):
         return default if v != v else v
     except (TypeError, ValueError):
         return default
+
+
+def _action_dict(item) -> dict:
+    """A Review item's `action` when it is a dict, else {} (an Act-lane card's `action` is a
+    string headline). Explicit type check, not `... or {}` (the offline-sentinel antipattern)."""
+    a = item.get("action") if isinstance(item, dict) else None
+    return a if isinstance(a, dict) else {}
 
 
 def _ledger_composite(composites, ticker):
@@ -3800,22 +3808,42 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     # card (R4 C6). Every other kind in `items` here (stop_breach, deterioration_exit /
     # _trim, sell_signal) is a real reduce call and still owns the name.
     _carded = {i["ticker"] for i in items if i.get("kind") not in _NON_SELL_ACT_KINDS}
+    # B2 C1 (PremortemNewsHoldWording): a name whose fired pre-mortem card sits beside the news
+    # card is not told "Hold for now" (`news_card_text.directive`).
+    _pmt_names = {str(i.get("ticker") or "").upper() for i in items
+                  if i.get("kind") == "premortem_triggered"}
+    # B2 C1 (CriticalNewsHidesDetWatch): only a WATCH tier can sit under a news card (a TRIM /
+    # EXIT tier builds its own Act card above, so the name is already in `_carded`). A settling
+    # name has no WATCH payload at all (`exit_advisor.classify_deterioration_tier`).
+    _det_watch_by_t = {
+        str(d.get("ticker") or "").upper(): d for d in (deterioration or [])
+        if isinstance(d, dict) and d.get("tier") == "WATCH"
+    }
     for ticker, _crit_items in _crit_by_ticker.items():
         if ticker not in _carded:
             pm = _port_rows(port_df, ticker)
             row = pm.iloc[0] if not pm.empty else {}
             _worst = _crit_items[0]
             _n = len(_crit_items)
-            items.append({
+            # NewsWatchStopAdvice: state the stop in force from the same port_df columns the 📍
+            # card reads, never advise a tighter one.
+            _stop_sentence = news_card_text.stop_fact(
+                _f(row.get("Stop"), None) if hasattr(row, "get") else None,
+                _f(row.get("Gap to Stop (%)"), None) if hasattr(row, "get") else None,
+                row.get("Stop Type") if hasattr(row, "get") else None)
+            _trigger = "Price −3% intraday or further headline deterioration → re-evaluate."
+            _dw = _det_watch_by_t.get(str(ticker).upper())
+            _dw_line = news_card_text.det_watch_line(_dw) if _dw is not None else ""
+            if _dw_line:
+                _trigger = f"{_trigger} {_dw_line}"
+            _crit_card = {
                 "priority": "high",
                 "icon":     "🚨",
                 "ticker":   ticker,
                 "kind":     "critical_news",
                 "action":   "Watch — Critical News",
-                "directive": (
-                    "Hold for now, but consider setting a tighter manual stop, and re-evaluate "
-                    "the thesis after the news is confirmed."
-                ),
+                "directive": news_card_text.directive(
+                    _stop_sentence, premortem=str(ticker).upper() in _pmt_names),
                 "why": (
                     f"{_n} headline{'s' if _n != 1 else ''} from tier-1/2 sources "
                     f"since {news_window_label} "
@@ -3823,14 +3851,17 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                     f"\"{(_worst.get('title') or _worst.get('headline', 'news alert'))[:80]}\" "
                     "— material, but not a mechanical sell."
                 ),
-                "trigger": (
-                    "Price −3% intraday or further headline deterioration → re-evaluate."
-                ),
+                "trigger": _trigger,
                 "weight":  _f(row.get("Weight (%)") if hasattr(row, "get") else 0),
                 "pnl_pct": _f(row.get("P&L (%)") if hasattr(row, "get") else 0),
                 "news_headline": str(_worst.get("title") or _worst.get("headline") or "news alert")[:140],
                 "news_compound": _f(_worst.get("compound", 0)),
-            })
+            }
+            if _dw_line:
+                # The hidden Watch's state, structured, for the exit_signals capture
+                # (`exit_signal_capture.watch_payloads`); a news-only key (decision_bucket).
+                _crit_card["det_watch"] = news_card_text.det_watch_payload(_dw)
+            items.append(_crit_card)
 
     # 4 — Today's HIGH-impact macro events
     from stock_analyzer.macro_calendar import HIGH as MC_HIGH
@@ -4170,10 +4201,12 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # R4 C6: the `risk` attribution card and the premortem prompt are not sells
     # (`_NON_SELL_ACT_KINDS`), so they leave this set; a real sell, critical news and
     # macro still silence the Watches.
+    # B2 C1: a ticker-less card (the macro card) contributes no name; `str(None)` used to put
+    # "NONE" in the set.
     _act_sell_tickers = {
-        str(a.get("ticker", "")).upper() for a in (act_today or [])
+        str(a.get("ticker") or "").upper() for a in (act_today or [])
         if a.get("kind") not in _NON_SELL_ACT_KINDS
-    }
+    } - {""}
     # Tickers under a reduce call ON THAT NAME in Act Today: the reduce card
     # owns the sell decision, so the stop, earnings and weak-large sections below
     # defer to it (a full exit) or are folded into it (a partial reduce) instead of
@@ -4265,9 +4298,11 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         str(a.get("ticker", "")).upper() for a in (act_today or [])
         if a.get("kind") == "stop_breach"
     }
-    # A critical-news Act card on the name already carries a stop ask ("consider setting a
-    # tighter manual stop"): an Awareness item saying the stop needs no change would contradict
-    # it on the same screen, so that name gets none.
+    # A critical-news Act card on the name already states the stop in force (B2 C1: "your
+    # <stop>: $X, N% below", no tightening advice; it points at the 📍 card when one exists): a
+    # second Awareness item on the same stop is redundant on the same screen, so that name gets
+    # none. (Until B2 C1 the card asked for a tighter manual stop, and "the stop needs no
+    # change" would have contradicted it.)
     _crit_news_tickers = {
         str(a.get("ticker", "")).upper() for a in (act_today or [])
         if a.get("kind") == "critical_news"
@@ -4638,10 +4673,29 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     # ACT and a news WATCH). Earnings WATCH (a distinct scheduled catalyst, e.g.
     # AVGO) is type "WATCH", so it does NOT suppress — genuinely different items
     # still coexist; only same-dimension/redundant info is collapsed.
-    _actioned = set(_act_sell_tickers) | {
-        str(it.get("ticker", "")).upper() for it in items
-        if (it.get("action") or {}).get("type") != "WATCH"
+    #
+    # B2 C1 (DetWatchSilencesNews): a deterioration Watch ("Not an action yet") is not an
+    # ACTIONABLE card, so it must not silence the name's negative-news Watch. A name whose only
+    # silencer is a DETERIORATION_WATCH (`_det_only`) is taken out of the exclusion; its headline
+    # is held in `_det_news_pending` and folded onto that Watch after the macro trim and U6 have
+    # run (below), so a card that is added later still silences it (one card per name, owner
+    # 2026-12-09). A TIGHTEN_ONLY, TRIM or macro trim on the name keeps silencing the news.
+    # "NONE" fix: a ticker-less item contributes no name.
+    _wt = risk_off_pool._WATCH_TYPES
+    _det_names = {
+        str(it.get("ticker") or "").upper() for it in items
+        if _action_dict(it).get("type") == "DETERIORATION_WATCH"
     }
+    _non_watch_names = {
+        str(it.get("ticker") or "").upper() for it in items
+        if _action_dict(it).get("type") not in _wt
+    }
+    _det_only = _det_names - set(_act_sell_tickers) - _non_watch_names - {""}
+    _actioned = (set(_act_sell_tickers) | {
+        str(it.get("ticker") or "").upper() for it in items
+        if _action_dict(it).get("type") != "WATCH"
+    }) - _det_only - {""}
+    _det_news_pending: dict = {}
     if news_window_start_ts is None or news_window_label is None:
         _nw = held_news_check.news_window_start(today)
         news_window_start_ts = _nw.timestamp()
@@ -4654,6 +4708,13 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         n_neg = _w["n_negative"]
         need = max(1, NEWS_CRITICAL_MIN_HEADLINES - _w["n_act_qualifying"])
         headline_text = (_item.get("title") or _item.get("headline") or "news")[:80]
+        if str(ticker).upper() in _det_only:
+            _det_news_pending[str(ticker).upper()] = {
+                "headline": str(_item.get("title") or _item.get("headline") or "news")[:140],
+                "note_headline": headline_text,
+                "compound": _f(sent), "n_negative": n_neg, "window_label": news_window_label,
+            }
+            continue
         _lead = (
             f"One negative headline since {news_window_label} (sentiment {sent:+.2f})."
             if n_neg == 1 else
@@ -4673,7 +4734,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             "trigger":  (
                 f"{need} more tier-1/2 headline{'s' if need != 1 else ''} at or below "
                 f"{NEWS_SENTIMENT_CRITICAL:+.2f} since {news_window_label} "
-                "→ Act Today critical news (consider a tighter manual stop)."
+                "→ Act Today critical news."
             ),
             "weight":   0,
             "news_headline": str(_item.get("title") or _item.get("headline") or "news")[:140],
@@ -4991,6 +5052,39 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         )
     ]
 
+    # B2 C1 (DetWatchSilencesNews): fold the held negative headline onto the name's deterioration
+    # Watch, unless a real silencer now exists. The silencers are recomputed here, from the final
+    # list: every item that is not a Watch type (a TIGHTEN_ONLY, a Review trim, the macro
+    # pre-event trim by `action.trim_ticker`), plus the Act Today sells. The Watch itself is not
+    # one. The headline is stored in its own `det_news_*` keys, never `watch_kind="news"` (that
+    # would make `is_news_only_card` / `brief_news_flags` treat the Watch as news-only and drop it
+    # from the risk-off / Tune-up exclusion sets); the risk-off loop in `build_daily_briefing`
+    # moves it onto a risk-off trim when one lands.
+    if _det_news_pending:
+        _real_silencers = set(_act_sell_tickers)
+        for _it in items:
+            _ia = _action_dict(_it)
+            if _ia.get("type") in _wt:
+                continue
+            _itk = str(_it.get("ticker") or _ia.get("trim_ticker") or "").upper()
+            if _itk:
+                _real_silencers.add(_itk)
+        for _it in items:
+            _ia = _action_dict(_it)
+            _itk = str(_it.get("ticker") or "").upper()
+            _p = _det_news_pending.get(_itk)
+            if (_ia.get("type") != "DETERIORATION_WATCH" or _p is None
+                    or _itk in _real_silencers or "det_news_headline" in _it):
+                continue
+            _note = news_card_text.det_news_note(
+                _p["note_headline"], _p["compound"], _p["n_negative"], _p["window_label"])
+            _it["det_news_headline"] = _p["headline"]
+            _it["det_news_compound"] = _p["compound"]
+            _it["det_news_n_negative"] = _p["n_negative"]
+            _it["det_news_window_label"] = _p["window_label"]
+            _it["det_news_note"] = _note
+            _it["why"] = f"{str(_it.get('why') or '').strip()} {_note}".strip()
+
     pri_order = {"medium": 0, "low": 1}
     items.sort(key=lambda x: (pri_order.get(x.get("priority","low"), 1), -(x.get("weight") or 0)))
     return items
@@ -5142,6 +5236,7 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
             portfolio_value=portfolio_value, act_today=act_alt,
             deterioration=deterioration, news_window_start_ts=news_ts,
             news_window_label=news_label, macro_exclude=breach)
+        news_card_text.point_to_stop_card(act_alt, review_alt)
         _cond = conditional_exit.conditional_tickers(act)
         _cover = act_sell_cover.sell_cover_summary(act, review)
         _sold = frozenset(t for t in _cond if act_sell_cover.cover_for(_cover, t) is not None)
@@ -5399,6 +5494,8 @@ def build_daily_briefing(
                           deterioration=deterioration,
                           news_window_start_ts=_news_ts,
                           news_window_label=_news_label)
+    # B2 C1 (NewsWatchStopAdvice): a news card beside the name's own 📍 stop card points at it.
+    news_card_text.point_to_stop_card(act, review)
 
     # Risk-off protective de-risk (exit-discipline Phase 2) — computed AFTER act +
     # review. Only arms when the book is fragile AND the market is in a risk-off
@@ -5467,6 +5564,16 @@ def build_daily_briefing(
             if _it.get("watch_kind") == "news" and _rt in _ro_by_t:
                 _fold_news(_ro_by_t[_rt], _it.get("news_headline"))
                 continue
+            if _it.get("det_news_headline") and _rt in _ro_by_t:
+                # B2 C1 (DetWatchSilencesNews): the headline folded onto this deterioration
+                # Watch moves to the risk-off trim, so it shows once (the DELL rule). The Watch
+                # keeps its `covered_by` (settle_brief) and loses only the news note.
+                _fold_news(_ro_by_t[_rt], _it.get("det_news_headline"))
+                _it = dict(_it)
+                _it["why"] = news_card_text.without_note(_it.get("why"), _it.get("det_news_note"))
+                for _dk in ("det_news_headline", "det_news_compound", "det_news_n_negative",
+                            "det_news_window_label", "det_news_note"):
+                    _it.pop(_dk, None)
             _kept_review.append(_it)
         review = _kept_review
         # The Act critical-news card ("Hold for now") must not sit beside a

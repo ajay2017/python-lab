@@ -243,3 +243,54 @@ def app_save_plan(brief, last_sigs, *, readonly, offline) -> "dict | None":
     if stored is not None and stored == sig:
         return None
     return {"rows": rows, "key": key, "signature": sig, "last_sigs": {key: sig}}
+
+
+# ── B2 C1: the WATCH payloads the capture records ───────────────────────────
+
+def _watch_row(ticker, src) -> dict:
+    """One WATCH payload: the ticker plus the five figures the `exit_signals` row records."""
+    return {
+        "ticker": ticker,
+        "price": src.get("price"),
+        "dd_from_peak_pct": src.get("dd_from_peak_pct"),
+        "pnl_pct": src.get("pnl_pct"),
+        "below_ma_count": src.get("below_ma_count"),
+        "rel_strength": src.get("rel_strength"),
+    }
+
+
+def watch_payloads(brief) -> list:
+    """The deterioration WATCH payloads in a Brief, one per ticker, for the app's two WATCH
+    capture loops (the `exit_signals` WATCH row and the judgment opinion).
+
+    Two places hold one: a Review `DETERIORATION_WATCH` item (the usual place) and, since B2 C1
+    (CriticalNewsHidesDetWatch), the `det_watch` dict on an Act critical-news card, because that
+    card hides the name's Review Watch (one card per name) but the Watch's state is still a
+    signal to record. A news card that folded into a risk-off trim has lost `det_watch` (it is a
+    news-only key), so it yields nothing here, as the Review Watch it replaced never did.
+
+    Returns `[{"ticker", "price", "dd_from_peak_pct", "pnl_pct", "below_ma_count",
+    "rel_strength"}]`, first source wins per upper-cased ticker, Review items first (the
+    pre-B2 order). A malformed Brief or item is skipped; never raises."""
+    out: list = []
+    seen: set = set()
+
+    def _add(ticker, src):
+        key = _tk(ticker)
+        if not key or key in seen or not isinstance(src, dict):
+            return
+        seen.add(key)
+        out.append(_watch_row(ticker, src))
+
+    review = brief.get("review_list") if isinstance(brief, dict) else None
+    for it in (review if isinstance(review, list) else ()):
+        if not isinstance(it, dict):
+            continue
+        action = it.get("action")
+        if isinstance(action, dict) and action.get("type") == "DETERIORATION_WATCH":
+            _add(it.get("ticker"), it)
+    act = brief.get("act_today") if isinstance(brief, dict) else None
+    for it in (act if isinstance(act, list) else ()):
+        if isinstance(it, dict) and it.get("kind") == "critical_news":
+            _add(it.get("ticker"), it.get("det_watch"))
+    return out

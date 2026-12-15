@@ -176,10 +176,17 @@ def test_alternates_equal_a_no_breach_build(monkeypatch, name):
     # (-1.0% here, 20% in the reference book), a Brief-time figure that differs by construction.
     # The same holds for an Act card's `earnings_rider` (R4 C7), which carries the folded
     # earnings card's trigger verbatim: its other fields must still match.
+    # B2 C1 (NewsWatchStopAdvice): a critical-news card's directive states the stop against the
+    # price at build time, so in the breach build (gap -1.0) it is the time-neutral "at or below
+    # your stop ... when this Brief was built" and in the reference book (gap 20%) "N% below": a
+    # Brief-time figure that differs by construction, like the trigger above. `reason` embeds it.
     def drop(items):
         out = []
         for i in items:
             d = {k: v for k, v in i.items() if k != "trigger"}
+            if d.get("kind") == "critical_news":
+                d.pop("directive", None)
+                d.pop("reason", None)
             if isinstance(d.get("earnings_rider"), dict):
                 d["earnings_rider"] = {k: v for k, v in d["earnings_rider"].items()
                                        if k != "trigger"}
@@ -187,10 +194,21 @@ def test_alternates_equal_a_no_breach_build(monkeypatch, name):
         return out
     assert drop(got["act"]) == drop(want["act"])
     for a in got["act"]:
+        if a.get("kind") == "critical_news":
+            assert "when this Brief was built" in a["directive"]
         trig = str((a.get("earnings_rider") or {}).get("trigger") or "")
         assert "-1.0%" not in trig
         if "expected move" in trig:
             assert "at or below the stop when today's Brief was built" in trig
+    # Only the stop sentence may differ: the lead and the thesis tail match on both builds.
+    for side in (got["act"], want["act"]):
+        for a in side:
+            if a.get("kind") == "critical_news":
+                assert a["directive"].startswith("Hold for now.")
+                assert a["directive"].endswith("Re-evaluate the thesis after the news is confirmed.")
+    for a in want["act"]:
+        if a.get("kind") == "critical_news":
+            assert "% below the price" in a["directive"]
     assert drop(got["review"]) == drop(want["review"])
     if name != "nothing_else":
         assert got["act"] or got["review"]

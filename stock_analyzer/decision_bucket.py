@@ -84,9 +84,12 @@ def _is_reduce(item: dict) -> bool:
 
 # Fields that render a critical-news card's "hold for now" read; a converted risk
 # card must not carry them (the Act card renderer prints directive / why / trigger
-# whenever they are present, so a leftover would put the hold line back).
+# whenever they are present, so a leftover would put the hold line back). `det_watch`
+# (B2 C1, CriticalNewsHidesDetWatch) is the hidden deterioration Watch's state the card
+# carries for the exit_signals capture: it goes with the `trigger` line that words it, so
+# that line never lands on a risk / TRIM card.
 _NEWS_ONLY_KEYS = frozenset({"directive", "why", "trigger", "news_headline",
-                             "news_compound", "reason"})
+                             "news_compound", "reason", "det_watch"})
 
 
 def critical_news_as_risk(item) -> dict | None:

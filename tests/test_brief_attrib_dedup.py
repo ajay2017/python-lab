@@ -124,15 +124,29 @@ def test_a_real_exit_still_suppresses_the_critical_news_card():
 
 
 # -- no regression: a real sell / critical news still silences the Watches ----------
-# `critical_news` stays in the dedup set on purpose for the news Watch (the DELL rule:
-# negative news shows once). Hiding the deterioration Watch beside it is pinned as the
-# current behaviour pending an owner call (register row CriticalNewsHidesDetWatch).
+# `critical_news` stays in the dedup set on purpose (the DELL rule: negative news shows once,
+# one card per name). The Review list therefore still has no deterioration Watch beside it;
+# since B2 C1 (CriticalNewsHidesDetWatch, owner 2026-12-09) the Watch's state and its TRIM
+# escalation ride on the news card's trigger (`det_watch`), asserted below and in
+# tests/test_b2_c1_brief_news.py.
 
 @pytest.mark.parametrize("kind", ["sell_signal", "deterioration_trim", "stop_breach",
                                   "deterioration_exit", "critical_news"])
 def test_a_sell_or_critical_news_card_still_drops_the_deterioration_watch(kind):
     items = _review([{"kind": kind, "ticker": "XXX", "priority": "high"}], det=_det_watch())
     assert _watches(items, news=False) == []
+
+
+def test_the_critical_news_act_card_carries_the_hidden_deterioration_watch():
+    # B2 C1: the Review Watch stays hidden, but the Act card now says what it hid.
+    det = [{"ticker": "XXX", "tier": "WATCH", "dd_from_peak_pct": 12.0, "peak": 120.0,
+            "trend_ma": 50, "weight_pct": 10.0, "price": 105.6, "pnl_pct": 4.0,
+            "below_ma_count": 1, "rel_strength": -2.5}]
+    act = db._act_today(_port(), [], [], _neg_news(), [], TODAY, deterioration=det,
+                        news_window_start_ts=_WINDOW_START, news_window_label="Mon Jan 1")
+    card = next(a for a in act if a["ticker"] == "XXX" and a["kind"] == "critical_news")
+    assert "TRIM" in card["trigger"] and card["det_watch"]["dd_from_peak_pct"] == 12.0
+    assert _watches(_review(act, det=det), news=False) == []
 
 
 @pytest.mark.parametrize("kind", ["sell_signal", "deterioration_trim", "stop_breach",

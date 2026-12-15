@@ -129,7 +129,7 @@ def test_no_old_stop_engine_left_in_app():
 def test_synth_sig_has_held_sig_and_hit_test_uses_brief_breached_set():
     m = re.search(r"_synth_sig = \((.*?)\n    \)\n", _APP, re.S)
     assert m and "held_sig(" in m.group(1)
-    assert "_SYNTH_SCHEMA_VER = 65" in _APP   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
+    assert "_SYNTH_SCHEMA_VER = 66" in _APP   # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
     hit = re.search(r"_breached_now = .*?_synth_hit = \(.*?\)\n", _APP, re.S)
     assert hit and "brief_breached_set(" in hit.group(0)
     assert "_breached_now - _breached_at_build" in hit.group(0)
@@ -310,9 +310,14 @@ def test_notice_respects_a_holiday_in_the_window(monkeypatch):
 # ── #28 wording ──────────────────────────────────────────────────────────────
 def test_news_trigger_and_directive_do_not_assume_a_stop_you_set():
     src = (_ROOT / "stock_analyzer" / "daily_briefing.py").read_text(encoding="utf-8")
+    # B2 C1 (NewsWatchStopAdvice): the old fixed wording is gone; the news card states the stop
+    # in force (`news_card_text.stop_fact`) and the news Watch's trigger no longer forecasts it.
     assert "tighten your stop" not in src
-    assert "→ Act Today critical news (consider a tighter manual stop)." in src
-    assert "consider setting a tighter manual stop" in src
+    assert "(consider a tighter manual stop)" not in src
+    assert "consider setting a tighter manual stop" not in src
+    nct_src = (_ROOT / "stock_analyzer" / "news_card_text.py").read_text(encoding="utf-8")
+    assert "tighten your stop" not in nct_src and "consider setting a tighter manual stop" not in nct_src
+    assert "→ Act Today critical news." in src
 
 
 # ── real-shaped fixtures ─────────────────────────────────────────────────────

@@ -174,7 +174,9 @@ _NEWS = {"kind": "critical_news", "ticker": "AAA"}
 
 
 def test_a_critical_news_act_card_on_the_name_suppresses_the_awareness_item_meets_path():
-    # the news card asks for a tighter manual stop; "nothing to change on the stop" would contradict it
+    # the news card states the stop in force itself (B2 C1; it used to ask for a tighter manual
+    # stop, which "nothing to change on the stop" would have contradicted): a second item on the
+    # same stop is redundant
     assert _aware(_review(2.0, _MEETS_STOP, act=[dict(_NEWS)])) == []
     assert len(_aware(_review(2.0, _MEETS_STOP, act=[]))) == 1      # same name, no news card
 
@@ -483,6 +485,6 @@ def test_app_upcoming_catalysts_strip_shows_the_unread_chip():
 
 def test_app_synth_schema_version_is_bumped_with_its_reason():
     line = next(l for l in _APP.splitlines() if "_SYNTH_SCHEMA_VER =" in l)
-    assert "_SYNTH_SCHEMA_VER = 65" in line and "AtRiskBriefSilent" in line
+    assert "_SYNTH_SCHEMA_VER = 66" in line and "AtRiskBriefSilent" in line
     assert "was 62:" in line
 
