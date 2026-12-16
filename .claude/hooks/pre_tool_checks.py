@@ -1789,6 +1789,11 @@ _GATE_FILES = {
     # FOMC), its basis wording and the regime-note gate; a wrong call re-creates the
     # made-up-forecast verdict that told the owner to trim.
     "stock_analyzer/post_event_verdict.py",
+    # Added 2026-12-15 (batch M1 C2, TrackRecordAlphaAdvice; owner option C): decides whether
+    # 🪞 Track Record gives "trust the app" / "your own entry calls are winning" advice at all
+    # (BUY win-rate gap >= TRACK_RECORD_MIN_EDGE_PP AND Fisher exact at
+    # TRACK_RECORD_EDGE_CONFIDENCE); a wrong call steers entries on a coin-flip sample.
+    "stock_analyzer/track_record_edge.py",
 }
 
 

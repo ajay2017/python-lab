@@ -96,9 +96,15 @@ def _journal_df(rows):
     return pd.DataFrame(rows)
 
 
-def _metrics(af=None, dv=None, pw=None, ov=None):
-    return {"app_followed": af or {}, "deviated": dv or {}, "panic_window": pw or {},
-            "overall": ov or {}}
+def _metrics(af=None, dv=None, pw=None, ov=None, afb=None, dvb=None):
+    out = {"app_followed": af or {}, "deviated": dv or {}, "panic_window": pw or {},
+           "overall": ov or {}}
+    # Finding 1 reads only the BUY-row buckets; omit them unless a test supplies them.
+    if afb is not None:
+        out["app_followed_buys"] = afb
+    if dvb is not None:
+        out["deviated_buys"] = dvb
+    return out
 
 
 def _trigger_group(trigger, n, n_wins, start_id, pnl_per_win=10.0, pnl_per_loss=-10.0):
@@ -173,6 +179,21 @@ def test_to_date_iso_string():
 
 def test_to_date_unparseable_returns_none():
     assert tr._to_date("not-a-date") is None
+
+
+def test_to_date_empty_string_returns_none():
+    assert tr._to_date("") is None
+
+
+def test_to_date_dates_a_timestamp_in_et_not_utc():
+    # TradeReview C3: 19:30 EST is 00:30 UTC the next day; the trade is still the 10th.
+    assert tr._to_date("2026-12-10T19:30:00-05:00") == date(2026, 12, 10)
+    assert tr._to_date("2026-12-10T16:00:00-05:00") == date(2026, 12, 10)
+    assert tr._to_date(pd.Timestamp("2026-12-11T00:30:00Z")) == date(2026, 12, 10)
+
+
+def test_to_date_pure_date_is_returned_unchanged():
+    assert tr._to_date(date(2026, 12, 10)) == date(2026, 12, 10)
 
 
 # ─── _classify ──────────────────────────────────────────────────────────────
@@ -1036,38 +1057,86 @@ def test_build_recommendations_sorted_critical_before_watch_before_good(monkeypa
 
 # -- Finding 1: signal-compliance --
 
+_FALLBACK_MOVE = (
+    "Keep the current cadence — sample size is still building. "
+    "Stay disciplined on the signal-compliance log."
+)
+
+
+def _bucket(n_wins, n_judged):
+    return {"n_wins": n_wins, "n_judged": n_judged}
+
+
 def test_build_insights_signal_compliance_app_followed_wins():
-    metrics = _metrics(af={"n_judged": 5, "win_rate": 80.0}, dv={"n_judged": 2, "win_rate": 50.0},
-                        ov={"n_judged": 7, "win_rate": 70.0, "net_pnl": 100.0})
+    # 4/4 vs 0/4 BUYs: a 100-point gap, Fisher p = 2/70, so it is called.
+    metrics = _metrics(afb=_bucket(4, 4), dvb=_bucket(0, 4),
+                        ov={"n_judged": 8, "win_rate": 50.0, "net_pnl": 100.0})
     out = tr.build_insights(metrics, [])
-    assert any("outperforming your external" in f for f in out["findings"])
-
-
-def test_build_insights_signal_compliance_deviated_wins():
-    metrics = _metrics(af={"n_judged": 5, "win_rate": 40.0}, dv={"n_judged": 2, "win_rate": 60.0},
-                        ov={"n_judged": 7, "win_rate": 45.0, "net_pnl": 100.0})
-    out = tr.build_insights(metrics, [])
-    assert any("discretionary calls are doing better" in f for f in out["findings"])
-
-
-def test_build_insights_signal_compliance_similar_no_action_appended():
-    metrics = _metrics(af={"n_judged": 5, "win_rate": 55.0}, dv={"n_judged": 2, "win_rate": 50.0},
-                        ov={"n_judged": 7, "win_rate": 53.0, "net_pnl": 100.0})
-    out = tr.build_insights(metrics, [])
-    assert any("similar" in f for f in out["findings"])
-    # No action from this finding, no other findings fire -> falls to the generic fallback.
+    assert (
+        "App-followed buys won <b>100%</b> (4/4) vs deviated buys <b>0%</b> (0/4): "
+        "a 100-point gap that is unlikely to be chance at these counts."
+    ) in out["findings"]
     assert out["next_move"] == (
-        "Keep the current cadence — sample size is still building. "
-        "Stay disciplined on the signal-compliance log."
+        "Trust app signals on the next entry; revisit the deviation_reason "
+        "before acting on external info next time."
     )
 
 
-def test_build_insights_signal_compliance_guard_below_sample_floor():
-    metrics = _metrics(af={"n_judged": 2, "win_rate": 90.0}, dv={"n_judged": 5, "win_rate": 10.0},
-                        ov={"n_judged": 7, "win_rate": 50.0, "net_pnl": 0.0})
+def test_build_insights_signal_compliance_deviated_wins():
+    metrics = _metrics(afb=_bucket(0, 4), dvb=_bucket(4, 4),
+                        ov={"n_judged": 8, "win_rate": 50.0, "net_pnl": 100.0})
     out = tr.build_insights(metrics, [])
-    assert not any("outperforming your external" in f or "discretionary calls" in f
-                   or "win rates are similar" in f for f in out["findings"])
+    assert (
+        "Deviated buys won <b>100%</b> (4/4) vs app-followed buys <b>0%</b> (0/4): "
+        "your own entry calls are winning more often by 100 points, unlikely to be "
+        "chance at these counts."
+    ) in out["findings"]
+    assert out["next_move"] == (
+        "Your own entry calls are winning more often — keep documenting "
+        "deviation_reason in the journal so the pattern stays reproducible."
+    )
+
+
+def test_build_insights_signal_compliance_big_gap_few_trades_is_unproven_no_action():
+    # 3/3 vs 0/3: Fisher p = 0.1, a coin-flip at these counts -> no call, no advice.
+    metrics = _metrics(afb=_bucket(3, 3), dvb=_bucket(0, 3),
+                        ov={"n_judged": 6, "win_rate": 50.0, "net_pnl": 100.0})
+    out = tr.build_insights(metrics, [])
+    assert (
+        "App-followed buys won <b>100%</b> (3/3) vs deviated buys <b>0%</b> (0/3). "
+        "A gap this size could still be chance with this few trades, so there is no "
+        "call yet on which does better."
+    ) in out["findings"]
+    assert out["next_move"] == _FALLBACK_MOVE
+
+
+def test_build_insights_signal_compliance_similar_no_action_appended():
+    metrics = _metrics(afb=_bucket(3, 5), dvb=_bucket(1, 2),   # 60% vs 50%: a 10-point gap
+                        ov={"n_judged": 7, "win_rate": 53.0, "net_pnl": 100.0})
+    out = tr.build_insights(metrics, [])
+    assert (
+        "App-followed and deviated buys win at similar rates "
+        "(<b>60%</b> of 5 vs <b>50%</b> of 2) — no clear edge from either approach yet."
+    ) in out["findings"]
+    # No action from this finding, no other findings fire -> falls to the generic fallback.
+    assert out["next_move"] == _FALLBACK_MOVE
+
+
+def test_build_insights_signal_compliance_without_buy_buckets_gives_no_finding():
+    # The all-trade buckets alone never feed Finding 1, however lopsided.
+    metrics = _metrics(af={"n_judged": 5, "n_wins": 5, "win_rate": 100.0},
+                        dv={"n_judged": 5, "n_wins": 0, "win_rate": 0.0},
+                        ov={"n_judged": 10, "win_rate": 50.0, "net_pnl": 0.0})
+    out = tr.build_insights(metrics, [])
+    assert not any("buys" in f for f in out["findings"])
+    assert out["next_move"] == _FALLBACK_MOVE
+
+
+def test_build_insights_signal_compliance_empty_side_gives_no_finding():
+    metrics = _metrics(afb=_bucket(0, 0), dvb=_bucket(2, 4),
+                        ov={"n_judged": 4, "win_rate": 50.0, "net_pnl": 0.0})
+    out = tr.build_insights(metrics, [])
+    assert not any("buys" in f for f in out["findings"])
 
 
 # -- Finding 2: panic-window --
@@ -1208,6 +1277,8 @@ def test_build_insights_verdict_mixed():
 def test_build_insights_next_move_is_first_appended_action_not_strongest():
     metrics = _metrics(
         af={"n_judged": 5, "win_rate": 80.0}, dv={"n_judged": 2, "win_rate": 50.0},
+        # BUY buckets that pass the Fisher test (5/5 vs 0/4, p = 2/126), so Finding 1 advises.
+        afb={"n_wins": 5, "n_judged": 5}, dvb={"n_wins": 0, "n_judged": 4},
         pw={"n_trades": 3, "net_pnl": -100.0, "win_rate": 30.0},
         ov={"n_judged": 7, "win_rate": 70.0, "net_pnl": 50.0},
     )
@@ -1303,6 +1374,26 @@ def test_build_trade_review_overall_bucket_includes_everything():
     assert out["metrics"]["app_followed"]["n_trades"] == 1
     assert out["metrics"]["deviated"]["n_trades"] == 1
     assert out["metrics"]["discretionary"]["n_trades"] == 1
+
+
+def test_build_trade_review_buy_buckets_exclude_sells_but_all_trade_buckets_keep_them():
+    # TrackRecordAlphaAdvice: a SELL marked "followed" is in app_followed, never in the BUY-only
+    # bucket that feeds Finding 1.
+    df = _journal_df([
+        _journal_row(id_=1, action="BUY", traded_at="2026-01-05", followed_signal=True),
+        _journal_row(id_=2, ticker="BBB", action="SELL", traded_at="2026-01-06",
+                     followed_signal=True, realized_pnl=25.0),
+        _journal_row(id_=3, ticker="CCC", action="BUY", traded_at="2026-01-07",
+                     followed_signal=False),
+        _journal_row(id_=4, ticker="DDD", action="SELL", traded_at="2026-01-08",
+                     followed_signal=False, realized_pnl=-5.0),
+    ])
+    out = tr.build_trade_review(df, {}, None, date(2026, 1, 15), lookback_days=14)
+    m = out["metrics"]
+    assert m["app_followed"]["n_trades"] == 2
+    assert m["app_followed_buys"]["n_trades"] == 1
+    assert m["deviated"]["n_trades"] == 2
+    assert m["deviated_buys"]["n_trades"] == 1
 
 
 def test_build_trade_review_window_end_and_lookback_days_echoed():

@@ -632,4 +632,6 @@ def test_signals_checklist_never_prints_a_nan_stop():
     seg = src[start:start + 1500]
     assert "No stop level available for this name." in seg
     assert "pd.isna(stop)" in seg and "pd.isna(gap)" in seg
-    assert seg.index("No stop level available") < seg.index("elif gap < 4:")
+    # SignalsChecklistGapLiterals: the band comes from stop_proximity, after the None / NaN guard.
+    assert seg.index("No stop level available") < seg.index("checklist_stop_band(gap)")
+    assert "elif gap < 4" not in seg and "elif gap < 8" not in seg

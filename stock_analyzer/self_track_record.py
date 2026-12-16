@@ -61,6 +61,7 @@ from datetime import date, timedelta
 from numbers import Real as _Real
 
 from stock_analyzer.recommendations_history import _to_date
+from stock_analyzer.trade_day import et_day as _et_day   # UtcDateTradedAtReaders: trade dates in ET, like the F-233 acted-on match
 
 
 def _f(v, default=0.0):
@@ -278,7 +279,7 @@ def classify_buys(
         if action != "BUY":
             continue
 
-        D = _to_date(t.get("traded_at"))
+        D = _et_day(t.get("traded_at"))
         tk = str(t.get("ticker", "") or "").strip().upper()
         if D is None or not tk:
             continue
@@ -684,7 +685,7 @@ def classify_sells(
         if action != "SELL":
             continue
 
-        D = _to_date(t.get("traded_at"))
+        D = _et_day(t.get("traded_at"))
         tk = str(t.get("ticker", "") or "").strip().upper()
         if D is None or not tk:
             continue
@@ -857,7 +858,7 @@ def detect_missed_exits(
             if action != "SELL":
                 continue
             tk = str(t.get("ticker", "") or "").strip().upper()
-            D = _to_date(t.get("traded_at"))
+            D = _et_day(t.get("traded_at"))
             if not tk or D is None:
                 continue
             prev = last_sell.get(tk)

@@ -40,6 +40,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from stock_analyzer.constants import MARKET_CALENDAR_LAST_YEAR
+from stock_analyzer.trade_day import et_day
 
 
 def _is_session(d: date) -> bool:
@@ -251,7 +252,10 @@ def turnover(trades_df, snaps_df, *, lookback_days: int = 180) -> dict | None:
     try:
         # utc=True per the mixed-offset convention — traded_at has been written
         # by several paths and pandas coerces mixed ISO offsets to NaT without it.
-        tdates = pd.to_datetime(trades_df["traded_at"], errors="coerce", utc=True, format="ISO8601")
+        # ET calendar day of each trade (UtcDateTradedAtReaders): the UTC date
+        # put a 19:00-19:59 EST fill one day late, across a window edge. None
+        # for an unparseable value, which is excluded below.
+        tdays = trades_df["traded_at"].map(et_day)
         action = trades_df["action"].astype(str).str.upper()
         is_real_trade = ~action.str.contains("SPLIT", na=False)
         notional = (
@@ -259,8 +263,8 @@ def turnover(trades_df, snaps_df, *, lookback_days: int = 180) -> dict | None:
             * pd.to_numeric(trades_df["price"], errors="coerce")
         )
         in_window = (
-            (tdates.dt.date >= window_start)
-            & (tdates.dt.date <= window_end)
+            tdays.map(lambda d: d is not None and window_start <= d <= window_end)
+            .astype(bool)
             & is_real_trade
         )
         # Legs first, then `traded = buys + sells` so the identity holds BY

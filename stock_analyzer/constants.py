@@ -1012,6 +1012,12 @@ MOVER_MAX_PICKS        = 3      # max movers surfaced in New Positions, as their
 # such days bucketed for retrospective behavioural analysis.
 PANIC_DAY_SPY_PCT = -1.5
 
+# ── Track Record "judgment vs app" finding (🪞 Track Record, owner 2026-12-15) ──
+# Finding 1 compares the win rate of app-followed BUYS with deviated BUYS and gives
+# advice only when the gap is both big enough to matter and bigger than chance.
+TRACK_RECORD_MIN_EDGE_PP = 15.0       # smallest app-followed vs deviated BUY win-rate gap (percentage points) worth calling on 🪞 Track Record
+TRACK_RECORD_EDGE_CONFIDENCE = 0.95   # the gap must also pass Fisher's exact test (two-sided) at this confidence before the page gives advice
+
 # ── News-sentiment compound-score cutoffs (VADER scale, -1 to +1) ────────────
 # These gate where news shows up in the briefing:
 #   compound ≤ NEWS_SENTIMENT_CRITICAL  → critical-news Act Today (held only)

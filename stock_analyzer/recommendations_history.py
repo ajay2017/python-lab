@@ -27,6 +27,7 @@ from collections import defaultdict
 from stock_analyzer.constants import COMPOSITE_STRONG_BUY, COMPOSITE_BUY, COMPOSITE_HOLD
 from stock_analyzer.market_time import ET
 from stock_analyzer.sector_labels import canonical_sector
+from stock_analyzer.trade_day import et_day
 from stock_analyzer.trade_entry_checks import session_hours
 from stock_analyzer.util import (
     bq_score_or_none,
@@ -278,18 +279,22 @@ def match_recs_to_trades(recs_df, trades_df) -> list[dict]:
     enriched with `acted_on`, `acted_trade` (the matching trade row or None),
     and normalized fields suitable for downstream consumption.
 
-    SAME-DAY semantics: rec_date must equal traded_at's **UTC** calendar date.
-    Acting a day later is treated as a distinct decision, not as following the
-    recommendation.
+    SAME-DAY semantics: rec_date must equal traded_at's **ET** calendar date,
+    read through `trade_day.et_day` (-> `trade_time.et_trade_date`). Acting a
+    day later is treated as a distinct decision, not as following the
+    recommendation. Only the TRADE's `traded_at` is read that way; `rec_date`
+    is a plain date column and still goes through `_to_date` above.
 
-    This said "in NY ET" until 2026-08-23 and that was FALSE — `_to_date` above
-    takes `str(v)[:10]`, i.e. the UTC date. Do not "fix" the code to match the
-    old docstring: converting this to `tz_convert("America/New_York")` would
-    move it into the failure class that broke Today's P&L and `risk_advisor`
-    (imported trades land at midnight UTC = the prior ET evening), silently
-    breaking F-233 self-track and F-247 acted/passed matching. `trade_time.py`
-    re-anchors imported rows at load, so both readings now agree in practice —
-    but the UTC reading is the one this function is written against.
+    History: this said "in NY ET" until 2026-08-23 while the code took
+    `str(v)[:10]`, the UTC date, and the docstring was changed to say UTC with a
+    warning not to convert to ET. That warning held only while imported trades
+    landed at midnight UTC (= the prior ET evening). `trade_time.normalize_traded_at`
+    now re-anchors MARKED import rows (a broker_txn_id or an import notes marker) at load (`db.load_trades_or_none`, the one choke
+    point every trades read passes through) to 16:00 ET on the same calendar day,
+    so the ET date is right for imported rows. It is also right for a real
+    19:00-19:59 EST fill, which the UTC reading dated one day late (row
+    UtcDateTradedAtReaders: a `2026-12-10T19:30:00-05:00` fill missed a rec
+    dated 12-10 and matched one dated 12-11).
     """
     if recs_df is None or len(recs_df) == 0:
         return []
@@ -301,7 +306,7 @@ def match_recs_to_trades(recs_df, trades_df) -> list[dict]:
             trig = str(t.get("trigger_type", "") or "").strip().upper()
             if trig != "RECOMMENDATION":
                 continue
-            td = _to_date(t.get("traded_at"))
+            td = et_day(t.get("traded_at"))
             tk = str(t.get("ticker", "")).strip().upper()
             if td is None or not tk:
                 continue

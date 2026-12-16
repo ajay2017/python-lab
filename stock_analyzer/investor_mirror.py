@@ -25,6 +25,7 @@ from stock_analyzer.constants import (
     BREAKEVEN_ANCHOR_DWELL_RATIO,
     PREMATURE_EXIT_RATIO,
 )
+from stock_analyzer.trade_day import et_day
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
@@ -90,7 +91,10 @@ def build_closed_lots(trades_df: pd.DataFrame) -> pd.DataFrame:
             if sh <= 0:
                 continue
 
-            d = r["_ts"].date()
+            # ET calendar day of the TRADE (UtcDateTradedAtReaders), off the raw
+            # value so a bare-date row keeps its day. `_ts` is only the sort key
+            # and the fallback (a value et_day can't read but pandas could).
+            d = et_day(r["traded_at"]) or r["_ts"].date()
 
             if "SPLIT" in action:
                 old_total = sum(lot[0] for lot in open_lots)

@@ -22,6 +22,8 @@ than raising — a single bad row must not crash the tab.
 from typing import Optional
 import pandas as pd
 
+from stock_analyzer.trade_day import et_day
+
 
 def _safe_float(v) -> Optional[float]:
     if v is None:
@@ -309,7 +311,7 @@ def signal_response_rate_pattern(
             return None
 
         # Build a set of (ticker, sell_date) pairs for fast lookup.
-        sells["_sell_date"] = pd.to_datetime(sells["traded_at"], utc=True, errors="coerce", format="ISO8601").dt.date
+        sells["_sell_date"] = sells["traded_at"].map(et_day)
         sells = sells.dropna(subset=["_sell_date"])
         sell_pairs = set(zip(sells["ticker"].str.upper(), sells["_sell_date"]))
 
@@ -375,7 +377,7 @@ def signal_lag_pattern(
         if sells.empty:
             return None
 
-        sells["_sell_date"] = pd.to_datetime(sells["traded_at"], utc=True, errors="coerce", format="ISO8601").dt.date
+        sells["_sell_date"] = sells["traded_at"].map(et_day)
         sells = sells.dropna(subset=["_sell_date"])
         # Build a mapping ticker -> sorted list of sell dates for fast lookup.
         from collections import defaultdict
@@ -676,9 +678,7 @@ def escalation_ignored_pattern(
         if trades_df is not None and not trades_df.empty:
             sells_df = trades_df[trades_df["action"] == "SELL"].copy()
             if not sells_df.empty:
-                sells_df["_sell_date"] = pd.to_datetime(
-                    sells_df["traded_at"], utc=True, errors="coerce", format="ISO8601"
-                ).dt.date
+                sells_df["_sell_date"] = sells_df["traded_at"].map(et_day)
                 sells_df = sells_df.dropna(subset=["_sell_date"])
                 from collections import defaultdict
                 _sell_sets: dict = defaultdict(set)

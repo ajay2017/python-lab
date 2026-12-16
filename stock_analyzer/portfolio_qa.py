@@ -35,7 +35,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.broker_screenshot import _LOW_CONF_NAMES, _TICKER_MAP
 from stock_analyzer.investor_mirror import build_closed_lots
-from stock_analyzer.trade_time import et_trade_date as _et_trade_date
+from stock_analyzer.trade_day import et_day
 from stock_analyzer.market_time import ET as _ET_TZ
 
 
@@ -454,14 +454,15 @@ def _row_outcome(r, current_prices: dict, closed_shares: dict | None = None) -> 
     action = str(r.get("action", "")).upper()
     shares = _f(r.get("shares"))
     price  = _f(r.get("price"))
-    # `traded_at_str` is the closed-lot LOOKUP key and stays the UTC day slice:
-    # `investor_mirror.build_closed_lots` keys `buy_date` by the UTC date. The DISPLAYED
-    # date (and so the AI's text) is the ET calendar day, `trade_time.et_trade_date`.
-    traded_at_str = str(r.get("traded_at"))[:10]
-    _et_day = _et_trade_date(r.get("traded_at"))
+    # `traded_at_str` is the closed-lot LOOKUP key AND the displayed date (and so
+    # the AI's text): the ET calendar day, `trade_day.et_day`. It must stay the
+    # same day `investor_mirror.build_closed_lots` keys `buy_date` by, which is
+    # also `et_day` (row UtcDateTradedAtReaders moved both off the UTC day).
+    _et_day = et_day(r.get("traded_at"))
+    traded_at_str = _et_day.isoformat() if _et_day is not None else str(r.get("traded_at"))[:10]
     row = {
         "ticker": ticker, "action": action, "shares": shares, "price": price,
-        "traded_at": _et_day.isoformat() if _et_day is not None else traded_at_str,
+        "traded_at": traded_at_str,
         "pnl": None, "pnl_label": "unknown",
         "reasoning": _trade_reasoning(r),
     }

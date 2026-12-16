@@ -22,7 +22,11 @@ from __future__ import annotations
 import math
 from numbers import Real
 
-from stock_analyzer.constants import POSITION_AT_RISK_GAP_PCT, STOP_RAISE_MIN_STEP_PCT
+from stock_analyzer.constants import (
+    APPROACHING_STOP_GAP_PCT,
+    POSITION_AT_RISK_GAP_PCT,
+    STOP_RAISE_MIN_STEP_PCT,
+)
 from stock_analyzer.stop_breach_text import stop_noun
 
 # Why the stop-tightening card is not shown (the two skips in the Brief's approaching-stop loop).
@@ -44,6 +48,27 @@ def in_at_risk_band(gap) -> bool:
     if not math.isfinite(g):
         return False
     return 0 < g <= POSITION_AT_RISK_GAP_PCT
+
+
+def checklist_stop_band(gap) -> str:
+    """The Signals Decision Checklist's stop line band, decided here (pure).
+
+    Returns exactly one of "unknown" (None, NaN, an infinity, a bool or a non-number),
+    "breached" (gap <= 0), "at_risk" (`in_at_risk_band`, so the same edge as the Signals
+    alert and the Brief), "approaching" (above the at-risk edge, up to and including
+    APPROACHING_STOP_GAP_PCT, like the Brief's approaching-stop loop) or "clear" (above that)."""
+    if isinstance(gap, bool) or not isinstance(gap, Real):
+        return "unknown"
+    g = float(gap)
+    if not math.isfinite(g):
+        return "unknown"
+    if g <= 0:
+        return "breached"
+    if in_at_risk_band(g):
+        return "at_risk"
+    if g <= APPROACHING_STOP_GAP_PCT:
+        return "approaching"
+    return "clear"
 
 
 def _why(reason: str) -> str:

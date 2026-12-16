@@ -36,6 +36,7 @@ from typing import Any
 import pandas as pd
 
 from stock_analyzer.market_time import today_et
+from stock_analyzer.trade_day import et_day
 from stock_analyzer.trade_review import _spy_return_between
 
 
@@ -516,8 +517,10 @@ def build_ticker_history(
 
     for _, row in tdf.iterrows():
         action   = str(row.get("action", "") or "").upper()
-        ts_raw   = row.get("_sort_ts")
-        row_date = _to_date(ts_raw)
+        # ET calendar day (UtcDateTradedAtReaders): the UTC `.date()` of
+        # `_sort_ts` put a 19:00-19:59 EST fill a day late. Read off the RAW
+        # value so a bare-date row keeps its day (`_sort_ts` is only the sort key).
+        row_date = et_day(row.get("traded_at"))
 
         # Parse shares + price with the same tolerance as recalculate_from_trades
         try:

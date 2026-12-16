@@ -22,6 +22,7 @@ from stock_analyzer import earnings_date, entry_day_view, tone_freshness
 from stock_analyzer.followed_signal import normalise as _followed_normalise
 from stock_analyzer.constants import MEANINGFUL_INTRADAY_PCT, EARNINGS_IMMINENT_DAYS
 from stock_analyzer.data import is_trading_day
+from stock_analyzer.trade_day import et_day
 
 
 def _opt(val):
@@ -62,9 +63,10 @@ def _trades_today(trades_df, today: date) -> list[dict]:
         ta = row.get("traded_at")
         if ta is None:
             continue
-        try:
-            ta_date = ta.date() if hasattr(ta, "date") else date.fromisoformat(str(ta)[:10])
-        except Exception:
+        # ET calendar day (UtcDateTradedAtReaders): the UTC slice dated a
+        # 19:00-19:59 EST fill onto the next day's debrief.
+        ta_date = et_day(ta)
+        if ta_date is None:
             continue
         if ta_date != today:
             continue

@@ -29,6 +29,8 @@ from collections import defaultdict
 
 from stock_analyzer.followed_signal import normalise as _followed_normalise
 from stock_analyzer.text_fmt import signed_dollars as _sd
+from stock_analyzer.track_record_edge import judgment_vs_app as _judgment_vs_app
+from stock_analyzer.trade_day import et_day as _et_day
 from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
     SECTOR_ELEVATED,
@@ -53,6 +55,10 @@ from stock_analyzer.constants import (
 # _diag_* function) are similarly tuning, not policy — search the file
 # for `severity =` / `if len(...) <`  to enumerate them.
 #
+# Exception: Finding 1 of build_insights (judgment vs app, BUY rows only) gives advice,
+# so its thresholds live in constants.py (TRACK_RECORD_MIN_EDGE_PP,
+# TRACK_RECORD_EDGE_CONFIDENCE), applied in track_record_edge.judgment_vs_app.
+#
 # PANIC_DAY_SPY_PCT is aliased here because the rest of the module reads
 # more naturally with `_PANIC_THRESHOLD_PCT`, but the source of truth lives
 # in constants.py — adjusting the threshold IS a policy decision.
@@ -73,12 +79,12 @@ def _f(v, default=0.0):
 
 
 def _to_date(v) -> date | None:
-    if v is None:
-        return None
-    try:
-        return v.date() if hasattr(v, "date") else date.fromisoformat(str(v)[:10])
-    except Exception:
-        return None
+    """The ET trading date of a journal `traded_at` (None when there is none).
+
+    A pure `date` and a bare "YYYY-MM-DD" string are already a calendar day and are kept as
+    is (the string would otherwise parse as midnight UTC, the previous ET evening). Any real
+    timestamp is dated in ET: its UTC calendar date dates an evening fill a day late."""
+    return _et_day(v)
 
 
 def _classify(followed_signal) -> str:
@@ -1342,35 +1348,52 @@ def build_insights(metrics: dict, trades: list[dict],
     dv_pnl    = dv.get("net_pnl",  0.0)
     ov_pnl    = ov.get("net_pnl",  0.0)
 
-    # ── Finding 1: signal-compliance comparison ──────────────────────────────
-    if af_judged >= 3 and dv_judged >= 2:
-        spread = af_wr - dv_wr
-        if spread >= 15:
-            findings.append(
-                f"App-followed trades win <b>{af_wr:.0f}%</b> vs deviated "
-                f"<b>{dv_wr:.0f}%</b> — system is outperforming your external "
-                f"calls by <b>{spread:.0f}pp</b>."
-            )
-            actions.append(
-                "Trust app signals on the next entry; revisit the deviation_reason "
-                "before acting on external info next time."
-            )
-        elif spread <= -15:
-            findings.append(
-                f"Deviated trades win <b>{dv_wr:.0f}%</b> vs app-followed "
-                f"<b>{af_wr:.0f}%</b> — your discretionary calls are doing better "
-                f"({abs(spread):.0f}pp gap)."
-            )
-            actions.append(
-                "Your judgment is adding alpha — keep documenting deviation_reason "
-                "in the journal so the pattern stays reproducible."
-            )
-        else:
-            findings.append(
-                f"App-followed and deviated win rates are similar "
-                f"(<b>{af_wr:.0f}%</b> vs <b>{dv_wr:.0f}%</b>) — no clear edge "
-                "from either approach yet."
-            )
+    # ── Finding 1: signal-compliance comparison (BUY rows only) ──────────────
+    # TrackRecordAlphaAdvice: advice only when the gap is at least TRACK_RECORD_MIN_EDGE_PP
+    # AND passes Fisher's exact test at TRACK_RECORD_EDGE_CONFIDENCE (track_record_edge).
+    # No "*_buys" buckets in `metrics` = no finding (never the all-trade buckets).
+    afb = metrics.get("app_followed_buys")
+    dvb = metrics.get("deviated_buys")
+    if isinstance(afb, dict) and isinstance(dvb, dict):
+        _a, _n = afb.get("n_wins"), afb.get("n_judged")
+        _b, _m = dvb.get("n_wins"), dvb.get("n_judged")
+        _cmp = _judgment_vs_app(_a, _n, _b, _m)
+        _state = _cmp["state"]
+        if _state != "none":
+            _af_wr, _dv_wr, _spread = _cmp["af_wr"], _cmp["dv_wr"], _cmp["spread"]
+            if _state == "app_better":
+                findings.append(
+                    f"App-followed buys won <b>{_af_wr:.0f}%</b> ({_a}/{_n}) vs deviated "
+                    f"buys <b>{_dv_wr:.0f}%</b> ({_b}/{_m}): a {_spread:.0f}-point gap that "
+                    "is unlikely to be chance at these counts."
+                )
+                actions.append(
+                    "Trust app signals on the next entry; revisit the deviation_reason "
+                    "before acting on external info next time."
+                )
+            elif _state == "judgment_better":
+                findings.append(
+                    f"Deviated buys won <b>{_dv_wr:.0f}%</b> ({_b}/{_m}) vs app-followed "
+                    f"buys <b>{_af_wr:.0f}%</b> ({_a}/{_n}): your own entry calls are "
+                    f"winning more often by {abs(_spread):.0f} points, unlikely to be "
+                    "chance at these counts."
+                )
+                actions.append(
+                    "Your own entry calls are winning more often — keep documenting "
+                    "deviation_reason in the journal so the pattern stays reproducible."
+                )
+            elif _state == "unproven":
+                findings.append(
+                    f"App-followed buys won <b>{_af_wr:.0f}%</b> ({_a}/{_n}) vs deviated "
+                    f"buys <b>{_dv_wr:.0f}%</b> ({_b}/{_m}). A gap this size could still be "
+                    "chance with this few trades, so there is no call yet on which does better."
+                )
+            else:   # "similar"
+                findings.append(
+                    f"App-followed and deviated buys win at similar rates "
+                    f"(<b>{_af_wr:.0f}%</b> of {_n} vs <b>{_dv_wr:.0f}%</b> of {_m}) — "
+                    "no clear edge from either approach yet."
+                )
 
     # ── Finding 2: panic-window cost/benefit ─────────────────────────────────
     if pw_n >= 2:
@@ -1543,7 +1566,8 @@ def build_trade_review(
 
     Returns:
       trades         — chronological list of per-trade scorecard dicts
-      metrics        — {app_followed, deviated, discretionary, panic_window, overall}
+      metrics        — {app_followed, deviated, discretionary, panic_window, overall,
+                        app_followed_buys, deviated_buys (BUY rows only; feed Finding 1)}
       window_start   — date — beginning of the lookback window
       window_end     — date — today
       lookback_days  — int (echoed)
@@ -1633,6 +1657,13 @@ def build_trade_review(
     metrics = {
         "app_followed":  _bucket_metrics(trades_with_outcome, lambda t: t["category"] == "app_followed"),
         "deviated":      _bucket_metrics(trades_with_outcome, lambda t: t["category"] == "deviated"),
+        # BUY rows only: the "judgment vs app" finding compares entries (TrackRecordAlphaAdvice).
+        "app_followed_buys": _bucket_metrics(
+            trades_with_outcome,
+            lambda t: t["category"] == "app_followed" and "BUY" in str(t.get("action", "")).upper()),
+        "deviated_buys": _bucket_metrics(
+            trades_with_outcome,
+            lambda t: t["category"] == "deviated" and "BUY" in str(t.get("action", "")).upper()),
         "discretionary": _bucket_metrics(trades_with_outcome, lambda t: t["category"] == "discretionary"),
         "panic_window":  _bucket_metrics(trades_with_outcome, lambda t: t["panic_window"]),
         "overall":       _bucket_metrics(trades_with_outcome, lambda _t: True),

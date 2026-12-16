@@ -5,6 +5,7 @@ computation, no I/O, no Streamlit -- straightforward to test directly.
 See docs/plans/test-automation.md for scope.
 """
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -533,7 +534,9 @@ def test_compute_health_score_improvements_sorted_by_worst_first():
 
 def _trades_df(rows):
     """rows: list of (ticker, days_ago, action, shares)."""
-    today = datetime.now()
+    # ET-aware "now": a naive local clock is read as UTC by the app, so between
+    # midnight and ~05:00 ET "182 days ago" landed on the previous ET day (183 days).
+    today = datetime.now(ZoneInfo("America/New_York"))
     return pd.DataFrame([
         {"id": i, "ticker": t, "traded_at": (today - timedelta(days=d)).isoformat(),
          "action": a, "shares": sh}
