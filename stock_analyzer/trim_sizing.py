@@ -135,12 +135,20 @@ def days_to_earnings(earn_str, today) -> int | None:
 
 
 def day0_report_state(data, earn, days, now_et) -> dict | None:
-    """The `report_window.state` of a name whose own days-to-earnings is 0, else None
-    (any other day, or no clock). The timing comes from the bundle's earnings stamp."""
-    if now_et is None or days != 0:
+    """The `report_window.state` of a name whose report is today (days == 0) or a session or
+    more ahead and still actionable (ReportDayAhead: days >= 1 and the result carries `ahead`),
+    else None (a past date, no days, no clock, or a later date the rule leaves alone). The name
+    is historical: it now covers the day-ahead states too. The timing comes from the bundle's
+    earnings stamp. days == 0 while the clock's own date is earlier (the caller's "today" is
+    ahead of the clock) returns the NOT_TODAY dict, as before ReportDayAhead."""
+    if now_et is None or days is None or days < 0:
         return None
     iso = str(earn)[:10]
-    return _report_window.state(iso, _earnings_date.timing_for(data, iso), now_et)
+    when = _earnings_date.timing_for(data, iso)
+    st = _report_window.state(iso, when, now_et)
+    if days == 0:
+        return _report_window.not_today(when) if st.get("ahead") else st
+    return st if st.get("ahead") else None
 
 
 def earnings_days_by_ticker(held_data: dict | None, today, now_et=None) -> dict[str, int]:
@@ -148,7 +156,9 @@ def earnings_days_by_ticker(held_data: dict | None, today, now_et=None) -> dict[
 
     `now_et` (#25, report-day earnings): when given, a name reporting TODAY whose pre-report
     window has closed (`report_window` OUT / CLOSED) is OMITTED, so every consumer reads it as
-    outside the earnings window today, exactly as it reads tomorrow. None = the legacy dict."""
+    outside the earnings window today, exactly as it reads tomorrow. ReportDayAhead: the same
+    for a name whose report is a later date and no session is left to trim before it (CLOSED,
+    `ahead`). None = the legacy dict."""
     out: dict[str, int] = {}
     for t, data in (held_data or {}).items():
         earn = (data or {}).get("earnings")
@@ -164,7 +174,9 @@ def earnings_days_by_ticker(held_data: dict | None, today, now_et=None) -> dict[
 
 def report_states_by_ticker(held_data: dict | None, today, now_et) -> dict[str, dict]:
     """Upper-cased ticker -> its `report_window.state` result, for the names reporting TODAY
-    (days == 0) only, in any state. {} with no clock. Lets a consumer word OPEN / MAYBE."""
+    (days == 0) in any state and, ReportDayAhead, the names a session or more ahead that
+    `day0_report_state` reads as day-ahead (OPEN / MAYBE / CLOSED). {} with no clock. Lets a
+    consumer word OPEN / MAYBE."""
     out: dict[str, dict] = {}
     if now_et is None:
         return out

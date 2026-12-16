@@ -117,7 +117,10 @@ def test_utc_clock_uses_the_et_date_not_the_utc_date():
     # 2026-12-17 01:00 UTC is still 2026-12-16 20:00 ET: day 0 for a Dec 16 report.
     res = rw.state(DAY0, "bmo", _utc(2026, 12, 17, 1, 0))
     _check(res, rw.OUT, "no")
-    _check(rw.state(date(2026, 12, 17), "bmo", _utc(2026, 12, 17, 1, 0)), rw.NOT_TODAY, "yes")
+    # ReportDayAhead: Dec 17 is tomorrow at 20:00 ET, after the close, so a before-open reporter
+    # has no session left (it was NOT_TODAY before); an after-close reporter is still NOT_TODAY.
+    _check(rw.state(date(2026, 12, 17), "bmo", _utc(2026, 12, 17, 1, 0)), rw.CLOSED, "no")
+    _check(rw.state(date(2026, 12, 17), "amc", _utc(2026, 12, 17, 1, 0)), rw.NOT_TODAY, "yes")
 
 
 # --- broken clock -------------------------------------------------------------------
@@ -135,10 +138,14 @@ def test_unreadable_clock_is_maybe(bad):
 
 def test_other_days_are_not_today():
     now = _et(2026, 12, 16, 11, 0)
-    for earn in (date(2026, 12, 15), date(2026, 12, 17), "2026-12-18", date(2027, 1, 4)):
+    for earn in (date(2026, 12, 15), "2026-12-18", date(2027, 1, 4)):
         res = rw.state(earn, "bmo", now)
         _check(res, rw.NOT_TODAY, "yes")
         assert res["phrase"] is None
+    # ReportDayAhead: tomorrow's before-open report is now the last session (it was NOT_TODAY);
+    # an after-close report tomorrow is still NOT_TODAY (tests/test_report_day_ahead.py).
+    _check(rw.state(date(2026, 12, 17), "bmo", now), rw.OPEN, "yes")
+    _check(rw.state(date(2026, 12, 17), "amc", now), rw.NOT_TODAY, "yes")
 
 
 @pytest.mark.parametrize("bad", [None, "", "soon", 5, "2026-13-45", object()])

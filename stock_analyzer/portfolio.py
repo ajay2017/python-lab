@@ -1008,8 +1008,9 @@ def rebalance_actions(
     `earnings_days`.
 
     `report_states` (#25, optional): upper-cased ticker -> `report_window.state` for the names
-    reporting TODAY (`trim_sizing.report_states_by_ticker`). A name whose pre-report window has
-    closed (OUT / CLOSED) is already omitted from `earnings_days` (`earnings_days_by_ticker(
+    reporting TODAY or, ReportDayAhead, a session or more ahead (`trim_sizing.report_states_by_
+    ticker`). A name whose pre-report window has closed (OUT / CLOSED, including a day-ahead name
+    with no session left) is already omitted from `earnings_days` (`earnings_days_by_ticker(
     now_et=)`), so it reads as outside earnings week; for one still in it, OPEN words the
     action's `earnings_note` "before today's close" and MAYBE words the trim as a condition.
     None = today's wording unchanged.
@@ -1083,7 +1084,7 @@ def rebalance_actions(
                 _trigger = f"Weight {w:.0f}% exceeds {SINGLE_NAME_TRIM_TRIGGER:.0f}% threshold with +{pnl:.0f}% profit"
             trim_val    = mval * (w - _target) / w if w > 0 else 0.0
             trim_shares = _trim_sizing.shares_to_trim(shares, w, _target)
-            _rw_rb = (report_states or {}).get(str(ticker).upper()) if _ed == 0 else None
+            _rw_rb = (report_states or {}).get(str(ticker).upper()) if _ed is not None else None
             if _rw_rb is not None:
                 _earn_note = _report_day.rebalance_note(_rw_rb, _earn_note, trim_shares)
             actions.append({

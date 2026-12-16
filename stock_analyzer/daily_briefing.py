@@ -4195,11 +4195,14 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     byte-identical.
 
     now_et (#25, report-day earnings; an aware ET datetime, None = no report-window logic):
-    the clock a name reporting TODAY is judged at (`report_window.state`). OPEN (after-close
-    reporter, before the close): the earnings-week trim stays, its deadline reads "before today's
-    close". MAYBE (timing unknown): the sized trim stays, worded as a condition. OUT / CLOSED: the
-    name leaves the earnings-week rule for today; its card is a Watch with the phrase and no
-    trim. None leaves every card byte-identical.
+    the clock a name reporting TODAY, or a session or more ahead (ReportDayAhead), is judged at
+    (`report_window.state`). OPEN (after-close reporter, before the close; or the last session
+    before a before-open / unknown-timing report): the earnings-week trim stays, its deadline
+    reads "before today's close". MAYBE (timing unknown): the sized trim stays, worded as a
+    condition. OUT / CLOSED (a day-ahead CLOSED name has no session left): the name leaves the
+    earnings-week rule for now; its card is a Watch with the phrase and no trim. A day-ahead
+    OPEN / MAYBE card is "medium" priority whatever its days (an MLK-Friday last-session trim must
+    not sort below day-3 items). None leaves every card byte-identical.
     """
     items: list[dict] = []
     held_tickers = _held_tickers(port_df)
@@ -4473,8 +4476,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         shares_raw = _trim_sizing.exact_shares(pm.iloc[0])
         price  = _f(pm["Price"].iloc[0])
         label  = "TODAY" if days == 0 else f"in {days}d"
-        # #25: a name reporting TODAY is judged by its report window (None = not day 0, or no
-        # clock: every line below reads exactly as before).
+        # #25: a name reporting TODAY (or, ReportDayAhead, a session or more ahead) is judged by
+        # its report window (None = neither, or no clock: every line below reads exactly as before).
         _rw = _trim_sizing.day0_report_state(data, earn_date, days, now_et)
         _rw_phrase = _rw.get("phrase") if _rw is not None else None
         if _rw_phrase and not _report_window.pre_report_applies(_rw):
@@ -4597,7 +4600,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         # action, sizing or priority.
         _rf_line = _revision_flag.flag_line(_revision_flag.read(data))
         items.append({
-            "priority": "medium" if days <= EARNINGS_CRITICAL_DAYS else "low",
+            "priority": ("medium" if days <= EARNINGS_CRITICAL_DAYS
+                         or _report_window.ahead_pre_report(_rw) else "low"),
             "icon":     "📅",
             "ticker":   ticker,
             "headline": (f"earnings {label} ({earn_date}): {_rw_phrase}, weight {weight:.1f}%"

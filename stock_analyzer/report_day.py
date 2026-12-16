@@ -1,7 +1,7 @@
 """Surface wording for report-day earnings (#25 chunks 3-4, docs/plans/report-day-earnings.md).
 
 `report_window.state` decides WHICH of NOT_TODAY / OPEN / MAYBE / OUT / CLOSED a held name that
-reports today is in; this module holds the small pure text/decision helpers each surface asks
+reports today (or, ReportDayAhead, a session or more ahead: `rw["ahead"]`) is in; this module holds the small pure text/decision helpers each surface asks
 once it has that state (Playbook, Brief, danger alert, Rebalancer trim note, Signals). The
 owner's wording lives in `report_window`; nothing here adds a threshold or changes a phrase.
 
@@ -11,10 +11,13 @@ behaviour (None / the unchanged text).
 
   fields(rw)                       Playbook row keys {"report_window", "report_phrase"}
   reported_playbook(t, rw, sig)    the MONITOR "reported" Playbook card for OUT / CLOSED
-  alert(ticker, earn, rw)          (level, msg) of the day-0 danger alert, None for no rw
+  alert(ticker, earn, rw)          (level, msg) of the report-day danger alert, None for no rw
   rebalance_note(rw, note, n)      the Rebalancer trim note worded for OPEN / MAYBE
   conditional_card_text(text)      "Trim ..." card text as a MAYBE condition
   signals_view(earn, rw)           the Signals checklist line + Option B tip inputs
+
+A day-ahead state (`rw["ahead"]`) carries its own dated phrase ("reports before Monday's (Dec 21)
+open; ..."), so `alert` and `signals_view` word it without "today" and without a second date.
 """
 from __future__ import annotations
 
@@ -34,6 +37,14 @@ def _state(rw):
         return rw.get("state") if isinstance(rw, dict) else None
     except Exception:
         return None
+
+
+def _ahead(rw) -> bool:
+    """True for a day-ahead state (the report is on a later date). Never raises."""
+    try:
+        return bool(rw.get("ahead")) if isinstance(rw, dict) else False
+    except Exception:
+        return False
 
 
 def _phrase(rw) -> str:
@@ -57,26 +68,33 @@ def fields(rw) -> dict:
 def reported_playbook(ticker, rw, signal) -> tuple:
     """(action, priority, detail, institutional_lens, watch_reason) for a name whose pre-report
     window has passed (OUT / CLOSED): a MONITOR "reported" card with the owner's phrase and no
-    share count. A Sell signal keeps its pointer to Act Today / Signals."""
+    share count. A Sell signal keeps its pointer to Act Today / Signals. A day-ahead CLOSED name
+    (no session left, the report not out yet) has `watch_reason` "no_session", not "reported", so
+    the Playbook keeps "If the report is negative, be prepared to exit at the open."."""
     detail = f"{ticker} {_phrase(rw)}. {_rw.NO_LONGER_APPLIES}"
     if "Sell" in str(signal or ""):
         detail += " " + _rw.SELL_SIGNAL_STANDS
-    return ("MONITOR", "MEDIUM", detail, PASSED_LENS, "reported")
+    return ("MONITOR", "MEDIUM", detail, PASSED_LENS, "no_session" if _ahead(rw) else "reported")
 
 
 def alert(ticker, earn, rw):
-    """(level, msg) of the day-0 earnings danger alert for a name reporting today, or None when
-    `rw` is None / NOT_TODAY (the caller keeps its legacy text)."""
+    """(level, msg) of the report-day earnings danger alert for a name reporting today or a
+    session ahead, or None when `rw` is None / NOT_TODAY (the caller keeps its legacy text). A
+    day-ahead phrase carries its own date, so " ({earn})" is not appended to it."""
     st = _state(rw)
     if st is None or st == _rw.NOT_TODAY:
         return None
     ph = _phrase(rw)
+    ahead = _ahead(rw)
+    dated = "" if ahead else f" ({earn})"
     if not _rw.pre_report_applies(rw):
-        return ("warning", f"📅 **{ticker}** {ph} ({earn}) — the pre-report call no longer applies")
+        return ("warning", f"📅 **{ticker}** {ph}{dated} — the pre-report call no longer applies")
     if st == _rw.OPEN:
+        if ahead:
+            return ("danger", f"📅 **{ticker}** {ph} — decide your position size before today's close")
         return ("danger", f"📅 **{ticker}** earnings today ({earn}), reports after today's close "
                           "— decide your position size before today's close")
-    return ("danger", f"📅 **{ticker}** {ph} ({earn}) — if it hasn't reported yet, decide "
+    return ("danger", f"📅 **{ticker}** {ph}{dated} — if it hasn't reported yet, decide "
                       "your position size before the report")
 
 
@@ -114,8 +132,10 @@ def conditional_card_text(text) -> str:
 
 
 def signals_view(earn, rw) -> "dict | None":
-    """What the 📡 Signals card says about a day-0 name, or None when `rw` is None / NOT_TODAY
-    (the caller keeps its legacy checklist line and tip).
+    """What the 📡 Signals card says about a name reporting today or a session ahead, or None
+    when `rw` is None / NOT_TODAY (the caller keeps its legacy checklist line and tip). A
+    day-ahead line starts "Earnings: " (its phrase carries the date); day 0 keeps
+    "Earnings today (<date>): ".
 
       icon / text / color  the checklist line
       earn_flag            True when the Option B earnings tip may show (OPEN / MAYBE)
@@ -126,11 +146,12 @@ def signals_view(earn, rw) -> "dict | None":
     if st is None or st == _rw.NOT_TODAY:
         return None
     ph = _phrase(rw)
+    lead = "Earnings: " if _ahead(rw) else f"Earnings today ({earn}): "
     if not _rw.pre_report_applies(rw):
         return {"icon": "🟡", "color": "#ffbb33", "earn_flag": False,
                 "deadline": _rw.deadline_text(rw), "conditional": False,
-                "text": f"Earnings today ({earn}): {ph}. {_rw.NO_LONGER_APPLIES}"}
+                "text": f"{lead}{ph}. {_rw.NO_LONGER_APPLIES}"}
     return {"icon": "🔴", "color": "#ff4444", "earn_flag": True,
             "deadline": _rw.deadline_text(rw), "conditional": st == _rw.MAYBE,
-            "text": (f"Earnings today ({earn}): {ph} — a report this close can move the price "
+            "text": (f"{lead}{ph} — a report this close can move the price "
                      "sharply in one session. Weigh it before acting on this card.")}

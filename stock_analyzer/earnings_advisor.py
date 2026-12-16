@@ -622,12 +622,15 @@ def build_earnings_playbook(
     within the next `lookahead_days` days, sorted by urgency.
 
     `now_et` (#25, report-day earnings; an aware ET datetime, None = no report-window logic):
-    for a name reporting TODAY (days_until == 0) `report_window.state` decides what the card
-    says. OPEN (after-close reporter, before the close): the call stays, deadlines read "before
+    for a name reporting TODAY (days_until == 0), or a session or more ahead (ReportDayAhead,
+    days_until >= 1 when `report_window.state` is a day-ahead state), `report_window.state`
+    decides what the card says. OPEN (after-close reporter, before the close; or the last session
+    before a before-open / unknown-timing report): the call stays, deadlines read "before
     today's close". MAYBE (timing unknown): the sized trim is worded as a condition. OUT /
-    CLOSED: the name leaves the earnings-week rule today, a MONITOR "reported" card with the
-    owner's phrase and no share count. Every row carries `report_window` / `report_phrase`
-    (None off day 0).
+    CLOSED: the name leaves the earnings-week rule, a MONITOR card with the owner's phrase and
+    no share count (`watch_reason` "reported" on the day, "no_session" for a day-ahead CLOSED
+    name whose report is not out yet). Every row carries `report_window` / `report_phrase`
+    (None for any other name).
     """
     if today is None:
         today = _today_et()

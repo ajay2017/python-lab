@@ -568,3 +568,288 @@ def test_the_fmt_action_card_branches_on_the_state_not_a_constant():
     body = src[start:src.index("def _render_holdings_table", start)]
     assert 'action.get("report_conditional")' in body
     assert "_report_day.conditional_card_text(_trim_txt)" in body
+
+
+# =====================================================================================
+# ReportDayAhead (#25 Q3, docs/plans/report-day-ahead.md): a held name that reports a LATER
+# date, read by the same surfaces. The rule itself is pinned in tests/test_report_day_ahead.py.
+# =====================================================================================
+
+FRI = date(2026, 12, 18)
+SAT = date(2026, 12, 19)
+SUN = date(2026, 12, 20)
+MON21 = date(2026, 12, 21)
+FRI_LAST = _et(2026, 12, 18, 15, 59, 59)             # the last session before a Monday report
+SAT_NOON = _et(2026, 12, 19, 12, 0)
+SUN_LATE = _et(2026, 12, 20, 23, 59)
+LAST_BMO = "reports before Monday's (Dec 21) open; today is the last session before it"
+NONE_BMO = "reports before Monday's (Dec 21) open; no session is left to trim before it"
+LAST_UNKNOWN = ("reports Monday (Dec 21); the time isn't known, so today is the last "
+                "session sure to come before it")
+MAYBE_AHEAD = ("reports Monday (Dec 21); the time isn't known, so it may be out before "
+               "that session opens")
+
+
+def _ahead_held(when, today):
+    return _held(when, days=(MON21 - today).days, today=today)
+
+
+def _cap(s):
+    return s[:1].upper() + s[1:]
+
+
+@pytest.mark.parametrize("when,phrase", [("bmo", LAST_BMO), ("", LAST_UNKNOWN)])
+def test_the_last_session_reads_before_todays_close_on_every_surface(when, phrase):
+    now = FRI_LAST
+    held = _ahead_held(when, FRI)
+    ph = rw.state(MON21, when, now)
+    assert ph["state"] == rw.OPEN and ph["ahead"] is True and ph["phrase"] == phrase
+
+    pb = _playbook(held, now, today=FRI)                     # Playbook: REDUCE, deadline today
+    assert pb["report_window"] == rw.OPEN and pb["report_phrase"] == phrase
+    assert pb["action"] == "REDUCE" and _has_count(pb["detail"])
+    assert "before today's close" in pb["detail"] and "before earnings" not in pb["detail"]
+
+    item = _brief(held, now, today=FRI)                      # Brief: a definite sized trim
+    a = item["action"]
+    assert a["type"] == "TRIM_TO_TARGET" and a["trim_shares"] >= 1
+    assert a["report_state"] == rw.OPEN and not a.get("report_conditional")
+    assert item["report_window"] == rw.OPEN and item["report_phrase"] == phrase
+    assert item["headline"] == f"earnings in 3d (2026-12-21): {phrase}, weight 19.0%"
+    assert item["priority"] == "medium"
+
+    note = next(x for x in _rebalance(held, now, today=FRI) if x["type"] == "trim")["earnings_note"]
+    assert note.startswith(_cap(phrase) + ". ") and "before the report" not in note
+
+    # the danger alert: the phrase already carries the date, so no "(2026-12-21)" and no "today ("
+    assert report_day.alert("AAA", "2026-12-21", ph) == (
+        "danger", f"📅 **AAA** {phrase} — decide your position size before today's close")
+    sv = report_day.signals_view("2026-12-21", ph)
+    assert sv["text"].startswith("Earnings: " + phrase + " — a report this close")
+    assert "today (" not in sv["text"] and "Earnings today" not in sv["text"]
+    assert sv["deadline"] == "before today's close" and sv["earn_flag"] is True
+    assert sv["conditional"] is False and sv["icon"] == "🔴"
+
+
+def test_the_last_session_folds_into_the_act_card_with_the_deadline():
+    held = _ahead_held("bmo", FRI)
+    item = _brief(held, FRI_LAST, today=FRI)
+    item["_fold_label"] = "in 3d"
+    c = act_trim_fold._candidate_from_item(item)
+    assert c["_label"] == "in 3d"
+    assert "before today's close (" in act_trim_fold._directive_tail(c)
+    assert act_trim_fold._first_sentence(c).endswith("before today's close.")
+
+
+@pytest.mark.parametrize("now", [_et(2026, 12, 18, 16, 0, 0), SAT_NOON, SUN_LATE])
+def test_the_weekend_warning_stays_visible_but_trims_nothing(now):
+    today = now.date()
+    held = _ahead_held("bmo", today)
+    ph = rw.state(MON21, "bmo", now)
+    assert ph["state"] == rw.CLOSED and ph["ahead"] is True and ph["phrase"] == NONE_BMO
+
+    item = _brief(held, now, today=today)                    # Brief: a Watch, low, no trim
+    assert item["report_window"] == rw.CLOSED and item["action"] == {"type": "WATCH"}
+    assert NONE_BMO in item["headline"] and item["priority"] == "low"
+    assert item["why"] == f"{_cap(NONE_BMO)}. {rw.NO_LONGER_APPLIES}"
+    assert not [k for k in item if k.startswith(("_u6_", "_fold_"))]
+
+    pb = _playbook(held, now, today=today)                   # Playbook: a MONITOR card
+    assert pb["action"] == "MONITOR" and pb["watch_reason"] == "no_session"
+    assert pb["report_window"] == rw.CLOSED and pb["report_phrase"] == NONE_BMO
+    assert pb["detail"] == f"AAA {NONE_BMO}. {rw.NO_LONGER_APPLIES}"
+    assert not _has_count(pb["detail"]) and pb["institutional_lens"] == report_day.PASSED_LENS
+
+    assert report_day.alert("AAA", "2026-12-21", ph) == (       # the alert stays a warning
+        "warning", f"📅 **AAA** {NONE_BMO} — the pre-report call no longer applies")
+    sv = report_day.signals_view("2026-12-21", ph)
+    assert sv["icon"] == "🟡" and sv["earn_flag"] is False
+    assert sv["text"] == f"Earnings: {NONE_BMO}. {rw.NO_LONGER_APPLIES}"
+
+    ew = [a for a in _rebalance(held, now, today=today)
+          if a["type"] == "trim" and a["basis"] in ("earnings_week", "standing_in_window")]
+    assert ew == []                                          # no earnings-week rebalance trim
+
+
+def test_the_weekend_playbook_card_keeps_its_exit_at_the_open_line():
+    # app.py shows "If the report is negative, be prepared to exit at the open." unless the card's
+    # watch_reason is "reported". The weekend card is true before an UNRELEASED report, so its
+    # reason is "no_session", not "reported".
+    held = _ahead_held("bmo", SAT)
+    assert _playbook(held, SAT_NOON, today=SAT)["watch_reason"] == "no_session"
+    out_held = _held("bmo")
+    assert _playbook(out_held, CLOCKS[rw.OUT][1])["watch_reason"] == "reported"
+    src = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert '_pb.get("watch_reason") == "reported"' in src
+
+
+@pytest.mark.parametrize("now", [_et(2026, 12, 18, 16, 0, 0), SAT_NOON, SUN_LATE])
+def test_unknown_timing_over_the_weekend_is_a_conditional_trim(now):
+    today = now.date()
+    held = _ahead_held("", today)
+    ph = rw.state(MON21, "", now)
+    assert ph["state"] == rw.MAYBE and ph["ahead"] is True and ph["phrase"] == MAYBE_AHEAD
+
+    item = _brief(held, now, today=today)
+    a = item["action"]
+    assert a["type"] == "TRIM_TO_TARGET" and a["report_conditional"] is True
+    assert a["report_phrase"] == MAYBE_AHEAD and item["report_window"] == rw.MAYBE
+    assert item["why"].startswith(f"{_cap(MAYBE_AHEAD)}. If it hasn't reported yet, trim ")
+
+    pb = _playbook(held, now, today=today)
+    assert pb["action"] == "REDUCE" and "If it hasn't reported yet, " in pb["detail"]
+
+    note = next(x for x in _rebalance(held, now, today=today) if x["type"] == "trim")["earnings_note"]
+    assert note.startswith(_cap(MAYBE_AHEAD) + ". If it hasn't reported yet, sell ")
+
+    assert report_day.alert("AAA", "2026-12-21", ph) == (
+        "danger", f"📅 **AAA** {MAYBE_AHEAD} — if it hasn't reported yet, decide your position "
+                  "size before the report")
+    sv = report_day.signals_view("2026-12-21", ph)
+    assert sv["conditional"] is True and sv["deadline"] == "before the report"
+    assert sv["text"].startswith("Earnings: " + MAYBE_AHEAD)
+
+
+def test_maybe_ahead_trim_never_counts_as_a_definite_sale():
+    item = _brief(_ahead_held("", SAT), SAT_NOON, today=SAT)
+    assert rw.is_conditional_trim(item) is True
+
+
+def test_day0_alert_and_signals_text_are_byte_identical():
+    # ReportDayAhead leaves the day-0 strings alone ("ahead" False): same text as before.
+    now = _et(2026, 12, 16, 10, 0)
+    st = rw.state(DAY0, "amc", now)
+    assert st["ahead"] is False
+    assert report_day.alert("AAA", "2026-12-16", st) == (
+        "danger", "📅 **AAA** earnings today (2026-12-16), reports after today's close "
+                  "— decide your position size before today's close")
+    assert report_day.signals_view("2026-12-16", st)["text"].startswith(
+        "Earnings today (2026-12-16): reports after today's close — a report this close")
+    out = rw.state(DAY0, "bmo", now)
+    assert report_day.signals_view("2026-12-16", out)["text"] == (
+        f"Earnings today (2026-12-16): {out['phrase']}. {rw.NO_LONGER_APPLIES}")
+    assert report_day.alert("AAA", "2026-12-16", out) == (
+        "warning", f"📅 **AAA** {out['phrase']} (2026-12-16) — the pre-report call no longer applies")
+    mb = rw.state(DAY0, "", now)
+    assert report_day.alert("AAA", "2026-12-16", mb)[1].startswith(
+        "📅 **AAA** reports today; the time isn't known, so it may already be out (2026-12-16)")
+
+
+# --- a call that was NOT_TODAY before is still byte-identical ---------------------------------------
+
+@pytest.mark.parametrize("when,now,today", [
+    ("amc", _et(2026, 12, 17, 17, 0), date(2026, 12, 17)),        # Thu after the close, Fri AMC
+    ("amc", _et(2026, 12, 17, 12, 0), date(2026, 12, 17)),        # Thu session, Fri AMC
+    ("bmo", _et(2026, 12, 16, 11, 0), DAY0),                      # Wed, a Friday BMO: not the last session
+    ("", _et(2026, 12, 16, 11, 0), DAY0),                         # Wed, a Friday unknown
+    ("amc", SAT_NOON, SAT),                                       # Sat, a Monday AMC
+])
+def test_not_today_cases_a_session_ahead_equal_the_no_clock_output(when, now, today):
+    d = FRI if today < FRI else MON21
+    held = _held(when, days=(d - today).days, today=today)
+    assert rw.state(d, when, now)["state"] == rw.NOT_TODAY
+    assert _playbook(held, now, today=today) == _playbook(held, None, today=today)
+    assert _brief(held, now, today=today) == _brief(held, None, today=today)
+    assert _rebalance(held, now, today=today) == _rebalance(held, None, today=today)
+
+
+# --- the buy gates keep reading calendar days ---------------------------------------------------------------
+
+@pytest.mark.parametrize("now", [SAT_NOON, _et(2026, 12, 18, 16, 0, 0),
+                                 _et(2026, 12, 21, 9, 29, 59)])
+def test_a_no_session_left_name_still_holds_the_buy_gates(now):
+    from stock_analyzer import entry_eligibility as ee
+    from stock_analyzer import signal_reconciliation as sr
+    from stock_analyzer.daily_briefing import _days_until
+    today = now.date()
+    held = _held("bmo", days=(MON21 - today).days, today=today)
+    days = (MON21 - today).days
+    st = rw.state(MON21, "bmo", now)
+    if today < MON21:
+        assert st["state"] == rw.CLOSED          # the sell side says: no session left
+    else:
+        assert st["state"] == rw.CLOSED and st["ahead"] is False       # day 0, pre-open
+    assert ts.earnings_days_by_ticker(held, today, now_et=now) == {}
+    # ... but the buy side computes its own calendar days and still sees the report coming
+    assert ee.check_earnings({"earnings_days": days})["reason"] == (
+        "earnings today" if days == 0 else f"earnings in {days}d")
+    assert ee.check_earnings({"earnings_days": days})["kind"] == "hold"
+    assert _days_until(MON21.isoformat(), today) == days
+    if days:
+        r = sr.reconcile_signals("AAA", 70.0, momentum_signal="Buy", composite_score=75.0,
+                                 composite_signal="Strong Buy", earnings_days=days)
+        assert r["verdict"] == "caution" and r["label"] == f"⚠️ Caution — Earnings in {days}d"
+
+
+def test_the_buy_gates_never_read_the_report_window():
+    for rel in ("entry_eligibility", "signal_reconciliation", "redeploy_buy_check",
+                "watchlist_advisor"):
+        src = (ROOT / "stock_analyzer" / f"{rel}.py").read_text(encoding="utf-8")
+        for name in ("report_window", "day0_report_state", "earnings_days_by_ticker"):
+            assert name not in src, (rel, name)
+    brief = _tree("stock_analyzer/daily_briefing.py")
+    assert len(_calls(brief, "earnings_days_by_ticker")) == 1       # the _portfolio_tuneup kwarg
+
+
+# --- MLK Friday: days 4 is the last session ----------------------------------------------------------------------
+
+MLK_FRI = date(2027, 1, 15)
+MLK_TUE = date(2027, 1, 19)
+
+
+def test_mlk_friday_reaches_the_open_ahead_danger_alert_and_a_medium_brief_card(monkeypatch):
+    now = _et(2027, 1, 15, 15, 59, 59)
+    held = _held("bmo", days=4, today=MLK_FRI)
+    monkeypatch.setattr(pf, "_today_et", lambda: MLK_FRI)
+    msgs = [a for a in pf.alerts(_book(), held, now_et=now) if a.get("category") == "earnings"]
+    phrase = "reports before Tuesday's (Jan 19) open; today is the last session before it"
+    assert msgs == [{"level": "danger", "category": "earnings",
+                     "msg": f"📅 **AAA** {phrase} — decide your position size before today's close"}]
+    item = _brief(held, now, today=MLK_FRI)                  # days 4 > EARNINGS_CRITICAL_DAYS
+    assert item["priority"] == "medium" and item["report_window"] == rw.OPEN
+    # the same name an hour after the close: a warning, a low Watch
+    later = _et(2027, 1, 15, 16, 0)
+    msgs = [a for a in pf.alerts(_book(), held, now_et=later) if a.get("category") == "earnings"]
+    assert [m["level"] for m in msgs] == ["warning"]
+    assert _brief(held, later, today=MLK_FRI)["priority"] == "low"
+    # an after-close Tuesday reporter keeps the days-4 warning tier (Tuesday's session comes first)
+    held_amc = _held("amc", days=4, today=MLK_FRI)
+    msgs = [a for a in pf.alerts(_book(), held_amc, now_et=now) if a.get("category") == "earnings"]
+    assert [m["level"] for m in msgs] == ["warning"] and "reports earnings in 4 days" in msgs[0]["msg"]
+    assert _brief(held_amc, now, today=MLK_FRI)["priority"] == "low"
+
+
+def test_alerts_one_session_ahead_uses_the_report_window_text(monkeypatch):
+    monkeypatch.setattr(pf, "_today_et", lambda: SAT)
+    held = _ahead_held("bmo", SAT)
+    out = [a for a in pf.alerts(_book(), held, now_et=SAT_NOON) if a.get("category") == "earnings"]
+    assert out == [{"level": "warning", "category": "earnings",
+                    "msg": f"📅 **AAA** {NONE_BMO} — the pre-report call no longer applies"}]
+
+
+# --- the rebalancer reads the day-ahead state through earnings_days -----------------------------------------------------
+
+def test_rebalance_trim_carries_the_ahead_report_state():
+    held = _ahead_held("bmo", FRI)
+    trims = [a for a in _rebalance(held, FRI_LAST, today=FRI) if a["type"] == "trim"]
+    ew = [a for a in trims if a["basis"] in ("earnings_week", "standing_in_window")]
+    assert len(ew) == 1 and ew[0]["report_window"] == rw.OPEN and ew[0]["earnings_days"] == 3
+
+
+def test_the_rebalancer_condition_is_not_only_day_zero():
+    src = (ROOT / "stock_analyzer" / "portfolio.py").read_text(encoding="utf-8")
+    assert "if _ed is not None else None" in src and "if _ed == 0 else None" not in src
+
+
+# --- wiring and versions ------------------------------------------------------------------------------------------------
+
+def test_the_brief_priority_reads_ahead_pre_report():
+    rl = _func(_tree("stock_analyzer/daily_briefing.py"), "_review_list")
+    assert any(c for c in _calls(rl, "ahead_pre_report"))
+
+
+def test_synth_schema_version_is_bumped_for_report_day_ahead():
+    src = (ROOT / "app.py").read_text(encoding="utf-8")
+    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ([^:]+): ", src)
+    assert m and int(m.group(1)) == 69 and m.group(2) == "ReportDayAhead"
+    assert "was 68: #25: Brief earnings actions gained report_window" in src
