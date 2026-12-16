@@ -33,6 +33,12 @@ A PARTIAL cross-check (the FMP past-window call failed, the future one answered;
 `earnings_xcheck`) feeds FMP's upcoming dates into the `date` rule but never `reported`:
 the past half was never read, so a recent Yahoo past date reads `past_unchecked`.
 
+Every result also carries `when`: "bmo" (before the open) / "amc" (after the close) / ""
+(unknown). It is set only on a `date` result whose chosen date is the FMP date that
+carries a timing (source "fmp" or "both"); a Yahoo-only or Yahoo-earlier date, every
+other state and a legacy stamp without the key read "" (`timing_for`; report-day
+earnings #25, docs/plans/report-day-earnings.md).
+
 `date` is the resolved NEXT date as an ISO string (None for every other state), never in
 the past. `display` and `held_unconfirmed_line` turn a resolved dict into text. Pure: no
 clock (today is passed in), no streamlit, no db, nothing raises, inputs are never mutated.
@@ -61,7 +67,9 @@ REASON_PAST_UNCHECKED = "past_unchecked"
 REASON_STALE_COPY = "stale_copy"
 
 # The cross-check stand-in for "no usable index" (a failed / missing index).
-_XC_FAILED = {"state": "failed", "upcoming": [], "reported": None}
+_XC_FAILED = {"state": "failed", "upcoming": [], "reported": None, "when": {}}
+
+_TIMINGS = ("bmo", "amc")   # the only report times kept (before the open / after the close)
 
 
 def _parse_iso(raw) -> "date | None":
@@ -80,10 +88,12 @@ def _short(d: date) -> str:
 
 
 def _result(state, *, date_=None, source=None, reason=None, yahoo_date=None,
-            last_reported=None, disagree=None) -> dict:
+            last_reported=None, disagree=None, when="") -> dict:
+    # `when` is "bmo" / "amc" / "" (report-day earnings #25): set only on a `date` result
+    # whose chosen date is the FMP date that carries a timing; a legacy stamp has no key.
     return {"state": state, "date": date_, "source": source, "reason": reason,
             "yahoo_date": yahoo_date, "last_reported": last_reported,
-            "disagree": disagree}
+            "disagree": disagree, "when": when}
 
 
 def yahoo_dates(raw) -> "list[str]":
@@ -109,9 +119,27 @@ def yahoo_dates(raw) -> "list[str]":
         return []
 
 
+def _clean_when(raw) -> dict:
+    """{iso: "bmo" | "amc"} from an index row's `when` map: only entries whose key parses
+    as an ISO date and whose value is "bmo" / "amc". {} for anything else. Never raises."""
+    try:
+        if not isinstance(raw, dict):
+            return {}
+        out = {}
+        for k, v in raw.items():
+            d = _parse_iso(k)
+            if d is not None and v in _TIMINGS:
+                out[d.isoformat()] = v
+        return out
+    except Exception:
+        return {}
+
+
 def xcheck_for(index, ticker) -> dict:
     """The FMP cross-check slice for one ticker: {"state": "ok" | "partial" | "failed",
-    "upcoming": [iso], "reported": iso | None}. A missing / failed index reads failed
+    "upcoming": [iso], "reported": iso | None, "when": {iso: "bmo" | "amc"}}. `when` keeps
+    only entries whose key is an ISO date and whose value is "bmo" / "amc" ({} when none,
+    and for a failed state). A missing / failed index reads failed
     (never an empty "ok"); an ok index with no row for the ticker reads ok with nothing.
     A partial index (the past call failed, the future one answered) gives the same lookup
     with state "partial" and `reported` ALWAYS None, even if a row carries one: the past
@@ -120,10 +148,10 @@ def xcheck_for(index, ticker) -> dict:
     try:
         st_ = index.get("state") if isinstance(index, dict) else None
         if st_ not in ("ok", "partial"):
-            return dict(_XC_FAILED, upcoming=[])
+            return dict(_XC_FAILED, upcoming=[], when={})
         by = index.get("by_ticker")
         if not isinstance(by, dict):
-            return dict(_XC_FAILED, upcoming=[])
+            return dict(_XC_FAILED, upcoming=[], when={})
         t = str(ticker or "").strip().upper()
         row = by.get(t)
         if row is None and t:
@@ -132,14 +160,15 @@ def xcheck_for(index, ticker) -> dict:
                     row = by.get(alt)
                     break
         if not isinstance(row, dict):
-            return {"state": st_, "upcoming": [], "reported": None}
+            return {"state": st_, "upcoming": [], "reported": None, "when": {}}
         return {"state": st_,
                 "upcoming": yahoo_dates(row.get("upcoming")),
                 "reported": (None if st_ == "partial" else
                              (_parse_iso(row.get("reported")).isoformat()
-                              if _parse_iso(row.get("reported")) else None))}
+                              if _parse_iso(row.get("reported")) else None)),
+                "when": _clean_when(row.get("when"))}
     except Exception:
-        return dict(_XC_FAILED, upcoming=[])
+        return dict(_XC_FAILED, upcoming=[], when={})
 
 
 def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) -> dict:
@@ -195,10 +224,16 @@ def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) ->
             else:
                 source = "yahoo" if y_first is not None else "fmp"
                 disagree = None
+            # Report timing (#25): only the FMP date carries one, so it is kept only when
+            # the chosen date IS that FMP date (source "fmp" or "both"); a Yahoo-only or
+            # Yahoo-earlier date reads unknown ("").
+            when = ""
+            if fut_ok and f_first is not None and chosen == f_first:
+                when = _clean_when(xc.get("when")).get(chosen.isoformat(), "")
             return _result(STATE_DATE, date_=chosen.isoformat(), source=source,
                            yahoo_date=(y_first or y_last_past).isoformat()
                            if (y_first or y_last_past) else None,
-                           disagree=disagree)
+                           disagree=disagree, when=when)
 
         # 4. FMP shows a report with an actual EPS recently, no future date anywhere.
         if past_ok:
@@ -228,6 +263,26 @@ def resolve(*, is_fund, stale_copy, yahoo_dates, yahoo_status, xcheck, today) ->
         return _result(STATE_FAILED, reason=REASON_READ_FAILED)
     except Exception:
         return _result(STATE_FAILED, reason=REASON_READ_FAILED)
+
+
+def timing_for(bundle, iso) -> str:
+    """The report timing ("bmo" before the open / "amc" after the close) the bundle's
+    resolved stamp carries for the date `iso` (a `date` or an ISO string), else "" (unknown).
+    "" unless the stamp is a `date` state whose date equals `iso` and whose `when` is
+    "bmo" / "amc"; a legacy stamp without the key, a non-dict bundle and every other
+    state read "". Never raises."""
+    try:
+        res = raw_resolved(bundle)
+        if res is None or res.get("state") != STATE_DATE:
+            return ""
+        want = _parse_iso(iso)
+        have = _parse_iso(res.get("date"))
+        if want is None or have is None or want != have:
+            return ""
+        w = res.get("when")
+        return w if w in _TIMINGS else ""
+    except Exception:
+        return ""
 
 
 def _days_between(iso, today) -> "int | None":

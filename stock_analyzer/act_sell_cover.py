@@ -25,7 +25,8 @@ valid count; else unknown.
 
 Never a sell (same membership as `held_trim_owner.brief_sell_names_ticker`): a conditional
 ("watch the close") stop breach (B1, `conditional_exit.is_conditional`: below the stop only on
-today's live price), Act kind `risk` (its ticker is an attribution), `critical_news`, `premortem_triggered`, a macro
+today's live price), a report-day MAYBE earnings trim (#25, `report_window.is_conditional_trim`: it
+applies only if the company hasn't reported yet), Act kind `risk` (its ticker is an attribution), `critical_news`, `premortem_triggered`, a macro
 Act item, a WATCH / HOLD / TIGHTEN_ONLY review item. `risk_off_derisk` is a sell of
 unknown size (owner Q2: never a full cover, since its smallest sale is zero). A
 `sell_signal` covers only up to its `min_trim` shares (owner Q1), else unknown. A
@@ -44,7 +45,7 @@ from __future__ import annotations
 import math
 import numbers
 
-from stock_analyzer import conditional_exit
+from stock_analyzer import conditional_exit, report_window
 from stock_analyzer.decision_bucket import EXIT_KINDS, _ACT_REVIEW_TYPES
 
 # Act kinds that sell the whole position. `sell_signal` is in EXIT_KINDS but is a
@@ -104,6 +105,8 @@ def item_covers(item) -> dict:
     if not isinstance(item, dict):
         return {}
     if conditional_exit.is_conditional(item):
+        return {}
+    if report_window.is_conditional_trim(item):
         return {}
     kind = item.get("kind")
     if kind:

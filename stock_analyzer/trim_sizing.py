@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 from datetime import date
 
+from stock_analyzer import earnings_date as _earnings_date
+from stock_analyzer import report_window as _report_window
 from stock_analyzer.constants import (
     EARNINGS_IMMINENT_DAYS,
     EARNINGS_OVERWEIGHT_TOLERANCE_PP,
@@ -132,13 +134,45 @@ def days_to_earnings(earn_str, today) -> int | None:
         return None
 
 
-def earnings_days_by_ticker(held_data: dict | None, today) -> dict[str, int]:
-    """Upper-cased ticker -> days to earnings, skipping missing / unparseable dates."""
+def day0_report_state(data, earn, days, now_et) -> dict | None:
+    """The `report_window.state` of a name whose own days-to-earnings is 0, else None
+    (any other day, or no clock). The timing comes from the bundle's earnings stamp."""
+    if now_et is None or days != 0:
+        return None
+    iso = str(earn)[:10]
+    return _report_window.state(iso, _earnings_date.timing_for(data, iso), now_et)
+
+
+def earnings_days_by_ticker(held_data: dict | None, today, now_et=None) -> dict[str, int]:
+    """Upper-cased ticker -> days to earnings, skipping missing / unparseable dates.
+
+    `now_et` (#25, report-day earnings): when given, a name reporting TODAY whose pre-report
+    window has closed (`report_window` OUT / CLOSED) is OMITTED, so every consumer reads it as
+    outside the earnings window today, exactly as it reads tomorrow. None = the legacy dict."""
     out: dict[str, int] = {}
     for t, data in (held_data or {}).items():
-        days = days_to_earnings((data or {}).get("earnings"), today)
-        if days is not None:
-            out[str(t).upper()] = days
+        earn = (data or {}).get("earnings")
+        days = days_to_earnings(earn, today)
+        if days is None:
+            continue
+        rw = day0_report_state(data, earn, days, now_et)
+        if rw is not None and not _report_window.pre_report_applies(rw):
+            continue
+        out[str(t).upper()] = days
+    return out
+
+
+def report_states_by_ticker(held_data: dict | None, today, now_et) -> dict[str, dict]:
+    """Upper-cased ticker -> its `report_window.state` result, for the names reporting TODAY
+    (days == 0) only, in any state. {} with no clock. Lets a consumer word OPEN / MAYBE."""
+    out: dict[str, dict] = {}
+    if now_et is None:
+        return out
+    for t, data in (held_data or {}).items():
+        earn = (data or {}).get("earnings")
+        rw = day0_report_state(data, earn, days_to_earnings(earn, today), now_et)
+        if rw is not None:
+            out[str(t).upper()] = rw
     return out
 
 

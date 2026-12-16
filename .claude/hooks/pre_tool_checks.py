@@ -1794,6 +1794,16 @@ _GATE_FILES = {
     # (BUY win-rate gap >= TRACK_RECORD_MIN_EDGE_PP AND Fisher exact at
     # TRACK_RECORD_EDGE_CONFIDENCE); a wrong call steers entries on a coin-flip sample.
     "stock_analyzer/track_record_edge.py",
+    # Added 2026-12-16 (#25 C2, docs/plans/report-day-earnings.md; owner Q1-Q4): decides on a
+    # report day whether the pre-report earnings call still applies (open / maybe / out /
+    # closed by BMO-AMC timing and the session clock) for the Playbook, the Brief, the alerts,
+    # the rebalancer and Signals; a wrong call tells the owner to sell "before the report"
+    # after it is out, or drops a real pre-close trim.
+    "stock_analyzer/report_window.py",
+    # Added 2026-12-16 (#25 C4): the per-surface report-day sentences and decisions built on
+    # report_window (Playbook "reported" card, alert, rebalance note, conditional card text,
+    # Signals view); a wrong call words a trim as still due after the report is out.
+    "stock_analyzer/report_day.py",
 }
 
 

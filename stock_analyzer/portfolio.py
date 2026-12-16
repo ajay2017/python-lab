@@ -8,6 +8,7 @@ from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer import asset_type
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import trim_sizing as _trim_sizing
+from stock_analyzer import report_day as _report_day   # #25: report-day earnings wording
 from stock_analyzer import market_time as _market_time
 from stock_analyzer import stop_breach_timing
 from stock_analyzer import stop_proximity as _stop_proximity   # R7 C1: the at-risk band, decided once
@@ -916,7 +917,15 @@ def alerts(
                 # provider string returns None: isolated to this ticker.
                 days = _trim_sizing.days_to_earnings(earn, today)
                 if days is not None:
-                    if 0 <= days <= EARNINGS_CRITICAL_DAYS:
+                    # #25: a name reporting TODAY reads by its report window (the clock is the
+                    # one the stop-breach wording uses); None for any other day / state.
+                    _rw_alert = _report_day.alert(
+                        ticker, earn, _trim_sizing.day0_report_state(r, earn, days, _now))
+                    if _rw_alert is not None:
+                        result.append({
+                            "level": _rw_alert[0], "category": "earnings", "msg": _rw_alert[1],
+                        })
+                    elif 0 <= days <= EARNINGS_CRITICAL_DAYS:
                         result.append({
                             "level": "danger", "category": "earnings",
                             "msg": (
@@ -982,6 +991,7 @@ def rebalance_actions(
     portfolio_df: pd.DataFrame,
     deterioration: list[dict] | None = None,
     earnings_days: dict[str, int] | None = None,
+    report_states: dict[str, dict] | None = None,
 ) -> list[dict]:
     """
     Returns structured recommendation dicts instead of plain strings.
@@ -996,6 +1006,13 @@ def rebalance_actions(
     the shared earnings-week rule (target EARNINGS_OVERWEIGHT_TRIM_TO_PCT) instead
     of SINGLE_NAME_CEILING; the action carries `target_weight` / `basis` /
     `earnings_days`.
+
+    `report_states` (#25, optional): upper-cased ticker -> `report_window.state` for the names
+    reporting TODAY (`trim_sizing.report_states_by_ticker`). A name whose pre-report window has
+    closed (OUT / CLOSED) is already omitted from `earnings_days` (`earnings_days_by_ticker(
+    now_et=)`), so it reads as outside earnings week; for one still in it, OPEN words the
+    action's `earnings_note` "before today's close" and MAYBE words the trim as a condition.
+    None = today's wording unchanged.
     """
     _det_tier = {d["ticker"]: d["tier"] for d in (deterioration or []) if d.get("ticker")}
     actions = []
@@ -1066,6 +1083,9 @@ def rebalance_actions(
                 _trigger = f"Weight {w:.0f}% exceeds {SINGLE_NAME_TRIM_TRIGGER:.0f}% threshold with +{pnl:.0f}% profit"
             trim_val    = mval * (w - _target) / w if w > 0 else 0.0
             trim_shares = _trim_sizing.shares_to_trim(shares, w, _target)
+            _rw_rb = (report_states or {}).get(str(ticker).upper()) if _ed == 0 else None
+            if _rw_rb is not None:
+                _earn_note = _report_day.rebalance_note(_rw_rb, _earn_note, trim_shares)
             actions.append({
                 "type":    "trim",
                 "urgency": "medium" if trim_shares >= 1 else "low",
@@ -1078,6 +1098,7 @@ def rebalance_actions(
                 "floor_pct": _floor_pct,
                 "earnings_note": _earn_note,
                 "earnings_days": _ed,
+                **({"report_window": _rw_rb["state"]} if _rw_rb is not None else {}),
                 "trim_shares": trim_shares,
                 "trim_val":    trim_val,
                 "weight":  w,

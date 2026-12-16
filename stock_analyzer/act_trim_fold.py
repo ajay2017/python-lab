@@ -74,6 +74,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.decision_bucket import _ticker
 from stock_analyzer import trim_landing
+from stock_analyzer import report_window
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.text_fmt import share_word
 
@@ -181,6 +182,7 @@ def _candidate_from_item(item) -> dict | None:
             "trim_dollars": a.get("trim_dollars"),
             "from_weight": a.get("from_weight"), "target_weight": a.get("target_weight"),
             "landing_weight": a.get("landing_weight"),      # R4 C8; None on a legacy dict
+            "_report": a.get("report_state"),               # #25: "open" / "maybe" on a report day
             "_label": item.get("_fold_label"), "_score": item.get("_u6_score"),
             "_has_score": "_u6_score" in item,
             "_sort": str(item.get("headline") or ""),
@@ -209,6 +211,13 @@ def _directive_tail(c: dict) -> str:
     if rk == "earnings":
         mv = _move_text(c.get("from_weight"), c.get("target_weight"), c.get("landing_weight"))
         lead = f" At minimum, trim {mv}" if mv else " At minimum, trim"
+        # #25 report day: an after-close reporter reads "before today's close"; a report of
+        # unknown timing is a condition (the same sentence the Playbook and the card use).
+        if c.get("_report") == report_window.MAYBE:
+            act = f"{lead.strip()[:1].lower()}{lead.strip()[1:]} before the report ({_sh(n)})"
+            return " " + report_window.conditional_trim_text(act)
+        if c.get("_report") == report_window.OPEN:
+            return f"{lead} {report_window.deadline_text({'state': c.get('_report')})} ({_sh(n)})."
         return f"{lead} before the earnings report ({_sh(n)})."
     if rk == "weak_large":
         mv = _move_text(c.get("from_weight"), WEAK_LARGE_TRIM_TO_PCT, c.get("landing_weight"))
@@ -236,9 +245,12 @@ def _first_sentence(c: dict) -> str:
         if (not isinstance(label, str) or not label.strip()
                 or not _finite(c.get("from_weight")) or not _finite(c.get("target_weight"))):
             return ""
-        return (f" Earnings {label}: the earnings-week rule trims "
-                f"{_move_text(c['from_weight'], c['target_weight'], c.get('landing_weight'))} "
-                "before the report.")
+        _mv = _move_text(c['from_weight'], c['target_weight'], c.get('landing_weight'))
+        if c.get("_report") == report_window.MAYBE:
+            return (f" Earnings {label}: if it hasn't reported yet, the earnings-week rule "
+                    f"trims {_mv} before the report.")
+        _dl = report_window.deadline_text({"state": c.get("_report")})
+        return f" Earnings {label}: the earnings-week rule trims {_mv} {_dl}."
     if rk == "lock":
         if not _finite(c.get("_gap")) or not _finite(c.get("_pnl")):
             return ""
@@ -262,9 +274,11 @@ def _cover_text(c: dict) -> str:
         return f"the low-score trim to {float(tg):.1f}% ({n})"
     if rk == "earnings":
         tg = c.get("target_weight")
+        _cond = (", which applies only if it hasn't reported yet"
+                 if c.get("_report") == report_window.MAYBE else "")
         if _finite(tg):
-            return f"the earnings-week trim to {float(tg):.1f}% ({n})"
-        return f"the earnings-week trim ({n})"
+            return f"the earnings-week trim to {float(tg):.1f}% ({n}){_cond}"
+        return f"the earnings-week trim ({n}){_cond}"
     return f"the deterioration trim floor ({n})"
 
 
@@ -306,6 +320,8 @@ def _settle_subject(group: list, extra: list, act_item: dict | None):
         c.setdefault("_sort", "")
         c.setdefault("target_weight", None)
         cands.append(c)
+    if any(c.get("_report") == report_window.MAYBE for c in cands):
+        return None                                       # #25: a MAYBE trim is conditional; never folds into / covers a sale
     shares = []
     for c in cands:
         n = act_sell_cover.valid_shares(c.get("trim_shares"))

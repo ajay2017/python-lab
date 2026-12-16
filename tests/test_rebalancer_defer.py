@@ -257,7 +257,8 @@ def test_the_rebalancer_builds_its_sells_from_the_act_today_view_behind_the_veri
     # unverified => None (a caption says so), never an empty set
     assert "if _rb_sells is None:" in seg
     assert 'act_sell_mention.unverified_caption("rebalancer")' in seg
-    assert "_trim_sizing.earnings_days_by_ticker(held_data, _today_et())" in seg
+    # #25: the clock is passed so a name that has already reported today leaves earnings week
+    assert "_trim_sizing.earnings_days_by_ticker(" in seg and "held_data, _today_et(), now_et=_now_et())" in seg
 
 
 def test_the_rebalancer_banner_and_trim_rows_read_the_plan_not_a_local_decision():

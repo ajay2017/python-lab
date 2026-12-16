@@ -36,6 +36,7 @@ from stock_analyzer import stop_proximity as _stop_proximity   # R7 C1: the at-r
 from stock_analyzer import stop_breach_timing as _stop_breach_timing
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
+from stock_analyzer import report_window as _report_window   # #25: has a name reporting today already reported?
 from stock_analyzer.constants import (
     COMPOSITE_BUY,
     COMPOSITE_STRONG_BUY,
@@ -4161,7 +4162,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                  deterioration: list | None = None,
                  news_window_start_ts: float | None = None,
                  news_window_label: str | None = None,
-                 macro_exclude=None) -> list[dict]:
+                 macro_exclude=None,
+                 now_et=None) -> list[dict]:
     """
     Build the Review Before Close list.
 
@@ -4191,6 +4193,13 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     the trim (brief-consolidation C3). Only
     `_breach_alternate_pass` passes it; None (the default) leaves the output
     byte-identical.
+
+    now_et (#25, report-day earnings; an aware ET datetime, None = no report-window logic):
+    the clock a name reporting TODAY is judged at (`report_window.state`). OPEN (after-close
+    reporter, before the close): the earnings-week trim stays, its deadline reads "before today's
+    close". MAYBE (timing unknown): the sized trim stays, worded as a condition. OUT / CLOSED: the
+    name leaves the earnings-week rule for today; its card is a Watch with the phrase and no
+    trim. None leaves every card byte-identical.
     """
     items: list[dict] = []
     held_tickers = _held_tickers(port_df)
@@ -4464,6 +4473,30 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         shares_raw = _trim_sizing.exact_shares(pm.iloc[0])
         price  = _f(pm["Price"].iloc[0])
         label  = "TODAY" if days == 0 else f"in {days}d"
+        # #25: a name reporting TODAY is judged by its report window (None = not day 0, or no
+        # clock: every line below reads exactly as before).
+        _rw = _trim_sizing.day0_report_state(data, earn_date, days, now_et)
+        _rw_phrase = _rw.get("phrase") if _rw is not None else None
+        if _rw_phrase and not _report_window.pre_report_applies(_rw):
+            # OUT / CLOSED: the earnings-week rule is over for today (as it reads tomorrow).
+            # A Watch with the owner's phrase: no trim, no trigger, no U6 / fold carriers (the
+            # merge and the fold must not turn it back into a trim or drop it beside an Act sell).
+            _rf_line = _revision_flag.flag_line(_revision_flag.read(data))
+            items.append({
+                "priority": "low",
+                "icon":     "📅",
+                "ticker":   ticker,
+                "headline": f"earnings {label} ({earn_date}): {_rw_phrase}, weight {weight:.1f}%",
+                "action":   {"type": "WATCH"},
+                "why":      f"{_rw_phrase[:1].upper() + _rw_phrase[1:]}. {_report_window.NO_LONGER_APPLIES}",
+                "trigger":  "",
+                "weight":   weight,
+                "report_window": _rw["state"],
+                "report_phrase": _rw_phrase,
+                **({"revision_flag_line": _rf_line} if _rf_line else {}),
+            })
+            continue
+        _deadline = _report_window.deadline_text(_rw) if _rw is not None else "before the report"
         _edec = _trim_sizing.earnings_week_decision(weight, _n_pos, shares_raw)
         _floor = _edec["floor_pct"] if _edec is not None else _overweight_floor
         # Finding #23: the Trigger line looks at the stop, same decision as
@@ -4489,19 +4522,34 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                     shares_raw, weight, trim_shares),
                 "reason_key":     "earnings",
             }
+            if _rw_phrase:
+                # #25: the state travels with the sized trim, so the fold's Act-card text and
+                # `app._fmt_action` word it the same way (OPEN deadline / MAYBE condition).
+                action["report_state"] = _rw["state"]
+                if _rw["state"] == _report_window.MAYBE:
+                    action["report_conditional"] = True
+                    action["report_phrase"] = _rw_phrase
             if _edec["basis"] == "standing_in_window":
                 why = (
                     f"Weight {weight:.1f}% is at or under your {_floor:.1f}% "
                     f"position-count-adjusted earnings-week line (N={_n_pos} positions) "
                     f"but over the {SINGLE_NAME_TRIM_TRIGGER:.0f}% single-name trigger, "
-                    f"so the standing trim to {SINGLE_NAME_CEILING:.0f}% applies before "
-                    f"the report: earnings week never sizes looser than the week before."
+                    f"so the standing trim to {SINGLE_NAME_CEILING:.0f}% applies "
+                    f"{_deadline}: earnings week never sizes looser than the week before."
                 )
             else:
                 why = (
                     f"Weight {weight:.1f}% × binary earnings risk above your "
                     f"{_floor:.1f}% position-count-adjusted threshold "
                     f"(N={_n_pos} positions). Trim to size-down the binary event exposure."
+                )
+            if _rw is not None and _rw["state"] == _report_window.MAYBE:
+                why = (
+                    f"{_rw_phrase[:1].upper() + _rw_phrase[1:]}. "
+                    + _report_window.conditional_trim_text(
+                        f"trim {trim_shares} {'share' if trim_shares == 1 else 'shares'} "
+                        "before the report")
+                    + f" {why}"
                 )
             trigger = _esc.brief_earnings_trigger(_esc_state, _esc_gap, _esc_est, trimmed=True)
         elif _edec is not None:
@@ -4525,7 +4573,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 why = (
                     f"Weight {weight:.1f}% is at or under the {_floor:.1f}% "
                     f"position-count-adjusted earnings-week line (N={_n_pos} positions), "
-                    f"so the earnings-week rule sizes nothing before the report; it is over the "
+                    f"so the earnings-week rule sizes nothing {_deadline}; it is over the "
                     f"{SINGLE_NAME_CEILING:.0f}% single-name ceiling (standing work)."
                 )
             else:
@@ -4535,6 +4583,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                     f"N={_n_pos} positions). Existing sizing already conservative for the binary risk."
                 )
             trigger = _esc.brief_earnings_trigger(_esc_state, _esc_gap, _esc_est, trimmed=False)
+        if _rw_phrase and action.get("type") == "WATCH" and _rw["state"] == _report_window.MAYBE:
+            why = f"{_rw_phrase[:1].upper() + _rw_phrase[1:]}. {why}"      # a Watch has no trim to word
         # U6 carriers: the Trigger this card gets if today's Act Today trim of the
         # name (from another section) covers it; the no-re-entry variant is for a
         # name sold on a low score. Read and dropped by brief_trim_merge.
@@ -4550,11 +4600,14 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             "priority": "medium" if days <= EARNINGS_CRITICAL_DAYS else "low",
             "icon":     "📅",
             "ticker":   ticker,
-            "headline": f"earnings {label} ({earn_date}), weight {weight:.1f}%",
+            "headline": (f"earnings {label} ({earn_date}): {_rw_phrase}, weight {weight:.1f}%"
+                         if _rw_phrase else
+                         f"earnings {label} ({earn_date}), weight {weight:.1f}%"),
             "action":   action,
             "why":      why,
             "trigger":  trigger,
             "weight":   weight,
+            **({"report_window": _rw["state"], "report_phrase": _rw_phrase} if _rw_phrase else {}),
             **({"revision_flag_line": _rf_line} if _rf_line else {}),
             "_u6_kind": "earnings",
             "_u6_trigger_trimmed": _u6_trig,
@@ -5236,7 +5289,7 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
             port_df, news_items, macro_events, held_data, today,
             portfolio_value=portfolio_value, act_today=act_alt,
             deterioration=deterioration, news_window_start_ts=news_ts,
-            news_window_label=news_label, macro_exclude=breach)
+            news_window_label=news_label, macro_exclude=breach, now_et=now_et)
         news_card_text.point_to_stop_card(act_alt, review_alt)
         _cond = conditional_exit.conditional_tickers(act)
         _cover = act_sell_cover.sell_cover_summary(act, review)
@@ -5494,7 +5547,8 @@ def build_daily_briefing(
                           portfolio_value=portfolio_value, act_today=act,
                           deterioration=deterioration,
                           news_window_start_ts=_news_ts,
-                          news_window_label=_news_label)
+                          news_window_label=_news_label,
+                          now_et=now_et)
     # B2 C1 (NewsWatchStopAdvice): a news card beside the name's own 📍 stop card points at it.
     news_card_text.point_to_stop_card(act, review)
 
@@ -5641,7 +5695,7 @@ def build_daily_briefing(
     tuneup = _portfolio_tuneup(
         risk_recs,
         sell_cover=act_sell_cover.sell_cover_summary(act, review),
-        earnings_days=_trim_sizing.earnings_days_by_ticker(held_data, today),
+        earnings_days=_trim_sizing.earnings_days_by_ticker(held_data, today, now_et=now_et),
         port_df=port_df, deferred_out=_tuneup_deferred)
     # News flags for OTHER surfaces (Rebalancer ADD cross-check), from the SAME
     # detectors/inputs/window the cards use but NOT from the cards: a held name

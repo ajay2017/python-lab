@@ -51,6 +51,7 @@ from stock_analyzer.constants import (
     STOP_PROFIT_LOCK_TRIM_PCT,
     WEAK_CONVICTION_SCORE,
 )
+from stock_analyzer import report_window
 from stock_analyzer.decision_bucket import _ACT_REVIEW_TYPES, _ticker
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.text_fmt import share_word
@@ -158,6 +159,8 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
     acts = [it for it in group if _is_act_type(it)]
     if not acts:
         return None
+    if any(report_window.is_conditional_trim(it) for it in acts):
+        return None   # #25: a MAYBE trim is conditional; it must not absorb or demote a sale
     for it in acts:
         if _kind(it) is None or not _valid_shares(_action(it).get("trim_shares")):
             return None                                   # fail-safe: show every sell

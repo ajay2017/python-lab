@@ -20,6 +20,8 @@ from stock_analyzer.earnings_stop_cover import (
     stop_cover_state,
 )
 from stock_analyzer.pillar_availability import unmeasured_pillars, verdict_basis
+from stock_analyzer import report_day as _report_day
+from stock_analyzer import report_window as _report_window
 
 from stock_analyzer.constants import (
     EARNINGS_IMMINENT_DAYS,
@@ -38,6 +40,7 @@ from stock_analyzer.constants import (
     EARNINGS_WEAK_TRIM_PCT,
 )
 from stock_analyzer.trim_sizing import (
+    day0_report_state,
     days_to_earnings,
     earnings_week_decision,
     fraction_trim_shares,
@@ -195,13 +198,21 @@ def _sh(n) -> str:
     return f"{fmt_shares(n)} share{'s' if n != 1 else ''}"
 
 
-def _trim_sentence(n, held, pct) -> str:
-    """The one wording for a whole-share trim sized by a percentage rule."""
+def _trim_sentence(n, held, pct, deadline=None, conditional=False) -> str:
+    """The one wording for a whole-share trim sized by a percentage rule. `deadline` replaces
+    "before the report" (report day, after-close reporter: "before today's close");
+    `conditional` words it as the report-day condition (timing unknown, #25)."""
     pct_of = 100.0 * n / held if held else 0.0
-    return (
-        f"**Sell {_sh(n)}** (about {pct_of:.0f}% of your {fmt_shares(held)} {share_word(fmt_shares(held))}) "
-        f"before the report. The rule's {pct:.0f}% trim rounds down to whole shares."
+    body = (
+        f"**Sell {_sh(n)}** (about {pct_of:.0f}% of your {fmt_shares(held)} {share_word(fmt_shares(held))})"
     )
+    if conditional:
+        head = _report_window.conditional_trim_text(
+            f"**sell {_sh(n)}** (about {pct_of:.0f}% of your {fmt_shares(held)} "
+            f"{share_word(fmt_shares(held))}) before the report")
+    else:
+        head = f"{body} {deadline or 'before the report'}."
+    return f"{head} The rule's {pct:.0f}% trim rounds down to whole shares."
 
 
 def _rev_from_net(net_rev) -> dict:
@@ -288,10 +299,18 @@ def _recommend_core(
     rev: dict | None = None,
     score_available: bool = True,
     _out: dict | None = None,
+    deadline: str | None = None,
+    conditional: bool = False,
 ) -> tuple[str, str, str, str]:
     """
     Returns (action, priority, detail, institutional_lens). When `_out` is a
     dict, `_out["watch_reason"]` is set for the MONITOR returns.
+
+    Report day (#25; only `build_earnings_playbook` sets these, for a name reporting today):
+    `deadline` replaces the literal "before the report" / "before earnings" deadlines
+    ("before today's close" for an after-close reporter); `conditional` words the sized EXIT /
+    REDUCE instruction as "If it hasn't reported yet, ...; if it already has, this ... no
+    longer applies." (timing unknown). The defaults leave every text byte-identical.
 
     The analyst rating-change, beat-history and bearish-reaction signals are
     unmeasured, so they are Watch flags only: they never size a trim and never
@@ -302,6 +321,12 @@ def _recommend_core(
         rev = _rev_from_net(net_rev)
     # ── EXIT ─────────────────────────────────────────────────────────────────
     if "Sell" in signal or "Strong Sell" in signal:
+        _sell_all = f"sell all {fmt_shares(shares)} {share_word(fmt_shares(shares))} {deadline or 'before the report'}"
+        _exit_instr = (
+            f"**{_report_window.conditional_trim_text(_sell_all, noun='sale')}** "
+            f"{_report_window.SELL_SIGNAL_STANDS}" if conditional
+            else f"**Sell all {fmt_shares(shares)} {share_word(fmt_shares(shares))} {deadline or 'before the report'}.**"
+        )
         return (
             "EXIT",
             "HIGH",
@@ -309,7 +334,7 @@ def _recommend_core(
                 f"You already have a **Sell signal** on this position. "
                 "Holding through a binary earnings event with a bearish signal is one of the highest-risk "
                 "decisions in portfolio management — you are hoping the event reverses the trend. "
-                f"**Sell all {fmt_shares(shares)} {share_word(fmt_shares(shares))} before the report.** "
+                f"{_exit_instr} "
                 "If the report is positive and you want back in, you can re-enter after confirmation."
             ),
             (
@@ -324,6 +349,13 @@ def _recommend_core(
     # Brief and Signals size from, so a fractional holding gets the same whole-
     # share trim on every surface. `shares` is now the exact count too.
     _sz = sizing_shares if sizing_shares is not None else shares
+
+    def _trim_instr(core: str) -> str:
+        """The bold sized REDUCE instruction + its deadline (report-day wording, #25)."""
+        if conditional:
+            return "**" + _report_window.conditional_trim_text(
+                f"{core[:1].lower()}{core[1:]} before the report") + "**"
+        return f"**{core}** {deadline or 'before earnings'}."
 
     # ── REDUCE — oversized position ───────────────────────────────────────────
     # Earnings week (0 <= days <= EARNINGS_IMMINENT_DAYS): the ONE earnings-week
@@ -346,7 +378,7 @@ def _recommend_core(
                     f"{SINGLE_NAME_TRIM_TRIGGER:.0f}% single-name trigger. "
                     f"An estimated ±{est_move:.0f}% earnings move on a ${market_value:,.0f} position = "
                     f"±${est_move / 100 * market_value:,.0f} in a single session. "
-                    f"**Trim to ≈{SINGLE_NAME_CEILING:.0f}% weight: sell {_sh(trim_sh)} (≈${trim_val:,.0f})** before earnings. "
+                    f"{_trim_instr(f'Trim to ≈{SINGLE_NAME_CEILING:.0f}% weight: sell {_sh(trim_sh)} (≈${trim_val:,.0f})')} "
                     "Keep the core position for the upside scenario — just cap the binary risk."
                 ),
                 (
@@ -363,6 +395,7 @@ def _recommend_core(
         if r is not None and r["trim_shares"] >= 1:
             trim_sh  = r["trim_shares"]
             trim_val = round(trim_sh * (market_value / _sz)) if _sz > 0 else 0
+            _tgt_pct = r["target_pct"]
             return (
                 "REDUCE",
                 "HIGH",
@@ -371,7 +404,7 @@ def _recommend_core(
                     f"{r['floor_pct']:.1f}% earnings-week line for a binary earnings event. "
                     f"An estimated ±{est_move:.0f}% earnings move on a ${market_value:,.0f} position = "
                     f"±${est_move / 100 * market_value:,.0f} in a single session. "
-                    f"**Trim to ≈{r['target_pct']:.0f}% weight: sell {_sh(trim_sh)} (≈${trim_val:,.0f})** before earnings. "
+                    f"{_trim_instr(f'Trim to ≈{_tgt_pct:.0f}% weight: sell {_sh(trim_sh)} (≈${trim_val:,.0f})')} "
                     "Keep the core position for the upside scenario — just cap the binary risk."
                 ),
                 (
@@ -417,7 +450,7 @@ def _recommend_core(
             (
                 f"Composite score **{composite_score_text(score)}/100** is in the Sell zone — going into a binary event "
                 "with weak fundamentals compounds the risk significantly. "
-                f"{_trim_sentence(trim_sh, _sz, EARNINGS_WEAK_TRIM_PCT)} "
+                f"{_trim_sentence(trim_sh, _sz, EARNINGS_WEAK_TRIM_PCT, deadline, conditional)} "
                 "If earnings surprise to the upside and fundamentals improve, re-enter from a smaller base. "
                 "If they confirm the weakness, you've protected yourself from a larger loss."
             ),
@@ -446,7 +479,7 @@ def _recommend_core(
             (
                 "**Stop data unavailable** for this position — the earnings-risk gate "
                 f"cannot evaluate stop vs estimated ±{est_move:.0f}% earnings move. "
-                "Set a manual stop in your broker before the report and **be at your "
+                f"Set a manual stop in your broker {deadline or 'before the report'} and **be at your "
                 "terminal for the pre-market open**."
             ),
             (
@@ -582,10 +615,19 @@ def build_earnings_playbook(
     today: _date | None = None,
     lookahead_days: int = 30,
     earnings_context: dict[str, dict] | None = None,
+    now_et=None,
 ) -> list[dict]:
     """
     Returns a list of playbook dicts for all holdings with earnings
     within the next `lookahead_days` days, sorted by urgency.
+
+    `now_et` (#25, report-day earnings; an aware ET datetime, None = no report-window logic):
+    for a name reporting TODAY (days_until == 0) `report_window.state` decides what the card
+    says. OPEN (after-close reporter, before the close): the call stays, deadlines read "before
+    today's close". MAYBE (timing unknown): the sized trim is worded as a condition. OUT /
+    CLOSED: the name leaves the earnings-week rule today, a MONITOR "reported" card with the
+    owner's phrase and no share count. Every row carries `report_window` / `report_phrase`
+    (None off day 0).
     """
     if today is None:
         today = _today_et()
@@ -663,15 +705,23 @@ def build_earnings_playbook(
             else "AHEAD"
         )
 
-        action, priority, detail, inst_lens, watch_reason = _recommend_full(
-            days_until, score, weight, pnl_pct,
-            gap, net_rev, signal, shares, mval, est_move,
-            beat_rate=beat_rate, reaction=reaction,
-            n_positions=len(port_df),
-            sizing_shares=shares,
-            rev=rev_read,
-            score_available=score_available,
-        )
+        rw = day0_report_state(data, earn_str, days_until, now_et)
+        if rw is not None and not _report_window.pre_report_applies(rw):
+            action, priority, detail, inst_lens, watch_reason = _report_day.reported_playbook(
+                ticker, rw, signal)
+        else:
+            action, priority, detail, inst_lens, watch_reason = _recommend_full(
+                days_until, score, weight, pnl_pct,
+                gap, net_rev, signal, shares, mval, est_move,
+                beat_rate=beat_rate, reaction=reaction,
+                n_positions=len(port_df),
+                sizing_shares=shares,
+                rev=rev_read,
+                score_available=score_available,
+                deadline=(_report_window.deadline_text(rw)
+                          if rw is not None and rw.get("state") == _report_window.OPEN else None),
+                conditional=(rw is not None and rw.get("state") == _report_window.MAYBE),
+            )
         _rflag = _revflag.is_flagged(rev_read)
         _bflag = _beat_flag(beat_rate, score, score_available, weight)
         _xflag = _reaction_flag(reaction, score, score_available, weight)
@@ -730,6 +780,7 @@ def build_earnings_playbook(
             "reaction_flag":  _xflag,
             "watch_reason":   watch_reason,
             "flag_lines":     flag_lines_for(rev_read, beat_rate, reaction, _bflag, _xflag),
+            **_report_day.fields(rw),
         })
 
     playbook.sort(key=lambda x: x["days_until"])

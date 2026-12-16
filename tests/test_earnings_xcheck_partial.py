@@ -153,10 +153,10 @@ def test_a_partial_index_feeds_upcoming_dates_but_never_a_reported_read():
         "SNOW": {"upcoming": ["2026-12-02"], "reported": None},
         "NVDA": {"upcoming": [], "reported": "2026-11-19"}}}   # defensive: never trusted
     assert ed.xcheck_for(part, "SNOW") == {"state": "partial", "upcoming": ["2026-12-02"],
-                                           "reported": None}
+                                           "reported": None, "when": {}}
     assert ed.xcheck_for(part, "NVDA")["reported"] is None
     assert ed.xcheck_for(part, "ZZZZ") == {"state": "partial", "upcoming": [],
-                                           "reported": None}
+                                           "reported": None, "when": {}}
 
 
 def _res_partial(ticker, yahoo, index):

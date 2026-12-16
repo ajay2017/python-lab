@@ -12,7 +12,12 @@ so the past window is EARNINGS_REPORTED_CLEAR_DAYS = 14):
 `calendar_index(today)` returns, never raising:
   {"state": "ok" | "partial" | "failed", "as_of_day": iso, "fetched_at": ET iso,
    "error": str | None, "counts": {"upcoming": n_rows, "reported": n_rows_with_actual},
-   "by_ticker": {SYMBOL: {"upcoming": [iso, ...], "reported": iso | None}}}
+   "by_ticker": {SYMBOL: {"upcoming": [iso, ...], "reported": iso | None,
+                          "when": {iso: "bmo" | "amc"}}}}
+  `when` (key absent when no upcoming row carries a usable report time) maps an upcoming
+  date to FMP's report timing: "bmo" (before the open) or "amc" (after the close); an
+  unknown timing ("dmh", "--", empty) or two rows that disagree on one date leave NO entry
+  (report-day earnings #25, docs/plans/report-day-earnings.md).
   ok       both calls answered.
   partial  the PAST call failed, the future one answered: the upcoming dates are usable,
            but no `reported` is read (every entry has reported None), so a name whose
@@ -166,6 +171,21 @@ def _fetch_window(frm: str, to: str) -> "tuple[list | None, str | None]":
         return None, _describe(exc)
 
 
+def _timing_tag(raw) -> str:
+    """FMP's report-time hint as "bmo" (before the open), "amc" (after the close) or ""
+    (unknown: "dmh", "--", empty, None, anything else). Same synonyms as
+    `catalyst_watch._when_label`. Never raises."""
+    try:
+        w = str(raw if raw is not None else "").strip().lower()
+        if w in ("bmo", "before market open", "pre", "premarket"):
+            return "bmo"
+        if w in ("amc", "after market close", "post", "aftermarket"):
+            return "amc"
+        return ""
+    except Exception:
+        return ""
+
+
 def _failed_index(day_iso: str, error: str) -> dict:
     return {"state": "failed", "as_of_day": day_iso, "fetched_at": now_et().isoformat(),
             "error": str(error)[:300], "counts": {"upcoming": 0, "reported": 0},
@@ -188,6 +208,7 @@ def _build(today: date) -> dict:
             return _failed_index(day_iso, why)
         by: dict = {}
         n_up = n_rep = 0
+        conflicted: set = set()      # (symbol, iso) whose rows disagree on the timing
         for r in fut_rows:
             if not isinstance(r, dict):
                 continue
@@ -198,6 +219,17 @@ def _build(today: date) -> dict:
             ent = by.setdefault(sym, {"upcoming": [], "reported": None})
             if d.isoformat() not in ent["upcoming"]:
                 ent["upcoming"].append(d.isoformat())
+            tag = _timing_tag(r.get("when"))
+            if tag and (sym, d.isoformat()) not in conflicted:
+                wmap = ent.setdefault("when", {})
+                prev = wmap.get(d.isoformat())
+                if prev is None:
+                    wmap[d.isoformat()] = tag
+                elif prev != tag:     # two rows disagree: conflicting = unknown
+                    del wmap[d.isoformat()]
+                    if not wmap:
+                        ent.pop("when", None)
+                    conflicted.add((sym, d.isoformat()))
             n_up += 1
         if past_rows is not None:
             for r in past_rows:

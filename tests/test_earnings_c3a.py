@@ -268,10 +268,11 @@ def test_xcheck_for_reads_the_ticker_and_its_dot_dash_variant():
         "CRWD": {"upcoming": ["2026-12-01"], "reported": None},
         "BRK-B": {"upcoming": ["2026-12-05"], "reported": "2026-11-10"}}}
     assert ed.xcheck_for(idx, "crwd") == {"state": "ok", "upcoming": ["2026-12-01"],
-                                          "reported": None}
+                                          "reported": None, "when": {}}
     assert ed.xcheck_for(idx, "BRK.B")["upcoming"] == ["2026-12-05"]
     assert ed.xcheck_for(idx, "BRK.B")["reported"] == "2026-11-10"
-    assert ed.xcheck_for(idx, "ZZZZ") == {"state": "ok", "upcoming": [], "reported": None}
+    assert ed.xcheck_for(idx, "ZZZZ") == {"state": "ok", "upcoming": [], "reported": None,
+                                          "when": {}}
 
 
 @pytest.mark.parametrize("bad", [None, {}, {"state": "failed", "by_ticker": {}},
