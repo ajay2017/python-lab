@@ -485,10 +485,12 @@ def test_build_post_event_analysis_none_port_df_handled_gracefully():
     assert result["positions"] == []
 
 
-def test_build_post_event_analysis_bull_add_when_strong_setup():
+def test_build_post_event_analysis_bull_tailwind_when_strong_setup():
+    # PostEventAuto C2 (owner Q3): the old "ADD" is a TAILWIND note that points to
+    # 📈 Analysis (Grow Today owns any add and its size).
     port_df = pd.DataFrame([_port_df_row(sector="Financials", score=75.0, signal="Buy")])
     result = build_post_event_analysis(_event(), port_df, 100_000.0, "bull")
-    assert result["positions"][0]["action"] == "ADD"
+    assert result["positions"][0]["action"] == "TAILWIND"
 
 
 def test_build_post_event_analysis_bull_hold_when_modest_tailwind():

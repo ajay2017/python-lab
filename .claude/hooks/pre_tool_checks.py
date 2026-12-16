@@ -1783,6 +1783,12 @@ _GATE_FILES = {
     # advice on 📊 Post-Event Results; a wrong call auto-reads a jobs report as a
     # miss and tells the owner to trim, or files a hot CPI under the cool-CPI note.
     "stock_analyzer/macro_playbook.py",
+    # Added 2026-12-15 (PostEventAuto C2, docs/plans/post-event-auto.md): decides
+    # whether 📊 Post-Event Results names a Beat / In-Line / Missed outcome at all
+    # (only against a typed consensus, only for this release's period, never for
+    # FOMC), its basis wording and the regime-note gate; a wrong call re-creates the
+    # made-up-forecast verdict that told the owner to trim.
+    "stock_analyzer/post_event_verdict.py",
 }
 
 

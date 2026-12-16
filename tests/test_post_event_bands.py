@@ -95,9 +95,10 @@ def test_band_edges_accept_a_formatted_actual():
     assert classify_scenario("Non-Farm Payrolls", "NFP Chg: +250K", estimate=165) == "bull"
 
 
-def test_band_constants_keep_the_old_code_values():
-    # Owner 2026-12-15: the values of the old _SCENARIO_THRESHOLDS literals.
-    assert C.MACRO_POST_NFP_BAND_K == 20
+def test_band_constants_pin_the_owner_values():
+    # Owner 2026-12-15: CPI / GDP / PPI / Retail keep the old _SCENARIO_THRESHOLDS
+    # literals; NFP was widened 20 -> 50 (about half BLS's +/-100K 90% sampling band).
+    assert C.MACRO_POST_NFP_BAND_K == 50
     assert C.MACRO_POST_CPI_BAND_PP == 0.05
     assert C.MACRO_POST_GDP_BAND_PP == 0.3
     assert C.MACRO_POST_PPI_BAND_PP == 0.1

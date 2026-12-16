@@ -371,10 +371,10 @@ from stock_analyzer.macro_calendar import (
     is_all_sector_category,
 )
 from stock_analyzer.macro_playbook import (
-    build_event_playbooks, classify_scenario,
+    build_event_playbooks,
     build_post_event_analysis, get_scenario_conditions,
-    _SCENARIO_THRESHOLDS as _MC_THRESHOLDS, _parse_number as _mc_parse_number,
 )
+from stock_analyzer import post_event_verdict
 from stock_analyzer.targets import (
     support_resistance, entry_zone, compute_price_targets,
 )
@@ -49611,7 +49611,7 @@ elif page == "📅 Economic Calendar":
             if not _past_events:
                 st.info(
                     "No recently-released HIGH-impact events with scenario data in the calendar window. "
-                    "Check back after the next NFP, CPI, FOMC, GDP, PPI or Retail Sales release.",
+                    "Check back after the next NFP, CPI, FOMC or GDP release.",
                     icon="📭",
                 )
             else:
@@ -49693,24 +49693,25 @@ elif page == "📅 Economic Calendar":
                 )
 
                 st.markdown(
-                    "For each recently-released HIGH-impact event: select (or auto-detect) which "
-                    "scenario played out and see the immediate impact on your holdings."
+                    "For each recently-released HIGH-impact event: FRED publishes the result, not the "
+                    "forecast, so the outcome is compared only against a consensus forecast you type; "
+                    "otherwise you pick which scenario played out. Either way you see what the scenario "
+                    "model says for your holdings."
                 )
                 st.divider()
 
                 _post_action_colors = {
-                    "ADD":    "#00C851", "HOLD":   "#3b82f6",
+                    "TAILWIND": "#00C851", "HOLD":   "#3b82f6",
                     "WATCH":  "#f59e0b", "PROTECT": "#ef4444",
                 }
                 _post_action_icons = {
-                    "ADD": "➕", "HOLD": "✋", "WATCH": "👁️", "PROTECT": "🛡️",
+                    "TAILWIND": "🌤️", "HOLD": "✋", "WATCH": "👁️", "PROTECT": "🛡️",
                 }
 
                 for _pe in _past_events:
                     _pe_name    = _pe["event"]
                     _pe_date    = _pe["date"]
                     _pe_actual  = _pe.get("actual")
-                    _pe_est     = _pe.get("estimate")
                     # Previous / Actual lines carry the reading month AFTER the value (or
                     # the not-computable note); the same text as the 📅 Calendar cards.
                     _pe_val_lines = _ecv.card_value_lines(_pe, done=True)
@@ -49727,8 +49728,11 @@ elif page == "📅 Economic Calendar":
                     st.subheader(f"🔴 {_pe_name}  ·  {_date_lbl}{_today_badge}")
 
                     # ── Consensus estimate input ──────────────────────────
-                    _thresh_cfg   = _MC_THRESHOLDS.get(_pe_name, {})
-                    _implied_base = _thresh_cfg.get("implied_base")
+                    # FRED publishes the result, never the forecast: the box starts
+                    # empty and a typed forecast is the only route to a verdict
+                    # (stock_analyzer.post_event_verdict; FOMC has no box). The probe
+                    # call only reads show_consensus_input, which never depends on
+                    # the typed value.
                     _est_meta = {
                         "Non-Farm Payrolls":    ("K",     1.0,  "%.0f"),
                         "CPI Inflation":        ("% YoY", 0.1,  "%.2f"),
@@ -49739,37 +49743,29 @@ elif page == "📅 Economic Calendar":
                     }
                     _eu_lbl, _eu_step, _eu_fmt = _est_meta.get(_pe_name, ("", 1.0, "%.2f"))
                     _est_sess_key = f"_est_v_{_pe_name}_{_pe_date}"
-                    # Start value: FRED estimate if provided, else model implied_base
-                    _est_start = (
-                        _mc_parse_number(_pe_est) if _pe_est is not None
-                        else (float(_implied_base) if _implied_base is not None else None)
-                    )
-                    _is_baseline = (_pe_est is None and _implied_base is not None)
+                    _pev_probe = post_event_verdict.decide(_pe, None, _is_today)
 
                     # Render estimate input in right column first so its value
                     # is available when we build the data row in the left column
                     _dc1, _dc2 = st.columns([3, 2])
+                    _est_val = None
                     with _dc2:
-                        _est_val = st.number_input(
-                            f"Consensus est. ({_eu_lbl})" if _eu_lbl else "Consensus est.",
-                            value=_est_start,
-                            step=_eu_step,
-                            format=_eu_fmt,
-                            key=_est_sess_key,
-                            help=(
-                                "Pre-filled with model baseline. "
-                                "Enter the real Wall St. consensus (Bloomberg / Reuters) "
-                                "to get an accurate Beat / Missed verdict."
-                            ) if _is_baseline else (
-                                "From FRED data." if _pe_est is not None
-                                else "Enter the consensus estimate from Bloomberg / Reuters."
-                            ),
-                        )
-                        if _is_baseline:
-                            st.caption("📌 Model baseline — update with real consensus if known")
+                        if _pev_probe["show_consensus_input"]:
+                            _est_val = st.number_input(
+                                f"Consensus est. ({_eu_lbl})" if _eu_lbl else "Consensus est.",
+                                value=None,
+                                step=_eu_step,
+                                format=_eu_fmt,
+                                key=_est_sess_key,
+                                help=(
+                                    "Type the consensus forecast from a news source to compare. "
+                                    "FRED publishes the result, not the forecast."
+                                ),
+                            )
 
-                    # Use entered estimate for classification
-                    _auto_sc = classify_scenario(_pe_name, _pe_actual, _est_val)
+                    # One decision: verdict (only against a typed consensus), badge,
+                    # basis text, selector default, regime-note gate, change line.
+                    _pev = post_event_verdict.decide(_pe, _est_val, _is_today)
 
                     # ── Previous · Est · Actual data row ─────────────────
                     with _dc1:
@@ -49784,27 +49780,18 @@ elif page == "📅 Economic Calendar":
                             )
                             _pe_parts.append(f"Est: **{_est_disp}**")
                         if _pe_actual is not None:
-                            # Suppress the "In-Line" badge when no real consensus was
-                            # supplied — calling a print "in-line" against a synthetic
-                            # baseline is misleading (the actual headline beat or
-                            # missed by an amount we cannot verify without consensus).
-                            if _auto_sc == "bull":
-                                _beat_badge = " 🟢 Beat"
-                            elif _auto_sc == "bear":
-                                _beat_badge = " 🔴 Missed"
-                            elif _auto_sc == "base" and not _is_baseline:
-                                _beat_badge = " ⬜ In-Line"
-                            elif _auto_sc == "base" and _is_baseline:
-                                _beat_badge = " ⬜ vs baseline (no consensus)"
-                            else:
-                                _beat_badge = ""
-                            _pe_parts.append((_pe_act_line or f"Actual: **{_pe_actual}**") + _beat_badge)
+                            _pe_parts.append(
+                                (_pe_act_line or f"Actual: **{_pe_actual}**")
+                                + (f" {_pev['badge']}" if _pev["badge"] else "")
+                            )
                         elif _pe_act_line:
-                            # FRED has the month but no figure can be computed (no scenario
-                            # is auto-detected; the manual selector below stays).
+                            # FRED has the month but no figure can be computed (no
+                            # verdict; the manual selector below stays).
                             _pe_parts.append(_pe_act_line)
                         if _pe_parts:
                             st.markdown("  ·  ".join(_pe_parts))
+                        if _pev["change_line"]:
+                            st.caption(_pev["change_line"])
 
                     # Scenario selector
                     _sc_key  = f"_post_sc_{_pe_name}_{_pe_date}"
@@ -49814,20 +49801,14 @@ elif page == "📅 Economic Calendar":
                     _sc_map  = {o: k for o, k in zip(_sc_opts, ["bull", "base", "bear"])}
 
                     # ── Regime-adjusted note ─────────────────────────────────
-                    # Only show a regime note when scenario classification is real —
-                    # i.e. either actual+consensus produced an explicit bull/base/bear,
-                    # or we have a baseline-derived classification but it's not the
-                    # base case (beat/missed against baseline is still informative,
-                    # but auto-claiming "in-line" against a synthetic baseline isn't).
-                    _show_regime_note = bool(_auto_sc) and not (
-                        _auto_sc == "base" and _is_baseline
-                    )
+                    # Only when decide() set a scenario (a typed consensus against
+                    # this release's period); the note is looked up by that verdict.
                     _regime_note = (
                         _MC_REGIME_NOTES
                         .get(_regime["regime"], {})
                         .get(_pe_name, {})
-                        .get(_auto_sc)
-                    ) if _show_regime_note else None
+                        .get(_pev["scenario"])
+                    ) if _pev["show_regime_note"] else None
                     if _regime_note and _regime["regime"] != "neutral":
                         st.markdown(
                             f"<div style='background:{_regime['bg']};border-left:3px solid "
@@ -49839,50 +49820,26 @@ elif page == "📅 Economic Calendar":
                             unsafe_allow_html=True,
                         )
 
-                    if _auto_sc:
-                        _default_idx = ["bull", "base", "bear"].index(_auto_sc)
-                        _det_note = (
-                            "vs. your consensus estimate" if _pe_est is None and _est_val is not None and not _is_baseline
-                            else "vs. model baseline — update consensus above for a more accurate read" if _is_baseline
-                            else "from FRED data"
-                        )
-                        st.success(
-                            f"Scenario auto-detected ({_det_note}): **{_sc_opts[_default_idx]}**",
-                            icon="✅",
-                        )
+                    # One key for both selectors, ending in the verdict (or "manual"): a
+                    # keyed selectbox ignores a changed index=, so a changed verdict
+                    # or a cleared forecast must start a fresh selector.
+                    _sc_sel_key = f"_sc_sel_{_sc_key}_{_pev['selector_state']}"
+                    if _pev["scenario"]:
+                        _default_idx = _pev["selector_index"]
+                        st.success(_pev["basis_text"], icon="✅")
                         _sc_sel = st.selectbox(
                             "Override if needed:",
                             _sc_opts, index=_default_idx,
-                            key=f"_sc_sel_{_sc_key}",
+                            key=_sc_sel_key,
                         )
                     else:
-                        if _pe_actual is None:
-                            if _pe.get("actual_note"):
-                                st.info(
-                                    "FRED has this release but no figure can be computed from it "
-                                    "(see Actual above), so no scenario is auto-detected.  \n"
-                                    "Select the scenario manually based on the reported result.",
-                                    icon="ℹ️",
-                                )
-                            elif _is_today:
-                                st.warning(
-                                    f"Actual data not yet populated for today's **{_pe_name}**.  \n"
-                                    "Click **🔄 Refresh calendar** above to pull the latest FRED data, "
-                                    "or select the scenario manually based on news reports.",
-                                    icon="⚠️",
-                                )
-                            else:
-                                st.info(
-                                    "Actual value not yet available from FRED — data populates automatically after the official release.  \n"
-                                    "Select the scenario manually based on the reported result.",
-                                    icon="ℹ️",
-                                )
+                        st.info(_pev["basis_text"], icon="ℹ️")
                         _sc_col1, _sc_col2 = st.columns([2, 3])
                         with _sc_col1:
                             _sc_sel = st.selectbox(
                                 "What was the outcome?",
                                 ["— select —"] + _sc_opts,
-                                key=f"_sc_sel_{_sc_key}",
+                                key=_sc_sel_key,
                             )
                         with _sc_col2:
                             if _sc_sel != "— select —" and _sc_sel in _sc_map:
@@ -49901,17 +49858,18 @@ elif page == "📅 Economic Calendar":
                             _sc_bg     = _sc_bgs[_selected_sc]
 
                             # Scenario banner
+                            _mkt_txt = f"{_pea['market_pct']:+.1f}%"
                             st.markdown(
-                                f"<div style='background:{_sc_bg};border-left:4px solid {_sc_clr};"
+                                f"<div style='background:{_safe_html(_sc_bg)};border-left:4px solid {_safe_html(_sc_clr)};"
                                 f"border-radius:8px;padding:14px 16px;margin:12px 0'>"
-                                f"<div style='font-size:1.25em;font-weight:700;color:{_sc_clr}'>"
-                                f"{_pea['scenario_icon']} {_pea['scenario_label']}</div>"
+                                f"<div style='font-size:1.25em;font-weight:700;color:{_safe_html(_sc_clr)}'>"
+                                f"{_safe_html(_pea['scenario_icon'])} {_safe_html(_pea['scenario_label'])}</div>"
                                 f"<div style='font-size:0.85em;color:#bbb;margin-top:6px'>"
-                                f"{_pea['scenario_notes']}</div>"
+                                f"{_safe_html(_pea['scenario_notes'])}</div>"
                                 f"<div style='font-size:0.82em;color:#888;margin-top:8px'>"
-                                f"Expected broad market move: "
-                                f"<span style='color:{_sc_clr};font-weight:bold'>"
-                                f"{_pea['market_pct']:+.1f}%</span></div></div>",
+                                f"Model's typical market move for this outcome: "
+                                f"<span style='color:{_safe_html(_sc_clr)};font-weight:bold'>"
+                                f"{_safe_html(_mkt_txt)}</span></div></div>",
                                 unsafe_allow_html=True,
                             )
 
@@ -49922,7 +49880,7 @@ elif page == "📅 Economic Calendar":
                                 if _pb_total > 0 else None
                             )
                             st.metric(
-                                "Estimated portfolio impact",
+                                "Scenario model impact (not today's actual move)",
                                 _m(f"${_imp_sign}{_pea['total_impact']:,.0f}"),
                                 delta=_imp_pct,
                                 delta_color="normal",  # see app.py:6359 for why not a ternary
@@ -50600,7 +50558,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a verdict, concrete findings, and one next move. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail).
 - **🔔 Catalyst Watch** — three tabs: **📋 Positions** and **📡 Radar** (upcoming earnings for held + watchlist + sector names — awareness, not a buy signal), plus **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite — still awareness only, never a buy recommendation).
-- **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** does the same scenario-impact analysis after a release, once you select (or the app auto-detects) which scenario actually played out, with the same action set (ADD/HOLD/WATCH/PROTECT) applied to the realized outcome. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.
+- **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** shows the same scenario-impact analysis after a release, for the outcome that played out. FRED publishes a release's result, not the forecast, so the app can't tell a beat from a miss by itself: it names Beat / In-Line / Missed only against a consensus forecast you type in the "Consensus est." box (in line = within the band shown in each outcome's condition text: 50K for jobs, 0.05 pp for CPI, 0.3 pp for GDP), and only when FRED's figure is for this release's month or quarter. Otherwise it shows a plain change against the previous print (never a verdict) and you pick the outcome from what you saw reported. FOMC is never compared: FRED's fed funds figure is a monthly average that doesn't contain the decision, so you always pick it. The per-holding notes use the pre-event constants (`MACRO_OPP_BULL_MOVE` and `MACRO_OPP_SCORE`, `MACRO_PROTECT_BEAR_MOVE` and `MACRO_WATCH_MED_WEIGHT`, `MACRO_WATCH_BEAR_MOVE`) and are awareness only: **TAILWIND** (a high-conviction name with a sector tailwind) points to 📈 Analysis for any add and its size; **PROTECT** and **WATCH** point to the sell and stop checks on 🏠 Act Today (no trim size, no stop instruction); **HOLD** means no change from this release. The dollar impact and market move shown are the scenario model's, not today's actual move. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.
 - **🤖 AI Snapshot** (on 🏠 Home) — an on-demand, point-in-time LLM narrative of your book right now: executive summary, risk flags, and a “what the app is telling you today” list copied from Today's Brief (the AI narrative is instructed not to add trades; it is paused while the Brief is offline). Pick your own AI provider (Claude/OpenAI/Gemini/Groq). Claude uses the ⚙️ App Settings `fast` model by default (you can pick another under ⚙️ Provider settings). For thesis health see 🧠 AI Insights; for the weekly / monthly reviews see 📄 Reports.
 - **🔬 Model Lab** — owner-only, **EXPERIMENTAL**, not shown in read-only viewer mode. A quarantined measurement layer with two independent sections. **Forward Volatility Forecaster** (Phase 1) tests whether a simple 20-day forward-volatility forecast (EWMA) beats a naive "next 20 days ≈ last 20 days" baseline, per ticker + the portfolio aggregate. **Earnings-Move Magnitude** (Phase 2) tests whether the app's own already-live pre-earnings sizing heuristic beats a naive "assume it moves like its own past prints" baseline, per held ticker around its scheduled print — unsigned magnitude only, never a directional call, and no "upcoming, not yet matured" preview (an outcome is only ever shown after it's known). Both sections feed **no gate, no recommendation, no composite score, no threshold** — a dead end by design that consumes nothing from elsewhere in the app and publishes nothing back. Each section's skill number is withheld until enough forecasts have matured to be meaningful, and is shown both blended and live-only so a mostly-backfilled number can't masquerade as live-validated.
 - **🩺 System Trust** — owner-only, not shown in read-only viewer mode. A **pipeline-health diagnostic** that answers one question: *can I trust what the app told me today?* Six checks read live at page load: **① Cron liveness** (did each scheduled job actually fire?), **② Data stores** (does every expected data table exist and have fresh data — this catches the case where a table was never created and writes were failing silently), **③ Data providers** (are the live-price sources healthy this session — including whether the database itself is reachable), **④ In-session data** (which analyses loaded this run), **⑤ Reference data** (is any hand-maintained ticker list overdue for a refresh), and **⑥ Write outcomes** (did today's interactive ledger writes — 6 write paths: the buy recommendations log, the Grow Today gate suppression ledger, the Watchlist Ready-to-Enter log, and the 3 Watchlist/Rebalancer/Analysis gate-ledger capture sites added 2026-09-13 — actually save, or did a swallowed failure look identical to a healthy "nothing to record"?). Check ⑤ is deliberately left OFF the Home banner: it is a standing chore that stays amber for weeks until someone acts, and a permanent amber would train you to ignore the banner that also reports dead cron jobs. Check ⑥, unlike ④/⑤, DOES feed the Home banner — it is a same-session pass/fail signal, not a standing condition or a cold-load cache. Each row is green / amber / red. When something is degraded, a one-line banner also appears at the top of 🏠 Home linking here; when everything's healthy, that banner stays hidden. **Reports only — it changes no recommendation, no gate, nothing.** Below the checks, **🤖 AI models** lists which model each AI role runs on and where that choice comes from (code default, ⚙️ App Settings, or an environment variable), whether the app's API key can use it, and this app process's calls, errors and fallbacks per role (cron runs happen in their own processes and aren't counted). Under it, a **Portfolio Investigator — AI provider** section lets you choose which AI model the 🔎 Investigator tab (🧠 AI Insights) uses — separate from 🤖 AI Snapshot's own provider choice, not shared or inherited. Only a model that's already passed a required accuracy check is offered.

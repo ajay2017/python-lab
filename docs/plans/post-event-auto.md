@@ -1,6 +1,6 @@
 # PostEventAuto: no verdict without a forecast
 
-**Status:** 2026-12-15 DESIGNED (Opus planner, claude-opus-5-5: GO-WITH-CHANGES); owner answered Q1–Q3 the same evening (all three recommendations). C1 DONE 2026-12-15 (Opus reviewer claude-opus-5-5: SHIP, 0 blocking); C2 next. C1 must be live before NFP 2027-01-08 08:30 ET; C2 before CPI 2027-01-13.
+**Status:** 2026-12-15 DESIGNED (Opus planner, claude-opus-5-5: GO-WITH-CHANGES); owner answered Q1–Q3 the same evening (all three recommendations). C1 DONE 2026-12-15 (`0d32f206`, Opus reviewer claude-opus-5-5: SHIP, 0 blocking); C2 + C3 DONE 2026-12-15 (Opus FIX-FIRST on the shared selector key, then SHIP, 0 blocking), with owner answers 4–5 (tiers reuse the pre-event constants; jobs band 50K). Open follow-ups are register rows (FomcActualIsMonthlyAvg M; four L) and the ~2027-02-15 sector-move calibration gate. C1 must be live before NFP 2027-01-08 08:30 ET; C2 before CPI 2027-01-13.
 
 Register row: PostEventAuto (H · money), docs/bug-register.md section A.
 
@@ -38,6 +38,9 @@ The output is display-only: no session_state publish, no DB write, no email or B
 1. **Option E.** Delete the NFP baseline; the consensus box starts empty; a typed forecast is the only route to a verdict, and only when FRED's actual is this release's month; FOMC never auto-decides (no consensus box); a plain month-labelled change line, never a verdict.
 2. **Bands keep the code values** (NFP 20K, CPI 0.05 pp, GDP 0.3 pp; PPI 0.1, Retail 0.2 unreachable, kept), moved to constants.py; the condition texts are generated from the constants.
 3. **Verbs point to their owners:** ADD becomes a Tailwind note pointing to 📈 Analysis / Grow Today; PROTECT / WATCH / HOLD keep the warning and drop the trim size and stop instructions, pointing to the sell and stop checks on 🏠 Act Today.
+
+4. **(later the same evening, after a values check)** The post-event tiers reuse the pre-event constants so each verb means the same on both tabs: TAILWIND = `MACRO_OPP_BULL_MOVE` 1.5 and `MACRO_OPP_SCORE` 68 (was 2.0 and `COMPOSITE_BUY` 65); PROTECT = `MACRO_PROTECT_BEAR_MOVE` 1.5 (was 2.0) with `MACRO_WATCH_MED_WEIGHT` 8.0; WATCH = `MACRO_WATCH_BEAR_MOVE` 1.0; a new `MACRO_TAILWIND_MENTION_MOVE` 1.0 for the bull HOLD tier and the pre-event "If beat" rule. Why: every tier is compared against the hand-written `_SCENARIOS` sector moves, which were never measured, so no value can be called correct yet; one definition per verb is the defensible interim. Later: measure the sector moves against real release-day sector-fund moves and set the tiers from that, at the signal-calibration review (~2027-02-15).
+5. **Jobs band 20K → 50K** (`MACRO_POST_NFP_BAND_K`): BLS's 90% sampling band on the monthly payroll change is about ±100K, so ±20K read ordinary sampling noise as Beat / Missed; 50K is about half that band (a judgement, not a market standard). CPI 0.05 pp stays (it reproduces BLS's one-decimal rounding against a one-decimal forecast); GDP 0.3 pp stays (no evidence either way).
 
 ## Chunks
 

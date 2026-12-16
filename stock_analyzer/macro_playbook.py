@@ -17,7 +17,6 @@ from stock_analyzer.trim_sizing import exact_shares, fmt_shares, fraction_trim_s
 from stock_analyzer.text_fmt import share_word
 
 from stock_analyzer.constants import (
-    COMPOSITE_BUY,
     COMPOSITE_HOLD,
     SINGLE_NAME_CEILING,
     MACRO_PROTECT_HALF_TRIM_PCT,
@@ -40,6 +39,9 @@ from stock_analyzer.constants import (
     MACRO_POST_GDP_BAND_PP,
     MACRO_POST_PPI_BAND_PP,
     MACRO_POST_RETAIL_BAND_PP,
+    MACRO_TAILWIND_MENTION_MOVE,
+    MACRO_PRE_LIMITED_EXPOSURE_MOVE,
+    MACRO_SECTOR_MOVE_NOISE_FLOOR,
 )
 
 # NOTE: _today_et() used to be redefined here (byte-identical to
@@ -62,6 +64,12 @@ def _f(val, default=0.0):
 
 
 # ── Scenario definitions ──────────────────────────────────────────────────────
+# The in-line bands in the condition texts are the constants the verdict uses
+# (a number format with no trailing zeros: 20 -> "20", 0.05 -> "0.05").
+_NFP_BAND = f"{MACRO_POST_NFP_BAND_K:g}"
+_CPI_BAND = f"{MACRO_POST_CPI_BAND_PP:g}"
+_GDP_BAND = f"{MACRO_POST_GDP_BAND_PP:g}"
+
 # sector_moves: absolute % move for that sector under that scenario
 # (positive = gain, negative = loss)
 _SCENARIOS: dict = {
@@ -70,7 +78,7 @@ _SCENARIOS: dict = {
         "bull": {
             "label":      "Strong Beat",
             "icon":       "🐂",
-            "condition":  "Payrolls +200K+, unemployment holds or falls, upward revisions to prior months",
+            "condition":  f"Payrolls beat the consensus by more than {_NFP_BAND}K; unemployment holds or falls; upward revisions to prior months",
             "market_pct": +1.2,
             "notes":      "Consumer confidence surges. Rate-cut timeline extends but growth momentum dominates the reaction.",
             "sector_moves": {
@@ -81,9 +89,9 @@ _SCENARIOS: dict = {
             },
         },
         "base": {
-            "label":      "In-Line (~165K)",
+            "label":      "In-Line",
             "icon":       "📊",
-            "condition":  "Payrolls within ±30K of consensus, unemployment stable, wage growth near estimates",
+            "condition":  f"Payrolls within ±{_NFP_BAND}K of the consensus; unemployment stable; wage growth near estimates",
             "market_pct": +0.2,
             "notes":      "Muted reaction. Fed stays the course. Market attention shifts to next CPI print.",
             "sector_moves": {k: 0.0 for k in [
@@ -95,7 +103,7 @@ _SCENARIOS: dict = {
         "bear": {
             "label":      "Miss + Downward Revisions",
             "icon":       "🐻",
-            "condition":  "Payrolls below 100K or prior months revised down sharply; unemployment rate rises",
+            "condition":  f"Payrolls miss the consensus by more than {_NFP_BAND}K, or prior months are revised down sharply; unemployment rate rises",
             "market_pct": -1.8,
             "notes":      "Recession narrative takes hold. Consumer and cyclical sectors hit hardest. Defensive rotation into healthcare and defense.",
             "sector_moves": {
@@ -111,7 +119,7 @@ _SCENARIOS: dict = {
         "bull": {
             "label":      "Cool Print",
             "icon":       "🐂",
-            "condition":  "Core CPI YoY decelerates or 0.1pp+ below consensus; shelter costs ease",
+            "condition":  f"CPI YoY more than {_CPI_BAND} pp below the consensus; shelter costs ease",
             "market_pct": +1.5,
             "notes":      "Rate-cut timeline accelerates. Long-duration growth (AI, clean energy) leads the rally. Bonds rally, dollar weakens.",
             "sector_moves": {
@@ -124,7 +132,7 @@ _SCENARIOS: dict = {
         "base": {
             "label":      "In-Line",
             "icon":       "📊",
-            "condition":  "Core CPI within ±0.05pp of consensus; no component surprises",
+            "condition":  f"CPI YoY within ±{_CPI_BAND} pp of the consensus; no component surprises",
             "market_pct": +0.1,
             "notes":      "Minimal reaction. Consensus already priced in. Watch shelter and services sub-components for forward signal.",
             "sector_moves": {k: 0.0 for k in [
@@ -136,7 +144,7 @@ _SCENARIOS: dict = {
         "bear": {
             "label":      "Hot Print",
             "icon":       "🐻",
-            "condition":  "Core CPI re-accelerates or 0.1pp+ above consensus; shelter or services components sticky",
+            "condition":  f"CPI YoY more than {_CPI_BAND} pp above the consensus; shelter or services components sticky",
             "market_pct": -1.5,
             "notes":      "Higher-for-longer narrative returns. Growth tech hit hardest. Rate-cut probability collapses. Financials may outperform.",
             "sector_moves": {
@@ -193,7 +201,7 @@ _SCENARIOS: dict = {
         "bull": {
             "label":      "Above-Consensus Growth",
             "icon":       "🐂",
-            "condition":  "GDP beats consensus 0.3pp+ QoQ annualised; PCE price index contained",
+            "condition":  f"GDP beats the consensus by more than {_GDP_BAND} pp (QoQ annualised); PCE price index contained",
             "market_pct": +1.0,
             "notes":      "Risk-on, cyclicals and financials lead. Tempered if PCE deflator is hot — stagflation concern dampens rally.",
             "sector_moves": {
@@ -206,7 +214,7 @@ _SCENARIOS: dict = {
         "base": {
             "label":      "In-Line",
             "icon":       "📊",
-            "condition":  "GDP within ±0.3pp of consensus; no major composition surprises",
+            "condition":  f"GDP within ±{_GDP_BAND} pp of the consensus; no major composition surprises",
             "market_pct": 0.0,
             "notes":      "Minimal reaction. Market focus returns to earnings and next CPI.",
             "sector_moves": {k: 0.0 for k in [
@@ -218,7 +226,7 @@ _SCENARIOS: dict = {
         "bear": {
             "label":      "Contraction or Sharp Miss",
             "icon":       "🐻",
-            "condition":  "GDP below consensus 0.5pp+ or negative print",
+            "condition":  f"GDP misses the consensus by more than {_GDP_BAND} pp",
             "market_pct": -1.5,
             "notes":      "Recession narrative dominates. Defensive rotation. Consumer and financials hit hardest.",
             "sector_moves": {
@@ -428,7 +436,7 @@ def _build_rationale(row, event_name: str, action: str, opp_downgraded: bool = F
             f"number drops for a fresh, outcome-specific action rather than guessing now."
         )
 
-    if bear_move < 0.5:
+    if bear_move < MACRO_PRE_LIMITED_EXPOSURE_MOVE:
         return f"**{ticker}** has limited direct exposure to this event category. No action needed."
     return (
         f"**{ticker}** — score {composite_score_text(score)}/100, weight {weight:.1f}%. "
@@ -496,13 +504,13 @@ def _post_event_rules(row, event_name: str) -> str:
     bull_label = sc.get("bull", {}).get("label", "beat")
 
     rules = []
-    if bear_move < -1.0:
+    if bear_move < -MACRO_WATCH_BEAR_MOVE:
         rules.append(
             f"**If {bear_label}:** Check {ticker} pre-market. "
             f"If down {abs(bear_move):.0f}%+, confirm thesis holds before staying long — "
             f"gaps bypass stops entirely."
         )
-    if bull_move > 1.0:
+    if bull_move > MACRO_TAILWIND_MENTION_MOVE:
         rules.append(
             f"**If {bull_label}:** Resist chasing the open gap on {ticker}. "
             f"Wait for the first 30-min candle to confirm direction before adding."
@@ -567,7 +575,7 @@ def build_event_playbooks(
             base_move = _f(sc_def["base"]["sector_moves"].get(sector, 0))
             bear_move = _f(sc_def["bear"]["sector_moves"].get(sector, 0))
 
-            if abs(bull_move) < 0.1 and abs(bear_move) < 0.1:
+            if abs(bull_move) < MACRO_SECTOR_MOVE_NOISE_FLOOR and abs(bear_move) < MACRO_SECTOR_MOVE_NOISE_FLOOR:
                 continue
 
             bull_impact = round(mval * bull_move / 100, 0)
@@ -760,39 +768,57 @@ def build_post_event_analysis(
         price       = _f(row.get("Price"),       0.0)
 
         sector_move   = _f(sc["sector_moves"].get(sector, 0))
-        if abs(sector_move) < 0.1:
+        if abs(sector_move) < MACRO_SECTOR_MOVE_NOISE_FLOOR:
             continue
         dollar_impact  = round(mval * sector_move / 100, 0)
         total_impact  += dollar_impact
 
         if scenario_key == "bull":
-            if sector_move >= 2.0 and score >= COMPOSITE_BUY and "Buy" in signal:
-                action = "ADD"
+            if (sector_move >= MACRO_OPP_BULL_MOVE
+                    and score >= MACRO_OPP_SCORE and "Buy" in signal):
+                # Uses the pre-event OPPORTUNITY constants (owner 2026-12-15) without
+                # its release-window condition, which doesn't apply after the
+                # event. Awareness only (PostEventAuto C2, owner
+                # Q3): this tier checks only the sector move, score and signal, not
+                # the S&P 500 trend hold, the G-07 macro hold, the leverage gate or
+                # the single-name ceiling, so it never says "add". Grow Today owns
+                # any add.
+                action = "TAILWIND"
                 detail = (
-                    f"High-conviction position in a sector with {sector_move:+.1f}% tailwind. "
-                    f"Wait for the first 30-min candle to confirm direction before adding."
+                    f"Sector tailwind of {sector_move:+.1f}% in this outcome. "
+                    f"For an add, check 📈 Analysis — it shows whether Grow Today "
+                    f"is calling one today, and its size."
                 )
-            elif sector_move >= 1.0:
+            elif sector_move >= MACRO_TAILWIND_MENTION_MOVE:
                 action = "HOLD"
-                detail = f"Positive sector tailwind ({sector_move:+.1f}%). Let the position run — trail your stop up."
+                detail = f"Positive sector tailwind ({sector_move:+.1f}%). No change from this release."
             else:
                 action = "HOLD"
                 detail = "Limited direct sector exposure. Monitor for indirect spillover."
         elif scenario_key == "bear":
-            if sector_move <= -2.0 and weight >= 8.0:
+            # Uses the pre-event constants (owner 2026-12-15): PROTECT is
+            # MACRO_PROTECT_BEAR_MOVE + MACRO_WATCH_MED_WEIGHT (the pre-event
+            # WATCH-MEDIUM weight), WATCH is MACRO_WATCH_BEAR_MOVE with no score or
+            # weight gate. sector_move is signed here, the pre-event bear_move is
+            # a positive magnitude.
+            if (sector_move <= -MACRO_PROTECT_BEAR_MOVE
+                    and weight >= MACRO_WATCH_MED_WEIGHT):
                 # Same underlying "de-risk around this event" action as the
                 # pre-event playbook's PROTECT tier above — kept as one verb
                 # across pre/post so the module doesn't split its own vocabulary.
+                # No trim size or stop instruction here: the sell and stop checks
+                # on 🏠 Act Today own those (the stop is a full conditional exit).
                 action = "PROTECT"
                 detail = (
                     f"Significant sector headwind ({sector_move:.1f}%) on a {weight:.1f}% position. "
-                    f"Review whether thesis is impaired. Consider trimming 25–50% if stop is hit."
+                    f"Review whether the thesis still holds; a sell or stop change "
+                    f"comes from the checks on 🏠 Act Today."
                 )
-            elif sector_move <= -1.0:
+            elif sector_move <= -MACRO_WATCH_BEAR_MOVE:
                 action = "WATCH"
                 detail = (
-                    f"Sector headwind ({sector_move:.1f}%). Monitor for follow-through selling "
-                    f"in the next 24–48h. Tighten stop to protect gains."
+                    f"Sector headwind ({sector_move:.1f}%). Watch for follow-through selling; "
+                    f"a sell or stop change comes from the checks on 🏠 Act Today."
                 )
             else:
                 action = "HOLD"

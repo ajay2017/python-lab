@@ -174,7 +174,7 @@ Check leverage before and after. If the email and Home disagree on an add or a s
 
 **🔔 Catalyst Watch** (F-37a) — *Forward earnings awareness.* Tabs: 📋 Positions (held names reporting soon) | 📡 Radar | 🧭 Entry Candidates (Earnings Catalyst Scanner, F-37b). Awareness only — it does **not** recommend buying into earnings.
 
-**📅 Economic Calendar** — *Upcoming macro events.* Tabs: 📅 Calendar (FOMC/CPI/NFP/GDP ahead, F-90) | 📋 Pre-Event Playbook | 📊 Post-Event Results. Event-relevance-to-holdings (F-91).
+**📅 Economic Calendar** — *Upcoming macro events.* Tabs: 📅 Calendar (FOMC/CPI/NFP/GDP ahead, F-90) | 📋 Pre-Event Playbook | 📊 Post-Event Results. Event-relevance-to-holdings (F-91). Post-Event Results (F-338): FRED publishes a release's result, not the forecast, so a Beat / In-Line / Missed outcome is named only against a consensus forecast you type (in line = within ±50K for jobs, ±0.05 pp for CPI, ±0.3 pp for GDP of what you typed), and only when FRED's figure is for that release's month or quarter; otherwise a plain change against the previous print is shown and you pick the outcome. FOMC is never compared (FRED's fed funds figure is a monthly average that doesn't contain the decision). Per-holding notes use the pre-event constants and are awareness only: TAILWIND points to 📈 Analysis for any add, PROTECT / WATCH point to the sell and stop checks on 🏠 Act Today.
 
 ### Group: AI
 

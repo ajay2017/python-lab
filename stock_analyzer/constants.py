@@ -1266,15 +1266,28 @@ MACRO_OPP_BULL_MOVE      =  1.5   # min sector bull-move for OPPORTUNITY
 MACRO_OPP_WINDOW_DAYS    = 14     # Econ Calendar OPPORTUNITY only when the HIGH event is within this many days
 
 # Post-event Beat / In-Line / Missed bands (macro_playbook._SCENARIO_THRESHOLDS;
-# owner 2026-12-15, PostEventAuto, docs/plans/post-event-auto.md). Values kept from
-# the old _SCENARIO_THRESHOLDS literals. A symmetric in-line band around a consensus
+# owner 2026-12-15, PostEventAuto, docs/plans/post-event-auto.md). CPI / GDP / PPI /
+# Retail kept from the old _SCENARIO_THRESHOLDS literals; NFP widened 20 -> 50. A symmetric in-line band around a consensus
 # the owner TYPES on 📊 Post-Event Results; no baseline is ever used (FRED publishes
 # the result, never the forecast).
-MACRO_POST_NFP_BAND_K     = 20     # NFP payroll change, thousands
+MACRO_POST_NFP_BAND_K     = 50     # NFP payroll change, thousands (owner 2026-12-15: 20 -> 50, about half BLS's +/-100K 90% sampling band on the monthly change)
 MACRO_POST_CPI_BAND_PP    = 0.05   # CPI YoY, percentage points
 MACRO_POST_GDP_BAND_PP    = 0.3    # GDP QoQ annualised, pp
 MACRO_POST_PPI_BAND_PP    = 0.1    # PPI MoM, pp (PPI is MEDIUM: never reaches the tab today)
 MACRO_POST_RETAIL_BAND_PP = 0.2    # Retail Sales MoM, pp (MEDIUM: never reaches the tab today)
+
+# Post-event per-holding action tiers (macro_playbook.build_post_event_analysis;
+# PostEventAuto C2, owner 2026-12-15): the post-event notes use the pre-event
+# constants (TAILWIND: MACRO_OPP_BULL_MOVE + MACRO_OPP_SCORE; PROTECT:
+# MACRO_PROTECT_BEAR_MOVE + MACRO_WATCH_MED_WEIGHT; WATCH: MACRO_WATCH_BEAR_MOVE). The
+# conditions are not the pre-event ones (no release window, no score or weight gate on
+# WATCH). The notes are awareness only: TAILWIND points to 📈 Analysis,
+# PROTECT / WATCH to the sell and stop checks on 🏠 Act Today.
+# One new value, shared by the post-event "positive tailwind" HOLD tier and the
+# pre-event "If <bull>: resist chasing the gap" rule line (same old literal, 1.0):
+MACRO_TAILWIND_MENTION_MOVE     = 1.0   # sector bull move at/above (post) or beyond (pre) this is worth a mention
+MACRO_PRE_LIMITED_EXPOSURE_MOVE = 0.5   # bear move below this reads "limited direct exposure" in the pre-event rationale
+MACRO_SECTOR_MOVE_NOISE_FLOOR   = 0.1   # a sector move smaller than this is not shown (plumbing)
 
 # Portfolio bear-exposure tier cutoffs for the macro-event playbook header
 # (% of portfolio sitting in sectors with high bear-move sensitivity).

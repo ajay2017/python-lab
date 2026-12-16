@@ -410,7 +410,7 @@ All originally-queued items are implemented and live. Verified against code:
 - ✅ "🔄 Refresh macro" button: bypasses the per-day `_macro_cal_{date}` session cache.
 - ✅ CPI series CPIAUCSL (SA) → **CPIAUCNS** (NSA): matches the media-headline number (`_FRED_MAP` + `detect_macro_regime`).
 - ✅ "controlled inflation" gate: rate-cut regime is hard-gated off when CPI > `REGIME_CPI_CONTROLLED_MAX` (2.5%). The CPI ladder (2.5 / 3.0 / 4.0) now lives in `constants.py` as `REGIME_CPI_CONTROLLED_MAX / _ELEVATED_MIN / _HOT_MIN` (was hardcoded inline; centralized 2026-06-02 per hard-rule #1, values unchanged).
-- ✅ Don't auto-claim "in-line" without consensus: `classify_scenario` returns `None` with no reference; UI shows "⬜ vs baseline (no consensus)" instead of "In-Line" when only the model baseline is available.
+- ✅ Don't auto-claim a verdict without a forecast: `classify_scenario` returns `None` with no consensus, and since PostEventAuto C2 (2026-12-15) there is no model baseline at all. 📊 Post-Event Results names Beat / In-Line / Missed only against a consensus the owner types and only for this release's period (`stock_analyzer/post_event_verdict.py`, F-338); otherwise it shows a plain change line and the owner picks the outcome.
 
 _Remaining (genuinely minor, optional):_ the macro pick-gate uses the static event date for "forward", not FRED's `released` flag — so in the rare drift case where FRED releases a day before the static date, the gate could suppress for one extra day. The drift badge already surfaces this visually; wiring `released` into the gate itself is an edge-case refinement only.
 
