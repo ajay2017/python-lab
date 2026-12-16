@@ -1100,6 +1100,9 @@ def build_macro_calendar(
 
 # Per-event, per-scenario regime notes.  Only defined where the rate_cut or
 # stagflation regime inverts (or meaningfully alters) the textbook reaction.
+# Keys bull / base / bear are the macro_playbook._SCENARIOS keys, which
+# classify_scenario returns: for CPI bull = cool print (lower than the forecast),
+# for FOMC bull = dovish surprise, for NFP / GDP bull = strong print.
 _REGIME_NOTES: dict[str, dict[str, dict[str, str]]] = {
     "rate_cut": {
         "Non-Farm Payrolls": {
@@ -1115,16 +1118,16 @@ _REGIME_NOTES: dict[str, dict[str, dict[str, str]]] = {
             "base": "In-line data unlikely to shift rate-cut expectations materially.",
         },
         "CPI Inflation": {
-            "bear": "Cool CPI reinforces the rate-cut path — typically bullish for growth/tech.",
-            "bull": (
+            "bull": "Cool CPI reinforces the rate-cut path — typically bullish for growth/tech.",
+            "bear": (
                 "Hot CPI threatens the rate-cut timeline — "
                 "negative for growth stocks even if other signals are positive."
             ),
             "base": "CPI in-line; rate-cut path unchanged.",
         },
         "FOMC Rate Decision": {
-            "bear": "More cuts (or larger cut) than expected — strongly bullish in this regime.",
-            "bull": "Fewer cuts than expected — market disappointment likely.",
+            "bull": "More cuts (or larger cut) than expected — strongly bullish in this regime.",
+            "bear": "Fewer cuts than expected — market disappointment likely.",
             "base": "Decision as expected — muted reaction.",
         },
         "GDP Advance Estimate": {
@@ -1149,8 +1152,8 @@ _REGIME_NOTES: dict[str, dict[str, dict[str, str]]] = {
             "base": "Mixed signals — watch Fed language for guidance.",
         },
         "CPI Inflation": {
-            "bear": "Disinflation with weak growth — positive if it opens the door to cuts.",
-            "bull": "Stagflation confirmed — strongly negative.",
+            "bull": "Disinflation with weak growth — positive if it opens the door to cuts.",
+            "bear": "Stagflation confirmed — strongly negative.",
             "base": "Inflation sticky — rate relief remains distant.",
         },
     },
@@ -1167,8 +1170,8 @@ _REGIME_NOTES: dict[str, dict[str, dict[str, str]]] = {
             "base": "In-line — Fed stays on its current path.",
         },
         "CPI Inflation": {
-            "bear": "Cooling CPI is the best possible outcome in this regime — expect a relief rally.",
-            "bull": "Hot CPI confirms more hikes — strongly negative.",
+            "bull": "Cooling CPI is the best possible outcome in this regime — expect a relief rally.",
+            "bear": "Hot CPI confirms more hikes — strongly negative.",
             "base": "Inflation holding — Fed maintains restrictive stance.",
         },
     },

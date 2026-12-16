@@ -35,6 +35,11 @@ from stock_analyzer.constants import (
     MACRO_EXPOSURE_CRITICAL_PCT,
     MACRO_EXPOSURE_HIGH_PCT,
     MACRO_EXPOSURE_MEDIUM_PCT,
+    MACRO_POST_NFP_BAND_K,
+    MACRO_POST_CPI_BAND_PP,
+    MACRO_POST_GDP_BAND_PP,
+    MACRO_POST_PPI_BAND_PP,
+    MACRO_POST_RETAIL_BAND_PP,
 )
 
 # NOTE: _today_et() used to be redefined here (byte-identical to
@@ -653,14 +658,15 @@ def build_event_playbooks(
 # Per-event thresholds: how much actual must beat/miss estimate to leave "base"
 # higher_is_bull: True = higher actual is bullish (NFP, GDP, Retail Sales)
 #                 False = lower actual is bullish (CPI, PPI — lower inflation = good)
-# implied_base: fallback reference when FMP estimate isn't available
+# No fallback reference: FRED publishes the result, never the forecast, so a
+# verdict needs a consensus the owner enters; FOMC is never classified (FRED's
+# FEDFUNDS is a monthly average that never contains the decision). Bands: constants.py.
 _SCENARIO_THRESHOLDS: dict = {
-    "Non-Farm Payrolls":    {"higher_is_bull": True,  "beat": 20,   "miss": 20,   "implied_base": 165},
-    "CPI Inflation":        {"higher_is_bull": False, "beat": 0.05, "miss": 0.05, "implied_base": None},
-    "FOMC Rate Decision":   {"higher_is_bull": False, "beat": 0,    "miss": 0,    "implied_base": None},
-    "GDP Advance Estimate": {"higher_is_bull": True,  "beat": 0.3,  "miss": 0.3,  "implied_base": None},
-    "PPI Producer Prices":  {"higher_is_bull": False, "beat": 0.1,  "miss": 0.1,  "implied_base": None},
-    "Retail Sales":         {"higher_is_bull": True,  "beat": 0.2,  "miss": 0.2,  "implied_base": None},
+    "Non-Farm Payrolls":    {"higher_is_bull": True,  "beat": MACRO_POST_NFP_BAND_K,     "miss": MACRO_POST_NFP_BAND_K},
+    "CPI Inflation":        {"higher_is_bull": False, "beat": MACRO_POST_CPI_BAND_PP,    "miss": MACRO_POST_CPI_BAND_PP},
+    "GDP Advance Estimate": {"higher_is_bull": True,  "beat": MACRO_POST_GDP_BAND_PP,    "miss": MACRO_POST_GDP_BAND_PP},
+    "PPI Producer Prices":  {"higher_is_bull": False, "beat": MACRO_POST_PPI_BAND_PP,    "miss": MACRO_POST_PPI_BAND_PP},
+    "Retail Sales":         {"higher_is_bull": True,  "beat": MACRO_POST_RETAIL_BAND_PP, "miss": MACRO_POST_RETAIL_BAND_PP},
 }
 
 
@@ -689,7 +695,9 @@ def classify_scenario(event_name: str, actual, estimate=None) -> str | None:
     Determine which scenario played out based on actual vs estimate.
     Returns 'bull', 'base', 'bear', or None if data is insufficient.
     Accepts both raw floats and FRED-formatted strings (e.g. 'NFP Chg: +115K').
-    Compares actual to estimate when available, or implied_base as fallback.
+    Compares actual to the estimate only. There is no fallback reference: with
+    no estimate (or one that doesn't parse), or an event with no threshold entry
+    (FOMC), the result is None.
     """
     if actual is None:
         return None
@@ -700,8 +708,6 @@ def classify_scenario(event_name: str, actual, estimate=None) -> str | None:
     if a is None:
         return None
     ref = _parse_number(estimate)
-    if ref is None:
-        ref = cfg.get("implied_base")
     if ref is None:
         return None
     beat, miss = cfg["beat"], cfg["miss"]

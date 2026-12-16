@@ -1222,7 +1222,8 @@ def test_not_computable_actual_classifies_to_none_while_the_event_reads_released
     monkeypatch.setattr(mc, "_fred_series_last_updated_et", lambda *a, **k: _et(2026, 11, 10, 8, 31))
     ev = _cpi_event(date(2026, 11, 10))
     mc._fetch_fred("key", [ev], date(2026, 11, 12))
-    assert classify_scenario("CPI Inflation", ev["actual"]) is None
+    # a typed forecast too, so the None comes from the not-computable actual
+    assert classify_scenario("CPI Inflation", ev["actual"], estimate=3.0) is None
     assert ev["released"] is True
     # the previous string still parses to its own value, not to a year in a label
     assert _parse_number(ev["previous"]) == pytest.approx(3.74)

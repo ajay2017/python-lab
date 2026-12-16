@@ -1265,6 +1265,17 @@ MACRO_OPP_SCORE          = 68.0   # min composite score for OPPORTUNITY classifi
 MACRO_OPP_BULL_MOVE      =  1.5   # min sector bull-move for OPPORTUNITY
 MACRO_OPP_WINDOW_DAYS    = 14     # Econ Calendar OPPORTUNITY only when the HIGH event is within this many days
 
+# Post-event Beat / In-Line / Missed bands (macro_playbook._SCENARIO_THRESHOLDS;
+# owner 2026-12-15, PostEventAuto, docs/plans/post-event-auto.md). Values kept from
+# the old _SCENARIO_THRESHOLDS literals. A symmetric in-line band around a consensus
+# the owner TYPES on 📊 Post-Event Results; no baseline is ever used (FRED publishes
+# the result, never the forecast).
+MACRO_POST_NFP_BAND_K     = 20     # NFP payroll change, thousands
+MACRO_POST_CPI_BAND_PP    = 0.05   # CPI YoY, percentage points
+MACRO_POST_GDP_BAND_PP    = 0.3    # GDP QoQ annualised, pp
+MACRO_POST_PPI_BAND_PP    = 0.1    # PPI MoM, pp (PPI is MEDIUM: never reaches the tab today)
+MACRO_POST_RETAIL_BAND_PP = 0.2    # Retail Sales MoM, pp (MEDIUM: never reaches the tab today)
+
 # Portfolio bear-exposure tier cutoffs for the macro-event playbook header
 # (% of portfolio sitting in sectors with high bear-move sensitivity).
 MACRO_EXPOSURE_CRITICAL_PCT = 55

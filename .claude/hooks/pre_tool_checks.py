@@ -1777,6 +1777,12 @@ _GATE_FILES = {
     # offer; a wrong call reads a sale as a watch (an exit left unflagged) or a watch as a
     # sale (a name sold or a trim suppressed on an intraday dip).
     "stock_analyzer/conditional_exit.py",
+    # Added 2026-12-15 (PostEventAuto C1, docs/plans/post-event-auto.md): sets the
+    # post-event Beat / In-Line / Missed verdict (classify_scenario against a typed
+    # consensus, bands from constants.py) and the per-holding ADD / WATCH / PROTECT
+    # advice on 📊 Post-Event Results; a wrong call auto-reads a jobs report as a
+    # miss and tells the owner to trim, or files a hot CPI under the cool-CPI note.
+    "stock_analyzer/macro_playbook.py",
 }
 
 

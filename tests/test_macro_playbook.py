@@ -310,7 +310,7 @@ def test_classify_scenario_unknown_event_returns_none():
 
 
 def test_classify_scenario_higher_is_bull_beat():
-    # NFP: beat=20, miss=20; estimate=165 -> bull if actual > 185
+    # NFP: beat=20, miss=20; typed consensus 165 -> bull if actual > 185
     assert classify_scenario("Non-Farm Payrolls", 250, estimate=165) == "bull"
 
 
@@ -329,13 +329,14 @@ def test_classify_scenario_lower_is_bull_for_cpi():
     assert classify_scenario("CPI Inflation", 3.0, estimate=3.0) == "base"
 
 
-def test_classify_scenario_falls_back_to_implied_base_when_no_estimate():
-    # NFP has implied_base=165
-    assert classify_scenario("Non-Farm Payrolls", 250, estimate=None) == "bull"
+def test_classify_scenario_none_when_no_estimate_nfp():
+    # PostEventAuto C1: no fallback reference. FRED publishes the result, never the
+    # forecast, so without a consensus the owner typed there is no verdict.
+    assert classify_scenario("Non-Farm Payrolls", "NFP Chg: +64K", estimate=None) is None
+    assert classify_scenario("Non-Farm Payrolls", 250, estimate=None) is None
 
 
-def test_classify_scenario_none_when_no_estimate_and_no_implied_base():
-    # CPI has implied_base=None
+def test_classify_scenario_none_when_no_estimate_cpi():
     assert classify_scenario("CPI Inflation", 3.0, estimate=None) is None
 
 
