@@ -61,6 +61,9 @@
 --   C3   2  APP 09-18, MU 09-14: morning cron vs later app composite.
 --   C7   3  09-22/29/30: exactly one share of a same-day buy logged after
 --           the 17:30 cron; the app rewrote the snapshot later.
+--           LOWERED TO 0 on 2026-12-16 (now a ZERO check): the 3 rows were
+--           repaired by 2026-11-09; the owner's C7 count on 2026-12-16
+--           returned no rows.
 --   C9   5  (added after the baseline run, from Q1's C1 detail) ON 09-11,
 --           APP 08-28, ARM 08-27, GOOG/MRVL 07-31: all before the F-39i fix.
 --           Confirm with the first run of the automated function.

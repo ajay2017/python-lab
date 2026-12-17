@@ -65,7 +65,8 @@ _RESIDUAL: "dict[str, tuple[str, int]]" = {
     "C1": (ACCRUING, 19),
     "C2": (ACCRUING, 6),
     "C3": (FROZEN, 2),
-    "C7": (FROZEN, 3),
+    # C7 left this table 2026-12-16 (ZERO): its 3 September rows were repaired by
+    # 2026-11-09 and the owner's Q0 count on 2026-12-16 returned none.
     "C8": (FROZEN, 4),   # MU 06-25 hole, EOG 06-15 + PLTR 10-14 (owner SQL 2026-10-17) + SPCX 10-16 (owner SQL 2026-11-14) real sell-and-rebuy
     "C9": (FROZEN, 5),   # derived from Q1's C1 detail; confirm on first automated run
     "D5": (FROZEN, 3),

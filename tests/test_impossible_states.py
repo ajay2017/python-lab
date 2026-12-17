@@ -51,19 +51,21 @@ def test_clean_run_is_one_ok_row():
 
 
 def test_the_recorded_baseline_itself_is_clean():
-    # The exact post-cleanup Q0 of 2026-10-14 must read ok.
-    out = ist.classify(_rows(A3=23, C1=19, C2=6, C3=2, C7=3, C8=2, C9=5, D5=3))
+    # The post-cleanup Q0 of 2026-10-14 must read ok, with C7 at 0: its 3
+    # September rows were repaired by 2026-11-09 and the owner's Q0 count on
+    # 2026-12-16 returned none, so C7 is a ZERO check since then.
+    out = ist.classify(_rows(A3=23, C1=19, C2=6, C3=2, C7=0, C8=2, C9=5, D5=3))
     assert _sev(out) == ["ok"]
 
 
-@pytest.mark.parametrize("cid", ["A1", "A6", "B1", "D3", "D4", "D10"])
+@pytest.mark.parametrize("cid", ["A1", "A6", "B1", "C7", "D3", "D4", "D10"])
 def test_any_row_on_a_zero_check_warns(cid):
     out = ist.classify(_rows(**{cid: 1}))
     assert _sev(out) == ["warn"]
     assert out[0]["key"] == f"impossible_states_{cid}" and out[0]["count"] == 1
 
 
-@pytest.mark.parametrize("cid,base", [("C3", 2), ("C7", 3), ("C8", 4), ("C9", 5), ("D5", 3), ("E3", 12)])
+@pytest.mark.parametrize("cid,base", [("C3", 2), ("C8", 4), ("C9", 5), ("D5", 3), ("E3", 12)])
 def test_frozen_check_warns_only_above_its_baseline(cid, base):
     assert ist.policy_for(cid) == (ist.FROZEN, base)
     assert _sev(ist.classify(_rows(**{cid: base}))) == ["ok"]
