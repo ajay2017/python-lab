@@ -162,6 +162,7 @@ def test_counted_run_prints_the_pre_registered_blocks_and_the_exact_verdict_line
     for block in ("Run kind: counted read 2027-01-12", "REPLAY VALIDATION (V)", "EPISODES ", "Q1 RUN LENGTH",
                   "INTRADAY (descriptive", "B TABLE", "C1 floors", "Q2 THE OWNER'S SALES"):
         assert block in out
+    assert "have no read of the action session yet; 0 episode start(s) skipped (S1 inside a post-sale freeze on a re-buy)" in out
     assert out.strip().splitlines()[-1] == "VERDICT (counted read 2027-01-12, close-basis): REPLAY NOT VALIDATED"
     rec = pd.read_csv(out_csv)
     assert rec["ticker"].tolist() == ["AAA"] and rec.loc[0, "s1"] == "2026-12-02"

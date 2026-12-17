@@ -368,8 +368,9 @@ def replay_close_tiers(journal: pd.DataFrame, ticker: str, raw, spy_raw, *, chec
                        spy_cache: dict | None = None) -> dict:
     """R(t) for every NYSE session t from the ticker's first journal day through `checkpoint`.
 
-    Returns {session: {"tier", "held", "shares", "price"}}; `held` is True when the journal still
-    holds the name after the trades dated <= t. After a FULL sale the read continues for
+    Returns {session: {"tier", "held", "frozen", "shares", "price"}}; `held` is True when the journal
+    still holds the name after the trades dated <= t; `frozen` is True when R was read from the
+    frozen post-sale position rather than the journal. After a FULL sale the read continues for
     FREEZE_SESSIONS sessions with the last avg cost, shares and open lots frozen (days_held
     recomputed against the read day, which is the next NYSE session after t); a partial sale is
     not frozen; a re-buy INSIDE the window does not end the freeze (the counterfactual belongs to
@@ -398,6 +399,11 @@ def replay_close_tiers(journal: pd.DataFrame, ticker: str, raw, spy_raw, *, chec
         if freeze is None and prev_held and not held and last is not None:
             freeze = {"from": t, "state": last}            # a FULL sale: freeze what was held
         state = None
+        jlots = _build_open_lots(tk, sub, read_day) if held else None
+        if held:
+            # every journal-held session saves what a NEW freeze would copy, whether or not a freeze is
+            # active (a re-bought position sold at the first session past the window freezes ITSELF)
+            last = (pos[0], pos[1], [(l["buy_date"], l["shares"]) for l in jlots])
         if freeze is not None:
             # the counterfactual belongs to the rule, not to the owner: a re-buy inside the window
             # does not change what R reads (`held` still comes from the journal)
@@ -406,14 +412,12 @@ def replay_close_tiers(journal: pd.DataFrame, ticker: str, raw, spy_raw, *, chec
                     for d, s_ in raw_lots]
             state = (avg, sh, lots)
         elif held:
-            lots = _build_open_lots(tk, sub, read_day)
-            state = (pos[0], pos[1], lots)
-        if held and freeze is None:
-            last = (state[0], state[1], [(l["buy_date"], l["shares"]) for l in state[2]])
+            state = (pos[0], pos[1], jlots)
         if state is not None:
             r = _read_tier(tk, t, raw, spy_raw, avg=state[0], shares=state[1], lots=state[2],
                            spy_cache=spy_cache)
             r["held"] = held
+            r["frozen"] = freeze is not None
             out[t] = r
         prev_held = held
         t = read_day
@@ -427,7 +431,8 @@ def _tier(r: dict, t: date) -> str | None:
     return None if e is None else e["tier"]
 
 
-def build_episodes(replays: dict, *, checkpoint: date, since: date = WINDOW_START) -> list[dict]:
+def build_episodes(replays: dict, *, checkpoint: date, since: date = WINDOW_START,
+                   skipped: dict | None = None) -> list[dict]:
     """The episodes of every replayed ticker (`replays` = {ticker: replay_close_tiers(...)}).
 
     S1 is a session on or after `since` (and on or before the checkpoint) with R = EXIT, the journal
@@ -435,7 +440,10 @@ def build_episodes(replays: dict, *, checkpoint: date, since: date = WINDOW_STAR
     QUIET_LOOKBACK_SESSIONS sessions S1-5..S1-1. An UNREAD session in that lookback is not EXIT (it
     neither blocks nor starts an episode) but flags the episode `lookback_unread`. A = the next NYSE
     session; `one_day` is True when R(A) is not EXIT, False when it is, None when R(A) is not read
-    (A after the checkpoint). `run_length` counts consecutive EXIT sessions from S1."""
+    (A after the checkpoint). `run_length` counts consecutive EXIT sessions from S1. An S1 inside a
+    post-sale freeze on a re-buy (`frozen` and `held`) is skipped and counted in
+    `skipped["frozen_held_s1"]`, because R there is the sold position's counterfactual, not the
+    re-buy's read (frozen EXIT reads still count in a later session's lookback)."""
     eps: list[dict] = []
     for tk, r in replays.items():
         r = {t: e for t, e in r.items() if t <= checkpoint}     # nothing after the checkpoint is read
@@ -449,6 +457,10 @@ def build_episodes(replays: dict, *, checkpoint: date, since: date = WINDOW_STAR
                 p = previous_trading_day(p)
                 lookback.append(_tier(r, p))
             if any(x == EXIT for x in lookback):
+                continue
+            if e.get("frozen") is True:
+                if skipped is not None:
+                    skipped["frozen_held_s1"] = skipped.get("frozen_held_s1", 0) + 1
                 continue
             a = next_session(s1)
             ta = _tier(r, a)
@@ -649,7 +661,10 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
     the ET date of `surfaced_at`) and by the session it judges, before any price check, so a late
     run reproduces the checkpoint. V is met when recall >= EXIT_FLICKER_REPLAY_MIN_AGREEMENT over at least
     EXIT_FLICKER_REPLAY_MIN_EXIT_DAYS recorded days AND precision >= EXIT_FLICKER_REPLAY_MIN_AGREEMENT;
-    no replay EXIT on any validation row leaves precision unmeasured and V NOT MET."""
+    no replay EXIT on any validation row leaves precision unmeasured and V NOT MET. Ticker-sessions
+    that are frozen-and-held in the replay (R read the frozen post-sale position while the journal
+    holds a re-buy, so the live row judged a different position) are left out of recall, precision and
+    the disagreements; `frozen_held_left_out` counts them (distinct recorded EXIT keys, validation rows)."""
     excluded = {"sightings_rows": 0, "sightings_unclean": 0, "signals_rows": 0,
                 "signals_not_exit_or_early": 0, "signals_naive_or_unparseable": 0,
                 "signals_not_pre_open": 0, "signals_price_off": 0, "after_as_of": 0}
@@ -707,6 +722,20 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
                 excluded["signals_price_off"] += 1
                 continue
             rec_sig.add((tk, sess))
+    # a frozen-and-held session (a re-buy inside a post-sale freeze): R read the FROZEN position but the
+    # live 08:00 row judged the RE-BOUGHT one, so the two are not comparable and the session counts for
+    # or against the replay in neither recall nor precision
+    def frozen_held(key):
+        e = replays.get(key[0], {}).get(key[1])
+        return bool(e) and e.get("frozen") is True and e.get("held") is True
+
+    rec_before = {k for k, v in val.items() if v} | rec_sig
+    n_rec = sum(1 for k in rec_before if frozen_held(k))
+    drop_val = [k for k in val if frozen_held(k)]
+    for k in drop_val:
+        del val[k]
+    rec_sight = {k for k in rec_sight if not frozen_held(k)}
+    rec_sig = {k for k in rec_sig if not frozen_held(k)}
     recorded = rec_sight | rec_sig
 
     def replay_tier(key):
@@ -738,6 +767,7 @@ def validate_replay(sightings, signals, replays: dict, raw_frames: dict, *, as_o
         "precision": precision, "precision_n": prec_n, "precision_hits": prec_hits,
         "precision_measured": prec_n > 0, "validation_rows": len(val),
         "recorded": sorted(recorded), "disagreements": disagreements, "excluded": excluded,
+        "frozen_held_left_out": {"recorded_exit": n_rec, "validation_rows": len(drop_val)},
     }
 
 
@@ -1125,6 +1155,11 @@ def validation_lines(v: dict, *, hours: dict | None = None) -> list[str]:
          "validation rows): V is NOT MET"),
         "  rows left out: " + ", ".join(f"{k} {n}" for k, n in v["excluded"].items()),
     ]
+    fh = v.get("frozen_held_left_out")
+    if fh is not None:
+        lines.append("  frozen-and-held sessions left out (a re-buy inside a post-sale freeze; the live row "
+                     f"judged the re-bought position): recorded EXIT {fh['recorded_exit']}, "
+                     f"sightings validation rows {fh['validation_rows']}")
     if hours is not None:
         lines.append("  exit_signals EXIT rows by surfaced_at ET hour: "
                      + (", ".join(f"{h:02d}h {n}" for h, n in hours.items()) or "none"))

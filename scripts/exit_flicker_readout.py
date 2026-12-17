@@ -279,7 +279,10 @@ def main(argv=None, *, fetch=None, today: date | None = None) -> int:
 
     adj = {t: x.adjusted_prices(raws[t], checkpoint) for t in tickers if raws[t] is not None}
     spy_px = x.adjusted_prices(spy_raw, checkpoint)
-    episodes = x.build_episodes(replays, checkpoint=checkpoint, since=since or x.WINDOW_START)
+    skipped: dict = {}
+    # scope the replays before the call so the skipped count matches the episodes on a --ticker run
+    episodes = x.build_episodes({t: r for t, r in replays.items() if not ticker_filter or t == ticker_filter},
+                                checkpoint=checkpoint, since=since or x.WINDOW_START, skipped=skipped)
     if ticker_filter:
         episodes = [e for e in episodes if e["ticker"] == ticker_filter]
     x.grade_episodes(episodes, replays, adj, spy_px, checkpoint)
@@ -290,7 +293,8 @@ def main(argv=None, *, fetch=None, today: date | None = None) -> int:
           f"graded {counts['ok']}, not matured {counts['immature']}, censored {counts['censored']} "
           f"(an unread session in the window), unpriced {counts['unpriced']}; "
           f"{sum(1 for e in episodes if e['lookback_unread'])} had an unread session in the quiet lookback; "
-          f"{sum(1 for e in episodes if e['group'] is None)} have no read of the action session yet")
+          f"{sum(1 for e in episodes if e['group'] is None)} have no read of the action session yet; "
+          f"{skipped.get('frozen_held_s1', 0)} episode start(s) skipped (S1 inside a post-sale freeze on a re-buy)")
     starts = x.recorded_episode_starts(v["recorded"])
     print()
     for line in x.q1_lines(episodes, recorded_only=len(starts)):

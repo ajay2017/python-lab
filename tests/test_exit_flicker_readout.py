@@ -312,6 +312,49 @@ def test_partial_sale_is_not_frozen_and_a_rebuy_inside_the_window_does_not_end_t
     assert long[after]["shares"] == 5.0 and long[after]["held"]
 
 
+def test_replay_rows_carry_frozen_flag():
+    r = _crash_replay(_BUY, (2, "AAA", "SELL", 10, 95.0, "2026-12-03T15:00:00Z"),
+                      (3, "AAA", "BUY", 5, 85.0, "2026-12-08T15:00:00Z"))
+    assert all(e["frozen"] is False for t, e in r.items() if t < date(2026, 12, 3))
+    assert all(e["frozen"] is True for t, e in r.items() if t >= date(2026, 12, 3))
+    assert r[date(2026, 12, 8)]["held"] is True and r[date(2026, 12, 8)]["frozen"] is True
+    assert all(e["frozen"] is False for e in _crash_replay().values())
+
+
+def _spy_read_tier(monkeypatch):
+    seen = {}
+    real = x._read_tier
+
+    def spy(ticker, t, raw, spy_raw, **k):
+        seen[t] = (k["shares"], exit_advisor.peak_since_date(k["lots"]))
+        return real(ticker, t, raw, spy_raw, **k)
+    monkeypatch.setattr(x, "_read_tier", spy)
+    return seen
+
+
+_SALE_REBUY = ((1, "AAA", "BUY", 10, 100.0, "2026-09-01T15:00:00Z"),
+               (2, "AAA", "SELL", 10, 95.0, "2026-09-15T15:00:00Z"),
+               (3, "AAA", "BUY", 5, 85.0, "2026-09-22T15:00:00Z"))
+
+
+def test_sale_of_a_rebuy_exactly_at_window_expiry_freezes_the_rebought_position(monkeypatch):
+    seen = _spy_read_tier(monkeypatch)
+    e = x.session_add(date(2026, 9, 15), x.FREEZE_SESSIONS + 1)
+    r = _crash_replay(*_SALE_REBUY, (4, "AAA", "SELL", 5, 80.0, f"{e}T15:00:00Z"))
+    assert r[e]["held"] is False and r[e]["frozen"] is True and r[e]["shares"] == 5.0
+    assert seen[e] == (5.0, date(2026, 9, 22))                    # the re-bought lot, not the pre-sale one
+    before = x.session_add(date(2026, 9, 15), x.FREEZE_SESSIONS)
+    assert r[before]["shares"] == 10.0 and r[before]["frozen"] is True   # the ORIGINAL frozen position
+
+
+def test_sale_of_a_rebuy_inside_the_window_starts_no_new_freeze():
+    # a named residual, pinned as current behaviour: a sale inside the window starts no second freeze
+    last_frozen = x.session_add(date(2026, 9, 15), x.FREEZE_SESSIONS)
+    r = _crash_replay(*_SALE_REBUY, (4, "AAA", "SELL", 5, 80.0, f"{last_frozen}T15:00:00Z"))
+    assert last_frozen in r and r[last_frozen]["frozen"] is True
+    assert x.session_add(date(2026, 9, 15), x.FREEZE_SESSIONS + 1) not in r
+
+
 def test_freeze_lasts_a_bounded_number_of_sessions():
     r = _crash_replay((1, "AAA", "BUY", 10, 100.0, "2026-09-01T15:00:00Z"),
                       (2, "AAA", "SELL", 10, 95.0, "2026-09-15T15:00:00Z"))   # sold long before the checkpoint
@@ -340,6 +383,37 @@ def test_prepare_trades_as_of_cut_and_unparseable():
 
 
 # ── episodes ─────────────────────────────────────────────────────────────────
+
+def _frozen_s1(frozen, held=True):
+    r = rep([_N] * 5 + [_E, _N, _N])
+    r[_BASE[5]] = {**entry(_E, held=held), "frozen": frozen}
+    return {"T": r}
+
+
+def test_s1_on_a_frozen_and_held_session_starts_no_episode_and_is_counted():
+    skipped = {}
+    eps = x.build_episodes(_frozen_s1(True), checkpoint=_BASE[-1], since=_BASE[0], skipped=skipped)
+    assert eps == [] and skipped == {"frozen_held_s1": 1}
+    # the same row with frozen False is an episode and nothing is skipped
+    skipped = {}
+    eps = x.build_episodes(_frozen_s1(False), checkpoint=_BASE[-1], since=_BASE[0], skipped=skipped)
+    assert len(eps) == 1 and not skipped.get("frozen_held_s1")
+    # frozen and NOT held: the existing held rule drops it, and it is not counted
+    skipped = {}
+    assert x.build_episodes(_frozen_s1(True, held=False), checkpoint=_BASE[-1], since=_BASE[0],
+                            skipped=skipped) == []
+    assert not skipped.get("frozen_held_s1")
+    # no `skipped` argument still works
+    assert x.build_episodes(_frozen_s1(True), checkpoint=_BASE[-1], since=_BASE[0]) == []
+
+
+def test_a_frozen_exit_read_still_blocks_a_later_s1_through_the_lookback():
+    r = rep([_N] * 5 + [_E, _N, _N, _N, _N, _E])
+    r[_BASE[5]] = {**entry(_E), "frozen": True}
+    skipped = {}
+    eps = x.build_episodes({"T": r}, checkpoint=_BASE[-1], since=_BASE[0], skipped=skipped)
+    assert eps == [] and skipped == {"frozen_held_s1": 1}       # S1 at index 10 is blocked by the frozen EXIT at 5 (S1-5)
+
 
 def test_quiet_lookback_five_blocks_six_does_not():
     blocked = x.build_episodes({"T": rep([_E] + [_N] * 4 + [_E, _N, _N])}, checkpoint=_BASE[-1], since=_BASE[0])
@@ -889,6 +963,65 @@ def test_validation_lines_print_the_disagreement_list():
     v = x.validate_replay(sdf(rows), None, replays_for(set(_VS[:8])), _VRAW, as_of=date(2026, 12, 31))
     text = "\n".join(x.validation_lines(v, hours={8: 3}))
     assert "REPLAY VALIDATION (V): MET" in text and "disagreements (2)" in text and "08h 3" in text
+
+
+def _fh_replay(n_exit=10, n_fh=2, held=True, tier=None, frozen=True):
+    """EXIT on _VS[:n_exit], then n_fh sessions that are frozen (and held or not) reading `tier`."""
+    tier = x.NO_TIER if tier is None else tier
+    rp = {s: entry(_E) for s in _VS[:n_exit]}
+    rp.update({s: {**entry(tier, held=held), "frozen": frozen} for s in _VS[n_exit:n_exit + n_fh]})
+    return {"AAA": rp}
+
+
+def test_v_leaves_frozen_and_held_sessions_out_with_a_count():
+    rows = [sight(s, "EXIT") for s in _VS[:12]]
+    v = x.validate_replay(sdf(rows), None, _fh_replay(), _VRAW, as_of=date(2026, 12, 31))
+    assert v["recall_n"] == 10 and v["recall"] == 1.0 and v["validation_rows"] == 10
+    assert v["frozen_held_left_out"] == {"recorded_exit": 2, "validation_rows": 2}
+    assert not any(d["session"] in (_VS[10], _VS[11]) for d in v["disagreements"])
+    assert "frozen_held_left_out" not in v["excluded"]
+    # frozen but NOT held: the owner really was out, so the replay is judged
+    nh = x.validate_replay(sdf(rows), None, _fh_replay(held=False), _VRAW, as_of=date(2026, 12, 31))
+    assert nh["recall_n"] == 12 and nh["recall_hits"] == 10 and len(nh["disagreements"]) == 2
+    assert nh["frozen_held_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+    # held but frozen False (an explicit flag, not a frozen session): judged
+    nf = x.validate_replay(sdf(rows), None, _fh_replay(frozen=False), _VRAW, as_of=date(2026, 12, 31))
+    assert nf["recall_n"] == 12 and nf["frozen_held_left_out"] == {"recorded_exit": 0, "validation_rows": 0}
+
+
+def test_v_frozen_held_left_out_counts_signals_only_keys_and_counts_a_shared_key_once():
+    s = date(2026, 12, 1)
+    fh = {"AAA": {s: {**entry(x.NO_TIER, held=True), "frozen": True}}}
+    sg = sgdf([sig("2026-12-02", "2026-12-02 12:00:00+00")])                # judged on 12-01
+    only_sig = x.validate_replay(None, sg, fh, _VRAW, as_of=date(2026, 12, 31))
+    assert only_sig["recall_n"] == 0 and only_sig["recall_by_source"]["exit_signals"] == (0, 0)
+    assert only_sig["frozen_held_left_out"] == {"recorded_exit": 1, "validation_rows": 0}
+    both = x.validate_replay(sdf([sight(s, "EXIT", session_date="2026-12-02")]), sg, fh, _VRAW,
+                             as_of=date(2026, 12, 31))
+    assert both["recall_n"] == 0 and both["frozen_held_left_out"] == {"recorded_exit": 1, "validation_rows": 1}
+
+
+def test_v_precision_excludes_a_frozen_held_replay_exit():
+    rows = [sight(s, "EXIT") for s in _VS[:10]] + [sight(_VS[10], "NONE")]
+    v = x.validate_replay(sdf(rows), None, _fh_replay(n_fh=1, tier=_E), _VRAW, as_of=date(2026, 12, 31))
+    assert v["precision_n"] == 10 and v["precision"] == 1.0 and v["disagreements"] == []
+    assert v["frozen_held_left_out"] == {"recorded_exit": 0, "validation_rows": 1}
+    # the same row with the replay NOT frozen-and-held IS a disagreement
+    nf = x.validate_replay(sdf(rows), None, _fh_replay(n_fh=1, tier=_E, frozen=False), _VRAW,
+                           as_of=date(2026, 12, 31))
+    assert nf["precision_n"] == 11 and len(nf["disagreements"]) == 1
+
+
+def test_validation_lines_print_the_frozen_held_line_even_when_zero():
+    rows = [sight(s, "EXIT") for s in _VS[:12]]
+    v = x.validate_replay(sdf(rows), None, _fh_replay(), _VRAW, as_of=date(2026, 12, 31))
+    text = "\n".join(x.validation_lines(v))
+    assert ("  frozen-and-held sessions left out (a re-buy inside a post-sale freeze; the live row judged "
+            "the re-bought position): recorded EXIT 2, sightings validation rows 2") in text
+    z = x.validate_replay(sdf(rows[:10]), None, replays_for(set(_VS[:10])), _VRAW, as_of=date(2026, 12, 31))
+    assert "recorded EXIT 0, sightings validation rows 0" in "\n".join(x.validation_lines(z))
+    old = {k: val for k, val in z.items() if k != "frozen_held_left_out"}
+    assert "frozen-and-held" not in "\n".join(x.validation_lines(old))
 
 
 # ── intraday flips, Q2 ───────────────────────────────────────────────────────
