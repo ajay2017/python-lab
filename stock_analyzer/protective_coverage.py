@@ -33,6 +33,7 @@ from datetime import date
 
 import pandas as pd
 
+from stock_analyzer import behind_close_guard as _bcg
 from stock_analyzer.constants import REL_STRENGTH_LOOKBACK_DAYS
 from stock_analyzer.data import (
     is_trading_day,
@@ -258,6 +259,27 @@ def deterioration_basis(spy_df, *, lookback: int = REL_STRENGTH_LOOKBACK_DAYS) -
         return "depth_only"
 
 
+def _guard_check(close_checks, ticker):
+    """The behind-close guard's result for `ticker` (a dict), or None: no checks, an
+    unreadable map or a name it didn't check all read as no guard.  Never raises."""
+    try:
+        if not isinstance(close_checks, dict):
+            return None
+        c = close_checks.get(_norm(ticker))
+        return c if isinstance(c, dict) else None
+    except Exception:
+        return None
+
+
+def _guard_text(fn, *args):
+    """`fn(*args)` from behind_close_guard, or None on any fault (so the output stays
+    exactly what it was without the guard)."""
+    try:
+        return fn(*args)
+    except Exception:
+        return None
+
+
 def _names(items, key="ticker") -> list:
     return [i[key] for i in items]
 
@@ -280,14 +302,20 @@ def _group_unpriced(unpriced) -> dict:
 
 
 def lane_failures(coverage, *, lane, deterioration_basis, deterioration_error,
-                  risk_off_error) -> list:
+                  risk_off_error, close_checks=None) -> list:
     """Premarket failure lines (each makes the lane red), in this order:
     held_coverage_unverified / held_unchecked / held_cached / held_price_behind /
     deterioration_depth_only / deterioration_failed / risk_off_failed.
 
     EOD returns [] always: its failures come through `eod_withheld` (the EOD
     guard already handles an unverified list; a cached or behind name is withheld
-    there).  An unknown lane follows the premarket rule."""
+    there).  An unknown lane follows the premarket rule.
+
+    `close_checks` (PremarketBehindPrevCloseGuard): the engine's `behind_close_checks`.  A
+    behind name whose stop the guard judged on Finnhub's price for the missing session
+    gains that fact inside its item and in the tail; the `held_price_behind` failure stays
+    (the exit and risk-off checks still ran on the older close, so the lane stays red).
+    None / `{}` / nothing used = today's output byte for byte."""
     try:
         if lane == "eod":
             return []
@@ -314,15 +342,31 @@ def lane_failures(coverage, *, lane, deterioration_basis, deterioration_error,
                     "that were computed were still sent)")
             if behind:
                 exp = _fmt_date(coverage.get("expected_session"))
+                suffixes = [_guard_text(_bcg.failure_item_suffix,
+                                        _guard_check(close_checks, b["ticker"]))
+                            for b in behind]
                 items = ", ".join(
                     f"{b['ticker']} (ends {_fmt_date(b['last_bar'])}, "
-                    f"{_sessions(b.get('sessions_behind'))} behind)" for b in behind)
+                    f"{_sessions(b.get('sessions_behind'))} behind"
+                    f"{'; ' + sfx if sfx else ''})" for b, sfx in zip(behind, suffixes))
+                n_used = sum(1 for sfx in suffixes if sfx)
+                many = len(behind) > 1
+                if n_used == 0:
+                    tail = (f"{'their stops were' if many else 'its stop was'} "
+                            "checked against an old close (protective "
+                            "alerts that were computed were still sent)")
+                elif n_used == len(behind):
+                    tail = (f"{'their stops were' if many else 'its stop was'} "
+                            f"checked on {'those Finnhub prices' if many else 'that Finnhub price'}; "
+                            f"{'their' if many else 'its'} exit and risk-off checks used the "
+                            "older close (protective alerts that were computed were still sent)")
+                else:
+                    tail = ("the others' stops were checked against an old close; every "
+                            "behind name's exit and risk-off checks used the older close "
+                            "(protective alerts that were computed were still sent)")
                 out.append(
                     f"held_price_behind -- price history ends before the {exp} close: "
-                    f"{items}; "
-                    f"{'their stops were' if len(behind) > 1 else 'its stop was'} "
-                    "checked against an old close (protective "
-                    "alerts that were computed were still sent)")
+                    f"{items}; {tail}")
         if deterioration_basis == "depth_only":
             out.append(
                 "deterioration_depth_only -- the S&P 500 6-month history couldn't be "
@@ -342,10 +386,15 @@ def lane_failures(coverage, *, lane, deterioration_basis, deterioration_error,
         return [_UNVERIFIED_LINE]
 
 
-def email_lines(coverage, *, lane, deterioration_basis) -> list:
+def email_lines(coverage, *, lane, deterioration_basis, close_checks=None) -> list:
     """Alert-email footer lines (premarket wording).  One line per unpriced
     group, per cached name and per behind name, plus the depth-only line.
-    [] for the eod lane (no alert email there) and on any error."""
+    [] for the eod lane (no alert email there) and on any error.
+
+    `close_checks` (PremarketBehindPrevCloseGuard): a behind name the guard judged on
+    Finnhub's price gets `behind_close_guard.footer_sentence` instead of its line; a name
+    the guard checked but couldn't use keeps its line plus the "A second source couldn't
+    confirm ..." suffix.  None / `{}` = today's lines byte for byte."""
     try:
         if lane == "eod":
             return []
@@ -383,11 +432,17 @@ def email_lines(coverage, *, lane, deterioration_basis) -> list:
                         "exit checks may be wrong: check the live price before acting.")
             exp = coverage.get("expected_session")
             for b in _items(coverage, "behind"):
+                chk = _guard_check(close_checks, b["ticker"])
+                fs = (_guard_text(_bcg.footer_sentence, chk, b.get("last_bar"))
+                      if chk is not None else None)
+                if fs is not None and chk.get("state") == _bcg.USED:
+                    out.append(fs)
+                    continue
                 out.append(
                     f"{b['ticker']}'s price history ends {_fmt_date(b['last_bar'])}, "
                     f"{_sessions(b.get('sessions_behind'))} before the {_fmt_date(exp)} "
                     "close this check needs, so its stop was checked against an old "
-                    "close. Check the live price before acting.")
+                    "close. Check the live price before acting." + (fs or ""))
         if deterioration_basis == "depth_only":
             out.append(
                 "Deterioration exits were checked on drawdown depth only today: the "

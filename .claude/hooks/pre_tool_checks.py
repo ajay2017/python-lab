@@ -1804,6 +1804,12 @@ _GATE_FILES = {
     # report_window (Playbook "reported" card, alert, rebalance note, conditional card text,
     # Signals view); a wrong call words a trim as still due after the report is out.
     "stock_analyzer/report_day.py",
+    # Added 2026-12-16 (PremarketBehindPrevCloseGuard C2, docs/plans/premarket-behind-close-guard.md;
+    # owner Q1 = B): decides whether a premarket stop-breach alert goes out on a morning Yahoo's
+    # last close is missing (Finnhub's close or last trade for the missing session, bounded by
+    # Yahoo's high / low) and words it; a wrong call names a breach on the wrong session's price
+    # or stays silent on a real one.
+    "stock_analyzer/behind_close_guard.py",
 }
 
 

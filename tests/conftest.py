@@ -159,6 +159,22 @@ def _no_real_risk_free_fetch(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_finnhub_quote(monkeypatch):
+    """PremarketBehindPrevCloseGuard: the headless engine asks Finnhub for a quote only for a
+    held name one session behind, and only when a key is set. A developer laptop with a key in
+    `.streamlit/secrets.toml` would then make a real HTTP call from any engine test whose held
+    frame ends early. Read "not set up" everywhere (the guard says `source_not_configured` and
+    fetches nothing); the guard's own tests inject their fetchers and patch the readiness
+    themselves (monkeypatch stacks; their patch is applied later, so it wins)."""
+    import importlib
+    for _mod in ("stock_analyzer.data", "stock_analyzer.headless_alert_engine"):
+        # imported here (not only when already loaded), so a test that imports the engine
+        # later can't see the real `finnhub_quote_ready`
+        m = importlib.import_module(_mod)
+        monkeypatch.setattr(m, "finnhub_quote_ready", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _clear_market_trend_read(monkeypatch):
     """Entry-holds Batch A1: the headless engine reads the S&P 500 trend through
     `market_trend_fetch.fetch_or_none` (one network read per run). With the network

@@ -33,6 +33,7 @@ from stock_analyzer import exit_signal_capture
 from stock_analyzer import risk_off_check as _risk_off_check
 from stock_analyzer import risk_off_pool as _risk_off_pool
 from stock_analyzer import protective_coverage
+from stock_analyzer import behind_close_guard as _behind_close_guard   # PremarketBehindPrevCloseGuard
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
 from stock_analyzer import young_coverage
@@ -60,6 +61,7 @@ from stock_analyzer import account_cash_state as _account_cash_state
 from stock_analyzer.bundle_loader import load_bundle
 from stock_analyzer.data import (
     fetch_spy, fetch_vix, fetch_risk_free_rate, is_trading_day, fetch_session_range,
+    fetch_finnhub_quote_or_none, finnhub_quote_ready,
 )
 from stock_analyzer.portfolio import build_portfolio_df
 from stock_analyzer.risk import compute_portfolio_risk_metrics
@@ -350,7 +352,10 @@ def _build_context(today: date) -> dict:
                 "errors": errors + ["no holdings could be loaded"]}
 
     # NB: no intraday live-price merge (unlike the live app). The pre-market run
-    # uses last close (stop rule = "CLOSED below stop"). The EOD run is post-close,
+    # uses last close (stop rule = "CLOSED below stop"); the one exception is the behind-close
+    # guard in `compute_protective_alerts` (PremarketBehindPrevCloseGuard), which judges a
+    # held name exactly one session behind on Finnhub's price for the missing session,
+    # for the stop-breach decision only. The EOD run is post-close,
     # but "last close" is only today's final close when the last clean bar IS dated
     # today: a name whose last bar is before the expected session is withheld by
     # `compute_eod` (`eod_withheld`: saved copy, or a price history that ends before
@@ -535,7 +540,7 @@ def _build_context(today: date) -> dict:
 
 
 def compute_protective_alerts(today: date | None = None, ctx: dict | None = None,
-                              now_et=None) -> dict:
+                              now_et=None, *, fetch_quote=None, fetch_range=None) -> dict:
     """Return {"alerts": [...], "built_at": <ET iso>, "errors": [...]}.
 
     Each alert is a normalised dict: {kind, ticker, action, directive, why,
@@ -558,6 +563,14 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     breach's sell timing is decided at (`stop_breach_timing`, StopBreachNextOpenInSession):
     the 08:00 email says "today's open", a breach seen in session says "now" or "watch the
     close". A breach alert carries the decision as `breach_timing`.
+
+    `fetch_quote` / `fetch_range` (optional, keyword-only; None -> Finnhub's quote /
+    Yahoo's one-session High-Low from `data`): the behind-close guard's two reads
+    (PremarketBehindPrevCloseGuard). On a morning a held name's price history ends exactly
+    one session before the expected one, a Finnhub price for the missing session, bounded
+    by Yahoo's range, may judge that name's STOP; the payload's `behind_close_checks` says
+    what it did (None = couldn't run, `{}` = no behind names). A breach found this way is
+    a normal stop_breach alert carrying `price_basis` / `judged_session`. It writes nothing.
     """
     today = today or datetime.now(_ET).date()
     _now = now_et if now_et is not None else _market_time.now_et()
@@ -584,6 +597,18 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             expected_session=protective_coverage.expected_session(today, lane="premarket"))
     except Exception:
         coverage = None
+    # PremarketBehindPrevCloseGuard: a held name exactly one session behind gets its STOP
+    # judged on a second source's price for the missing session (stop-breach decision and its
+    # wording only; port_df, the frames and every stored row are never touched). None =
+    # couldn't run (a guard fault reads as no guard, never as a clean check).
+    try:
+        behind_close_checks = _behind_close_guard.check_behind(
+            coverage, port_df, now_et=_now,
+            fetch_quote=fetch_quote or fetch_finnhub_quote_or_none,
+            fetch_range=fetch_range or fetch_session_range,
+            quote_ready=finnhub_quote_ready())
+    except Exception:
+        behind_close_checks = None
     try:
         det_basis = protective_coverage.deterioration_basis(spy_6mo)
     except Exception:
@@ -602,9 +627,18 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     # 1. Stop breaches (highest priority).
     for _, row in port_df.iterrows():
         gap = _f(row.get("Gap to Stop (%)"))
-        if gap is None or gap > 0:
+        if gap is None:
             continue
         t = str(row.get("Ticker", "")).upper()
+        _bv = None
+        if gap > 0:
+            # Above its stop on the history's last close. A name one session behind may still
+            # have closed below it on the missing session: the guard's price decides (a USED
+            # check whose price breaches); anything else keeps today's "no breach".
+            _bv = _behind_close_guard.breach_view(behind_close_checks, t, row)
+            if _bv is None:
+                continue
+            row, gap = _bv["row"], _bv["gap"]   # the LOCAL copy; port_df is untouched
         shares = _trim_sizing.exact_shares(row)
         _bt = _stop_breach_timing.decide_for_row(row, _now)
         _stop_alert = {
@@ -614,7 +648,8 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             "directive": _protective_resend.stop_breach_directive(
                 t, _trim_sizing.fmt_shares(shares), _f(row.get("Stop")), timing=_bt),
             "why": _stop_breach_text.breach_why(
-                _f(row.get("Price"), 0), _f(row.get("Stop"), 0),
+                (_bv["price"] if _bv is not None else _f(row.get("Price"), 0)),
+                _f(row.get("Stop"), 0),
                 row.get("Stop Type", row.get("Stop Source", "")), gap),
             "trigger": _stop_breach_timing.trigger(_bt),
             "weight": _f(row.get("Weight (%)")), "pnl_pct": _f(row.get("P&L (%)")),
@@ -623,6 +658,12 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             # gap the 09:45 exit box re-checks against `util.stop_recovery_state`.
             "shares": shares if shares and shares > 0 else None, "gap_pct": gap,
         }
+        if _bv is not None:
+            # Judged on the guard's price: the basis and the session it describes.
+            _stop_alert["price_basis"] = ("finnhub_official_close"
+                                          if _bv["basis"] == _behind_close_guard.OFFICIAL_CLOSE
+                                          else "finnhub_last_trade")
+            _stop_alert["judged_session"] = _bv["session"].isoformat()
         alerts.append(_stop_alert)
         # B1: a conditional ("watch the close") stop sells nothing today, so it does not
         # claim the name: a deterioration EXIT on it is still built below and `fold` carries
@@ -802,7 +843,15 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     # priced from a saved copy, or from a history that ends before the expected
     # session, keeps its alert and gains the "check the live price" sentence.
     for _a in alerts:
-        _note = protective_coverage.alert_note(coverage, _a.get("ticker"))
+        if _a.get("price_basis"):
+            # Judged on the behind-close guard's price: its own note (the history's end and
+            # the price used) replaces the generic "ends before the close" one.
+            _lb = next((b.get("last_bar") for b in (coverage or {}).get("behind", [])
+                        if b.get("ticker") == str(_a.get("ticker") or "").upper()), None)
+            _note = _behind_close_guard.alert_note(
+                (behind_close_checks or {}).get(str(_a.get("ticker") or "").upper()), _lb)
+        else:
+            _note = protective_coverage.alert_note(coverage, _a.get("ticker"))
         if _note is not None:
             _why = _a.get("why") or ""
             _a["why"] = f"{_why} {_note}" if _why else _note
@@ -942,6 +991,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         # fields hold the raised engine's message (None = it ran); `regime_read` is
         # the per-leg risk-off read; `fragility_severity` is for the cron log line.
         "coverage": coverage,
+        # Additive (PremarketBehindPrevCloseGuard): None = the guard couldn't run, `{}` = no
+        # behind names, else {TICKER: check}; the premarket lane words it in the failure line,
+        # the footer and the log.
+        "behind_close_checks": behind_close_checks,
         "deterioration_basis": det_basis,
         "deterioration_error": deterioration_error,
         "risk_off_error": risk_off_error,

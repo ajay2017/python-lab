@@ -121,6 +121,7 @@ from stock_analyzer import trend_hold
 from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import exit_signal_capture
+from stock_analyzer import behind_close_guard
 from stock_analyzer import protective_coverage
 from stock_analyzer import pullback_book
 from stock_analyzer import protective_resend as _protective_resend
@@ -945,6 +946,10 @@ def _run_premarket(now_et, force: bool) -> int:
     if "coverage" in payload:
         for _cl in protective_coverage.log_lines(payload.get("coverage")):
             _log(_cl)
+        # PremarketBehindPrevCloseGuard: what the second-source check did for each behind name
+        # (log only; nothing here is written anywhere).
+        for _cl in behind_close_guard.log_lines(payload.get("behind_close_checks")):
+            _log(_cl)
     if "regime_read" in payload:
         _log(regime_read.log_text(payload.get("regime_read"))
              + f" (book {payload.get('fragility_severity') or 'unmeasured'})")
@@ -976,7 +981,8 @@ def _run_premarket(now_et, force: bool) -> int:
             payload.get("coverage"), lane="premarket",
             deterioration_basis=payload.get("deterioration_basis"),
             deterioration_error=payload.get("deterioration_error"),
-            risk_off_error=payload.get("risk_off_error"))
+            risk_off_error=payload.get("risk_off_error"),
+            close_checks=payload.get("behind_close_checks"))
         failures.extend(_cov_failures)
     # Unreadable manual stops (2026-10-30): the scan DID run (auto stops and every
     # computed alert still go out below) but manually-stopped names were checked
@@ -1060,7 +1066,8 @@ def _run_premarket(now_et, force: bool) -> int:
     if _cov_check:
         _footer_lines.extend(protective_coverage.email_lines(
             payload.get("coverage"), lane="premarket",
-            deterioration_basis=payload.get("deterioration_basis")))
+            deterioration_basis=payload.get("deterioration_basis"),
+            close_checks=payload.get("behind_close_checks")))
     # Sell-check 3C C5 (YoungUnprotected, U4): the held names the deterioration exit and the
     # de-risk trim can't assess for lack of history. A standing condition, not a failure:
     # footer lines (only ever sent with an email that goes for another reason) and one log

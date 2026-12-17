@@ -472,3 +472,152 @@ def test_empty_error_message_still_loud():
 def test_empty_book_is_full():
     cov = pc.price_coverage([], {}, _port({}), expected_session=D("2026-11-25"))
     assert cov["state"] == "full" and cov["held_count"] == 0
+
+
+# ----------------------------------- PremarketBehindPrevCloseGuard: close_checks
+
+from stock_analyzer import behind_close_guard as bcg   # noqa: E402
+
+_M = date(2026, 12, 15)
+
+
+def _guard_cov(*names, last="2026-12-14"):
+    return {"state": "gaps", "expected_session": "2026-12-15", "held_count": 4,
+            "fresh_count": 4 - len(names), "unpriced": [], "cached": [], "not_dated": [],
+            "behind": [{"ticker": t, "last_bar": last, "sessions_behind": 1} for t in names]}
+
+
+def _guard_check(ticker, state=bcg.USED, basis=bcg.LAST_TRADE, reason=None, price=231.75):
+    return {"state": state, "reason": reason, "price": price, "basis": basis, "session": _M,
+            "quote_session": _M, "quote_at": None, "low": 228.10, "high": 236.40,
+            "ticker": ticker, "sessions_behind": 1}
+
+
+def _lf(cov, checks=None, **kw):
+    return pc.lane_failures(cov, lane="premarket", deterioration_basis="full",
+                            deterioration_error=None, risk_off_error=None,
+                            **({} if checks is False else {"close_checks": checks}), **kw)
+
+
+_OLD_ITEM = ("held_price_behind -- price history ends before the Tue Dec 15 close: CRWD (ends "
+             "Mon Dec 14, 1 session behind); its stop was checked against an old close "
+             "(protective alerts that were computed were still sent)")
+
+
+def test_guard_none_empty_and_unused_checks_leave_the_failure_line_byte_identical():
+    cov = _guard_cov("CRWD")
+    base = _lf(cov, False)                                   # no close_checks argument at all
+    assert base == [_OLD_ITEM]
+    assert _lf(cov, None) == base and _lf(cov, {}) == base
+    unused = {"CRWD": _guard_check("CRWD", state=bcg.NOT_USED, reason="outside_range")}
+    assert _lf(cov, unused) == base
+    assert _lf(cov, {"OTHER": _guard_check("OTHER")}) == base
+    assert _lf(cov, "junk") == base
+
+
+def test_guard_used_name_gains_the_suffix_and_the_tail_and_the_lane_stays_red():
+    out = _lf(_guard_cov("CRWD"), {"CRWD": _guard_check("CRWD")})
+    assert out == [
+        "held_price_behind -- price history ends before the Tue Dec 15 close: CRWD (ends "
+        "Mon Dec 14, 1 session behind; stop checked on Finnhub's last Tue Dec 15 trade "
+        "$231.75); its stop was checked on that Finnhub price; its exit and risk-off checks "
+        "used the older close (protective alerts that were computed were still sent)"]
+    assert out[0].startswith("held_price_behind --")
+
+
+def test_guard_official_close_suffix_in_the_item():
+    out = _lf(_guard_cov("CRWD"), {"CRWD": _guard_check("CRWD", basis=bcg.OFFICIAL_CLOSE)})
+    assert "(ends Mon Dec 14, 1 session behind; stop checked on Finnhub's Tue Dec 15 close " \
+           "$231.75)" in out[0]
+
+
+def test_guard_every_behind_name_used_reads_plural():
+    cov = _guard_cov("CRWD", "SNOW")
+    out = _lf(cov, {"CRWD": _guard_check("CRWD"), "SNOW": _guard_check("SNOW", price=100.5)})
+    assert len(out) == 1
+    assert "SNOW (ends Mon Dec 14, 1 session behind; stop checked on Finnhub's last Tue " \
+           "Dec 15 trade $100.50)" in out[0]
+    assert "; their stops were checked on those Finnhub prices; their exit and risk-off checks " \
+           "used the older close (protective alerts that were computed were still sent)" in out[0]
+
+
+def test_guard_some_used_some_not_says_the_others_stay_on_the_old_close():
+    cov = _guard_cov("CRWD", "SNOW")
+    out = _lf(cov, {"CRWD": _guard_check("CRWD"),
+                    "SNOW": _guard_check("SNOW", state=bcg.UNCHECKED, reason="quote_unavailable")})
+    assert "CRWD (ends Mon Dec 14, 1 session behind; stop checked on" in out[0]
+    assert "SNOW (ends Mon Dec 14, 1 session behind)" in out[0]
+    assert out[0].endswith(
+        "; the others' stops were checked against an old close; every behind name's exit and "
+        "risk-off checks used the older close (protective alerts that were computed were "
+        "still sent)")
+
+
+def test_guard_other_failure_lines_are_untouched_by_close_checks():
+    cov = _guard_cov("CRWD")
+    kw = dict(lane="premarket", deterioration_basis="depth_only", deterioration_error="boom",
+              risk_off_error="ro")
+    a = pc.lane_failures(cov, **kw)
+    b = pc.lane_failures(cov, close_checks={"CRWD": _guard_check("CRWD")}, **kw)
+    assert [s for s in a if not s.startswith("held_price_behind")] == \
+           [s for s in b if not s.startswith("held_price_behind")]
+    assert pc.lane_failures(cov, lane="eod", deterioration_basis="x", deterioration_error=None,
+                            risk_off_error=None, close_checks={"CRWD": _guard_check("CRWD")}) == []
+
+
+_OLD_LINE = ("CRWD's price history ends Mon Dec 14, 1 session before the Tue Dec 15 close this "
+             "check needs, so its stop was checked against an old close. Check the live price "
+             "before acting.")
+
+
+def _el(cov, checks=None, **kw):
+    return pc.email_lines(cov, lane="premarket", deterioration_basis="full",
+                          **({} if checks is False else {"close_checks": checks}), **kw)
+
+
+def test_guard_none_empty_and_unused_checks_leave_the_footer_byte_identical():
+    cov = _guard_cov("CRWD")
+    assert _el(cov, False) == [_OLD_LINE]
+    assert _el(cov, None) == [_OLD_LINE] and _el(cov, {}) == [_OLD_LINE]
+    assert _el(cov, {"CRWD": {"state": bcg.UNCHECKED, "reason": "no_stop", "ticker": "CRWD"}}) \
+        == [_OLD_LINE]
+    assert _el(cov, "junk") == [_OLD_LINE]
+
+
+def test_guard_used_name_footer_line_is_replaced():
+    out = _el(_guard_cov("CRWD"), {"CRWD": _guard_check("CRWD", basis=bcg.OFFICIAL_CLOSE)})
+    assert out == [
+        "CRWD's price history ends Mon Dec 14, 1 session before the Tue Dec 15 close this "
+        "check needs. Its stop was checked on Finnhub's Tue Dec 15 close ($231.75, inside "
+        "Yahoo's Tue Dec 15 range $228.10 to $236.40) instead; its exit and risk-off checks used the "
+        "older close. Check the live price before acting."]
+
+
+def test_guard_unusable_check_keeps_todays_line_plus_the_suffix():
+    chk = _guard_check("CRWD", state=bcg.NOT_USED, reason="outside_range", price=240.0)
+    out = _el(_guard_cov("CRWD"), {"CRWD": chk})
+    assert out == [_OLD_LINE + " A second source couldn't confirm the Tue Dec 15 close "
+                               "(Finnhub's $240.00 is outside Yahoo's Tue Dec 15 range "
+                               "$228.10 to $236.40)."]
+
+
+def test_guard_footer_handles_each_behind_name_on_its_own():
+    cov = _guard_cov("CRWD", "SNOW")
+    out = _el(cov, {"CRWD": _guard_check("CRWD"),
+                    "SNOW": _guard_check("SNOW", state=bcg.UNCHECKED, reason="source_not_configured")})
+    assert out[0].startswith("CRWD's price history ends Mon Dec 14, 1 session before")
+    assert "Its stop was checked on Finnhub's last Tue Dec 15 trade" in out[0]
+    assert out[1].startswith("SNOW's price history ends Mon Dec 14")
+    assert out[1].endswith("Check the live price before acting. A second source couldn't confirm "
+                           "the Tue Dec 15 close (Finnhub isn't set up for this job).")
+
+
+def test_guard_text_failing_never_changes_the_old_output(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(bcg, "footer_sentence", boom)
+    monkeypatch.setattr(bcg, "failure_item_suffix", boom)
+    cov = _guard_cov("CRWD")
+    chk = {"CRWD": _guard_check("CRWD")}
+    assert _lf(cov, chk) == [_OLD_ITEM]
+    assert _el(cov, chk) == [_OLD_LINE]

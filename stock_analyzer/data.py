@@ -122,6 +122,29 @@ def fetch_session_range(ticker: str, session_date) -> dict | None:
         return None
 
 
+def finnhub_quote_ready() -> bool:
+    """True when the Finnhub provider is configured (a key is present) and serves live
+    prices. Never raises: any fault reads as not ready."""
+    try:
+        return _orch.live_provider("finnhub") is not None
+    except Exception:
+        return False
+
+
+def fetch_finnhub_quote_or_none(ticker: str) -> dict | None:
+    """Finnhub's raw /quote answer `{"c","pc","t","h","l","o"}` for one ticker, or None.
+    Finnhub only: no provider failover (a Yahoo price would not be a second source for the
+    premarket behind-close guard). Never raises; None on any failure, an unconfigured key
+    or a quote without a positive `c`."""
+    try:
+        prov = _orch.live_provider("finnhub")
+        if prov is None:
+            return None
+        return prov.quote_or_none(ticker)
+    except Exception:
+        return None
+
+
 def fetch_ticker_bundle(ticker: str, period: str = "6mo") -> dict:
     """Single session — fetches history, info, news, earnings and revisions in one go."""
     if _C.DATA_MULTISOURCE_ENABLED:

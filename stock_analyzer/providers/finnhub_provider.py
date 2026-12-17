@@ -115,6 +115,43 @@ class FinnhubProvider(DataProvider):
             _ah.record("finnhub", "empty")
         return results
 
+    def quote_or_none(self, ticker: str) -> dict | None:
+        """The raw /quote answer for ONE symbol, `{"c","pc","t","h","l","o"}`, or None.
+
+        `live_prices` reads only c / pc / dp and drops the timestamp; the premarket
+        behind-close guard (PremarketBehindPrevCloseGuard) needs `t` to tell which
+        session the quote describes, so this returns the raw fields untouched. None
+        when unconfigured, on any HTTP error / timeout / empty body, or when `c` is
+        missing or not above zero (Finnhub answers an unknown symbol with c == 0).
+        Records api_health the way `live_prices` does. Never raises."""
+        if not self._key:
+            return None
+        try:
+            q = http_get_json(f"{_BASE}/quote",
+                              params={"symbol": ticker, "token": self._key})
+            if not isinstance(q, dict) or not q:
+                _ah.record("finnhub", "empty")
+                return None
+            c = q.get("c")
+            if not c or float(c) <= 0:
+                _ah.record("finnhub", "empty")
+                return None
+            _ah.record("finnhub", "success")
+            return {k: q.get(k) for k in ("c", "pc", "t", "h", "l", "o")}
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status == 403 and not _is_plain_us_symbol(ticker):
+                _ah.record("finnhub", "unsupported",
+                           msg=f"quote/{ticker}: not covered by the Finnhub plan (403); live prices fall back to the next source",
+                           key="quote")
+                return None
+            try:
+                _ah.record("finnhub", classify_error(exc),
+                           msg=f"quote/{ticker}: {str(exc)[:100]}", key="quote")
+            except Exception:
+                pass
+            return None
+
     def fetch_news_sentiment(self, ticker: str) -> dict | None:
         """Call /stock/news-sentiment for one ticker. Returns a normalised dict or None.
 

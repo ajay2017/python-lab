@@ -1,6 +1,6 @@
 # Premarket breach check on a behind morning (PremarketBehindPrevCloseGuard)
 
-**Status:** Designed 2026-12-16 (Opus `planner`, claude-opus-5-5, against `4eafff6e`; verdict PROCEED once the owner answers Q1). Waiting on owner Q1 and the `FINNHUB_API_KEY` check on the premarket Railway service. Then implementer (C1, C2 + C3), Opus review, lead docs (C4). Owner GO 2026-12-16 (register row), with two of its facts corrected below.
+**Status:** **SHIPPED 2026-12-16** (Design = Opus `planner` claude-opus-5-5 PROCEED; owner Q1 = B; owner confirmed `FINNHUB_API_KEY` in Railway; Build = implementer Sonnet 5.5 (C1–C3 + review fixes), lead docs; Review = Opus reviewer claude-opus-5-5 FIX-FIRST r1 → SHIP r2, 0 blocking). Left: the 08:00 read-only Finnhub probe (which path is live; settles the rolled-branch residual); live check on the next Yahoo blank-close morning; follow-up rows ScoreHistoryBehindPrice (L) and BehindCloseRecoveredBreach (L, owner call).
 
 Register row: `PremarketBehindPrevCloseGuard` in `docs/bug-register.md` (Sev M · money). Related: YahooCloseLagNoFallback (PARKED: never patch history), YahooNaN / `docs/plans/history-pair-fill-time-eod-basis.md`.
 
@@ -117,3 +117,13 @@ Live check:
 - A split going ex that day falls back to today's behaviour.
 - The card's P&L / weight stay at the older close.
 - A guarded breach suppresses the name's de-risk trim / EXIT (the reviewer confirms).
+
+## Review round 1 (Opus reviewer claude-opus-5-5, 2026-12-16): FIX-FIRST
+
+**Blocking:** a name already breached on the older close (gap <= 0) never consults the guard, but `check_behind` still fetched for it and could return USED. The footer and failure line then said "stop checked on Finnhub's $235.00" beside an alert judged on the $231.00 older close. **Fix:** `check_behind` reads the row's gap first: gap <= 0 → NOT_USED `breached_on_older_close`, gap unreadable → UNCHECKED `no_gap`. Neither fetches, and today's text stays exactly as it was. Also fixed: the conftest fixture imports the modules before patching; "Finnhub's quote couldn't be read"; the plural "those Finnhub prices"; the footer says "exit and risk-off checks".
+
+**Named residuals (not built):**
+- **Rolled-branch mislabel (unconfirmed):** if Finnhub moves `t` into today's pre-market while `pc` is still the close of the session before M, the guard would label that close as M's. It equals the history close, which is above the stop, so it can't create a false alert, only a mislabelled footer. The 08:00 probe settles it.
+- **Folded card loses the note:** a guarded WATCH_CLOSE stop folded into a deterioration EXIT loses the guard's note; the EXIT card keeps the generic (true) note.
+- **Rate-limit cooldown ignored:** `orchestrator.live_provider` ignores Finnhub's cooldown. On a lag morning that's at most 7 × 10 s, inside the 60/min budget, with no effect on a normal morning.
+- **Owner call (logged, not built):** BehindCloseRecoveredBreach in the register.

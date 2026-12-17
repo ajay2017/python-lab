@@ -367,6 +367,16 @@ def _live_price_providers() -> list:
     return [p for p in _chain_for(C.DATA_LIVE_PRICE_ORDER) if p.supports(CAP_LIVE_PRICE)]
 
 
+def live_provider(name: str):
+    """The configured live-price provider called `name` (e.g. "finnhub"), or None when it
+    is not in DATA_LIVE_PRICE_ORDER, has no key, or doesn't serve live prices. A lookup
+    only: no failover, no cooldown test, no call. Never raises."""
+    try:
+        return next((p for p in _live_price_providers() if p.name == name), None)
+    except Exception:
+        return None
+
+
 def _failing_now(name: str) -> bool:
     """True when source `name` is failing NOW: in its rate-limit cooldown, or
     "red" with a live error streak (consec_err > 0). api_health "red" alone is a
