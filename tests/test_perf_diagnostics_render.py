@@ -34,6 +34,7 @@ def test_bar_colours_are_keyed_on_category_not_a_threshold():
     mapping = {k.value: v.value for k, v in zip(d.keys, d.values)}
     assert mapping == {
         "Alpha Generator": "#00C851", "Sector Rider": "#ffbb33",
+        "Sector Not Compared": "#60a5fa",
         "Alpha Destroyer": "#ff4444", "In Line": "#888888",
     }
 

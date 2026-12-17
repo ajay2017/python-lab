@@ -185,6 +185,9 @@ DAY_INDEPENDENT = frozenset({
     # honest; popping the list would make 14 pages print "No news found for current
     # holdings." for a check that never ran (Opus C3 confirming-round NB1).
     "_sidebar_news",
+    # M2 C2: 📈 Analysis's news for the analysed ticker(s), not a Home build; each
+    # headline shows its own age.
+    "_analysis_news",
 })
 
 
@@ -354,15 +357,24 @@ def summary_green_heading(state):
     return "Not re-checked" if state == "stale" else "Not checked"
 
 
-def diversification_green_line(cache_state):
+def diversification_green_line(cache_state, memo_state):
     """📡 Signals' Diversification tab green ("No major diversification gaps") reads
-    `_div_recs_cache`; `cache_state` is `coord_freshness.classify` for that key. None when
-    FRESH (the green may render). STALE says it was last checked before the holdings
-    changed; ABSENT and any unknown value read the "not checked" line (nothing is known
-    to have been checked, so "before your holdings changed" would overclaim)."""
-    if cache_state == coord_freshness.FRESH:
+    `_div_recs_cache`; `cache_state` is `coord_freshness.classify` for that key and
+    `memo_state` is `memo_state()`'s value for Home's Brief memo (M2 C4 DivGreenOvernight:
+    the epoch-based stamp alone stays FRESH overnight, so yesterday's green survived). The
+    verdict is `summary_green_state(memo_state, cache_state)`: None for "fresh" (a memo built
+    today at the current epoch AND a FRESH stamp: the green may render); the "last checked
+    before your holdings changed" line for "stale"; the "not checked" line for everything
+    else (no memo, a memo from another day, no stamp, an unknown value), since nothing is
+    known to have been checked today. A cache that was never stamped (ABSENT, or an
+    unknown value) reads "not checked" even over a "book_changed" memo: nothing says it
+    was checked before the change."""
+    if cache_state not in (coord_freshness.FRESH, coord_freshness.STALE):
+        return _SUMMARY_UNCHECKED_LINE
+    state = summary_green_state(memo_state, cache_state)
+    if state == "fresh":
         return None
-    if cache_state == coord_freshness.STALE:
+    if state == "stale":
         return ("Diversification was last checked before your holdings changed; "
                 "open Home to re-check.")
     return _SUMMARY_UNCHECKED_LINE

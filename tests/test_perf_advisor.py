@@ -200,12 +200,13 @@ def test_compute_attribution_category_sector_rider_when_alpha_spy_high_but_secto
     assert result.iloc[0]["Category"] == "Sector Rider"
 
 
-def test_compute_attribution_category_sector_rider_when_no_sector_data():
+def test_compute_attribution_category_sector_not_compared_when_no_sector_data():
     spy_df = _closes([100] * 6)
     held_data = {"AAA": {"df": _closes([100, 100, 100, 100, 100, 110])}}
     port_df = pd.DataFrame([_port_row("AAA", 20, 5000)])
     result = pa.compute_attribution(port_df, held_data, spy_df, 5)  # no sector_etf_rets
-    assert result.iloc[0]["Category"] == "Sector Rider"
+    assert result.iloc[0]["Category"] == "Sector Not Compared"
+    assert result.iloc[0]["Category"] == pa.CAT_SECTOR_NOT_COMPARED
     assert result.iloc[0]["Alpha vs Sector (%)"] is None
 
 
@@ -316,6 +317,44 @@ def test_build_perf_recommendations_sector_rider_title_omits_sector_when_alpha_s
     assert "Sector Tailwind" in recs[0]["title"]
 
 
+def test_build_perf_recommendations_sector_not_compared_card():
+    attr_df = pd.DataFrame([_attr_row(category="Sector Not Compared", alpha_sec=None, sect_ret=None)])
+    recs = pa.build_perf_recommendations(attr_df, 100000)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["type"] == "sector_not_compared"
+    assert r["priority"] == "MONITOR"
+    assert r["title"] == "AAA — Beat SPY by +10.0%; sector fund not compared"
+    assert r["metrics"]["vs XLK"] == "—"
+    assert "XLK" in r["problem"] and "couldn't be read" in r["problem"]
+    assert r["expected_outcome"] == "" and r["institutional_lens"] == ""
+
+
+def test_sector_not_compared_card_makes_no_unmeasured_sector_claim():
+    attr_df = pd.DataFrame([_attr_row(category="Sector Not Compared", alpha_sec=None, sect_ret=None)])
+    r = pa.build_perf_recommendations(attr_df, 100000)[0]
+    text = " ".join(str(v) for k, v in r.items() if k != "metrics").lower()
+    text += " ".join(r["metrics"].values()).lower()
+    assert "sector momentum" in text  # only inside the "can't say whether" disclaimer
+    assert "primarily sector momentum" not in text
+    assert "outperforming the market" not in text
+    assert "riding that wave" not in text
+
+
+def test_frame_none_becomes_nan_and_card_shows_dash_not_zero():
+    # pd.DataFrame turns a None in a float column into NaN: the card must read
+    # it as unmeasured, never as a measured 0.0 ("+0.0%").
+    rows = [_attr_row(ticker="AAA", category="Sector Rider", alpha_sec=None, sect_ret=None),
+            _attr_row(ticker="BBB", category="Alpha Generator", alpha_sec=8.0, sect_ret=2.0)]
+    attr_df = pd.DataFrame(rows)
+    assert attr_df["Alpha vs Sector (%)"].isna().iloc[0]
+    recs = {r["ticker"]: r for r in pa.build_perf_recommendations(attr_df, 100000)}
+    assert recs["AAA"]["metrics"]["vs XLK"] == "—"
+    assert "0.0%" not in recs["AAA"]["metrics"]["vs XLK"]
+    assert "Sector Tailwind" in recs["AAA"]["title"]
+    assert recs["BBB"]["metrics"]["vs XLK"] == "+8.0%"
+
+
 def test_build_perf_recommendations_alpha_destroyer_high_priority_below_neg15():
     attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-16.0, alpha_sec=-14.0)])
     recs = pa.build_perf_recommendations(attr_df, 100000)
@@ -359,11 +398,12 @@ def test_build_perf_recommendations_sort_order_high_medium_monitor_ok():
     attr_df = pd.DataFrame([
         _attr_row(ticker="OK1", category="Alpha Generator"),
         _attr_row(ticker="MON1", category="Sector Rider", alpha_sec=1.0),
+        _attr_row(ticker="MON2", category="Sector Not Compared", alpha_sec=None),
         _attr_row(ticker="MED1", category="Alpha Destroyer", alpha_spy=-10.0, score=65.0),
         _attr_row(ticker="HIGH1", category="Alpha Destroyer", alpha_spy=-20.0, score=65.0),
     ])
     recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert [r["ticker"] for r in recs] == ["HIGH1", "MED1", "MON1", "OK1"]
+    assert [r["ticker"] for r in recs] == ["HIGH1", "MED1", "MON1", "MON2", "OK1"]
 
 
 def test_build_perf_recommendations_metrics_include_dollar_impact():
@@ -506,8 +546,22 @@ def test_alpha_exactly_at_band_with_sector_close_is_sector_rider():
     assert _band_row(PERF_ALPHA_BAND_PCT, PERF_ALPHA_BAND_PCT - 1.0)["Category"] == "Sector Rider"
 
 
-def test_alpha_at_band_with_sector_missing_is_sector_rider():
-    assert _band_row(PERF_ALPHA_BAND_PCT, None)["Category"] == "Sector Rider"
+def test_alpha_at_band_with_sector_missing_is_sector_not_compared():
+    assert _band_row(PERF_ALPHA_BAND_PCT, None)["Category"] == "Sector Not Compared"
+
+
+def test_alpha_at_band_with_measured_sector_gap_just_under_3_is_sector_rider():
+    # alpha_sec = band - (band - 2.5) = 2.5 < 3 -> Sector Rider (unchanged)
+    assert _band_row(PERF_ALPHA_BAND_PCT, PERF_ALPHA_BAND_PCT - 2.5)["Category"] == "Sector Rider"
+
+
+def test_alpha_at_band_with_measured_sector_gap_of_3_is_alpha_generator():
+    assert _band_row(PERF_ALPHA_BAND_PCT, PERF_ALPHA_BAND_PCT - 3.0)["Category"] == "Alpha Generator"
+
+
+def test_alpha_below_band_with_sector_missing_keeps_other_categories():
+    assert _band_row(-PERF_ALPHA_BAND_PCT, None)["Category"] == "Alpha Destroyer"
+    assert _band_row(0.5, None)["Category"] == "In Line"
 
 
 def test_alpha_exactly_minus_band_is_alpha_destroyer():

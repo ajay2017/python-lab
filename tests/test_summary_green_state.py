@@ -52,17 +52,53 @@ def test_green_lines():
     assert hc.summary_green_line(None) == hc.summary_green_line("unchecked")
 
 
+_DIV_STALE_LINE = ("Diversification was last checked before your holdings changed; "
+                   "open Home to re-check.")
+_UNCHECKED_LINE = "Not checked against today's Home build; open Home."
+
+
 def test_diversification_line_only_when_not_fresh():
-    assert hc.diversification_green_line(FRESH) is None
-    assert hc.diversification_green_line(STALE) == (
-        "Diversification was last checked before your holdings changed; "
-        "open Home to re-check.")
+    assert hc.diversification_green_line(FRESH, "current") is None
+    assert hc.diversification_green_line(STALE, "current") == _DIV_STALE_LINE
 
 
 @pytest.mark.parametrize("state", [ABSENT, None, "garbage"])
 def test_diversification_absent_or_unknown_reads_not_checked(state):
-    assert hc.diversification_green_line(state) == (
-        "Not checked against today's Home build; open Home.")
+    assert hc.diversification_green_line(state, "current") == _UNCHECKED_LINE
+
+
+# M2 C4 DivGreenOvernight: a FRESH stamp alone is not enough; the Brief memo must be
+# built today at the current epoch (the epoch-based stamp stays FRESH overnight).
+@pytest.mark.parametrize("memo", ["other_day", "absent", None, "garbage"])
+def test_diversification_fresh_stamp_over_a_memo_not_from_today_is_unchecked(memo):
+    assert hc.diversification_green_line(FRESH, memo) == _UNCHECKED_LINE
+
+
+def test_diversification_fresh_stamp_over_a_book_changed_memo_is_stale():
+    assert hc.diversification_green_line(FRESH, "book_changed") == _DIV_STALE_LINE
+
+
+@pytest.mark.parametrize("state", [ABSENT, None, "garbage"])
+def test_diversification_never_stamped_over_book_changed_is_not_checked(state):
+    # Nothing says it was checked before the change, so "last checked before your
+    # holdings changed" would overclaim.
+    assert hc.diversification_green_line(state, "book_changed") == _UNCHECKED_LINE
+
+
+def test_diversification_stale_stamp_is_stale_whatever_the_memo():
+    assert hc.diversification_green_line(STALE, "current") == _DIV_STALE_LINE
+    assert hc.diversification_green_line(STALE, "other_day") == _DIV_STALE_LINE
+
+
+def test_diversification_green_only_for_fresh_stamp_and_current_memo():
+    assert hc.diversification_green_line(FRESH, "current") is None
+
+
+def test_diversification_line_has_no_default_memo_state():
+    import inspect
+    params = inspect.signature(hc.diversification_green_line).parameters
+    assert list(params) == ["cache_state", "memo_state"]
+    assert all(p.default is inspect.Parameter.empty for p in params.values())
 
 
 def test_green_heading_only_says_re_checked_for_stale():

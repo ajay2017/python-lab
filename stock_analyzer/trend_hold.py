@@ -345,6 +345,42 @@ def flat_held_note(trend_state) -> "str | None":
     return None
 
 
+# M2 C8 (TrendHeldGateListsHidden): Grow Today's held-by-another-gate buckets, the inputs of
+# the lists `app._render_grow_held_lists` draws. `apply_to_grow` leaves every one of them
+# untouched; a trend-hold day's early return used to skip the lists, so those names showed
+# nowhere (and the "leads" list dropped them as "shown elsewhere").
+HELD_LIST_KEYS = (
+    "entry_held_adds", "card_blocked_adds", "cooldown_adds", "deterioration_blocked_adds",
+    "concentration_blocked_adds", "room_blocked_adds", "cluster_blocked_adds",
+    "pair_blocked_adds", "sector_blocked_adds", "sector_blocked_picks",
+    "beta_blocked_picks", "beta_blocked_adds", "beta_unknown_picks", "fit_unpriced_picks",
+    "earnings_unknown_picks", "sector_unknown_picks", "risk_blocked_adds",
+    "macro_blocked_picks", "etf_screened_out", "composite_skipped", "news_skipped",
+    "earnings_waiting",
+)
+
+
+def held_lists_caption(grow) -> "str | None":
+    """The one line over Grow Today's held-by-another-gate lists on a trend-hold day (display
+    only). None unless the day's own hold is the S&P 500 trend (``entry_hold.check``
+    ``trend`` / ``trend_unread``, a full-evaluation day: any other hold returns early with
+    every bucket empty) AND at least one ``HELD_LIST_KEYS`` bucket holds a name. Context,
+    not a call: it says no new buys are made while the trend holds."""
+    if not isinstance(grow, dict):
+        return None
+    eh = grow.get("entry_hold")
+    check = eh.get("check") if isinstance(eh, dict) else None
+    if check == CHECK_TREND:
+        tail = "no new buys while the S&P 500 trend hold is on"
+    elif check == CHECK_UNREAD:
+        tail = "no new buys while the S&P 500 trend can't be read"
+    else:
+        return None
+    if not any(isinstance(grow.get(k), list) and grow.get(k) for k in HELD_LIST_KEYS):
+        return None
+    return f"Also held today by other checks (context only: {tail}):"
+
+
 def _lst(v) -> list:
     return v if isinstance(v, list) else []
 

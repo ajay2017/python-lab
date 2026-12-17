@@ -78,6 +78,7 @@ def test_partial_note_names_sectors_and_has_no_dollar_sign():
     t = attribution_partial_note(["Energy", "Financials"])
     assert t.startswith("Sector fund prices for Energy, Financials couldn't be read")
     assert "Alpha vs Sector is blank" in t
+    assert "one that would be is shown as Sector Not Compared this time" in t
     assert "$" not in t
 
 

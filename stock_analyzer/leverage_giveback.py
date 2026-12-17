@@ -539,8 +539,8 @@ def disclosure_lines(result: dict, money_fmt) -> list:
 
     if state == "offline":
         return [("caption",
-            "📐 Settled account history couldn't be loaded this session, so the "
-            "leverage-vs-equity read was not evaluated.")]
+            "📐 Settled account history couldn't be loaded or checked against the trade "
+            "journal this session, so the leverage-vs-equity read was not evaluated.")]
 
     if state == "insufficient_history":
         return [("caption",

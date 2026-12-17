@@ -84,7 +84,8 @@ from stock_analyzer import earnings_intel as _earn_intel
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation, sort_key_for_action
 from stock_analyzer.trade_analytics import build_full_analytics
 from stock_analyzer.stress_test import (
-    SCENARIOS, run_scenario, run_all_scenarios,
+    SCENARIOS, run_scenario, run_all_scenarios, beta_fallback_note,
+    collect_beta_fallbacks,
     HISTORICAL_WINDOWS, fetch_historical_drawdowns,
     fetch_stress_window_returns, validate_custom_stress_range, stress_cache_key,
     _EARLIEST_STRESS_START,
@@ -138,6 +139,7 @@ from stock_analyzer import report_display as _rdisp   # not `_rd`: app.py reuses
 from stock_analyzer.constants import SNAPTRADE_BALANCE_STALE_HOURS
 from stock_analyzer import broker_frame_view as _broker_frame_view
 from stock_analyzer import home_dock
+from stock_analyzer.providers.yfinance_provider import INDEX_SHORTS as _INDEX_SHORTS   # M2 C1: the tiles the Markets tab expects
 from stock_analyzer import home_dock_digest
 from stock_analyzer import home_currency   # R3 CostOnlySig: the Brief memo signature's holdings term carries Avg Cost + Asset Type
 from stock_analyzer import market_trend
@@ -1710,21 +1712,25 @@ def _fmt_action(action: dict) -> tuple[str, str, str]:
     return (_HOME_CALM, "—", "—")
 
 
-def _render_holdings_table(port_df) -> None:
+def _render_holdings_table(port_df, show_xc_note: bool = True) -> None:
     """Full-position Holdings table — Ticker/Shares/Price/Value/Day Δ%/Total
     Δ%/Weight, tabular-nums, gain/loss colored. Shared by Home and the
     Summary page so both render the identical table from one place. Day Δ%
     joins `_live_prices` (published by the price-strip fragment) since it is
     NOT a column on `port_df`; a missing/stale quote renders "—" rather than
-    a fabricated 0.00%."""
+    a fabricated 0.00%. `show_xc_note=False` drops the "not cross-checked"
+    caption where the same page already says it (🧾 Summary, M2 C3)."""
     st.subheader(f"💼 Holdings ({len(port_df)})")
     _live_px = st.session_state.get("_live_prices") or {}
     # Published by Home's price cross-check (see Day Shock's own hoisted
     # compute) — a ticker here has a prev_close currently failing strict
     # validation, so its change_pct may misattribute an earlier session's
-    # move to today. Absent (Home hasn't run this session) means no
-    # exclusion, matching every other reader of this same session_state key.
-    _hxc_bad = st.session_state.get("_xc_bad_prev_tickers") or set()
+    # move to today. None (Home hasn't run this session, or its check failed /
+    # was paused) means nothing is excluded, and a caption below says the day
+    # moves were not cross-checked (M2 C3).
+    _hxc_raw    = _get_or_offline(st.session_state, "_xc_bad_prev_tickers")
+    _hxc_unread = _hxc_raw is None
+    _hxc_bad    = set() if _hxc_raw is None else _hxc_raw
     # 2026-09-24 app review D1 (Tier 1 — generic disclosure only, no
     # specific-tier claim; see position_lifecycle.py's own module docstring
     # for why age=None never yields "settling", so a missing/offline
@@ -1791,6 +1797,8 @@ def _render_holdings_table(port_df) -> None:
         + "</tbody></table></div>",
         unsafe_allow_html=True,
     )
+    if _hxc_unread and show_xc_note:
+        st.caption(home_dock.XC_UNREAD_NOTE)
     if _hold_settling_n > 0:
         st.caption(
             f"🌱 **{_hold_settling_n} position(s) settling** (held < {POSITION_SETTLING_DAYS} days). "
@@ -3707,11 +3715,19 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         _bump_coord_epoch()
 
 
-def _fill_news_slot(slot, items: list) -> None:
-    """Render curated news items into a sidebar container slot."""
+def _fill_news_slot(slot, items: list | None,
+                    empty_text: str = "No news found for current holdings.") -> None:
+    """Render curated news items into a sidebar container slot.
+
+    M2 C2 (NewsSlotColdAllClear): ``items`` None = Home hasn't loaded the held news
+    this session (a published/absent cache, not "checked, none"); only an empty
+    list reads as "no news". ``empty_text`` lets 📈 Analysis say its own scope."""
     with slot:
+        if items is None:
+            st.caption("Holdings news not loaded this session — open 🏠 Home to load it.")
+            return
         if not items:
-            st.caption("No news found for current holdings.")
+            st.caption(empty_text)
             return
         for _ni in items[:10]:
             _clr  = "#00b300" if _ni["label"] == "Positive" else (
@@ -5777,7 +5793,12 @@ def _index_strip(trend_lines: dict | None = None, trend_note: str = ""):
         print(f"[index_strip] market indices unavailable: {type(_ix_err).__name__}: {_ix_err}")
         st.caption("Market indices unavailable — retrying every minute.")
         return
+    # M2 C1 (IndexTileVanishes): a tile the provider dropped (no usable last close) is
+    # named, never silently omitted. Pure text from home_dock; no download here.
+    _miss_note = home_dock.missing_index_note(indices, _INDEX_SHORTS, trend_lines)
     if not indices:
+        if _miss_note:
+            st.caption(_miss_note)
         return
     tiles = ""
     for idx in indices:
@@ -5828,6 +5849,8 @@ def _index_strip(trend_lines: dict | None = None, trend_note: str = ""):
         f"{foot}</div>",
         unsafe_allow_html=True,
     )
+    if _miss_note:   # a plain caption (not folded into the HTML above, which is baselined as-is)
+        st.caption(_miss_note)
 
 
 # ── Dock 📈 Markets tab: trend lines, chips, and the full-table dialog ────────
@@ -5945,7 +5968,10 @@ def _price_strip(tickers: list[str]):
     # behind post-weekend), so show an honest "unverified" instead of a
     # specific number that may be misattributing an earlier session's move
     # to today — same principle as the chg-is-None case just below.
-    _xc_bad_prev = st.session_state.get("_xc_bad_prev_tickers") or set()
+    # None = Home's check didn't read (or hasn't run): nothing excluded, and the
+    # footer says so (M2 C3).
+    _xc_bad_raw  = _get_or_offline(st.session_state, "_xc_bad_prev_tickers")
+    _xc_bad_prev = set() if _xc_bad_raw is None else _xc_bad_raw
     price_cols = st.columns(len(live))
     for col, (t, lp) in zip(price_cols, live.items()):
         chg   = lp.get("change_pct")
@@ -5984,6 +6010,7 @@ def _price_strip(tickers: list[str]):
         f"Prices: **{_src_str}** · "
         f"{list(live.values())[0]['fetched_at']} · "
         f"{mkt['label']} · {refresh_note}"
+        + (f" · {home_dock.XC_UNREAD_NOTE}" if _xc_bad_raw is None else "")
     )
     st.divider()
 
@@ -7139,20 +7166,20 @@ if page == "🏠 Home":
                 _rs_status = None
         _rs_status_live = _rs_status
         # The FINAL held list (rescored when the LLM ran) for the Daily Brief
-        # (B-M7). A dedicated key, not _sidebar_news: 🔍 Market Scanner
-        # overwrites that one with scanner news.
+        # (B-M7). A dedicated key, not _sidebar_news: that one is the capped,
+        # deduped sidebar list (Home is its only writer since M2 C2).
         st.session_state["_brief_held_news"] = _brief_news
         st.session_state["_brief_news_rescore_status"] = _rs_status
     else:
+        # No holdings: checked, no held news (so a no-holdings book doesn't read
+        # "not loaded"; M2 C2 NewsSlotColdAllClear). Holdings exist but every
+        # bundle failed to load (held_data empty): NOT a check -- leave
+        # _sidebar_news untouched so earlier headlines keep their own age and a
+        # cold session stays absent ("not loaded").
+        if not held_tickers:
+            st.session_state["_sidebar_news"] = []
         st.session_state.pop("_brief_held_news", None)
         st.session_state.pop("_brief_news_rescore_status", None)
-
-    # ── Live price strip: the `_price_strip` fragment is defined at module level
-    # (before the dock, so every page's Live Prices tab can use it) and called
-    # here, inside Home's Live Prices pane. ──
-    with _dock_pane_prices:
-        st.caption(f"{len(held_tickers)} position{'s' if len(held_tickers) != 1 else ''}")
-        _price_strip(held_tickers)
 
     # ── Price cross-check, computed early (2026-08-31) ────────────────────────
     # Hoisted ahead of Day Shock / the price strip so both can exclude a ticker
@@ -7174,7 +7201,25 @@ if page == "🏠 Home":
     if _xc_unread:
         _xc = {}
     _xc_bad_prev_tickers = {t for t, r in _xc.items() if r.get("prev_ok") is False}
-    st.session_state["_xc_bad_prev_tickers"] = _xc_bad_prev_tickers
+    # M2 C3 (XcUnreadReadsClean): the PUBLISHED set is None when the check did not read
+    # (failed, or paused with names held), so the readers can say "not cross-checked";
+    # a set (empty = checked, none bad) otherwise. Home's own uses below keep the
+    # local set, unchanged.
+    st.session_state["_xc_bad_prev_tickers"] = (
+        None if (_xc_unread or (bool(held_tickers) and bool(_xc_validator_down)))
+        else _xc_bad_prev_tickers
+    )
+
+    # ── Live price strip: the `_price_strip` fragment is defined at module level
+    # (before the dock, so every page's Live Prices tab can use it) and called
+    # here, inside Home's Live Prices pane. Called AFTER the cross-check publish
+    # above (M2 C3) so a cold first Home run does not show the strip's "not
+    # cross-checked" note for a check that ran in this same script run; it still
+    # runs BEFORE Day Shock, which reads the `_live_prices` the strip writes. The
+    # pane is a container created earlier, so its on-screen position is unchanged. ──
+    with _dock_pane_prices:
+        st.caption(f"{len(held_tickers)} position{'s' if len(held_tickers) != 1 else ''}")
+        _price_strip(held_tickers)
 
     # ── Day Shock awareness banner — AWARENESS ONLY, never gates ──────────────
     # A single-day move can happen well above the 50-day trend line, where
@@ -11001,13 +11046,16 @@ if page == "🏠 Home":
                         except Exception:
                             _pms_regime = None
 
+                        # M2 C2: Home's held-news list; None (not loaded this session)
+                        # contributes no headlines.
+                        _pms_news = _get_or_offline(st.session_state, "_sidebar_news")
                         _pms_inputs = pms_assemble_inputs(
                             premarket_brief = _pm,
                             regime          = _pms_regime,
                             port_df         = port_df,
                             news_headlines  = [
                                 n.get("headline", "")
-                                for n in st.session_state.get("_sidebar_news", [])[:5]
+                                for n in ([] if _pms_news is None else _pms_news)[:5]
                                 if n.get("headline")
                             ],
                         )
@@ -12066,6 +12114,677 @@ if page == "🏠 Home":
                         st.session_state["_analysis_ticker"] = _hc_tk
                         st.rerun()
 
+    def _render_grow_held_lists(grow: dict, tone: str, *, bud_called: bool, sector_unknown,
+                                macro_blocked, comp_skipped, news_skipped, earnings_waiting,
+                                context_only: bool):
+        """The held-by-another-gate lists of Grow Today (entry-held / card-blocked / cooldown /
+        deterioration / single-name / room / cluster / pair / sector / beta / macro / ETF /
+        composite / Skip / earnings), moved verbatim out of `_render_grow_today` (M2 C8,
+        TrendHeldGateListsHidden) so the S&P 500 trend-hold path can draw them too.
+
+        ``context_only`` False is the buying-day path (today's output, unchanged). True is the
+        trend-hold path: one `trend_hold.held_lists_caption` line first (it returns None, and
+        nothing is drawn, unless a held bucket has a name), then the same blocks; the risk
+        footer (a dollar figure over the sized setups) is not drawn. Every other block names
+        the held names and the reason, with at most a ▶ Analyze pointer; no share size, no
+        buy button. ``bud_called``: the budget cache's called state, for the risk footer.
+        ``sector_unknown`` / ``macro_blocked`` / ``comp_skipped`` / ``news_skipped`` /
+        ``earnings_waiting`` are `_render_grow_today`'s own reads of those buckets (it uses
+        them too), passed in so each key is read once."""
+        if context_only:
+            _ctx_cap = trend_hold.held_lists_caption(grow)
+            if _ctx_cap is None:
+                return
+            st.caption(_ctx_cap.replace("$", "\\$"))
+        blocked_adds  = grow.get("risk_blocked_adds", [])
+        conc_blocked  = grow.get("concentration_blocked_adds", [])
+        # G-31 (S-D) -- adds with no room left under the whole-position caps.
+        # Same "list in every return path" contract as conc_blocked above.
+        room_blocked  = grow.get("room_blocked_adds", [])
+        # Beta-gate C2 (G-06 on Grow Today): lists on every return path of a fresh
+        # build; a key missing from a legacy cached brief is "not computed" and
+        # renders nothing.
+        beta_blocked  = (list(grow.get("beta_blocked_picks", []))
+                         + list(grow.get("beta_blocked_adds", [])))
+        beta_unknown_picks = list(grow.get("beta_unknown_picks", []))
+        # buy-check C5: a pick held because a holding in its sector couldn't be priced
+        # (sector_unpriced); the key is absent from a legacy cached brief = nothing.
+        fit_unpriced_picks = list(grow.get("fit_unpriced_picks", []))
+        # buy-check C3b: a pick held because its next earnings date couldn't be
+        # confirmed; the key is absent from a legacy cached brief = nothing.
+        earnings_unknown_picks = list(grow.get("earnings_unknown_picks", []))
+        sector_blocked = (grow.get("sector_blocked_adds", []) or []) + (grow.get("sector_blocked_picks", []) or [])
+        # (sector_unknown, D1 "couldn't check", is read by the caller and passed in.)
+        cooldown_adds = grow.get("cooldown_adds", [])
+        deterioration_blocked = grow.get("deterioration_blocked_adds", [])
+        # G-25 (docs/plans/cluster-add-gate.md) — never None from _grow_today
+        # (defaults to [] in every return path, including the bear-day early
+        # return), so the plain two-arg default is safe here.
+        cluster_blocked = grow.get("cluster_blocked_adds", [])
+        # Distinct from "checked, nothing blocked" — D4 fail-open: baseline
+        # data was unavailable this render, so the gate couldn't run at all.
+        cluster_gate_checked = grow.get("cluster_gate_checked", False)
+        # G-26 (owner decisions 2026-10-08) — same "never None, defaults to
+        # [] in every return path" contract as cluster_blocked_adds above.
+        pair_blocked = grow.get("pair_blocked_adds", [])
+        pair_gate_checked = grow.get("pair_gate_checked", False)
+        # Disclosure-only G-25/G-26 follow-on — None (couldn't check) vs []
+        # (checked, nothing missing) vs a populated list are distinct; never
+        # `or []` here, that would collapse the "couldn't check" sentinel.
+        _corr_unchecked_grow = grow.get("corr_unchecked")
+        # Chunk 7: adds held by the shared entry check / paused by a card today.
+        # A key missing from a legacy cached brief is "not computed" -> render
+        # nothing (never read as an explanation).
+        entry_held_adds   = grow.get("entry_held_adds")
+        card_blocked_adds = grow.get("card_blocked_adds")
+        # ETF new-pick screen-outs (ETF-support Phase 2b) — never None from
+        # _grow_today (defaults to [] in every return path), so the plain
+        # two-arg default is safe here, same as sector_unknown above.
+        etf_screened = grow.get("etf_screened_out", [])
+
+        # Chunk 7: adds held by the shared entry check (stale data / negative
+        # news / earnings). Always open -- a held add must say why.
+        # CorrYoung C4: a row with check == "corr_unmeasured" (the correlation
+        # couldn't be measured, never a finding) sits under its own heading, and
+        # its reason / clears_when are phrased as full sentences, so the renderer's
+        # own "." and "Clears when:" are not doubled.
+        if isinstance(entry_held_adds, list) and entry_held_adds:
+            _eh_rows = []
+            _eh_corr_rows = []
+            _eh_beta_rows = []
+            _eh_fit_rows = []
+            for _eh in entry_held_adds:
+                _eh_tk = str(_eh.get("ticker", "")).strip()
+                if not _eh_tk:
+                    continue
+                _eh_reason = str(_eh.get("reason") or "entry check")
+                if _eh_reason.endswith("."):
+                    _eh_reason = _eh_reason[:-1]
+                _eh_line = (
+                    f"{_eh_tk} — would qualify as an add; held: {_eh_reason}."
+                )
+                if _eh.get("clears_when"):
+                    _eh_cw = str(_eh["clears_when"]).rstrip(".")
+                    if _eh_cw.startswith("when "):
+                        _eh_cw = _eh_cw[len("when "):]
+                    _eh_line += f" Clears when: {_eh_cw}."
+                _eh_others = [
+                    str(_h.get("reason")) for _h in ([] if _eh.get("holds") is None else _eh["holds"])[1:]
+                    if isinstance(_h, dict) and _h.get("reason")
+                ]
+                if _eh_others:
+                    _eh_line += " Also: " + "; ".join(_eh_others) + "."
+                if _eh.get("check") == "corr_unmeasured":
+                    _eh_corr_rows.append((_eh_tk, _eh_line))
+                elif _eh.get("check") == "beta_unknown":
+                    # Beta-gate C2: the reason is a full sentence that already says
+                    # "Add held — …" and clears_when reads "at the next …", so the
+                    # generic wrappers above would double up; reword this row.
+                    _eh_bu_reason = str(_eh.get("reason") or "").strip()
+                    if _eh_bu_reason.startswith("Add held — "):
+                        _eh_bu_reason = _eh_bu_reason[len("Add held — "):]
+                    _eh_bu_line = _eh_tk + " — would qualify as an add, but " + _eh_bu_reason
+                    if _eh.get("clears_when"):
+                        _eh_bu_line += f" Clears {str(_eh['clears_when']).rstrip('.')}."
+                    _eh_beta_rows.append((_eh_tk, _eh_bu_line))
+                elif _eh.get("check") == sector_unpriced.CHECK:
+                    # buy-check C5: the reason is a full sentence naming the unpriced
+                    # holding; the generic "held: …" wrapper would read "an entry
+                    # check held it", so this row has its own heading and wording.
+                    _eh_fu_line = (
+                        f"{_eh_tk} — would qualify as an add, but "
+                        f"{str(_eh.get('reason') or '').strip().rstrip('.')}."
+                    )
+                    if _eh.get("clears_when"):
+                        _eh_fu_line += f" Clears when {str(_eh['clears_when']).rstrip('.')}."
+                    _eh_fit_rows.append((_eh_tk, _eh_fu_line))
+                else:
+                    _eh_rows.append((_eh_tk, _eh_line))
+            for _eh_head, _eh_group in (
+                ("📰 Adds held — entry check", _eh_rows),
+                ("🔗 Adds held — correlation couldn't be measured", _eh_corr_rows),
+                ("⏸ Adds held — beta couldn't be checked", _eh_beta_rows),
+                ("⏸ Adds held — sector weight incomplete", _eh_fit_rows),
+            ):
+                if not _eh_group:
+                    continue
+                st.markdown(
+                    "<div style='background:#1c1917;border-left:3px solid #f59e0b;"
+                    "border-radius:6px;padding:8px 14px;margin:8px 0'>"
+                    "<div style='color:#fbbf24;font-weight:700;font-size:0.84em'>"
+                    f"{_safe_html(_eh_head)} ({_safe_html(str(len(_eh_group)))})</div></div>",
+                    unsafe_allow_html=True,
+                )
+                for _eh_tk, _eh_line in _eh_group:
+                    st.caption(_eh_line.replace("$", chr(92) + "$"))
+                for _eh_i in range(0, len(_eh_group), 4):
+                    _eh_chunk = _eh_group[_eh_i:_eh_i + 4]
+                    _eh_cols = st.columns(len(_eh_chunk))
+                    for _eh_col, (_eh_tk, _eh_line) in zip(_eh_cols, _eh_chunk):
+                        if _eh_col.button(f"▶ Analyze {_eh_tk}", key=f"_db_grow_held_add_{_eh_tk}"):
+                            st.session_state["_pending_page"]    = "📈 Analysis"
+                            st.session_state["_analysis_ticker"] = _eh_tk
+                            st.rerun()
+        if isinstance(card_blocked_adds, list) and card_blocked_adds:
+            _cba = [
+                f"{str(_cb.get('ticker', '')).strip()} ({_cb.get('card_label') or 'Card'})"
+                for _cb in card_blocked_adds
+                if isinstance(_cb, dict) and str(_cb.get("ticker", "")).strip()
+            ]
+            if _cba:
+                st.caption(
+                    "Not suggested as adds — already have a call today: "
+                    + ", ".join(_cba)
+                )
+
+        # Post-add cooldown — you already acted on this add recently; the app
+        # is deliberately staying quiet so it doesn't read as day-trading.
+        if cooldown_adds:
+            _cd_rows = "".join(
+                f"<div style='color:#93c5fd;font-size:0.79em'>• <b>{b['ticker']}</b> "
+                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                f"{b.get('reason','recently added')}</div>"
+                for b in cooldown_adds[:4]
+            )
+            st.markdown(
+                "<div style='background:#0f172a;border:1px solid #475569;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#cbd5e1;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                "🌱 Add Paused — Recently Added (settling)</div>"
+                + _cd_rows
+                + "<div style='color:#94a3b8;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "You already acted on these — the trend's still intact, but adding again "
+                "this soon is churn, not conviction. They'll return to the add list after "
+                "the new shares settle (or if you trim and the thesis re-strengthens)."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+
+        # Early-deterioration WATCH suppressed an add — the name is below its trend
+        # MA / drawing down from its peak. The app won't nudge to grow a weakening
+        # position; it says why (previously this only annotated the add card, which
+        # read as contradictory). The list is EVERY held WATCH name (daily_briefing's
+        # pre-pass), not only Strong Buys, so the text must not claim a score
+        # (seen live 2026-10-23: "These still score Strong Buy" above a 64).
+        if deterioration_blocked:
+            _dt_rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
+                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                f"{b.get('reason','early deterioration watch')}</div>"
+                for b in deterioration_blocked[:4]
+            )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                "🟡 Add Suppressed — Early Deterioration Watch</div>"
+                + _dt_rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "These holdings are below their trend line and pulling back from recent "
+                "highs — an early deterioration Watch. "
+                "The app won't nudge you to add to a weakening position, whatever its "
+                "score; once the trend re-strengthens, the Watch lifts and they can "
+                "qualify for an add again."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+
+        # Single-name concentration ceiling suppressed an add — surface why
+        # so the user understands the position is capped, not signal-weak.
+        if conc_blocked:
+            _cn_rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
+                f"({b.get('weight',0):.1f}% weight · Score {b.get('score',0):.0f}) — "
+                f"{b.get('reason','position at single-name ceiling')}</div>"
+                for b in conc_blocked[:3]
+            )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                f"🔒 Add Suppressed — Single-Name Ceiling ({int(SINGLE_NAME_CEILING)}%)</div>"
+                + _cn_rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "These winners qualify on signal but already exceed the institutional "
+                "single-name ceiling. Adding more would concentrate idiosyncratic risk. "
+                "Trim back to target before considering further adds."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+
+        # G-31 (S-D): the cap applies to the WHOLE position, so a holding that
+        # already leaves < 1 share of room is listed here, never sized.
+        if room_blocked:
+            _rm_rows = []
+            for _rb in room_blocked:
+                _rb_tk = str(_rb.get("ticker", "")).strip()
+                if not _rb_tk:
+                    continue
+                _rm_rows.append((_rb_tk,
+                    f"{_rb_tk} ({float(_rb.get('existing_gross_pct') or 0.0):.1f}% of book · "
+                    f"Score {float(_rb.get('score') or 0.0):.0f}) — {_rb.get('reason', '')}"))
+            st.markdown(
+                "<div style='background:#1c1917;border-left:3px solid #f59e0b;"
+                "border-radius:6px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em'>"
+                f"🔒 Add Suppressed — Position Already at the Cap ({_safe_html(str(len(_rm_rows)))})</div></div>",
+                unsafe_allow_html=True,
+            )
+            for _rm_tk, _rm_line in _rm_rows:
+                st.caption(_rm_line.replace("$", chr(92) + "$"))
+            st.caption(
+                "These winners qualify on signal, but what you already hold leaves less than one "
+                f"share of room under the {int(SINGLE_NAME_CEILING)}%-of-book or "
+                f"{int(NET_CAPITAL_POSITION_CAP_PCT)}%-of-net-capital cap. "
+                "The cap applies to the whole position, not just the new shares. "
+                "Trim, or let the book grow, before adding."
+            )
+            _rm_tks = [_t for _t, _l in _rm_rows]
+            for _rm_i in range(0, len(_rm_tks), 4):
+                _rm_chunk = _rm_tks[_rm_i:_rm_i + 4]
+                _rm_cols = st.columns(len(_rm_chunk))
+                for _rm_col, _rm_tk in zip(_rm_cols, _rm_chunk):
+                    if _rm_col.button(f"▶ Analyze {_rm_tk}", key=f"_db_grow_room_add_{_rm_tk}"):
+                        st.session_state["_pending_page"]    = "📈 Analysis"
+                        st.session_state["_analysis_ticker"] = _rm_tk
+                        st.rerun()
+
+        # New correlation cluster (G-25) — a new pair ≥ CORR_HIGH_PAIRS_THRESHOLD
+        # formed since the last acknowledged Structural Scan. Purely a
+        # suppression — no trim/sell recommendation, and the hard concentration
+        # ceilings above are completely unaffected by this gate's own state.
+        if cluster_blocked:
+            _cb_rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
+                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                + ", ".join(
+                    f"{_safe_html(p)} ({c:+.2f})" for p, c in b.get("partners", [])
+                )
+                + f" vs last scan ({_safe_html(str(b.get('baseline_scan_date') or '—'))})</div>"
+                for b in cluster_blocked[:4]
+            )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                "🧬 Add Paused — New Correlation Cluster</div>"
+                + _cb_rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "These pairs crossed the correlation threshold since your last Structural Scan — "
+                "add-to-winner is paused until you review the cluster in 🧩 Intelligence → "
+                "🧬 Structural Scan. No trim is being recommended; existing concentration gates "
+                "are unaffected."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+        elif not cluster_gate_checked and tone != "bear":
+            st.caption(corr_add_unread.unchecked_caption("cluster", tone))
+
+        # Standing danger-tier correlated pair (G-26, owner decisions
+        # 2026-10-08) — UNLIKE G-25 above, this is NOT acknowledge/override-
+        # able: it persists for as long as the pair stays at
+        # CORR_DANGER_PAIRS_THRESHOLD and both names are held, independent of
+        # whether a PAIR_RISK trim card exists for it. Checked BEFORE G-25 in
+        # daily_briefing.py, so a pair that is both a new cluster pairing and
+        # already at danger tier only ever appears in THIS block, never above.
+        if pair_blocked:
+            # Name the PARTNER and its correlation, same as G-25's _cb_rows
+            # above. Without this the row reads "NVDA — the pair's trim call
+            # is on 📡 Signals & Advice" and never says which pair, leaving
+            # the owner no way to act on it (the add_block_map `partners`
+            # field was computed but unrendered — see memory
+            # feedback_computed_field_unrendered for this exact class).
+            _pb_rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
+                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                "paired with "
+                + ", ".join(
+                    f"{_safe_html(str(_p.get('partner','')))} ({_p.get('corr',0):+.2f})"
+                    for _p in pair_add_gate.partners_of(b)
+                    if isinstance(_p, dict)
+                )
+                + f" — {_safe_html(b.get('reason',''))}</div>"
+                for b in pair_blocked[:4]
+            )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                f"🔗 Add Paused — Standing Correlated Pair (≥{CORR_DANGER_PAIRS_THRESHOLD:.2f})</div>"
+                + _pb_rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "This pause stays in effect while the pair remains at danger-tier "
+                "correlation and both names are held — trimming the weaker name does "
+                "not lift it on its own. No trim is being recommended by this gate."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+            # Only offer the jump when a PAIR_RISK trim card actually exists
+            # on that page for one of these pairs. With every partner
+            # "not_named"/"unknown" the destination has nothing to show, and
+            # the button would send the owner somewhere to find a card the
+            # producer deliberately never emitted.
+            _pb_has_named = any(
+                isinstance(_p, dict) and _p.get("trim_call") == "named"
+                for b in pair_blocked
+                for _p in pair_add_gate.partners_of(b)
+            )
+            if _pb_has_named and st.button(
+                "→ 📡 Signals & Advice", key="_pair_gate_nav_btn", type="tertiary"
+            ):
+                st.session_state["_pair_jump_hint"] = True
+                st.session_state["_pending_page"] = "📡 Signals & Advice"
+                st.rerun()
+        elif not pair_gate_checked and tone != "bear":
+            st.caption(corr_add_unread.unchecked_caption("pair", tone))
+
+        # Disclosure-only G-25/G-26 follow-on (docs/plans/pair-add-gate.md) —
+        # the fail-open blind spot here is entirely PARTNER-SIDE: an
+        # unpriceable ticker can never be an add candidate itself, so the
+        # real gap is a priced, add-eligible holding whose PARTNER never
+        # entered the correlation matrix, letting its add proceed
+        # uncaptioned. This names the gap; it suppresses nothing. Bull-day
+        # gated since grow-today-owns-buys (2026-10-15): the former
+        # second add lane (which ran on every tone) is gone, so on a flat/bear
+        # day no add lane consults the correlation matrix and the caption would
+        # describe a check nothing is relying on.
+        _corr_unchecked_caption = (
+            pair_add_gate.unchecked_disclosure(
+                _corr_unchecked_grow, pair_gate_checked, cluster_gate_checked,
+                corr_coverage=_corr_cov,   # CorrYoung C4: the reason per name
+            ) if tone == "bull" else None
+        )
+        if _corr_unchecked_caption:
+            st.caption(_corr_unchecked_caption)
+
+        # Sector hard-cap breach — adds AND new picks in an over-cap sector are
+        # suppressed so the Brief never says "add here" while Act Today says
+        # "trim this sector". The protect-capital signal wins (the ESTC case).
+        if sector_blocked:
+            _sb_rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
+                f"({_safe_html(b.get('sector','?'))} · {_safe_html(score_phrase(b))}) — "
+                f"{_safe_html(b.get('reason','sector over hard cap'))}</div>"
+                for b in sector_blocked[:4]
+            )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                f"🔒 Suppressed — Sector Hard Cap ({int(SECTOR_CEILING)}%)</div>"
+                + _sb_rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "These names qualify on signal, but their sector is already over the "
+                "institutional hard cap. Adding more would deepen a concentration the "
+                "Risk Advisor is recommending you trim. A Strong Buy here is a KEEP, not an add."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+
+        # G-06 portfolio beta (beta-gate C2) -- a high-beta buy onto a high-beta
+        # book is held, the same hold the 📋 Watchlist applies; and a buy whose
+        # beta couldn't be checked is held as "couldn't check", never passed.
+        for _bg_title, _bg_items in (
+            ("⛔ Portfolio beta", beta_blocked),
+            ("⏸ Beta couldn't be checked", beta_unknown_picks),
+            ("⏸ Sector weight incomplete", fit_unpriced_picks),
+            ("⏸ Earnings date unconfirmed", earnings_unknown_picks),
+        ):
+            if not _bg_items:
+                continue
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em'>"
+                f"{_safe_html(_bg_title)} ({_safe_html(str(len(_bg_items)))})</div></div>",
+                unsafe_allow_html=True,
+            )
+            for _bg in _bg_items[:4]:
+                _bg_line = f"**{_bg.get('ticker', '')}** — {_bg.get('reason', '')}"
+                if _bg.get("kind") == buy_check_state.CHECK_EARNINGS_UNKNOWN:
+                    # buy-check C3b: the reason is a clause (no full stop) and
+                    # clears_when starts with the date, not "at the next …".
+                    _bg_line = (f"**{_bg.get('ticker', '')}** — would qualify as a pick, but "
+                                f"{str(_bg.get('reason', '')).rstrip('.')}.")
+                    if _bg.get("clears_when"):
+                        _bg_line += f" Clears when {str(_bg['clears_when']).rstrip('.')}."
+                elif _bg.get("kind") == sector_unpriced.CHECK:
+                    # buy-check C5: the reason carries no full stop and clears_when
+                    # starts with the holding, not "at the next …".
+                    _bg_line = (f"**{_bg.get('ticker', '')}** — would qualify as a pick, but "
+                                f"{str(_bg.get('reason', '')).rstrip('.')}.")
+                    if _bg.get("clears_when"):
+                        _bg_line += f" Clears when {str(_bg['clears_when']).rstrip('.')}."
+                elif _bg.get("clears_when"):
+                    _bg_line += f" Clears {_bg['clears_when']}."
+                st.caption(_bg_line.replace("$", chr(92) + "$"))
+            if len(_bg_items) > 4:
+                st.caption(f"…and {len(_bg_items) - 4} more.")
+
+        # Sector unknown (D1, sector_gate_spec.md, 2026-09-30) — a pick whose
+        # sector couldn't be classified at all (not in TICKER_SECTORS, no
+        # usable row/provider label) is held back rather than recommended
+        # with an unchecked sector/macro gate. "Couldn't check," not
+        # "checked and breached" (that's the sector_blocked banner above).
+        if sector_unknown:
+            # Wording decided in macro_sector_gate (each basis worded truthfully).
+            st.warning(_macro_sector_gate.sector_unknown_banner(sector_unknown))
+
+        # Risk Advisor suppressed an add-to-winner — surface the conflict so the
+        # user understands why a winning held position isn't on the add list.
+        if blocked_adds:
+            _reason_label = _sizing_path.RISK_ADD_REASON_LABEL
+            _rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
+                f"(Strong Buy, Score {b.get('score',0):.0f}, P&L {b.get('pnl_pct',0):+.1f}%) — "
+                f"Risk Advisor flagged for trim due to "
+                f"{_reason_label.get(b.get('reason',''), b.get('reason',''))}.</div>"
+                for b in blocked_adds[:3]
+            )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                "🔀 Add-to-Winner Suppressed — Risk Advisor Conflict</div>"
+                + _rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "These positions qualify as winners but Risk Advisor recommends trimming them. "
+                "Adding more would compound the risk metric being flagged. "
+                "Resolve in 🔗 Risk Analysis → Action Plan before adding.</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+        # S-D C3: the footer totals the FINAL sizes, so it must read the
+        # post-budget `grow` (the brief `_publish_new_position_budget` returned).
+        _rf = (None if context_only else
+               _budget_view.risk_footer(grow, mask=st.session_state.get("_privacy", True), called=bud_called))
+        if _rf is not None:
+            # Escape $ so two dollar figures on one line aren't read as LaTeX.
+            st.info("💰 " + _rf["text"].replace("$", "\\$"))
+
+        # ─────────────────────────────────────────────────────────────────
+        # BELOW THE FOLD — "Here's what we considered but didn't recommend"
+        # These blocks are informational, not actionable, so they live
+        # below the action items. They tell the user WHY a hot ticker
+        # didn't make the cut (composite said no, macro event imminent,
+        # etc.) — important context but lower priority than what to act on.
+        # ─────────────────────────────────────────────────────────────────
+
+        # Macro-blocked picks — sector has imminent HIGH-impact catalyst.
+        if macro_blocked:
+            _mb_shown = macro_blocked[:4]
+            _mb_extra = len(macro_blocked) - len(_mb_shown)
+            _mb_rows = "".join(
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
+                f"({_safe_html(b.get('sector','—'))}, {_safe_html(score_phrase(b))}) — {_safe_html(b.get('reason',''))}</div>"
+                for b in _mb_shown
+            )
+            if _mb_extra > 0:
+                _mb_rows += (
+                    f"<div style='color:#fcd34d;font-size:0.79em;opacity:0.85'>"
+                    f"• …and {_mb_extra} more in affected sectors</div>"
+                )
+            st.markdown(
+                "<div style='background:#422006;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin-top:12px;margin-bottom:8px'>"
+                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                f"🌐 Picks Suppressed — Imminent HIGH-Impact Macro Event ({len(macro_blocked)})</div>"
+                + _mb_rows
+                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "These sectors have a HIGH-impact macro release within "
+                f"{MACRO_IMMINENT_DAYS} days. Opening fresh positions into a known binary "
+                "catalyst is the institutional anti-pattern this gate blocks. "
+                "Revisit after the event resolves and the dust settles."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+
+        # ETF new-pick screen-outs (ETF-support Phase 2b) — a visible banner,
+        # never a silent filter, per CLAUDE.md's UI-suppression convention.
+        # "held_group" (D-G: already hold another member of the same index
+        # group) and "macro"/"ineligible" (AUM/stale/composite-below-bar/
+        # bull-days-only) reasons render together in one light-touch,
+        # collapsed section — this is an awareness addition, not a new
+        # decision surface, so it stays visually quiet relative to the
+        # macro-suppression banner above.
+        if etf_screened:
+            # Plain markdown, no unsafe_allow_html -- standard Streamlit
+            # markdown escaping is sufficient for a short bullet list and
+            # avoids hand-rolling HTML for a light-touch awareness section.
+            with st.expander(f"🏷️ ETF candidates screened out ({len(etf_screened)})"):
+                for e in etf_screened[:6]:
+                    _es_group = f" ({e.get('group')})" if e.get("group") else ""
+                    st.markdown(f"• **{e.get('ticker','')}**{_es_group} — {e.get('reason','')}")
+                if len(etf_screened) > 6:
+                    st.caption(f"…and {len(etf_screened) - 6} more.")
+
+        # Composite-conflict suppression — momentum was hot but the full
+        # composite (Technical + Business Quality + Valuation + Sentiment) was below the
+        # Buy threshold. Surfaces what was considered AND rejected so the
+        # user makes the decision on the Brief itself.
+        if comp_skipped:
+            def _cs_trigger(c):
+                # A mover was caught by today's breakout -- its momentum score
+                # can sit well below the bar, so "Momentum X/100 ... contradicts
+                # momentum" would misdescribe it (F-302 follow-up).
+                _dc = c.get("day_change")
+                if c.get("is_mover") and isinstance(_dc, (int, float)):
+                    return f"Breakout {_dc:+.1f}% {_move_when_phrase(_now_et())}", "→ skip (composite doesn't back the breakout)."
+                return (f"Momentum {c.get('momentum_score', 0):.0f}/100",
+                        "→ skip (composite contradicts momentum).")
+            _cs_rows = "".join(
+                f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
+                f"• <b>{_safe_html(c['ticker'])}</b> ({_safe_html(c.get('sector', '—'))}) — "
+                f"<b>{_safe_html(_cs_trigger(c)[0])}</b> "
+                f"but composite <b>{_safe_html(c.get('composite_label', 'Hold'))} "
+                f"{_safe_html(format(c.get('composite_score', 0), '.1f'))}/100</b> "
+                f"{_safe_html(_cs_trigger(c)[1])}"
+                "</div>"
+                for c in comp_skipped[:5]
+            )
+            # Never silently truncate: name the names beyond the 5 shown rows.
+            _cs_more = ""
+            if len(comp_skipped) > 5:
+                _cs_rest = [str(c.get("ticker", "")) for c in comp_skipped[5:]]
+                _cs_rest_txt = ", ".join(_cs_rest[:10]) + (", …" if len(_cs_rest) > 10 else "")
+                _cs_more = (
+                    f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
+                    f"• …and {_safe_html(len(_cs_rest))} more: {_safe_html(_cs_rest_txt)}"
+                    "</div>"
+                )
+            _cs_rows = _cs_rows + _cs_more
+            st.markdown(
+                "<div style='background:#3f1d1d;border:1px solid #ef4444;"
+                "border-radius:8px;padding:8px 14px;margin-top:8px;margin-bottom:4px'>"
+                "<div style='color:#fca5a5;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                f"⛔ Screened but Filtered Out ({len(comp_skipped)}) — Composite Says No</div>"
+                + _cs_rows
+                + "<div style='color:#fecaca;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                "Momentum (a single-factor breakout signal) caught these names, "
+                "but the full composite — Technical + Business Quality + Valuation + Sentiment — "
+                f"is below the Buy threshold ({COMPOSITE_BUY:.0f}). Decision: skip until composite "
+                "recovers. Track on the Watchlist for a re-look."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+
+        # F-302 — reconciled-skip hold-out. These cleared the composite and the
+        # other buy gates but the card's OWN signal check said "❌ Skip" — usually
+        # negative news on the name. Held out of New Positions so they get no
+        # share size and are never rec-logged as a new_pick (the Engine Track
+        # Record grades only what the app said to buy). Same verdict the
+        # morning email uses: it lists only "go" picks.
+        # Shared by the F-302 and F-303 boxes below -- defined unconditionally
+        # so either box renders without the other.
+        def _ns_comp(c):
+            _v = c.get("composite_score")
+            return f"composite {_score_text.composite_score_text(_v)}/100" if isinstance(_v, (int, float)) else "composite n/a"
+
+        if news_skipped:
+            # One fully-escaped st.markdown per line (every interpolation is a
+            # direct _safe_html call) inside a bordered container, so this new
+            # surface adds nothing to the UNSAFE_HTML_DYNAMIC baseline.
+            with st.container(border=True):
+                st.markdown(
+                    "<div style='color:#fca5a5;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                    f"⛔ Screened but Filtered Out ({_safe_html(len(news_skipped))}) — Signal Check Says Skip</div>",
+                    unsafe_allow_html=True,
+                )
+                for c in news_skipped[:5]:
+                    st.markdown(
+                        f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
+                        f"• <b>{_safe_html(c.get('ticker', ''))}</b> ({_safe_html(c.get('sector') or '—')}) — "
+                        f"{_safe_html(c.get('label') or '❌ Skip')} · {_safe_html(_ns_comp(c))}"
+                        f"{_safe_html((' — ' + c['one_liner']) if c.get('one_liner') else '')}</div>",
+                        unsafe_allow_html=True,
+                    )
+                if len(news_skipped) > 5:
+                    st.caption(f"…and {len(news_skipped) - 5} more.")
+                st.markdown(
+                    "<div style='color:#fecaca;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                    "These cleared the composite and the other buy gates, but the combined "
+                    "signal check said skip — so no position is suggested and nothing is "
+                    "sized. They're re-checked on every pass."
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+
+        # F-303 — earnings-wait hold-out. Cleared every buy gate, but earnings
+        # land within days, so the card's own advice is "wait for the
+        # post-print setup". Unsized, never rec-logged as a new_pick; the
+        # go-only emails already left these out.
+        if earnings_waiting:
+            def _ew_when(c):
+                _d = c.get("earn_days")
+                if not isinstance(_d, int) or isinstance(_d, bool):
+                    return "earnings imminent"
+                return "earnings today" if _d == 0 else f"earnings in {_d}d"
+            with st.container(border=True):
+                st.markdown(
+                    "<div style='color:#fcd34d;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                    f"⏳ Waiting on Earnings ({_safe_html(len(earnings_waiting))}) — Not Sized Until After the Print</div>",
+                    unsafe_allow_html=True,
+                )
+                for c in earnings_waiting[:5]:
+                    st.markdown(
+                        f"<div style='color:#fde68a;font-size:0.79em;margin-bottom:2px'>"
+                        f"• <b>{_safe_html(c.get('ticker', ''))}</b> ({_safe_html(c.get('sector') or '—')}) — "
+                        f"{_safe_html(_ew_when(c))} · {_safe_html(_ns_comp(c))}</div>",
+                        unsafe_allow_html=True,
+                    )
+                if len(earnings_waiting) > 5:
+                    st.caption(f"…and {len(earnings_waiting) - 5} more.")
+                st.markdown(
+                    "<div style='color:#fef3c7;font-size:0.76em;margin-top:6px;font-style:italic'>"
+                    "These cleared the composite and the other buy gates, but an earnings "
+                    "report within days makes entry a binary event — so no position is "
+                    "suggested and nothing is sized until the print has passed. They're "
+                    "re-checked on every pass."
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+
     def _render_grow_today(grow: dict, tone: str, day: dict):
         if not grow:
             return
@@ -12117,65 +12836,21 @@ if page == "🏠 Home":
         bear_msg     = grow.get("message")
         lead_secs_ui = grow.get("leading_sectors", [])
         risk_banner  = grow.get("risk_banner")
-        blocked_adds  = grow.get("risk_blocked_adds", [])
-        conc_blocked  = grow.get("concentration_blocked_adds", [])
-        # G-31 (S-D) -- adds with no room left under the whole-position caps.
-        # Same "list in every return path" contract as conc_blocked above.
-        room_blocked  = grow.get("room_blocked_adds", [])
-        # Beta-gate C2 (G-06 on Grow Today): lists on every return path of a fresh
-        # build; a key missing from a legacy cached brief is "not computed" and
-        # renders nothing.
-        beta_blocked  = (list(grow.get("beta_blocked_picks", []))
-                         + list(grow.get("beta_blocked_adds", [])))
-        beta_unknown_picks = list(grow.get("beta_unknown_picks", []))
-        # buy-check C5: a pick held because a holding in its sector couldn't be priced
-        # (sector_unpriced); the key is absent from a legacy cached brief = nothing.
-        fit_unpriced_picks = list(grow.get("fit_unpriced_picks", []))
-        # buy-check C3b: a pick held because its next earnings date couldn't be
-        # confirmed; the key is absent from a legacy cached brief = nothing.
-        earnings_unknown_picks = list(grow.get("earnings_unknown_picks", []))
-        sector_blocked = (grow.get("sector_blocked_adds", []) or []) + (grow.get("sector_blocked_picks", []) or [])
-        # D1 (sector_gate_spec.md, 2026-09-30) — distinct from sector_blocked
-        # above (a KNOWN sector already over cap): this is "couldn't check,"
-        # a pick whose sector couldn't be classified at all. Never None from
-        # _grow_today (both the bull/flat and bear-branch returns always set
-        # this key to a list), so the plain two-arg default is safe here.
+        # D1 (sector_gate_spec.md, 2026-09-30) — "couldn't check," a pick whose sector
+        # couldn't be classified at all. Never None from _grow_today (both the
+        # bull/flat and bear-branch returns always set this key to a list), so the
+        # plain two-arg default is safe here. (The other held-by-another-gate lists are
+        # read in `_render_grow_held_lists`, which draws them.)
         sector_unknown = grow.get("sector_unknown_picks", [])
-        cooldown_adds = grow.get("cooldown_adds", [])
-        deterioration_blocked = grow.get("deterioration_blocked_adds", [])
-        # G-25 (docs/plans/cluster-add-gate.md) — never None from _grow_today
-        # (defaults to [] in every return path, including the bear-day early
-        # return), so the plain two-arg default is safe here.
-        cluster_blocked = grow.get("cluster_blocked_adds", [])
-        # Distinct from "checked, nothing blocked" — D4 fail-open: baseline
-        # data was unavailable this render, so the gate couldn't run at all.
-        cluster_gate_checked = grow.get("cluster_gate_checked", False)
-        # G-26 (owner decisions 2026-10-08) — same "never None, defaults to
-        # [] in every return path" contract as cluster_blocked_adds above.
-        pair_blocked = grow.get("pair_blocked_adds", [])
-        pair_gate_checked = grow.get("pair_gate_checked", False)
-        # Disclosure-only G-25/G-26 follow-on — None (couldn't check) vs []
-        # (checked, nothing missing) vs a populated list are distinct; never
-        # `or []` here, that would collapse the "couldn't check" sentinel.
-        _corr_unchecked_grow = grow.get("corr_unchecked")
         macro_blocked = grow.get("macro_blocked_picks", [])
         comp_skipped  = grow.get("composite_skipped", [])
         comp_unavail  = grow.get("composite_unavailable", [])
         # F-302: cleared every gate but the card's own verdict was "❌ Skip"
         # (usually Negative News) — held out of New Positions, shown below.
         news_skipped  = grow.get("news_skipped", [])
-        # Chunk 7: adds held by the shared entry check / paused by a card today.
-        # A key missing from a legacy cached brief is "not computed" -> render
-        # nothing (never read as an explanation).
-        entry_held_adds   = grow.get("entry_held_adds")
-        card_blocked_adds = grow.get("card_blocked_adds")
         # F-303: cleared every gate but the card says "⚠️ Caution — Earnings"
         # (wait for the post-print setup) — held out of New Positions too.
         earnings_waiting = grow.get("earnings_waiting", [])
-        # ETF new-pick screen-outs (ETF-support Phase 2b) — never None from
-        # _grow_today (defaults to [] in every return path), so the plain
-        # two-arg default is safe here, same as sector_unknown above.
-        etf_screened = grow.get("etf_screened_out", [])
         # None = could not verify; [] = verified, nothing expired.
         # Do NOT collapse with "or []" — that destroys the sentinel contract.
         _macro_coverage_expired = grow.get("macro_coverage_expired")
@@ -12241,6 +12916,14 @@ if page == "🏠 Home":
             _render_grow_trend_held(grow)
             _render_grow_flat_held(_disp, held_note=trend_hold.flat_held_note(grow.get("trend_hold")))
             _render_grow_overflow(_disp, held_note=trend_hold.overflow_footer(grow.get("trend_hold")))
+            # M2 C8 (TrendHeldGateListsHidden): the names another gate also held today are
+            # drawn as context (a trend-hold day only: `held_lists_caption` is None on every
+            # other entry hold), so they don't vanish from the screen and from the leads below.
+            _render_grow_held_lists(
+                _disp, tone, bud_called=_bud_called, sector_unknown=sector_unknown,
+                macro_blocked=macro_blocked, comp_skipped=comp_skipped,
+                news_skipped=news_skipped, earnings_waiting=earnings_waiting,
+                context_only=True)
             _render_grow_pacing_disclosures(_disp, tone)
             return
 
@@ -13374,607 +14057,10 @@ if page == "🏠 Home":
                 st.session_state["_analysis_ticker"] = _ga["ticker"]
                 st.rerun()
 
-        # Chunk 7: adds held by the shared entry check (stale data / negative
-        # news / earnings). Always open -- a held add must say why.
-        # CorrYoung C4: a row with check == "corr_unmeasured" (the correlation
-        # couldn't be measured, never a finding) sits under its own heading, and
-        # its reason / clears_when are phrased as full sentences, so the renderer's
-        # own "." and "Clears when:" are not doubled.
-        if isinstance(entry_held_adds, list) and entry_held_adds:
-            _eh_rows = []
-            _eh_corr_rows = []
-            _eh_beta_rows = []
-            _eh_fit_rows = []
-            for _eh in entry_held_adds:
-                _eh_tk = str(_eh.get("ticker", "")).strip()
-                if not _eh_tk:
-                    continue
-                _eh_reason = str(_eh.get("reason") or "entry check")
-                if _eh_reason.endswith("."):
-                    _eh_reason = _eh_reason[:-1]
-                _eh_line = (
-                    f"{_eh_tk} — would qualify as an add; held: {_eh_reason}."
-                )
-                if _eh.get("clears_when"):
-                    _eh_cw = str(_eh["clears_when"]).rstrip(".")
-                    if _eh_cw.startswith("when "):
-                        _eh_cw = _eh_cw[len("when "):]
-                    _eh_line += f" Clears when: {_eh_cw}."
-                _eh_others = [
-                    str(_h.get("reason")) for _h in ([] if _eh.get("holds") is None else _eh["holds"])[1:]
-                    if isinstance(_h, dict) and _h.get("reason")
-                ]
-                if _eh_others:
-                    _eh_line += " Also: " + "; ".join(_eh_others) + "."
-                if _eh.get("check") == "corr_unmeasured":
-                    _eh_corr_rows.append((_eh_tk, _eh_line))
-                elif _eh.get("check") == "beta_unknown":
-                    # Beta-gate C2: the reason is a full sentence that already says
-                    # "Add held — …" and clears_when reads "at the next …", so the
-                    # generic wrappers above would double up; reword this row.
-                    _eh_bu_reason = str(_eh.get("reason") or "").strip()
-                    if _eh_bu_reason.startswith("Add held — "):
-                        _eh_bu_reason = _eh_bu_reason[len("Add held — "):]
-                    _eh_bu_line = _eh_tk + " — would qualify as an add, but " + _eh_bu_reason
-                    if _eh.get("clears_when"):
-                        _eh_bu_line += f" Clears {str(_eh['clears_when']).rstrip('.')}."
-                    _eh_beta_rows.append((_eh_tk, _eh_bu_line))
-                elif _eh.get("check") == sector_unpriced.CHECK:
-                    # buy-check C5: the reason is a full sentence naming the unpriced
-                    # holding; the generic "held: …" wrapper would read "an entry
-                    # check held it", so this row has its own heading and wording.
-                    _eh_fu_line = (
-                        f"{_eh_tk} — would qualify as an add, but "
-                        f"{str(_eh.get('reason') or '').strip().rstrip('.')}."
-                    )
-                    if _eh.get("clears_when"):
-                        _eh_fu_line += f" Clears when {str(_eh['clears_when']).rstrip('.')}."
-                    _eh_fit_rows.append((_eh_tk, _eh_fu_line))
-                else:
-                    _eh_rows.append((_eh_tk, _eh_line))
-            for _eh_head, _eh_group in (
-                ("📰 Adds held — entry check", _eh_rows),
-                ("🔗 Adds held — correlation couldn't be measured", _eh_corr_rows),
-                ("⏸ Adds held — beta couldn't be checked", _eh_beta_rows),
-                ("⏸ Adds held — sector weight incomplete", _eh_fit_rows),
-            ):
-                if not _eh_group:
-                    continue
-                st.markdown(
-                    "<div style='background:#1c1917;border-left:3px solid #f59e0b;"
-                    "border-radius:6px;padding:8px 14px;margin:8px 0'>"
-                    "<div style='color:#fbbf24;font-weight:700;font-size:0.84em'>"
-                    f"{_safe_html(_eh_head)} ({_safe_html(str(len(_eh_group)))})</div></div>",
-                    unsafe_allow_html=True,
-                )
-                for _eh_tk, _eh_line in _eh_group:
-                    st.caption(_eh_line.replace("$", chr(92) + "$"))
-                for _eh_i in range(0, len(_eh_group), 4):
-                    _eh_chunk = _eh_group[_eh_i:_eh_i + 4]
-                    _eh_cols = st.columns(len(_eh_chunk))
-                    for _eh_col, (_eh_tk, _eh_line) in zip(_eh_cols, _eh_chunk):
-                        if _eh_col.button(f"▶ Analyze {_eh_tk}", key=f"_db_grow_held_add_{_eh_tk}"):
-                            st.session_state["_pending_page"]    = "📈 Analysis"
-                            st.session_state["_analysis_ticker"] = _eh_tk
-                            st.rerun()
-        if isinstance(card_blocked_adds, list) and card_blocked_adds:
-            _cba = [
-                f"{str(_cb.get('ticker', '')).strip()} ({_cb.get('card_label') or 'Card'})"
-                for _cb in card_blocked_adds
-                if isinstance(_cb, dict) and str(_cb.get("ticker", "")).strip()
-            ]
-            if _cba:
-                st.caption(
-                    "Not suggested as adds — already have a call today: "
-                    + ", ".join(_cba)
-                )
-
-        # Post-add cooldown — you already acted on this add recently; the app
-        # is deliberately staying quiet so it doesn't read as day-trading.
-        if cooldown_adds:
-            _cd_rows = "".join(
-                f"<div style='color:#93c5fd;font-size:0.79em'>• <b>{b['ticker']}</b> "
-                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
-                f"{b.get('reason','recently added')}</div>"
-                for b in cooldown_adds[:4]
-            )
-            st.markdown(
-                "<div style='background:#0f172a;border:1px solid #475569;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#cbd5e1;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                "🌱 Add Paused — Recently Added (settling)</div>"
-                + _cd_rows
-                + "<div style='color:#94a3b8;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "You already acted on these — the trend's still intact, but adding again "
-                "this soon is churn, not conviction. They'll return to the add list after "
-                "the new shares settle (or if you trim and the thesis re-strengthens)."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-
-        # Early-deterioration WATCH suppressed an add — the name is below its trend
-        # MA / drawing down from its peak. The app won't nudge to grow a weakening
-        # position; it says why (previously this only annotated the add card, which
-        # read as contradictory). The list is EVERY held WATCH name (daily_briefing's
-        # pre-pass), not only Strong Buys, so the text must not claim a score
-        # (seen live 2026-10-23: "These still score Strong Buy" above a 64).
-        if deterioration_blocked:
-            _dt_rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
-                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
-                f"{b.get('reason','early deterioration watch')}</div>"
-                for b in deterioration_blocked[:4]
-            )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                "🟡 Add Suppressed — Early Deterioration Watch</div>"
-                + _dt_rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These holdings are below their trend line and pulling back from recent "
-                "highs — an early deterioration Watch. "
-                "The app won't nudge you to add to a weakening position, whatever its "
-                "score; once the trend re-strengthens, the Watch lifts and they can "
-                "qualify for an add again."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-
-        # Single-name concentration ceiling suppressed an add — surface why
-        # so the user understands the position is capped, not signal-weak.
-        if conc_blocked:
-            _cn_rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
-                f"({b.get('weight',0):.1f}% weight · Score {b.get('score',0):.0f}) — "
-                f"{b.get('reason','position at single-name ceiling')}</div>"
-                for b in conc_blocked[:3]
-            )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                f"🔒 Add Suppressed — Single-Name Ceiling ({int(SINGLE_NAME_CEILING)}%)</div>"
-                + _cn_rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These winners qualify on signal but already exceed the institutional "
-                "single-name ceiling. Adding more would concentrate idiosyncratic risk. "
-                "Trim back to target before considering further adds."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-
-        # G-31 (S-D): the cap applies to the WHOLE position, so a holding that
-        # already leaves < 1 share of room is listed here, never sized.
-        if room_blocked:
-            _rm_rows = []
-            for _rb in room_blocked:
-                _rb_tk = str(_rb.get("ticker", "")).strip()
-                if not _rb_tk:
-                    continue
-                _rm_rows.append((_rb_tk,
-                    f"{_rb_tk} ({float(_rb.get('existing_gross_pct') or 0.0):.1f}% of book · "
-                    f"Score {float(_rb.get('score') or 0.0):.0f}) — {_rb.get('reason', '')}"))
-            st.markdown(
-                "<div style='background:#1c1917;border-left:3px solid #f59e0b;"
-                "border-radius:6px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em'>"
-                f"🔒 Add Suppressed — Position Already at the Cap ({_safe_html(str(len(_rm_rows)))})</div></div>",
-                unsafe_allow_html=True,
-            )
-            for _rm_tk, _rm_line in _rm_rows:
-                st.caption(_rm_line.replace("$", chr(92) + "$"))
-            st.caption(
-                "These winners qualify on signal, but what you already hold leaves less than one "
-                f"share of room under the {int(SINGLE_NAME_CEILING)}%-of-book or "
-                f"{int(NET_CAPITAL_POSITION_CAP_PCT)}%-of-net-capital cap. "
-                "The cap applies to the whole position, not just the new shares. "
-                "Trim, or let the book grow, before adding."
-            )
-            _rm_tks = [_t for _t, _l in _rm_rows]
-            for _rm_i in range(0, len(_rm_tks), 4):
-                _rm_chunk = _rm_tks[_rm_i:_rm_i + 4]
-                _rm_cols = st.columns(len(_rm_chunk))
-                for _rm_col, _rm_tk in zip(_rm_cols, _rm_chunk):
-                    if _rm_col.button(f"▶ Analyze {_rm_tk}", key=f"_db_grow_room_add_{_rm_tk}"):
-                        st.session_state["_pending_page"]    = "📈 Analysis"
-                        st.session_state["_analysis_ticker"] = _rm_tk
-                        st.rerun()
-
-        # New correlation cluster (G-25) — a new pair ≥ CORR_HIGH_PAIRS_THRESHOLD
-        # formed since the last acknowledged Structural Scan. Purely a
-        # suppression — no trim/sell recommendation, and the hard concentration
-        # ceilings above are completely unaffected by this gate's own state.
-        if cluster_blocked:
-            _cb_rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
-                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
-                + ", ".join(
-                    f"{_safe_html(p)} ({c:+.2f})" for p, c in b.get("partners", [])
-                )
-                + f" vs last scan ({_safe_html(str(b.get('baseline_scan_date') or '—'))})</div>"
-                for b in cluster_blocked[:4]
-            )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                "🧬 Add Paused — New Correlation Cluster</div>"
-                + _cb_rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These pairs crossed the correlation threshold since your last Structural Scan — "
-                "add-to-winner is paused until you review the cluster in 🧩 Intelligence → "
-                "🧬 Structural Scan. No trim is being recommended; existing concentration gates "
-                "are unaffected."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-        elif not cluster_gate_checked and tone != "bear":
-            st.caption(corr_add_unread.unchecked_caption("cluster", tone))
-
-        # Standing danger-tier correlated pair (G-26, owner decisions
-        # 2026-10-08) — UNLIKE G-25 above, this is NOT acknowledge/override-
-        # able: it persists for as long as the pair stays at
-        # CORR_DANGER_PAIRS_THRESHOLD and both names are held, independent of
-        # whether a PAIR_RISK trim card exists for it. Checked BEFORE G-25 in
-        # daily_briefing.py, so a pair that is both a new cluster pairing and
-        # already at danger tier only ever appears in THIS block, never above.
-        if pair_blocked:
-            # Name the PARTNER and its correlation, same as G-25's _cb_rows
-            # above. Without this the row reads "NVDA — the pair's trim call
-            # is on 📡 Signals & Advice" and never says which pair, leaving
-            # the owner no way to act on it (the add_block_map `partners`
-            # field was computed but unrendered — see memory
-            # feedback_computed_field_unrendered for this exact class).
-            _pb_rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
-                f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
-                "paired with "
-                + ", ".join(
-                    f"{_safe_html(str(_p.get('partner','')))} ({_p.get('corr',0):+.2f})"
-                    for _p in pair_add_gate.partners_of(b)
-                    if isinstance(_p, dict)
-                )
-                + f" — {_safe_html(b.get('reason',''))}</div>"
-                for b in pair_blocked[:4]
-            )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                f"🔗 Add Paused — Standing Correlated Pair (≥{CORR_DANGER_PAIRS_THRESHOLD:.2f})</div>"
-                + _pb_rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "This pause stays in effect while the pair remains at danger-tier "
-                "correlation and both names are held — trimming the weaker name does "
-                "not lift it on its own. No trim is being recommended by this gate."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-            # Only offer the jump when a PAIR_RISK trim card actually exists
-            # on that page for one of these pairs. With every partner
-            # "not_named"/"unknown" the destination has nothing to show, and
-            # the button would send the owner somewhere to find a card the
-            # producer deliberately never emitted.
-            _pb_has_named = any(
-                isinstance(_p, dict) and _p.get("trim_call") == "named"
-                for b in pair_blocked
-                for _p in pair_add_gate.partners_of(b)
-            )
-            if _pb_has_named and st.button(
-                "→ 📡 Signals & Advice", key="_pair_gate_nav_btn", type="tertiary"
-            ):
-                st.session_state["_pair_jump_hint"] = True
-                st.session_state["_pending_page"] = "📡 Signals & Advice"
-                st.rerun()
-        elif not pair_gate_checked and tone != "bear":
-            st.caption(corr_add_unread.unchecked_caption("pair", tone))
-
-        # Disclosure-only G-25/G-26 follow-on (docs/plans/pair-add-gate.md) —
-        # the fail-open blind spot here is entirely PARTNER-SIDE: an
-        # unpriceable ticker can never be an add candidate itself, so the
-        # real gap is a priced, add-eligible holding whose PARTNER never
-        # entered the correlation matrix, letting its add proceed
-        # uncaptioned. This names the gap; it suppresses nothing. Bull-day
-        # gated since grow-today-owns-buys (2026-10-15): the former
-        # second add lane (which ran on every tone) is gone, so on a flat/bear
-        # day no add lane consults the correlation matrix and the caption would
-        # describe a check nothing is relying on.
-        _corr_unchecked_caption = (
-            pair_add_gate.unchecked_disclosure(
-                _corr_unchecked_grow, pair_gate_checked, cluster_gate_checked,
-                corr_coverage=_corr_cov,   # CorrYoung C4: the reason per name
-            ) if tone == "bull" else None
-        )
-        if _corr_unchecked_caption:
-            st.caption(_corr_unchecked_caption)
-
-        # Sector hard-cap breach — adds AND new picks in an over-cap sector are
-        # suppressed so the Brief never says "add here" while Act Today says
-        # "trim this sector". The protect-capital signal wins (the ESTC case).
-        if sector_blocked:
-            _sb_rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
-                f"({_safe_html(b.get('sector','?'))} · {_safe_html(score_phrase(b))}) — "
-                f"{_safe_html(b.get('reason','sector over hard cap'))}</div>"
-                for b in sector_blocked[:4]
-            )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                f"🔒 Suppressed — Sector Hard Cap ({int(SECTOR_CEILING)}%)</div>"
-                + _sb_rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These names qualify on signal, but their sector is already over the "
-                "institutional hard cap. Adding more would deepen a concentration the "
-                "Risk Advisor is recommending you trim. A Strong Buy here is a KEEP, not an add."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-
-        # G-06 portfolio beta (beta-gate C2) -- a high-beta buy onto a high-beta
-        # book is held, the same hold the 📋 Watchlist applies; and a buy whose
-        # beta couldn't be checked is held as "couldn't check", never passed.
-        for _bg_title, _bg_items in (
-            ("⛔ Portfolio beta", beta_blocked),
-            ("⏸ Beta couldn't be checked", beta_unknown_picks),
-            ("⏸ Sector weight incomplete", fit_unpriced_picks),
-            ("⏸ Earnings date unconfirmed", earnings_unknown_picks),
-        ):
-            if not _bg_items:
-                continue
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em'>"
-                f"{_safe_html(_bg_title)} ({_safe_html(str(len(_bg_items)))})</div></div>",
-                unsafe_allow_html=True,
-            )
-            for _bg in _bg_items[:4]:
-                _bg_line = f"**{_bg.get('ticker', '')}** — {_bg.get('reason', '')}"
-                if _bg.get("kind") == buy_check_state.CHECK_EARNINGS_UNKNOWN:
-                    # buy-check C3b: the reason is a clause (no full stop) and
-                    # clears_when starts with the date, not "at the next …".
-                    _bg_line = (f"**{_bg.get('ticker', '')}** — would qualify as a pick, but "
-                                f"{str(_bg.get('reason', '')).rstrip('.')}.")
-                    if _bg.get("clears_when"):
-                        _bg_line += f" Clears when {str(_bg['clears_when']).rstrip('.')}."
-                elif _bg.get("kind") == sector_unpriced.CHECK:
-                    # buy-check C5: the reason carries no full stop and clears_when
-                    # starts with the holding, not "at the next …".
-                    _bg_line = (f"**{_bg.get('ticker', '')}** — would qualify as a pick, but "
-                                f"{str(_bg.get('reason', '')).rstrip('.')}.")
-                    if _bg.get("clears_when"):
-                        _bg_line += f" Clears when {str(_bg['clears_when']).rstrip('.')}."
-                elif _bg.get("clears_when"):
-                    _bg_line += f" Clears {_bg['clears_when']}."
-                st.caption(_bg_line.replace("$", chr(92) + "$"))
-            if len(_bg_items) > 4:
-                st.caption(f"…and {len(_bg_items) - 4} more.")
-
-        # Sector unknown (D1, sector_gate_spec.md, 2026-09-30) — a pick whose
-        # sector couldn't be classified at all (not in TICKER_SECTORS, no
-        # usable row/provider label) is held back rather than recommended
-        # with an unchecked sector/macro gate. "Couldn't check," not
-        # "checked and breached" (that's the sector_blocked banner above).
-        if sector_unknown:
-            # Wording decided in macro_sector_gate (each basis worded truthfully).
-            st.warning(_macro_sector_gate.sector_unknown_banner(sector_unknown))
-
-        # Risk Advisor suppressed an add-to-winner — surface the conflict so the
-        # user understands why a winning held position isn't on the add list.
-        if blocked_adds:
-            _reason_label = _sizing_path.RISK_ADD_REASON_LABEL
-            _rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
-                f"(Strong Buy, Score {b.get('score',0):.0f}, P&L {b.get('pnl_pct',0):+.1f}%) — "
-                f"Risk Advisor flagged for trim due to "
-                f"{_reason_label.get(b.get('reason',''), b.get('reason',''))}.</div>"
-                for b in blocked_adds[:3]
-            )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin:8px 0'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                "🔀 Add-to-Winner Suppressed — Risk Advisor Conflict</div>"
-                + _rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These positions qualify as winners but Risk Advisor recommends trimming them. "
-                "Adding more would compound the risk metric being flagged. "
-                "Resolve in 🔗 Risk Analysis → Action Plan before adding.</div>"
-                "</div>",
-                unsafe_allow_html=True,
-            )
-
-        # S-D C3: the footer totals the FINAL sizes, so it must read the
-        # post-budget `grow` (the brief `_publish_new_position_budget` returned).
-        _rf = _budget_view.risk_footer(grow, mask=st.session_state.get("_privacy", True), called=_bud_called)
-        if _rf is not None:
-            # Escape $ so two dollar figures on one line aren't read as LaTeX.
-            st.info("💰 " + _rf["text"].replace("$", "\\$"))
-
-        # ─────────────────────────────────────────────────────────────────
-        # BELOW THE FOLD — "Here's what we considered but didn't recommend"
-        # These blocks are informational, not actionable, so they live
-        # below the action items. They tell the user WHY a hot ticker
-        # didn't make the cut (composite said no, macro event imminent,
-        # etc.) — important context but lower priority than what to act on.
-        # ─────────────────────────────────────────────────────────────────
-
-        # Macro-blocked picks — sector has imminent HIGH-impact catalyst.
-        if macro_blocked:
-            _mb_shown = macro_blocked[:4]
-            _mb_extra = len(macro_blocked) - len(_mb_shown)
-            _mb_rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
-                f"({_safe_html(b.get('sector','—'))}, {_safe_html(score_phrase(b))}) — {_safe_html(b.get('reason',''))}</div>"
-                for b in _mb_shown
-            )
-            if _mb_extra > 0:
-                _mb_rows += (
-                    f"<div style='color:#fcd34d;font-size:0.79em;opacity:0.85'>"
-                    f"• …and {_mb_extra} more in affected sectors</div>"
-                )
-            st.markdown(
-                "<div style='background:#422006;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin-top:12px;margin-bottom:8px'>"
-                "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                f"🌐 Picks Suppressed — Imminent HIGH-Impact Macro Event ({len(macro_blocked)})</div>"
-                + _mb_rows
-                + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These sectors have a HIGH-impact macro release within "
-                f"{MACRO_IMMINENT_DAYS} days. Opening fresh positions into a known binary "
-                "catalyst is the institutional anti-pattern this gate blocks. "
-                "Revisit after the event resolves and the dust settles."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-
-        # ETF new-pick screen-outs (ETF-support Phase 2b) — a visible banner,
-        # never a silent filter, per CLAUDE.md's UI-suppression convention.
-        # "held_group" (D-G: already hold another member of the same index
-        # group) and "macro"/"ineligible" (AUM/stale/composite-below-bar/
-        # bull-days-only) reasons render together in one light-touch,
-        # collapsed section — this is an awareness addition, not a new
-        # decision surface, so it stays visually quiet relative to the
-        # macro-suppression banner above.
-        if etf_screened:
-            # Plain markdown, no unsafe_allow_html -- standard Streamlit
-            # markdown escaping is sufficient for a short bullet list and
-            # avoids hand-rolling HTML for a light-touch awareness section.
-            with st.expander(f"🏷️ ETF candidates screened out ({len(etf_screened)})"):
-                for e in etf_screened[:6]:
-                    _es_group = f" ({e.get('group')})" if e.get("group") else ""
-                    st.markdown(f"• **{e.get('ticker','')}**{_es_group} — {e.get('reason','')}")
-                if len(etf_screened) > 6:
-                    st.caption(f"…and {len(etf_screened) - 6} more.")
-
-        # Composite-conflict suppression — momentum was hot but the full
-        # composite (Technical + Business Quality + Valuation + Sentiment) was below the
-        # Buy threshold. Surfaces what was considered AND rejected so the
-        # user makes the decision on the Brief itself.
-        if comp_skipped:
-            def _cs_trigger(c):
-                # A mover was caught by today's breakout -- its momentum score
-                # can sit well below the bar, so "Momentum X/100 ... contradicts
-                # momentum" would misdescribe it (F-302 follow-up).
-                _dc = c.get("day_change")
-                if c.get("is_mover") and isinstance(_dc, (int, float)):
-                    return f"Breakout {_dc:+.1f}% {_move_when_phrase(_now_et())}", "→ skip (composite doesn't back the breakout)."
-                return (f"Momentum {c.get('momentum_score', 0):.0f}/100",
-                        "→ skip (composite contradicts momentum).")
-            _cs_rows = "".join(
-                f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
-                f"• <b>{_safe_html(c['ticker'])}</b> ({_safe_html(c.get('sector', '—'))}) — "
-                f"<b>{_safe_html(_cs_trigger(c)[0])}</b> "
-                f"but composite <b>{_safe_html(c.get('composite_label', 'Hold'))} "
-                f"{_safe_html(format(c.get('composite_score', 0), '.1f'))}/100</b> "
-                f"{_safe_html(_cs_trigger(c)[1])}"
-                "</div>"
-                for c in comp_skipped[:5]
-            )
-            # Never silently truncate: name the names beyond the 5 shown rows.
-            _cs_more = ""
-            if len(comp_skipped) > 5:
-                _cs_rest = [str(c.get("ticker", "")) for c in comp_skipped[5:]]
-                _cs_rest_txt = ", ".join(_cs_rest[:10]) + (", …" if len(_cs_rest) > 10 else "")
-                _cs_more = (
-                    f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
-                    f"• …and {_safe_html(len(_cs_rest))} more: {_safe_html(_cs_rest_txt)}"
-                    "</div>"
-                )
-            _cs_rows = _cs_rows + _cs_more
-            st.markdown(
-                "<div style='background:#3f1d1d;border:1px solid #ef4444;"
-                "border-radius:8px;padding:8px 14px;margin-top:8px;margin-bottom:4px'>"
-                "<div style='color:#fca5a5;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                f"⛔ Screened but Filtered Out ({len(comp_skipped)}) — Composite Says No</div>"
-                + _cs_rows
-                + "<div style='color:#fecaca;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "Momentum (a single-factor breakout signal) caught these names, "
-                "but the full composite — Technical + Business Quality + Valuation + Sentiment — "
-                f"is below the Buy threshold ({COMPOSITE_BUY:.0f}). Decision: skip until composite "
-                "recovers. Track on the Watchlist for a re-look."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-
-        # F-302 — reconciled-skip hold-out. These cleared the composite and the
-        # other buy gates but the card's OWN signal check said "❌ Skip" — usually
-        # negative news on the name. Held out of New Positions so they get no
-        # share size and are never rec-logged as a new_pick (the Engine Track
-        # Record grades only what the app said to buy). Same verdict the
-        # morning email uses: it lists only "go" picks.
-        # Shared by the F-302 and F-303 boxes below -- defined unconditionally
-        # so either box renders without the other.
-        def _ns_comp(c):
-            _v = c.get("composite_score")
-            return f"composite {_score_text.composite_score_text(_v)}/100" if isinstance(_v, (int, float)) else "composite n/a"
-
-        if news_skipped:
-            # One fully-escaped st.markdown per line (every interpolation is a
-            # direct _safe_html call) inside a bordered container, so this new
-            # surface adds nothing to the UNSAFE_HTML_DYNAMIC baseline.
-            with st.container(border=True):
-                st.markdown(
-                    "<div style='color:#fca5a5;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                    f"⛔ Screened but Filtered Out ({_safe_html(len(news_skipped))}) — Signal Check Says Skip</div>",
-                    unsafe_allow_html=True,
-                )
-                for c in news_skipped[:5]:
-                    st.markdown(
-                        f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
-                        f"• <b>{_safe_html(c.get('ticker', ''))}</b> ({_safe_html(c.get('sector') or '—')}) — "
-                        f"{_safe_html(c.get('label') or '❌ Skip')} · {_safe_html(_ns_comp(c))}"
-                        f"{_safe_html((' — ' + c['one_liner']) if c.get('one_liner') else '')}</div>",
-                        unsafe_allow_html=True,
-                    )
-                if len(news_skipped) > 5:
-                    st.caption(f"…and {len(news_skipped) - 5} more.")
-                st.markdown(
-                    "<div style='color:#fecaca;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                    "These cleared the composite and the other buy gates, but the combined "
-                    "signal check said skip — so no position is suggested and nothing is "
-                    "sized. They're re-checked on every pass."
-                    "</div>",
-                    unsafe_allow_html=True,
-                )
-
-        # F-303 — earnings-wait hold-out. Cleared every buy gate, but earnings
-        # land within days, so the card's own advice is "wait for the
-        # post-print setup". Unsized, never rec-logged as a new_pick; the
-        # go-only emails already left these out.
-        if earnings_waiting:
-            def _ew_when(c):
-                _d = c.get("earn_days")
-                if not isinstance(_d, int) or isinstance(_d, bool):
-                    return "earnings imminent"
-                return "earnings today" if _d == 0 else f"earnings in {_d}d"
-            with st.container(border=True):
-                st.markdown(
-                    "<div style='color:#fcd34d;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                    f"⏳ Waiting on Earnings ({_safe_html(len(earnings_waiting))}) — Not Sized Until After the Print</div>",
-                    unsafe_allow_html=True,
-                )
-                for c in earnings_waiting[:5]:
-                    st.markdown(
-                        f"<div style='color:#fde68a;font-size:0.79em;margin-bottom:2px'>"
-                        f"• <b>{_safe_html(c.get('ticker', ''))}</b> ({_safe_html(c.get('sector') or '—')}) — "
-                        f"{_safe_html(_ew_when(c))} · {_safe_html(_ns_comp(c))}</div>",
-                        unsafe_allow_html=True,
-                    )
-                if len(earnings_waiting) > 5:
-                    st.caption(f"…and {len(earnings_waiting) - 5} more.")
-                st.markdown(
-                    "<div style='color:#fef3c7;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                    "These cleared the composite and the other buy gates, but an earnings "
-                    "report within days makes entry a binary event — so no position is "
-                    "suggested and nothing is sized until the print has passed. They're "
-                    "re-checked on every pass."
-                    "</div>",
-                    unsafe_allow_html=True,
-                )
+        _render_grow_held_lists(
+            grow, tone, bud_called=_bud_called, sector_unknown=sector_unknown,
+            macro_blocked=macro_blocked, comp_skipped=comp_skipped,
+            news_skipped=news_skipped, earnings_waiting=earnings_waiting, context_only=False)
 
         _render_grow_pacing_disclosures(grow, tone)
 
@@ -16473,8 +16559,10 @@ if page == "🏠 Home":
         for _ix in _live_idx:
             _sign = "+" if _ix["change_pct"] >= 0 else ""
             _ctx_lines.append(f"  {_ix['short']:8s} {_ix['price']:,.2f}  ({_sign}{_ix['change_pct']:.2f}%)")
-        _news_ctx = st.session_state.get("_sidebar_news") or []
-        if _news_ctx:
+        _news_ctx = _get_or_offline(st.session_state, "_sidebar_news")   # None = Home hasn't loaded it; [] = none found (block omitted)
+        if _news_ctx is None:
+            _ctx_lines += ["", "## TOP NEWS", "  holdings news not loaded this session"]
+        elif _news_ctx:
             _ctx_lines += ["", "## TOP NEWS"]
             for _ni in _news_ctx[:8]:
                 _ctx_lines.append(f"  [{_ni['ticker']}] {_ni['label']:8s} | {_ni['title'][:100]}")
@@ -17232,8 +17320,9 @@ elif page == "🧾 Summary":
             # row here, same as Performance Review; the left-out line is shown below.
             _lgb_snaps, _lgb_excluded = _art_mod.exclude_stale_rows(
                 st.session_state[_lgb_snap_key], _budget_strict_trades())
-            # every row left out because the journal couldn't be read -> None, so the
-            # disclosure's "couldn't be loaded ... not evaluated" line shows (never "0 days")
+            # every exclusion is "the journal couldn't be read" -> None (kept legacy rows
+            # can't describe the window either), so the disclosure's "couldn't be loaded
+            # or checked ... not evaluated" line shows (never "0 days"; M2 C6)
             _lgb_snaps = _art_mod.giveback_snapshots(_lgb_snaps, _lgb_excluded)
 
             # Offline-sentinel-preserving loader (None on failure), never
@@ -17324,11 +17413,13 @@ elif page == "🧾 Summary":
 
     # Excludes any ticker currently failing the strict price cross-check —
     # its prev_close may misattribute an earlier session's move to today
-    # (2026-08-31 incident). Published by Home; empty/absent (Home hasn't run
-    # this session) means no exclusion, matching this page's existing "Home
-    # hasn't run yet" degradation elsewhere. Defined here (rather than lower,
-    # next to Today's P&L) so Today's Movers below can use it too.
-    _sm_xc_bad_prev = st.session_state.get("_xc_bad_prev_tickers") or set()
+    # (2026-08-31 incident). Published by Home; empty = checked, none bad; None
+    # (Home hasn't run this session, or its check failed / was paused) means no
+    # exclusion and a caption under the KPI row says so (M2 C3). Defined here
+    # (rather than lower, next to Today's P&L) so Today's Movers below can use it too.
+    _sm_xc_raw      = _get_or_offline(st.session_state, "_xc_bad_prev_tickers")
+    _sm_xc_unread   = _sm_xc_raw is None
+    _sm_xc_bad_prev = set() if _sm_xc_raw is None else _sm_xc_raw
 
     # Today's Movers — biggest same-day moves in each direction. Passes the RAW
     # (deliberately un-collapsed) `_live_prices` read so summary_view can tell
@@ -17637,6 +17728,8 @@ elif page == "🧾 Summary":
                  f"buy threshold is {COMPOSITE_BUY:.0f}; this average is a "
                  f"portfolio-quality reading, not a signal to act.",
         )
+    if _sm_xc_unread:
+        st.caption(home_dock.XC_UNREAD_NOTE)
 
     # ── Act Today — slim pointer. Full card detail lives on 🏠 Home; this
     # strip reads the SAME act_today_view() call Home uses (via
@@ -19215,7 +19308,10 @@ elif page == "🧾 Summary":
     _sm_shock = st.session_state.get("_day_shock_cache")      # None = NOT checked
     # Same cross-check verdict Day Shock/Today's P&L above already defer to —
     # a ticker here has a prev_close currently failing strict validation.
-    _t6_xc_bad = st.session_state.get("_xc_bad_prev_tickers") or set()
+    # None = Home's check didn't read (or hasn't run): nothing excluded, caption below (M2 C3).
+    _t6_xc_raw    = _get_or_offline(st.session_state, "_xc_bad_prev_tickers")
+    _t6_xc_unread = _t6_xc_raw is None
+    _t6_xc_bad    = set() if _t6_xc_raw is None else _t6_xc_raw
     _T6_TONE = {"strong": "#22c55e", "good": "#57d98a", "neutral": "#9ca3af",
                 "weak": "#f59e0b", "bad": "#ef4444"}
     _T6_BADGE_COLOR = {"EXIT": "#ef4444", "TRIM": "#f59e0b",
@@ -19358,12 +19454,16 @@ elif page == "🧾 Summary":
         + "</div>",
         unsafe_allow_html=True,
     )
+    if _t6_xc_unread:
+        st.caption(home_dock.XC_UNREAD_NOTE)
 
     # ── Full Holdings — the same shared table Home renders, one click away.
     # OUTSIDE the guard above by design: this is the authoritative view, so if
     # anything in the thumbnail breaks, the full table must still render.
     with st.expander(f"💼 Full Holdings Table ({len(port_df)} positions)", expanded=False):
-        _render_holdings_table(port_df)
+        # show_xc_note=False: the KPI row and the top-6 table above already carry
+        # the "not cross-checked" note on this page (M2 C3).
+        _render_holdings_table(port_df, show_xc_note=False)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -20405,9 +20505,14 @@ elif page == "📡 Signals & Advice":
             _sa_cov = st.session_state.get("_corr_coverage_cache")
             _sa_corr_ok = correlation_claim_verified(_sa_unchecked, _sa_cov)
             # R7 C11: the green also needs `_div_recs_cache` FRESH for the current book.
+            # M2 C4: and Home's Brief memo built today at this epoch (the stamp alone
+            # stays FRESH overnight).
+            _sa_div_memo_state = home_currency.memo_state(
+                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
             _sa_div_line = home_currency.diversification_green_line(
                 coord_freshness.classify(
-                    st.session_state.get("_coord_stamps"), _coord_epoch(), "_div_recs_cache"))
+                    st.session_state.get("_coord_stamps"), _coord_epoch(), "_div_recs_cache"),
+                _sa_div_memo_state)
             if _sa_div_line is not None:
                 st.info(_sa_div_line)
             elif _sa_corr_ok:
@@ -22746,6 +22851,10 @@ elif page == "🔗 Risk Analysis":
             _s2.metric("Est. Portfolio Δ", f"{_est_move:+.1f}%")  # no delta passed, delta_color was dead
             st.metric("Est. $ Impact",    _m(f"{_signed_usd(_est_pnl, 0)}"))  # no delta passed, delta_color was dead
             _s4.metric("Post-Shock Value", _m(f"${_post_val:,.0f}"))
+            # M2 C7: holdings with no measured beta were shocked at a fallback beta
+            _sc_fb_note = beta_fallback_note(_sc_result.get("beta_fallbacks"))
+            if _sc_fb_note:
+                st.caption(_sc_fb_note)
 
             # Position impact table
             if _sc_result["rows"]:
@@ -22958,6 +23067,11 @@ elif page == "🔗 Risk Analysis":
                         "🟡 Amber = estimated loss 10–20%  ·  "
                         "Beta-adjusted for market-wide scenarios; sector overrides for historical events."
                     )
+                    # M2 C7: the same holdings take the fallback beta in every
+                    # market-wide scenario, so one note names the union.
+                    _all_fb_note = beta_fallback_note(collect_beta_fallbacks(_all_results))
+                    if _all_fb_note:
+                        st.caption(_all_fb_note)
 
             with st.expander("🎯 Regime-Aware Adversarial Scenario (Beta)", expanded=False):
                 st.caption(
@@ -23871,6 +23985,11 @@ elif page == "🔗 Risk Analysis":
                                 "📐 The scenario sweep could not be modeled for margin "
                                 "this session."
                             )
+                        # M2 C7: the sweep count above uses the fallback beta for
+                        # names with none of their own; say which ones.
+                        _mg_fb_note = beta_fallback_note(collect_beta_fallbacks(_mg_all_shocks))
+                        if _mg_fb_note:
+                            st.caption(_mg_fb_note)
 
                         # ── Full cascade for the SCENARIO SELECTED ABOVE ────────
                         _mg_sel_proceeds = _fs_svc["proceeds"]
@@ -25513,8 +25632,12 @@ elif page == "🥧 Portfolio Overview":
             set((st.session_state.get("_reduce_calls") or {}).keys())
             if _opp_reduce_verified else set()
         )
+        # _sidebar_news is Home's held-news list (📈 Analysis writes _analysis_news now).
+        # None = Home hasn't loaded it this session; the card says so below. The
+        # rebalancer's fallback further down reads _ni_alts, which stays empty then.
+        _ni_news = _get_or_offline(st.session_state, "_sidebar_news")
         _ni_data = build_news_intelligence(
-            st.session_state.get("_sidebar_news", []), port_df,
+            [] if _ni_news is None else _ni_news, port_df,
             reduce_tickers=_opp_reduce_tickers,
         )
         _ni_sum   = _ni_data.get("summary", {})
@@ -25536,171 +25659,176 @@ elif page == "🥧 Portfolio Overview":
             f"{_ni_sum.get('neutral', 0)} –  "
             f"({_ni_sum.get('held_count', 0)} for your holdings)"
         )
-        with st.expander(_ni_expander_title, expanded=bool(_ni_alts)):
-            st.caption(
-                "Shows the 20 most recent headlines across your holdings — "
-                "🏠 Home's Act Today and Review check every holding."
-            )
-
-            # ── Summary KPI row ───────────────────────────────────────────
-            _nic1, _nic2, _nic3, _nic4 = st.columns(4)
-            _nic1.metric("Total stories",    _ni_sum.get("total",      0))
-            _nic2.metric("For holdings",     _ni_sum.get("held_count", 0))
-            _nic3.metric("🚨 Alerts",        len(_ni_alts),
-                         delta="Requires attention" if _ni_alts else None,
-                         delta_color="inverse" if _ni_alts else "off")
-            _ni_opps_total = len(_ni_opps) + len(_ni_opps_supp)
-            _nic4.metric("📈 Opportunities", _ni_opps_total,
-                         delta="Positive signals" if _ni_opps_total else None,
-                         delta_color="normal" if _ni_opps_total else "off")
-
-            # ── Alerts ────────────────────────────────────────────────────
-            if _ni_alts:
-                st.markdown("#### 🚨 Requires Attention")
+        if _ni_news is None:
+            # M2 C2 (NewsSlotColdAllClear): Home hasn't loaded the held news this session;
+            # say so rather than building the card from [] ("0 stories").
+            st.caption("📰 News Intelligence: holdings news not loaded this session — open 🏠 Home to load it.")
+        else:
+            with st.expander(_ni_expander_title, expanded=bool(_ni_alts)):
                 st.caption(
-                    "Negative news on positions you currently hold, ranked by "
-                    "position size × sentiment strength × source credibility."
+                    "Shows the 20 most recent headlines across your holdings — "
+                    "🏠 Home's Act Today and Review check every holding."
                 )
-                for _ni_ai, _al in enumerate(_ni_alts):
-                    _al_border = "#ef4444" if _al["alert_level"] == "critical" else "#f59e0b"
-                    _al_bg     = "#1a0000" if _al["alert_level"] == "critical" else "#1a1000"
-                    _al_tag    = "🔴 Act Today" if _al["alert_level"] == "critical" else "🟡 Watch"
-                    _al_link   = _safe_link(_al.get("url", ""), _al.get("title", ""), max_len=90)
-                    st.markdown(
-                        f"<div style='background:{_al_bg};border-left:4px solid {_al_border};"
-                        f"border-radius:0 6px 6px 0;padding:10px 14px;margin-bottom:8px'>"
-                        f"<div style='font-size:0.72em;color:{_al_border};font-weight:700;"
-                        f"margin-bottom:4px'>{_al_tag}  ·  "
-                        f"<b style='color:#bbb'>{_al['ticker']}</b>  ·  "
-                        f"{_al['weight']:.1f}% weight  ·  "
-                        f"P&L {_al['pnl_pct']:+.1f}%  ·  "
-                        f"Score {_al['score']:.0f}/100  ·  "
-                        f"{_safe_text((_al.get('publisher') or '')[:20])}  ·  "
-                        f"{_time_ago(_al.get('ts', 0))}</div>"
-                        f"<div style='font-size:0.84em'>{_al_link}</div>"
-                        f"<div style='font-size:0.72em;color:#666;margin-top:5px'>"
-                        f"Sector: {_al['sector']}  ·  Signal: {_al['signal']}</div>"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
-                    if st.button(f"▶ Analyze {_al['ticker']}", key=f"_ni_analyze_{_al['ticker']}_{_al.get('ts',0)}_{_ni_ai}"):
-                        st.session_state["_pending_page"]    = "📈 Analysis"
-                        st.session_state["_analysis_ticker"] = _al["ticker"]
-                        st.rerun()
 
-            # ── Opportunities ─────────────────────────────────────────────
-            if _ni_opps or _ni_opps_supp:
-                st.markdown("#### 📈 Opportunity Signals")
-                if _ni_opps:
+                # ── Summary KPI row ───────────────────────────────────────────
+                _nic1, _nic2, _nic3, _nic4 = st.columns(4)
+                _nic1.metric("Total stories",    _ni_sum.get("total",      0))
+                _nic2.metric("For holdings",     _ni_sum.get("held_count", 0))
+                _nic3.metric("🚨 Alerts",        len(_ni_alts),
+                             delta="Requires attention" if _ni_alts else None,
+                             delta_color="inverse" if _ni_alts else "off")
+                _ni_opps_total = len(_ni_opps) + len(_ni_opps_supp)
+                _nic4.metric("📈 Opportunities", _ni_opps_total,
+                             delta="Positive signals" if _ni_opps_total else None,
+                             delta_color="normal" if _ni_opps_total else "off")
+
+                # ── Alerts ────────────────────────────────────────────────────
+                if _ni_alts:
+                    st.markdown("#### 🚨 Requires Attention")
                     st.caption(
-                        "Positive news on quality positions you already hold. "
-                        "These may support adding on a pullback — not a signal to chase the gap."
+                        "Negative news on positions you currently hold, ranked by "
+                        "position size × sentiment strength × source credibility."
                     )
-                    if not _opp_reduce_verified:
-                        st.caption(
-                            "⚪ Reduce/Exit cross-check unavailable this session — "
-                            "some names above may be under an active Reduce/Exit call "
-                            "that couldn't be verified. Check 🏠 Home or 🧾 Summary before treating "
-                            "any of these as a clean add signal."
+                    for _ni_ai, _al in enumerate(_ni_alts):
+                        _al_border = "#ef4444" if _al["alert_level"] == "critical" else "#f59e0b"
+                        _al_bg     = "#1a0000" if _al["alert_level"] == "critical" else "#1a1000"
+                        _al_tag    = "🔴 Act Today" if _al["alert_level"] == "critical" else "🟡 Watch"
+                        _al_link   = _safe_link(_al.get("url", ""), _al.get("title", ""), max_len=90)
+                        st.markdown(
+                            f"<div style='background:{_al_bg};border-left:4px solid {_al_border};"
+                            f"border-radius:0 6px 6px 0;padding:10px 14px;margin-bottom:8px'>"
+                            f"<div style='font-size:0.72em;color:{_al_border};font-weight:700;"
+                            f"margin-bottom:4px'>{_al_tag}  ·  "
+                            f"<b style='color:#bbb'>{_al['ticker']}</b>  ·  "
+                            f"{_al['weight']:.1f}% weight  ·  "
+                            f"P&L {_al['pnl_pct']:+.1f}%  ·  "
+                            f"Score {_al['score']:.0f}/100  ·  "
+                            f"{_safe_text((_al.get('publisher') or '')[:20])}  ·  "
+                            f"{_time_ago(_al.get('ts', 0))}</div>"
+                            f"<div style='font-size:0.84em'>{_al_link}</div>"
+                            f"<div style='font-size:0.72em;color:#666;margin-top:5px'>"
+                            f"Sector: {_al['sector']}  ·  Signal: {_al['signal']}</div>"
+                            f"</div>",
+                            unsafe_allow_html=True,
                         )
-                for _ni_oi, _op in enumerate(_ni_opps[:5]):
-                    _op_link = _safe_link(_op.get("url", ""), _op.get("title", ""), max_len=90)
-                    st.markdown(
-                        f"<div style='background:#001a08;border-left:4px solid #00C851;"
-                        f"border-radius:0 6px 6px 0;padding:10px 14px;margin-bottom:8px'>"
-                        f"<div style='font-size:0.72em;color:#00C851;font-weight:700;"
-                        f"margin-bottom:4px'>📈 SIGNAL  ·  "
-                        f"<b style='color:#bbb'>{_op['ticker']}</b>  ·  "
-                        f"{_op['weight']:.1f}% weight  ·  "
-                        f"P&L {_op['pnl_pct']:+.1f}%  ·  "
-                        f"Score {_op['score']:.0f}/100  ·  "
-                        f"{_safe_text((_op.get('publisher') or '')[:20])}  ·  "
-                        f"{_time_ago(_op.get('ts', 0))}</div>"
-                        f"<div style='font-size:0.84em'>{_op_link}</div>"
-                        f"<div style='font-size:0.72em;color:#666;margin-top:5px'>"
-                        f"Sector: {_op['sector']}  ·  Signal: {_op['signal']}</div>"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
-                    if st.button(f"▶ Analyze {_op['ticker']}", key=f"_ni_opp_{_op['ticker']}_{_op.get('ts',0)}_{_ni_oi}"):
-                        st.session_state["_pending_page"]    = "📈 Analysis"
-                        st.session_state["_analysis_ticker"] = _op["ticker"]
-                        st.rerun()
+                        if st.button(f"▶ Analyze {_al['ticker']}", key=f"_ni_analyze_{_al['ticker']}_{_al.get('ts',0)}_{_ni_ai}"):
+                            st.session_state["_pending_page"]    = "📈 Analysis"
+                            st.session_state["_analysis_ticker"] = _al["ticker"]
+                            st.rerun()
 
-                # Reconciliation: names with positive news held OUT of the add
-                # lane because they're under a Reduce/Exit call on the Brief.
-                # Named, not silently filtered (CLAUDE.md) — the full story still
-                # shows in "All News for Your Holdings" below.
-                if _ni_opps_supp:
-                    _supp_names = ", ".join(
-                        sorted({str(_o.get("ticker", "")).upper() for _o in _ni_opps_supp})
-                    )
-                    st.markdown(
-                        f"<div style='background:#1a1000;border-left:4px solid #f59e0b;"
-                        f"border-radius:0 6px 6px 0;padding:10px 14px;margin-bottom:8px'>"
-                        f"<div style='font-size:0.72em;color:#f59e0b;font-weight:700;"
-                        f"margin-bottom:4px'>⚠️ NOT SHOWN AS ADDS</div>"
-                        f"<div style='font-size:0.82em;color:#cbd5e1'>"
-                        f"<b>{_supp_names}</b> {'also have' if _ni_opps else 'have'} positive news, but they're under a "
-                        f"<b>Reduce / Exit</b> call on Today's Brief. The deterioration "
-                        f"signal leads the composite score, so treat the upbeat headline as "
-                        f"context — not a reason to add.</div></div>",
-                        unsafe_allow_html=True,
-                    )
+                # ── Opportunities ─────────────────────────────────────────────
+                if _ni_opps or _ni_opps_supp:
+                    st.markdown("#### 📈 Opportunity Signals")
+                    if _ni_opps:
+                        st.caption(
+                            "Positive news on quality positions you already hold. "
+                            "These may support adding on a pullback — not a signal to chase the gap."
+                        )
+                        if not _opp_reduce_verified:
+                            st.caption(
+                                "⚪ Reduce/Exit cross-check unavailable this session — "
+                                "some names above may be under an active Reduce/Exit call "
+                                "that couldn't be verified. Check 🏠 Home or 🧾 Summary before treating "
+                                "any of these as a clean add signal."
+                            )
+                    for _ni_oi, _op in enumerate(_ni_opps[:5]):
+                        _op_link = _safe_link(_op.get("url", ""), _op.get("title", ""), max_len=90)
+                        st.markdown(
+                            f"<div style='background:#001a08;border-left:4px solid #00C851;"
+                            f"border-radius:0 6px 6px 0;padding:10px 14px;margin-bottom:8px'>"
+                            f"<div style='font-size:0.72em;color:#00C851;font-weight:700;"
+                            f"margin-bottom:4px'>📈 SIGNAL  ·  "
+                            f"<b style='color:#bbb'>{_op['ticker']}</b>  ·  "
+                            f"{_op['weight']:.1f}% weight  ·  "
+                            f"P&L {_op['pnl_pct']:+.1f}%  ·  "
+                            f"Score {_op['score']:.0f}/100  ·  "
+                            f"{_safe_text((_op.get('publisher') or '')[:20])}  ·  "
+                            f"{_time_ago(_op.get('ts', 0))}</div>"
+                            f"<div style='font-size:0.84em'>{_op_link}</div>"
+                            f"<div style='font-size:0.72em;color:#666;margin-top:5px'>"
+                            f"Sector: {_op['sector']}  ·  Signal: {_op['signal']}</div>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+                        if st.button(f"▶ Analyze {_op['ticker']}", key=f"_ni_opp_{_op['ticker']}_{_op.get('ts',0)}_{_ni_oi}"):
+                            st.session_state["_pending_page"]    = "📈 Analysis"
+                            st.session_state["_analysis_ticker"] = _op["ticker"]
+                            st.rerun()
 
-            # ── Sector patterns ───────────────────────────────────────────
-            if _ni_sects:
-                st.markdown("#### ⚠️ Sector Patterns")
-                st.caption(
-                    "Multiple news items pointing the same direction for a sector "
-                    "often precede rotation. Use as context — not a standalone signal."
-                )
-                for _sd in _ni_sects:
-                    _sd_clr = "#ef4444" if _sd["direction"] == "negative" else "#00C851"
-                    _sd_icon = "📉" if _sd["direction"] == "negative" else "📈"
-                    _sd_word = "negative" if _sd["direction"] == "negative" else "positive"
-                    st.markdown(
-                        f"<div style='background:#111;border-left:3px solid {_sd_clr};"
-                        f"border-radius:0 4px 4px 0;padding:8px 12px;margin-bottom:6px'>"
-                        f"<span style='color:{_sd_clr};font-weight:700'>{_sd_icon} {_sd['sector']}</span>"
-                        f"  ·  <span style='color:#bbb'>{_sd['count']} {_sd_word} stories this session</span>"
-                        f"{'  ·  ⚠️ Sector rotation risk' if _sd['direction'] == 'negative' else ''}"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
-                    for _si in _sd["items"][:3]:
-                        st.caption(f"  ↳ [{_si['ticker']}] {_si['title'][:80]}{'…' if len(_si['title']) > 80 else ''}")
+                    # Reconciliation: names with positive news held OUT of the add
+                    # lane because they're under a Reduce/Exit call on the Brief.
+                    # Named, not silently filtered (CLAUDE.md) — the full story still
+                    # shows in "All News for Your Holdings" below.
+                    if _ni_opps_supp:
+                        _supp_names = ", ".join(
+                            sorted({str(_o.get("ticker", "")).upper() for _o in _ni_opps_supp})
+                        )
+                        st.markdown(
+                            f"<div style='background:#1a1000;border-left:4px solid #f59e0b;"
+                            f"border-radius:0 6px 6px 0;padding:10px 14px;margin-bottom:8px'>"
+                            f"<div style='font-size:0.72em;color:#f59e0b;font-weight:700;"
+                            f"margin-bottom:4px'>⚠️ NOT SHOWN AS ADDS</div>"
+                            f"<div style='font-size:0.82em;color:#cbd5e1'>"
+                            f"<b>{_supp_names}</b> {'also have' if _ni_opps else 'have'} positive news, but they're under a "
+                            f"<b>Reduce / Exit</b> call on Today's Brief. The deterioration "
+                            f"signal leads the composite score, so treat the upbeat headline as "
+                            f"context — not a reason to add.</div></div>",
+                            unsafe_allow_html=True,
+                        )
 
-            # ── All portfolio news ────────────────────────────────────────
-            if _ni_held:
-                st.markdown("#### 📰 All News for Your Holdings")
-                for _hn in _ni_held:
-                    _hn_clr  = ("#00C851" if _hn["compound"] >=  0.05 else
-                                 "#ef4444" if _hn["compound"] <= -0.05 else "#555")
-                    _hn_icon = ("▲" if _hn["compound"] >= 0.05 else
-                                "▼" if _hn["compound"] <= -0.05 else "–")
-                    _hn_link = _safe_link(
-                        _hn.get("url", ""), _hn["title"], max_len=85,
-                        style="color:#bbb;text-decoration:none",
+                # ── Sector patterns ───────────────────────────────────────────
+                if _ni_sects:
+                    st.markdown("#### ⚠️ Sector Patterns")
+                    st.caption(
+                        "Multiple news items pointing the same direction for a sector "
+                        "often precede rotation. Use as context — not a standalone signal."
                     )
-                    st.markdown(
-                        f"<div style='padding:5px 0;border-bottom:1px solid #1a1a1a'>"
-                        f"<span style='color:{_hn_clr};font-weight:bold'>{_hn_icon}</span>  "
-                        f"<b style='color:#999;font-size:0.85em'>{_hn['ticker']}</b>  "
-                        f"<span style='color:#555;font-size:0.78em'>"
-                        f"{_hn['weight']:.1f}% · P&L {_hn['pnl_pct']:+.1f}% · "
-                        f"{_safe_text((_hn.get('publisher') or '')[:18])} · {_time_ago(_hn.get('ts',0))}"
-                        f"</span><br>"
-                        f"<span style='font-size:0.82em'>{_hn_link}</span>"
-                        f"</div>",
-                        unsafe_allow_html=True,
+                    for _sd in _ni_sects:
+                        _sd_clr = "#ef4444" if _sd["direction"] == "negative" else "#00C851"
+                        _sd_icon = "📉" if _sd["direction"] == "negative" else "📈"
+                        _sd_word = "negative" if _sd["direction"] == "negative" else "positive"
+                        st.markdown(
+                            f"<div style='background:#111;border-left:3px solid {_sd_clr};"
+                            f"border-radius:0 4px 4px 0;padding:8px 12px;margin-bottom:6px'>"
+                            f"<span style='color:{_sd_clr};font-weight:700'>{_sd_icon} {_sd['sector']}</span>"
+                            f"  ·  <span style='color:#bbb'>{_sd['count']} {_sd_word} stories this session</span>"
+                            f"{'  ·  ⚠️ Sector rotation risk' if _sd['direction'] == 'negative' else ''}"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+                        for _si in _sd["items"][:3]:
+                            st.caption(f"  ↳ [{_si['ticker']}] {_si['title'][:80]}{'…' if len(_si['title']) > 80 else ''}")
+
+                # ── All portfolio news ────────────────────────────────────────
+                if _ni_held:
+                    st.markdown("#### 📰 All News for Your Holdings")
+                    for _hn in _ni_held:
+                        _hn_clr  = ("#00C851" if _hn["compound"] >=  0.05 else
+                                     "#ef4444" if _hn["compound"] <= -0.05 else "#555")
+                        _hn_icon = ("▲" if _hn["compound"] >= 0.05 else
+                                    "▼" if _hn["compound"] <= -0.05 else "–")
+                        _hn_link = _safe_link(
+                            _hn.get("url", ""), _hn["title"], max_len=85,
+                            style="color:#bbb;text-decoration:none",
+                        )
+                        st.markdown(
+                            f"<div style='padding:5px 0;border-bottom:1px solid #1a1a1a'>"
+                            f"<span style='color:{_hn_clr};font-weight:bold'>{_hn_icon}</span>  "
+                            f"<b style='color:#999;font-size:0.85em'>{_hn['ticker']}</b>  "
+                            f"<span style='color:#555;font-size:0.78em'>"
+                            f"{_hn['weight']:.1f}% · P&L {_hn['pnl_pct']:+.1f}% · "
+                            f"{_safe_text((_hn.get('publisher') or '')[:18])} · {_time_ago(_hn.get('ts',0))}"
+                            f"</span><br>"
+                            f"<span style='font-size:0.82em'>{_hn_link}</span>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+                elif not _ni_alts and not _ni_opps:
+                    st.info(
+                        "No news found for your current holdings yet. "
+                        "News populates after the portfolio loads — try refreshing.",
+                        icon="📭",
                     )
-            elif not _ni_alts and not _ni_opps:
-                st.info(
-                    "No news found for your current holdings yet. "
-                    "News populates after the portfolio loads — try refreshing.",
-                    icon="📭",
-                )
 
         # ── Rebalancing Advisor ───────────────────────────────────────────────
         st.divider()
@@ -25778,6 +25906,11 @@ elif page == "🥧 Portfolio Overview":
         _rb_news_flags: dict = {}
         if _rb_brief_news is not None:
             _rb_news_flags = dict(_rb_brief_news)
+        elif _ni_news is None:
+            st.caption(
+                "News cross-check here didn't run: holdings news not loaded this "
+                "session — open 🏠 Home to load it."
+            )
         else:
             st.caption(
                 "News cross-check here uses the 20 most recent headlines across "
@@ -26831,7 +26964,7 @@ elif page == "🥧 Portfolio Overview":
                     st.caption(
                         "Sector fund prices couldn't be read, so Alpha vs Sector is blank "
                         "and no position can be classed an Alpha Generator: one that would "
-                        "be shows as Sector Rider this time. Alpha vs SPY, Dollar Alpha "
+                        "be is shown as Sector Not Compared this time. Alpha vs SPY, Dollar Alpha "
                         "and the other categories are unaffected."
                     )
                 if _sect_df is not None and not _sect_df.empty:
@@ -26922,6 +27055,7 @@ elif page == "🥧 Portfolio Overview":
                     # Sector Rider is amber, not green (PerfWindowCollapse).
                     _CAT_CLRS = {
                         "Alpha Generator": "#00C851", "Sector Rider": "#ffbb33",
+                        "Sector Not Compared": "#60a5fa",
                         "Alpha Destroyer": "#ff4444", "In Line": "#888888",
                     }
                     _bar_clrs = [_CAT_CLRS.get(c, "#888888") for c in _asc["Category"]]
@@ -26931,7 +27065,7 @@ elif page == "🥧 Portfolio Overview":
                         f"SPY: {r['SPY Ret (%)']:+.1f}%<br>"
                         f"Alpha vs SPY: {r['Alpha vs SPY (%)']:+.1f}%<br>"
                         f"vs {r['ETF']}: "
-                        + (f"{r['Alpha vs Sector (%)']:+.1f}%" if r['Alpha vs Sector (%)'] is not None else "—")
+                        + (f"{r['Alpha vs Sector (%)']:+.1f}%" if pd.notna(r['Alpha vs Sector (%)']) else "—")
                         + f"<br>Category: {r['Category']}<br>$ Alpha: {_m(_signed_usd(r['Dollar Alpha ($)'], 0))}"
                         for _, r in _asc.iterrows()
                     ]
@@ -26965,8 +27099,8 @@ elif page == "🥧 Portfolio Overview":
                     _pd_band_s = f"{PERF_ALPHA_BAND_PCT:g}"
                     st.caption(
                         f"🟢 Green = Alpha Generator (beat SPY by {_pd_band_s}%+ and clearly beat its sector fund)  |  "
-                        f"🟡 Amber = Sector Rider (beat SPY by {_pd_band_s}%+, but not clearly its sector fund, "
-                        "or the sector fund wasn't compared)  |  "
+                        f"🟡 Amber = Sector Rider (beat SPY by {_pd_band_s}%+, but not clearly its sector fund)  |  "
+                        f"🔵 Blue = beat SPY by {_pd_band_s}%+, sector fund not compared  |  "
                         f"⬛ Gray = within ±{_pd_band_s}% of SPY  |  "
                         f"🔴 Red = lagging SPY by {_pd_band_s}%+  |  "
                         f"Dashed lines = ±{_pd_band_s}% vs SPY  |  "
@@ -28597,8 +28731,8 @@ elif page == "🌐 Macro":
 # PAGE 2 — MARKET SCANNER
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "🔍 Market Scanner":
-    # Show cached news from last portfolio/analysis visit
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    # Show the held-news list 🏠 Home last published (Home is the only writer of _sidebar_news)
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
 
     st.title("🔍 Market Scanner")
     st.caption("Scans 88 stocks across 14 sectors to surface trending opportunities.")
@@ -29518,8 +29652,11 @@ elif page == "📈 Analysis":
                 }
 
     _news = curate_news_items(results)
-    st.session_state["_sidebar_news"] = _news
-    _fill_news_slot(_news_slot, _news)
+    # M2 C2 (SidebarNewsOverwrite): the analysed ticker(s)' news has its own key; it
+    # used to overwrite Home's held-news list, which Portfolio Overview, Ask and the
+    # premarket summary then read as held news.
+    st.session_state["_analysis_news"] = _news
+    _fill_news_slot(_news_slot, _news, "No news found for the analysed ticker(s).")
     # LLM suppress-only rescore — raises VADER false-positives toward neutral; never lowers scores
     try:
         from stock_analyzer.news_intelligence import rescore_news_items_llm as _rescore_llm
@@ -29531,7 +29668,7 @@ elif page == "📈 Analysis":
             if _llm_ck not in st.session_state:
                 st.session_state[_llm_ck] = _rescore_llm(_news, _ant_key)
             _news = st.session_state[_llm_ck]
-            st.session_state["_sidebar_news"] = _news
+            st.session_state["_analysis_news"] = _news
     except Exception:
         pass
 
@@ -33249,7 +33386,7 @@ elif page == "📈 Analysis":
 # PAGE 4 — WATCHLIST ANALYSIS
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "📋 Watchlist":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     # Cleared up front so an early st.stop() below can never leave an EARLIER
     # render's plan for 📈 Analysis to mirror; re-published once the plan is built.
     st.session_state["_wl_budget_plan_cache"] = None
@@ -34576,7 +34713,7 @@ elif page == "📋 Watchlist":
 # the approved layout and stock_analyzer/thesis_card.py for the pure
 # assembly logic.
 elif page == "🧵 Thesis":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("🧵 Thesis")
     st.caption(
         "Read-only consolidation of five features that already exist elsewhere "
@@ -34982,7 +35119,7 @@ elif page == "🧵 Thesis":
 # PAGE — COMPARE (2-ticker side-by-side)
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "⚖️ Compare":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("⚖️ Compare")
     st.caption(
         "Side-by-side comparison of two tickers. Useful for deciding between "
@@ -35193,7 +35330,7 @@ elif page == "⚖️ Compare":
 # PAGE 5 — TRADE JOURNAL
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "📒 Trade Journal":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("📒 Trade Journal")
     _render_portfolio_stale_banner(key_suffix="tj")
     st.caption(
@@ -39294,7 +39431,7 @@ elif page == "📒 Trade Journal":
 # PAGE — TRADE REVIEW (behavioural retrospective)
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "🪞 Trade Review":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("🪞 Trade Review")
     _render_portfolio_stale_banner(key_suffix="tr")
     st.caption(
@@ -40241,7 +40378,7 @@ elif page == "🪞 Trade Review":
 # PAGE — RECOMMENDATIONS HISTORY
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "📜 Recommendations History":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("📜 Recommendations History")
     st.caption(
         "Every signal Today's Brief has surfaced — captured at first sight. "
@@ -40932,7 +41069,7 @@ elif page == "📜 Recommendations History":
 # PAGE — PREDICTIVE ANALYTICS
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "📊 Predictive Analytics":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("📊 Predictive Analytics")
     st.caption(
         "Your personal edge map — built from every recommendation this app has "
@@ -44632,7 +44769,7 @@ elif page == "💰 Account":
     # not lurch a hard gate). Leverage/margin risk is a SEPARATE awareness signal
     # (🔗 Risk Analysis + the ⚖️ note below), never a gate. This account view is
     # the honest exposure picture.
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("💰 Account")
     # 🙈 Hide values: read once. `_m` masks text amounts; this flag gates the inputs
     # that cannot mask their own number (cash form, baseline form, paydown slider).
@@ -46923,7 +47060,7 @@ elif page == "💰 Account":
 # PAGE — REPORTS (docs/plans/reports-page.md step 1: moved out of 💰 Account)
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "📄 Reports":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     # One Anthropic key read for the page (the Weekly Debrief and Monthly
     # Decision Review branches both use it; a secrets read, no network).
     _ai_api_key = _anthropic_key()
@@ -48879,7 +49016,7 @@ elif page == "📄 Reports":
                     )
 
 elif page == "🔔 Catalyst Watch":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("🔔 Catalyst Watch")
     st.caption(
         "Upcoming earnings for the names you track — held positions, your watchlist, "
@@ -49174,7 +49311,7 @@ elif page == "🔔 Catalyst Watch":
 # PAGE 6 — ECONOMIC CALENDAR
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "📅 Economic Calendar":
-    _fill_news_slot(_news_slot, st.session_state.get("_sidebar_news", []))
+    _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("📅 Economic Calendar")
     _render_portfolio_stale_banner(key_suffix="ec")
     st.caption(
@@ -50649,7 +50786,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
         with st.expander("🗺️ The pages, at a glance", expanded=False):
             st.markdown(
                 """
-- **🏠 Home** — Today's Brief: the daily decision summary, followed by the Evening Debrief and AI Snapshot sections. **A dock pinned to the bottom of the window** has three tabs, and its title bar folds it down to one line. **⚠️ Notices** opens each time Home loads or reruns (a tab you pick stays during the 60-second refresh). At its top, a **notices line** names anything that needs a look (e.g. "⚠️ Needs a look: **Broker drift**") or gives a quiet note count on an otherwise clean day; below it sit the data and system notices that used to be in the collapsed "⚠️ Alerts" box (Day Shock, the price cross-check, broker drift, Journal vs Robinhood, System Trust, a data outage with its Retry button, and the rest). **💹 Live Prices** shows your held positions and refreshes every 60 seconds, and **📈 Markets** shows the index tiles; under the S&P 500 and NASDAQ tiles a line gives each one's trend label (see 🌐 Macro below), and under the tiles the sector funds are listed as Falling / Weakening / Rising chips ("you N%" on the ones you hold, once Home has built your portfolio), dated to the close they describe, with a **Full trend table ↗** button that opens the same summary and tables as 🌐 Macro (and an **Open this table on 🌐 Macro** button). What to act on today is in 📋 Today's Brief's own 🔴 Act Today section and its Today's Actions card, not in the dock. Protective banners that must not be folded away (such as unreadable manual stops or the held-stop basis) stay in the page itself, not in the dock. **On every other page the dock has the same three tabs.** Its ⚠️ Notices tab shows one line from 🏠 Home's last build (the time, the 🔴 Act Today count and the Needs-a-look line) with an **Open 🏠 Home** button. It says so when Home's latest build didn't finish (or hasn't run) this session, for example when you left Home before it finished loading, and marks the line "may be out of date" after a trade or holdings update or when it is from an earlier day. Its 💹 Live Prices tab shows your held positions once Home has loaded them this session. In 🏠 Home's ⚠️ Notices tab, a **⚠️ Day Shock banner** flags any held ticker that's moved 5% or more today (up or down) with a red/green chip (on a weekend, a holiday or before the 9:30 open it says "in the last session" with that session's date, because the live move then is the last completed session's) — pure awareness, shown only on a day it actually happens, and it never changes a recommendation or the deterioration Watch/Trim/Exit tier on its own. Behind the scenes, every held position's price is quietly cross-checked against an independent data source; if they disagree beyond a safe tolerance a red banner names the ticker so you know to verify against your broker before trusting a stop or your P&L. If that same disagreement has been growing since the last time it was checked, the banner now says so ("widened from X% to Y% since `<date>`") — a first-time integrity fault reads differently from one that's been quietly getting worse. A **🧬 Structural alert banner** flags a newly-formed correlation cluster among your holdings since your last 🧬 Structural Scan (see 🧩 Intelligence below) — shown only when a genuinely new pairing has formed, never on a cluster that's merely still there or one that's lost a member. Unlike Day Shock, this one is NOT purely informational: it pauses Grow Today's "add-to-winner" suggestion on the held tickers at that new pair's endpoints until you review it in a fresh Structural Scan (or the correlation naturally drops back down) — it never recommends a trim, and your existing single-name/sector caps are completely unaffected. A **second, separate pause** works alongside it: when two names you hold sit at *danger-tier* correlation (≥0.80) — a standing near-duplicate exposure rather than a newly-formed one — Grow Today's add-to-winner is paused on **both** names, and a "🔗 Add Paused — Standing Correlated Pair" block names the partner and the correlation. This one has **no acknowledge step**: unlike the cluster pause above, a Structural Scan does not clear it, and neither does trimming the weaker name (trimming doesn't change how correlated two stocks are). It lasts while the pair stays that correlated and you hold both. It fires whether or not a trim card exists for that pair on 📡 Signals & Advice — the correlation is the trigger, so a data outage that hides the trim card can't quietly switch the pause off. Still pure suppression: no trim is recommended, and the hard caps are untouched. **And if a holding's price history couldn't be loaded at all**, a 🔍 line under Grow Today names it: that holding was left out of both correlation checks entirely, so no pairing involving it could be detected. It is deliberately *not* treated as a reason to pause anything — but it is also never silently counted as "checked and fine," which is what used to happen.
+- **🏠 Home** — Today's Brief: the daily decision summary, followed by the Evening Debrief and AI Snapshot sections. **A dock pinned to the bottom of the window** has three tabs, and its title bar folds it down to one line. **⚠️ Notices** opens each time Home loads or reruns (a tab you pick stays during the 60-second refresh). At its top, a **notices line** names anything that needs a look (e.g. "⚠️ Needs a look: **Broker drift**") or gives a quiet note count on an otherwise clean day; below it sit the data and system notices that used to be in the collapsed "⚠️ Alerts" box (Day Shock, the price cross-check, broker drift, Journal vs Robinhood, System Trust, a data outage with its Retry button, and the rest). **💹 Live Prices** shows your held positions and refreshes every 60 seconds, and **📈 Markets** shows the index tiles (an index Yahoo hasn't published a usable last close for is named in a muted line instead of a tile, never shown as a 0% day); under the S&P 500 and NASDAQ tiles a line gives each one's trend label (see 🌐 Macro below), and under the tiles the sector funds are listed as Falling / Weakening / Rising chips ("you N%" on the ones you hold, once Home has built your portfolio), dated to the close they describe, with a **Full trend table ↗** button that opens the same summary and tables as 🌐 Macro (and an **Open this table on 🌐 Macro** button). What to act on today is in 📋 Today's Brief's own 🔴 Act Today section and its Today's Actions card, not in the dock. Protective banners that must not be folded away (such as unreadable manual stops or the held-stop basis) stay in the page itself, not in the dock. **On every other page the dock has the same three tabs.** Its ⚠️ Notices tab shows one line from 🏠 Home's last build (the time, the 🔴 Act Today count and the Needs-a-look line) with an **Open 🏠 Home** button. It says so when Home's latest build didn't finish (or hasn't run) this session, for example when you left Home before it finished loading, and marks the line "may be out of date" after a trade or holdings update or when it is from an earlier day. Its 💹 Live Prices tab shows your held positions once Home has loaded them this session. In 🏠 Home's ⚠️ Notices tab, a **⚠️ Day Shock banner** flags any held ticker that's moved 5% or more today (up or down) with a red/green chip (on a weekend, a holiday or before the 9:30 open it says "in the last session" with that session's date, because the live move then is the last completed session's) — pure awareness, shown only on a day it actually happens, and it never changes a recommendation or the deterioration Watch/Trim/Exit tier on its own. Behind the scenes, every held position's price is quietly cross-checked against an independent data source; if they disagree beyond a safe tolerance a red banner names the ticker so you know to verify against your broker before trusting a stop or your P&L. If that same disagreement has been growing since the last time it was checked, the banner now says so ("widened from X% to Y% since `<date>`") — a first-time integrity fault reads differently from one that's been quietly getting worse. A **🧬 Structural alert banner** flags a newly-formed correlation cluster among your holdings since your last 🧬 Structural Scan (see 🧩 Intelligence below) — shown only when a genuinely new pairing has formed, never on a cluster that's merely still there or one that's lost a member. Unlike Day Shock, this one is NOT purely informational: it pauses Grow Today's "add-to-winner" suggestion on the held tickers at that new pair's endpoints until you review it in a fresh Structural Scan (or the correlation naturally drops back down) — it never recommends a trim, and your existing single-name/sector caps are completely unaffected. A **second, separate pause** works alongside it: when two names you hold sit at *danger-tier* correlation (≥0.80) — a standing near-duplicate exposure rather than a newly-formed one — Grow Today's add-to-winner is paused on **both** names, and a "🔗 Add Paused — Standing Correlated Pair" block names the partner and the correlation. This one has **no acknowledge step**: unlike the cluster pause above, a Structural Scan does not clear it, and neither does trimming the weaker name (trimming doesn't change how correlated two stocks are). It lasts while the pair stays that correlated and you hold both. It fires whether or not a trim card exists for that pair on 📡 Signals & Advice — the correlation is the trigger, so a data outage that hides the trim card can't quietly switch the pause off. Still pure suppression: no trim is recommended, and the hard caps are untouched. **And if a holding's price history couldn't be loaded at all**, a 🔍 line under Grow Today names it: that holding was left out of both correlation checks entirely, so no pairing involving it could be detected. It is deliberately *not* treated as a reason to pause anything — but it is also never silently counted as "checked and fine," which is what used to happen.
 - **🧾 Summary** — the cockpit: one screen that answers "is the book safe, what must I do today, and is anything drifting" without visiting another page. Six zones, in order of urgency. **① Book Safety** (top, colour-coded) — leverage ×, margin cushion, distance to a margin call, and whether your share counts still match the broker. Awareness only; it never changes a recommendation. It shows a grey **"not verified"** rather than green when your cash balance hasn't been loaded — an unmeasured book and a debt-free book are not the same thing, and it won't guess. Broker drift likewise distinguishes **In sync** (checked, matches), **Clean, dated** (matched when last captured, but that snapshot is old), **Trades pending** (differences explained by trades you logged since), and **Not checked** (unknown). When leverage is elevated above your own reference level **and** equity has fallen meaningfully from its recent high, a note states the measured split — how much of the rise came from equity shrinking versus the margin loan itself growing — plus how much smaller the book (or how much more cash) would bring leverage back to your reference. It never tells you to sell or trim anything; it states the two facts together because nothing else in the app does. **② Today** — 5 KPI tiles: Portfolio Value (+ 45-day sparkline), Unrealized P&L, Today's P&L (Home's Tier-B figure when available, else an honestly-labelled held-mark), **Today's Movers** (the 3 biggest moves either way; a name with no quote is reported unpriced, never as a flat 0%), and Avg Score against the buy threshold. The movers tile **renames itself "Last session's movers"** on a weekend, a holiday, or before the open — the change is measured against the previous close, so it only means "today" once today's session has begun. **③ Act Today** — bucketed as **EXIT · TRIM · WATCH** so you can tell an alarm's *nature* at a glance, then **one row per item** (badge · ticker · why · composite score), worst first. Below it a purple banner names any tickers under an active reduce/exit call whose ADD suggestions are being suppressed app-wide. Same source as Home, so it can never under-report. When there's a live EXIT or TRIM item and this engine's own protective track record is measurably running early, a small note appears above the rows stating the measured number (e.g. "historically run early... average N pp... worth confirming before you act, not a reason to ignore the call") — a factual disclosure of a real, tracked pattern, never a reason by itself to override the call. **④ Portfolio Health** — four cards: Risk Posture (falls back to counting the protective calls in today's Brief when the fragility dial can't be computed, and says "not computed" rather than an all-clear if that's missing too), Thesis Integrity (**names** the weakening tickers, not just a count), Diversification, and Active Vetoes. All four say "not checked" rather than "none" when they genuinely don't know. **⑤ Horizon** — three cards: 🎯 Engine Track Record (whether acting on the app's calls has beaten the S&P, offence and defence, alongside what the calls you *skipped* returned so the headline can't read as pure skill), 🔔 Catalyst Watch (which holdings report and when, flagged 🚫 when the name is also under a reduce call), and 📋 Portfolio Thesis (this week's five standing claims, each marked held or shifted). The full ledger with last week's comparison stays in the collapsed expander below. **"Alert level" there is not the same thing as "Risk Posture" above it** — alert level counts danger-level alerts, risk posture reads the market regime, so the two can legitimately differ. **⑥ Top Positions** — your 6 largest by weight: score coloured by the same Buy/Hold/Sell bands the rest of the app uses, a weight bar scaled to your single-name cap, an inline EXIT/TRIM/CAP badge, and ⚡ on a same-day shock. A footer counts how many rose, fell, or had no quote. The full Holdings table is one click away in an expander. Reads what Home already computed this session — visit 🏠 Home first if this page says it needs today's Brief. **The 🧭 "Is this account earning extra?" card** sits on this page too: the dollars you are ahead of or behind the same money left in SPY since tracking began (from your baseline row; the card's starting-point line names it), the borrowed-money net for complete months whose margin interest has posted (paid, cost, too close to call, or incomplete), and the tax already triggered by this year's sales. Its figures are as of the last close, and the same lines arrive in the Sunday weekly debrief email.
 - **🧑‍⚖️ The Judge** — **BETA, audit authority only: it never gates a recommendation.** Collects each advisor's opinion on a ticker, weights them by their own past accuracy once they clear a minimum sample, and flags **coherence gaps** — a name under an active protective veto that no other risk surface is currently flagging. It reports; it never suppresses or changes a call.
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).

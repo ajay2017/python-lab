@@ -150,3 +150,35 @@ def dock_tabs_key(on_home: bool, run_n: int = 0) -> str:
 def dock_expander_key(on_home: bool) -> str:
     """The dock expander's widget key (separate on Home)."""
     return HOME_DOCK_EXPANDER_KEY if on_home else DOCK_EXPANDER_KEY
+
+
+# M2 C3 (XcUnreadReadsClean): the one line every day-move reader shows when Home's price
+# cross-check published None (it failed, was paused with names held, or Home hasn't run).
+XC_UNREAD_NOTE = ("Day moves not cross-checked this session (price check didn't run "
+                  "or Home hasn't run yet).")
+
+
+def missing_index_note(indices, expected_shorts, trend_lines=None) -> str | None:
+    """M2 C1 (IndexTileVanishes): the one muted line naming a Markets tile that is
+    not drawn. ``market_indices`` skips an index whose last close can't be read
+    (never a made-up 0% move), so without this the tile just vanished.
+
+    ``indices`` is the provider's rows (each has ``short``); None / empty means every
+    tile is missing. Names, in ``expected_shorts`` order, each expected short with no
+    row; None when nothing is missing. ``trend_lines`` (short -> {"text", "label"})
+    comes from the dock's full run, not the index read, so a missing tile's trend text
+    is still shown when it exists. Plain text: the caller escapes it. It says nothing
+    about buys: the tile's read is separate from Home's build.
+    """
+    present = {row.get("short") for row in (indices or [])}
+    missing = [s for s in expected_shorts if s not in present]
+    if not missing:
+        return None
+    note = (f"{', '.join(missing)} not shown: Yahoo returned no usable last close "
+            "this minute (not a 0% day) · retrying every 60s")
+    for short in missing:
+        line = trend_lines.get(short) if trend_lines else None
+        text = line.get("text") if isinstance(line, dict) else None
+        if text:
+            note += f" · {short} trend: {text}"
+    return note

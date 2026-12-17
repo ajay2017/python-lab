@@ -100,12 +100,27 @@ def test_giveback_gets_none_when_every_row_was_left_out_for_an_unreadable_journa
     assert result["state"] == "offline"
 
 
-def test_giveback_keeps_the_frame_when_a_legacy_row_survives_an_unreadable_journal():
+def test_giveback_gets_none_even_when_a_legacy_row_survives_an_unreadable_journal():
+    # M2 C6 (GivebackUnreadWindow): the legacy row keeps its net_equity, but with the
+    # journal unreadable it can't describe the current window; once it ages out of the
+    # lookback the giveback would read "0 settled days". Every exclusion is the
+    # unreadable-journal one -> None -> the "offline" line.
     legacy = row(d="2026-10-28", max_id=None, cash_as_of="2026-10-28T21:00:00+00:00")
     df = pd.DataFrame([legacy, row(d="2026-10-30")])
     masked, excluded = ART.exclude_stale_rows(df, None)
     assert [e["snapshot_date"] for e in excluded] == ["2026-10-30"]
-    assert ART.giveback_snapshots(masked, excluded) is masked
+    assert masked["net_equity"].notna().any()
+    assert ART.giveback_snapshots(masked, excluded) is None
+
+
+def test_giveback_offline_line_names_the_journal_check_and_keeps_the_word_rule():
+    lines = leverage_giveback.disclosure_lines({"state": "offline"}, lambda v: str(v))
+    assert lines == [("caption",
+        "📐 Settled account history couldn't be loaded or checked against the trade "
+        "journal this session, so the leverage-vs-equity read was not evaluated.")]
+    low = lines[0][1].lower()
+    for w in ("sell", "reduce", "trim", "should", "consider"):
+        assert w not in low
 
 
 def test_giveback_keeps_the_frame_for_mismatch_exclusions():
@@ -123,4 +138,23 @@ def test_giveback_passes_through_none_and_nothing_excluded():
 def test_giveback_mixed_reasons_keep_the_frame():
     masked, _ = ART.exclude_stale_rows(_frame(), None)
     mixed = [_ex("2026-10-29", ART._JOURNAL_UNREADABLE), _ex("2026-10-30")]
+    assert ART.giveback_snapshots(masked, mixed) is masked
+
+
+def test_giveback_gets_none_when_the_check_itself_errored():
+    # M2 review: _CHECK_ERRORED ("couldn't check") reads like _JOURNAL_UNREADABLE.
+    masked, _ = ART.exclude_stale_rows(_frame(), None)
+    errored = [_ex("2026-10-29", ART._CHECK_ERRORED), _ex("2026-10-30", ART._CHECK_ERRORED)]
+    assert ART.giveback_snapshots(masked, errored) is None
+
+
+def test_giveback_gets_none_for_errored_plus_unreadable_only():
+    masked, _ = ART.exclude_stale_rows(_frame(), None)
+    both = [_ex("2026-10-29", ART._JOURNAL_UNREADABLE), _ex("2026-10-30", ART._CHECK_ERRORED)]
+    assert ART.giveback_snapshots(masked, both) is None
+
+
+def test_giveback_keeps_the_frame_for_errored_plus_a_mismatch():
+    masked, _ = ART.exclude_stale_rows(_frame(), None)
+    mixed = [_ex("2026-10-29", ART._CHECK_ERRORED), _ex("2026-10-30")]
     assert ART.giveback_snapshots(masked, mixed) is masked

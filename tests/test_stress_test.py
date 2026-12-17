@@ -154,6 +154,81 @@ def test_run_scenario_rows_sorted_ascending_by_pnl():
     assert result["rows"][0]["Ticker"] == "LOSS"
 
 
+# ─── beta_fallbacks (M2 C7, StressBetaFallbackSilent) ──────────────────────────
+
+def test_run_scenario_own_beta_is_not_a_fallback():
+    port_df = pd.DataFrame([_pos_row("AAA")])
+    held_data = {"AAA": {"risk_metrics": {"beta": 2.0}}}
+    result = st.run_scenario(BROAD_SCENARIO, port_df, held_data, portfolio_beta=1.3)
+    assert result["beta_fallbacks"] == []
+
+
+def test_run_scenario_no_own_beta_with_book_beta_is_basis_book():
+    port_df = pd.DataFrame([_pos_row("AAA"), _pos_row("BBB")])
+    held_data = {"BBB": {"risk_metrics": {"beta": float("nan")}}}   # NaN counts as missing
+    result = st.run_scenario(BROAD_SCENARIO, port_df, held_data, portfolio_beta=1.3)
+    assert result["beta_fallbacks"] == [
+        {"ticker": "AAA", "beta_used": 1.3, "basis": "book"},
+        {"ticker": "BBB", "beta_used": 1.3, "basis": "book"},
+    ]
+
+
+def test_run_scenario_no_own_beta_no_book_beta_is_basis_default():
+    port_df = pd.DataFrame([_pos_row("AAA")])
+    result = st.run_scenario(BROAD_SCENARIO, port_df, {}, portfolio_beta=None)
+    assert result["beta_fallbacks"] == [{"ticker": "AAA", "beta_used": 1.0, "basis": "default"}]
+
+
+def test_run_scenario_sector_targeted_lists_no_beta_fallbacks():
+    port_df = pd.DataFrame([_pos_row("AAA", sector="Healthcare"), _pos_row("BBB", sector="Other")])
+    result = st.run_scenario(SECTOR_SCENARIO, port_df, {}, portfolio_beta=None)
+    assert result["beta_fallbacks"] == []
+
+
+def test_run_all_scenarios_carries_beta_fallbacks_through_the_merge():
+    port_df = pd.DataFrame([_pos_row("AAA")])
+    results = st.run_all_scenarios(port_df, {}, portfolio_beta=1.2)
+    broad = [r for r in results if not r.get("sector_key")]
+    assert broad and all(r["beta_fallbacks"][0]["ticker"] == "AAA" for r in broad)
+    assert all(r["beta_fallbacks"] == [] for r in results if r.get("sector_key"))
+
+
+def test_collect_beta_fallbacks_unions_and_tolerates_missing_key():
+    a = {"ticker": "AAA", "beta_used": 1.3, "basis": "book"}
+    assert st.collect_beta_fallbacks([{"beta_fallbacks": [a]}, {}, {"beta_fallbacks": None},
+                                      {"beta_fallbacks": [a]}]) == [a, a]
+    assert st.collect_beta_fallbacks(None) == []
+    assert st.beta_fallback_note(st.collect_beta_fallbacks([{}])) is None
+
+
+def test_beta_fallback_note_none_when_empty_or_unreadable():
+    assert st.beta_fallback_note([]) is None
+    assert st.beta_fallback_note(None) is None
+    assert st.beta_fallback_note(["not a dict"]) is None
+
+
+def test_beta_fallback_note_book_basis_wording_sorted_and_deduped():
+    fb = [{"ticker": "XYZ", "beta_used": 1.32, "basis": "book"},
+          {"ticker": "ANT", "beta_used": 1.32, "basis": "book"},
+          {"ticker": "ANT", "beta_used": 1.32, "basis": "book"}]
+    note = st.beta_fallback_note(fb)
+    assert note == "No measured beta for ANT, XYZ: shocked at the book beta (1.32) instead."
+    assert "$" not in note
+
+
+def test_beta_fallback_note_default_basis_wording():
+    note = st.beta_fallback_note([{"ticker": "ANT", "beta_used": 1.0, "basis": "default"}])
+    assert note == ("No measured beta for ANT: shocked at a beta of 1.0 (no book beta "
+                    "either), which may understate a volatile name's move.")
+
+
+def test_beta_fallback_note_mixed_bases_list_each_group():
+    note = st.beta_fallback_note([{"ticker": "AAA", "beta_used": 1.3, "basis": "book"},
+                                  {"ticker": "BBB", "beta_used": 1.0, "basis": "default"}])
+    assert "AAA: shocked at the book beta (1.30)" in note
+    assert "BBB: shocked at a beta of 1.0" in note
+
+
 def test_run_scenario_most_exposed_top_3_losers():
     port_df = pd.DataFrame([
         _pos_row("A", sector="AI & Data", mval=10000.0),   # -60.0

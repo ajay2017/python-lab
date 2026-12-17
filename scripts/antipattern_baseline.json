@@ -109,7 +109,6 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_risk_high_alerts_cache\", []) or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_risk_pairs_cache\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_scanner_results_meta\") or {}": 1,
-      "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_sidebar_news\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_tj_drift_state\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"watchlist\", []) or []": 6,
       "POLICY_DECISION_IN_RENDER\u001f(_comp_sc or 0) >= COMPOSITE_STRONG_BUY": 1,

@@ -11,6 +11,11 @@ from stock_analyzer.constants import COMPOSITE_HOLD, PERF_ALPHA_BAND_PCT
 from stock_analyzer.perf_backtest import _START_SLACK_SESSIONS
 
 
+# Beat SPY by the band but the sector fund's return wasn't read (M2 C5,
+# PerfSectorNaN): neither "Alpha Generator" nor "Sector Rider" can be claimed.
+CAT_SECTOR_NOT_COMPARED = "Sector Not Compared"
+
+
 def _f(val, default=0.0):
     if val is None:
         return default
@@ -174,7 +179,12 @@ def compute_attribution(
         dollar_alpha = alpha_spy / 100 * mval
 
         if alpha_spy >= PERF_ALPHA_BAND_PCT:
-            category = "Alpha Generator" if (alpha_sec is not None and alpha_sec >= 3) else "Sector Rider"
+            if alpha_sec is None:
+                category = CAT_SECTOR_NOT_COMPARED
+            elif alpha_sec >= 3:
+                category = "Alpha Generator"
+            else:
+                category = "Sector Rider"
         elif alpha_spy <= -PERF_ALPHA_BAND_PCT:
             category = "Alpha Destroyer"
         else:
@@ -267,10 +277,10 @@ def build_perf_recommendations(
         h_ret     = _f(row["Holding Ret (%)"])
         spy_ret   = _f(row["SPY Ret (%)"])
         alpha_spy = _f(row["Alpha vs SPY (%)"])
-        alpha_sec = row["Alpha vs Sector (%)"]
-        alpha_sec_v = _f(alpha_sec) if alpha_sec is not None else None
-        sect_ret  = row["Sector Ret (%)"]
-        sect_ret_v = _f(sect_ret) if sect_ret is not None else None
+        # A None in a float column of the frame is NaN: _opt reads both as
+        # "not measured" (M2 C5; _f would turn it into a measured 0.0).
+        alpha_sec_v = _opt(row["Alpha vs Sector (%)"])
+        sect_ret_v = _opt(row["Sector Ret (%)"])
         dollar_alpha = _f(row["Dollar Alpha ($)"])
         mval      = _f(row["Market Value"])
         score     = _f(row["Score"])
@@ -359,6 +369,33 @@ def build_perf_recommendations(
                     "If you can't articulate why this stock outperformed its sector, "
                     "the honest answer is that it didn't."
                 ),
+            })
+
+        # ── SECTOR NOT COMPARED (sector fund return unread) ──────────────────
+        elif category == CAT_SECTOR_NOT_COMPARED:
+            recs.append({
+                "priority": "MONITOR",
+                "type":     "sector_not_compared",
+                "ticker":   ticker,
+                "title":    f"{ticker} — Beat SPY by {alpha_spy:+.1f}%; sector fund not compared",
+                "metrics": {
+                    "Holding Return": f"{h_ret:+.1f}%",
+                    "vs S&P 500":     f"{alpha_spy:+.1f}%",
+                    f"vs {etf}":      "—",
+                    f"$ vs SPY ({period_label})": f"+${abs(dollar_alpha):,.0f}",
+                },
+                "problem": (
+                    f"{ticker} is up {h_ret:+.1f}% vs SPY's {spy_ret:+.1f}%. Its sector fund "
+                    f"({etf}) return couldn't be read this time, so it isn't known whether "
+                    "this is stock-specific or sector-wide."
+                ),
+                "root_cause": f"Score {score:.0f}/100 · Signal: {signal}.",
+                "recommendation": (
+                    "No action from this card: the sector comparison is missing, so it can't "
+                    "say whether the gain is skill or sector momentum."
+                ),
+                "expected_outcome": "",
+                "institutional_lens": "",
             })
 
         # ── ALPHA DESTROYERS ──────────────────────────────────────────────────

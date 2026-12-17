@@ -95,8 +95,8 @@ def attribution_partial_note(sectors) -> "str | None":
         return (
             f"Sector fund prices for {', '.join(names)} couldn't be read, so Alpha "
             "vs Sector is blank for positions in those sectors and none of them can "
-            "be classed an Alpha Generator: one that would be shows as Sector Rider "
-            "this time. Alpha vs SPY, Dollar Alpha and the other categories are "
+            "be classed an Alpha Generator: one that would be is shown as Sector Not "
+            "Compared this time. Alpha vs SPY, Dollar Alpha and the other categories are "
             "unaffected."
         )
     except Exception:

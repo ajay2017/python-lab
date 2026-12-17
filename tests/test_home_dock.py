@@ -628,3 +628,66 @@ def test_digest_key_is_registered_for_freshness():
     assert meta["producer"] == "home" and meta["tier"] == cf.TIER_DECISION
     assert "_home_dock_digest" in cf.keys_for_producer("home")
     assert "_home_dock_digest" in cf.SURFACE_KEYS["dock"]
+
+
+# ── M2 C1 IndexTileVanishes: missing_index_note ──────────────────────────────
+_SHORTS = ("DOW", "S&P 500", "NASDAQ")
+_TAIL = " not shown: Yahoo returned no usable last close this minute (not a 0% day) · retrying every 60s"
+
+
+def _rows(*shorts):
+    return [{"short": s, "price": 1.0, "change_pct": 0.0, "change": 0.0} for s in shorts]
+
+
+def test_missing_index_note_none_when_all_present():
+    assert hd.missing_index_note(_rows(*_SHORTS), _SHORTS) is None
+
+
+def test_missing_index_note_one_missing_exact_wording():
+    note = hd.missing_index_note(_rows("DOW", "NASDAQ"), _SHORTS)
+    assert note == "S&P 500" + _TAIL
+
+
+def test_missing_index_note_all_missing_for_empty_and_none():
+    want = "DOW, S&P 500, NASDAQ" + _TAIL
+    assert hd.missing_index_note([], _SHORTS) == want
+    assert hd.missing_index_note(None, _SHORTS) == want
+
+
+def test_missing_index_note_order_follows_expected_shorts():
+    note = hd.missing_index_note(_rows("DOW"), _SHORTS)
+    assert note == "S&P 500, NASDAQ" + _TAIL
+    assert hd.missing_index_note(_rows("DOW"), ("NASDAQ", "S&P 500", "DOW")) == "NASDAQ, S&P 500" + _TAIL
+
+
+def test_missing_index_note_trend_text_only_for_missing_shorts_with_text():
+    trend = {
+        "S&P 500": {"text": "S&P 500 trend Falling", "label": "falling"},
+        "NASDAQ": {"text": "", "label": "rising"},        # empty text: not appended
+        "DOW": {"text": "DOW trend Rising", "label": "rising"},   # present: not appended
+    }
+    note = hd.missing_index_note(_rows("DOW"), _SHORTS, trend)
+    assert note == "S&P 500, NASDAQ" + _TAIL + " · S&P 500 trend: S&P 500 trend Falling"
+    assert "DOW trend" not in note
+
+
+def test_missing_index_note_ignores_unexpected_short_in_indices():
+    assert hd.missing_index_note(_rows(*_SHORTS, "RUSSELL"), _SHORTS) is None
+    assert hd.missing_index_note(_rows("RUSSELL"), ("DOW",)) == "DOW" + _TAIL
+
+
+def test_index_shorts_matches_provider_table():
+    from stock_analyzer.providers import yfinance_provider as yp
+    assert yp.INDEX_SHORTS == tuple(s for _, s, _ in yp._INDICES)
+    assert "S&P 500" in yp.INDEX_SHORTS
+
+
+def test_index_strip_uses_missing_note_and_has_no_silent_return():
+    fn = next(n for n in parse_file_cached(_APP).body
+              if isinstance(n, ast.FunctionDef) and n.name == "_index_strip")
+    src = ast.unparse(fn)
+    assert "home_dock.missing_index_note(indices, _INDEX_SHORTS, trend_lines)" in src
+    # the empty-indices branch renders the note before returning
+    empty_branch = next(n for n in fn.body if isinstance(n, ast.If)
+                        and ast.unparse(n.test) == "not indices")
+    assert "st.caption(_miss_note)" in ast.unparse(empty_branch)

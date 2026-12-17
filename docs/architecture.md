@@ -4341,7 +4341,8 @@ st.session_state["_nav_origin"]     # saved when navigating TO Stock Analysis
 | `_signals_computed_at` | My Portfolio (after port_df build) | Portfolio table caption, Trade Journal signal pre-fill help |
 | `_portfolio_value` | My Portfolio, **plus Trade Journal and trade-write operations (via `_refresh_portfolio_cache_after_trade`)** | Sidebar display |
 | `scanner_results` | Market Scanner, **or hydrated once/session from the `scanner_cache` Supabase table** (written by the cron `scan` mode ~9:45 ET, or a manual full-universe Home scan; re-read while the session's scan isn't fresh, beta-gate C3) | Today's Brief buy candidates + Grow Today new picks — now populated on a cold load without a manual scan (`_scanner_results_meta` carries the freshness stamp; hydrate bumps `_scanner_ver`) |
-| `_sidebar_news` | My Portfolio / Stock Analysis | Sidebar news slot |
+| `_sidebar_news` | 🏠 Home only (held news; `[]` = no holdings; absent = not loaded this session, read with `get_or_offline`; M2 C2) | Sidebar news slot on every page, 🥧 Portfolio Overview News Intelligence, Ask context, premarket stance inputs |
+| `_analysis_news` | 📈 Analysis (the analysed ticker(s)' news; M2 C2, so it no longer overwrites `_sidebar_news`) | None today (write-only; Analysis's sidebar slot renders its local list) |
 | `_qr_result` | Today's Brief quick research | Today's Brief (persists result) |
 | `_tj_last_submit_sig` / `_tj_last_submit_ts` | Trade Journal (on submit) | Trade Journal double-submit dedupe (next submit) |
 

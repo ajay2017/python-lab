@@ -254,7 +254,10 @@ def run_scenario(
       spy_move, estimated_port_move, estimated_port_pnl,
       portfolio_value, post_shock_value,
       rows (list of per-position dicts, sorted by pnl ascending),
-      most_exposed (top 3 losers), any_gainers (positions that benefit)
+      most_exposed (top 3 losers), any_gainers (positions that benefit),
+      beta_fallbacks (broad-market scenarios only: one {"ticker", "beta_used",
+      "basis": "book" | "default"} per position shocked at a fallback beta
+      because it has no own beta; [] for a sector-targeted scenario)
     """
     spy_move    = custom_spy_move if custom_spy_move is not None else scenario["spy_move"]
     sector_key  = scenario.get("sector_key")
@@ -266,6 +269,7 @@ def run_scenario(
 
     rows = []
     total_pnl = 0.0
+    beta_fallbacks: list[dict] = []
 
     for _, row in port_df.iterrows():
         ticker  = row["Ticker"]
@@ -315,7 +319,15 @@ def run_scenario(
                     pos_beta = None
 
             if pos_beta is None:
-                pos_beta = portfolio_beta if portfolio_beta is not None else 1.0
+                # No own beta: shocked at the book beta, else 1.0. Reported (not
+                # silent) so the page can name these holdings (M2 C7).
+                if portfolio_beta is not None:
+                    pos_beta, _basis = portfolio_beta, "book"
+                else:
+                    pos_beta, _basis = 1.0, "default"
+                beta_fallbacks.append({
+                    "ticker": str(ticker), "beta_used": float(pos_beta), "basis": _basis,
+                })
 
             est_move = pos_beta * spy_move
 
@@ -348,7 +360,51 @@ def run_scenario(
         "rows":                 rows,
         "most_exposed":         most_exposed,
         "any_gainers":          any_gainers,
+        "beta_fallbacks":       beta_fallbacks,
     }
+
+
+def beta_fallback_note(fallbacks) -> "str | None":
+    """On-screen note naming the holdings a broad-market stress shocked at a fallback
+    beta (they have no measured beta of their own), or None when there are none
+    (or `fallbacks` is None / unreadable: nothing is claimed). Tickers sorted and
+    de-duplicated; one sentence per basis present. Plain text (no dollar sign)."""
+    try:
+        groups: dict = {}
+        for f in fallbacks or []:
+            groups.setdefault(f.get("basis"), {}).setdefault(
+                str(f.get("ticker")), f.get("beta_used"))
+        parts: list[str] = []
+        book = groups.get("book")
+        if book:
+            names = ", ".join(sorted(book))
+            beta = next(iter(book.values()))
+            parts.append(f"No measured beta for {names}: shocked at the book beta "
+                         f"({float(beta):.2f}) instead.")
+        default = groups.get("default")
+        if default:
+            names = ", ".join(sorted(default))
+            parts.append(f"No measured beta for {names}: shocked at a beta of 1.0 "
+                         "(no book beta either), which may understate a volatile "
+                         "name's move.")
+        return " ".join(parts) or None
+    except Exception:  # noqa: BLE001 -- an unreadable list claims nothing
+        return None
+
+
+def collect_beta_fallbacks(results) -> list:
+    """Union of every scenario result's `beta_fallbacks` (the same holdings take the
+    fallback beta in each market-wide scenario). A result without the key (e.g. one
+    built before it existed) contributes nothing; an unreadable list gives []."""
+    out: list = []
+    try:
+        for r in results or []:
+            fb = r.get("beta_fallbacks")
+            if fb is not None:
+                out.extend(fb)
+    except Exception:  # noqa: BLE001
+        return []
+    return out
 
 
 def run_all_scenarios(

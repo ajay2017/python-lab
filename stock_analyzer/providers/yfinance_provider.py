@@ -47,6 +47,9 @@ _INDICES = [
     ("^GSPC", "S&P 500", "S&P 500"),
     ("^IXIC", "NASDAQ",  "Nasdaq Comp"),
 ]
+# Public: the tile short names the dock's Markets tab expects (M2 C1 IndexTileVanishes),
+# so the strip can name a tile `market_indices` dropped instead of silently omitting it.
+INDEX_SHORTS = tuple(short for _, short, _ in _INDICES)
 
 
 def _call_with_timeout(fn, args, kwargs, timeout: float):

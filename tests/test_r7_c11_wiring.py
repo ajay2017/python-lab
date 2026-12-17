@@ -76,6 +76,10 @@ def test_the_three_greens_step_down_through_the_pure_helpers():
     srcs = [ast.unparse(c) for c in state_calls]
     assert all("'_reduce_calls'" in s for s in srcs)
     assert "'_div_recs_cache'" in ast.unparse(div_calls[0])
+    # M2 C4: the call also passes the Brief memo state, computed from `_home_synth_cache`
+    assert len(div_calls[0].args) == 2
+    assert "_sa_div_memo_state" in ast.unparse(div_calls[0].args[1])
+    assert "home_currency.memo_state(" in APP_SRC[APP_SRC.index("_sa_div_memo_state ="):][:200]
     # the memo state comes from the same variables the Act Today step-down already used
     assert any("_sm_memo_state" in s for s in srcs) and any("_pth_memo_state" in s for s in srcs)
 

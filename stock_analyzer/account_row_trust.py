@@ -156,20 +156,22 @@ def excluded_line_all(excluded):
 
 
 def giveback_snapshots(masked_df, excluded):
-    """The frame Summary's leverage-giveback reads. A masked frame in which every row was
-    left out because the journal couldn't be read (no row keeps a usable `net_equity`, and
-    every excluded reason is the unreadable-journal one) is None, so the giveback says it
-    "couldn't be loaded ... not evaluated" instead of counting "0 settled days on record".
+    """The frame Summary's leverage-giveback reads. When rows were left out and every
+    excluded reason is one of the two "couldn't check" ones (`_JOURNAL_UNREADABLE`, or
+    `_CHECK_ERRORED` when the check itself raised; a mix of just those two counts), the
+    result is None, so the giveback says it "couldn't be loaded or checked ... not
+    evaluated" instead of counting "0 settled days on record" (M2 C6, GivebackUnreadWindow).
+    A kept row's `net_equity` is no test: a
+    legacy row with no journal provenance is kept whole, but with the journal unreadable it
+    can't be trusted to describe the current window either (the giveback reads only the last
+    LEVERAGE_GIVEBACK_LOOKBACK_DAYS rows, which those legacy rows age out of).
     Anything else, including rows left out for a mismatch, is returned unchanged."""
     if masked_df is None or not excluded:
         return masked_df
-    if any(x.get("reason") != _JOURNAL_UNREADABLE for x in excluded):
-        return masked_df
     try:
-        if "net_equity" in masked_df.columns and \
-                pd.to_numeric(masked_df["net_equity"], errors="coerce").notna().any():
+        if any(x.get("reason") not in (_JOURNAL_UNREADABLE, _CHECK_ERRORED) for x in excluded):
             return masked_df
-    except Exception:  # noqa: BLE001 -- an unreadable frame is left as the caller's
+    except Exception:  # noqa: BLE001 -- an unreadable exclusion list is left as the caller's
         return masked_df
     return None
 
