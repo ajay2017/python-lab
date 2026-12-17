@@ -178,6 +178,8 @@
 - **Investigator `forward_alpha_at_horizon` v1.1:** only when a real compound question needs it.
 - **Semiconductor names absent from the F-240 scan roster are deliberate** (the 53% → 44% tech rebalance). `VST` in the Clean Energy pool is accepted; a real exclusion needs a per-sector deny-list.
 - **Fable 5.1 for any agent lane:** rejected (see Review & test economy).
+- **Headline-attention capture** (bug-register HeadlineCountCapped, closed as an idea 2026-12-16): `sentiment_history.headline_count` is capped at 10 and nothing reads a buzz metric; the idea was two nullable capture columns. Trigger: a decision that would read news attention.
+- **FMP actual EPS proves a report is out** (bug-register ReportActualEpsOut, #25 Q4; owner 2026-12-16: not now): would only turn MAYBE / OPEN into OUT. Trigger: an owner re-ask, or a held report day mis-read as not out.
 
 ---
 
