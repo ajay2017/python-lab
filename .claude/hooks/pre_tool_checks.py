@@ -1810,6 +1810,11 @@ _GATE_FILES = {
     # Yahoo's high / low) and words it; a wrong call names a breach on the wrong session's price
     # or stays silent on a real one.
     "stock_analyzer/behind_close_guard.py",
+    # Added 2026-12-17 (ExitSignalFlicker C1, docs/plans/exit-signal-flicker.md, pre-registered
+    # 2026-12-16): replays the close-basis EXIT tier, builds the episodes, grades B and words the
+    # verdict of the pre-registered flicker measurement; gated so the test cannot drift
+    # unreviewed before a counted read (like rebuy_after_loss_readout).
+    "stock_analyzer/exit_flicker_readout.py",
 }
 
 

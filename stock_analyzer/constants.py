@@ -771,6 +771,16 @@ ENTRY_REGIME_ALT_HOLD_SPX_LABELS = ("weakening", "falling", "steady")   # rule B
 ENTRY_REGIME_GO_LIVE_MARGIN_PP       = 15.0  # criterion 2: rule A's "hold" cell must beat SPY at least this many percentage points LESS often than its "pass" cell (per episode, 30 sessions).
 ENTRY_REGIME_GO_LIVE_EARLY_HORIZON   = 10    # criterion 4: the early-read horizon in NYSE sessions (hold's beat-SPY share must be below pass's here too).
 
+# ── ExitSignalFlicker readout (docs/plans/exit-signal-flicker.md §1) ──
+# Pre-registered 2026-12-16 (owner-approved). Read ONLY by stock_analyzer/exit_flicker_readout.py
+# (a measurement; nothing in the app reads them). The floors reuse GATE_LEDGER_FIRM_CALLS /
+# GATE_LEDGER_MIN_CALLS / GATE_LEDGER_MIN_TICKERS. A change here is a fresh pre-registration.
+EXIT_FLICKER_READ_MARGIN_PP          = 1.0   # C2: median B at the primary horizon must be at least this many percentage points (inclusive; mean strictly > 0).
+EXIT_FLICKER_READ_HORIZON            = 10    # primary read horizon in NYSE sessions (B_10 decides).
+EXIT_FLICKER_READ_CONFIRM_HORIZON    = 20    # confirming horizon in NYSE sessions (C3: median B_20 > 0).
+EXIT_FLICKER_REPLAY_MIN_AGREEMENT    = 0.80  # replay validation gate: recall and precision against the recorded EXIT calls must each be at least this.
+EXIT_FLICKER_REPLAY_MIN_EXIT_DAYS    = 10    # replay validation gate: at least this many recorded EXIT ticker-sessions for recall to count.
+
 # Cross-asset regime signals — thresholds for the Cross-Asset Pulse card (Risk tab).
 # Each signal is independent; score = count of stressed signals (0–5).
 CROSS_ASSET_HYG_TREND_DAYS     = 20    # lookback window (days) for HYG linear trend
