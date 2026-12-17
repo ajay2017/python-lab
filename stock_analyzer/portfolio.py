@@ -257,6 +257,10 @@ TICKER_SECTORS = {
     # sector came from the provider fallback. Owner 2026-12-13: Real Estate
     # (CoStar runs property data and marketplaces; it is not a REIT).
     "CSGP": "Real Estate",
+    # CPA added 2026-12-17: held, flagged by 🩺 System Trust ⑦ "Held tickers
+    # with no curated sector". Owner 2026-12-17: Copa Holdings (a Panama-based
+    # airline, NYSE-listed), Industrials, the same bucket as FDX / UNP / UPS.
+    "CPA": "Industrials",
     # DE/EMR/ETN/FDX/HON/ITW/MMM/PH/PWR/UNP/UPS added 2026-09-23 (Phase 3 C3):
     # all 11 sit in discovery_universe with no entry here, same raw-GICS-
     # shadow class as the fixes above -- classified alongside CAT/GE/GEV.

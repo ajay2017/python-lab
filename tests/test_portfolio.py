@@ -1424,6 +1424,19 @@ def test_ticker_sectors_csgp_curated_real_estate():
     assert resolve_sector("CSGP", "Technology") == "Real Estate"
 
 
+def test_ticker_sectors_cpa_curated_industrials():
+    """CPA (2026-12-17): held Copa Holdings had no curated sector (🩺 System
+    Trust ⑦ "Held tickers with no curated sector"), so it fell back to the
+    provider sector or "Other", which the sector ceiling and macro sector checks
+    can't see. Owner 2026-12-17: Industrials. Pinned so a later edit can't drop
+    it silently."""
+    from stock_analyzer.portfolio import TICKER_SECTORS, resolve_sector
+
+    assert TICKER_SECTORS.get("CPA") == "Industrials"
+    assert resolve_sector("CPA") == "Industrials"
+    assert resolve_sector("CPA", "Other") == "Industrials"
+
+
 # ─── Discovery-universe macro-gate coverage — RETIRED 2026-09-01 ────────────
 # `DISCOVERY_UNIVERSE`, the module-level dict these content checks (curated-
 # sector coverage / macro-rate-known values / the specific removals-and-
