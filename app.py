@@ -122,6 +122,8 @@ from stock_analyzer.session_label import move_when_phrase as _move_when_phrase
 from stock_analyzer.report_labels import stamp_et_date as _stamp_et_date
 from stock_analyzer import session_labels as _session_labels
 from stock_analyzer import broker_sync
+from stock_analyzer import broker_frame   # #34c: STATE_OK (Account net capital check caveat)
+from stock_analyzer import broker_connection   # #34c: SnapTrade connection verdict (Home drift caveat, 💰 Account lines)
 from stock_analyzer import trade_time
 from stock_analyzer import sync_timing
 from stock_analyzer import trade_confirm
@@ -1346,6 +1348,16 @@ def _fmt_asof_et(captured_at) -> str:
         return "unknown"
 
 
+def _render_broker_conn_caveat(verdict) -> None:
+    """#34c: the extra "SnapTrade's connection looks old" caption under a drift /
+    awaiting / stale-clean Home banner. Which sentence (the stale-clean banner has
+    no difference to explain) is `broker_connection.drift_branch_caveat`'s call;
+    silent when it returns "". `$` escaped for st.caption."""
+    _txt = broker_connection.drift_branch_caveat(verdict.get("state"), verdict.get("connection"))
+    if _txt:
+        st.caption(_txt.replace("$", "\\$"))
+
+
 def _render_broker_drift(placeholder, verdict, sizing_clause=None) -> str | None:
     """Render 🏠 Home's app-vs-broker drift banner from a pure verdict.
 
@@ -1400,6 +1412,14 @@ def _render_broker_drift(placeholder, verdict, sizing_clause=None) -> str | None
 
         _asof = _fmt_asof_et(verdict.get("captured_at"))
         if state == "stale_clean":
+            if verdict.get("reason") == "connection_flagged":
+                # #34c: the broker side matched, but SnapTrade's own connection is
+                # disabled / its refresh is old: the clean reading may be an old copy.
+                st.caption(broker_connection.flagged_clean_sentence(
+                    verdict.get("connection"),
+                    "the last check" if _asof == "unknown" else _asof,
+                ).replace("$", "\\$"))
+                return "caption"
             _why = ("not re-checked since" if verdict.get("is_stale")
                     else "some linked accounts didn't respond")
             # "as of unknown" is ungrammatical, and an unreadable capture time
@@ -1409,6 +1429,7 @@ def _render_broker_drift(placeholder, verdict, sizing_clause=None) -> str | None
                 f"ℹ️ No broker mismatch {_when} — {_why}. Not a clean bill of "
                 "health for right now."
             )
+            _render_broker_conn_caveat(verdict)
             return "caption"
 
         if state == "awaiting_sync":
@@ -1444,6 +1465,7 @@ def _render_broker_drift(placeholder, verdict, sizing_clause=None) -> str | None
                     "after the next broker sync, check 📒 Trade Journal for a duplicate."
                 )
             st.caption("ℹ️ " + " ".join(_parts))
+            _render_broker_conn_caveat(verdict)
             return "caption"
 
         # state == "drift"
@@ -1496,6 +1518,7 @@ def _render_broker_drift(placeholder, verdict, sizing_clause=None) -> str | None
             + (" " + sizing_clause if sizing_clause else "")
             + _stale_note + _partial
         )
+        _render_broker_conn_caveat(verdict)
         return "warning"
 
 
@@ -3381,6 +3404,23 @@ def _cached_broker_snapshot():
     drift check AND every sizing surface (`_effective_net_capital`), so both
     describe the same snapshot object."""
     return db.load_broker_position_snapshot()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_broker_connection_status():
+    """The latest broker_connection_status row (#34c), one read per 120 s. None = unknown."""
+    return db.load_latest_broker_connection_status()
+
+
+def _broker_connection_verdict():
+    """#34c: the connection verdict for this render. Never raises."""
+    try:
+        _snap = _cached_broker_snapshot()
+        return broker_connection.decide(
+            _cached_broker_connection_status(), now=_now_et(),
+            snapshot_captured_at=_snap.get("captured_at") if isinstance(_snap, dict) else None)
+    except Exception:
+        return broker_connection.decide(None, now=_now_et())
 
 
 _NC_UNSET = object()
@@ -6852,7 +6892,8 @@ if page == "🏠 Home":
                 if _sh_sev == "down":
                     _sh_msg = (
                         f"🔴 {_sh.get('n_down', 0)} pipeline check(s) failing — an expected data "
-                        "store is missing or a cron lane has died. Today's decisions may be running "
+                        "store is missing, a cron lane has died, or a data provider / the Robinhood "
+                        "connection is down. Today's decisions may be running "
                         "on incomplete data."
                     )
                 else:
@@ -8085,6 +8126,13 @@ if page == "🏠 Home":
         # "not checked" rather than silence — silence was backwards (the crash
         # case was quieter than the milder "no snapshot yet" case).
         _drift_verdict = {"state": "unknown", "reason": "check_failed"}
+    # #34c: lay SnapTrade's own connection verdict over the drift verdict BEFORE the
+    # banner renders and the cache is published, so the two agree (monotonic: it
+    # only moves away from clean; unknown / no-holdings stay as they are).
+    try:
+        _drift_verdict = broker_connection.caveat_drift(_drift_verdict, _broker_connection_verdict())
+    except Exception:
+        pass
     _drift_notice_tier = _render_broker_drift(
         _alert_ph_drift, _drift_verdict,
         sizing_clause=_broker_frame_view.drift_sizing_clause(_f255_nc["frame"]))
@@ -17139,7 +17187,8 @@ elif page == "🧾 Summary":
                              "weight, cushion and P&L figure on this page is computed "
                              "from the app's book, so reconcile before trusting them.",
             "stale_clean":   "No mismatch when last captured, but the snapshot is older "
-                             "than the freshness window (or an account didn't respond). "
+                             "than the freshness window (or an account didn't respond, or "
+                             "SnapTrade's own Robinhood refresh looks stale). "
                              "Clean as of its date — NOT a current clean bill of health.",
             "awaiting_sync": "Positions differ only on names a trade you logged explains "
                              "(after the last broker capture, or with no fill time and "
@@ -44599,6 +44648,9 @@ elif page == "💰 Account":
     _acct_tab_main, _acct_tab_broker = st.tabs(
         ["💰 Account", "🔌 Brokerage Trend"]
     )
+    # #34c: SnapTrade's own connection verdict, once per render, read by the Net capital
+    # check and Position Drift captions (main tab) and the ⚡ Broker Sync lines (broker tab).
+    _conn_v = _broker_connection_verdict()
     with _acct_tab_main:
         # AccountCashTwoState: the strict read, so a failed read (unread) is not worded as "you
         # haven't set your cash" (unset). Both read as no record (None) for the figures below,
@@ -44710,6 +44762,12 @@ elif page == "💰 Account":
                     mask=st.session_state.get("_privacy", True),
                     cash_note=_acct.get("note"))
                 st.caption(_bf_view["caption"])
+                # Only when the frame actually compared Robinhood's positions: a "not checked" frame
+                # has no comparison for the caveat to qualify.
+                if isinstance(_bf_frame, dict) and _bf_frame.get("state") == broker_frame.STATE_OK:
+                    _nc_cav = broker_connection.comparison_caveat_sentence(_conn_v, "this net capital check")
+                    if _nc_cav:
+                        st.caption(_nc_cav.replace("$", "\\$"))
                 if _bf_view["detail_rows"]:
                     with st.expander(_bf_view["detail_title"]):
                         st.dataframe(pd.DataFrame(_bf_view["detail_rows"]),
@@ -46196,7 +46254,17 @@ elif page == "💰 Account":
                 "✅ **Connected to Robinhood via SnapTrade.**"
                 + "  " + _sync_parts["run_text"]
                 + (" " + _sync_parts["txn_text"] if _sync_parts["txn_ok"] and _sync_parts["txn_text"] else "")
+                # #34c: a clean connection verdict adds its one plain line here
+                + (("  " + broker_connection.account_lines(_conn_v)[0].replace("$", "\\$"))
+                   if _conn_v.get("state") == "clean" else "")
             )
+            # #34c: flagged = one warning per reason; unknown = one "not checked" caption
+            if _conn_v.get("state") == "flagged":
+                for _cn_line in broker_connection.account_lines(_conn_v):
+                    st.warning(_cn_line.replace("$", "\\$"))
+            elif _conn_v.get("state") != "clean":
+                for _cn_line in broker_connection.account_lines(_conn_v):
+                    st.caption(_cn_line.replace("$", "\\$"))
             if not _sync_parts["txn_ok"]:
                 st.warning("⚠️ " + _sync_parts["txn_text"])
             if _cash is not None and _acct and _acct.get("updated_at"):
@@ -46318,6 +46386,9 @@ elif page == "💰 Account":
                         "Awareness only — drift is never auto-corrected. Reconcile via the "
                         "Trade Journal (missing trade) or the Portfolio page (share-count fix)."
                     )
+                    _pd_cav = broker_connection.comparison_caveat_sentence(_conn_v, "this drift check")
+                    if _pd_cav:
+                        st.caption(_pd_cav.replace("$", "\\$"))
 
             # ── Pending Imports — Option A: never auto-written to `trades` ───────
             # TJDate U9b: every verdict and every button state comes from
@@ -50558,6 +50629,7 @@ The app doesn't auto-connect to your brokerage yet, so you keep it current with 
 - **Position drift** — a live comparison of what Robinhood actually holds vs. what's logged in this app (three buckets: Robinhood-only, App-only, quantity mismatches). Awareness only — it never edits your trades or holdings for you; you reconcile it yourself the same way you always have.
 - **Pending trade imports** — buy/sell activity Robinhood reports that couldn't be auto-matched to a trade you already logged (the auto-match requires an exact date and price, so a manually-logged trade with a slightly different date or price can land here; its verdict then tells you it is already in your journal). This is a **different, stricter check than Position Drift above** — a row can appear here even when that ticker's drift is completely clean. Each pending fill is compared, one by one, with your journal, and its row says which of these it is: **✅ Already in your journal**, **⚠️ In your journal, but the details differ** (a different date, price or share count), **🆕 Not in your journal**, or a plain note that it is unclear, couldn't be compared, is an option trade, is older than the comparison window, or wasn't compared this render (each with its reason). A line under the list says how far the comparison reaches, which is the last completed transaction sync. The buttons follow the verdict. Nothing is written automatically: **"Log This Trade →"** opens the Trade Journal with ticker, shares and price locked in from the real fill, and the date locked when it is known (otherwise you pick it) — you still choose a trigger reason and write the required pre-mortem (labeled "Retrospective" since the trade already happened), same as any other Buy. It is switched off when the fill is already in your journal (logging it would count it twice), is an option trade, has a fill date after today, or has a date the app can't read, and the row says why. When the comparison names a journal row that could already be this fill, it asks you to tick "I've checked #N: this fill is a separate trade" first. **"Already logged"** clears the row from Pending Imports and never logs or edits a trade; it is the main button when the fill is already in your journal or is an option trade, and when the comparison says the fill is not in your journal it asks you to tick "I've checked: this fill is already in my journal under a row the comparison didn't match" first. When your journal or Robinhood's records couldn't be read, the rows say so and both buttons stay plain, so check each fill in Robinhood and 📋 History yourself. A ✗ button lets you back out of a locked import at any point without logging it. A logged Robinhood fill is dated by Robinhood's fill time when the app has one (a fill at or after 8 PM ET counts as the next trading day). Without a fill time, an order placed at or after 8 PM ET, or on a day the market was closed, is dated to the next trading day. An order placed after the close but before 8 PM ET on a trading day may have filled that day or the next, so once the next trading day has come the Trade Journal asks you to pick the fill date (check 'Filled' in Robinhood); logged the same evening, it is dated to the order's day. A pending row whose fill the sync has linked to a trade in your journal usually clears itself on the next sync (until it does, its row says the fill is in your journal).
 - **🧾 Journal vs Robinhood** — below Pending Imports, your recent journal rows are compared with Robinhood's own fill records, including fills you marked "Already logged". The list says what differs (a Robinhood fill missing from your journal, a journal row with no Robinhood fill, a different share count, price or date), where the dates differ but the journal may be right, what couldn't be matched automatically, and, folded away, what isn't compared yet and what agrees. Each item that needs a look says what to check in Robinhood, and each item says the date it leaves the comparison; the line above the list names the window. A fill still waiting in Pending Imports isn't listed again: the summary line counts it ("N more are in 📥 Pending Imports above"), and when the Pending Imports list couldn't be read every fill is listed here instead. Nothing is changed automatically, and a correction that also repairs past account figures isn't built yet. The one action is **"Log This Trade →"** for a Robinhood fill that is in no journal row but was marked Already logged earlier, or shows as logged with no journal row linked to it: tick that you've checked first. It is switched off, and the item says why, when a Pending Imports row above covers the same fill (the item gives that row's reason when its own Log is off), when Robinhood's record for the fill couldn't be found, when the fill's date is after today, or when the fill's date can't be read. On 🏠 Home, one line in the ⚠️ Notices tab of the bottom dock, under the broker-drift notice, points here: a warning when a difference changes share counts, a quieter note when only a price or date differs, a "not checked" note when your journal or Robinhood's fills couldn't be read, and nothing when there is nothing to say (it never says "all clear"). A share-count difference the broker-drift notice already shows isn't counted again; the line points to that notice instead.
+- **Connection health (since 2026-12-16)** — under the ✅ Connected line: SnapTrade's own Robinhood refresh time when all is well, one ⚠️ line per problem when not, or *Connection health not checked* when the broker sync's last check couldn't be read. The broker sync checks it on every run (11:15 AM and 4:15 PM ET). It flags a disabled Robinhood connection, holdings SnapTrade says are unavailable, a SnapTrade refresh more than 36 hours old (SnapTrade normally refreshes about once a day, so a skipped day flags), a fills feed 2 or more days behind, and a sync that couldn't read every account or save its positions. The first four also send one email, *⚠️ DRISHTA: Robinhood connection needs a look* (and again when the problem changes or comes back after a clean run, not on every run). A disabled connection, unavailable holdings or a stale refresh also adds a line to 🏠 Home's broker check (*No broker mismatch as of …, but …: not a clean bill of health for right now*) and to Position Drift and (when it compared Robinhood's positions) the 🧪 Net capital check here, because a matching copy may simply be an old one. 🩺 System Trust shows the same check as a row, and turns amber if the broker sync stops recording it for more than 25 hours. Nothing is changed or held by it: it only tells you to look, and usually to reconnect Robinhood in SnapTrade.
 - **Cash Activity** — a trend of dividends, interest, and fees, purely for visibility (it never feeds your Growth/Return numbers above — those stay driven by the deposits/withdrawals you log). Pick **View by** (Monthly / Quarterly / Yearly) and **Range** (Last 12 months / This year / All time); the YTD lines under the chart always cover Jan 1 to today whatever you pick. Bars are signed: dividends and interest earned above zero, **margin interest** and fees below, so a Gold credit never hides that month's margin interest. The broker sync labels margin interest as a "fee"; since your only genuine fee is the annual Gold fee, those charges are counted as margin interest and listed under the chart. The chart pulls from your **SnapTrade broker sync**; your **Robinhood statement** is the source of truth, so upload it via the "📥 Import from Robinhood Statement" expander below the chart (download a CSV from your broker's Statements page) and its rows replace any matching broker-synced ones. A **Realized P&L (trades)** line is overlaid on the same chart, showing how much your closed trades actually made or lost each month — the same avg-cost figure your 📒 Trade Journal's Monthly Realized P&L Trend already shows, so the two never disagree. Hover any month to see dividends, interest, fees, and realized P&L together in one tooltip. A **"📋 Last statement import"** caption shows how current your statement upload is and how many broker-synced events haven't been cross-checked against one yet; a **"⚠️ possible unreconciled duplicate(s)"** expander appears only if the app finds a broker-sync event and a statement event that look like the same real transaction but weren't automatically recognized as one — worth a manual look, never something the app merges or hides on its own.
 
 Setup is a one-time, three-step process shown on the page itself (it needs a free SnapTrade Personal API Key and one Railway environment variable pair — not something done from inside the app in one click). Broker Sync **supplements** the manual habits above — you can still enter cash by hand and log trades manually any time, connected or not.

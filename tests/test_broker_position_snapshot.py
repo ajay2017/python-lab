@@ -16,7 +16,19 @@ Skipping is the safe direction: the prior snapshot ages into Home's dated
 "no mismatch as of <date> — not re-checked since", which is visible and never
 fabricated.
 """
+import pytest
+
 import cron_runner as cr
+
+
+@pytest.fixture(autouse=True)
+def _no_connection_email_side_effects(monkeypatch):
+    """#34c C2b: the status helper also reads the previous row / alert_state and may
+    email; none of that is under test here, so it never touches a DB or sends."""
+    monkeypatch.setattr(cr.db, "load_latest_broker_connection_status", lambda: None)
+    monkeypatch.setattr(cr.db, "load_alert_state", lambda *_a, **_k: None)
+    monkeypatch.setattr(cr.db, "save_alert_state", lambda *_a, **_k: False)
+    monkeypatch.setattr(cr, "_send_email", lambda *_a, **_k: False)
 
 
 class _Recorder:

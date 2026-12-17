@@ -43,3 +43,15 @@ SELECT id,
 FROM broker_connection_status
 WHERE snapshot_saved = false OR any_linked_disabled = true OR any_holdings_unavailable = true
 ORDER BY checked_at DESC;
+
+-- 5. #34c C2 precondition (2026-12-16 respec, docs/plans/broker-connection-alarm-34c.md "C2 respec"):
+--    the transactions lag against the run's ET date and against SnapTrade's own latest holdings
+--    refresh, plus the worst holdings-stamp age. PASS = no group where BOTH lags are >= 2, and
+--    max_age_h <= 36 in every group. A failing group means C2 does not ship (back to the planner).
+SELECT (checked_at AT TIME ZONE 'America/New_York')::date - txn_refreshed_utc_date AS lag_vs_run_et,
+       (holdings_refreshed_newest AT TIME ZONE 'UTC')::date - txn_refreshed_utc_date AS lag_vs_holdings,
+       (holdings_refreshed_oldest = holdings_refreshed_newest) AS one_batch,
+       count(*) AS runs,
+       max(extract(epoch FROM checked_at - holdings_refreshed_oldest)/3600) AS max_age_h
+FROM broker_connection_status WHERE txn_refreshed_utc_date IS NOT NULL
+GROUP BY 1,2,3 ORDER BY 1,2,3;

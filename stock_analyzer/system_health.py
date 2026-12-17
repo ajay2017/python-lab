@@ -62,6 +62,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from stock_analyzer import broker_connection as _bc
+
 # ── Recency windows (observability, not investment policy) ────────────────────
 _DAILY_LANE_OK_HOURS   = 30      # a daily lane seen within 30h is healthy
 _DAILY_LANE_WARN_DAYS  = 4       # 30h..4d = amber; older = red
@@ -834,6 +836,27 @@ def check_providers() -> list[dict]:
     return out
 
 
+def check_broker_connection() -> list[dict]:
+    """③ row for SnapTrade's own Robinhood connection / refresh health (#34c C2a).
+
+    Reads the latest `broker_connection_status` row the broker cron wrote (never
+    calls SnapTrade) and lets `broker_connection.decide` grade it: down for a
+    disabled link or unavailable holdings, warn for a stale refresh / fills lag /
+    partial read / a row the cron stopped refreshing, unknown (ranks 0) when it
+    couldn't be checked. Always returns exactly one row: any exception here is
+    caught and reported as an unknown row, so the row can't vanish."""
+    try:
+        from stock_analyzer import db as _db
+        from stock_analyzer import market_time
+        status = _db.load_latest_broker_connection_status()
+        verdict = _bc.decide(status, now=market_time.now_et())
+        return [_bc.system_trust_row(verdict)]
+    except Exception:
+        return [{"source": "broker_connection", "label": _bc.SYSTEM_TRUST_LABEL,
+                 "severity": "unknown",
+                 "detail": "Connection health not checked: the check itself failed"}]
+
+
 # ── ④ in-session producer caches ──────────────────────────────────────────────
 def check_caches(session_state: Any = None) -> list[dict]:
     """Report which producer caches populated this run. Read via
@@ -1080,7 +1103,7 @@ def compute_health(session_state: Any = None, include_quality: bool = False) -> 
 
     lanes = _safe(check_cron_liveness)
     stores = _safe(check_data_stores)
-    providers = _safe(check_providers)
+    providers = _safe(check_providers) + _safe(check_broker_connection)
     caches = _safe(check_caches, session_state)
     reference = _safe(check_reference_data)
     writes = _safe(check_write_outcomes, session_state)

@@ -99,7 +99,7 @@ from stock_analyzer import account_snapshot_autorepair as _acct_autorepair
 from stock_analyzer.risk_metric_history import build_portfolio_risk_snapshot
 from stock_analyzer.rec_events_capture import build_rec_event_rows
 from stock_analyzer.data import is_trading_day, trading_sessions_between
-from stock_analyzer.util import sentiment_value_or_none
+from stock_analyzer.util import safe_html, sentiment_value_or_none
 from stock_analyzer.headless_alert_engine import (
     compute_protective_alerts, compute_eod, compute_morning_picks,
     compute_watchlist_entries, _build_context, run_daily_budget,
@@ -151,6 +151,7 @@ _WATCHLIST_ENTRIES_ROW = 7  # retired 2026-12 (1c one morning email); kept so a 
 _ACCT_REPAIR_REFUSAL_ROW = 9  # alert_state lane: N1 structural repair-refusal dedup (self-creates on upsert)
 _PROTECTIVE_OPEN_ROW = 10  # alert_state lane: premarket open protective calls {key: first day, shares} for the daily re-send (JSON in last_fingerprint, self-creates on upsert)
 _MORNING_SENT_ROW = 11  # alert_state lane: morning email: the buy names last sent today, for the NEW SINCE tag (JSON in last_fingerprint, self-creates on upsert)
+_BROKER_CONN_ROW = 12  # alert_state lane: #34c connection email dedup (sorted reasons or "clear" in last_fingerprint, self-creates on upsert)
 
 _EARNINGS_MOVE_RESCHEDULE_LOOKOUT_DAYS = 120  # _mature_earnings_predictions' reschedule-backstop fetch window (F-234 Phase 2) -- wide enough to see the ~90-day-out genuine next print, so it's never mistaken for EARNINGS_MOVE_MIN_NEXT_GAP_DAYS's postponement signal; a fetch-window size, not an investment-policy value, hence local here rather than in constants.py
 
@@ -4944,37 +4945,112 @@ def _run_maintenance(now_et, force: bool) -> int:
     return rc
 
 
+def _save_conn_state(now_et, fingerprint) -> bool:
+    """Save the #34c connection dedup fingerprint; True only when it was stored.
+    A raise or a False from `db.save_alert_state` both read as not saved."""
+    try:
+        return bool(db.save_alert_state(emailed_date=now_et.date().isoformat(),
+                                        fingerprint=fingerprint,
+                                        row_id=_BROKER_CONN_ROW))
+    except Exception:
+        return False
+
+
+def _maybe_email_broker_connection(v, prev_v, now_et) -> None:
+    """#34c C2b: email the owner when SnapTrade's Robinhood connection needs a
+    look, deduped by `broker_connection.email_decision` on alert_state row
+    `_BROKER_CONN_ROW`. Bookkeeping: never raises, never changes the lane's rc.
+
+    The dedup fingerprint is saved only AFTER `_send_email` returned True, so an
+    undelivered email is retried on the next run; the "clear" marker is saved
+    with no email. Unknown and partial-read-only verdicts do nothing."""
+    try:
+        try:
+            state = db.load_alert_state(_BROKER_CONN_ROW)
+        except Exception:
+            state = None   # unreadable stored state sends: a repeat email costs less than a silenced one
+        prior = state.get("last_fingerprint") if isinstance(state, dict) else None
+        d = broker_connection.email_decision(v, prior, prev_v)
+        if d["send"]:
+            c = broker_connection.email_content(v)
+            html = "<p>" + "<br>".join(
+                safe_html(line) for line in str(c["body"]).split("\n")) + "</p>"
+            sent = _send_email("broker-connection", c["subject"], html)
+            if sent and d["fingerprint"]:
+                if _save_conn_state(now_et, d["fingerprint"]):
+                    _log(f"broker: connection email sent ({d['fingerprint']})")
+                else:
+                    _log("broker: connection email sent but the dedup state was not "
+                         "saved — the next run may re-send")
+            else:
+                _log("broker: connection email not delivered — dedup not recorded")
+        elif d["fingerprint"]:
+            if _save_conn_state(now_et, d["fingerprint"]):
+                _log(f"broker: connection clear recorded ({d['fingerprint']}), no email")
+            else:
+                _log("broker: connection clear was not recorded (the dedup state "
+                     "write failed); no email")
+        elif isinstance(v, dict) and v.get("email_reasons"):
+            _log("broker: connection email suppressed (dedup: already emailed this state)")
+        else:
+            _log("broker: connection email — nothing to send")
+    except Exception as exc:
+        _log("broker: connection email step failed (UNCAUGHT — "
+             f"{broker_connection.scrub_error(exc) or type(exc).__name__}; "
+             "ignored, bookkeeping only)")
+
+
 def _record_broker_connection_status(now_et, *, accounts,
                                      positions_read_ok, snapshot_saved,
                                      positions_sig, error=None) -> None:
     """#34c C1: append one `broker_connection_status` row for this run (SnapTrade's
     own connection / refresh health; docs/plans/broker-connection-alarm-34c.md).
 
-    Capture only, and bookkeeping like the config stamp in `_run_broker` ③: it can
-    never change the lane's rc, raise or fail the lane. One extra SnapTrade GET
-    (`list_connections`). `run_started_at` is the lane's `now_et`; `checked_at` is
-    taken here, once the row is built, so a snapshot saved earlier in the run
-    always has `captured_at <= checked_at`. The row is built by the pure
-    `broker_connection.summarize_status`."""
+    Capture plus (C2b) the connection email, and bookkeeping like the config stamp
+    in `_run_broker` ③: it can never change the lane's rc, raise or fail the lane.
+    One extra SnapTrade GET (`list_connections`). `run_started_at` is the lane's
+    `now_et`; `checked_at` is taken here, once the row is built, so a snapshot
+    saved earlier in the run always has `captured_at <= checked_at`. The row is
+    built by the pure `broker_connection.summarize_status`. C2b: the PREVIOUS row
+    is read before the insert, this run is decided on the in-memory row
+    (`now = checked_at`), the row is inserted, then
+    `_maybe_email_broker_connection` runs whether or not the insert succeeded."""
     try:
         connections = snaptrade_client.list_connections()
+        checked_at = datetime.now(_ET)
         row = broker_connection.summarize_status(
             accounts=accounts,
             connections=connections,
             run_started_at=now_et,
-            checked_at=datetime.now(_ET),
+            checked_at=checked_at,
             positions_read_ok=positions_read_ok,
             snapshot_saved=snapshot_saved,
             positions_sig=positions_sig,
             error=error,
         )
         summary = broker_connection.log_summary(row)
-        if db.save_broker_connection_status(row):
-            _log(f"broker: connection status saved ({summary})")
-        else:
-            _log(f"broker: connection status NOT saved ({summary}) — DDL "
-                 "docs/sql/broker-connection-status.sql not applied, or the "
-                 "write failed; ignored, bookkeeping only")
+        try:
+            prev_row = db.load_latest_broker_connection_status()
+        except Exception:
+            prev_row = None
+        v = broker_connection.decide(row, now=checked_at)
+        # A missing / unreadable previous row stays None (NOT decide(None)): it must
+        # SEND, and email_decision treats only a dict in state "unknown" as "unknown".
+        prev_v = (broker_connection.decide(
+            prev_row, now=broker_connection.parse_holdings_stamp(prev_row.get("checked_at")))
+            if isinstance(prev_row, dict) else None)
+        try:
+            if db.save_broker_connection_status(row):
+                _log(f"broker: connection status saved ({summary})")
+            else:
+                _log(f"broker: connection status NOT saved ({summary}) — DDL "
+                     "docs/sql/broker-connection-status.sql not applied, or the "
+                     "write failed; ignored, bookkeeping only")
+        except Exception as exc:
+            _log("broker: connection status NOT saved (UNCAUGHT — "
+                 f"{broker_connection.scrub_error(exc) or type(exc).__name__}; "
+                 "ignored, bookkeeping only)")
+        _maybe_email_broker_connection(v, prev_v, checked_at)
     except Exception as exc:
         _log("broker: connection status NOT saved (UNCAUGHT — "
              f"{broker_connection.scrub_error(exc) or type(exc).__name__}; "

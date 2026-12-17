@@ -2402,6 +2402,27 @@ QTY_DRIFT_TRUNCATION_AMBIGUITY_SHARES = 1.0
 # absorbs normal cron-fire jitter without falsely flagging stale).
 SNAPTRADE_BALANCE_STALE_HOURS = 25
 
+# #34c connection alarm (owner 2026-12-16; supersedes the 11-21 plan's U1
+# refresh_floor / SNAPTRADE_REFRESH_MAX_MISSED_SESSIONS). The broker connection
+# is flagged stale when SnapTrade's OWN oldest holdings refresh stamp is more
+# than this many hours before the broker sync's check (strict: exactly 36 h is
+# clean). Calendar hours, not sessions. SnapTrade refreshes Robinhood about once
+# a day, so a healthy oldest stamp is normally under ~24 h old at the check; 36 h
+# leaves slack for a late refresh. A skipped SnapTrade refresh day flags (calendar
+# hours, accepted; a weekend with no refresh reads 71 h and flags on purpose). Our
+# own missed cron runs don't change the age: it is measured at the row's own
+# checked_at.
+# stock_analyzer/broker_connection.decide() is the only consumer.
+SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS = 36
+
+# #34c (owner 2026-12-16; supersedes U4, which kept the fills date display-only).
+# Flag the connection when SnapTrade's date-only transactions "last successful
+# sync" is this many calendar days or more behind BOTH the broker run's ET date
+# and SnapTrade's own newest holdings stamp's UTC date (the smaller lag counts:
+# the date-only field read 2 days behind the run on 25 of 51 healthy runs, so a
+# run-relative lag alone would alarm about half the time). A lag of 1 is normal.
+SNAPTRADE_TXN_LAG_FLAG_DAYS = 2
+
 # Bounds the broker cron's transaction-history fetch window (days back from
 # now). Prevents an unbounded historical pull on first connect or after a
 # long SnapTrade/cron outage — anything older falls outside sync scope and
