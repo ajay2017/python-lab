@@ -19,6 +19,8 @@ testable and decoupled from yfinance.
 from datetime import date, timedelta
 
 from stock_analyzer import earnings_date, entry_day_view, tone_freshness
+from stock_analyzer import gate_held_buys as _ghb
+from stock_analyzer import trend_hold as _trend_hold
 from stock_analyzer.followed_signal import normalise as _followed_normalise
 from stock_analyzer.constants import MEANINGFUL_INTRADAY_PCT, EARNINGS_IMMINENT_DAYS
 from stock_analyzer.data import is_trading_day
@@ -90,8 +92,17 @@ def _trades_today(trades_df, today: date) -> list[dict]:
     return out
 
 
+def has_buy_today(trades_df, today: date) -> bool:
+    """True when the journal has a BUY dated `today` (ET): the render layer reads the
+    gate-hold ledger only then (the Debrief names a bought, held-back name from it)."""
+    return any("BUY" in t.get("action", "").upper()
+               for t in _trades_today(trades_df, today))
+
+
 def _plan_vs_reality(brief: dict | None, trades_today_list: list[dict],
-                     intraday_pct: dict[str, float]) -> dict:
+                     intraday_pct: dict[str, float], suppressions=None,
+                     today: date | None = None, journal=None,
+                     call_tickers=None) -> dict:
     """
     Match AM picks against today's trades + intraday performance.
 
@@ -113,10 +124,37 @@ def _plan_vs_reality(brief: dict | None, trades_today_list: list[dict],
                     was handed held Grow Today (so there is nothing to grade);
                     None for no brief, no hold, the policy trend hold and any
                     hold it doesn't recognise. Present on every return path.
+      trend_baseline — str | None: the Go-column sentence for a day the S&P 500 trend
+                    hold held names in the latest build (TREND_GO_TEXT); None for any
+                    other day. Present on every return path.
+      held_today    — [{ticker, gate_id, lane, surface, gate, source}] of the names the
+                    app held back TODAY, from today's gate-hold ledger rows (the brief
+                    drops a name the moment it is bought); None when the ledger couldn't
+                    be read (`suppressions` None), [] when checked and none.
+      bought_while_held — [{ticker, text, basis}]: one line per name bought today that
+                    the app held back (basis "ledger"), or, for a name the ledger has no
+                    row for, that the latest Home build listed as held back (basis
+                    "build"). Never graded Missed / Dodged: a hold's grade is the Road
+                    Not Taken readout. A name that is a Go pick in the latest build is
+                    not listed (the build calls it a buy).
+      ledger_unread_note — LEDGER_UNREAD_NOTE when the ledger couldn't be read and a
+                    name other than a Go pick was bought today, else None.
+
+    `suppressions` is `db.load_gate_suppressions()` (None = couldn't be read), `today`
+    the ET day, `journal` the whole trades frame (the Watchlist-lane held-name rule,
+    `gate_held_buys.position_at_day_start`), `call_tickers` the names with an entry
+    call in today's `recommendations` rows (`gate_held_buys.buy_call_tickers`): a name
+    with a call today is never listed as held back ("any call wins"). None = not
+    supplied / couldn't be read: no extra skip.
     """
+    prepared = _ghb.prepare_holds(suppressions)
+    day_holds = _ghb.holds_on_day(prepared, today, journal)
+    bought = {t["ticker"] for t in trades_today_list
+              if "BUY" in t.get("action", "").upper()}
     if not brief:
         return {"go_picks": [], "skip_picks": [], "skip_movers_excluded": 0,
-                "held_back_other": {}, "held_baseline": None}
+                "held_back_other": {}, "held_baseline": None,
+                **_held_extras({}, set(), bought, day_holds, call_tickers)}
 
     held_baseline = _held_baseline(brief)
     grow      = brief.get("grow_today") or {}
@@ -225,16 +263,13 @@ def _plan_vs_reality(brief: dict | None, trades_today_list: list[dict],
     ))
     skip_picks.sort(key=lambda x: -abs(x.get("today_pct") or 0))
 
-    held_back_other: dict[str, int] = {}
-    for _key, _label in _HELD_BACK_OTHER:
-        _items = grow.get(_key)
-        if isinstance(_items, list) and _items:
-            held_back_other[_label] = len(_items)
+    held_back_other = {label: len(items) for label, items in _held_buckets(grow)}
 
     return {"go_picks": go_picks, "skip_picks": skip_picks,
             "skip_movers_excluded": skip_movers_excluded,
             "held_back_other": held_back_other,
-            "held_baseline": held_baseline}
+            "held_baseline": held_baseline,
+            **_held_extras(grow, set(go_set), bought, day_holds, call_tickers)}
 
 
 # How each time-phase hold names the Home build the Debrief was handed.
@@ -281,9 +316,128 @@ def _held_baseline(brief) -> str | None:
         return None
 
 
+# Wording (docs/plans/trend-held-buys.md section 5), facts only. "Held back", never
+# "would-be pick" as a claim; a hold's grade is the Road Not Taken readout.
+NO_GO_TEXT = "No Go signals in your latest Home build."
+HELD_BACK_PREFIX = "Also held back in your latest Home build (not graded here): "
+TREND_GO_TEXT = ("No Go signals in your latest Home build: the S&P 500 trend hold held "
+                 "{n} would-be {picks} and {m} {adds}{ctx}.")
+BOUGHT_HELD_TEXT = ("Bought {t} today while the app held it back ({surface}: {gate}). "
+                    "Not a Go signal, so not graded here.")
+BOUGHT_BUILD_TEXT = ("Bought {t} today; your latest Home build listed it as held back: "
+                     "{bucket}.")
+LEDGER_UNREAD_NOTE = ("The gate-hold ledger couldn't be read, so a name held in an "
+                      "earlier build today may be missing here.")
+_TREND_UNREAD_LABEL = "trend unread (would-be picks/adds)"
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def _trend_go_sentence(grow) -> str | None:
+    """The Go-column sentence for a day the S&P 500 trend hold held names in the latest
+    build, or None (no hold, an unread trend, or nothing held). Reads the brief's own
+    `trend_hold` state and its `trend_held_picks` / `trend_held_adds`; the parenthesis
+    is dropped when the label or the close text is missing."""
+    try:
+        state = grow.get("trend_hold") if isinstance(grow, dict) else None
+        if _trend_hold.status(state) != _trend_hold.STATE_HOLD:
+            return None
+        picks, adds = grow.get("trend_held_picks"), grow.get("trend_held_adds")
+        n = len(picks) if isinstance(picks, list) else 0
+        m = len(adds) if isinstance(adds, list) else 0
+        if n + m == 0:
+            return None
+        label, close = state.get("label_text"), state.get("close_text")
+        ctx = (f" (S&P 500 {label}, as of the {close})"
+               if isinstance(label, str) and label and isinstance(close, str) and close
+               else "")
+        return TREND_GO_TEXT.format(
+            n=n, m=m, picks=_plural(n, "pick", "picks"), adds=_plural(m, "add", "adds"),
+            ctx=ctx)
+    except Exception:
+        return None
+
+
+def _held_buckets(grow) -> list:
+    """[(display label, items)] for the Grow Today buckets the Debrief counts but does
+    not grade, in `_HELD_BACK_OTHER` order. When the S&P 500 trend couldn't be read the
+    trend buckets merge into one "trend unread" bucket (the trend isn't known to hold
+    them)."""
+    out: list = []
+    if not isinstance(grow, dict):
+        return out
+    trend_keys = {k for k, _ in _HELD_BACK_OTHER_TREND}
+    unread = _trend_hold.status(grow.get("trend_hold")) == _trend_hold.STATE_UNKNOWN
+    merged: list = []
+    for key, label in _HELD_BACK_OTHER:
+        items = grow.get(key)
+        if not (isinstance(items, list) and items):
+            continue
+        if unread and key in trend_keys:
+            merged.extend(items)
+        else:
+            out.append((label, items))
+    if merged:
+        out.insert(0, (_TREND_UNREAD_LABEL, merged))
+    return out
+
+
+def _item_ticker(item) -> str:
+    raw = item.get("ticker") if isinstance(item, dict) else item
+    return str(raw or "").strip().upper()
+
+
+def _held_extras(grow, go_tickers: set, bought: set, day_holds,
+                 call_tickers=None) -> dict:
+    """The held-name fields of the Plan vs Reality result (see `_plan_vs_reality`)."""
+    called = {str(t).strip().upper() for t in (call_tickers or ())} | set(go_tickers)
+    held_today = None
+    if day_holds is not None:
+        held_today = []
+        for tk in sorted(day_holds):
+            h = _ghb.pick_hold(day_holds[tk])
+            held_today.append({
+                "ticker": tk, "gate_id": h["gate_id"], "lane": h["lane"],
+                "surface": _ghb.lane_surface(h["lane"]) or "the app",
+                "gate": _ghb.gate_phrase(h["gate_id"]) or f"gate {h['gate_id']}",
+                "source": h.get("source")})
+    by_ticker = {h["ticker"]: h for h in held_today or ()}
+    in_build: dict = {}
+    for label, items in _held_buckets(grow):
+        for it in items:
+            tk = _item_ticker(it)
+            if tk:
+                in_build.setdefault(tk, label)
+    lines: list = []
+    for tk in sorted(bought):
+        if tk in called:
+            continue          # a call today (the latest build's Go, or a logged entry call): not "held back"
+        if tk in by_ticker:
+            h = by_ticker[tk]
+            lines.append({"ticker": tk, "basis": "ledger",
+                          "text": BOUGHT_HELD_TEXT.format(
+                              t=tk, surface=h["surface"], gate=h["gate"])})
+        elif tk in in_build:
+            lines.append({"ticker": tk, "basis": "build",
+                          "text": BOUGHT_BUILD_TEXT.format(t=tk, bucket=in_build[tk])})
+    unread_note = (LEDGER_UNREAD_NOTE
+                   if held_today is None and (bought - called) else None)
+    return {"trend_baseline": _trend_go_sentence(grow), "held_today": held_today,
+            "bought_while_held": lines, "ledger_unread_note": unread_note}
+
+
 # Grow Today buckets the skip scorecard does NOT grade (it reads only
 # composite_skipped), in the order the Brief renders them.
-_HELD_BACK_OTHER = (
+_HELD_BACK_OTHER_TREND = (
+    # S&P 500 trend hold (docs/plans/trend-held-buys.md): would-be calls the trend held,
+    # then the names pacing / the flat-day bar held that the trend also holds.
+    ("trend_held_picks",      "trend hold (would-be picks)"),
+    ("trend_held_adds",       "trend hold (would-be adds)"),
+    ("trend_held_other",      "pacing / flat-day names (the trend also holds them)"),
+)
+_HELD_BACK_OTHER = _HELD_BACK_OTHER_TREND + (
     ("news_skipped",          "❌ signal-check skip"),
     ("earnings_waiting",      "⏳ waiting on earnings"),
     ("macro_blocked_picks",   "macro event"),
@@ -440,6 +594,8 @@ def build_evening_debrief(
     intraday_pct:   dict[str, float] | None = None,
     am_baseline_source: str = "live",
     am_baseline_at = None,
+    suppressions = None,
+    call_tickers = None,
 ) -> dict:
     """
     Synthesize the day's loop. Returns:
@@ -452,13 +608,21 @@ def build_evening_debrief(
                             earnings_imminent, earnings_unconfirmed, tomorrow_date}
                            (macro_events=None -> macro_unread True and macro_note
                            "Macro calendar couldn't be read"; [] -> no note)
+
+    suppressions: `db.load_gate_suppressions()` (None = couldn't be read, or not
+    supplied): today's held names come from its rows dated `today`, so a name the
+    brief dropped after the buy is still named in Plan vs Reality. call_tickers: the
+    names with an entry call in today's recommendations rows (a name with a call today
+    is not named as held back).
     """
     trades_today_list = _trades_today(trades_df, today)
     intraday_pct      = intraday_pct or {}
     return {
         "am_baseline_source": am_baseline_source,
         "am_baseline_at":     am_baseline_at,
-        "plan_vs_reality":    _plan_vs_reality(brief, trades_today_list, intraday_pct),
+        "plan_vs_reality":    _plan_vs_reality(brief, trades_today_list, intraday_pct,
+                                               suppressions, today, trades_df,
+                                               call_tickers),
         "today_trades":       trades_today_list,
         "today_summary":      _today_summary(trades_today_list),
         "tomorrow_setup":     _tomorrow_setup(macro_events, held_data, today),

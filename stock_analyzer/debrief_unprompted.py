@@ -54,6 +54,17 @@ latest in-week exit signal and sell card (a same-day or later sell signal would 
 it false: same-day rows can't be ordered);
 on a BUY the call is necessarily after the buy. No row or line says "against".
 
+HELD BUYS (docs/plans/trend-held-buys.md, C3). A BUY with no entry call or add card
+behind it, of a name the app was holding back under a gate in the same window
+(`gate_held_buys.holds_for`, back to `recs_load_start(week_start, n)`; the buy day
+itself when there is no readable week start), is not "unprompted": a held name never
+became a buy call. It leaves HEADER and is named under HELD_HEADER, even when the
+owner tagged it as following a signal (D7: the app held it, so the tag cannot be
+right). A call on the name still wins (it is prompted). The ledger
+(`suppressions`) unreadable -> buys are kept as unprompted and one "couldn't check"
+line is added; the Watchlist-lane held-name rule needs the whole journal
+(`trades_all`), and with none a Watchlist row is not counted.
+
 Pure / no Streamlit / no DB / no clock. No policy value is defined here: both
 windows are imported.
 """
@@ -68,9 +79,11 @@ import pandas as pd
 
 from stock_analyzer import entry_call_action as eca
 from stock_analyzer import followed_signal
+from stock_analyzer import gate_held_buys as _ghb
 from stock_analyzer import self_track_record as _str
 from stock_analyzer.constants import EXIT_SIGNAL_ACT_WINDOW_DAYS
 from stock_analyzer.debrief_entry_calls import recs_load_start
+from stock_analyzer.market_trend import fmt_session
 from stock_analyzer.trade_time import et_trade_date, normalize_traded_at
 
 HEADER = "Trades made without an app signal:"
@@ -86,6 +99,16 @@ SELLS_UNCHECKED_TEXT = ("couldn't check the sale of {names} against protective "
                         "enough")
 SELLS_UNREADABLE_TEXT = "couldn't check the sale of {names} against the app's signals"
 FAILED_LINE = "couldn't check this week's trades against the app's signals: the check failed"
+HELD_HEADER = "Bought while the app was holding the name back:"
+HELD_BUY_TEXT = ("Bought {t} while the app was holding it back "
+                 "({surface}: {gate}, {held_on}); it was not a buy call")
+HELD_BUY_EARLIER_TEXT = ("Bought {t} after the app held it back "
+                         "({surface}: {gate}, {held_on}); it was not a buy call")
+HELD_SAME_DAY = "same day"
+HELD_UNREAD_LINE = ("couldn't check buys against names the app held back: "
+                    "the gate-hold ledger was unreadable")
+HELD_PROMPT = ("Bought while the app held the name back: {names}. These were not "
+               "app buy calls; do not call them mistakes.")
 
 # rec_events asks: sells = the trim cards (+ the two concentration cards, which
 # classify_sells does not read); buys = the Diversification Add card.
@@ -101,6 +124,7 @@ _REQUIRED_EVENT_COLS = ("ticker", "rec_type", "fired_date")
 
 def _empty() -> dict:
     return {"buys": [], "sells": [], "sells_unchecked": [], "sells_unreadable": [],
+            "held_buys": [], "held_unread": False,
             "n_buys": 0, "n_sells": 0,
             "buys_checked": False, "sells_checked": False,
             "exit_unavailable": False, "events_unavailable": False}
@@ -199,7 +223,8 @@ def _window_signals(exit_signals_df):
 def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
                exit_unavailable: bool = False, rec_events=None,
                exit_covered_from=None, week_start=None, week_ending=None,
-               window_trading_days: "int | None" = None) -> dict:
+               window_trading_days: "int | None" = None,
+               suppressions=None, trades_all=None) -> dict:
     """The week's BUYs and SELLs that no app signal stands behind.
 
     trades_week:         the week's trades (a frame with ticker / action /
@@ -222,15 +247,24 @@ def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
     week_start/week_ending: bound "this week" for the suffix; both None = no bound.
                          `week_start` also sets how far back an add card counts for
                          a BUY; None / unreadable = the acted-window rule.
+    suppressions:        `db.load_gate_suppressions()` (rows, or None = the ledger
+                         couldn't be read). A BUY with no call behind it that has a
+                         qualifying hold in its window (`gate_held_buys`) is listed in
+                         `held_buys`, not `buys`. None -> `held_unread` is True when an
+                         unprompted BUY is listed (never a claim of "not held").
+    trades_all:          the whole journal (ticker / action / shares / traded_at), for
+                         the Watchlist-lane held-name rule (`position_at_day_start`);
+                         None -> a Watchlist-lane hold is not counted.
     A SELL is prompted by a protective signal or trim / concentration card within
     EXIT_SIGNAL_ACT_WINDOW_DAYS before it; a trade the owner tagged as prompted is
     never named.
 
-    Returns {buys, sells: [{ticker, date ISO, buy_call_this_week}], sells_unchecked,
+    Returns {buys, sells: [{ticker, date ISO, buy_call_this_week}], held_buys:
+    [{ticker, date ISO, surface, gate, held_on}], held_unread, sells_unchecked,
     sells_unreadable: [TICKER], n_buys, n_sells (owner-untagged trades with a
-    readable date), buys_checked, sells_checked, exit_unavailable,
+    readable date, plus held buys), buys_checked, sells_checked, exit_unavailable,
     events_unavailable}. A name appears once per list, at its earliest unprompted
-    date.
+    date; a name with a held buy is listed only in `held_buys`.
     """
     out = _empty()
     out["exit_unavailable"] = bool(exit_unavailable)
@@ -308,9 +342,18 @@ def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
             return f <= d <= eca.window_end(f, n)
         return card_lo <= f <= d
 
+    # ── the held-back ledger (None = couldn't read it)
+    prepared = _ghb.prepare_holds(suppressions)
+
+    def _held_rows(tk: str, d: date):
+        """holds_for over the buy's window: None = couldn't check, [] = none."""
+        return _ghb.holds_for(prepared, tk, d, card_lo if card_lo is not None else d,
+                              trades_all)
+
     # ── the trades
     df = normalize_traded_at(trades_week) if len(trades_week) else trades_week
     first_buy: dict[str, date] = {}
+    first_held: dict[str, tuple] = {}
     first_sell: dict[str, date] = {}
     unchecked: set[str] = set()
     unreadable: set[str] = set()
@@ -321,7 +364,11 @@ def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
         if not tk or action not in ("BUY", "SELL"):
             continue
         d = et_trade_date(r.get("traded_at"))
-        if d is None or _owner_tagged(r):
+        if d is None:
+            continue
+        held_rows = _held_rows(tk, d) if action == "BUY" else None
+        # a held buy is named whatever the owner's tag says (D7)
+        if _owner_tagged(r) and not held_rows:
             continue
         if action == "BUY":
             n_buys += 1
@@ -335,6 +382,10 @@ def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
             # load start (same reach as an entry call); with no readable week start,
             # only a card whose acted window reaches the buy
             if any(_card_prompts(f, d) for f in buy_asks.get(tk, ())):
+                continue
+            if held_rows:
+                if tk not in first_held or d < first_held[tk][0]:
+                    first_held[tk] = (d, _ghb.pick_hold(held_rows))
                 continue
             if tk not in first_buy or d < first_buy[tk]:
                 first_buy[tk] = d
@@ -354,9 +405,12 @@ def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
             if tk not in first_sell or d < first_sell[tk]:
                 first_sell[tk] = d
 
+    # a name with a held buy is named once, under the held header
     out["buys"] = [{"ticker": tk, "date": d.isoformat(),
                     "buy_call_this_week": _suffix_ok(tk)}
-                   for tk, d in sorted(first_buy.items())]
+                   for tk, d in sorted(first_buy.items()) if tk not in first_held]
+    out["held_buys"] = [_held_row(tk, d, h) for tk, (d, h) in sorted(first_held.items())]
+    out["held_unread"] = prepared is None and bool(out["buys"])
     out["sells"] = [{"ticker": tk, "date": d.isoformat(),
                      "buy_call_this_week": _suffix_ok(tk)}
                     for tk, d in sorted(first_sell.items())]
@@ -366,6 +420,23 @@ def unprompted(trades_week, entry_calls_window, exit_signals_df, *,
     out["buys_checked"] = buys_checked
     out["sells_checked"] = sells_checked
     return out
+
+
+def _held_row(tk: str, d: date, h: dict) -> dict:
+    """The held-buy row: surface and gate in plain words, `held_on` "same day" or
+    the hold's session day."""
+    return {"ticker": tk, "date": d.isoformat(),
+            "surface": _ghb.lane_surface(h["lane"]) or "the app",
+            "gate": _ghb.gate_phrase(h["gate_id"]) or f"gate {h['gate_id']}",
+            "held_on": HELD_SAME_DAY if h["rec_date"] == d else fmt_session(h["rec_date"])}
+
+
+def _held_text(r: dict) -> str:
+    """One held-buy bullet: "while ... holding it back" when the hold was the same day
+    as the buy, "after the app held it back" when it was an earlier day."""
+    tpl = HELD_BUY_TEXT if r.get("held_on") == HELD_SAME_DAY else HELD_BUY_EARLIER_TEXT
+    return tpl.format(t=r["ticker"], surface=r["surface"], gate=r["gate"],
+                      held_on=r["held_on"])
 
 
 def _rows(result: dict, key: str) -> list:
@@ -409,15 +480,22 @@ def lines(result) -> "list[str]":
             body.append(f"• {EVENTS_SELLS_LINE}.")
         if (result.get("n_buys") or 0) > 0:
             body.append(f"• {EVENTS_BUYS_LINE}.")
-    return [HEADER] + body if body else []
+    if result.get("held_unread"):
+        body.append(f"• {HELD_UNREAD_LINE}.")
+    out = [HEADER] + body if body else []
+    held = [f"• {_held_text(r)}." for r in _rows(result, "held_buys")]
+    if held:
+        out += [HELD_HEADER] + held
+    return out
 
 
 def tickers(result) -> "list[str]":
-    """Every ticker the app wrote a bullet for (buys and sells), for the model-bullet
-    drop list."""
+    """Every ticker the app wrote a bullet for (buys, held buys and sells), for the
+    model-bullet drop list."""
     if not isinstance(result, dict):
         return []
-    return [r["ticker"] for r in _rows(result, "buys") + _rows(result, "sells")]
+    return [r["ticker"] for r in (_rows(result, "buys") + _rows(result, "held_buys")
+                                  + _rows(result, "sells"))]
 
 
 def prompt_line(result) -> "str | None":
@@ -428,15 +506,21 @@ def prompt_line(result) -> "str | None":
         return None
     buys = [r["ticker"] for r in _rows(result, "buys")]
     sells = [r["ticker"] for r in _rows(result, "sells")]
-    if not buys and not sells:
+    held = [r["ticker"] for r in _rows(result, "held_buys")]
+    if not buys and not sells and not held:
         return None
-    bits = []
-    if buys:
-        bits.append("bought " + ", ".join(buys))
-    if sells:
-        bits.append("sold " + ", ".join(sells))
-    return ("Trades made with no app signal or trim card on record this week ("
-            + "; ".join(bits)
-            + "). The app has already written one bullet for each at the top of "
-              "\"Decisions you made\"; do not restate them, and do not call any of them "
-              "a mistake or say the app advised otherwise.")
+    parts = []
+    if buys or sells:
+        bits = []
+        if buys:
+            bits.append("bought " + ", ".join(buys))
+        if sells:
+            bits.append("sold " + ", ".join(sells))
+        parts.append("Trades made with no app signal or trim card on record this week ("
+                     + "; ".join(bits)
+                     + "). The app has already written one bullet for each at the top of "
+                       "\"Decisions you made\"; do not restate them, and do not call any of them "
+                       "a mistake or say the app advised otherwise.")
+    if held:
+        parts.append(HELD_PROMPT.format(names=", ".join(held)))
+    return " ".join(parts)

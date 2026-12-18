@@ -1423,3 +1423,55 @@ def daily_volume(enriched: list[dict]) -> list[dict]:
         {"date": d, **counts}
         for d, counts in sorted(by_day.items(), key=lambda x: x[0])
     ]
+
+
+def trend_hold_notice(suppressions, start, end, trades=None) -> str | None:
+    """RecHistoryTrendHoldSilent: the one line 📜 Recommendations History shows when
+    the S&P 500 trend hold kept names from getting a buy call in the selected range.
+
+    `suppressions` = `db.load_gate_suppressions()` rows (list of dicts or a frame;
+    None = couldn't be read). Counts DISTINCT tickers with a binding (truthy
+    `counterfactual`) G-37 / G-37g ledger row whose `rec_date` is in [start, end]
+    (inclusive, plain dates). A Watchlist-lane G-37 row counts only when `trades` (the
+    journal) shows no shares of the name at the start of that row's day: the ledger
+    also keeps G-37 rows for names already held (an add isn't a would-be NEW buy call).
+    A Grow Today add-lane G-37g row is the reverse: it counts only for a name held at
+    the start of its day (a row for a flat name can only follow a same-day buy). An
+    unknowable position (`trades` None / unreadable) is not counted for either lane;
+    Grow Today new-pick G-37g rows always count. Returns:
+      - None when the ledger was read and no name was held (nothing to say);
+      - the "couldn't be read" line, with no count, when the ledger is None or can't
+        be read (never "0 held");
+      - the count line otherwise.
+    Carries no trend label or date: the ledger rows don't hold one.
+    """
+    # Imported here: gate_held_buys -> entry_call_action -> this module.
+    from stock_analyzer.gate_held_buys import (
+        TREND_HOLD_GATES, _gate_id_text, _ledger_rows, _call_date, _norm_text,
+        _truthy_flag, counts_given_position)
+    rows = _ledger_rows(suppressions)
+    if rows is None:
+        return ("⚪ The hold ledger couldn't be read, so this page can't say whether "
+                "the S&P 500 trend hold kept any names from getting a buy call in "
+                "this range.")
+    d0, d1 = _to_date(start), _to_date(end)
+    names = set()
+    for r in rows:
+        if _gate_id_text(r.get("gate_id")) not in TREND_HOLD_GATES:
+            continue
+        if not _truthy_flag(r.get("counterfactual")):
+            continue
+        d = _call_date(r.get("rec_date"))
+        tk = _norm_text(r.get("ticker"))
+        if d is None or not tk:
+            continue
+        if (d0 is not None and d < d0) or (d1 is not None and d > d1):
+            continue
+        if not counts_given_position(_norm_text(r.get("lane")).lower(), tk, d, trades):
+            continue
+        names.add(tk)
+    if not names:
+        return None
+    return (f"{len(names)} name(s) were held back by the S&P 500 trend hold on at least "
+            "one day in this range (no buy call on those days). See 🛑 The Road Not Taken.")
+

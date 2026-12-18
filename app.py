@@ -106,6 +106,7 @@ from stock_analyzer import split_basis as _split_basis   # B3 C1: ratio basis + 
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
+from stock_analyzer import gate_held_buys as _gate_held_buys   # TrendHeldBuys C6: Log Trade held-name caption
 from stock_analyzer import conditional_exit
 from stock_analyzer import protective_coverage
 from stock_analyzer import exit_signal_capture as _exit_signal_capture
@@ -537,6 +538,10 @@ from stock_analyzer.news_intelligence import build_news_intelligence
 from stock_analyzer.held_news_check import published_news_flags, usable_news_flags
 from stock_analyzer.daily_briefing import build_daily_briefing, deterioration_signals
 from stock_analyzer.evening_debrief import build_evening_debrief
+from stock_analyzer.evening_debrief import (
+    has_buy_today as _ed_has_buy_today,
+    NO_GO_TEXT as _ED_NO_GO_TEXT, HELD_BACK_PREFIX as _ED_HELD_BACK_PREFIX,
+)
 from stock_analyzer.trade_review import (
     build_trade_review, build_insights, build_recommendations,
     cumulative_pnl_series, rolling_win_rate,
@@ -4748,6 +4753,47 @@ def _cached_spy(period: str = "6mo"):
 @st.cache_data(ttl=1800)
 def _cached_tlt(period: str = "3mo"):
     return fetch_tlt(period)
+
+
+# TrendHeldBuys C2 / C4 / C5 / C6: the gate-hold ledger (db.load_gate_suppressions), read
+# at most once per 5 minutes per ET day by the surfaces that name a bought, held-back name
+# (🌙 Evening Debrief, Log Trade, 🎯 My Edge, 📜 Recommendations History, the Ask bundle).
+# The cached function RAISES on a failed read, so a failure is never stored; the wrapper
+# turns it into None = "couldn't be read", which each surface says out loud and never
+# reads as "no holds".
+@st.cache_data(ttl=300, show_spinner=False)
+def _gate_ledger_cached(_day_key: str) -> list:
+    _rows = db.load_gate_suppressions()
+    if _rows is None:
+        raise RuntimeError("gate-hold ledger unreadable")
+    return _rows
+
+
+def _gate_ledger_or_none(_day_key: str) -> "list | None":
+    try:
+        return _gate_ledger_cached(_day_key)
+    except Exception:
+        return None
+
+
+# TrendHeldBuys D4 ("any call wins"): the names with an entry call in TODAY's
+# recommendations rows, so a bought name that has a call today is never captioned or
+# listed as "held back". Same failure rule as the ledger above: None = couldn't be read.
+@st.cache_data(ttl=300, show_spinner=False)
+def _buy_calls_today_cached(_day_key: str) -> list:
+    _d = _today_et()
+    _df = db.load_recommendations_or_none(start_date=_d, end_date=_d)
+    _tk = _gate_held_buys.buy_call_tickers(_df)
+    if _tk is None:
+        raise RuntimeError("today's recommendations unreadable")
+    return sorted(_tk)
+
+
+def _buy_calls_today_or_none(_day_key: str) -> "set | None":
+    try:
+        return set(_buy_calls_today_cached(_day_key))
+    except Exception:
+        return None
 
 
 # ── 🌐 Macro → 📡 Macro signals: auto-loaded inputs (owner 2026-11-22) ──────────
@@ -16024,6 +16070,17 @@ if page == "🏠 Home":
     _ed_tickers_needed.discard("")
     _ed_intraday_pct = _ed_fetch_intraday(tuple(sorted(_ed_tickers_needed)))
 
+    # TrendHeldBuys C4: today's held-back names come from TODAY's gate-hold ledger rows
+    # (the brief drops a name the moment it is bought). Read only when a BUY is logged
+    # today; None = couldn't be read, which the Debrief says out loud.
+    _ed_today_et = _today_et()
+    _ed_bought_today = _ed_has_buy_today(st.session_state.get("trades_df"), _ed_today_et)
+    _ed_ledger_rows = (_gate_ledger_or_none(_ed_today_et.isoformat())
+                       if _ed_bought_today else None)
+    # "any call wins": a name with an entry call today is never named as held back
+    _ed_call_tickers = (_buy_calls_today_or_none(_ed_today_et.isoformat())
+                        if _ed_bought_today else None)
+
     # ── Build the debrief payload ───────────────────────────────────────────
     try:
         _ed_data = build_evening_debrief(
@@ -16032,10 +16089,12 @@ if page == "🏠 Home":
             port_df             = port_df,
             held_data           = held_data,
             macro_events        = _macro_events,
-            today               = _today_et(),
+            today               = _ed_today_et,
             intraday_pct        = ({} if _ed_intraday_pct is None else _ed_intraday_pct),
             am_baseline_source  = _ed_baseline_source,
             am_baseline_at      = _ed_baseline_at,
+            suppressions        = _ed_ledger_rows,
+            call_tickers        = _ed_call_tickers,
         )
     except Exception as _ed_e:
         _home_notice("debrief", "error")
@@ -16108,7 +16167,9 @@ if page == "🏠 Home":
             if not _ed_gos and _ed_held_base:
                 st.caption(_ed_held_base)
             elif not _ed_gos:
-                st.caption("No Go signals in the AM read.")
+                # trend hold day: say what the trend held (the decision is
+                # evening_debrief._trend_go_sentence); otherwise the plain line
+                st.caption(_ed_pvr.get("trend_baseline") or _ED_NO_GO_TEXT)
             else:
                 for g in _ed_gos:
                     _tp     = g.get("today_pct")
@@ -16161,7 +16222,7 @@ if page == "🏠 Home":
             _ed_other = _ed_pvr.get("held_back_other")
             if isinstance(_ed_other, dict) and _ed_other:
                 st.caption(
-                    "Also held back this morning (not graded here): "
+                    _ED_HELD_BACK_PREFIX
                     + ", ".join(f"{n} {lbl}" for lbl, n in _ed_other.items()) + "."
                 )
             if not _ed_skips and _ed_held_base:
@@ -16195,6 +16256,16 @@ if page == "🏠 Home":
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+
+        # Names bought today that the app held back (one line each, never graded here:
+        # a hold's grade is 🛑 The Road Not Taken), and the one-time note when the
+        # gate-hold ledger couldn't be read.
+        _ed_bwh_lines = _ed_pvr.get("bought_while_held")
+        if isinstance(_ed_bwh_lines, list):
+            for _ed_bwh in _ed_bwh_lines:
+                st.caption(_ed_bwh["text"])
+        if _ed_pvr.get("ledger_unread_note"):
+            st.caption(_ed_pvr["ledger_unread_note"])
 
         st.markdown("---")
 
@@ -36380,6 +36451,18 @@ elif page == "📒 Trade Journal":
                     ["— (skip)", "Yes — followed signal", "No — overrode signal", "No signal — discretionary"],
                     key="_tj_followed",
                 )
+                # TrendHeldBuys C6 (D9): a caption only, never a change to this input. A BUY
+                # logged today of a name the app held back today is not a buy call (the
+                # decision and the text are gate_held_buys.log_trade_caption; None when the
+                # ledger couldn't be read, never a guess).
+                if (_live_action == "BUY" and _live_ticker
+                        and _tj_picked_date == _today_et()):
+                    _tj_held_cap = _gate_held_buys.log_trade_caption(
+                        _gate_ledger_or_none(_today_et().isoformat()),
+                        _live_ticker, _today_et(), st.session_state.get("trades_df"),
+                        call_tickers=_buy_calls_today_or_none(_today_et().isoformat()))
+                    if _tj_held_cap:
+                        st.caption(_tj_held_cap)
             with _dc_c2:
                 _tj_sig_ts = st.session_state.get("_signals_computed_at", "")
                 st.text_input(
@@ -40407,6 +40490,7 @@ elif page == "📜 Recommendations History":
         signal_flow,
     )
     from stock_analyzer.constants import REC_SCORE_MIN_DAYS
+    from stock_analyzer import recommendations_history as _rh_mod
     import pandas as _rh_pd
     from datetime import date as _rh_date, timedelta as _rh_td
 
@@ -40491,6 +40575,14 @@ elif page == "📜 Recommendations History":
         _rh_trades_df = st.session_state.get("trades_df")
         if _rh_trades_df is None:
             _rh_trades_df = db.load_trades()
+
+    # RecHistoryTrendHoldSilent: say when the S&P 500 trend hold is why a range has no
+    # buy call (an empty range reads like a broken scanner otherwise). Above the empty /
+    # unread stops below on purpose: the empty month is exactly the case it explains.
+    _rh_hold_notice = _rh_mod.trend_hold_notice(
+        _gate_ledger_or_none(_today_et().isoformat()), _rh_start, _rh_end, _rh_trades_df)
+    if _rh_hold_notice:
+        st.info(_rh_hold_notice)
 
     if _rh_recs_df is None:
         st.info(_RECS_UNREAD_CAPTION)
@@ -50677,7 +50769,7 @@ DRISHTA uses AI across **fourteen touchpoints** organised into two tracks. A **f
 
 - **🎯 Post-earnings Thesis Checkpoint** — Within 14 days of a held position reporting earnings, a prompt surfaces on AI Insights → Positions. Claude compares the result (actual vs estimated EPS, beat/miss, surprise %) against your thesis and suggests INTACT / WEAKENING / BROKEN. Confirming the suggestion writes a timestamped review row tagged as an earnings checkpoint. Suggestion-only — never auto-saves or auto-changes a recommendation.
 
-- **🗓️ Weekly Debrief — "what happened, and what did I do?"** A short narrative recap of the past week: how your portfolio did *versus the market*, your biggest contributors and detractors, the decisions you made, and one thing to watch next week. Delivered by email every Sunday and available on demand. Lives on the 📄 Reports page, and uses the same numbers as 📄 Reports → Performance Review → Last week when it is generated; your account's net-equity change vs SPY over the same dates. A saved debrief keeps the figures it was generated with, and the page says when they differ from Performance Review → Last week (for example after the account record was repaired, or when it is for an earlier week). Regenerating a week that was already emailed shows the new version as a preview and keeps the emailed one; only **Replace the emailed version** overwrites it. **The entry-signal bullets at the top of "Decisions you made" are written by the app, not the AI.** When the entry-signal list is shown, the AI's bullets for protective signals and closed positions follow under "Protective signals and closed positions this week:" (debriefs saved before 2026-11-23 don't have this header). A New position, Add to winner or Enter Now call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A call whose window runs past the week's end shows as **still open** and is judged in the next week's debrief under "Carried over from last week" (and counted in that week's follow-through share, which counts each name once and leaves out still-open and not-judged names). A debrief saved under the earlier rule (any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed) carries a caption saying so. A **"Trades made without an app signal:"** section names a buy with no entry call or Diversification Add card on that name before it, and a sale with no protective signal or trim card on record in the 7 days up to it (stop breaches aren't logged, so the line says so); trades you tagged with a trigger or as following the app are never named, and if the history it needs couldn't be read it says "couldn't check" rather than nothing.
+- **🗓️ Weekly Debrief — "what happened, and what did I do?"** A short narrative recap of the past week: how your portfolio did *versus the market*, your biggest contributors and detractors, the decisions you made, and one thing to watch next week. Delivered by email every Sunday and available on demand. Lives on the 📄 Reports page, and uses the same numbers as 📄 Reports → Performance Review → Last week when it is generated; your account's net-equity change vs SPY over the same dates. A saved debrief keeps the figures it was generated with, and the page says when they differ from Performance Review → Last week (for example after the account record was repaired, or when it is for an earlier week). Regenerating a week that was already emailed shows the new version as a preview and keeps the emailed one; only **Replace the emailed version** overwrites it. **The entry-signal bullets at the top of "Decisions you made" are written by the app, not the AI.** When the entry-signal list is shown, the AI's bullets for protective signals and closed positions follow under "Protective signals and closed positions this week:" (debriefs saved before 2026-11-23 don't have this header). A New position, Add to winner or Enter Now call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A call whose window runs past the week's end shows as **still open** and is judged in the next week's debrief under "Carried over from last week" (and counted in that week's follow-through share, which counts each name once and leaves out still-open and not-judged names). A debrief saved under the earlier rule (any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed) carries a caption saying so. A **"Trades made without an app signal:"** section names a buy with no entry call or Diversification Add card on that name before it, and a sale with no protective signal or trim card on record in the 7 days up to it (stop breaches aren't logged, so the line says so); trades you tagged with a trigger or as following the app are never named, and if the history it needs couldn't be read it says "couldn't check" rather than nothing. **Since 2026-12-17, a buy of a name the app was holding back** (a gate such as the S&P 500 trend hold held it in the days before, with no entry call) is listed apart, under **"Bought while the app was holding the name back:"**, even if you tagged it as following the app: it was not a buy call, and it is not counted as a trade made without a signal.
 
 - **🧭 Monthly Decision Review (AI) — "is the engine picking well, and am I acting well?"** Lives on the 📄 Reports page. A once-a-month retrospective on two questions: **Entry quality** — of the names the engine surfaced as high-conviction picks, did they beat the market? Broken down by conviction tier so you can see whether the highest-conviction calls really did best. **Signal discipline** — of the app's **entry calls** (New Position, Add to Winner and Enter Now; an Enter Now on a name you already held is left out), which did you act on, and did acting help or hurt? Shows what you skipped and what that cost or saved. A call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A name is judged on its closed calls; only a name whose every call's window runs past the month's end shows as **still open**: it is listed by name at the end of Signal discipline, is not counted as bought or skipped, and is not revisited in next month's report; a name the app couldn't judge is listed as **not judged** the same way. A skipped name you bought during the month, but not within any of its calls' windows (earlier calls whose windows reach into the month included), stays skipped and is listed as **bought outside the window** with its buy dates. Two tiles open it: **Names you bought** and **Names you skipped**, each a count of distinct names with its average alpha vs SPY in percentage points (bought: over the matured surfacings you acted on, from your fill price; skipped: over every matured surfacing of the names you didn't buy within a call's decision window). The conviction-tier bar prices every call from its **call-day price**, whether or not you bought it. 📜 Recommendations History and the other pages that count acted calls still use the older rule (a same-day trade tagged as a recommendation), so their counts can differ; a report saved under the older rule (only that same-day trade counted, and only New Position calls were listed) carries a caption saying so. The skipped average is saved from the first report generated after this update (2026-11-14); an older report says it wasn't saved rather than recomputing it. The report is visual (funnel chart with each step's count, conviction-tier bar, "what you skipped" table), counts distinct names, and is **frozen as an immutable artifact** the moment it's generated — a month picker lets you browse past reports without them changing. Each report covers **one calendar month** (the email on the first Sunday of December covers 1–30 November), and each pick's result is measured up to the day the report was generated. **Generate** rebuilds the last completed month, or the month you picked in the picker; reports made before 2026-11-17 covered the 4 weeks ending on a Sunday and show their own dates. Regenerating a month that was already emailed shows a preview and keeps the emailed version; only **Replace the emailed version** overwrites it. If your trade journal or the recommendations can't be read, no report is built (it would otherwise read every name as skipped).
 
@@ -50786,7 +50878,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
         with st.expander("🗺️ The pages, at a glance", expanded=False):
             st.markdown(
                 """
-- **🏠 Home** — Today's Brief: the daily decision summary, followed by the Evening Debrief and AI Snapshot sections. **A dock pinned to the bottom of the window** has three tabs, and its title bar folds it down to one line. **⚠️ Notices** opens each time Home loads or reruns (a tab you pick stays during the 60-second refresh). At its top, a **notices line** names anything that needs a look (e.g. "⚠️ Needs a look: **Broker drift**") or gives a quiet note count on an otherwise clean day; below it sit the data and system notices that used to be in the collapsed "⚠️ Alerts" box (Day Shock, the price cross-check, broker drift, Journal vs Robinhood, System Trust, a data outage with its Retry button, and the rest). **💹 Live Prices** shows your held positions and refreshes every 60 seconds, and **📈 Markets** shows the index tiles (an index Yahoo hasn't published a usable last close for is named in a muted line instead of a tile, never shown as a 0% day); under the S&P 500 and NASDAQ tiles a line gives each one's trend label (see 🌐 Macro below), and under the tiles the sector funds are listed as Falling / Weakening / Rising chips ("you N%" on the ones you hold, once Home has built your portfolio), dated to the close they describe, with a **Full trend table ↗** button that opens the same summary and tables as 🌐 Macro (and an **Open this table on 🌐 Macro** button). What to act on today is in 📋 Today's Brief's own 🔴 Act Today section and its Today's Actions card, not in the dock. Protective banners that must not be folded away (such as unreadable manual stops or the held-stop basis) stay in the page itself, not in the dock. **On every other page the dock has the same three tabs.** Its ⚠️ Notices tab shows one line from 🏠 Home's last build (the time, the 🔴 Act Today count and the Needs-a-look line) with an **Open 🏠 Home** button. It says so when Home's latest build didn't finish (or hasn't run) this session, for example when you left Home before it finished loading, and marks the line "may be out of date" after a trade or holdings update or when it is from an earlier day. Its 💹 Live Prices tab shows your held positions once Home has loaded them this session. In 🏠 Home's ⚠️ Notices tab, a **⚠️ Day Shock banner** flags any held ticker that's moved 5% or more today (up or down) with a red/green chip (on a weekend, a holiday or before the 9:30 open it says "in the last session" with that session's date, because the live move then is the last completed session's) — pure awareness, shown only on a day it actually happens, and it never changes a recommendation or the deterioration Watch/Trim/Exit tier on its own. Behind the scenes, every held position's price is quietly cross-checked against an independent data source; if they disagree beyond a safe tolerance a red banner names the ticker so you know to verify against your broker before trusting a stop or your P&L. If that same disagreement has been growing since the last time it was checked, the banner now says so ("widened from X% to Y% since `<date>`") — a first-time integrity fault reads differently from one that's been quietly getting worse. A **🧬 Structural alert banner** flags a newly-formed correlation cluster among your holdings since your last 🧬 Structural Scan (see 🧩 Intelligence below) — shown only when a genuinely new pairing has formed, never on a cluster that's merely still there or one that's lost a member. Unlike Day Shock, this one is NOT purely informational: it pauses Grow Today's "add-to-winner" suggestion on the held tickers at that new pair's endpoints until you review it in a fresh Structural Scan (or the correlation naturally drops back down) — it never recommends a trim, and your existing single-name/sector caps are completely unaffected. A **second, separate pause** works alongside it: when two names you hold sit at *danger-tier* correlation (≥0.80) — a standing near-duplicate exposure rather than a newly-formed one — Grow Today's add-to-winner is paused on **both** names, and a "🔗 Add Paused — Standing Correlated Pair" block names the partner and the correlation. This one has **no acknowledge step**: unlike the cluster pause above, a Structural Scan does not clear it, and neither does trimming the weaker name (trimming doesn't change how correlated two stocks are). It lasts while the pair stays that correlated and you hold both. It fires whether or not a trim card exists for that pair on 📡 Signals & Advice — the correlation is the trigger, so a data outage that hides the trim card can't quietly switch the pause off. Still pure suppression: no trim is recommended, and the hard caps are untouched. **And if a holding's price history couldn't be loaded at all**, a 🔍 line under Grow Today names it: that holding was left out of both correlation checks entirely, so no pairing involving it could be detected. It is deliberately *not* treated as a reason to pause anything — but it is also never silently counted as "checked and fine," which is what used to happen.
+- **🏠 Home** — Today's Brief: the daily decision summary, followed by the Evening Debrief and AI Snapshot sections. The Evening Debrief's Plan vs Reality lists a stock you bought today while the app was holding it back as "Not a Go signal, so not graded here" (since 2026-12-17), never as missed or dodged, even after a later Home build drops it. **A dock pinned to the bottom of the window** has three tabs, and its title bar folds it down to one line. **⚠️ Notices** opens each time Home loads or reruns (a tab you pick stays during the 60-second refresh). At its top, a **notices line** names anything that needs a look (e.g. "⚠️ Needs a look: **Broker drift**") or gives a quiet note count on an otherwise clean day; below it sit the data and system notices that used to be in the collapsed "⚠️ Alerts" box (Day Shock, the price cross-check, broker drift, Journal vs Robinhood, System Trust, a data outage with its Retry button, and the rest). **💹 Live Prices** shows your held positions and refreshes every 60 seconds, and **📈 Markets** shows the index tiles (an index Yahoo hasn't published a usable last close for is named in a muted line instead of a tile, never shown as a 0% day); under the S&P 500 and NASDAQ tiles a line gives each one's trend label (see 🌐 Macro below), and under the tiles the sector funds are listed as Falling / Weakening / Rising chips ("you N%" on the ones you hold, once Home has built your portfolio), dated to the close they describe, with a **Full trend table ↗** button that opens the same summary and tables as 🌐 Macro (and an **Open this table on 🌐 Macro** button). What to act on today is in 📋 Today's Brief's own 🔴 Act Today section and its Today's Actions card, not in the dock. Protective banners that must not be folded away (such as unreadable manual stops or the held-stop basis) stay in the page itself, not in the dock. **On every other page the dock has the same three tabs.** Its ⚠️ Notices tab shows one line from 🏠 Home's last build (the time, the 🔴 Act Today count and the Needs-a-look line) with an **Open 🏠 Home** button. It says so when Home's latest build didn't finish (or hasn't run) this session, for example when you left Home before it finished loading, and marks the line "may be out of date" after a trade or holdings update or when it is from an earlier day. Its 💹 Live Prices tab shows your held positions once Home has loaded them this session. In 🏠 Home's ⚠️ Notices tab, a **⚠️ Day Shock banner** flags any held ticker that's moved 5% or more today (up or down) with a red/green chip (on a weekend, a holiday or before the 9:30 open it says "in the last session" with that session's date, because the live move then is the last completed session's) — pure awareness, shown only on a day it actually happens, and it never changes a recommendation or the deterioration Watch/Trim/Exit tier on its own. Behind the scenes, every held position's price is quietly cross-checked against an independent data source; if they disagree beyond a safe tolerance a red banner names the ticker so you know to verify against your broker before trusting a stop or your P&L. If that same disagreement has been growing since the last time it was checked, the banner now says so ("widened from X% to Y% since `<date>`") — a first-time integrity fault reads differently from one that's been quietly getting worse. A **🧬 Structural alert banner** flags a newly-formed correlation cluster among your holdings since your last 🧬 Structural Scan (see 🧩 Intelligence below) — shown only when a genuinely new pairing has formed, never on a cluster that's merely still there or one that's lost a member. Unlike Day Shock, this one is NOT purely informational: it pauses Grow Today's "add-to-winner" suggestion on the held tickers at that new pair's endpoints until you review it in a fresh Structural Scan (or the correlation naturally drops back down) — it never recommends a trim, and your existing single-name/sector caps are completely unaffected. A **second, separate pause** works alongside it: when two names you hold sit at *danger-tier* correlation (≥0.80) — a standing near-duplicate exposure rather than a newly-formed one — Grow Today's add-to-winner is paused on **both** names, and a "🔗 Add Paused — Standing Correlated Pair" block names the partner and the correlation. This one has **no acknowledge step**: unlike the cluster pause above, a Structural Scan does not clear it, and neither does trimming the weaker name (trimming doesn't change how correlated two stocks are). It lasts while the pair stays that correlated and you hold both. It fires whether or not a trim card exists for that pair on 📡 Signals & Advice — the correlation is the trigger, so a data outage that hides the trim card can't quietly switch the pause off. Still pure suppression: no trim is recommended, and the hard caps are untouched. **And if a holding's price history couldn't be loaded at all**, a 🔍 line under Grow Today names it: that holding was left out of both correlation checks entirely, so no pairing involving it could be detected. It is deliberately *not* treated as a reason to pause anything — but it is also never silently counted as "checked and fine," which is what used to happen.
 - **🧾 Summary** — the cockpit: one screen that answers "is the book safe, what must I do today, and is anything drifting" without visiting another page. Six zones, in order of urgency. **① Book Safety** (top, colour-coded) — leverage ×, margin cushion, distance to a margin call, and whether your share counts still match the broker. Awareness only; it never changes a recommendation. It shows a grey **"not verified"** rather than green when your cash balance hasn't been loaded — an unmeasured book and a debt-free book are not the same thing, and it won't guess. Broker drift likewise distinguishes **In sync** (checked, matches), **Clean, dated** (matched when last captured, but that snapshot is old), **Trades pending** (differences explained by trades you logged since), and **Not checked** (unknown). When leverage is elevated above your own reference level **and** equity has fallen meaningfully from its recent high, a note states the measured split — how much of the rise came from equity shrinking versus the margin loan itself growing — plus how much smaller the book (or how much more cash) would bring leverage back to your reference. It never tells you to sell or trim anything; it states the two facts together because nothing else in the app does. **② Today** — 5 KPI tiles: Portfolio Value (+ 45-day sparkline), Unrealized P&L, Today's P&L (Home's Tier-B figure when available, else an honestly-labelled held-mark), **Today's Movers** (the 3 biggest moves either way; a name with no quote is reported unpriced, never as a flat 0%), and Avg Score against the buy threshold. The movers tile **renames itself "Last session's movers"** on a weekend, a holiday, or before the open — the change is measured against the previous close, so it only means "today" once today's session has begun. **③ Act Today** — bucketed as **EXIT · TRIM · WATCH** so you can tell an alarm's *nature* at a glance, then **one row per item** (badge · ticker · why · composite score), worst first. Below it a purple banner names any tickers under an active reduce/exit call whose ADD suggestions are being suppressed app-wide. Same source as Home, so it can never under-report. When there's a live EXIT or TRIM item and this engine's own protective track record is measurably running early, a small note appears above the rows stating the measured number (e.g. "historically run early... average N pp... worth confirming before you act, not a reason to ignore the call") — a factual disclosure of a real, tracked pattern, never a reason by itself to override the call. **④ Portfolio Health** — four cards: Risk Posture (falls back to counting the protective calls in today's Brief when the fragility dial can't be computed, and says "not computed" rather than an all-clear if that's missing too), Thesis Integrity (**names** the weakening tickers, not just a count), Diversification, and Active Vetoes. All four say "not checked" rather than "none" when they genuinely don't know. **⑤ Horizon** — three cards: 🎯 Engine Track Record (whether acting on the app's calls has beaten the S&P, offence and defence, alongside what the calls you *skipped* returned so the headline can't read as pure skill), 🔔 Catalyst Watch (which holdings report and when, flagged 🚫 when the name is also under a reduce call), and 📋 Portfolio Thesis (this week's five standing claims, each marked held or shifted). The full ledger with last week's comparison stays in the collapsed expander below. **"Alert level" there is not the same thing as "Risk Posture" above it** — alert level counts danger-level alerts, risk posture reads the market regime, so the two can legitimately differ. **⑥ Top Positions** — your 6 largest by weight: score coloured by the same Buy/Hold/Sell bands the rest of the app uses, a weight bar scaled to your single-name cap, an inline EXIT/TRIM/CAP badge, and ⚡ on a same-day shock. A footer counts how many rose, fell, or had no quote. The full Holdings table is one click away in an expander. Reads what Home already computed this session — visit 🏠 Home first if this page says it needs today's Brief. **The 🧭 "Is this account earning extra?" card** sits on this page too: the dollars you are ahead of or behind the same money left in SPY since tracking began (from your baseline row; the card's starting-point line names it), the borrowed-money net for complete months whose margin interest has posted (paid, cost, too close to call, or incomplete), and the tax already triggered by this year's sales. Its figures are as of the last close, and the same lines arrive in the Sunday weekly debrief email.
 - **🧑‍⚖️ The Judge** — **BETA, audit authority only: it never gates a recommendation.** Collects each advisor's opinion on a ticker, weights them by their own past accuracy once they clear a minimum sample, and flags **coherence gaps** — a name under an active protective veto that no other risk surface is currently flagging. It reports; it never suppresses or changes a call.
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
@@ -50804,9 +50896,9 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the exact dollar figure needed to trim your top contributor back to target (not a rough percentage), discloses whether that trim also improves or worsens your margin/leverage exposure (a margin-funded ADD can make the beta *number* look better while your actual exposure against your equity gets *worse* — the app now says so explicitly), and — inside a **"📊 Rank Defensive-Beta Candidates"** expander — ranks real defensive-sector candidates by how much beta relief they'd actually provide, disclosing (never hiding) when a candidate is below the app's normal Buy gate or structurally can't reach target at all. It never issues a buy call below that gate — ranking and disclosure only, the decision stays yours.
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
 - **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a trim card for a danger-tier correlated pair you hold, when both names are scored). If the correlation sample behind a pair is too thin or couldn't be confirmed, no trim is recommended — the pair appears under **Correlated pairs — trim withheld** instead, and the Daily Brief keeps add-to-winner suggestions on both names paused. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
-- **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
+- **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
 - **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a verdict, concrete findings, and one next move. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
-- **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail).
+- **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail). When the S&P 500 trend hold held names back during the chosen range, a note says how many (there was no buy call on those days), so a quiet stretch isn't read as the app having no view.
 - **🔔 Catalyst Watch** — three tabs: **📋 Positions** and **📡 Radar** (upcoming earnings for held + watchlist + sector names — awareness, not a buy signal), plus **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite — still awareness only, never a buy recommendation).
 - **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** shows the same scenario-impact analysis after a release, for the outcome that played out. FRED publishes a release's result, not the forecast, so the app can't tell a beat from a miss by itself: it names Beat / In-Line / Missed only against a consensus forecast you type in the "Consensus est." box (in line = within the band shown in each outcome's condition text: 50K for jobs, 0.05 pp for CPI, 0.3 pp for GDP), and only when FRED's figure is for this release's month or quarter. Otherwise it shows a plain change against the previous print (never a verdict) and you pick the outcome from what you saw reported. FOMC is never compared: FRED's fed funds figure is a monthly average that doesn't contain the decision, so you always pick it. The per-holding notes use the pre-event constants (`MACRO_OPP_BULL_MOVE` and `MACRO_OPP_SCORE`, `MACRO_PROTECT_BEAR_MOVE` and `MACRO_WATCH_MED_WEIGHT`, `MACRO_WATCH_BEAR_MOVE`) and are awareness only: **TAILWIND** (a high-conviction name with a sector tailwind) points to 📈 Analysis for any add and its size; **PROTECT** and **WATCH** point to the sell and stop checks on 🏠 Act Today (no trim size, no stop instruction); **HOLD** means no change from this release. The dollar impact and market move shown are the scenario model's, not today's actual move. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.
 - **🤖 AI Snapshot** (on 🏠 Home) — an on-demand, point-in-time LLM narrative of your book right now: executive summary, risk flags, and a “what the app is telling you today” list copied from Today's Brief (the AI narrative is instructed not to add trades; it is paused while the Brief is offline). Pick your own AI provider (Claude/OpenAI/Gemini/Groq). Claude uses the ⚙️ App Settings `fast` model by default (you can pick another under ⚙️ Provider settings). For thesis health see 🧠 AI Insights; for the weekly / monthly reviews see 📄 Reports.
@@ -51093,7 +51185,7 @@ Each card suppresses to "insufficient data" until enough closed trades accumulat
 
 **🧭 Self vs Engine — "Is my OWN instinct good, separate from whether the engine is good?"**
 
-A different question than 🎯 Engine Track Record on 🧾 Summary — that card grades the app's own picks; the **📈 Buy-Side** sub-tab grades **your** self-initiated BUYs. Every BUY is independently classified from the actual recommendation history (never from the self-reported "Reason" dropdown on Log Trade, which turned out not to be a reliable signal for this): **app-aligned** (a matching app recommendation existed shortly before you bought), **self-initiated** (no matching recommendation), and a separate **not-graded** count for older trades from before recommendation-log coverage was reliable — those are disclosed but never averaged into either side, since a missing record from that period doesn't prove anything either way. The headline compares each side's average alpha vs SPY, gated at the same 8-decision floor as Behavioral Fingerprint, with the logged thesis text shown next to your biggest self-initiated winners and losers. **Read the head-to-head count under the self-initiated figure.** The self-initiated side pools two situations that mean different things: names the app *had a view on and stayed silent about* (a genuine head-to-head — you overrode its silence and one of you was right) and names entirely *outside* its scanned universe (where it never looked, so there was no call of its own to beat). The caption states how many of the graded buys are which, and if **none** are head-to-head you get an amber note — because then the side-by-side is comparing your own sourcing against the engine's picks, not your judgment against its silence. **Awareness only — read-only, no gates, no buy/sell prompts, and a self-initiated buy outperforming doesn't contradict the engine's own track record; they're answering different questions.**
+A different question than 🎯 Engine Track Record on 🧾 Summary — that card grades the app's own picks; the **📈 Buy-Side** sub-tab grades **your** self-initiated BUYs. Every BUY is independently classified from the actual recommendation history (never from the self-reported "Reason" dropdown on Log Trade, which turned out not to be a reliable signal for this): **app-aligned** (a matching app recommendation existed shortly before you bought), **self-initiated** (no matching recommendation), **bought while held** (no matching recommendation, but a gate held the name back in the days before you bought: the S&P 500 trend hold, an imminent macro event, the bear-day hold, a sector or beta cap, a news skip, the R:R check, or a correlation or size cap; graded on its own since 2026-12-17, never as your own instinct and never as an app call; holds the app couldn't record, such as an unread trend, still count as your own), and a separate **not-graded** count for older trades from before recommendation-log coverage was reliable — those are disclosed but never averaged into either side, since a missing record from that period doesn't prove anything either way. The headline compares each side's average alpha vs SPY, gated at the same 8-decision floor as Behavioral Fingerprint, with the logged thesis text shown next to your biggest self-initiated winners and losers. **Read the head-to-head count under the self-initiated figure.** The self-initiated side pools two situations that mean different things: names the app *scanned with no call and no recorded hold* (a genuine head-to-head — you overrode its silence and one of you was right) and names entirely *outside* its scanned universe (where it never looked, so there was no call of its own to beat). The caption states how many of the graded buys are which, and if **none** are head-to-head you get an amber note — because then the side-by-side is comparing your own sourcing against the engine's picks, not your judgment against its silence. **Awareness only — read-only, no gates, no buy/sell prompts, and a self-initiated buy outperforming doesn't contradict the engine's own track record; they're answering different questions.**
 
 The **📉 Sell-Side** sub-tab asks the mirror question for exits: is your own instinct to sell good, separate from whether the engine's EXIT/TRIM signal was? Every SELL is classified as **engine-called** (an EXIT/TRIM signal fired within a few days before you sold) or **self-initiated** (no matching signal), with a separate **not-graded** count for sells before exit-signal logging had full cron coverage. Post-exit alpha vs SPY is graded open-ended from your sell date to today — **negative is the good outcome here** (the stock lagged the market after you left; positive means you sold too early), the opposite sign-read from the Buy-Side tab, so read the caption before the number. A **missed exits** notice, visible by default, flags any currently-held ticker where an EXIT/TRIM signal fired a while ago with no sell since — awareness only, it never triggers a recommendation on its own. Sold tickers with no current live price (delisted or acquired) are disclosed as ungraded rather than silently dropped, since those are disproportionately good exits and omitting them would bias the shown average to look worse than it is.
 
@@ -54004,6 +54096,9 @@ elif page == "🧠 AI Insights":
             # rec_events (rebalance/beta trims, diversify adds) feed the
             # who-made-the-call matcher; None = couldn't read, not "none".
             _b_rec_events_df = _rec_events_frame_or_none()
+            # gate_suppressions (TrendHeldBuys): None = couldn't be read, so the Ask
+            # tab says buys of held-back names aren't separated, like 🎯 My Edge.
+            _b_gate_supp = _gate_ledger_or_none(_today_et().isoformat())
             _b_pdf =st.session_state.get("_port_df_enriched")
 
             # universe_set/watchlist_set: same real sources 🎯 My Edge's own
@@ -54064,6 +54159,7 @@ elif page == "🧠 AI Insights":
                 "exit_signals_df": _b_exit_signals_df,
                 "recs_df": _b_recs_df,
                 "rec_events_df": _b_rec_events_df,
+                "gate_suppressions": _b_gate_supp,
                 "current_prices": _b_current_prices,
                 "spy_close_by_date": _b_spy_close_by_date,
                 "port_df": _b_pdf,
@@ -56518,8 +56614,12 @@ elif page == "🎯 My Edge":
                 "⚪ Rebalance / beta-trim / diversify calls couldn't be read, so "
                 "they aren't matched."
             )
+        # TrendHeldBuys C2: the gate-hold ledger (None = couldn't be read, never "no holds")
+        # lets a buy of a name the app held back be graded apart from the owner's own ideas.
+        _stv_gate_supp = _gate_ledger_or_none(_today_et().isoformat())
         st.caption(_stv.matched_call_coverage_caption(
-            _stv_recs_df, _sts_exit_signals, _stv_rec_events_df))
+            _stv_recs_df, _sts_exit_signals, _stv_rec_events_df,
+            suppressions=_stv_gate_supp))
         _me_sub_buy, _me_sub_sell = st.tabs(["📈 Buy-Side", "📉 Sell-Side"])
 
         with _me_sub_buy:
@@ -56532,7 +56632,9 @@ elif page == "🎯 My Edge":
                 "on 🧾 Summary** — that card asks \"is the ENGINE good?\"; this tab asks "
                 "\"is MY OWN instinct good?\" A self-initiated buy beating the engine's own "
                 "alpha is a good sign about your judgment, not a contradiction of the "
-                "engine's track record. Read-only — awareness only, no gates, no "
+                "engine's track record. A buy of a name the app was holding back under "
+                "a gate is graded as its own group (\"Bought while held\"), not as your "
+                "own idea. Read-only — awareness only, no gates, no "
                 "buy/sell prompts."
             )
             st.caption(
@@ -56607,6 +56709,7 @@ elif page == "🎯 My Edge":
                     _stv_trades_df, _stv_recs_df, _stv_universe, _stv_watchlist,
                     _stv_reliable_start, _stv_lookback,
                     rec_events_df=_stv_rec_events_df,
+                    suppressions=_stv_gate_supp,
                 )
 
                 _stv_tickers = sorted({r["ticker"] for r in (_stv_classified or [])})
@@ -56700,21 +56803,38 @@ elif page == "🎯 My Edge":
                                 "your own sourcing against the engine's picks, not your judgment "
                                 "against its silence."
                             )
-                        elif _stv_out_g == 0:
-                            st.caption(
-                                f"All {_stv_in_g} are names the app had a view on and stayed silent "
-                                "about — a true head-to-head against its silence."
-                            )
                         else:
-                            st.caption(
-                                f"{_stv_in_g} of {_stv_self_stats['n']} are a head-to-head — names "
-                                "the app had a view on and stayed silent about. The other "
-                                f"{_stv_out_g} were outside its scanned universe, where there was no "
-                                "engine call to beat."
-                            )
+                            # Names a gate held back are their own group (below), so "silent"
+                            # holds only when the hold ledger was read.
+                            st.caption(_stv.head_to_head_caption(
+                                _stv_self_stats["n"], _stv_in_g, _stv_out_g,
+                                _stv_summary["gate_holds_checked"],
+                            ))
                         st.caption(
                             "An observed correlation in your own decisions, not a verdict on it."
                         )
+
+                    # TrendHeldBuys: buys of names a gate held back, graded on their own
+                    # (not in the self-initiated figure above). Shown whenever there is one.
+                    if _stv_summary["n_gate_held"]:
+                        _stv_gh_stats = _stv_summary["gate_held"]
+                        if _stv_gh_stats["sufficient"] and _stv_gh_stats["avg_alpha_pct"] is not None:
+                            st.metric(
+                                _stv.GATE_HELD_METRIC_LABEL,
+                                f"{_stv_gh_stats['avg_alpha_pct']:+.1f}pp",
+                                help="Per-trade outcome minus SPY's return over the same "
+                                     "holding window. These buys were not app buy calls.",
+                            )
+                        else:
+                            st.metric(_stv.GATE_HELD_METRIC_LABEL, "building")
+                            st.caption(_stv.gate_held_building_line(
+                                _stv_gh_stats["n"], BEHAVIORAL_MIN_SAMPLE_N))
+                        st.caption(_stv.gate_held_caption(_stv_lookback))
+                        st.caption(
+                            "An observed pattern in your own decisions, not a verdict on it."
+                        )
+                    if not _stv_summary["gate_holds_checked"]:
+                        st.caption(_stv.GATE_HELD_LEDGER_NONE_LINE)
 
                     if _stv_summary["n_coverage_limited"]:
                         st.caption(
@@ -56732,6 +56852,16 @@ elif page == "🎯 My Edge":
                     )
                     if _stv_rr_caption:
                         st.caption(_stv_rr_caption)
+
+                    # TrendHeldBuys: one-time rule-change disclosure with the count of
+                    # buys that moved out of self-initiated into "Bought while held".
+                    from stock_analyzer import gate_held_buys as _stv_ghb
+                    _stv_gh_caption = _stv.gate_held_rule_caption(
+                        _stv_summary.get("n_gate_held_moved"),
+                        _stv_ghb.coverage_start(_stv_gate_supp),
+                    )
+                    if _stv_gh_caption:
+                        st.caption(_stv_gh_caption)
 
                     # ── Situational-category breakdown (F-233 V2) ───────────────────
                     # Slices the self-initiated population by the buy-time "what kind

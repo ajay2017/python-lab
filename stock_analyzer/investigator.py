@@ -199,6 +199,9 @@ def _adapt_classify_buys(data_bundle: dict) -> dict:
         trades_df, recs_df, universe_set or set(), watchlist_set or set(),
         SELF_TRACK_RELIABLE_LOG_START, SELF_TRACK_MATCH_LOOKBACK_DAYS,
         rec_events_df=data_bundle.get("rec_events_df"),
+        # TrendHeldBuys: the gate-hold ledger (None = couldn't be read), so the Ask
+        # tab buckets a buy of a held-back name the same way 🎯 My Edge does.
+        suppressions=data_bundle.get("gate_suppressions"),
     )
     if classified is None:
         return {"error": "recommendation history unavailable — can't classify buys"}
@@ -337,7 +340,9 @@ TOOLBOX: dict = {
                    "recommendation within a few days) vs. self-initiated (no "
                    "matching recommendation on file), and compares each group's "
                    "alpha vs SPY -- 'is my own buy instinct good?' vs the "
-                   "engine's own picks.",
+                   "engine's own picks. A buy of a name the app was holding "
+                   "back under a gate is its own group (gate_held, 'Bought "
+                   "while held'), not self-initiated.",
         "cannot": [
             "cannot judge a SELL-side decision (see classify_sells for that)",
             "cannot classify a buy from before recommendation-log reliability went live",

@@ -735,6 +735,9 @@ def build_debrief_package(
                                    else week_start),
                 week_start=week_start, week_ending=week_ending,
                 window_trading_days=package["entry_window_days"],
+                # names the app held back (None = ledger unreadable: disclosed, never
+                # "not held"); the whole journal feeds the Watchlist held-name rule
+                suppressions=suppressions, trades_all=_tn,
             )
         except Exception:
             package["unprompted"] = {"failed": True}

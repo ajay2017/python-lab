@@ -2,9 +2,9 @@
 Self Track Record — "is MY instinct good?" vs the Engine Track Record's
 "is the ENGINE good?" (🎯 Summary pointer card, recommendations_history.py).
 
-Every BUY trade in the journal is classified into one of four buckets by
+Every BUY trade in the journal is classified into one of five buckets by
 whether a matching app recommendation exists on file within a short lookback
-window before the trade date:
+window before the trade date (precedence: app_aligned > gate_held > the rest):
 
   app_aligned        — a matching new_pick / overflow_pick / add_winner /
                         enter_now (not already held) rec, a diversify_add
@@ -14,6 +14,17 @@ window before the trade date:
                         trade date. This is the App's own call, not the
                         user's self-initiated instinct — graded here only as
                         the comparison baseline.
+  gate_held          — no matching call, but the app HELD THE NAME BACK under a
+                        gate (the S&P 500 trend hold, macro, bear-day, sector,
+                        beta, news, R:R, cooldown, correlation or size gate)
+                        in the same window, per the gate_suppressions ledger
+                        (gate_held_buys.holds_for: binding rows only, date-
+                        level in ET, a Watchlist row only for a name not yet
+                        held). Overriding a hold is not an instinct the app was
+                        silent on, so it is graded on its OWN ("Bought while
+                        held") and leaves self_graded. Only when the ledger was
+                        read (`suppressions` not None); otherwise the buy keeps
+                        the bucket below. TrendHeldBuyUnattributed (D1 = B).
   self_in_scope      — no matching rec, ticker IS in the scanned universe or
                         the watchlist, trade date is on/after
                         SELF_TRACK_RELIABLE_LOG_START (cron-side rec logging
@@ -60,6 +71,7 @@ missed-rec-framing inversion.
 from datetime import date, timedelta
 from numbers import Real as _Real
 
+from stock_analyzer import gate_held_buys as _ghb   # TrendHeldBuys: "a gate held this name back" tag
 from stock_analyzer.recommendations_history import _to_date
 from stock_analyzer.trade_day import et_day as _et_day   # UtcDateTradedAtReaders: trade dates in ET, like the F-233 acted-on match
 
@@ -175,10 +187,18 @@ _COVERAGE_LABELS = (
 )
 
 
-def matched_call_coverage_caption(recs_df, exit_signals_df, rec_events_df=None) -> str:
+_GATE_HOLDS_NOT_PASSED = object()
+
+
+def matched_call_coverage_caption(recs_df, exit_signals_df, rec_events_df=None,
+                                  suppressions=_GATE_HOLDS_NOT_PASSED) -> str:
     """One caption: which app calls the matcher knows and since when. A call
     type whose SOURCE frame is None (couldn't be read) says "couldn't be read",
-    never "no rows yet" (that wording is only for a readable, empty source)."""
+    never "no rows yet" (that wording is only for a readable, empty source).
+
+    `suppressions` (the gate-hold ledger; TrendHeldBuys): not passed -> the caption
+    is unchanged; None -> "gate holds couldn't be read"; otherwise
+    "gate holds {earliest rec_date}" ("no rows yet" for an empty ledger)."""
     cov = matched_call_coverage(recs_df, exit_signals_df, rec_events_df)
     src_none = {"recs": recs_df is None, "exits": exit_signals_df is None,
                 "events": rec_events_df is None}
@@ -188,6 +208,11 @@ def matched_call_coverage_caption(recs_df, exit_signals_df, rec_events_df=None) 
             parts.append(f"{name} couldn't be read")
         else:
             parts.append(f"{name} {cov.get(key) or 'no rows yet'}")
+    if suppressions is not _GATE_HOLDS_NOT_PASSED:
+        if suppressions is None or _ghb.prepare_holds(suppressions) is None:
+            parts.append("gate holds couldn't be read")
+        else:
+            parts.append(f"gate holds {_ghb.coverage_start(suppressions) or 'no rows yet'}")
     return "Matched app calls (and since when): " + " · ".join(parts) + "."
 
 
@@ -201,9 +226,20 @@ def classify_buys(
     reliable_log_start: date,
     match_lookback_days: int,
     rec_events_df=None,
+    suppressions=None,
 ) -> list[dict] | None:
     """
-    Classify every BUY row in `trades_df` into one of the four buckets above.
+    Classify every BUY row in `trades_df` into one of the five buckets above.
+
+    `suppressions` (TrendHeldBuys): the `gate_suppressions` ledger rows
+    (`db.load_gate_suppressions()`), None = couldn't be read / not passed. With a
+    readable ledger, a buy with no matching call but a gate hold on the name inside
+    the same lookback window is `gate_held` (precedence: app_aligned > gate_held >
+    the self buckets). None keeps the old buckets exactly, and every record's
+    `held_by` is None ("couldn't check"), never []. `held_by` is [] when the ledger
+    was read and held nothing, else the sorted gate ids. A `gate_held` record also
+    carries `bucket_without_hold` (the self bucket it would otherwise have taken,
+    which the rule-change caption counts).
 
     Returns `None` when `recs_df is None` — the offline-sentinel-collapse
     guard (CLAUDE.md): a FAILED recommendations load must never be silently
@@ -223,6 +259,9 @@ def classify_buys(
         return None
 
     from stock_analyzer.constants import COMPOSITE_BUY
+
+    # Gate-hold ledger, prepared once: None = couldn't check (held_by stays None).
+    held_prepared = _ghb.prepare_holds(suppressions)
 
     # Two indexes. `rec_index` = app_aligned matches (new_pick, overflow_pick,
     # and a historical buy_candidate ONLY when its stored composite cleared the
@@ -290,15 +329,23 @@ def classify_buys(
         rule_reclassified = (not has_rec) and any(
             lo <= rd <= D for rd in weak_bc_index.get(tk, []))
         in_scope = tk in universe_set or tk in watchlist_set
+        held_by = _ghb.held_by_ids(
+            _ghb.holds_for(held_prepared, tk, D, lo, trades_df))
 
+        if not in_scope:
+            self_bucket = "self_out_of_scope"
+        elif D >= reliable_log_start:
+            self_bucket = "self_in_scope"
+        else:
+            self_bucket = "coverage_limited"
+        bucket_without_hold = None
         if has_rec:
             bucket = "app_aligned"
-        elif not in_scope:
-            bucket = "self_out_of_scope"
-        elif D >= reliable_log_start:
-            bucket = "self_in_scope"
+        elif held_by:
+            bucket = "gate_held"
+            bucket_without_hold = self_bucket
         else:
-            bucket = "coverage_limited"
+            bucket = self_bucket
 
         shares = _f(t.get("shares"))
         price  = _f(t.get("price"))
@@ -311,6 +358,8 @@ def classify_buys(
             "bucket":      bucket,
             "rule_reclassified": rule_reclassified,
             "matched_call": matched_call,
+            "held_by":     held_by,
+            "bucket_without_hold": bucket_without_hold,
             "user_thesis": t.get("user_thesis"),
             "situational_category": t.get("situational_category"),
             # ── fields compute_outcomes() reads (same shape as
@@ -379,6 +428,71 @@ def rule_reclassified_caption(n, last_bc_date=None) -> str:
     )
 
 
+# ── "Bought while held" wording (TrendHeldBuys, docs/plans/trend-held-buys.md §5) ──
+
+# The day the bucket went live: the one-time caption says "Since {this date}".
+GATE_HELD_RULE_SINCE = date(2026, 12, 17)
+
+GATE_HELD_METRIC_LABEL = "Bought while held — avg alpha vs SPY"
+
+GATE_HELD_LEDGER_NONE_LINE = (
+    "⚪ The gate-hold ledger couldn't be read, so buys of names a gate held aren't "
+    "separated out — they count as your own here."
+)
+
+
+def gate_held_building_line(n, min_sample_n) -> str:
+    """Below-floor line for the Bought-while-held metric (never an average)."""
+    return (f"Building — need ≥{min_sample_n} matured buys of names a gate held "
+            f"(have {n}).")
+
+
+def gate_held_caption(lookback_days) -> str:
+    """What the Bought-while-held group is, and what it can't see."""
+    return (
+        "Names the app held back under a gate (S&P 500 trend, macro, bear-day, "
+        "sector, beta, news, R:R, cooldown, correlation or size caps) in the "
+        f"{lookback_days} days before the buy. Holds the app couldn't check (unread "
+        "data) and pacing or flat-day names aren't recorded, so a buy of one of "
+        "those still counts as your own."
+    )
+
+
+def gate_held_rule_caption(n, coverage_start=None, since=None) -> str:
+    """One-time rule-change caption. "" unless n > 0. `n` = buys that moved out of
+    self-initiated (`self_vs_engine_summary`'s n_gate_held_moved). `coverage_start`
+    None -> the parenthetical is dropped, never invented."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return ""
+    when = f" (gate holds on file since {coverage_start})" if coverage_start else ""
+    return (f"ℹ️ Since {since or GATE_HELD_RULE_SINCE} a buy of a name a gate held is "
+            f"graded on its own; {n} earlier buy(s) moved out of self-initiated{when}.")
+
+
+def head_to_head_caption(n_self, n_in, n_out, holds_checked=True) -> str:
+    """The caption under the Self-initiated figure, saying how many of its graded
+    buys are a head-to-head. `holds_checked` False = the gate-hold ledger couldn't
+    be read, so an in-scope buy may be a name the app held back: it is then not
+    called "silent". n_in + n_out == n_self (graded). The all-outside case (n_in 0)
+    is the page's amber warning, not this caption."""
+    if holds_checked:
+        view = "names the app scanned with no call and no recorded hold"
+        tail_all = " — a head-to-head against the engine (a hold the app couldn't record, e.g. an unread trend, still counts here)."
+    else:
+        view = ("names the app scanned (the gate-hold ledger couldn't be read, so "
+                "some may be names it held back)")
+        tail_all = " — so this may not be a true head-to-head."
+    if n_out == 0:
+        return f"All {n_in} are {view}{tail_all}"
+    return (f"{n_in} of {n_self} are a head-to-head — {view}. The other "
+            f"{n_out} were outside its scanned universe, where there was no "
+            "engine call to beat.")
+
+
 # ── Summary ──────────────────────────────────────────────────────────────────
 
 def self_vs_engine_summary(
@@ -389,8 +503,9 @@ def self_vs_engine_summary(
     min_sample_n: int,
 ) -> dict:
     """
-    Grade `classified` (the output of classify_buys) into the two comparison
-    averages: app_aligned vs self_graded (= self_out_of_scope + self_in_scope).
+    Grade `classified` (the output of classify_buys) into the comparison
+    averages: app_aligned vs self_graded (= self_out_of_scope + self_in_scope),
+    plus gate_held ("Bought while held", its own average, NOT in self_graded).
     `coverage_limited` is counted but never averaged.
 
     Returns {"available": False} when `classified is None` (propagates the
@@ -413,8 +528,14 @@ def self_vs_engine_summary(
           "n_coverage_limited": int,
           "n_rule_reclassified": int,   # graded self trades that matched ONLY a
                                         # below-bar/unscored buy_candidate
+          "n_gate_held": int,           # every gate_held buy (matured or not)
+          "n_gate_held_moved": int,     # gate_held buys that would otherwise have
+                                        # been self_in_scope / self_out_of_scope,
+                                        # dated on/before GATE_HELD_RULE_SINCE
+          "gate_holds_checked": bool,   # False = the ledger couldn't be read
           "app_aligned":  {"n": int, "avg_alpha_pct": float|None, "sufficient": bool},
           "self_graded":  {"n": int, "avg_alpha_pct": float|None, "sufficient": bool},
+          "gate_held":    {"n": int, "avg_alpha_pct": float|None, "sufficient": bool},
           "min_sample_n": int,
         }
 
@@ -450,7 +571,7 @@ def self_vs_engine_summary(
 
     buckets: dict[str, list[dict]] = {
         "app_aligned": [], "self_out_of_scope": [],
-        "self_in_scope": [], "coverage_limited": [],
+        "self_in_scope": [], "coverage_limited": [], "gate_held": [],
     }
     for r in enriched:
         b = r.get("bucket")
@@ -488,8 +609,22 @@ def self_vs_engine_summary(
         "n_rule_reclassified":
             sum(1 for r in self_graded_items
                 if _is_graded(r) and r.get("rule_reclassified")),
+        "n_gate_held":          len(buckets["gate_held"]),
+        # Every gate_held buy that the old rule counted as self-initiated (unfiltered,
+        # like n_self_in_scope) AND dated on or before GATE_HELD_RULE_SINCE: the
+        # one-time caption's "earlier buy(s) moved out" (a later buy was never graded
+        # as self-initiated under the old rule, so it didn't move).
+        "n_gate_held_moved":
+            sum(1 for r in buckets["gate_held"]
+                if r.get("bucket_without_hold") in ("self_in_scope", "self_out_of_scope")
+                and isinstance(r.get("trade_date"), date)
+                and r["trade_date"] <= GATE_HELD_RULE_SINCE),
+        # False when any record's ledger read failed (held_by None). Vacuously True
+        # for an empty journal.
+        "gate_holds_checked":   all(r.get("held_by") is not None for r in classified),
         "app_aligned":          _graded(buckets["app_aligned"]),
         "self_graded":          _graded(self_graded_items),
+        "gate_held":            _graded(buckets["gate_held"]),
         "min_sample_n":         min_sample_n,
     }
 

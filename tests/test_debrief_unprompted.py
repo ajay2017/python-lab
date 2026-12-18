@@ -67,6 +67,7 @@ NO_SIGS = signals()
 def run(tr, cl=NO_CALLS, sg=NO_SIGS, **kw):
     kw.setdefault("exit_unavailable", False)
     kw.setdefault("rec_events", [])
+    kw.setdefault("suppressions", [])      # a readable, empty gate-hold ledger
     return dun.unprompted(tr, cl, sg, **kw)
 
 
@@ -398,6 +399,7 @@ WEEK_END = D("2026-12-13")     # Mon 12-07 .. Sun 12-13
 
 def _pkg(tr, cl=NO_CALLS, sg=NO_SIGS, **kw):
     kw.setdefault("rec_events", [])
+    kw.setdefault("suppressions", [])      # a readable, empty gate-hold ledger
     return da.build_debrief_package(WEEK_END, None, cl, tr, exit_signals_df=sg, **kw)
 
 
@@ -768,3 +770,218 @@ def test_model_bullets_on_an_unprompted_name_are_dropped_but_protective_names_st
     assert "• NVDA: you bought it on your own." not in out
     assert "• TSLA: still held." in out and "• AMD: unrelated." in out
     assert "• Bought NVDA with no app entry call in the days before." in out
+
+
+# ── held buys (TrendHeldBuys C3) ────────────────────────────────────────────
+
+def ledger(*rows):
+    """rows: (ticker, rec_date, gate_id, lane[, extra dict]) -> gate_suppressions rows."""
+    out = []
+    for r in rows:
+        rec = {"ticker": r[0], "rec_date": r[1], "gate_id": r[2], "lane": r[3],
+               "counterfactual": True, "source": "app", "composite_score": 70.0}
+        if len(r) > 4:
+            rec.update(r[4])
+        out.append(rec)
+    return out
+
+
+HELD_WS, HELD_WE = D("2026-12-14"), D("2026-12-20")      # Mon .. Sun
+
+
+def held_run(tr, led, cl=NO_CALLS, **kw):
+    kw.setdefault("week_start", HELD_WS)
+    kw.setdefault("week_ending", HELD_WE)
+    return run(tr, cl, suppressions=led, **kw)
+
+
+def test_a_held_buy_leaves_the_unprompted_list_and_gets_its_own_bullet():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    res = held_run(tr, ledger(("CPA", "2026-12-17", "G-37g", "new_pick")))
+    assert res["buys"] == []
+    assert [r["ticker"] for r in res["held_buys"]] == ["CPA"]
+    assert dun.lines(res) == [
+        dun.HELD_HEADER,
+        "• Bought CPA while the app was holding it back "
+        "(Grow Today: the S&P 500 trend hold, same day); it was not a buy call."]
+    assert dun.tickers(res) == ["CPA"]
+    assert res["held_unread"] is False
+
+
+def test_held_on_names_the_holds_session_day_when_it_is_earlier():
+    tr = trades(("META", "BUY", "2026-12-17T14:29:00+00:00"))
+    res = held_run(tr, ledger(("META", "2026-12-16", "G-37", "downgrade")),
+                   trades_all=trades())       # flat before the hold day
+    assert dun.lines(res)[1] == (
+        "• Bought META after the app held it back "
+        "(Watchlist: the S&P 500 trend hold, Wed Dec 16); it was not a buy call.")
+
+
+def test_a_held_buy_is_named_even_when_the_owner_tagged_it_followed():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00",
+                 {"followed_signal": "yes", "trigger_type": "RECOMMENDATION"}))
+    led = ledger(("CPA", "2026-12-17", "G-37g", "new_pick"))
+    assert buys_of(held_run(tr, led)) == []
+    assert [r["ticker"] for r in held_run(tr, led)["held_buys"]] == ["CPA"]
+    # no hold: the tag still keeps it out of the unprompted list
+    assert buys_of(held_run(tr, [])) == []
+    assert held_run(tr, [])["held_buys"] == []
+
+
+def test_a_call_on_the_name_wins_over_a_hold():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    res = held_run(tr, ledger(("CPA", "2026-12-17", "G-37g", "new_pick")),
+                   cl=calls(("CPA", "2026-12-16", "new_pick")))
+    assert res["held_buys"] == [] and res["buys"] == []
+
+
+def test_row_choice_latest_date_then_app_source_then_grow_today_lane():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    led = ledger(("CPA", "2026-12-16", "G-37g", "new_pick"),
+                 ("CPA", "2026-12-17", "G-37", "downgrade", {"source": "cron"}),
+                 ("CPA", "2026-12-17", "G-28", "downgrade", {"source": "app"}),
+                 ("CPA", "2026-12-17", "G-37g", "new_pick", {"source": "app"}))
+    row = held_run(tr, led, trades_all=trades())["held_buys"][0]
+    assert row["surface"] == "Grow Today" and row["held_on"] == "same day"
+    # same date and lane family: an app row beats a cron row
+    led2 = ledger(("CPA", "2026-12-17", "G-37g", "new_pick", {"source": "cron"}),
+                  ("CPA", "2026-12-17", "G-30", "new_pick", {"source": "app"}))
+    row2 = held_run(tr, led2)["held_buys"][0]
+    assert row2["gate"] == "the negative-news skip"
+
+
+def test_held_bullet_wording_same_day_versus_earlier_day():
+    same = {"ticker": "CPA", "date": "2026-12-17", "surface": "Grow Today",
+            "gate": "the S&P 500 trend hold", "held_on": "same day"}
+    earlier = dict(same, held_on="Wed Dec 16")
+    assert dun.lines({"held_buys": [same]})[1] == (
+        "• Bought CPA while the app was holding it back "
+        "(Grow Today: the S&P 500 trend hold, same day); it was not a buy call.")
+    assert dun.lines({"held_buys": [earlier]})[1] == (
+        "• Bought CPA after the app held it back "
+        "(Grow Today: the S&P 500 trend hold, Wed Dec 16); it was not a buy call.")
+
+
+# ── the owner's own buy is not a hold (post-add cooldown G-24, add lane) ─────
+
+def test_a_same_day_g24_row_after_the_buy_never_tags_it_held():
+    # the first Home rebuild after a logged buy writes an add_winner G-24 row for the
+    # name just bought: the buy stays unprompted, and no held line appears
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    led = ledger(("CPA", "2026-12-17", "G-24", "add_winner"))
+    held_before = trades(("CPA", "BUY", "2026-11-02T15:00:00+00:00", {"shares": 5}))
+    for journal in (None, held_before, trades()):
+        res = held_run(tr, led, trades_all=journal)
+        assert res["held_buys"] == [] and buys_of(res) == ["CPA"], journal
+
+
+def test_a_trend_hold_row_names_the_buy_even_with_a_same_day_g24_row():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    led = ledger(("CPA", "2026-12-17", "G-37g", "new_pick"),
+                 ("CPA", "2026-12-17", "G-24", "add_winner"))
+    res = held_run(tr, led)
+    assert [r["gate"] for r in res["held_buys"]] == ["the S&P 500 trend hold"]
+
+
+def test_an_add_lane_trend_hold_row_counts_only_for_a_name_held_at_day_start():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    led = ledger(("CPA", "2026-12-17", "G-37g", "add_winner"))
+    held_before = trades(("CPA", "BUY", "2026-11-02T15:00:00+00:00", {"shares": 5}))
+    assert [r["ticker"] for r in held_run(tr, led, trades_all=held_before)["held_buys"]] == ["CPA"]
+    # flat at day start (the row followed a same-day buy) or no journal: not a hold
+    assert held_run(tr, led, trades_all=trades())["held_buys"] == []
+    assert held_run(tr, led)["held_buys"] == []
+
+
+def test_unreadable_ledger_keeps_the_buy_and_says_it_couldnt_check():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    res = held_run(tr, None)
+    assert buys_of(res) == ["CPA"] and res["held_buys"] == []
+    assert res["held_unread"] is True
+    assert f"• {dun.HELD_UNREAD_LINE}." in dun.lines(res)
+    # no unprompted buy listed -> no line
+    assert held_run(trades(), None)["held_unread"] is False
+    assert dun.HELD_UNREAD_LINE not in " ".join(dun.lines(held_run(trades(), None)))
+
+
+def test_empty_ledger_is_not_an_unread_ledger():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    res = held_run(tr, [])
+    assert buys_of(res) == ["CPA"] and res["held_unread"] is False
+    assert dun.HELD_UNREAD_LINE not in " ".join(dun.lines(res))
+
+
+def test_a_watchlist_row_on_an_already_held_name_does_not_tag_an_add():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    led = ledger(("CPA", "2026-12-17", "G-37", "downgrade"))
+    held_before = trades(("CPA", "BUY", "2026-11-02T15:00:00+00:00", {"shares": 5}))
+    assert held_run(tr, led, trades_all=held_before)["held_buys"] == []
+    assert buys_of(held_run(tr, led, trades_all=held_before)) == ["CPA"]
+    # flat at the day's start -> counted
+    flat = trades(("CPA", "BUY", "2026-11-02T15:00:00+00:00", {"shares": 5}),
+                  ("CPA", "SELL", "2026-11-20T15:00:00+00:00", {"shares": 5}))
+    assert [r["ticker"] for r in held_run(tr, led, trades_all=flat)["held_buys"]] == ["CPA"]
+    # no journal supplied -> unknowable -> not counted
+    assert held_run(tr, led)["held_buys"] == []
+
+
+def test_hold_window_reaches_back_to_the_recs_load_start_not_further():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    lo = debrief_entry_calls.recs_load_start(HELD_WS, None)
+    inside = ledger(("CPA", lo.isoformat(), "G-37g", "new_pick"))
+    outside = ledger(("CPA", (lo - timedelta(days=1)).isoformat(), "G-37g", "new_pick"))
+    assert len(held_run(tr, inside)["held_buys"]) == 1
+    assert held_run(tr, outside)["held_buys"] == []
+
+
+def test_no_readable_week_start_judges_the_buy_day_only():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    prior = ledger(("CPA", "2026-12-16", "G-37g", "new_pick"))
+    same = ledger(("CPA", "2026-12-17", "G-37g", "new_pick"))
+    assert run(tr, suppressions=prior)["held_buys"] == []
+    assert len(run(tr, suppressions=same)["held_buys"]) == 1
+
+
+def test_a_hold_dated_after_the_buy_never_matches():
+    tr = trades(("CPA", "BUY", "2026-12-16T15:21:00+00:00"))
+    res = held_run(tr, ledger(("CPA", "2026-12-17", "G-37g", "new_pick")))
+    assert res["held_buys"] == [] and buys_of(res) == ["CPA"]
+
+
+def test_a_name_with_a_held_buy_is_named_once_under_the_held_header():
+    tr = trades(("CPA", "BUY", "2026-12-16T15:21:00+00:00"),
+                ("CPA", "BUY", "2026-12-18T15:21:00+00:00"))
+    led = ledger(("CPA", "2026-12-16", "G-37g", "new_pick"))
+    res = held_run(tr, led)
+    assert [r["ticker"] for r in res["held_buys"]] == ["CPA"] and res["buys"] == []
+
+
+def test_held_buy_prompt_line_and_model_bullet_drop_list():
+    tr = trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"))
+    res = held_run(tr, ledger(("CPA", "2026-12-17", "G-37g", "new_pick")))
+    assert dun.prompt_line(res) == (
+        "Bought while the app held the name back: CPA. These were not app buy calls; "
+        "do not call them mistakes.")
+    both = held_run(trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00"),
+                           ("NVDA", "BUY", "2026-12-16T15:00:00+00:00")),
+                    ledger(("CPA", "2026-12-17", "G-37g", "new_pick")))
+    line = dun.prompt_line(both)
+    assert "bought NVDA" in line and line.endswith("do not call them mistakes.")
+    assert dun.tickers(both) == ["NVDA", "CPA"]
+
+
+def test_held_lines_have_no_dollar_or_bold_markup():
+    res = held_run(trades(("CPA", "BUY", "2026-12-17T15:21:00+00:00")),
+                   ledger(("CPA", "2026-12-17", "G-37g", "new_pick")))
+    for x in dun.lines(res) + [dun.prompt_line(res)]:
+        assert "$" not in x and "**" not in x
+
+
+def test_held_buy_flows_through_the_debrief_package():
+    tr = trades(("CPA", "BUY", "2026-12-09T15:21:00+00:00"))
+    pkg = _pkg(tr, unprompted_check=True,
+               suppressions=ledger(("CPA", "2026-12-09", "G-37g", "new_pick")))
+    assert [r["ticker"] for r in pkg["unprompted"]["held_buys"]] == ["CPA"]
+    assert pkg["unprompted"]["buys"] == []
+    pkg2 = _pkg(tr, unprompted_check=True, suppressions=None)
+    assert pkg2["unprompted"]["held_unread"] is True
