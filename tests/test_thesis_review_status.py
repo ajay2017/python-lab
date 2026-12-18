@@ -21,7 +21,8 @@ def test_empty_df():
     assert trs.broken_tickers(e) == set()
     assert trs.held_summary(e, {"AAA"}) == {
         "n_reviewed": 0, "n_weakening": 0, "n_broken": 0, "bad_names": [],
-        "bad_labels": [], "oldest_reviewed": None}
+        "bad_labels": [], "oldest_reviewed": None,
+        "no_review_this_holding": []}   # N1 C2b: additive key, [] without raw_df
 
 
 def test_latest_review_wins():

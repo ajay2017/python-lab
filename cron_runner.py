@@ -3851,12 +3851,39 @@ def _run_thesis(now_et, force: bool) -> int:
         return 0
 
     import pandas as _pd_cr
+    from stock_analyzer import thesis_episode as _te
+    # N1 C2 (ThesisRebuyOldThesis, owner RA-4 option A 2026-12-18): a held name is
+    # reviewed only against a thesis written for its CURRENT holding episode (since
+    # the last full exit). A re-bought name with no thesis on the new buy drops out
+    # (named in the coverage log below); it is never reviewed against the old one.
+    _hd = ctx.get("holdings_df")
+    _held_cov = (
+        [str(t).strip().upper() for t in _hd["Ticker"].tolist() if str(t).strip()]
+        if _hd is not None and not _hd.empty and "Ticker" in _hd.columns else [])
+    # None (holdings unreadable) -> no shares for any name -> every episode "unknown"
+    _ep_shares = _te.held_shares_map(_hd)
+    if _ep_shares is None:
+        _ep_shares = {}
+    _episodes = {
+        _t: _te.episode_thesis(_t, trades_df, _ep_shares.get(_t))
+        for _t in sorted(set(_held_cov) | set(open_tickers))
+    }
     _thesis_candidates = trades_df[
         (trades_df["action"] == "BUY") &
         (trades_df["user_thesis"].notna()) &
         (trades_df["user_thesis"].astype(str).str.strip() != "") &
         (trades_df["ticker"].astype(str).str.upper().isin(open_tickers))
     ].copy()
+    _n_thesis_buys_held = len(_thesis_candidates)   # thesis BUYs of held names, any episode
+    _ep_keep = _pd_cr.Series(False, index=_thesis_candidates.index)
+    _cand_tk = _thesis_candidates["ticker"].astype(str).str.upper()
+    _cand_th = _thesis_candidates["user_thesis"].astype(str).str.strip()
+    _cand_ts = _thesis_candidates["traded_at"].astype(str)
+    for _t, _er in _episodes.items():
+        if _er["status"] == "ok":
+            _ep_keep |= ((_cand_tk == _t) & (_cand_th == _er["thesis"])
+                         & (_cand_ts == str(_er["traded_at"])))
+    _thesis_candidates = _thesis_candidates[_ep_keep].copy()
     _thesis_candidates["_sort_ts"] = _pd_cr.to_datetime(
         _thesis_candidates["traded_at"], errors="coerce", utc=True, format="ISO8601"
     )
@@ -3872,20 +3899,27 @@ def _run_thesis(now_et, force: bool) -> int:
     # failed to load, otherwise simply never shows up. Log-only; a failure here
     # must never change the lane's rc.
     try:
-        _hd = ctx.get("holdings_df")
-        _held_cov = (
-            [str(t).strip().upper() for t in _hd["Ticker"].tolist() if str(t).strip()]
-            if _hd is not None and not _hd.empty and "Ticker" in _hd.columns else [])
-        _thesis_cov = trades_df[
-            (trades_df["action"] == "BUY") &
-            (trades_df["user_thesis"].notna()) &
-            (trades_df["user_thesis"].astype(str).str.strip() != "")
-        ]["ticker"].astype(str).str.strip().str.upper().tolist()
+        _thesis_cov = [t for t, r in _episodes.items() if r["status"] == "ok"]
         _cov = _thesis_review_status.lane_coverage(
             _held_cov, list(open_tickers), _thesis_cov, ctx.get("errors", []))
-        if _cov["no_thesis"]:
+        # lane_coverage's no_thesis = held names with no thesis for THIS holding;
+        # split off the ones that had a thesis in the past / couldn't be checked.
+        _eps_none = {t: r for t, r in _episodes.items()
+                     if r["status"] == "none_this_episode" and r.get("prior")}
+        _eps_unknown = sorted(t for t, r in _episodes.items()
+                              if r["status"] == "unknown")
+        _never = [t for t in _cov["no_thesis"]
+                  if t not in _eps_none and t not in _eps_unknown]
+        if _never:
             _log("thesis: held, no thesis on any BUY (not reviewed): "
-                 + ", ".join(_cov["no_thesis"]))
+                 + ", ".join(_never))
+        if _eps_none:
+            _log("thesis: held, no thesis for this holding (not reviewed): "
+                 + ", ".join(f"{t} ({_te.prior_short(r['prior'])})"
+                             for t, r in sorted(_eps_none.items())))
+        if _eps_unknown:
+            _log("thesis: held, couldn't check which thesis belongs to this "
+                 "holding (not reviewed): " + ", ".join(_eps_unknown))
         if _cov["bundle_failed"]:
             _log("thesis: held with a thesis, price data failed (not reviewed): "
                  + "; ".join(f"{t} [{why}]" for t, why in _cov["bundle_failed"]))
@@ -3896,7 +3930,12 @@ def _run_thesis(now_et, force: bool) -> int:
         _log("thesis: coverage log FAILED — continuing")
 
     if buys_with_thesis.empty:
-        _log("thesis: no open positions have a user thesis yet — skip.")
+        if _n_thesis_buys_held:
+            # Thesis BUYs exist for held names, but none belongs to a current holding
+            # (a re-bought name, or an episode that couldn't be placed): not "no thesis yet".
+            _log("thesis: no held name has a thesis for its current holding — skip.")
+        else:
+            _log("thesis: no open positions have a user thesis yet — skip.")
         return 0
 
     # Idempotency guard (2026-09-29 fix) -- see thesis_advisor.already_reviewed_today's
@@ -4173,6 +4212,7 @@ def _run_debrief(now_et, force: bool) -> int:
         _notify_debrief_failure(_LAST_LANE_FAILURE_DETAIL)
         return 1
     held = None
+    _holdings_df = None
     try:
         _holdings_df = db.load_holdings_or_none()
         if _holdings_df is not None:
@@ -4184,7 +4224,17 @@ def _run_debrief(now_et, force: bool) -> int:
              "limited to current holdings.")
     # BROKEN theses: latest review per ticker, current holdings only. None =
     # the reviews frame had no usable shape: same as an unreadable read.
-    broken_theses = _thesis_review_status.debrief_broken(reviews_df, held)
+    # N1 C2b (rule C): reviews written for an EARLIER position of a re-bought name are
+    # scoped out first, from the SAME trades read the debrief engine uses and the
+    # holdings read above. A scope that can't be built = None = unscoped.
+    _reviews_scoped = reviews_df
+    try:
+        from stock_analyzer import thesis_episode as _te_wd
+        _reviews_scoped = _thesis_review_status.scope_to_holding(
+            reviews_df, _te_wd.review_scope(inputs["trades_df"], _holdings_df))
+    except Exception as e:  # noqa: BLE001 - unscoped is the safe fallback
+        _log(f"debrief: thesis review scoping failed ({str(e)[:80]}) — unscoped.")
+    broken_theses = _thesis_review_status.debrief_broken(_reviews_scoped, held)
     if broken_theses is None:
         _LAST_LANE_FAILURE_DETAIL = "debrief_inputs_offline: thesis_reviews"
         _log("debrief: thesis reviews unusable (missing columns) — no debrief written.")

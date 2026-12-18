@@ -25,10 +25,16 @@ def _trades_df(tickers):
     return pd.DataFrame([
         {
             "ticker": t, "action": "BUY", "user_thesis": f"{t} thesis text",
-            "traded_at": "2026-09-01T10:00:00+00:00",
+            "shares": 10.0, "traded_at": "2026-09-01T10:00:00+00:00",
         }
         for t in tickers
     ])
+
+
+def _holdings_df(tickers):
+    # N1 C2: the lane reads each name's current holding episode from the journal
+    # and holdings shares (matching _trades_df's 10 shares per name).
+    return pd.DataFrame({"Ticker": list(tickers), "Shares": [10.0] * len(tickers)})
 
 
 def _held_data(tickers):
@@ -41,7 +47,8 @@ def _setup(monkeypatch, cr, tickers, already_reviewed_tickers, now_et):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(
         hae, "_build_context",
-        lambda today: {"ok": True, "held_data": _held_data(tickers), "errors": []},
+        lambda today: {"ok": True, "held_data": _held_data(tickers), "errors": [],
+                       "holdings_df": _holdings_df(tickers)},
     )
     monkeypatch.setattr(cr.db, "load_trades", lambda: _trades_df(tickers))
     monkeypatch.setattr(
@@ -127,7 +134,8 @@ def test_a_duplicate_lane_firing_is_a_complete_no_op(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(
         hae, "_build_context",
-        lambda today: {"ok": True, "held_data": _held_data(tickers), "errors": []},
+        lambda today: {"ok": True, "held_data": _held_data(tickers), "errors": [],
+                       "holdings_df": _holdings_df(tickers)},
     )
     monkeypatch.setattr(cr.db, "load_trades", lambda: _trades_df(tickers))
     monkeypatch.setattr(cr.db, "load_analyst_coverage", lambda **_kw: pd.DataFrame())

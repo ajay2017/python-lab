@@ -1346,10 +1346,13 @@ def _facts_label(metrics: dict, trades: list[dict], ov_pnl) -> str:
     parts: list[str] = []
     afb = metrics.get("app_followed_buys")
     dvb = metrics.get("deviated_buys")
+    dsb = metrics.get("discretionary_buys")
     if isinstance(afb, dict) and afb.get("n_trades") is not None:
         parts.append(f"App-followed buys {afb['n_trades']}")
     if isinstance(dvb, dict) and dvb.get("n_trades") is not None:
-        parts.append(f"own buys {dvb['n_trades']}")
+        parts.append(f"deviated buys {dvb['n_trades']}")
+    if isinstance(dsb, dict) and dsb.get("n_trades") is not None:
+        parts.append(f"discretionary buys {dsb['n_trades']}")
     if ov_pnl is not None:
         parts.append(f"net P&L {_sd(ov_pnl, 0)}")
     try:
@@ -1461,14 +1464,23 @@ def build_insights(metrics: dict, trades: list[dict],
             )
         elif (pw_pnl >= TRACK_RECORD_PANIC_PNL_USD
               and pw_wr >= TRACK_RECORD_WIN_RATE_STRONG_PCT):
-            findings.append(
-                f"Panic-day trades won <b>{pw_wr:.0f}%</b> for net "
-                f"<b style='color:#86efac'>+${pw_pnl:,.0f}</b> — you bought "
-                "weakness well."
+            _pw_txt = (
+                f"Panic-day trades (buys and sells) won <b>{pw_wr:.0f}%</b> for net "
+                f"<b style='color:#86efac'>+${pw_pnl:,.0f}</b>."
             )
+            # Buy-only clause: shown only with enough panic-day BUY rows.
+            pwb = metrics.get("panic_window_buys")
+            if (isinstance(pwb, dict)
+                    and (pwb.get("n_judged") or 0) >= TRACK_RECORD_PANIC_MIN_TRADES
+                    and pwb.get("win_rate") is not None):
+                _pw_txt += (
+                    f" Buys on those days: <b>{pwb['win_rate']:.0f}%</b> won "
+                    f"({pwb.get('n_wins')}/{pwb.get('n_judged')})."
+                )
+            findings.append(_pw_txt)
             actions.append(
-                "Buying panic-day weakness is working — but size disciplined; "
-                "high-volatility entries amplify both directions."
+                "Panic-day results describe this window, not an entry signal; "
+                "📈 Grow Today's gates decide when new entries are open."
             )
 
     # ── Finding 3: best & worst trade highlight ──────────────────────────────
@@ -1611,7 +1623,9 @@ def build_trade_review(
     Returns:
       trades         — chronological list of per-trade scorecard dicts
       metrics        — {app_followed, deviated, discretionary, panic_window, overall,
-                        app_followed_buys, deviated_buys (BUY rows only; feed Finding 1)}
+                        app_followed_buys, deviated_buys, discretionary_buys,
+                        panic_window_buys (BUY rows only; the first two feed Finding 1,
+                        all four feed the facts line / Finding 2)}
       window_start   — date — beginning of the lookback window
       window_end     — date — today
       lookback_days  — int (echoed)
@@ -1708,8 +1722,17 @@ def build_trade_review(
         "deviated_buys": _bucket_metrics(
             trades_with_outcome,
             lambda t: t["category"] == "deviated" and "BUY" in str(t.get("action", "")).upper()),
+        # BUY rows with a blank / "discretionary" answer: in neither buy bucket above
+        # (TrackRecordOwnBuysUndercount); shown as the third count in the facts line.
+        "discretionary_buys": _bucket_metrics(
+            trades_with_outcome,
+            lambda t: t["category"] == "discretionary" and "BUY" in str(t.get("action", "")).upper()),
         "discretionary": _bucket_metrics(trades_with_outcome, lambda t: t["category"] == "discretionary"),
         "panic_window":  _bucket_metrics(trades_with_outcome, lambda t: t["panic_window"]),
+        # BUY rows on panic days only (PanicWindowBuyNudge): the buy-only clause of Finding 2.
+        "panic_window_buys": _bucket_metrics(
+            trades_with_outcome,
+            lambda t: t["panic_window"] and "BUY" in str(t.get("action", "")).upper()),
         "overall":       _bucket_metrics(trades_with_outcome, lambda _t: True),
     }
 

@@ -276,9 +276,10 @@ def _run_thesis(monkeypatch, *, save_ok):
         "ok": True, "errors": [],
         "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {},
                                   "headlines": [{"headline": "news"}]}},
+        "holdings_df": pd.DataFrame({"Ticker": ["AAPL"], "Shares": [10.0]}),
     })
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([{
-        "ticker": "AAPL", "action": "BUY", "user_thesis": "thesis",
+        "ticker": "AAPL", "action": "BUY", "user_thesis": "thesis", "shares": 10.0,
         "traded_at": "2026-09-01T10:00:00+00:00",
     }]))
     monkeypatch.setattr(cr.db, "load_thesis_reviews",
@@ -459,9 +460,11 @@ def _thesis_with_llm(monkeypatch, results, tickers=("AAPL", "MSFT")):
         # this test is about the LLM calls for names that do have evidence
         "held_data": {t: {"history": pd.DataFrame(), "info": {},
                           "headlines": [{"headline": f"{t} news"}]} for t in tickers},
+        "holdings_df": pd.DataFrame({"Ticker": list(tickers),
+                                     "Shares": [10.0] * len(tickers)}),
     })
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([
-        {"ticker": t, "action": "BUY", "user_thesis": "thesis",
+        {"ticker": t, "action": "BUY", "user_thesis": "thesis", "shares": 10.0,
          "traded_at": "2026-09-01T10:00:00+00:00"} for t in tickers]))
     monkeypatch.setattr(cr.db, "load_thesis_reviews",
                         lambda: pd.DataFrame(columns=["ticker", "reviewed_at"]))

@@ -123,7 +123,7 @@ def test_lane_coverage_never_raises(bad):
 # ── _run_thesis harness ────────────────────────────────────────────────────────
 
 def _harness(monkeypatch, cr, *, held, reviewable, thesis_for, errors=(), batch=None,
-             dropped_to_report=()):
+             dropped_to_report=(), trades=None):
     import stock_analyzer.headless_alert_engine as hae
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
@@ -131,12 +131,13 @@ def _harness(monkeypatch, cr, *, held, reviewable, thesis_for, errors=(), batch=
         "held_data": {t: {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}],
                           "total": 50.0} for t in reviewable},
         "port_df": pd.DataFrame([{"Ticker": t, "Score": 50.0} for t in reviewable]),
-        "holdings_df": pd.DataFrame({"Ticker": held}),
+        "holdings_df": pd.DataFrame({"Ticker": held, "Shares": [10.0] * len(held)}),
         "errors": list(errors),
     })
-    monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([
-        {"ticker": t, "action": "BUY", "user_thesis": f"{t} thesis",
-         "traded_at": "2026-09-01T10:00:00+00:00"} for t in thesis_for]))
+    monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame(
+        trades if trades is not None else [
+            {"ticker": t, "action": "BUY", "user_thesis": f"{t} thesis", "shares": 10.0,
+             "traded_at": "2026-09-01T10:00:00+00:00"} for t in thesis_for]))
     monkeypatch.setattr(cr.db, "load_thesis_reviews",
                         lambda: pd.DataFrame(columns=["ticker", "reviewed_at"]))
     monkeypatch.setattr(cr.db, "load_analyst_coverage", lambda **_kw: pd.DataFrame())
@@ -170,6 +171,74 @@ def test_run_thesis_logs_the_three_coverage_lines(monkeypatch):
     assert ("thesis: held with a thesis, price data failed (not reviewed): "
             "NVDA [bundle load failed (HTTP 429)]") in logs
     assert any(m.startswith("thesis: context notes (1): SPY 6mo fetch failed") for m in logs)
+
+
+def test_run_thesis_drops_a_rebought_name_whose_new_position_has_no_thesis(monkeypatch):
+    # N1 C2 (ThesisRebuyOldThesis): NVDA bought 11-09 with a thesis, fully sold
+    # 11-12, re-bought 12-02..12-07 with none. It must NOT be reviewed against the
+    # 11-09 thesis; AAPL (thesis on its own current buy) is reviewed as before.
+    import cron_runner as cr
+    trades = [
+        {"id": 1, "ticker": "NVDA", "action": "BUY", "shares": 10.0, "price": 100.0,
+         "user_thesis": "old NVDA thesis", "traded_at": "2026-11-09T15:00:00+00:00"},
+        {"id": 2, "ticker": "NVDA", "action": "SELL", "shares": 10.0, "price": 110.0,
+         "user_thesis": None, "traded_at": "2026-11-12T15:00:00+00:00"},
+        {"id": 3, "ticker": "NVDA", "action": "BUY", "shares": 5.0, "price": 120.0,
+         "user_thesis": None, "traded_at": "2026-12-02T15:00:00+00:00"},
+        {"id": 4, "ticker": "NVDA", "action": "BUY", "shares": 5.0, "price": 125.0,
+         "user_thesis": None, "traded_at": "2026-12-07T15:00:00+00:00"},
+        {"id": 5, "ticker": "AAPL", "action": "BUY", "shares": 10.0, "price": 200.0,
+         "user_thesis": "AAPL thesis", "traded_at": "2026-12-01T15:00:00+00:00"},
+    ]
+    now_et, logs = _harness(
+        monkeypatch, cr, held=["AAPL", "NVDA"], reviewable=["AAPL", "NVDA"],
+        thesis_for=[], trades=trades)
+    seen = []
+    real_batch = ta.run_batch_review
+
+    def _spy(positions, **kw):
+        seen.extend((p["ticker"], p["user_thesis"], p["trade_date"]) for p in positions)
+        return real_batch(positions, **kw)
+    monkeypatch.setattr(ta, "run_batch_review", _spy)
+    assert cr._run_thesis(now_et, force=True) == 0
+    assert [s[0] for s in seen] == ["AAPL"]
+    assert seen[0][1:] == ("AAPL thesis", "2026-12-01")
+    assert ("thesis: held, no thesis for this holding (not reviewed): "
+            "NVDA (last thesis: 11-09 buy, closed 11-12)") in logs
+    assert not any("no thesis on any BUY" in m for m in logs)
+
+
+def test_run_thesis_names_a_held_name_whose_episode_cannot_be_found(monkeypatch):
+    # The journal shows NVDA fully sold (holdings say 10): no open episode, so no
+    # thesis is used and the name is logged as couldn't-check, never reviewed.
+    import cron_runner as cr
+    trades = [
+        {"id": 1, "ticker": "NVDA", "action": "BUY", "shares": 10.0, "price": 100.0,
+         "user_thesis": "old NVDA thesis", "traded_at": "2026-11-09T15:00:00+00:00"},
+        {"id": 2, "ticker": "NVDA", "action": "SELL", "shares": 10.0, "price": 110.0,
+         "user_thesis": None, "traded_at": "2026-11-12T15:00:00+00:00"},
+    ]
+    now_et, logs = _harness(monkeypatch, cr, held=["NVDA"], reviewable=["NVDA"],
+                            thesis_for=[], trades=trades)
+    assert cr._run_thesis(now_et, force=True) == 0
+    assert ("thesis: held, couldn't check which thesis belongs to this holding "
+            "(not reviewed): NVDA") in logs
+    # N1 C2b review: thesis BUYs exist for a held name but none is for its current
+    # holding, so the summary must NOT say nobody has a thesis yet.
+    assert "thesis: no held name has a thesis for its current holding — skip." in logs
+    assert "thesis: no open positions have a user thesis yet — skip." not in logs
+
+
+def test_run_thesis_keeps_the_true_no_thesis_wording_when_no_buy_has_one(monkeypatch):
+    import cron_runner as cr
+    trades = [{"id": 1, "ticker": "SPY", "action": "BUY", "shares": 10.0, "price": 500.0,
+               "user_thesis": None, "traded_at": "2026-12-01T15:00:00+00:00"}]
+    now_et, logs = _harness(monkeypatch, cr, held=["SPY"], reviewable=["SPY"],
+                            thesis_for=[], trades=trades)
+    assert cr._run_thesis(now_et, force=True) == 0
+    assert "thesis: held, no thesis on any BUY (not reviewed): SPY" in logs
+    assert "thesis: no open positions have a user thesis yet — skip." in logs
+    assert not any("no held name has a thesis" in m for m in logs)
 
 
 def test_run_thesis_quiet_when_everything_is_covered(monkeypatch):

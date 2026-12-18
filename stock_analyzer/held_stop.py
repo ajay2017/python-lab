@@ -140,12 +140,16 @@ def completed_bars(df: pd.DataFrame, as_of: date) -> pd.DataFrame:
 # ── episode ──────────────────────────────────────────────────────────────────
 def _episode(status: str, reason: str, start=None, first_buy_price=None,
              split_ratio: float = 1.0, last_buy=None, journal_shares=None,
-             holdings_shares=None) -> dict:
+             holdings_shares=None, last_exit=None) -> dict:
     # journal_shares / holdings_shares: additive (SlidingStop C1), the two numbers
     # `episode_from_journal` compares against `shares_tol`; None when not known.
+    # last_exit: additive (N1 C2b), the ET date of the last SELL that took the replayed
+    # total to <= the tolerance (the full exit before the current episode); None when
+    # the journal shows no earlier full exit.
     return {"status": status, "start": start, "first_buy_price": first_buy_price,
             "split_ratio": split_ratio, "reason": reason, "last_buy": last_buy,
-            "journal_shares": journal_shares, "holdings_shares": holdings_shares}
+            "journal_shares": journal_shares, "holdings_shares": holdings_shares,
+            "last_exit": last_exit}
 
 
 def _num_or_none(v) -> float | None:
@@ -192,6 +196,7 @@ def episode_from_journal(ticker: str, trades_df: pd.DataFrame | None,
     seeded = False
     first_price: float | None = None
     ratio = 1.0
+    last_exit: date | None = None
     for _, r in rows.iterrows():
         action = str(r.get("action", "")).upper()
         try:
@@ -221,12 +226,13 @@ def episode_from_journal(ticker: str, trades_df: pd.DataFrame | None,
                 total, start, last_buy, first_price, ratio = (
                     max(total, 0.0), None, None, None, 1.0)
                 seeded = False
+                last_exit = d
 
     if abs(total - float(holdings_shares)) > shares_tol:
         ep = _episode(
             "mismatch",
             f"journal nets {total:g} shares but holdings show {float(holdings_shares):g}",
-            journal_shares=total, holdings_shares=held_sh)
+            journal_shares=total, holdings_shares=held_sh, last_exit=last_exit)
         # R5 C2 (additive): what the replay saw, under NEW names on purpose. `start`
         # stays None so held_stop_floor and `_episode_view` (which read it) are unchanged
         # on a mismatch; `held_stop_wiring._mismatch_buy_day` reads these three only.
@@ -236,11 +242,13 @@ def episode_from_journal(ticker: str, trades_df: pd.DataFrame | None,
         return ep
     if start is None:
         return _episode("no_history", "journal shows no open position",
-                        journal_shares=total, holdings_shares=held_sh)
+                        journal_shares=total, holdings_shares=held_sh,
+                        last_exit=last_exit)
     return _episode("ok", "seeded from a SPLIT row" if seeded else "",
                     start=start, first_buy_price=first_price,
                     split_ratio=ratio, last_buy=last_buy,
-                    journal_shares=total, holdings_shares=held_sh)
+                    journal_shares=total, holdings_shares=held_sh,
+                    last_exit=last_exit)
 
 
 # ── history sizing ───────────────────────────────────────────────────────────

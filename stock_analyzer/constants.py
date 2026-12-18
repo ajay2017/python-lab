@@ -2484,3 +2484,19 @@ INVESTIGATOR_MAX_LLM_CALLS = 3       # hard cap on LLM calls per investigation (
 INVESTIGATOR_MAX_TOKENS_PLAN = 500   # max response tokens for the plan-step call — it only emits a small structured JSON object naming toolbox fn_ids, not prose
 INVESTIGATOR_MAX_TOKENS_REPORT = 4000  # max response tokens for the report-synthesis call — prose plus a mandatory caveats section. Bumped from 1000 (2026-09-18): a reasoning-capable model (confirmed live on claude-opus-5) can spend a chunk of this SAME budget on invisible thinking content before emitting any visible text, and 1000 wasn't enough headroom for both — the call returned a response with stop_reason="max_tokens" and zero text blocks, which ai_provider.call_llm now also surfaces as a specific error rather than a silent None
 INVESTIGATOR_LLM_TIMEOUT_SECONDS = 90  # per-call network timeout for the Investigator's plan/report LLM calls (2026-09-18, live production finding, same session as the token bump above) — the larger report token budget gives a thinking-heavy model more room to actually USE, which made the OLD 30s default (ai_provider.call_llm's own generic fallback) genuinely too short: a real report call hit anthropic's APITimeoutError before finishing. Passed explicitly by the Investigator's llm_fn closure — never touches ai_provider.call_llm's own default, which stays general-purpose for any future caller
+
+# ── Login throttle (login_throttle.py; N1 C3, LoginThrottle, owner 2026-12-18) ──
+# Failed-login throttle for the password form, kept in server memory per client
+# key (not per browser session, which a new session reset). The per-client
+# values are the old per-visitor behaviour, unchanged (owner Q3). The overall
+# backstop (owner approved 2026-12-18) locks the form for everyone when many
+# failures arrive across all clients, so a spoofed or rotated client key cannot
+# get around the per-client limit. The remember-me cookie path runs before the
+# form lock and is never throttled.
+LOGIN_DELAY_AFTER_FAILS = 3        # a client's Nth failed login (and each after) sleeps LOGIN_DELAY_SEC
+LOGIN_DELAY_SEC = 2                # seconds slept on each failure from the Nth
+LOGIN_LOCK_AFTER_FAILS = 10        # a client's Nth failed login locks that client's form
+LOGIN_LOCK_SEC = 300               # per-client lock length (5 minutes)
+LOGIN_GLOBAL_LOCK_AFTER_FAILS = 30  # failed logins across ALL clients inside LOGIN_GLOBAL_WINDOW_SEC that lock the form for everyone
+LOGIN_GLOBAL_WINDOW_SEC = 900      # sliding window for the overall count (15 minutes)
+LOGIN_GLOBAL_LOCK_SEC = 900        # overall lock length (15 minutes)

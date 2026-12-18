@@ -1835,6 +1835,16 @@ _GATE_FILES = {
     # whether the split card flags it on broker evidence (S2); a wrong call hides a real
     # unapplied split or applies a second split to an already-split holding.
     "stock_analyzer/split_pre_start.py",
+    # N1 C2 / C2b (2026-12-18, ThesisRebuyOldThesis; owner RA-4 option A + rule C):
+    # thesis_episode decides which thesis belongs to the current holding (what the weekly
+    # lane and AI Insights review) and whether Save thesis is allowed; thesis_review_status
+    # decides which saved verdict the Brief "Thesis broken" button, Summary and the debrief
+    # email show. A wrong call reviews an old thesis or hides a current BROKEN verdict.
+    "stock_analyzer/thesis_episode.py",
+    "stock_analyzer/thesis_review_status.py",
+    # N1 C3 (2026-12-18, LoginThrottle): decides when the password form delays or locks
+    # (per client IP + overall cap); a wrong call opens brute force or locks the owner out.
+    "stock_analyzer/login_throttle.py",
 }
 
 

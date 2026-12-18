@@ -235,9 +235,11 @@ def _thesis_run(monkeypatch, held_data, tickers, spy_batch=None):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
-        "ok": True, "errors": [], "held_data": held_data})
+        "ok": True, "errors": [], "held_data": held_data,
+        "holdings_df": pd.DataFrame({"Ticker": list(tickers),
+                                     "Shares": [10.0] * len(tickers)})})
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([
-        {"ticker": t, "action": "BUY", "user_thesis": f"thesis {t}",
+        {"ticker": t, "action": "BUY", "user_thesis": f"thesis {t}", "shares": 10.0,
          "traded_at": "2026-09-01T10:00:00+00:00"} for t in tickers]))
     monkeypatch.setattr(cr.db, "load_thesis_reviews",
                         lambda: pd.DataFrame(columns=["ticker", "reviewed_at"]))

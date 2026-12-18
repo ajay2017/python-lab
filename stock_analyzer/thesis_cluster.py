@@ -32,6 +32,7 @@ Design principles (mirrors regime_stress.py / debate_agent.py):
 import json
 
 from stock_analyzer import llm
+from stock_analyzer import thesis_episode as _thesis_episode
 from stock_analyzer.constants import LLM_REQUEST_TIMEOUT_SEC
 
 _THESIS_TRUNCATE_CHARS = 1500   # prompt-sizing tuning, not a policy threshold
@@ -45,7 +46,9 @@ _CLUSTER_SYSTEM = """You are a portfolio analyst looking for hidden concentratio
 def build_thesis_corpus(port_df, trades_df) -> list[dict]:
     """
     Assemble {ticker, sector, thesis_text} for every currently-held ticker
-    with a non-empty saved user_thesis (most recent BUY row per ticker).
+    with a non-empty saved user_thesis for its CURRENT holding episode (the most
+    recent such BUY since the last full exit; `thesis_episode.episode_thesis`,
+    holdings shares read from port_df["Shares"]).
 
     Never raises. Returns [] on any failure, or if fewer than
     _MIN_THESIS_POSITIONS tickers qualify (nothing to cluster).
@@ -64,6 +67,17 @@ def build_thesis_corpus(port_df, trades_df) -> list[dict]:
             for _, row in port_df.iterrows():
                 sector_by_ticker[str(row.get("Ticker", "")).upper()] = row.get("Sector", "") or ""
 
+        shares_by_ticker: dict = {}
+        if "Shares" in port_df.columns:
+            for _, prow in port_df.iterrows():
+                _pt = str(prow.get("Ticker", "")).strip().upper()
+                try:
+                    _ps = float(prow.get("Shares"))
+                except (TypeError, ValueError):
+                    continue
+                if _pt:
+                    shares_by_ticker[_pt] = shares_by_ticker.get(_pt, 0.0) + _ps
+
         buys = trades_df[trades_df["action"].astype(str).str.upper() == "BUY"]
         if buys.empty:
             return []
@@ -73,26 +87,15 @@ def build_thesis_corpus(port_df, trades_df) -> list[dict]:
             t_buys = buys[buys["ticker"].astype(str).str.upper() == ticker]
             if t_buys.empty:
                 continue
-            # trades_df loads newest-first (db.load_trades() orders
-            # traded_at desc, preserved through session_state) — take the
-            # most recent BUY that actually HAS a non-empty thesis, so a
-            # later add without a re-entered thesis doesn't shadow an
-            # earlier BUY that was recorded with a real one.
-            thesis = None
-            for _, row in t_buys.iterrows():
-                _thesis_val = row.get("user_thesis")
-                # None-safe AND NaN-safe: a legacy row with no saved thesis can
-                # surface here as either None or a pandas float NaN (`x != x`
-                # is the NaN self-inequality check already used elsewhere in
-                # this codebase, e.g. analyst_intel.classify_call/
-                # fetch_anchor_price) — bool(nan) is True in Python, so an
-                # unguarded truthy check would wrongly treat a missing thesis
-                # as the literal string "nan".
-                if _thesis_val is None or _thesis_val != _thesis_val:
-                    continue
-                if str(_thesis_val).strip():
-                    thesis = str(_thesis_val).strip()
-                    break
+            # N1 C2 (ThesisRebuyOldThesis): the most recent BUY with a thesis
+            # within the CURRENT holding episode (since the last full exit), so
+            # a name bought back after a full exit isn't clustered on the old
+            # position's thesis. A later add without a re-entered thesis still
+            # doesn't shadow an earlier BUY of the same episode. A name whose
+            # episode can't be found has no thesis here (fails closed).
+            _er = _thesis_episode.episode_thesis(
+                ticker, trades_df, shares_by_ticker.get(ticker))
+            thesis = _er["thesis"] if _er["status"] == "ok" else None
             if not thesis:
                 continue
             corpus.append({

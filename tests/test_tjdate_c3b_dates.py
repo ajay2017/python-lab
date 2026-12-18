@@ -36,7 +36,10 @@ def test_no_utc_traded_at_date_slice_left_in_app_or_cron():
 
 def test_thesis_review_sites_use_the_et_date_and_et_today():
     app = _src("app.py")
-    assert '_bt_d = trade_time.et_trade_date(_brow.get("traded_at"))' in app
+    # N1 C2: AI Insights takes the BUY's ET date from thesis_episode (which reads
+    # trade_time.et_trade_date), not from a slice of traded_at.
+    assert "_te_ai.episode_thesis(_bt, _tdf, _ep_sh_ai.get(_bt))" in app
+    assert '_tt.et_trade_date(v) for v in rows["traded_at"]' in _src("stock_analyzer/thesis_episode.py")
     assert app.count("_trade_date_by_ticker.get(_ticker) or _today_et().isoformat()") == 2
     assert "_trade_date_by_ticker.get(_ticker) or str(date.today())" not in app
     cron = _src("cron_runner.py")
@@ -72,22 +75,25 @@ def _run_thesis_positions(monkeypatch, traded_at):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
     monkeypatch.setattr(hae, "_build_context", lambda today: {
         "ok": True, "errors": [],
-        "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}]}}})
+        "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {}, "headlines": [{"headline": "news"}]}},
+        "holdings_df": pd.DataFrame({"Ticker": ["AAPL"], "Shares": [10.0]})})
     monkeypatch.setattr(cr.db, "load_trades", lambda: pd.DataFrame([{
         "ticker": "AAPL", "action": "BUY", "user_thesis": "AAPL thesis text",
-        "traded_at": traded_at}]))
+        "shares": 10.0, "traded_at": traded_at}]))
     monkeypatch.setattr(cr.db, "load_thesis_reviews",
                         lambda: pd.DataFrame(columns=["ticker", "reviewed_at"]))
     monkeypatch.setattr(cr.db, "load_analyst_coverage", lambda **_kw: pd.DataFrame())
     monkeypatch.setattr(cr.db, "save_thesis_review", lambda rec: True)
+    logs = []
+    monkeypatch.setattr(cr, "_log", lambda m: logs.append(m))
+    _run_thesis_positions.logs = logs
     called = []
     monkeypatch.setattr(ta, "run_batch_review",
                         lambda positions, **_kw: called.append(positions) or [])
     # Sunday 2026-11-08 20:05 EST (the lane's slot) = Monday 01:05 UTC.
     now_et = cr._ET.localize(cr.datetime(2026, 11, 8, 20, 5))   # _ET is pytz
     cr._run_thesis(now_et, force=True)
-    assert len(called) == 1
-    return called[0]
+    return called[0] if called else None
 
 
 @pytest.mark.parametrize("traded_at, want", [
@@ -100,7 +106,11 @@ def test_cron_thesis_trade_date_is_the_buys_et_date(monkeypatch, traded_at, want
 
 
 @pytest.mark.parametrize("traded_at", [None, "not a time"])
-def test_cron_thesis_unreadable_time_falls_back_to_et_today(monkeypatch, traded_at):
-    # The lane runs Sunday 20:05 ET, already Monday in UTC: the fallback is Sunday.
-    (pos,) = _run_thesis_positions(monkeypatch, traded_at)
-    assert pos["trade_date"] == "2026-11-08"
+def test_cron_thesis_unreadable_time_is_not_reviewed(monkeypatch, traded_at):
+    # N1 C2: a thesis BUY whose time can't be read can't be placed in the current
+    # holding episode, so episode_thesis says "unknown": its thesis is not used
+    # (fails closed) rather than reviewed under an ET-today fallback date, and the
+    # lane's coverage log names it as couldn't-check.
+    assert _run_thesis_positions(monkeypatch, traded_at) is None
+    assert any("couldn't check which thesis belongs to this holding" in m and "AAPL" in m
+               for m in _run_thesis_positions.logs)

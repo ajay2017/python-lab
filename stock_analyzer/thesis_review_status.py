@@ -6,6 +6,8 @@ output so a failed read is never mistaken for "no reviews".
 """
 from __future__ import annotations
 
+from datetime import date, datetime
+
 import pandas as pd
 
 from stock_analyzer.report_labels import generated_et_date
@@ -43,6 +45,93 @@ def _label_from_iso(iso: str) -> str | None:
         return f"{_MONTHS[int(iso[5:7]) - 1]} {int(iso[8:10])}"
     except (ValueError, IndexError):
         return None
+
+
+def _literal_review_date(v) -> date | None:
+    """A review's `trade_date` (the BUY lot it reviewed) as a plain calendar date,
+    read LITERALLY: a date as is, a datetime / Timestamp by its own date with no
+    timezone conversion, a string by its first ten characters; None when unreadable.
+    Never routed through `trade_time.et_trade_date` / `generated_et_date`: those
+    read "2026-12-03" as UTC midnight (= 12-02 ET), one day early."""
+    try:
+        if v is None or (not isinstance(v, str) and pd.isna(v)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    try:
+        if isinstance(v, datetime):      # includes pd.Timestamp
+            return v.date()
+        if isinstance(v, date):
+            return v
+        if isinstance(v, str):
+            return date.fromisoformat(v.strip()[:10])
+    except ValueError:
+        return None
+    return None
+
+
+def _review_date(row_trade_date, row_reviewed_at) -> date | None:
+    """The date a review is placed by: its `trade_date` read literally, else the ET
+    day it was saved; None when neither reads."""
+    d = _literal_review_date(row_trade_date)
+    if d is not None:
+        return d
+    iso = generated_et_date(row_reviewed_at)
+    try:
+        return date.fromisoformat(iso) if iso else None
+    except ValueError:
+        return None
+
+
+def scope_to_holding(df: pd.DataFrame | None, scope: dict | None) -> pd.DataFrame | None:
+    """Drop saved reviews written for an EARLIER position of a held name (N1 C2b,
+    rule C), so an old position's BROKEN verdict never shows as the current one.
+
+    `scope` = `thesis_episode.review_scope`'s result. Per held ticker, with X = the
+    ET date of the last full exit before the current episode and S = the episode
+    start:
+      * X None (no earlier full exit) -> keep every row;
+      * X set and the current episode has no thesis (has_thesis False) -> drop every
+        row of that ticker;
+      * else keep rows dated after X (same-day exit and re-buy, X == S: dated on or
+        after S). A review's date = its `trade_date` read literally (the lot it
+        reviewed), else the ET day it was saved; both unreadable -> KEEP.
+    has_thesis None (status unknown) applies the date rule; start None, a ticker
+    not in the scope, or scope None leave the rows alone. None in -> None out; the
+    same object when nothing is dropped; order and columns preserved.
+    """
+    if df is None:
+        return None
+    if scope is None or df.empty or "ticker" not in df.columns:
+        return df
+    try:
+        tick = df["ticker"].astype(str).str.upper().str.strip()
+        td = df["trade_date"] if "trade_date" in df.columns else None
+        ra = df["reviewed_at"] if "reviewed_at" in df.columns else None
+        n = len(df)
+        tds = list(td) if td is not None else [None] * n
+        ras = list(ra) if ra is not None else [None] * n
+        keep = [_keep_review(scope.get(t), d, r)
+                for t, d, r in zip(tick, tds, ras)]
+        if all(keep):
+            return df
+        return df[keep]
+    except Exception:  # noqa: BLE001 - a scoping fault must never hide a review
+        return df
+
+
+def _keep_review(sc: dict | None, trade_date, reviewed_at) -> bool:
+    if not sc:
+        return True
+    start, x = sc.get("start"), sc.get("last_exit")
+    if start is None or x is None:
+        return True
+    if sc.get("has_thesis") is False:
+        return False
+    d = _review_date(trade_date, reviewed_at)
+    if d is None:
+        return True
+    return d >= start if x == start else d > x
 
 
 def broken_tickers(df: pd.DataFrame | None) -> set[str] | None:
@@ -92,13 +181,20 @@ def debrief_broken(df: pd.DataFrame | None, held_tickers) -> list[str] | None:
     return sorted(latest["ticker"].tolist())
 
 
-def held_summary(df: pd.DataFrame | None, held_tickers) -> dict | None:
-    """Counts + worst-first names for held tickers; None when unavailable."""
+def held_summary(df: pd.DataFrame | None, held_tickers,
+                 raw_df: pd.DataFrame | None = None) -> dict | None:
+    """Counts + worst-first names for held tickers; None when unavailable.
+
+    `no_review_this_holding` (N1 C2b): sorted held tickers that have a saved review
+    in `raw_df` (the frame BEFORE `scope_to_holding`) but none left in `df`, i.e.
+    every saved review was for an earlier position. [] when `raw_df` is None."""
     if df is None:
         return None
+    earlier_only = _only_earlier(df, raw_df, held_tickers)
     if df.empty:
         return {"n_reviewed": 0, "n_weakening": 0, "n_broken": 0, "bad_names": [],
-                "bad_labels": [], "oldest_reviewed": None}
+                "bad_labels": [], "oldest_reviewed": None,
+                "no_review_this_holding": earlier_only}
     held = {str(t).upper() for t in held_tickers}
     latest = latest_per_ticker(df)
     latest = latest[latest["ticker"].isin(held)]
@@ -122,7 +218,24 @@ def held_summary(df: pd.DataFrame | None, held_tickers) -> dict | None:
         "bad_names": bad["ticker"].tolist(),
         "bad_labels": bad_labels,
         "oldest_reviewed": oldest,
+        "no_review_this_holding": earlier_only,
     }
+
+
+def _only_earlier(df, raw_df, held_tickers) -> list[str]:
+    """Held tickers present in `raw_df` and absent from `df` (see held_summary)."""
+    if raw_df is None:
+        return []
+    try:
+        if raw_df.empty or "ticker" not in raw_df.columns:
+            return []
+        held = {str(t).strip().upper() for t in held_tickers}
+        raw_t = set(raw_df["ticker"].astype(str).str.upper().str.strip())
+        kept_t = (set() if df.empty or "ticker" not in df.columns
+                  else set(df["ticker"].astype(str).str.upper().str.strip()))
+        return sorted((raw_t & held) - kept_t)
+    except Exception:  # noqa: BLE001 - a caption helper never raises
+        return []
 
 
 def act_today_note(broken: set | None, n_act_cards: int) -> str | None:

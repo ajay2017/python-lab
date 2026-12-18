@@ -96,14 +96,18 @@ def _journal_df(rows):
     return pd.DataFrame(rows)
 
 
-def _metrics(af=None, dv=None, pw=None, ov=None, afb=None, dvb=None):
+def _metrics(af=None, dv=None, pw=None, ov=None, afb=None, dvb=None, dsb=None, pwb=None):
     out = {"app_followed": af or {}, "deviated": dv or {}, "panic_window": pw or {},
            "overall": ov or {}}
-    # Finding 1 reads only the BUY-row buckets; omit them unless a test supplies them.
+    # Finding 1 / the facts line read only the BUY-row buckets; omit them unless a test supplies them.
     if afb is not None:
         out["app_followed_buys"] = afb
     if dvb is not None:
         out["deviated_buys"] = dvb
+    if dsb is not None:
+        out["discretionary_buys"] = dsb
+    if pwb is not None:
+        out["panic_window_buys"] = pwb
     return out
 
 
@@ -1152,7 +1156,32 @@ def test_build_insights_panic_window_benefit_finding():
     metrics = _metrics(pw={"n_trades": 3, "net_pnl": 100.0, "win_rate": 70.0},
                         ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 100.0})
     out = tr.build_insights(metrics, [])
-    assert any("bought" in f.lower() for f in out["findings"])
+    assert any("Panic-day trades (buys and sells) won <b>70%</b>" in f for f in out["findings"])
+    assert not any("bought" in f.lower() for f in out["findings"])
+
+
+def test_panic_benefit_buys_clause_needs_enough_panic_day_buys():
+    base = dict(pw={"n_trades": 4, "net_pnl": 100.0, "win_rate": 70.0},
+                ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 100.0})
+    # No panic_window_buys bucket, or too few judged buys (MIN_TRADES = 2): no buy clause.
+    for pwb in (None, {"n_trades": 1, "n_judged": 1, "n_wins": 1, "win_rate": 100.0}):
+        out = tr.build_insights(_metrics(pwb=pwb, **base), [])
+        assert not any("Buys on those days" in f for f in out["findings"])
+    out = tr.build_insights(
+        _metrics(pwb={"n_trades": 3, "n_judged": 3, "n_wins": 2, "win_rate": 66.7}, **base), [])
+    assert any("Buys on those days: <b>67%</b> won (2/3)." in f for f in out["findings"])
+
+
+def test_build_trade_review_panic_window_buys_excludes_sells():
+    df = _journal_df([
+        _journal_row(id_=1, ticker="AAA", action="BUY", traded_at="2026-01-05"),
+        _journal_row(id_=2, ticker="BBB", action="SELL", traded_at="2026-01-05", realized_pnl=10.0),
+        _journal_row(id_=3, ticker="CCC", action="BUY", traded_at="2026-01-06"),
+    ])
+    spy_df = _spy_df([("2026-01-02", 400.0), ("2026-01-05", 390.0), ("2026-01-06", 391.0)])
+    m = tr.build_trade_review(df, {}, spy_df, date(2026, 1, 15), lookback_days=14)["metrics"]
+    assert m["panic_window"]["n_trades"] == 2          # 01-05 buy + sell (-2.5% day)
+    assert m["panic_window_buys"]["n_trades"] == 1
 
 
 def test_build_insights_panic_window_dead_zone_no_finding():
@@ -1293,7 +1322,12 @@ def test_build_insights_facts_label_content():
                        dvb={"n_trades": 8, "n_wins": 3, "n_judged": 6},
                        ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 123.4})
     out = tr.build_insights(metrics, [])
-    assert out["verdict_label"] == "App-followed buys 5 · own buys 8 · net P&L +$123"
+    assert out["verdict_label"] == "App-followed buys 5 · deviated buys 8 · net P&L +$123"
+    three = _metrics(afb={"n_trades": 5}, dvb={"n_trades": 8}, dsb={"n_trades": 12},
+                     ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 123.4})
+    assert tr.build_insights(three, [])["verdict_label"] == (
+        "App-followed buys 5 · deviated buys 8 · discretionary buys 12 · net P&L +$123")
+    assert "own buys" not in tr.build_insights(three, [])["verdict_label"]
     neg = _metrics(afb={"n_trades": 1}, dvb={"n_trades": 2},
                    ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": -45.0})
     assert tr.build_insights(neg, [])["verdict_label"].endswith("net P&L -$45")
@@ -1305,6 +1339,8 @@ def test_build_insights_facts_label_omits_missing_buy_buckets():
     assert out["verdict_label"] == "net P&L +$10"
     only_af = _metrics(afb={"n_trades": 4}, ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 10.0})
     assert tr.build_insights(only_af, [])["verdict_label"] == "App-followed buys 4 · net P&L +$10"
+    only_dsb = _metrics(dsb={"n_trades": 6}, ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 10.0})
+    assert tr.build_insights(only_dsb, [])["verdict_label"] == "discretionary buys 6 · net P&L +$10"
 
 
 def test_build_insights_facts_label_beat_spy_needs_three_closed():
@@ -1353,6 +1389,15 @@ def test_build_insights_panic_action_defers_to_grow_today():
     assert "Pause new entries" not in out["next_move"]
 
 
+def test_build_insights_panic_benefit_action_defers_to_grow_today():
+    metrics = _metrics(pw={"n_trades": 3, "net_pnl": 100.0, "win_rate": 70.0},
+                       ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 100.0})
+    out = tr.build_insights(metrics, [])
+    assert "Grow Today" in out["next_move"]
+    assert "Buying" not in out["next_move"]
+    assert "bought weakness" not in _all_text(out)
+
+
 def test_build_insights_fallback_action_defers_to_grow_today():
     metrics = _metrics(ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": -10.0})
     out = tr.build_insights(metrics, [])
@@ -1394,7 +1439,7 @@ def test_panic_finding_benefit_boundary_at_plus_50_and_60pct():
     def benefit(pnl, wr):
         m = _metrics(pw={"n_trades": 3, "net_pnl": pnl, "win_rate": wr},
                      ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 0.0})
-        return any("bought" in f for f in tr.build_insights(m, [])["findings"])
+        return any("won <b>" in f for f in tr.build_insights(m, [])["findings"])
     assert benefit(50.0, 60.0) is True
     assert benefit(49.99, 60.0) is False
     assert benefit(50.0, 59.9) is False
@@ -1523,6 +1568,23 @@ def test_build_trade_review_buy_buckets_exclude_sells_but_all_trade_buckets_keep
     assert m["app_followed_buys"]["n_trades"] == 1
     assert m["deviated"]["n_trades"] == 2
     assert m["deviated_buys"]["n_trades"] == 1
+
+
+def test_build_trade_review_discretionary_buys_counts_untagged_buys_not_sells():
+    # TrackRecordOwnBuysUndercount: BUY rows with a blank / "discretionary" answer are in
+    # neither followed nor deviated buys; they get their own bucket. A blank-tag SELL doesn't.
+    df = _journal_df([
+        _journal_row(id_=1, ticker="AAA", action="BUY", traded_at="2026-01-05", followed_signal=None),
+        _journal_row(id_=2, ticker="BBB", action="BUY", traded_at="2026-01-06", followed_signal=""),
+        _journal_row(id_=3, ticker="CCC", action="SELL", traded_at="2026-01-07",
+                     followed_signal=None, realized_pnl=5.0),
+        _journal_row(id_=4, ticker="DDD", action="BUY", traded_at="2026-01-08", followed_signal=True),
+    ])
+    m = tr.build_trade_review(df, {}, None, date(2026, 1, 15), lookback_days=14)["metrics"]
+    assert m["discretionary"]["n_trades"] == 3
+    assert m["discretionary_buys"]["n_trades"] == 2
+    assert m["app_followed_buys"]["n_trades"] == 1
+    assert m["deviated_buys"]["n_trades"] == 0
 
 
 def test_build_trade_review_window_end_and_lookback_days_echoed():

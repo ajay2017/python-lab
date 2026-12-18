@@ -18,9 +18,15 @@ pytestmark = pytest.mark.fast
 def _trades_df(tickers):
     return pd.DataFrame([
         {"ticker": t, "action": "BUY", "user_thesis": f"{t} thesis text",
-         "traded_at": "2026-09-01T10:00:00+00:00"}
+         "shares": 10.0, "traded_at": "2026-09-01T10:00:00+00:00"}
         for t in tickers
     ])
+
+
+def _holdings_df(tickers):
+    # N1 C2: the lane reads each name's current holding episode from the journal
+    # and holdings shares (matching _trades_df's 10 shares per name).
+    return pd.DataFrame({"Ticker": list(tickers), "Shares": [10.0] * len(tickers)})
 
 
 def _held_data(tickers, totals=None):
@@ -52,7 +58,8 @@ def _setup(monkeypatch, cr, tickers, totals, erosion_batch):
     monkeypatch.setattr(
         hae, "_build_context",
         lambda today: {"ok": True, "held_data": _held_data(tickers, totals),
-                       "port_df": _port_df(tickers, totals), "errors": []},
+                       "port_df": _port_df(tickers, totals), "errors": [],
+                       "holdings_df": _holdings_df(tickers)},
     )
     monkeypatch.setattr(cr.db, "load_trades", lambda: _trades_df(tickers))
     monkeypatch.setattr(cr.db, "load_thesis_reviews",
@@ -172,6 +179,7 @@ def test_composite_resolves_from_port_df_not_raw_held_data_total(monkeypatch):
             "held_data": {"AAPL": {"history": pd.DataFrame(), "info": {},
                                     "headlines": [{"headline": "news"}], "total": 50.0}},
             "port_df": pd.DataFrame([{"Ticker": "AAPL", "Score": float("nan")}]),
+            "holdings_df": _holdings_df(["AAPL"]),
             "errors": [],
         },
     )
@@ -210,6 +218,7 @@ def test_composite_resolves_a_real_value_from_port_df_not_held_data_total(monkey
             "held_data": {"SPY": {"history": pd.DataFrame(), "info": {},
                                    "headlines": [{"headline": "news"}], "total": 50.0}},
             "port_df": pd.DataFrame([{"Ticker": "SPY", "Score": 63.0}]),
+            "holdings_df": _holdings_df(["SPY"]),
             "errors": [],
         },
     )

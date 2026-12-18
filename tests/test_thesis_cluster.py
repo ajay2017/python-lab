@@ -46,17 +46,37 @@ def test_build_thesis_corpus_no_buy_rows_returns_empty():
 
 
 def test_build_thesis_corpus_picks_first_row_with_nonempty_thesis():
-    # trades_df is newest-first; a more recent BUY with blank thesis should be
-    # skipped in favor of an older BUY that has real text.
-    port_df = pd.DataFrame({"Ticker": ["AAA", "BBB"]})
+    # a more recent BUY of the SAME episode with a blank thesis is skipped in
+    # favor of an older BUY of that episode that has real text.
+    port_df = pd.DataFrame({"Ticker": ["AAA", "BBB"], "Shares": [20.0, 20.0]})
     trades_df = pd.DataFrame({
         "ticker":      ["AAA", "AAA", "BBB", "BBB"],
         "action":      ["BUY", "BUY", "BUY", "BUY"],
+        "shares":      [10.0, 10.0, 10.0, 10.0],
+        "traded_at":   ["2026-12-03T15:00:00+00:00", "2026-12-01T15:00:00+00:00",
+                        "2026-12-03T15:00:00+00:00", "2026-12-01T15:00:00+00:00"],
         "user_thesis": [None,  "older real thesis", "b thesis 1", "b thesis 2"],
     })
     corpus = tc.build_thesis_corpus(port_df, trades_df)
     by_ticker = {c["ticker"]: c for c in corpus}
     assert by_ticker["AAA"]["thesis_text"] == "older real thesis"
+
+
+def test_build_thesis_corpus_skips_a_thesis_from_a_closed_earlier_position():
+    # N1 C2: BBB was bought with a thesis, fully sold, and bought back with none.
+    port_df = pd.DataFrame({"Ticker": ["AAA", "BBB"], "Shares": [10.0, 5.0]})
+    trades_df = pd.DataFrame({
+        "ticker":      ["AAA", "BBB", "BBB", "BBB"],
+        "action":      ["BUY", "BUY", "SELL", "BUY"],
+        "shares":      [10.0, 5.0, 5.0, 5.0],
+        "traded_at":   ["2026-11-01T15:00:00+00:00", "2026-11-09T15:00:00+00:00",
+                        "2026-11-12T15:00:00+00:00", "2026-12-02T15:00:00+00:00"],
+        "user_thesis": ["a thesis", "old b thesis", None, None],
+    })
+    assert tc.build_thesis_corpus(port_df, trades_df) == []   # only AAA qualifies
+    trades_df.loc[3, "user_thesis"] = "new b thesis"
+    by_ticker = {c["ticker"]: c for c in tc.build_thesis_corpus(port_df, trades_df)}
+    assert by_ticker["BBB"]["thesis_text"] == "new b thesis"
 
 
 def test_build_thesis_corpus_ticker_with_zero_thesis_buys_excluded():
@@ -78,13 +98,16 @@ def test_build_thesis_corpus_fewer_than_min_positions_returns_empty():
 
 
 def test_build_thesis_corpus_sector_defaults_to_empty_string_when_absent():
-    port_df = pd.DataFrame({"Ticker": ["AAA", "BBB"]})
+    port_df = pd.DataFrame({"Ticker": ["AAA", "BBB"], "Shares": [10.0, 10.0]})
     trades_df = pd.DataFrame({
         "ticker":      ["AAA", "BBB"],
         "action":      ["BUY", "BUY"],
+        "shares":      [10.0, 10.0],
+        "traded_at":   ["2026-12-01T15:00:00+00:00", "2026-12-01T15:00:00+00:00"],
         "user_thesis": ["thesis a", "thesis b"],
     })
     corpus = tc.build_thesis_corpus(port_df, trades_df)
+    assert len(corpus) == 2
     assert all(c["sector"] == "" for c in corpus)
 
 

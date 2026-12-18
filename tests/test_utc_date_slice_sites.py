@@ -73,10 +73,15 @@ def test_no_timestamp_field_is_sliced_to_ten_chars(field):
     "_stamp_et_date(_tc_f1['reviewed_at'])",
     "_stamp_et_date(_tc_prev_row.get('reviewed_at'))",
     "_stamp_et_date(_tc_curr_row.get('reviewed_at'))",
-    "_stamp_et_date(_rev_at)",
 ])
 def test_fixed_sites_call_the_helper(needle):
     assert _SRC.count(needle) == 1
+
+
+def test_ai_insights_review_day_uses_the_helper_at_both_sites():
+    # The AI Insights card chip, plus (N1 C2b, 2026-12-18) the read-only "latest saved
+    # review (couldn't check it was written for this holding)" caption.
+    assert _SRC.count("_stamp_et_date(_rev_at)") == 2
 
 
 def test_cash_as_of_uses_the_helper_at_both_sites():

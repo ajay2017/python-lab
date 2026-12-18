@@ -99,6 +99,7 @@ from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import risk_window
+from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import young_holding_stop as _young_holding_stop
@@ -3876,17 +3877,26 @@ def _check_password():
         if _cookie_role:
             st.session_state.auth_ok = True
             st.session_state["auth_role"] = _cookie_role
-            st.session_state["_login_fails"] = 0
             return
 
     _render_brand(large=True)
     st.subheader("Sign In")
 
-    _fails = st.session_state.get("_login_fails", 0)
-    _locked_until = st.session_state.get("_login_locked_until", 0.0)
-    if time.time() < _locked_until:
-        remaining = int(_locked_until - time.time())
-        st.error(f"Too many failed attempts. Try again in {remaining}s.")
+    # N1 C3: failures are counted per client (headers, else the socket IP) in
+    # server memory, so a fresh browser session does not reset the count. A
+    # missing st.context attribute falls back to "unknown" (one shared key).
+    try:
+        _login_headers = st.context.headers
+    except Exception:
+        _login_headers = None
+    try:
+        _login_ip = st.context.ip_address
+    except Exception:
+        _login_ip = None
+    _login_key = login_throttle.client_key(_login_headers, _login_ip)
+    _login_state = login_throttle.check(_login_key, time.time())
+    if _login_state["locked"]:
+        st.error(login_throttle.lock_message(_login_state))
         st.stop()
 
     pwd = st.text_input("Password", type="password")
@@ -3896,7 +3906,7 @@ def _check_password():
             # ever set equal, the owner always lands on the owner role.
             st.session_state.auth_ok   = True
             st.session_state["auth_role"] = "owner"
-            st.session_state["_login_fails"] = 0
+            login_throttle.record_success(_login_key)
             _cookie_mgr.set(
                 _AUTH_COOKIE_NAME, _make_auth_cookie("owner", expected),
                 expires_at=datetime.now(_ET_TZ) + timedelta(days=_AUTH_COOKIE_DAYS),
@@ -3907,7 +3917,7 @@ def _check_password():
             # Read-only password — viewer access.
             st.session_state.auth_ok   = True
             st.session_state["auth_role"] = "viewer"
-            st.session_state["_login_fails"] = 0
+            login_throttle.record_success(_login_key)
             _cookie_mgr.set(
                 _AUTH_COOKIE_NAME, _make_auth_cookie("viewer", expected),
                 expires_at=datetime.now(_ET_TZ) + timedelta(days=_AUTH_COOKIE_DAYS),
@@ -3915,13 +3925,9 @@ def _check_password():
             )
             st.rerun()
         else:
-            _fails += 1
-            st.session_state["_login_fails"] = _fails
-            if _fails >= 10:
-                st.session_state["_login_locked_until"] = time.time() + 300  # 5-min lockout
-                st.session_state["_login_fails"] = 0
-            elif _fails >= 3:
-                time.sleep(2)   # 2s delay after 3rd+ failure
+            _fail = login_throttle.record_failure(_login_key, time.time())
+            if _fail["delay_sec"]:
+                time.sleep(_fail["delay_sec"])
             _quips = [
                 "🤔 Hmm. That didn't work.",
                 "🙈 Nope, not that one.",
@@ -3932,7 +3938,10 @@ def _check_password():
                 "🚪 Door's still closed.",
                 "🌚 The void stared back. Try again.",
             ]
-            st.error(_quips[(_fails - 1) % len(_quips)])
+            if _fail["locked"]:
+                st.error(login_throttle.lock_message(_fail))
+            else:
+                st.error(_quips[(_fail["fails"] - 1) % len(_quips)])
     st.stop()
 
 _check_password()
@@ -14247,7 +14256,20 @@ if page == "🏠 Home":
         # read retries on the next render instead of hiding the "Thesis broken"
         # link for the rest of the day.
         _bt_today_iso = _today_et().isoformat()
-        if st.session_state.get("_broken_thesis_tickers_date") != _bt_today_iso:
+        # N1 C2b (rule C): a review written for an EARLIER position of a re-bought name
+        # is dropped before the set / day map are built, so an old BROKEN verdict never
+        # shows as the current one. The scope is rebuilt on every render (cheap, pure)
+        # and its basis is part of the stamp: a changed holding episode re-reads at once.
+        # A scope that can't be built = None = unscoped (nothing dropped).
+        try:
+            from stock_analyzer import thesis_episode as _te_bt
+            _bt_scope = _te_bt.review_scope(
+                st.session_state.get("trades_df"), st.session_state.get("holdings_df"))
+            _bt_basis = _te_bt.scope_basis(_bt_scope)
+        except Exception:
+            _bt_scope, _bt_basis = None, "unscoped"
+        _bt_stamp = f"{_bt_today_iso}|{_bt_basis}"
+        if st.session_state.get("_broken_thesis_tickers_date") != _bt_stamp:
             # ONE read feeds both the set and the review-day map (ThesisPartialDropStale:
             # the weekly lane can drop part of a week's reviews and stay green, so the
             # button says which day its verdict is from).
@@ -14255,6 +14277,10 @@ if page == "🏠 Home":
                 _bt_reviews = db.load_thesis_reviews_or_none()
             except Exception:
                 _bt_reviews = None
+            try:
+                _bt_reviews = thesis_review_status.scope_to_holding(_bt_reviews, _bt_scope)
+            except Exception:
+                pass  # unscoped: the raw frame still feeds the set
             try:
                 _bt_set = thesis_review_status.broken_tickers(_bt_reviews)
             except Exception:
@@ -14266,7 +14292,7 @@ if page == "🏠 Home":
             st.session_state["_broken_thesis_tickers"] = _bt_set
             st.session_state["_broken_thesis_days"] = _bt_days
             if st.session_state["_broken_thesis_tickers"] is not None:
-                st.session_state["_broken_thesis_tickers_date"] = _bt_today_iso
+                st.session_state["_broken_thesis_tickers_date"] = _bt_stamp
         _broken_thesis_tickers = _get_or_offline(st.session_state, "_broken_thesis_tickers")
         _broken_thesis_days = _get_or_offline(st.session_state, "_broken_thesis_days")
 
@@ -14686,23 +14712,15 @@ if page == "🏠 Home":
                                 try:
                                     _x_tdf = st.session_state.get("trades_df")
                                     if _x_tdf is not None and not _x_tdf.empty:
-                                        _x_buys = _x_tdf[
-                                            (_x_tdf["ticker"].astype(str).str.upper() == _db_ticker)
-                                            & (_x_tdf["action"].astype(str).str.upper() == "BUY")
-                                        ]
-                                        if not _x_buys.empty:
-                                            # trades_df loads newest-first (db.load_trades()
-                                            # orders traded_at desc) — take the most recent
-                                            # BUY that actually HAS a non-empty thesis, same
-                                            # fix as thesis_cluster.build_thesis_corpus's
-                                            # identical lookup (D1 pre-ship review finding).
-                                            for _, _x_buy_row in _x_buys.iterrows():
-                                                _x_thesis_val = _x_buy_row.get("user_thesis")
-                                                if _x_thesis_val and str(_x_thesis_val).strip():
-                                                    _x_trade = _x_buy_row.to_dict()
-                                                    break
-                                            else:
-                                                _x_trade = _x_buys.iloc[0].to_dict()
+                                        # N1 C2 (ThesisRebuyOldThesis): the thesis of the
+                                        # CURRENT holding episode only (since the last full
+                                        # exit), never an earlier position's. debate_agent
+                                        # reads only user_thesis from this dict.
+                                        from stock_analyzer import thesis_episode as _te_x
+                                        _x_er = _te_x.episode_thesis(
+                                            _db_ticker, _x_tdf, _x_row.get("Shares"))
+                                        if _x_er["status"] == "ok":
+                                            _x_trade = {"user_thesis": _x_er["thesis"]}
                                 except Exception:
                                     _x_trade = {}
                                 _x_corpus = debate_agent.build_exit_corpus(
@@ -18224,9 +18242,19 @@ elif page == "🧾 Summary":
     # Surface WHICH names, not just how many (2026-08-28): BROKEN first, then
     # WEAKENING, so the worst names lead. `_sm_th` is None when the reviews
     # couldn't be loaded (rendered as "Couldn't check", not "No reviews yet").
+    # N1 C2b (rule C): reviews written for an EARLIER position of a re-bought name are
+    # scoped out first; the names that lose every review are said on the card.
     try:
+        from stock_analyzer import thesis_episode as _te_sm
+        _sm_raw = db.load_thesis_reviews_or_none()
+        try:
+            _sm_scope = _te_sm.review_scope(
+                st.session_state.get("trades_df"), st.session_state.get("holdings_df"))
+        except Exception:
+            _sm_scope = None  # unscoped: nothing dropped
         _sm_th = thesis_review_status.held_summary(
-            db.load_thesis_reviews_or_none(), _sm_held_tickers)
+            thesis_review_status.scope_to_holding(_sm_raw, _sm_scope),
+            _sm_held_tickers, raw_df=_sm_raw)
     except Exception:
         _sm_th = None
     _sm_th_vals = _sm_th or {}
@@ -18240,6 +18268,10 @@ elif page == "🧾 Summary":
     _sm_th_oldest = _sm_th_vals.get("oldest_reviewed")
     _sm_th_caption = (f"{_sm_n_reviewed} held name(s) reviewed"
                       + (f", oldest review {_sm_th_oldest}" if _sm_th_oldest else ""))
+    # N1 C2b: held names whose saved reviews were all for an earlier position.
+    _sm_th_earlier = ", ".join(_sm_th_vals.get("no_review_this_holding", []))
+    if _sm_th_earlier:
+        _sm_th_caption += f" · no review for this holding: {_sm_th_earlier}"
 
     # Card #3 — Catalyst Watch. Reuses the SAME 24h process-wide
     # @st.cache_data(_cached_held_earnings_dates) call — same tickers_tuple
@@ -18636,7 +18668,9 @@ elif page == "🧾 Summary":
                     "<div style='color:#9ca3af;font-size:0.95em'>No reviews yet</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption("Run a thesis review on 🧠 AI Insights.")
+                st.caption("Run a thesis review on 🧠 AI Insights."
+                           + (f" No review for this holding: {_sm_th_earlier}"
+                              if _sm_th_earlier else ""))
             elif _sm_bad_names:
                 _sm_th_word = (
                     f"{_sm_n_broken} broken" if _sm_n_broken and not _sm_n_weakening
@@ -25033,6 +25067,15 @@ elif page == "🧩 Intelligence":
             _sca_reviews_df = db.load_thesis_reviews_or_none()  # None = couldn't load
         except Exception:
             _sca_reviews_df = None
+        # N1 C2b (rule C): a review written for an EARLIER position of a re-bought name
+        # is not this holding's thesis erosion; scope it out (None scope = unscoped).
+        try:
+            from stock_analyzer import thesis_episode as _te_sca
+            _sca_reviews_df = thesis_review_status.scope_to_holding(
+                _sca_reviews_df, _te_sca.review_scope(
+                    st.session_state.get("trades_df"), st.session_state.get("holdings_df")))
+        except Exception:
+            pass  # unscoped
         _sca_erosion: dict = {}
         if _sca_reviews_df is not None and not _sca_reviews_df.empty:
             for _, _sca_rv in _sca_reviews_df.iterrows():
@@ -34923,6 +34966,14 @@ elif page == "🧵 Thesis":
         # uses (most recent BUY row for this ticker; thesis + premortem
         # fields live on the same row).
         _tc_trade_row = None
+        # N1 C2b: the holding scope (held names only), used for the thesis row below
+        # and for the saved-review frame further down; None = unscoped.
+        from stock_analyzer import thesis_episode as _te_tc
+        try:
+            _tc_scope = _te_tc.review_scope(
+                st.session_state.get("trades_df"), st.session_state.get("holdings_df"))
+        except Exception:
+            _tc_scope = None
         if "trades_df" in st.session_state and not st.session_state.trades_df.empty:
             _tc_tdf = st.session_state.trades_df
             _tc_buys = _tc_tdf[
@@ -34935,15 +34986,36 @@ elif page == "🧵 Thesis":
                 )
                 _tc_buys = _tc_buys.sort_values("_sort_ts", ascending=False)
                 _tc_brow = _tc_buys.iloc[0]
+                # N1 C2b (thesis-card fix): a HELD name's thesis + pre-mortem come from
+                # the CURRENT episode's thesis BUY (a pyramid add with no thesis still
+                # shows the first buy's), never the latest BUY of all history; a held
+                # name with no thesis for this holding shows none. A name that is not
+                # held keeps the latest-BUY path.
+                _tc_thesis_blank = False
+                _tc_thesis_unchecked = False
+                if _tc_sel in (_tc_scope or {}):
+                    _tc_shmap = _te_tc.held_shares_map(st.session_state.get("holdings_df"))
+                    _tc_ep = _te_tc.episode_thesis(
+                        _tc_sel, _tc_tdf,
+                        None if _tc_shmap is None else _tc_shmap.get(_tc_sel))
+                    _tc_ep_row = _te_tc.thesis_buy_row(_tc_sel, _tc_tdf, _tc_ep)
+                    if _tc_ep_row is not None:
+                        _tc_brow = _tc_ep_row
+                    else:
+                        _tc_thesis_blank = True
+                        # "unknown" = the journal couldn't place the holding: say so,
+                        # not "no thesis saved" (a checked, empty result).
+                        _tc_thesis_unchecked = _tc_ep.get("status") == "unknown"
                 _tc_td = trade_time.et_trade_date(_tc_brow.get("traded_at"))
                 _tc_trade_row = {
-                    "user_thesis":                 _tc_brow.get("user_thesis"),
-                    "thesis_source":                _tc_brow.get("thesis_source"),
+                    "thesis_unchecked":            _tc_thesis_unchecked,
+                    "user_thesis":                 (None if _tc_thesis_blank else _tc_brow.get("user_thesis")),
+                    "thesis_source":                (None if _tc_thesis_blank else _tc_brow.get("thesis_source")),
                     "trade_date":                   (_tc_td.isoformat() if _tc_td else ""),
-                    "premortem_case_against":       _tc_brow.get("premortem_case_against"),
-                    "premortem_commitment":         _tc_brow.get("premortem_commitment"),
-                    "premortem_trigger_price":      _tc_brow.get("premortem_trigger_price"),
-                    "premortem_trigger_direction":  _tc_brow.get("premortem_trigger_direction"),
+                    "premortem_case_against":       (None if _tc_thesis_blank else _tc_brow.get("premortem_case_against")),
+                    "premortem_commitment":         (None if _tc_thesis_blank else _tc_brow.get("premortem_commitment")),
+                    "premortem_trigger_price":      (None if _tc_thesis_blank else _tc_brow.get("premortem_trigger_price")),
+                    "premortem_trigger_direction":  (None if _tc_thesis_blank else _tc_brow.get("premortem_trigger_direction")),
                 }
 
         # F-1 Thesis Review — most recent row for this ticker. None (offline)
@@ -34955,6 +35027,18 @@ elif page == "🧵 Thesis":
         # Table is already ordered by reviewed_at desc, so the first row is
         # newest.
         _tc_review_df = db.load_thesis_reviews_or_none(ticker=_tc_sel)
+        # N1 C2b (rule C): drop reviews written for an EARLIER position of a held,
+        # re-bought name; the scoped frame feeds both the review row and the
+        # "What changed" diff below. `_tc_earlier_only` = reviews exist but every one
+        # was for an earlier position (reason wording only).
+        _tc_review_raw = _tc_review_df
+        try:
+            _tc_review_df = thesis_review_status.scope_to_holding(_tc_review_df, _tc_scope)
+        except Exception:
+            _tc_review_df = _tc_review_raw  # unscoped
+        _tc_earlier_only = (
+            _tc_review_raw is not None and not _tc_review_raw.empty
+            and _tc_review_df is not None and _tc_review_df.empty)
         if _tc_review_df is None:
             _tc_review_row = None
         elif _tc_review_df.empty:
@@ -35010,6 +35094,7 @@ elif page == "🧵 Thesis":
             debate_row=_tc_debate_row,
             analyst_row=_tc_analyst_row,
             portfolio_loaded=_tc_portfolio_loaded,
+            earlier_only=_tc_earlier_only,
         )
 
         # ── Disclosed tension banner (pure display, only when a real
@@ -48323,8 +48408,18 @@ elif page == "📄 Reports":
                         # that recovered, or a name since sold, is not "broken").
                         # Holdings unknown (no session key) -> no filter, never
                         # "filter everything out".
+                        # N1 C2b (rule C): reviews written for an EARLIER position of a
+                        # re-bought name are scoped out first (None scope = unscoped).
+                        try:
+                            from stock_analyzer import thesis_episode as _te_wd
+                            _wd_reviews_scoped = thesis_review_status.scope_to_holding(
+                                _thesis_reviews_df, _te_wd.review_scope(
+                                    st.session_state.get("trades_df"),
+                                    st.session_state.get("holdings_df")))
+                        except Exception:
+                            _wd_reviews_scoped = _thesis_reviews_df  # unscoped
                         _wd_broken = thesis_review_status.debrief_broken(
-                            _thesis_reviews_df,
+                            _wd_reviews_scoped,
                             _open_tickers if "holdings_df" in st.session_state else None)
 
                         # SPY closes by date (None on any failure -> SPY reads as unknown;
@@ -50859,7 +50954,7 @@ DRISHTA uses AI across **fourteen touchpoints** organised into two tracks. A **f
 
 #### Deep track — Claude (reflection & narrative)
 
-- **📌 Thesis Review — "is my reason for owning this still true?"** For each holding with a thesis, Claude weighs the original reason against current evidence — recent headlines, the fundamental and technical trend, the last earnings result — and labels it **INTACT**, **WEAKENING**, or **BROKEN** with a short written read. Deliberately conservative: leans WEAKENING when unsure; BROKEN needs a clear contradiction in the evidence. **BROKEN does not sell anything** — it's awareness that your original reason has changed; Trim/Exit protection fires on its own. Reviews refresh weekly and on demand. Pressing **Re-evaluate** again the same day, with the same evidence and the same thesis, shows the review already saved (its time and verdict) instead of running and saving a second one; edit your thesis or wait for new evidence and it runs again. If the holding's price, fundamentals and news aren't loaded in this session (🏠 Home hasn't built yet), Re-evaluate runs nothing and says to open 🏠 Home first, so a review built on no evidence never replaces your latest saved one. The earnings checkpoint's **Confirm** works the same way for the same report and the same status.
+- **📌 Thesis Review — "is my reason for owning this still true?"** For each holding with a thesis, Claude weighs the original reason against current evidence — recent headlines, the fundamental and technical trend, the last earnings result — and labels it **INTACT**, **WEAKENING**, or **BROKEN** with a short written read. Deliberately conservative: leans WEAKENING when unsure; BROKEN needs a clear contradiction in the evidence. **BROKEN does not sell anything** — it's awareness that your original reason has changed; Trim/Exit protection fires on its own. Reviews refresh weekly and on demand. Only the thesis written for your **current** holding is reviewed: if you sold out completely and bought back later, the old thesis is not reviewed and its saved verdicts (including a 🔴 Thesis broken button) no longer show; set a new thesis for the new holding. If the new buy isn't logged in the Trade Journal yet, log it first, or a thesis saved now would attach to the old position's buy. Pressing **Re-evaluate** again the same day, with the same evidence and the same thesis, shows the review already saved (its time and verdict) instead of running and saving a second one; edit your thesis or wait for new evidence and it runs again. If the holding's price, fundamentals and news aren't loaded in this session (🏠 Home hasn't built yet), Re-evaluate runs nothing and says to open 🏠 Home first, so a review built on no evidence never replaces your latest saved one. The earnings checkpoint's **Confirm** works the same way for the same report and the same status.
 
 - **🎯 Post-earnings Thesis Checkpoint** — Within 14 days of a held position reporting earnings, a prompt surfaces on AI Insights → Positions. Claude compares the result (actual vs estimated EPS, beat/miss, surprise %) against your thesis and suggests INTACT / WEAKENING / BROKEN. Confirming the suggestion writes a timestamped review row tagged as an earnings checkpoint. Suggestion-only — never auto-saves or auto-changes a recommendation.
 
@@ -50991,7 +51086,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
 - **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a trim card for a danger-tier correlated pair you hold, when both names are scored). If the correlation sample behind a pair is too thin or couldn't be confirmed, no trim is recommended — the pair appears under **Correlated pairs — trim withheld** instead, and the Daily Brief keeps add-to-winner suggestions on both names paused. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
 - **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
-- **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a facts line (your app-followed and own buy counts, net P&L and, with 3+ closed trades, how many beat SPY), concrete findings, and one next move. It gives no coloured verdict (in a small sample one trade flips the rate, and stop-out sells count as losses), its tiles stay grey until 3 trades are judged, and a next move never tells you to pause entries: that is 📈 Grow Today's call. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
+- **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a facts line (your app-followed, deviated and discretionary buy counts, net P&L and, with 3+ closed trades, how many beat SPY), concrete findings, and one next move. It gives no coloured verdict (in a small sample one trade flips the rate, and stop-out sells count as losses), its tiles stay grey until 3 trades are judged, and a next move never tells you to pause entries: that is 📈 Grow Today's call. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail). When the S&P 500 trend hold held names back during the chosen range, a note says how many (there was no buy call on those days), so a quiet stretch isn't read as the app having no view.
 - **🔔 Catalyst Watch** — three tabs: **📋 Positions** and **📡 Radar** (upcoming earnings for held + watchlist + sector names — awareness, not a buy signal), plus **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite — still awareness only, never a buy recommendation).
 - **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** shows the same scenario-impact analysis after a release, for the outcome that played out. FRED publishes a release's result, not the forecast, so the app can't tell a beat from a miss by itself: it names Beat / In-Line / Missed only against a consensus forecast you type in the "Consensus est." box (in line = within the band shown in each outcome's condition text: 50K for jobs, 0.05 pp for CPI, 0.3 pp for GDP), and only when FRED's figure is for this release's month or quarter. Otherwise it shows a plain change against the previous print (never a verdict) and you pick the outcome from what you saw reported. FOMC is never compared: FRED's fed funds figure is a monthly average that doesn't contain the decision, so you always pick it. The per-holding notes use the pre-event constants (`MACRO_OPP_BULL_MOVE` and `MACRO_OPP_SCORE`, `MACRO_PROTECT_BEAR_MOVE` and `MACRO_WATCH_MED_WEIGHT`, `MACRO_WATCH_BEAR_MOVE`) and are awareness only: **TAILWIND** (a high-conviction name with a sector tailwind) points to 📈 Analysis for any add and its size; **PROTECT** and **WATCH** point to the sell and stop checks on 🏠 Act Today (no trim size, no stop instruction); **HOLD** means no change from this release. The dollar impact and market move shown are the scenario model's, not today's actual move. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.
@@ -51358,6 +51453,7 @@ Learn more: [Investopedia ↗](https://www.investopedia.com/) · data terms vary
 elif page == "🧠 AI Insights":
     from stock_analyzer import db as _ai_db
     from stock_analyzer import thesis_advisor as _ta
+    from stock_analyzer import thesis_episode as _te_ai
 
     st.title("🧠 AI Insights")
     st.caption(
@@ -51386,49 +51482,70 @@ elif page == "🧠 AI Insights":
         _thesis_reviews_df = None
     _ai_reviews_offline = _thesis_reviews_df is None
 
-    # Build thesis lookup: ticker → most recent BUY with a thesis
+    # Build thesis lookup: held ticker → the thesis of its CURRENT holding episode
+    # (N1 C2, ThesisRebuyOldThesis, owner RA-4 option A 2026-12-18): only BUYs since
+    # the last full exit count; a re-bought name with no thesis on the new buy has
+    # NONE here (its old one is named in the card below), never the old position's.
     _thesis_by_ticker: dict = {}
     _trade_date_by_ticker: dict = {}
-    # Thesis Red Team Phase 2: same-row premortem commitment + the truly-most-
-    # recent BUY's entry price (may be a DIFFERENT row than the thesis one if
-    # the most recent BUY itself lacks a thesis — deliberate, pre-existing
-    # distinction, see docs/plans/thesis-red-team-phase2.md).
+    # Thesis Red Team Phase 2: the thesis BUY's premortem commitment, plus the
+    # truly-most-recent BUY's date and entry price of the CURRENT episode (may be
+    # a DIFFERENT row than the thesis one if the latest BUY itself lacks a thesis;
+    # deliberate, see docs/plans/thesis-red-team-phase2.md).
     _premortem_by_ticker: dict = {}
     _entry_price_by_ticker: dict = {}
+    _thesis_episode_by_ticker: dict = {}
     if "trades_df" in st.session_state and not st.session_state.trades_df.empty:
         _tdf = st.session_state.trades_df
         if "user_thesis" in _tdf.columns:
-            _buys = _tdf[_tdf["action"] == "BUY"].copy()
-            _buys["_sort_ts"] = pd.to_datetime(
-                _buys["traded_at"], errors="coerce", utc=True, format="ISO8601"
-            )
-            _buys = _buys.sort_values("_sort_ts", ascending=False).drop(columns=["_sort_ts"])
-            for _, _brow in _buys.iterrows():
-                _bt = str(_brow["ticker"]).upper()
-                if _bt not in _trade_date_by_ticker:
-                    # TJDate C3b: the ET date of the BUY (the UTC [:10] slice dated a
-                    # fill after ~19:00 ET one day late); None when unreadable, so the
-                    # save paths fall back to ET today and the age reads None.
-                    _bt_d = trade_time.et_trade_date(_brow.get("traded_at"))
-                    _trade_date_by_ticker[_bt]  = _bt_d.isoformat() if _bt_d else None
-                    _entry_price_by_ticker[_bt] = _brow.get("price")
-                if _bt not in _thesis_by_ticker:
-                    _th = _brow.get("user_thesis")
-                    if _th and str(_th).strip():
-                        _thesis_by_ticker[_bt] = str(_th).strip()
-                        _pm = _brow.get("premortem_commitment")
-                        if _pm and str(_pm).strip():
-                            _premortem_by_ticker[_bt] = str(_pm).strip()
+            _hdf_ai = st.session_state.get("holdings_df")
+            # None (holdings unreadable) -> no shares for any name -> every episode "unknown"
+            _ep_sh_ai = _te_ai.held_shares_map(_hdf_ai)
+            if _ep_sh_ai is None:
+                _ep_sh_ai = {}
+            _held_ai = (
+                {str(t).strip().upper() for t in _hdf_ai["Ticker"] if str(t).strip()}
+                if _hdf_ai is not None and not _hdf_ai.empty and "Ticker" in _hdf_ai.columns
+                else set())
+            for _bt in sorted(_held_ai):
+                _er_ai = _te_ai.episode_thesis(_bt, _tdf, _ep_sh_ai.get(_bt))
+                _thesis_episode_by_ticker[_bt] = _er_ai
+                # Thesis text + premortem come from the episode's thesis BUY; the
+                # date and entry price always from the TRUE latest BUY of the current
+                # episode (Red Team Phase 2 design: an accurate position age, which
+                # may be a different row than the thesis one). TJDate C3b: ET dates
+                # (the UTC [:10] slice dated a fill after ~19:00 ET one day late);
+                # absent when unreadable, so the save paths fall back to ET today
+                # and the age reads None.
+                if _er_ai["status"] == "ok":
+                    _thesis_by_ticker[_bt] = _er_ai["thesis"]
+                    if _er_ai["premortem"]:
+                        _premortem_by_ticker[_bt] = _er_ai["premortem"]
+                _bt_d, _bt_px = _er_ai["latest_buy_date"], _er_ai["latest_buy_price"]
+                if _bt_d is not None:
+                    _trade_date_by_ticker[_bt]  = _bt_d.isoformat()
+                    _entry_price_by_ticker[_bt] = _bt_px
 
     # All open positions
     _open_tickers = set()
     if "holdings_df" in st.session_state and not st.session_state.holdings_df.empty:
         _open_tickers = set(st.session_state.holdings_df["Ticker"].astype(str).str.upper())
 
-    # Build review lookup: ticker → most recent review row
+    # Build review lookup: ticker → most recent review row.
+    # N1 C2b (rule C): built from the reviews scoped to the CURRENT holding, so an
+    # old position's verdict never reads as the re-bought name's. `_thesis_reviews_df`
+    # itself stays RAW: the duplicate-review guards below (same_review_today) must see
+    # every row, scoped or not. None scope = unscoped.
+    try:
+        _ai_scope = _te_ai.review_scope(
+            st.session_state.get("trades_df"), st.session_state.get("holdings_df"))
+        _reviews_scoped_ai = thesis_review_status.scope_to_holding(
+            _thesis_reviews_df, _ai_scope)
+    except Exception:
+        _reviews_scoped_ai = _thesis_reviews_df
     _review_by_ticker: dict = {}
-    if _thesis_reviews_df is not None and not _thesis_reviews_df.empty:
-        for _, _rv in _thesis_reviews_df.iterrows():
+    if _reviews_scoped_ai is not None and not _reviews_scoped_ai.empty:
+        for _, _rv in _reviews_scoped_ai.iterrows():
             _t = str(_rv["ticker"]).upper()
             if _t not in _review_by_ticker:
                 _review_by_ticker[_t] = _rv
@@ -51664,7 +51781,39 @@ elif page == "🧠 AI Insights":
 
                     if not _thesis:
                         # ── No thesis — show Set Thesis form ─────────────────────
-                        st.caption("No investment thesis on record for this position. Set one below so the AI can review it weekly.")
+                        _ep_ai = _thesis_episode_by_ticker.get(_ticker)
+                        if _ep_ai is None:
+                            _ep_ai = {}   # no journal frame this session: the generic line
+                        if _ep_ai.get("status") == "unknown":
+                            st.caption(
+                                "Couldn't check which thesis belongs to this holding (the "
+                                "trade journal doesn't show when it was opened), so no "
+                                "thesis is used for the review. Set one below if needed."
+                            )
+                            # N1 C2b: the latest saved review is still shown, read-only and
+                            # labelled, since we can't tell which position it was written for.
+                            if _rv is not None:
+                                _rv_day = _stamp_et_date(_rev_at) if _rev_at else ""
+                                st.caption(
+                                    f"{_te_ai.UNKNOWN_REVIEW_PREFIX}: {_status}"
+                                    + (f" · reviewed {_rv_day}" if _rv_day else ""))
+                                if _summary:
+                                    st.markdown(_summary)
+                        elif _ep_ai.get("prior"):
+                            st.caption(
+                                "No thesis for this holding ("
+                                + _te_ai.prior_clause(_ep_ai["prior"])
+                                + "), so the AI is not reviewing it against that one. "
+                                "Set a new one below so the AI can review it weekly."
+                            )
+                        else:
+                            st.caption("No investment thesis on record for this position. Set one below so the AI can review it weekly.")
+                        # N1 C2b: no open position in the journal for a held name -> the
+                        # save would attach to the CLOSED position's buy (update_user_thesis
+                        # writes to the most recent BUY), so no Save here: log the buy first.
+                        if not _te_ai.save_allowed(_ep_ai):
+                            st.info(_te_ai.SAVE_BLOCKED_NOTE)
+                            continue
                         _set_val = st.text_area(
                             "Investment thesis",
                             value="",

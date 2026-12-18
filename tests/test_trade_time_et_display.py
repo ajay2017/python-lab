@@ -161,7 +161,11 @@ def test_c3b_db_write_site_now_uses_the_et_date():
     # Was out of C3's scope; C3b (feeds thesis_reviews.trade_date) moved it to
     # the ET date. The full pin is tests/test_tjdate_c3b_dates.py.
     assert '_trade_date_by_ticker[_bt]  = str(_brow.get("traded_at", ""))[:10]' not in _APP
-    assert '_bt_d = trade_time.et_trade_date(_brow.get("traded_at"))' in _APP
+    # N1 C2 (2026-12-18): the date now comes from thesis_episode's latest BUY of the
+    # current holding, whose `_d` column is trade_time.et_trade_date (pinned below).
+    assert '_bt_d, _bt_px = _er_ai["latest_buy_date"], _er_ai["latest_buy_price"]' in _APP
+    _te = (Path(__file__).resolve().parent.parent / "stock_analyzer" / "thesis_episode.py").read_text(encoding="utf-8")
+    assert 'rows["_d"] = [_tt.et_trade_date(v) for v in rows["traded_at"]]' in _te
 
 
 def test_opening_window_pattern_skips_placeholder_anchors():

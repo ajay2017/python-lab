@@ -124,7 +124,18 @@ REASON_NOT_HELD = (
 # that never happened.
 REASON_NO_BUY = "No buy on record for this ticker."
 REASON_NO_THESIS = "No thesis saved for this ticker's most recent buy."
+# N1 C2b: a held name whose current holding episode couldn't be placed in the journal
+# (so no thesis is used), as opposed to "checked, none saved".
+REASON_THESIS_UNCHECKED = (
+    "Couldn't check which thesis belongs to this holding (the trade journal "
+    "doesn't place it)."
+)
 REASON_NO_REVIEW = "No thesis review on record for this ticker."
+# N1 C2b: saved reviews exist for this ticker but every one was written for an
+# EARLIER position (a full exit since), so none is shown as this holding's.
+REASON_NO_REVIEW_THIS_HOLDING = (
+    "No thesis review for this holding; the saved ones were for an earlier position."
+)
 REASON_REVIEW_OFFLINE = "Thesis review data unavailable — data offline"
 REASON_EROSION_NOT_SCORED = (
     "Erosion not computed today — open the Red Team tab (🧠 AI Insights) "
@@ -184,6 +195,8 @@ def _assemble_header(ticker: str, position_row: "dict | None",
 def _assemble_thesis(trade_row: "dict | None") -> dict:
     if not trade_row:
         return _unavailable(REASON_NO_BUY)
+    if trade_row.get("thesis_unchecked"):
+        return _unavailable(REASON_THESIS_UNCHECKED)
     text = trade_row.get("user_thesis")
     if not text or not str(text).strip():
         return _unavailable(REASON_NO_THESIS)
@@ -196,7 +209,8 @@ def _assemble_thesis(trade_row: "dict | None") -> dict:
     }
 
 
-def _assemble_f1_review(thesis_review_row: "dict | None") -> dict:
+def _assemble_f1_review(thesis_review_row: "dict | None",
+                        earlier_only: bool = False) -> dict:
     # Three-state contract, deliberately NOT collapsed (CLAUDE.md offline-
     # sentinel rule), mirroring _assemble_analyst_coverage exactly: None =
     # load failed/offline, {} = checked, zero rows (no review yet for this
@@ -204,7 +218,8 @@ def _assemble_f1_review(thesis_review_row: "dict | None") -> dict:
     if thesis_review_row is None:
         return _unavailable(REASON_REVIEW_OFFLINE)
     if not thesis_review_row:
-        return _unavailable(REASON_NO_REVIEW)
+        return _unavailable(REASON_NO_REVIEW_THIS_HOLDING if earlier_only
+                            else REASON_NO_REVIEW)
     return {
         "available":    True,
         "status":       thesis_review_row.get("status"),
@@ -301,6 +316,8 @@ def _assemble_analyst_coverage(analyst_row: "dict | None") -> dict:
 def _assemble_pre_mortem(trade_row: "dict | None") -> dict:
     if not trade_row:
         return _unavailable(REASON_NO_BUY)
+    if trade_row.get("thesis_unchecked"):
+        return _unavailable(REASON_THESIS_UNCHECKED)
     case_against = trade_row.get("premortem_case_against")
     commitment = trade_row.get("premortem_commitment")
     has_case = isinstance(case_against, list) and len(case_against) > 0
@@ -329,6 +346,7 @@ def assemble_thesis_card(
     debate_row: "dict | None" = None,
     analyst_row: "dict | None" = None,
     portfolio_loaded: bool = True,
+    earlier_only: bool = False,
 ) -> dict:
     """Pure function of already-fetched data -> a render-ready structure for
     the 🧵 Thesis card. Never raises, never recomputes a score/verdict.
@@ -356,6 +374,9 @@ def assemble_thesis_card(
     `portfolio_loaded`: whether _port_df_enriched has been built this
         session at all (True even if this specific ticker isn't in it) —
         lets the header distinguish "cold session" from "not held".
+    `earlier_only`: (N1 C2b) True when saved reviews exist for this ticker but all
+        were for an earlier position, so `thesis_review_row` is {} for that reason;
+        only changes the wording of the "no review" reason.
 
     Returns a dict with 7 keys — "header" plus the 6 body sections — each
     either `{"available": True, ...tagged content...}` or
@@ -365,7 +386,7 @@ def assemble_thesis_card(
         "ticker":           ticker,
         "header":           _assemble_header(ticker, position_row, portfolio_loaded),
         "thesis":           _assemble_thesis(trade_row),
-        "f1_review":        _assemble_f1_review(thesis_review_row),
+        "f1_review":        _assemble_f1_review(thesis_review_row, earlier_only),
         "red_team":         _assemble_red_team(erosion),
         "debate":           _assemble_debate(debate_row),
         "analyst_coverage": _assemble_analyst_coverage(analyst_row),
