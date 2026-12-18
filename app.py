@@ -102,6 +102,7 @@ from stock_analyzer import risk_window
 from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
+from stock_analyzer import cluster_watch   # N1 C6: the largest correlated group, read for the Home Notices line
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
@@ -6191,7 +6192,7 @@ with st.container(key=home_dock.DOCK_KEY):
                 with st.container(height=home_dock.DOCK_PANE_HEIGHT_PX, border=False):
                     # ── Notices summary (Home redesign P1, docs/plans/home-redesign.md's
                     # 2026-10-06 "P1 + P2 designed" section) — the Needs-a-look line,
-                    # built from what this tab's own 18 fill sites actually render this
+                    # built from what this tab's own 19 fill sites actually render this
                     # run. A LOCAL list in Home (not session_state — a single-render
                     # accumulator, never meant to persist or grow across reruns) feeds
                     # it. Declared before the tab's first placeholder so it renders
@@ -6229,6 +6230,7 @@ with st.container(key=home_dock.DOCK_KEY):
                     _alert_ph_scorewithheld = st.empty()   # score-withheld holdings (no fundamentals)
                     _alert_ph_outage     = st.empty()   # full-book data outage + retry
                     _alert_ph_leverage   = st.empty()   # margin/leverage awareness caption
+                    _alert_ph_cluster    = st.empty()   # N1 C6: the largest correlated group (awareness only)
                     _alert_ph_pnldq      = st.empty()   # Today's P&L data-quality cluster
                     _alert_ph_crossasset = st.empty()   # cross-asset macro stress / offline
                     _alert_ph_debrief    = st.empty()   # Evening Debrief build failure
@@ -6911,7 +6913,7 @@ if page == "🏠 Home":
     # (`_notices_summary_ph`, at the top of the dock's Notices tab) is declared
     # in the module-level dock above. A LOCAL list (not session_state — this is
     # a single-render accumulator, never meant to persist or grow across reruns)
-    # feeds the one-line summary, built from what the Notices tab's own 18 fill
+    # feeds the one-line summary, built from what the Notices tab's own 19 fill
     # sites actually render this run.
     _home_notices: list[tuple[str, str]] = []
 
@@ -6962,7 +6964,7 @@ if page == "🏠 Home":
             st.session_state["_home_dock_digest"] = None
         _stamp_coord(["_home_dock_digest"])
 
-    # The ⚠️ Notices tab's 18 `_alert_ph_*` placeholders are declared in the
+    # The ⚠️ Notices tab's 19 `_alert_ph_*` placeholders are declared in the
     # module-level dock above (see the comment there for why they are declared
     # ahead of Home's code and what is deliberately NOT routed to them).
 
@@ -10566,6 +10568,30 @@ if page == "🏠 Home":
                 f"📐 Leveraged {_lev_h['ratio']:.2f}× — {_lev_debit} of margin debit against "
                 f"{_lev_net} of capital. Awareness only; this never changes a recommendation."
             )
+
+    # N1 C6: the largest correlated group, one awareness line on EVERY Home render
+    # (a measured group, "none", "not applicable" or "couldn't be measured": the
+    # state is never collapsed into "no group"). It reads the SAME matrix / coverage
+    # / unchecked list the hit and miss memo paths both converged on above, and the
+    # weights from this render's port_df. Plain caption: no HTML, no colour, and no
+    # comparison against a constant here (the pure module decides the wording).
+    try:
+        _cl_weights = dict(zip(port_df["Ticker"], port_df["Weight (%)"]))   # same as the G-25 read above
+    except Exception:
+        _cl_weights = None   # unknown weights: the read says the combined weight couldn't be read
+    _cl_read = cluster_watch.largest_cluster_read(corr_df, _cl_weights, _corr_cov, _corr_unchecked)
+    _cl_text = cluster_watch.cluster_read_text(_cl_read)
+    with _alert_ph_cluster.container():
+        st.caption(_cl_text)
+        # Same nav pattern as the other Home "→ Intelligence" buttons: _pending_page,
+        # never nav_page directly.
+        if st.button("→ 🧩 Intelligence · 🕸️ Correlation Clusters", key="_cluster_watch_nav_btn",
+                     type="tertiary"):
+            st.session_state["_pending_page"] = "🧩 Intelligence"
+            st.rerun()
+    # Unconditional on purpose (owner Q1 2026-12-18, F-348): the largest-group
+    # line is a daily readout, not an alert, so it always counts as one caption note.
+    _home_notice("cluster", "caption")
 
     # I7: these five data-integrity warnings are independent, so any combination
     # can fire at once — five stacked multi-sentence captions between the KPI row
@@ -24334,9 +24360,9 @@ elif page == "🧩 Intelligence":
                         st.info(_pi_msg)
 
                 st.caption(
-                    "To reduce clustered co-movement risk, the highest-leverage move is "
-                    "usually trimming within your biggest cluster — composite score decides "
-                    "**which** name, not correlation alone."
+                    "Holdings in the same cluster tend to move together, so the biggest "
+                    "cluster carries most of the shared swing. The app sets no limit on "
+                    "groups; this is awareness only."
                 )
                 for _pi_n in _pi_view["notes"]:
                     st.caption(_pi_n)   # partial: the left-out holding(s), named once
@@ -51008,7 +51034,7 @@ Under the cash figures, a **🧪 Net capital check** line shows your net capital
 
 Once set, the page shows **Total Account Value** (equity + net cash), **Cash %**, and **true concentration** — each holding as a % of your *whole account*, not just your invested stocks (so a name looks as big as it really is relative to all your money).
 
-**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately as awareness (never a gate):** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner — pure awareness, never a gate; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension is something you **monitor**, not something that forces a trim.
+**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately as awareness (never a gate):** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner — pure awareness, never a gate; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension is something you **monitor**, not something that forces a trim. **Groups that move together aren't capped either:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the largest group of your holdings whose prices move closely together, their combined weight and the shortest price history among them. It is awareness only; when it can't measure, it says so rather than claiming no group exists.
 
 **2. Set a baseline + log deposits/withdrawals (to see real growth).**
 Under **Growth & Contributions**, set a **baseline** (your contributed capital — default = today's total, which tracks growth from today; or enter your lifetime net deposits for all-time gain). Then log **deposits** and **withdrawals** as they happen. The app computes:

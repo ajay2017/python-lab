@@ -1845,6 +1845,11 @@ _GATE_FILES = {
     # N1 C3 (2026-12-18, LoginThrottle): decides when the password form delays or locks
     # (per client IP + overall cap); a wrong call opens brute force or locks the owner out.
     "stock_analyzer/login_throttle.py",
+    # N1 C6 (2026-12-18, ClusterWeightUncapped step 2, F-348): decides what the 🏠 Home
+    # largest-correlated-group line says (measured / none / unmeasured, combined weight or
+    # unreadable); the owner's 35% override rule reads it, so a false "none" or an
+    # understated weight could let an override buy break that rule.
+    "stock_analyzer/cluster_watch.py",
 }
 
 

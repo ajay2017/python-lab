@@ -4,13 +4,13 @@ notices summary at the top of the Home dock's Notices tab) and its wiring into a
 Two halves:
 1. `summarize_notices` / `notices_headline` pure-logic boundaries — empty
    input, tier merge, unknown-tier/source handling, deterministic ordering,
-   a simulated 18-source "busy day" (the logic-level stand-in for a
+   a simulated 19-source "busy day" (the logic-level stand-in for a
    multi-banner day that can't be forced to happen live), and a quiet day
    with only caption-tier entries (D4 — this must still produce a non-`None`
    muted result, never a blank page).
 2. AST-based wiring tests on app.py, same pattern as
    tests/test_act_today_view.py's split_defensive guards — every one of the
-   18 `_alert_ph_*` placeholders has a matching `_home_notice()` call
+   19 `_alert_ph_*` placeholders has a matching `_home_notice()` call
    reachable from its fill site, the 5 blocks that run on every render never
    call it as a bare top-level statement (it must be nested inside an If/For,
    or it would manufacture a false daily notice), the summary placeholder is
@@ -109,10 +109,10 @@ def test_deterministic_ordering_is_source_order_position_not_call_order_or_alpha
     ]
 
 
-def test_busy_day_all_18_sources_exact_named_and_n_notes_split():
+def test_busy_day_all_19_sources_exact_named_and_n_notes_split():
     # One realistic mixed-tier entry per source, covering every id in
     # SOURCE_ORDER -- the logic-level stand-in for a day where every one of
-    # the 18 Notices-tab fill sites fires at once, which can't be forced
+    # the 19 Notices-tab fill sites fires at once, which can't be forced
     # to happen live.
     tiers_by_source = {
         "dayshock":      "error",
@@ -130,6 +130,7 @@ def test_busy_day_all_18_sources_exact_named_and_n_notes_split():
         "scorewithheld": "info",
         "outage":        "error",
         "leverage":      "caption",
+        "cluster":       "caption",
         "pnldq":         "warning",
         "crossasset":    "info",
         "debrief":       "error",
@@ -140,7 +141,7 @@ def test_busy_day_all_18_sources_exact_named_and_n_notes_split():
 
     expected_errors   = ["dayshock", "systrust", "outage", "debrief"]
     expected_warnings = ["xcheck", "split", "structural", "stopbasis", "thesis", "stale", "dropped", "pnldq"]
-    expected_notes    = ["drift", "journalmatch", "heldload", "scorewithheld", "leverage", "crossasset"]
+    expected_notes    = ["drift", "journalmatch", "heldload", "scorewithheld", "leverage", "cluster", "crossasset"]
 
     assert summary["tier"] == "error"
     assert summary["named"] == [SOURCE_LABELS[s] for s in expected_errors] + \
@@ -170,10 +171,30 @@ def test_quiet_day_only_caption_tier_still_produces_non_none_muted_result():
     assert "1 note" in headline
 
 
+def test_cluster_source_sits_right_after_leverage_with_its_label():
+    order = list(SOURCE_ORDER)
+    assert order[order.index("leverage") + 1] == "cluster"
+    assert SOURCE_LABELS["cluster"] == "Correlated group"
+    assert len(order) == 19 and set(order) == set(SOURCE_LABELS)
+
+
+def test_cluster_caption_tier_never_counts_as_needs_a_look():
+    # The 🕸 line is awareness only: at caption tier it is a note, never a name
+    # in the "Needs a look" list, and alone it never raises the summary tier.
+    summary = summarize_notices([("cluster", "caption")])
+    assert summary["tier"] == "info"
+    assert summary["named"] == []
+    assert summary["n_notes"] == 1
+    assert SOURCE_LABELS["cluster"] not in notices_headline(summary)
+    both = summarize_notices([("cluster", "caption"), ("leverage", "caption"), ("outage", "error")])
+    assert SOURCE_LABELS["cluster"] not in both["named"]
+    assert both["n_notes"] == 2
+
+
 # ── AST-based wiring tests on app.py ─────────────────────────────────────────
 #
 # Determined by reading app.py directly (not the plan doc's own estimate,
-# which may have drifted): of the 18 `with _alert_ph_X.container():` blocks,
+# which may have drifted): of the 19 `with _alert_ph_X.container():` blocks,
 # these 5 execute on EVERY Home render regardless of whether their condition
 # actually fires -- the real conditional lives one level deeper, inside an
 # If/For. An unguarded `_home_notice()` call directly in one of these blocks'
@@ -211,7 +232,7 @@ def _placeholder_source_ids(tree: ast.Module) -> list[str]:
     return ids
 
 
-def test_app_py_declares_exactly_the_18_expected_placeholders():
+def test_app_py_declares_exactly_the_19_expected_placeholders():
     # Sanity check that this test file's own expectations (SOURCE_ORDER)
     # haven't drifted from the real app.py placeholder set.
     tree = _parse_app_py()

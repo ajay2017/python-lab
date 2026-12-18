@@ -1,7 +1,7 @@
 """Home's "⚠️ Alerts" expander — a one-line notices summary (P1 of the Home
 redesign, docs/plans/home-redesign.md's 2026-10-06 "P1 + P2 designed" section).
 
-Pure, no Streamlit/DB/network. Records what each of the 18 existing Alerts-
+Pure, no Streamlit/DB/network. Records what each of the 19 existing Alerts-
 expander fill sites actually rendered (never a second opinion on severity,
 never a new cache read) and rolls that up into one plain-text line that can
 sit above the still-collapsed expander.
@@ -18,13 +18,13 @@ wording when this returns `None`.
 
 from __future__ import annotations
 
-# Declaration order of the 18 `_alert_ph_*` placeholders inside Home's
+# Declaration order of the 19 `_alert_ph_*` placeholders inside Home's
 # "⚠️ Alerts" expander (app.py). Drives `named`'s tie-break ordering —
 # NOT call order, NOT alphabetical.
 SOURCE_ORDER = (
     "dayshock", "xcheck", "split", "structural", "drift", "journalmatch", "stopbasis",
     "thesis", "systrust", "heldload", "stale", "dropped", "scorewithheld", "outage",
-    "leverage", "pnldq", "crossasset", "debrief",
+    "leverage", "cluster", "pnldq", "crossasset", "debrief",
 )
 
 SOURCE_LABELS = {
@@ -43,6 +43,7 @@ SOURCE_LABELS = {
     "scorewithheld": "Score withheld",
     "outage":        "Data outage",
     "leverage":      "Leverage",
+    "cluster":       "Correlated group",
     "pnldq":         "Today's P&L data",
     "crossasset":    "Cross-asset",
     "debrief":       "Evening Debrief",

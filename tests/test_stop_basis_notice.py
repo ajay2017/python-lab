@@ -458,7 +458,7 @@ def test_home_notices_has_stopbasis_right_after_journalmatch():
     order = list(hn.SOURCE_ORDER)
     assert order[order.index("journalmatch") + 1] == "stopbasis"
     assert hn.SOURCE_LABELS["stopbasis"] == "Stop basis"
-    assert len(order) == 18 and set(order) == set(hn.SOURCE_LABELS)
+    assert len(order) == 19 and set(order) == set(hn.SOURCE_LABELS)
 
 
 def test_the_new_module_is_a_gate_file():
