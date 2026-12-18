@@ -74,13 +74,30 @@ def rec_subject_need(rec) -> tuple:
     return (_norm(subject), act_sell_cover.valid_need(rec.get("trim_shares")))
 
 
-def _dropped_beta_note(s: str) -> str:
+def _dropped_beta_note(s: str, need=None, other_need=None) -> str:
+    """Home's note for a dropped beta card. W1 C2: a dropped card that sizes 0 shares is not
+    "covered ... one sale, not two"; it says it sizes no trim (see `_annotate_beta`)."""
+    if need == 0 and other_need == 0:
+        return (f"🔧 Neither the beta card nor the single-name size-limit card sizes a trade "
+                f"on {s} today.")
+    if need == 0:
+        return (f"🔧 The beta card sizes no trim on {s} today; the single-name size-limit "
+                f"trim is the one to follow. The beta card returns if beta is still high "
+                f"after that sale.")
     return (f"🔧 The beta card's trim on {s} is covered by the single-name size-limit "
             f"card: one sale, not two. The beta card returns if beta is still high "
             f"after that sale.")
 
 
-def _dropped_ceiling_note(s: str) -> str:
+def _dropped_ceiling_note(s: str, need=None, other_need=None) -> str:
+    """Home's note for a dropped single-name card; see `_dropped_beta_note`."""
+    if need == 0 and other_need == 0:
+        return (f"🔧 Neither the beta card nor the single-name size-limit card sizes a trade "
+                f"on {s} today.")
+    if need == 0:
+        return (f"🔧 The single-name size-limit card sizes no trim on {s} today; the beta "
+                f"card's trim is the one to follow. The size-limit card returns if {s} is "
+                f"still over the limit after that sale.")
     return (f"🔧 The single-name size-limit trim on {s} is covered by the beta card's "
             f"larger trim: one sale, not two. The size-limit card returns if {s} is "
             f"still over the limit after that sale.")
@@ -141,10 +158,12 @@ def settle_same_name(cards) -> dict:
             mark[ci] = _unknown_line(subject, "beta")
         elif drop_beta:
             drop.add(bi)
-            notes.append(_dropped_beta_note(subject))
+            notes.append(_dropped_beta_note(subject, rec_subject_need(card_list[bi])[1],
+                                            rec_subject_need(card_list[ci])[1]))
         else:
             drop.add(ci)
-            notes.append(_dropped_ceiling_note(subject))
+            notes.append(_dropped_ceiling_note(subject, rec_subject_need(card_list[ci])[1],
+                                               rec_subject_need(card_list[bi])[1]))
             # R4 C7 (EarnCardDroppedUnderCover sibling): the dropped ceiling card's earnings
             # note rides on the kept beta card (it renders there already), prefixed with its
             # subject because the beta card lists several names, once: never over a note the
@@ -166,13 +185,32 @@ def settle_same_name(cards) -> dict:
     return {"cards": out, "notes": notes}
 
 
-def _annotate_beta(s: str) -> str:
+def _annotate_beta(s: str, need=None, other_need=None) -> str:
+    """The note on the beta card that Home's settle would drop. W1 C2 (SameNameNoteWording
+    leg b): `need` 0 = this card sizes no trade, so "one sale, not two: follow the larger one"
+    would be false; it says so and points at the other trim (or, when that sizes no trade
+    either, says neither does)."""
+    if need == 0 and other_need == 0:
+        return (f"🔧 Neither the beta card nor the single-name size-limit card sizes a trade "
+                f"on {s} today.")
+    if need == 0:
+        return (f"🔧 The beta card sizes no trim on {s} today; the single-name size-limit "
+                f"trim is the one to follow. This beta card applies afterwards only if beta "
+                f"is still high.")
     return (f"🔧 The beta card's trim on {s} and the single-name size-limit trim are one "
             f"sale, not two: follow the larger one (the size-limit trim). This beta card "
             f"applies afterwards only if beta is still high.")
 
 
-def _annotate_ceiling(s: str) -> str:
+def _annotate_ceiling(s: str, need=None, other_need=None) -> str:
+    """The note on the single-name card that Home's settle would drop; see `_annotate_beta`."""
+    if need == 0 and other_need == 0:
+        return (f"🔧 Neither the beta card nor the single-name size-limit card sizes a trade "
+                f"on {s} today.")
+    if need == 0:
+        return (f"🔧 The single-name size-limit card sizes no trim on {s} today; the beta "
+                f"card's trim is the one to follow. This size-limit card applies afterwards "
+                f"only if {s} is still over the limit.")
     return (f"🔧 The single-name size-limit trim on {s} and the beta card's trim are one "
             f"sale, not two: follow the larger one (the beta trim). This size-limit card "
             f"applies afterwards only if {s} is still over the limit.")
@@ -191,10 +229,12 @@ def same_name_annotations(recs) -> dict:
         if drop_beta is None:
             out[bi] = _unknown_line(subject, "single-name size-limit")
             out[ci] = _unknown_line(subject, "beta")
-        elif drop_beta:
-            out[bi] = _annotate_beta(subject)
         else:
-            out[ci] = _annotate_ceiling(subject)
+            b, c = rec_subject_need(rec_list[bi])[1], rec_subject_need(rec_list[ci])[1]
+            if drop_beta:
+                out[bi] = _annotate_beta(subject, b, c)
+            else:
+                out[ci] = _annotate_ceiling(subject, c, b)
     return out
 
 
@@ -216,7 +256,8 @@ def risk_analysis_beta_line(subject, sell_cover, need) -> dict:
     if sell_cover is None:
         return {"state": "unverified", "tier": "caption",
                 "text": act_sell_mention.unverified_caption("risk", t)}
-    state = act_sell_cover.cover_state(act_sell_cover.cover_for(sell_cover, t), need)
+    entry = act_sell_cover.cover_for(sell_cover, t)
+    state = act_sell_cover.cover_state(entry, need)
     if state == act_sell_cover.STATE_COVERED:
         return {"state": "brief_owns", "tier": "info",
                 "text": (f"{t} already has a sell in today's Act Today call (🏠 Home). "
@@ -226,5 +267,5 @@ def risk_analysis_beta_line(subject, sell_cover, need) -> dict:
     if state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
         return {"state": state, "tier": "info",
                 "text": act_sell_cover.cover_note(
-                    state, t, "beta trim", tail=tuneup_cover._BETA_AFTER)}
+                    state, t, "beta trim", tail=tuneup_cover._BETA_AFTER, entry=entry)}
     return {"state": "show", "tier": None, "text": None}

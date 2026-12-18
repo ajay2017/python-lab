@@ -137,7 +137,9 @@ def test_deterioration_trim_covers_its_structured_count():
 
 def test_risk_off_derisk_is_never_a_full_cover_even_with_a_count():
     # owner Q2: its smallest sale is zero ("or tighten the stop")
-    assert asc.item_covers(_act("risk_off_derisk", trim_shares=50)) == {"AAA": cov(None)}
+    # W1 C2: the entry also carries a `risk_off` label (wording only); the state is unchanged
+    assert asc.item_covers(_act("risk_off_derisk", trim_shares=50)) == {
+        "AAA": {**cov(None), "risk_off": True}}
     assert asc.cover_state(asc.item_covers(_act("risk_off_derisk"))["AAA"], 3) == "unknown"
     assert asc.cover_state(asc.item_covers(_act("risk_off_derisk"))["AAA"], 0) == "covered"
 
@@ -200,7 +202,7 @@ def test_a_sized_plus_an_unsized_sell_is_the_sized_count():
 
 def test_unsized_only_is_unknown_and_tickers_are_uppercased_and_separate():
     s = asc.sell_cover_summary([_act("risk_off_derisk", "aaa"), _act("stop_breach", "bbb")], None)
-    assert s == {"AAA": cov(None), "BBB": EXIT}
+    assert s == {"AAA": {**cov(None), "risk_off": True}, "BBB": EXIT}
 
 
 def test_summary_inputs_none_and_garbage():

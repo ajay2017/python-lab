@@ -423,8 +423,9 @@ def _card_label(item: dict, source: str) -> str:
         elif atype == "TIGHTEN_ONLY":
             suffix = "tighten stop"
         elif head.startswith("earnings "):
-            # "earnings in 2d (2026-10-17), weight 5.0%" -> "earnings in 2d"
-            suffix = head.split(" (", 1)[0]
+            # "earnings in 2d (2026-10-17), weight 5.0%" -> "earnings in 2d"; a day-ahead
+            # headline has no ISO date: "earnings in 3d: reports before Monday's (Dec 21) open, ..."
+            suffix = head.split(" (", 1)[0].split(":", 1)[0]
         elif atype == "WATCH":
             suffix = "WATCH"
     return f"{prefix} · {suffix}" if suffix else prefix

@@ -619,9 +619,9 @@ _FRED_MAP: dict[str, dict] = {
         "limit": 6,
     },
     "FOMC Rate Decision": {
-        "series": "FEDFUNDS",        # Effective Fed Funds Rate (level)
+        "series": "FEDFUNDS",        # Effective Fed Funds Rate (level), a MONTHLY AVERAGE: it never contains the decision
         "transform": "level",
-        "label": "Fed Funds Rate",
+        "label": "Fed Funds (monthly avg, effective)",   # FomcActualIsMonthlyAvg: must not read as the decision's result
         "unit": "%",
         "limit": 6,
     },

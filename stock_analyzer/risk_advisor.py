@@ -16,9 +16,11 @@ from stock_analyzer import beta_trim_size as _beta_trim_size
 from stock_analyzer import concentration_recs as _concentration_recs
 from stock_analyzer.constants import (
     BETA_TRIM_MAX_FRACTION,
+    COMPOSITE_HOLD,
     DEFENSIVE_DIVERSIFIER_MIN_PCT,
     DEFENSIVE_DIVERSIFIER_MAX_PCT,
     DRAWDOWN_CONTRIB_MAX,
+    HELD_TRAIL_ATR_MULT,
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
     PORTFOLIO_BETA_TARGET,
@@ -32,6 +34,7 @@ from stock_analyzer.constants import (
     SHARPE_HIGH_RISK_MAX,
     SHARPE_MEDIUM_RISK_MAX,
     SHARPE_STRONG_MIN,
+    STOP_TIGHTEN_ATR_MULT,
     TAIL_RATIO_ACTION_MIN,
     TAIL_RATIO_HIGH_MIN,
 )
@@ -303,10 +306,22 @@ def build_risk_advisor_recommendations(
             # some were and the rest sit at or below it -> both reasons; none is above
             # the book's beta -> the "no name lowers it" line; no beta data at all -> "".
             # B2 C2: the pick's own sale would change nothing at 2 dp -> the no-change line.
+            # W1 C2 (BetaTrimBoughtTodayWording): when a higher-ranked name was skipped because
+            # it was bought today, the pick is the largest excess beta only AMONG the names not
+            # bought today, and both lines below say so.
+            _skipped_nm = ", ".join(f"**{_x['ticker']}**" for _x in beta_trim_excluded_recent)
+            _skip_plural = len(beta_trim_excluded_recent) > 1
+            _excess_scope = ("by weight among names not bought today"
+                             if beta_trim_excluded_recent else "by weight")
             if _noop_ticker is not None:
                 _no_trim_text = (
-                    f"Trimming **{_noop_ticker}** (the largest excess beta by weight) moves "
+                    f"Trimming **{_noop_ticker}** (the largest excess beta {_excess_scope}) moves "
                     "portfolio beta by less than 0.01, so no trim is suggested. "
+                ) + (
+                    f"{_skipped_nm} {'rank higher on that measure but were' if _skip_plural else 'ranks higher on that measure but was'} "
+                    f"bought today — giving {'them' if _skip_plural else 'it'} a day to settle "
+                    "before suggesting a trim; check back tomorrow. "
+                    if beta_trim_excluded_recent else ""
                 )
             elif beta_trim_excluded_recent and _n_below_book == 0:
                 _no_trim_text = (
@@ -360,7 +375,11 @@ def build_risk_advisor_recommendations(
                 # (or sub-share) keeps the flat "N%" of the cap constant
                 _priced_capped = (not _to_target) and _sold_dollars is not None
                 _capped_label = sell_pct_label(_tf) if _priced_capped else f"{round(_cap_f * 100)}%"
+                # W1 C2 (SubShareBetaTrimOvershoot): a capped trim that names 0 whole shares
+                # (the position is a share or less, so the cap is under one whole share) says so
                 _capped_paren = (f"({_beta_trim_shares} sh, ≈${_trim_dollar:,.0f})" if _priced_capped
+                                 else f"(≈${_trim_dollar:,.0f}, under one whole share)"
+                                 if (not _to_target and _beta_trim_shares == 0)
                                  else f"(≈${_trim_dollar:,.0f})")
                 # a capped trim whose rounded beta reads at/below the target while the true
                 # one is still above it must say "just above", never show a reached target
@@ -368,6 +387,10 @@ def build_risk_advisor_recommendations(
                     beta, _book_frac, _tb_raw, _new_beta, target)
                 _beta_after_txt = (f"just above {target:.1f}" if _just_above
                                    else f"{_new_beta:.2f}")
+                # a capped trim whose shown beta is already at or below the target (a sub-share
+                # position is sized by weight, so the cap can overshoot it) has nothing further
+                # to trim: no "Trimming further ... would reach the target" line
+                _shown_at_target = (not _to_target) and not _just_above and _new_beta <= target
                 # the "Trimming further" total, in the whole shares that reach the target
                 # R4 C1 (#9): whole shares round UP, so the count can exceed what is held
                 # (10.4 sh needing 10.3 -> 11): then quote the whole position, never more.
@@ -415,6 +438,7 @@ def build_risk_advisor_recommendations(
                 _capped_paren = ""
                 _to_target = False
                 _just_above = False
+                _shown_at_target = False
                 _beta_after_txt = ""
                 _further_txt = ""
                 _beta_trim_shares = None
@@ -447,8 +471,10 @@ def build_risk_advisor_recommendations(
                     # outside the attribution top 3 above: say which name and why.
                     f" The trim falls on **{trim_ticker}** (β {trim_row['value']:.2f} · "
                     f"{trim_row['weight']:.1f}% of portfolio), outside that top three, because it "
-                    "has the largest weight × (its beta − your portfolio's beta) among holdings "
-                    "above your portfolio's beta."
+                    "has the largest weight × (its beta − your portfolio's beta) among "
+                    + ("names not bought today that sit above your portfolio's beta."
+                       if beta_trim_excluded_recent else
+                       "holdings above your portfolio's beta.")
                     if (trim_row is not None
                         and trim_ticker not in [_x["ticker"] for _x in top_beta]) else ""
                 ),
@@ -492,6 +518,9 @@ def build_risk_advisor_recommendations(
                         f"Trimming further into **{trim_ticker}** — selling "
                         f"{_further_txt} in total — would reach the full {target:.1f} "
                         "target on its own. "
+                        if (trim_ticker and not _to_target and _full_trim_dollar is not None
+                            and _full_trim_within_position and not _shown_at_target) else
+                        ""
                         if (trim_ticker and not _to_target and _full_trim_dollar is not None
                             and _full_trim_within_position) else
                         f"Reaching the full {target:.1f} target needs more than "
@@ -600,9 +629,10 @@ def build_risk_advisor_recommendations(
             ),
             "root_tickers": top_drags,
             "recommendation": (
-                "For each Sharpe drag position: if 6-month return is negative AND composite score "
-                "is below 50, trim 40–50%. Redeploy into the highest-scoring name in the same sector "
-                "— maintains sector exposure while improving return per unit of risk. "
+                "For each Sharpe drag position: if 6-month return is negative AND the app rates it "
+                f"Sell or worse (composite score below {COMPOSITE_HOLD}), trim it; the sell "
+                "cards size the sale. New buys go only through 📈 Grow Today, which says when new "
+                "entries are open. "
                 "A position can have a positive absolute return and still be a portfolio drag "
                 "if its volatility contribution exceeds its return contribution."
             ),
@@ -683,17 +713,15 @@ def build_risk_advisor_recommendations(
             ),
             "root_tickers": top_vol,
             "recommendation": (
-                f"Add {DEFENSIVE_DIVERSIFIER_MIN_PCT:.0f}–{DEFENSIVE_DIVERSIFIER_MAX_PCT:.0f}% allocation "
-                "to a lower-volatility sector: Healthcare (XLV ~16% vol), "
-                "Consumer Staples (XLP ~14% vol), or Utilities (XLU ~15% vol). "
-                f"A 10% defensive allocation at 15% vol reduces portfolio volatility by "
-                f"approximately {(ann_vol - ann_vol * 0.88):.1f}–{(ann_vol - ann_vol * 0.85):.1f}% annualised."
+                f"A {DEFENSIVE_DIVERSIFIER_MIN_PCT:.0f}–{DEFENSIVE_DIVERSIFIER_MAX_PCT:.0f}% "
+                "allocation to lower-volatility sectors (Healthcare, Consumer Staples or Utilities) "
+                "is the usual lever. New buys go only through 📈 Grow Today, which says when new "
+                "entries are open."
             ),
             "expected_outcome": (
-                f"A 10% defensive allocation typically reduces portfolio volatility from "
-                f"{ann_vol:.0f}% to ≈{ann_vol - 3:.0f}%. Daily average swing drops "
-                f"from ${daily_1sd:,.0f} to ≈${daily_1sd * 0.85:,.0f} — "
-                "meaningful improvement in day-to-day portfolio stability."
+                "Lower-volatility holdings reduce portfolio volatility; how much depends on the "
+                "names you add and how they move with your book. Today's average daily swing is "
+                f"about ±${daily_1sd:,.0f} (1 standard deviation) at {ann_vol:.0f}% annualised."
             ),
             "institutional_lens": (
                 "High volatility is not inherently bad — it must be compensated by proportionally higher "
@@ -748,8 +776,8 @@ def build_risk_advisor_recommendations(
             "root_tickers": top_dd,
             "recommendation": (
                 "Verify that ratchet stops on deepest-drawdown positions were calibrated correctly. "
-                "If any position drew down more than 25% without triggering a stop, the ATR multiplier "
-                "was too wide. Tighten to ATR × 1.5 (instead of × 2.0) on your highest-drawdown names. "
+                f"Held stops trail at ATR × {HELD_TRAIL_ATR_MULT:g}; on your highest-drawdown names, "
+                f"consider tightening toward ATR × {STOP_TIGHTEN_ATR_MULT:g}. "
                 "For positions currently near their prior lows, re-evaluate whether the thesis still holds."
             ),
             "expected_outcome": (

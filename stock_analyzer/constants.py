@@ -1028,6 +1028,13 @@ PANIC_DAY_SPY_PCT = -1.5
 TRACK_RECORD_MIN_EDGE_PP = 15.0       # smallest app-followed vs deviated BUY win-rate gap (percentage points) worth calling on 🪞 Track Record
 TRACK_RECORD_EDGE_CONFIDENCE = 0.95   # the gap must also pass Fisher's exact test (two-sided) at this confidence before the page gives advice
 
+# 🪞 Track Record (trade_review.build_insights + tiles); owner 2026-12-16: literals named, values unchanged
+TRACK_RECORD_WIN_RATE_STRONG_PCT = 60  # win rate (%) at or above which a Track Record tile reads strong (and the panic-day benefit finding needs)
+TRACK_RECORD_WIN_RATE_WEAK_PCT = 40    # win rate (%) below which a Track Record tile reads weak
+TRACK_RECORD_MIN_JUDGED = 3            # judged trades a Track Record window or tile needs before it shows more than "not enough data"
+TRACK_RECORD_PANIC_MIN_TRADES = 2      # panic-day trades needed before the panic-window finding fires
+TRACK_RECORD_PANIC_PNL_USD = 50        # panic-day net P&L ($, either sign) the panic-window finding needs to fire
+
 # ── News-sentiment compound-score cutoffs (VADER scale, -1 to +1) ────────────
 # These gate where news shows up in the briefing:
 #   compound ≤ NEWS_SENTIMENT_CRITICAL  → critical-news Act Today (held only)
@@ -1282,15 +1289,15 @@ MACRO_OPP_BULL_MOVE      =  1.5   # min sector bull-move for OPPORTUNITY
 MACRO_OPP_WINDOW_DAYS    = 14     # Econ Calendar OPPORTUNITY only when the HIGH event is within this many days
 
 # Post-event Beat / In-Line / Missed bands (macro_playbook._SCENARIO_THRESHOLDS;
-# owner 2026-12-15, PostEventAuto, docs/plans/post-event-auto.md). CPI / GDP / PPI /
-# Retail kept from the old _SCENARIO_THRESHOLDS literals; NFP widened 20 -> 50. A symmetric in-line band around a consensus
+# owner 2026-12-15, PostEventAuto, docs/plans/post-event-auto.md). CPI / GDP kept from
+# the old _SCENARIO_THRESHOLDS literals; NFP widened 20 -> 50. The PPI and Retail Sales bands
+# (0.1 / 0.2 pp) were removed 2026-12-18 (PpiRetailUnreachable): both events are MEDIUM and
+# never reach the tab. A symmetric in-line band around a consensus
 # the owner TYPES on 📊 Post-Event Results; no baseline is ever used (FRED publishes
 # the result, never the forecast).
 MACRO_POST_NFP_BAND_K     = 50     # NFP payroll change, thousands (owner 2026-12-15: 20 -> 50, about half BLS's +/-100K 90% sampling band on the monthly change)
 MACRO_POST_CPI_BAND_PP    = 0.05   # CPI YoY, percentage points
 MACRO_POST_GDP_BAND_PP    = 0.3    # GDP QoQ annualised, pp
-MACRO_POST_PPI_BAND_PP    = 0.1    # PPI MoM, pp (PPI is MEDIUM: never reaches the tab today)
-MACRO_POST_RETAIL_BAND_PP = 0.2    # Retail Sales MoM, pp (MEDIUM: never reaches the tab today)
 
 # Post-event per-holding action tiers (macro_playbook.build_post_event_analysis;
 # PostEventAuto C2, owner 2026-12-15): the post-event notes use the pre-event

@@ -172,9 +172,13 @@ def _rewrite_all_covered(it, resolved_up, view_cover, new):
     sizes = sizes if isinstance(sizes, dict) else {}
     if it.get("why") != macro_trim_target.all_covered_why(exposure, affected_text(names)):
         return
-    gone = [t for t in names if _up(t) in resolved_up and act_sell_cover.cover_state(
-        act_sell_cover.cover_for(view_cover, t), sizes.get(_up(t))
-    ) != act_sell_cover.STATE_COVERED]
+    # Only a name the pick sized (`sizes`) was ever counted as covered by a sale; a name left
+    # out on purpose (`macro_exclude`) is not in `sizes`, so it is never "no longer covered"
+    # (MacroExcludedNamedUncovered).
+    gone = [t for t in names if _up(t) in resolved_up and _up(t) in sizes
+            and act_sell_cover.cover_state(
+                act_sell_cover.cover_for(view_cover, t), sizes.get(_up(t))
+            ) != act_sell_cover.STATE_COVERED]
     if gone:
         new["why"] = macro_trim_target.all_covered_after_recovery_why(
             exposure, affected_text(names), gone)

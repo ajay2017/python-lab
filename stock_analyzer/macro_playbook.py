@@ -11,7 +11,7 @@ For each upcoming high-impact macro event generates:
 import pandas as _pd
 
 from stock_analyzer.market_time import now_et, today_et
-from stock_analyzer.macro_release import release_passed, released_text
+from stock_analyzer.macro_release import premarket_window_passed, release_passed, released_text
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.trim_sizing import exact_shares, fmt_shares, fraction_trim_shares, shares_to_trim
 from stock_analyzer.text_fmt import share_word
@@ -37,8 +37,6 @@ from stock_analyzer.constants import (
     MACRO_POST_NFP_BAND_K,
     MACRO_POST_CPI_BAND_PP,
     MACRO_POST_GDP_BAND_PP,
-    MACRO_POST_PPI_BAND_PP,
-    MACRO_POST_RETAIL_BAND_PP,
     MACRO_TAILWIND_MENTION_MOVE,
     MACRO_PRE_LIMITED_EXPOSURE_MOVE,
     MACRO_SECTOR_MOVE_NOISE_FLOOR,
@@ -237,88 +235,6 @@ _SCENARIOS: dict = {
             },
         },
     },
-
-    "PPI Producer Prices": {
-        "bull": {
-            "label":      "Cool PPI",
-            "icon":       "🐂",
-            "condition":  "Core PPI below consensus — pipeline inflation easing; margin relief ahead",
-            "market_pct": +0.6,
-            "notes":      "Leads CPI lower. Moderate positive for growth stocks. Less market-moving than CPI.",
-            "sector_moves": {
-                "AI & Data": +1.0, "Semiconductors": +1.2, "EV & Auto": +1.0,
-                "Clean Energy": +0.8, "Consumer Tech": +0.8, "AI & Cloud": +0.8,
-                "Cybersecurity": +0.5, "Financials": -0.3, "Healthcare": +0.3,
-                "Energy": -0.5, "Defense": +0.2,
-            },
-        },
-        "base": {
-            "label":      "In-Line",
-            "icon":       "📊",
-            "condition":  "PPI matches consensus — no surprise",
-            "market_pct": 0.0,
-            "notes":      "Minimal market impact. Look ahead to CPI the following day.",
-            "sector_moves": {k: 0.0 for k in [
-                "AI & Data", "Semiconductors", "EV & Auto", "Clean Energy",
-                "Consumer Tech", "AI & Cloud", "Cybersecurity",
-                "Financials", "Healthcare", "Energy", "Defense",
-            ]},
-        },
-        "bear": {
-            "label":      "Hot PPI",
-            "icon":       "🐻",
-            "condition":  "Core PPI above consensus — upstream inflation re-accelerating",
-            "market_pct": -0.8,
-            "notes":      "Signals future CPI risk. Margin compression for sectors that can't pass costs through.",
-            "sector_moves": {
-                "AI & Data": -1.0, "Semiconductors": -1.5, "EV & Auto": -1.5,
-                "Clean Energy": -1.2, "Consumer Tech": -1.0, "AI & Cloud": -0.8,
-                "Cybersecurity": -0.5, "Financials": +0.3, "Healthcare": -0.5,
-                "Energy": +0.5, "Defense": -0.3,
-            },
-        },
-    },
-
-    "Retail Sales": {
-        "bull": {
-            "label":      "Strong Consumer",
-            "icon":       "🐂",
-            "condition":  "Retail sales beat consensus; control group (ex-autos/gas/food) +0.4%+ MoM",
-            "market_pct": +0.8,
-            "notes":      "Consumer resilience confirmed. Consumer-facing sectors outperform. Reduces near-term recession risk.",
-            "sector_moves": {
-                "Consumer Tech": +2.0, "EV & Auto": +2.0, "Financials": +1.0,
-                "AI & Data": +0.5, "Semiconductors": +0.5, "Healthcare": +0.3,
-                "Energy": +0.5, "AI & Cloud": +0.3, "Clean Energy": +0.2,
-                "Cybersecurity": +0.3, "Defense": +0.2,
-            },
-        },
-        "base": {
-            "label":      "In-Line",
-            "icon":       "📊",
-            "condition":  "Retail sales near consensus ±0.2%; no major category surprises",
-            "market_pct": 0.0,
-            "notes":      "Minimal reaction. Consistent with stable but uninspiring consumer picture.",
-            "sector_moves": {k: 0.0 for k in [
-                "Consumer Tech", "EV & Auto", "Financials", "AI & Data",
-                "Semiconductors", "Healthcare", "Energy", "AI & Cloud",
-                "Clean Energy", "Cybersecurity", "Defense",
-            ]},
-        },
-        "bear": {
-            "label":      "Consumer Slowdown",
-            "icon":       "🐻",
-            "condition":  "Retail sales miss consensus; control group flat or negative",
-            "market_pct": -0.8,
-            "notes":      "Consumer stress signal. Discretionary and consumer-facing sectors hit hardest.",
-            "sector_moves": {
-                "Consumer Tech": -2.5, "EV & Auto": -2.5, "Financials": -1.0,
-                "AI & Data": -0.5, "Semiconductors": -0.8, "Healthcare": -0.3,
-                "Energy": -0.5, "AI & Cloud": -0.3, "Clean Energy": -0.2,
-                "Cybersecurity": -0.3, "Defense": -0.2,
-            },
-        },
-    },
 }
 
 # Action thresholds
@@ -494,7 +410,9 @@ def _action_detail(row, event_name: str, action: str, time_et=None) -> str:
     )
 
 
-def _post_event_rules(row, event_name: str) -> str:
+def _post_event_rules(row, event_name: str, premarket_passed: bool = False) -> str:
+    """The per-holding post-event rule lines. ``premarket_passed`` (macro_release.
+    premarket_window_passed) swaps "pre-market" for "now" once that window has closed."""
     ticker     = str(row.get("Ticker", ""))
     sector     = str(row.get("Sector", ""))
     sc         = _SCENARIOS.get(event_name, {})
@@ -503,17 +421,22 @@ def _post_event_rules(row, event_name: str) -> str:
     bear_label = sc.get("bear", {}).get("label", "miss")
     bull_label = sc.get("bull", {}).get("label", "beat")
 
+    check = (f"Check {ticker} now; the pre-market window has passed."
+             if premarket_passed else f"Check {ticker} pre-market.")
     rules = []
     if bear_move < -MACRO_WATCH_BEAR_MOVE:
         rules.append(
-            f"**If {bear_label}:** Check {ticker} pre-market. "
+            f"**If {bear_label}:** {check} "
             f"If down {abs(bear_move):.0f}%+, confirm thesis holds before staying long — "
             f"gaps bypass stops entirely."
         )
     if bull_move > MACRO_TAILWIND_MENTION_MOVE:
+        # PreEventRuleAddWording: no add instruction here (S-D D6: only one sizing path hands
+        # out an add); the same pointer as the OPPORTUNITY line in `_action_detail`.
         rules.append(
             f"**If {bull_label}:** Resist chasing the open gap on {ticker}. "
-            f"Wait for the first 30-min candle to confirm direction before adding."
+            "For an add, check 📈 Analysis — it shows whether Grow Today "
+            "is calling one today, and its size."
         )
     if not rules:
         rules.append(
@@ -563,6 +486,7 @@ def build_event_playbooks(
 
         time_et            = event.get("time_et")
         released           = release_passed(ev_date, time_et, now) is True
+        pm_passed          = premarket_window_passed(ev_date, time_et, now)
         positions          = []
         total_bear_impact  = 0.0
         total_bull_impact  = 0.0
@@ -588,7 +512,7 @@ def build_event_playbooks(
             rationale        = _build_rationale(row, ev_name, action, opp_down)
             detail           = (released_text(time_et) if released
                                 else _action_detail(row, ev_name, action, time_et))
-            post_evt         = _post_event_rules(row, ev_name)
+            post_evt         = _post_event_rules(row, ev_name, pm_passed)
 
             positions.append({
                 "ticker":        str(row.get("Ticker", "")),
@@ -664,8 +588,12 @@ def build_event_playbooks(
 # ── Post-event scenario classification ────────────────────────────────────────
 
 # Per-event thresholds: how much actual must beat/miss estimate to leave "base"
-# higher_is_bull: True = higher actual is bullish (NFP, GDP, Retail Sales)
-#                 False = lower actual is bullish (CPI, PPI — lower inflation = good)
+# higher_is_bull: True = higher actual is bullish (NFP, GDP)
+#                 False = lower actual is bullish (CPI — lower inflation = good)
+# Only the HIGH events have an entry here and in _SCENARIOS: every PPI and Retail Sales row
+# in macro_calendar._STATIC is MEDIUM and both playbook tabs keep only HIGH events, so their
+# entries and bands never ran (PpiRetailUnreachable, owner 2026-12-18: removed). Promote one
+# to HIGH on purpose and its scenario + band must be added back.
 # No fallback reference: FRED publishes the result, never the forecast, so a
 # verdict needs a consensus the owner enters; FOMC is never classified (FRED's
 # FEDFUNDS is a monthly average that never contains the decision). Bands: constants.py.
@@ -673,8 +601,6 @@ _SCENARIO_THRESHOLDS: dict = {
     "Non-Farm Payrolls":    {"higher_is_bull": True,  "beat": MACRO_POST_NFP_BAND_K,     "miss": MACRO_POST_NFP_BAND_K},
     "CPI Inflation":        {"higher_is_bull": False, "beat": MACRO_POST_CPI_BAND_PP,    "miss": MACRO_POST_CPI_BAND_PP},
     "GDP Advance Estimate": {"higher_is_bull": True,  "beat": MACRO_POST_GDP_BAND_PP,    "miss": MACRO_POST_GDP_BAND_PP},
-    "PPI Producer Prices":  {"higher_is_bull": False, "beat": MACRO_POST_PPI_BAND_PP,    "miss": MACRO_POST_PPI_BAND_PP},
-    "Retail Sales":         {"higher_is_bull": True,  "beat": MACRO_POST_RETAIL_BAND_PP, "miss": MACRO_POST_RETAIL_BAND_PP},
 }
 
 

@@ -10,6 +10,7 @@ datetime from ``market_time.now_et()``); an aware ``now`` is converted to ET.
 """
 from __future__ import annotations
 
+from stock_analyzer.constants import NYSE_REGULAR_OPEN_ET
 from stock_analyzer.market_time import ET
 
 _TRIGGER_AFTER_RELEASE = "Released: check how it landed before acting on affected names."
@@ -56,6 +57,29 @@ def release_passed(ev_date, time_et, now):
     return (now.hour, now.minute) >= hm
 
 
+def premarket_window_passed(ev_date, time_et, now) -> bool:
+    """Has the pre-market window the post-release rules mean ("Check {ticker} pre-market")
+    already closed? That window ends at the regular open (`NYSE_REGULAR_OPEN_ET`, 09:30 ET)
+    of the first session the release can move: the release day itself for a release before
+    the open (CPI / NFP / GDP at 08:30), the NEXT session for one at or after it (FOMC at
+    14:00), and the release day when its time is unknown (the earlier window, so the text
+    says "now" rather than naming a window that may be gone). A weekend or holiday ``ev_date``
+    reads as the next session. ``now`` is passed in (an aware ``now`` is converted to ET); an
+    unreadable input is False (the rule keeps its pre-market wording), like ``release_passed``."""
+    try:
+        from stock_analyzer.fill_session import next_session, session_on_or_after
+        if getattr(now, "tzinfo", None) is not None:
+            now = now.astimezone(ET)
+        oh, om = NYSE_REGULAR_OPEN_ET
+        day = session_on_or_after(ev_date)
+        hm = _parse_hhmm(time_et)
+        if hm is not None and hm >= (oh, om):
+            day = next_session(day)
+        return (now.date(), now.hour, now.minute) >= (day, oh, om)
+    except Exception:
+        return False
+
+
 def released_text(time_et) -> str:
     hm = _parse_hhmm(time_et)
     at = f" at {hm[0]:02d}:{hm[1]:02d} ET" if hm else ""
@@ -91,7 +115,10 @@ def refresh_macro_card(item, now):
 def post_rules_caption(released, time_et) -> str:
     """Caption above the Post-Event Decision Rules; names the event's own time."""
     if released:
-        return "The number is out: apply these rules now."
+        # PostRulesCaptionAfterOpen: a rule that says "pre-market" reads "check now" itself once
+        # that window has passed (`premarket_window_passed`), so the caption says so too.
+        return ("The number is out: apply these rules now. Where a rule says pre-market, it "
+                "means the next pre-market window; if that has passed, the rule says to check now.")
     hm = _parse_hhmm(time_et)
     when = f" ({hm[0]:02d}:{hm[1]:02d} ET)" if hm else ""
     return (

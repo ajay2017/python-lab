@@ -1246,30 +1246,158 @@ def test_build_insights_verdict_thin_below_3_judged():
     assert out["data_thin"] is True
 
 
-def test_build_insights_verdict_on_track():
-    metrics = _metrics(af={"win_rate": 70.0}, ov={"n_judged": 3, "win_rate": 70.0, "net_pnl": 100.0})
+_NEUTRAL = "#94a3b8"
+_OLD_VERDICT_LABELS = ("On Track", "Course Correction", "Mixed Signals")
+
+
+def test_build_insights_thin_keeps_text_and_neutral_colour():
+    metrics = _metrics(ov={"n_judged": 2, "win_rate": None, "net_pnl": 0.0})
     out = tr.build_insights(metrics, [])
-    assert out["verdict"] == "on_track"
+    assert out["verdict_label"] == "⏳ Not enough data yet"
+    assert out["verdict_color"] == _NEUTRAL
+    assert out["verdict_msg"].startswith("Only 2 judged trades in this window.")
 
 
-def test_build_insights_verdict_correct_negative_pnl():
-    metrics = _metrics(ov={"n_judged": 3, "win_rate": 50.0, "net_pnl": -100.0})
+def test_build_insights_thin_boundary_is_the_constant():
+    from stock_analyzer.constants import TRACK_RECORD_MIN_JUDGED
+    below = _metrics(ov={"n_judged": TRACK_RECORD_MIN_JUDGED - 1, "win_rate": None, "net_pnl": 0.0})
+    at = _metrics(ov={"n_judged": TRACK_RECORD_MIN_JUDGED, "win_rate": None, "net_pnl": 0.0})
+    assert tr.build_insights(below, [])["data_thin"] is True
+    assert tr.build_insights(at, [])["data_thin"] is False
+
+
+def test_build_insights_facts_chip_is_neutral_for_every_outcome():
+    # The old On Track / Course Correction / Mixed Signals branches: all three now facts.
+    cases = [
+        _metrics(af={"win_rate": 70.0}, ov={"n_judged": 3, "win_rate": 70.0, "net_pnl": 100.0}),
+        _metrics(ov={"n_judged": 3, "win_rate": 50.0, "net_pnl": -100.0}),
+        _metrics(af={"n_judged": 3, "win_rate": 30.0},
+                 ov={"n_judged": 3, "win_rate": 50.0, "net_pnl": 0.0}),
+        _metrics(af={"n_judged": 3, "win_rate": 50.0},
+                 ov={"n_judged": 3, "win_rate": 50.0, "net_pnl": 10.0}),
+    ]
+    for m in cases:
+        out = tr.build_insights(m, [])
+        assert out["verdict"] == "facts"
+        assert out["data_thin"] is False
+        assert out["verdict_color"] == _NEUTRAL
+        assert not any(w in out["verdict_label"] for w in _OLD_VERDICT_LABELS)
+        assert out["verdict_msg"] == (
+            "Facts for this window, not a verdict: in a small sample one trade "
+            "flips the rate, and stop-out sells count as losses."
+        )
+
+
+def test_build_insights_facts_label_content():
+    metrics = _metrics(afb={"n_trades": 5, "n_wins": 3, "n_judged": 4},
+                       dvb={"n_trades": 8, "n_wins": 3, "n_judged": 6},
+                       ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 123.4})
     out = tr.build_insights(metrics, [])
-    assert out["verdict"] == "correct"
+    assert out["verdict_label"] == "App-followed buys 5 · own buys 8 · net P&L +$123"
+    neg = _metrics(afb={"n_trades": 1}, dvb={"n_trades": 2},
+                   ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": -45.0})
+    assert tr.build_insights(neg, [])["verdict_label"].endswith("net P&L -$45")
 
 
-def test_build_insights_verdict_correct_weak_signal_compliance():
-    metrics = _metrics(af={"n_judged": 3, "win_rate": 30.0},
-                        ov={"n_judged": 3, "win_rate": 50.0, "net_pnl": 0.0})
+def test_build_insights_facts_label_omits_missing_buy_buckets():
+    metrics = _metrics(ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 10.0})
     out = tr.build_insights(metrics, [])
-    assert out["verdict"] == "correct"
+    assert out["verdict_label"] == "net P&L +$10"
+    only_af = _metrics(afb={"n_trades": 4}, ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 10.0})
+    assert tr.build_insights(only_af, [])["verdict_label"] == "App-followed buys 4 · net P&L +$10"
 
 
-def test_build_insights_verdict_mixed():
-    metrics = _metrics(af={"n_judged": 3, "win_rate": 50.0},
-                        ov={"n_judged": 3, "win_rate": 50.0, "net_pnl": 10.0})
+def test_build_insights_facts_label_beat_spy_needs_three_closed():
+    def closed(i, vs):
+        return _t(id_=i, is_win=True, outcome_pnl=10.0, outcome_status="closed", vs_spy_pct=vs)
+    metrics = _metrics(ov={"n_judged": 5, "win_rate": 60.0, "net_pnl": 10.0})
+    two = tr.build_insights(metrics, [closed(1, 5.0), closed(2, -1.0)])
+    assert "beat SPY" not in two["verdict_label"]
+    three = tr.build_insights(metrics, [closed(1, 5.0), closed(2, -1.0), closed(3, 0.0)])
+    assert three["verdict_label"].endswith("beat SPY 2 of 3")
+
+
+# -- tile_tone (App-Followed / Deviated / Panic tiles) --
+
+def test_tile_tone_thin_below_min_judged():
+    assert tr.tile_tone({"n_judged": 2, "win_rate": 100.0}) == "thin"
+    assert tr.tile_tone({"n_judged": 1, "win_rate": 100.0}) == "thin"
+    assert tr.tile_tone({"n_judged": 0, "win_rate": None}) == "thin"
+    assert tr.tile_tone({"n_judged": 3, "win_rate": 100.0}) == "strong"
+
+
+def test_tile_tone_win_rate_boundaries():
+    assert tr.tile_tone({"n_judged": 5, "win_rate": 39.9}) == "weak"
+    assert tr.tile_tone({"n_judged": 5, "win_rate": 40.0}) == "mixed"
+    assert tr.tile_tone({"n_judged": 5, "win_rate": 59.9}) == "mixed"
+    assert tr.tile_tone({"n_judged": 5, "win_rate": 60.0}) == "strong"
+
+
+def test_tile_tone_none_win_rate_is_thin_never_raises():
+    assert tr.tile_tone({"n_judged": 5, "win_rate": None}) == "thin"
+    assert tr.tile_tone({}) == "thin"
+
+
+# -- Entry instructions leave new entries to Grow Today --
+
+def _all_text(out):
+    return " ".join([out["next_move"] or ""] + list(out["findings"]))
+
+
+def test_build_insights_panic_action_defers_to_grow_today():
+    metrics = _metrics(pw={"n_trades": 3, "net_pnl": -100.0, "win_rate": 30.0},
+                       ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": -100.0})
     out = tr.build_insights(metrics, [])
-    assert out["verdict"] == "mixed"
+    assert "Grow Today" in out["next_move"]
+    assert "Defer entries" not in out["next_move"]
+    assert "Pause new entries" not in out["next_move"]
+
+
+def test_build_insights_fallback_action_defers_to_grow_today():
+    metrics = _metrics(ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": -10.0})
+    out = tr.build_insights(metrics, [])
+    assert "Grow Today" in out["next_move"]
+    assert "Pause new entries" not in out["next_move"]
+
+
+def test_trigger_effectiveness_action_defers_to_grow_today():
+    trades = (_trigger_group("SCAN", 4, 4, start_id=1)
+              + _trigger_group("NEWS", 4, 0, start_id=20))
+    rec = tr._diag_trigger_type_effectiveness(trades)
+    assert rec is not None and rec["severity"] == "concern"
+    assert "Grow Today" in rec["action"]
+    assert "Pause new entries" not in rec["action"]
+    assert "<b>NEWS</b>" in rec["action"]
+
+
+# -- panic-window finding boundaries (2 trades, +/- $50, 60% win rate) --
+
+def test_panic_finding_needs_two_trades():
+    one = _metrics(pw={"n_trades": 1, "net_pnl": -500.0, "win_rate": 0.0},
+                   ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 0.0})
+    two = _metrics(pw={"n_trades": 2, "net_pnl": -500.0, "win_rate": 0.0},
+                   ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 0.0})
+    assert not any("panic" in f.lower() for f in tr.build_insights(one, [])["findings"])
+    assert any("panic" in f.lower() for f in tr.build_insights(two, [])["findings"])
+
+
+def test_panic_finding_cost_boundary_at_minus_50():
+    def cost(pnl):
+        m = _metrics(pw={"n_trades": 3, "net_pnl": pnl, "win_rate": 20.0},
+                     ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 0.0})
+        return any("cost" in f for f in tr.build_insights(m, [])["findings"])
+    assert cost(-50.0) is True
+    assert cost(-49.99) is False
+
+
+def test_panic_finding_benefit_boundary_at_plus_50_and_60pct():
+    def benefit(pnl, wr):
+        m = _metrics(pw={"n_trades": 3, "net_pnl": pnl, "win_rate": wr},
+                     ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": 0.0})
+        return any("bought" in f for f in tr.build_insights(m, [])["findings"])
+    assert benefit(50.0, 60.0) is True
+    assert benefit(49.99, 60.0) is False
+    assert benefit(50.0, 59.9) is False
 
 
 # -- next_move ordering & fallback --
@@ -1295,8 +1423,9 @@ def test_build_insights_default_next_move_negative_pnl():
     metrics = _metrics(ov={"n_judged": 5, "win_rate": 50.0, "net_pnl": -10.0})
     out = tr.build_insights(metrics, [])
     assert out["next_move"] == (
-        "Pause new entries for one session; review the losing trades' "
-        "deviation_reason / lesson columns for the common thread."
+        "Review the losing trades' deviation_reason / lesson columns for "
+        "the common thread. Whether to open new positions is "
+        "📈 Grow Today's call."
     )
 
 

@@ -93,6 +93,8 @@ from stock_analyzer.stress_test import (
 from stock_analyzer import monte_carlo as _monte_carlo
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import report_day as _report_day   # #25: report-day earnings wording (Signals, Brief card)
+from stock_analyzer import report_date_once as _report_date_once   # ReportDayAhead: the report date printed once
+from stock_analyzer import report_window as _report_window   # #25: the MAYBE / OPEN state names
 from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
@@ -542,11 +544,12 @@ from stock_analyzer.evening_debrief import build_evening_debrief
 from stock_analyzer.evening_debrief import (
     has_buy_today as _ed_has_buy_today,
     NO_GO_TEXT as _ED_NO_GO_TEXT, HELD_BACK_PREFIX as _ED_HELD_BACK_PREFIX,
+    live_plan_chip as _ed_live_plan_chip,
 )
 from stock_analyzer.trade_review import (
     build_trade_review, build_insights, build_recommendations,
     cumulative_pnl_series, rolling_win_rate,
-    position_size_discipline, sector_mix,
+    position_size_discipline, sector_mix, tile_tone as _tr_tile_tone,
 )
 from stock_analyzer.signal_reconciliation import reconcile_signals, lookup_composite, classify_signal_change, classify_composite_direction, effective_verdict_bucket
 from stock_analyzer.comparison import build_comparison
@@ -6647,9 +6650,10 @@ def _render_holdings_earnings(port_df, held_data):
                    and str(_pb['company']).strip().lower() != str(_pb['ticker']).strip().lower()
                    else "")
                 + "  "
-                f"| {_urg_icon} {_earn_dt_str} "
-                # #25: a name reporting today shows the report-day phrase, not "(0d)".
-                f"({_pb.get('report_phrase') or str(_pb['days_until']) + 'd'})  "
+                # #25: a name reporting today shows the report-day phrase, not "(0d)"; a name
+                # reporting a later date shows its dated phrase alone (the date once, not twice).
+                f"| {_urg_icon} "
+                f"{_report_date_once.playbook_when(_earn_dt_str, _pb['days_until'], _pb.get('report_phrase'))}  "
                 f"| Est. move ±{_pb['est_move']:.0f}%{_cnbc_badge}"
                 f"{act_sell_mention.card_tag(_pb['ticker'], _pb_sells)}",
                 expanded=_expand,
@@ -11398,8 +11402,12 @@ if page == "🏠 Home":
     # card an Act sell fully covers is deferred, a smaller / unknown-size sell leaves
     # the card with an `act_cover_note`.
     _db_view_cover = act_sell_cover.view_sell_cover(_act_view)
+    # W1 C2 (TuneupBesideConditionalNote): a kept single-name ceiling card names a
+    # same-name conditional ("if it hasn't reported yet") Act Today trim; that trim
+    # never covers the card, the line only says both point to selling.
     _db_tuneup_rec = held_trim_owner.reconcile_tuneup(
-        _db_tuneup, _db_tuneup_deferred, _db_view_cover)
+        _db_tuneup, _db_tuneup_deferred, _db_view_cover,
+        conditional=act_sell_cover.conditional_trim_tickers(_act_view))
     _db_tuneup = _db_tuneup_rec["cards"]
     _db_tuneup_deferred_texts = _db_tuneup_rec["deferred_texts"]
     # BriefSkipSizeBlind B-C3: the beta / Sharpe cards are settled here against the
@@ -16157,8 +16165,7 @@ if page == "🏠 Home":
     _ed_mode_text   = _session_labels.debrief_mode_text(_ed_mode, _ed_now_str)
 
     _ed_source_chip = {
-        "live":   ("📌 AM plan: <b>Live Brief</b> (latest build)" if _ed_closed
-                   else "📌 AM plan: <b>Live Brief</b> (latest build) — may have drifted from open"),
+        "live":   _ed_live_plan_chip(_ed_baseline_brief, _ed_closed),
         "none":   "⚠ AM plan: <b>Unavailable</b> — no Brief built today",
     }.get(_ed_baseline_source, "")
 
@@ -16201,7 +16208,7 @@ if page == "🏠 Home":
         _ed_pvr_c1, _ed_pvr_c2 = st.columns(2)
 
         with _ed_pvr_c1:
-            st.markdown("**✅ Go signals (AM)**")
+            st.markdown("**✅ Go signals (latest build)**")
             # R7 C7: a held Home build isn't "no Go signals": say it was held.
             _ed_held_base = _ed_pvr.get("held_baseline")
             _ed_held_base = _ed_held_base if isinstance(_ed_held_base, str) and _ed_held_base else None
@@ -16245,7 +16252,7 @@ if page == "🏠 Home":
                     )
 
         with _ed_pvr_c2:
-            st.markdown("**⛔ Skipped / Filtered Out (AM)**")
+            st.markdown("**⛔ Skipped / Filtered Out (latest build)**")
             # Breakout movers the composite said no to aren't graded here: their
             # day % includes the move that surfaced them (2026-10-14).
             _ed_mv_excl = _ed_pvr.get("skip_movers_excluded", 0)
@@ -20489,7 +20496,15 @@ elif page == "📡 Signals & Advice":
                         # portfolio.rebalance_actions; None outside earnings week.
                         _earn_note = act.get("earnings_note")
                         if isinstance(_earn_note, str) and _earn_note.strip():
-                            action_text += f"  \n{_earn_note}"
+                            if act.get("report_window") == _report_window.MAYBE:
+                                # SignalsTrimCardConditionLast (W1): a report of unknown timing
+                                # makes the trim a condition, and `report_day.rebalance_note`
+                                # already words it ("If it hasn't reported yet, sell N shares
+                                # before the report; …"). Lead with that note, as the 🏠 Brief
+                                # card leads with its condition, so it is said once and first.
+                                action_text = f"{_earn_note}  \n{action_text}"
+                            else:
+                                action_text += f"  \n{_earn_note}"
                             # Buy-check C3c (c): say so when Yahoo and the FMP calendar
                             # disagree on the report date this trim is sized against.
                             _sg_dn = earnings_date.disagree_note(r_data, _today_et())
@@ -39805,7 +39820,7 @@ elif page == "🪞 Trade Review":
         _hc1, _hc2, _hc3 = st.columns(3)
         with _hc1:
             _m = _tr_m["app_followed"]
-            _color = "#22c55e" if (_m["win_rate"] or 0) >= 60 else "#f59e0b" if (_m["win_rate"] or 0) >= 40 else "#94a3b8"
+            _color = {"strong": "#22c55e", "mixed": "#f59e0b"}.get(_tr_tile_tone(_m), "#94a3b8")
             st.markdown(
                 f"<div style='background:#052e16;border-left:4px solid {_color};"
                 f"border-radius:8px;padding:12px 16px;margin-bottom:8px'>"
@@ -39820,7 +39835,7 @@ elif page == "🪞 Trade Review":
             )
         with _hc2:
             _m = _tr_m["deviated"]
-            _color = "#22c55e" if (_m["win_rate"] or 0) >= 60 else "#f59e0b" if (_m["win_rate"] or 0) >= 40 else "#ef4444"
+            _color = {"strong": "#22c55e", "mixed": "#f59e0b", "thin": "#94a3b8"}.get(_tr_tile_tone(_m), "#ef4444")
             st.markdown(
                 f"<div style='background:#1c1917;border-left:4px solid {_color};"
                 f"border-radius:8px;padding:12px 16px;margin-bottom:8px'>"
@@ -39847,7 +39862,7 @@ elif page == "🪞 Trade Review":
                     unsafe_allow_html=True,
                 )
             else:
-                _color = "#22c55e" if (_m["win_rate"] or 0) >= 60 else "#f59e0b" if (_m["win_rate"] or 0) >= 40 else "#ef4444"
+                _color = {"strong": "#22c55e", "mixed": "#f59e0b", "thin": "#94a3b8"}.get(_tr_tile_tone(_m), "#ef4444")
                 st.markdown(
                     f"<div style='background:#3f1d1d;border-left:4px solid {_color};"
                     f"border-radius:8px;padding:12px 16px;margin-bottom:8px'>"
@@ -50976,7 +50991,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
 - **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a trim card for a danger-tier correlated pair you hold, when both names are scored). If the correlation sample behind a pair is too thin or couldn't be confirmed, no trim is recommended — the pair appears under **Correlated pairs — trim withheld** instead, and the Daily Brief keeps add-to-winner suggestions on both names paused. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
 - **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
-- **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a verdict, concrete findings, and one next move. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
+- **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a facts line (your app-followed and own buy counts, net P&L and, with 3+ closed trades, how many beat SPY), concrete findings, and one next move. It gives no coloured verdict (in a small sample one trade flips the rate, and stop-out sells count as losses), its tiles stay grey until 3 trades are judged, and a next move never tells you to pause entries: that is 📈 Grow Today's call. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail). When the S&P 500 trend hold held names back during the chosen range, a note says how many (there was no buy call on those days), so a quiet stretch isn't read as the app having no view.
 - **🔔 Catalyst Watch** — three tabs: **📋 Positions** and **📡 Radar** (upcoming earnings for held + watchlist + sector names — awareness, not a buy signal), plus **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite — still awareness only, never a buy recommendation).
 - **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** shows the same scenario-impact analysis after a release, for the outcome that played out. FRED publishes a release's result, not the forecast, so the app can't tell a beat from a miss by itself: it names Beat / In-Line / Missed only against a consensus forecast you type in the "Consensus est." box (in line = within the band shown in each outcome's condition text: 50K for jobs, 0.05 pp for CPI, 0.3 pp for GDP), and only when FRED's figure is for this release's month or quarter. Otherwise it shows a plain change against the previous print (never a verdict) and you pick the outcome from what you saw reported. FOMC is never compared: FRED's fed funds figure is a monthly average that doesn't contain the decision, so you always pick it. The per-holding notes use the pre-event constants (`MACRO_OPP_BULL_MOVE` and `MACRO_OPP_SCORE`, `MACRO_PROTECT_BEAR_MOVE` and `MACRO_WATCH_MED_WEIGHT`, `MACRO_WATCH_BEAR_MOVE`) and are awareness only: **TAILWIND** (a high-conviction name with a sector tailwind) points to 📈 Analysis for any add and its size; **PROTECT** and **WATCH** point to the sell and stop checks on 🏠 Act Today (no trim size, no stop instruction); **HOLD** means no change from this release. The dollar impact and market move shown are the scenario model's, not today's actual move. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.

@@ -610,11 +610,18 @@ def test_r3_b1_a_risk_attribution_plus_a_review_trim_on_one_name_reads_brief_own
 
 # -- R2-N4: the other two date parses read the same first-10-chars string -----------------
 
-def test_alerts_earnings_proximity_reads_a_timestamped_date():
+def test_alerts_earnings_proximity_reads_a_timestamped_date(monkeypatch):
+    # Clock pinned to Mon 2026-12-14 10:00 ET (W1, 2026-12-18): on the real clock a Friday
+    # run put "today + 2" on a Sunday, which since F-342 is a weekend-dated report whose
+    # last session is today ("today is the last session before it"), not "in 2 days".
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
     from stock_analyzer import portfolio as pf
+    monkeypatch.setattr(pf, "_today_et", lambda: date(2026, 12, 14))
+    now = datetime(2026, 12, 14, 10, 0, tzinfo=ZoneInfo("America/New_York"))
     df = _book(15.0, 8, _PNLS[1])
-    stamp = (pf._today_et() + timedelta(days=2)).isoformat() + " 16:00:00"
-    out = pf.alerts(df, {"AAA": {"earnings": stamp}})
+    stamp = (date(2026, 12, 14) + timedelta(days=2)).isoformat() + " 16:00:00"
+    out = pf.alerts(df, {"AAA": {"earnings": stamp}}, now_et=now)
     msgs = [a["msg"] for a in out if a.get("category") == "earnings"]
     assert any("AAA" in m and "in **2 days**" in m for m in msgs), msgs
 

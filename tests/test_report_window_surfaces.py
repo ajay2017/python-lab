@@ -41,6 +41,7 @@ pytestmark = pytest.mark.fast
 ROOT = Path(__file__).resolve().parents[1]
 
 DAY0 = date(2026, 12, 16)          # a Wednesday, a trading day
+DAY_MON = date(2026, 12, 14)       # a Monday: +1 / +3 / +5 days are Tue / Thu / Sat
 PNL = REBALANCE_TRIM_PNL_PCT + 1
 _SHARES = 100
 _PRICE = 50.0
@@ -461,8 +462,13 @@ def test_alerts_day0_message_is_the_report_window_text():
     assert out == [{"level": level, "category": "earnings", "msg": msg}]
 
 
-def test_alerts_days_1_to_7_keep_their_text():
-    today = pf._today_et()
+def test_alerts_days_1_to_7_keep_their_text(monkeypatch):
+    # Clock pinned to Mon 2026-12-14 10:00 ET (W1, 2026-12-18): on the real clock a Friday run put
+    # "today + 1" on a Saturday, which since F-342 is a weekend-dated report (ReportDayAhead
+    # phrase), not "in 1 day". From this Monday +1 Tue and +3 Thu are weekday reports; +5 is a
+    # Saturday with four sessions still left, so it keeps the generic "in 5 days" text.
+    monkeypatch.setattr(pf, "_today_et", lambda: DAY_MON)
+    today = DAY_MON
     now = ET.localize(datetime(today.year, today.month, today.day, 10, 0))
     for days, snippet in ((1, "earnings in **1 day**"), (3, "earnings in **3 days**")):
         held = _held("amc", days=days, today=today)
@@ -615,7 +621,7 @@ def test_the_last_session_reads_before_todays_close_on_every_surface(when, phras
     assert a["type"] == "TRIM_TO_TARGET" and a["trim_shares"] >= 1
     assert a["report_state"] == rw.OPEN and not a.get("report_conditional")
     assert item["report_window"] == rw.OPEN and item["report_phrase"] == phrase
-    assert item["headline"] == f"earnings in 3d (2026-12-21): {phrase}, weight 19.0%"
+    assert item["headline"] == f"earnings in 3d: {phrase}, weight 19.0%"     # the date once
     assert item["priority"] == "medium"
 
     note = next(x for x in _rebalance(held, now, today=FRI) if x["type"] == "trim")["earnings_note"]

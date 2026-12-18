@@ -37,6 +37,7 @@ from stock_analyzer import stop_breach_timing as _stop_breach_timing
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
 from stock_analyzer import report_window as _report_window   # #25: has a name reporting today already reported?
+from stock_analyzer import report_date_once as _report_date_once   # ReportDayAhead: the report date printed once
 from stock_analyzer.constants import (
     COMPOSITE_BUY,
     COMPOSITE_STRONG_BUY,
@@ -4489,7 +4490,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "priority": "low",
                 "icon":     "📅",
                 "ticker":   ticker,
-                "headline": f"earnings {label} ({earn_date}): {_rw_phrase}, weight {weight:.1f}%",
+                "headline": _report_date_once.brief_headline(
+                    label, earn_date, _rw_phrase, weight, ahead=bool(_rw and _rw.get("ahead"))),
                 "action":   {"type": "WATCH"},
                 "why":      f"{_rw_phrase[:1].upper() + _rw_phrase[1:]}. {_report_window.NO_LONGER_APPLIES}",
                 "trigger":  "",
@@ -4604,9 +4606,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                          or _report_window.ahead_pre_report(_rw) else "low"),
             "icon":     "📅",
             "ticker":   ticker,
-            "headline": (f"earnings {label} ({earn_date}): {_rw_phrase}, weight {weight:.1f}%"
-                         if _rw_phrase else
-                         f"earnings {label} ({earn_date}), weight {weight:.1f}%"),
+            "headline": _report_date_once.brief_headline(
+                label, earn_date, _rw_phrase, weight, ahead=bool(_rw and _rw.get("ahead"))),
             "action":   action,
             "why":      why,
             "trigger":  trigger,

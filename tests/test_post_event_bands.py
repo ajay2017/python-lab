@@ -24,8 +24,6 @@ _EVENTS = {
     "Non-Farm Payrolls":    ("MACRO_POST_NFP_BAND_K",     165.0, True),
     "CPI Inflation":        ("MACRO_POST_CPI_BAND_PP",    3.0,   False),
     "GDP Advance Estimate": ("MACRO_POST_GDP_BAND_PP",    2.0,   True),
-    "PPI Producer Prices":  ("MACRO_POST_PPI_BAND_PP",    0.3,   False),
-    "Retail Sales":         ("MACRO_POST_RETAIL_BAND_PP", 0.5,   True),
 }
 
 
@@ -96,13 +94,12 @@ def test_band_edges_accept_a_formatted_actual():
 
 
 def test_band_constants_pin_the_owner_values():
-    # Owner 2026-12-15: CPI / GDP / PPI / Retail keep the old _SCENARIO_THRESHOLDS
-    # literals; NFP was widened 20 -> 50 (about half BLS's +/-100K 90% sampling band).
+    # Owner 2026-12-15: CPI / GDP keep the old _SCENARIO_THRESHOLDS literals; NFP was
+    # widened 20 -> 50 (about half BLS's +/-100K 90% sampling band). PPI / Retail bands
+    # were removed 2026-12-18 (PpiRetailUnreachable, below).
     assert C.MACRO_POST_NFP_BAND_K == 50
     assert C.MACRO_POST_CPI_BAND_PP == 0.05
     assert C.MACRO_POST_GDP_BAND_PP == 0.3
-    assert C.MACRO_POST_PPI_BAND_PP == 0.1
-    assert C.MACRO_POST_RETAIL_BAND_PP == 0.2
 
 
 # ── (c) FOMC is never classified ──────────────────────────────────────────────
@@ -124,8 +121,24 @@ def test_no_entry_carries_an_implied_base():
         assert "implied_base" not in cfg, event
 
 
-def test_threshold_entries_cover_exactly_the_five_banded_events():
+def test_threshold_entries_cover_exactly_the_three_banded_events():
     assert set(_SCENARIO_THRESHOLDS) == set(_EVENTS)
+    assert set(_EVENTS) == {"Non-Farm Payrolls", "CPI Inflation", "GDP Advance Estimate"}
+
+
+def test_ppi_and_retail_config_is_gone_because_those_events_are_medium():
+    # PpiRetailUnreachable (owner 2026-12-18, Q2 = A): every PPI / Retail row in _STATIC is
+    # MEDIUM and both playbook tabs keep only HIGH events, so their scenarios, bands and
+    # constants were dead config. If one is ever promoted to HIGH this test must be
+    # replaced by the scenario + band that promotion adds back.
+    from stock_analyzer import macro_calendar as mc
+    from stock_analyzer.macro_playbook import _SCENARIOS
+    for ev in ("PPI Producer Prices", "Retail Sales"):
+        assert ev not in _SCENARIOS and ev not in _SCENARIO_THRESHOLDS
+        rows = [r for r in mc._STATIC if r[2] == ev]
+        assert rows and all(r[4] == mc.MEDIUM for r in rows), ev
+    assert not hasattr(C, "MACRO_POST_PPI_BAND_PP")
+    assert not hasattr(C, "MACRO_POST_RETAIL_BAND_PP")
 
 
 # ── (e) regime-note key semantics (the _SCENARIOS keys) ───────────────────────

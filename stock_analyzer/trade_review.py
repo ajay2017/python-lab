@@ -35,6 +35,11 @@ from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
     SECTOR_ELEVATED,
     PANIC_DAY_SPY_PCT,
+    TRACK_RECORD_WIN_RATE_STRONG_PCT,
+    TRACK_RECORD_WIN_RATE_WEAK_PCT,
+    TRACK_RECORD_MIN_JUDGED,
+    TRACK_RECORD_PANIC_MIN_TRADES,
+    TRACK_RECORD_PANIC_PNL_USD,
 )
 
 # ── Module-local analytics tuning ────────────────────────────────────────────
@@ -877,9 +882,8 @@ def _diag_vs_spy_drag(trades: list[dict]) -> dict | None:
             "ahead just holding the index over the same windows."
         )
         action = (
-            "Active trading is destroying value vs. SPY. Pause for one week, "
-            "review what went wrong on the underperformers, then return with "
-            "stricter entry criteria."
+            "These trades are trailing SPY. Review what went wrong on the "
+            "underperformers; whether to open new positions is 📈 Grow Today's call."
         )
 
     return {
@@ -1050,9 +1054,9 @@ def _diag_trigger_type_effectiveness(trades: list[dict]) -> dict | None:
     if spread >= 35 and worst_stat["net_pnl"] < 0:
         severity = "concern"
         action = (
-            f"Pause new entries via <b>{worst_trig}</b> until you've reviewed "
-            f"why those trades fail more often. <b>{best_trig}</b> entries are "
-            "clearly the more reliable source right now."
+            f"Review the <b>{worst_trig}</b> trades before relying on that trigger "
+            f"again; new entries follow 📈 Grow Today's gates. <b>{best_trig}</b> "
+            "entries are clearly the more reliable source right now."
         )
     elif spread >= 30:
         severity = "note"
@@ -1310,6 +1314,54 @@ def build_recommendations(trades: list[dict]) -> list[dict]:
     return out
 
 
+def tile_tone(m: dict) -> str:
+    """
+    Tone of one 🪞 Track Record tile (App-Followed / Deviated / Panic-window).
+
+    'thin'   : fewer than TRACK_RECORD_MIN_JUDGED judged trades (or no win rate) —
+               a 1/1 or 2/2 tile must not read green.
+    'strong' : win rate >= TRACK_RECORD_WIN_RATE_STRONG_PCT.
+    'mixed'  : win rate >= TRACK_RECORD_WIN_RATE_WEAK_PCT.
+    'weak'   : below that.
+    app.py maps the tone to a colour only.
+    """
+    if (m.get("n_judged") or 0) < TRACK_RECORD_MIN_JUDGED:
+        return "thin"
+    wr = m.get("win_rate")
+    if wr is None:
+        return "thin"
+    if wr >= TRACK_RECORD_WIN_RATE_STRONG_PCT:
+        return "strong"
+    if wr >= TRACK_RECORD_WIN_RATE_WEAK_PCT:
+        return "mixed"
+    return "weak"
+
+
+def _facts_label(metrics: dict, trades: list[dict], ov_pnl) -> str:
+    """
+    Facts line for the 🪞 Track Record chip: buy counts by who made the call, net
+    P&L and (when 3+ closed trades have a SPY comparison) how many beat SPY. A part
+    whose source is missing is left out, never shown as 0.
+    """
+    parts: list[str] = []
+    afb = metrics.get("app_followed_buys")
+    dvb = metrics.get("deviated_buys")
+    if isinstance(afb, dict) and afb.get("n_trades") is not None:
+        parts.append(f"App-followed buys {afb['n_trades']}")
+    if isinstance(dvb, dict) and dvb.get("n_trades") is not None:
+        parts.append(f"own buys {dvb['n_trades']}")
+    if ov_pnl is not None:
+        parts.append(f"net P&L {_sd(ov_pnl, 0)}")
+    try:
+        spy = _diag_vs_spy_drag(trades)
+    except Exception:
+        spy = None
+    if spy:
+        ev = spy["evidence"]
+        parts.append(f"beat SPY {ev['beat_spy']} of {ev['n_closed']}")
+    return " · ".join(parts)
+
+
 def build_insights(metrics: dict, trades: list[dict],
                    position_discipline: dict | None = None,
                    sector_mix_data:     dict | None = None,
@@ -1318,9 +1370,9 @@ def build_insights(metrics: dict, trades: list[dict],
     Derive a rule-based summary of what the trade data shows.
 
     Returns:
-      verdict        : 'on_track' | 'mixed' | 'correct' (course-correct)
-      verdict_label  : display chip text
-      verdict_color  : hex for the verdict chip
+      verdict        : 'thin' | 'facts' (no coloured verdict since 2026-12-16)
+      verdict_label  : display chip text (a facts line, or the thin-data text)
+      verdict_color  : hex for the chip (always neutral)
       verdict_msg    : one-sentence framing
       findings       : list of bullet-point strings (auto-generated, only the
                        ones with enough underlying data — never speculative)
@@ -1396,18 +1448,19 @@ def build_insights(metrics: dict, trades: list[dict],
                 )
 
     # ── Finding 2: panic-window cost/benefit ─────────────────────────────────
-    if pw_n >= 2:
-        if pw_pnl <= -50:
+    if pw_n >= TRACK_RECORD_PANIC_MIN_TRADES:
+        if pw_pnl <= -TRACK_RECORD_PANIC_PNL_USD:
             findings.append(
                 f"Trades on panic days (S&P ≤ -1.5%) cost "
                 f"<b style='color:#fca5a5'>${abs(pw_pnl):,.0f}</b> across "
                 f"<b>{pw_n}</b> trades."
             )
             actions.append(
-                "Defer entries on red-tape days — wait for S&P to stabilise before "
-                "opening new positions."
+                "Panic-day entries have cost money here; 📈 Grow Today's gates "
+                "decide when new entries are open."
             )
-        elif pw_pnl >= 50 and pw_wr >= 60:
+        elif (pw_pnl >= TRACK_RECORD_PANIC_PNL_USD
+              and pw_wr >= TRACK_RECORD_WIN_RATE_STRONG_PCT):
             findings.append(
                 f"Panic-day trades won <b>{pw_wr:.0f}%</b> for net "
                 f"<b style='color:#86efac'>+${pw_pnl:,.0f}</b> — you bought "
@@ -1496,7 +1549,7 @@ def build_insights(metrics: dict, trades: list[dict],
             )
 
     # ── Verdict tier ─────────────────────────────────────────────────────────
-    data_thin = ov_judged < 3
+    data_thin = ov_judged < TRACK_RECORD_MIN_JUDGED
 
     if data_thin:
         verdict       = "thin"
@@ -1507,26 +1560,16 @@ def build_insights(metrics: dict, trades: list[dict],
             "window. Findings will sharpen as you accumulate more history — try a "
             "longer look-back or keep logging."
         )
-    elif ov_pnl > 0 and af_wr >= 60:
-        verdict       = "on_track"
-        verdict_label = "🟢 On Track"
-        verdict_color = "#22c55e"
-        verdict_msg   = "Profitable window with strong signal compliance. Keep going."
-    elif ov_pnl < 0 or (af_judged >= 3 and af_wr < 40):
-        verdict       = "correct"
-        verdict_label = "🔴 Course Correction"
-        verdict_color = "#ef4444"
-        verdict_msg   = (
-            "Losing window or weak signal compliance — the findings below show "
-            "where the bleed is. One concrete fix in the Next Move."
-        )
     else:
-        verdict       = "mixed"
-        verdict_label = "🟡 Mixed Signals"
-        verdict_color = "#f59e0b"
+        # TrackRecordVerdictLiterals (owner 2026-12-16): facts only, no coloured
+        # verdict. One trade flips a small-sample rate, so no On Track / Course
+        # Correction call is made here.
+        verdict       = "facts"
+        verdict_color = "#94a3b8"
+        verdict_label = _facts_label(metrics, trades, ov_pnl)
         verdict_msg   = (
-            "Not catastrophic, not a clear winning streak either. Small "
-            "adjustments below should tighten it up."
+            "Facts for this window, not a verdict: in a small sample one trade "
+            "flips the rate, and stop-out sells count as losses."
         )
 
     next_move = actions[0] if actions else None
@@ -1534,8 +1577,9 @@ def build_insights(metrics: dict, trades: list[dict],
     if next_move is None and not data_thin:
         if ov_pnl < 0:
             next_move = (
-                "Pause new entries for one session; review the losing trades' "
-                "deviation_reason / lesson columns for the common thread."
+                "Review the losing trades' deviation_reason / lesson columns for "
+                "the common thread. Whether to open new positions is "
+                "📈 Grow Today's call."
             )
         else:
             next_move = (

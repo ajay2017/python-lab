@@ -284,8 +284,11 @@ def test_a_sub_share_position_capped_still_sizes_no_trade():
     rec = _rec(_row(50_000.0, 0.5))
     assert rec["trim_shares"] == 0 and isinstance(rec["trim_shares"], int)
     assert rec["beta_levers"]["trim"]["reaches_target"] is False
-    # sub-share: no shares to price, so the old flat text from the constant
-    assert rec["recommendation"].startswith("Sell 50% of **HIGH** (≈$12,500): ")
+    # sub-share: no shares to price, so the old flat text from the constant; W1 C2 says the sale
+    # is under one whole share, and drops "Trimming further" because 1.27 is already below the target
+    assert rec["recommendation"].startswith(
+        "Sell 50% of **HIGH** (≈$12,500, under one whole share): ")
+    assert "Trimming further" not in rec["recommendation"]
     assert rec["expected_outcome"].startswith("Trimming 50% of **HIGH** reduces")
 
 

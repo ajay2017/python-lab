@@ -316,6 +316,34 @@ def _held_baseline(brief) -> str | None:
         return None
 
 
+LIVE_PLAN_CHIP_CLOSED = "📌 AM plan: <b>Live Brief</b> (latest build)"
+LIVE_PLAN_CHIP_AFTER_CLOSE = "📌 Plan: <b>Live Brief</b> (latest build, after the close)"
+LIVE_PLAN_CHIP_DRIFT = ("📌 AM plan: <b>Live Brief</b> (latest build) — may have "
+                        "drifted from open")
+
+
+def live_plan_chip(brief, closed: bool) -> str:
+    """Header chip for the 🌙 Evening Debrief when the plan is the live Brief build.
+
+    A closed day (weekend / holiday) keeps the no-drift form. On a trading day the build's
+    own time phase decides: a build made after the close (the ``after_close`` phase the
+    `tone_freshness` hold carries, read as `_held_baseline` reads it) is no "AM plan", so
+    it says so; any other build keeps "AM plan ... may have drifted from open". Never raises."""
+    if closed:
+        return LIVE_PLAN_CHIP_CLOSED
+    try:
+        grow = brief.get("grow_today") if isinstance(brief, dict) else None
+        hold = grow.get("entry_hold") if isinstance(grow, dict) else None
+        kind = entry_day_view.hold_kind(hold)
+        phase = kind if kind in _HELD_BASELINE_PHASE else (
+            hold.get("phase") if kind in _HELD_BASELINE_UNREAD else None)
+        if phase == tone_freshness.PHASE_AFTER_CLOSE:
+            return LIVE_PLAN_CHIP_AFTER_CLOSE
+    except Exception:
+        pass
+    return LIVE_PLAN_CHIP_DRIFT
+
+
 # Wording (docs/plans/trend-held-buys.md section 5), facts only. "Held back", never
 # "would-be pick" as a claim; a hold's grade is the Road Not Taken readout.
 NO_GO_TEXT = "No Go signals in your latest Home build."

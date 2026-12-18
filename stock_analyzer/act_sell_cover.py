@@ -14,8 +14,10 @@ no I/O; inputs are never mutated).
   view_sell_cover(view)          -> that map | None   (None = Act Today view offline)
   cover_for(cover, ticker)       -> one ticker's entry | None  (None = not sold)
   cover_state(entry, need)       -> "show" | "covered" | "partial" | "unknown"
-  cover_note(state, ticker, noun) -> str | None
+  cover_note(state, ticker, noun, tail, entry) -> str | None
   beside_note(state, ticker, noun) -> str | None  (a Brief card kept beside an Act sell)
+  conditional_trim_tickers(view) -> frozenset | None  (names with a "maybe" report-day trim)
+  conditional_beside_note(ticker, noun) -> str    (the line a definite card shows beside one)
 
 THE SHAPE: absent from the map = the name is not sold. `exit` True = the whole
 position goes (stop breach, deterioration exit). `shares` = the largest whole-share
@@ -128,7 +130,8 @@ def item_covers(item) -> dict:
             counts = [n for n in (own, folded) if n is not None]
             return {t: {"exit": False, "shares": max(counts) if counts else None}}
         if kind == "risk_off_derisk":
-            return {t: {"exit": False, "shares": None}}      # owner Q2: never a full cover
+            # owner Q2: never a full cover. `risk_off` is a label for `cover_note` only.
+            return {t: {"exit": False, "shares": None, "risk_off": True}}
         return {}
     action = item.get("action")
     if not (isinstance(action, dict) and action.get("type") in _ACT_REVIEW_TYPES):
@@ -150,6 +153,8 @@ def _merge(into: dict, t: str, cov: dict) -> None:
     cur = into.get(t)
     if cur is None:
         into[t] = {"exit": bool(cov.get("exit")), "shares": cov.get("shares")}
+        if cov.get("risk_off") is True:
+            into[t]["risk_off"] = True
         return
     if cur["exit"] or cov.get("exit"):
         into[t] = {"exit": True, "shares": None}
@@ -162,6 +167,9 @@ def _merge(into: dict, t: str, cov: dict) -> None:
     else:
         best = max(a, b)                                     # U6: "at least N" sells do not add
     into[t] = {"exit": False, "shares": best}
+    # the label holds only while every countless sell on the name is a risk-off de-risk
+    if best is None and cur.get("risk_off") is True and cov.get("risk_off") is True:
+        into[t]["risk_off"] = True
 
 
 def sell_cover_summary(act_today, review) -> dict:
@@ -239,21 +247,61 @@ _NEW_BOOK = ("once it is logged this {noun} is re-sized from your new book, "
              "so it is not a second sale on top of it.")
 
 
-def cover_note(state, ticker, noun, tail=None) -> str | None:
+def cover_note(state, ticker, noun, tail=None, entry=None) -> str | None:
     """The line a kept card / row shows beside an Act Today sell that does not fully
     cover it. `noun` = "ceiling trim" (Tune-up / Risk Analysis), "row" (Rebalancer) or
     "beta trim" (Tune-up beta card). `tail` replaces the default "re-sized from your
     new book" ending (the beta card is a trim to the beta target (capped), not a trim to
-    a ceiling, so it passes its own). None for any other state. No `$`, `**` or share count."""
+    a ceiling, so it passes its own). `entry` = the name's cover entry
+    (`cover_for(cover, ticker)`): an UNKNOWN state whose entry is a risk-off de-risk
+    (`risk_off` True) says why it isn't counted instead of "couldn't be compared"
+    (W1 C2, RiskOffCoverUnknownWording; owner Q2: a risk-off trim may be met with a stop
+    instead of a sale, so it never covers another trim). None for any other state.
+    No `$`, `**` or share count: the note is rendered unmasked, so it never carries the
+    Act sale's count (🙈 Hide values masks shares)."""
     t = _norm(ticker) or "that name"
     tail = _NEW_BOOK.format(noun=noun) if tail is None else str(tail)
     if state == STATE_PARTIAL:
         return (f"🏠 Today's Act Today call also sells {t}, but fewer shares than this "
                 f"{noun}. Do that sale first (🏠 Home); {tail}")
     if state == STATE_UNKNOWN:
+        if isinstance(entry, dict) and entry.get("risk_off") is True:
+            return (f"🏠 Today's Act Today de-risk trim on {t} (or a tighter stop instead) "
+                    f"isn't counted against this {noun}. Do that first; {tail}")
         return (f"🏠 Today's Act Today call also sells {t} (🏠 Home), and its size couldn't "
                 f"be compared with this {noun}. Do that sale first; {tail}")
     return None
+
+
+def conditional_trim_tickers(view) -> frozenset | None:
+    """The tickers today's Act Today VIEW carries a conditional ("maybe") report-day trim
+    on (`report_window.is_conditional_trim`: it applies only if the company hasn't reported
+    yet), upper-cased; None when the view couldn't be built (same rule as `view_sell_cover`).
+
+    W1 C2 (TuneupBesideConditionalNote). Such an item is never a sale in `item_covers`, so it
+    never covers a card; this only lets a definite card NAME it (`conditional_beside_note`)."""
+    if not isinstance(view, dict) or view.get("state") == "offline":
+        return None
+    active = view.get("active")
+    out: set = set()
+    for it in (active if isinstance(active, list) else []):
+        if not report_window.is_conditional_trim(it):
+            continue
+        a = it.get("action")
+        for raw in (it.get("ticker"), a.get("trim_ticker") if isinstance(a, dict) else None):
+            if _norm(raw):
+                out.add(_norm(raw))
+    return frozenset(out)
+
+
+def conditional_beside_note(ticker, noun) -> str:
+    """The line a DEFINITE trim card / row shows when today's Act Today call also carries a
+    conditional report-day trim of the same name. Both point to selling; the conditional one is
+    never counted against this card. `noun` as in `cover_note`. No `$`, `**` or share count."""
+    t = _norm(ticker) or "that name"
+    return (f"🏠 Today's Act Today call also has a conditional trim on {t} (it applies only if "
+            f"the company hasn't reported yet). Both point to selling, and that one isn't "
+            f"counted against this {noun}.")
 
 
 def beside_note(state, ticker, noun) -> str | None:

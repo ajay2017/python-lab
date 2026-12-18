@@ -180,7 +180,7 @@
     "problem": "A Sharpe of **-0.30** means you earn **-0.30 units of return per unit of risk**. The S&P 500 historically delivers ~0.9\u20131.0 Sharpe at far lower volatility (40% annualised). You're carrying more risk than the index without earning proportionate returns for it.",
     "root_cause": "Primary Sharpe drag: positions with high volatility relative to their return. These holdings contribute disproportionate volatility without enough return to justify their place in the portfolio.",
     "root_tickers": [],
-    "recommendation": "For each Sharpe drag position: if 6-month return is negative AND composite score is below 50, trim 40\u201350%. Redeploy into the highest-scoring name in the same sector \u2014 maintains sector exposure while improving return per unit of risk. A position can have a positive absolute return and still be a portfolio drag if its volatility contribution exceeds its return contribution.",
+    "recommendation": "For each Sharpe drag position: if 6-month return is negative AND the app rates it Sell or worse (composite score below 44), trim it; the sell cards size the sale. New buys go only through \ud83d\udcc8 Grow Today, which says when new entries are open. A position can have a positive absolute return and still be a portfolio drag if its volatility contribution exceeds its return contribution.",
     "expected_outcome": "Removing the two lowest Sharpe contributors typically improves portfolio Sharpe by 0.15\u20130.30. A Sharpe above 1.0 means every unit of risk taken earns more than the market index \u2014 the definition of genuine alpha generation.",
     "institutional_lens": "Professional PM frameworks evaluates every position by its marginal Sharpe contribution. A stock with a 5% gain but 40% individual volatility is destroying portfolio Sharpe if SPY returned 6% at 15% vol. 'Return per unit of risk' \u2014 not absolute return \u2014 is the correct measure of a position's value to the portfolio. This is the mindset shift from retail to professional."
    },
@@ -206,8 +206,8 @@
       "_wt_var": 0.24
      }
     ],
-    "recommendation": "Add 8\u201310% allocation to a lower-volatility sector: Healthcare (XLV ~16% vol), Consumer Staples (XLP ~14% vol), or Utilities (XLU ~15% vol). A 10% defensive allocation at 15% vol reduces portfolio volatility by approximately 4.8\u20136.0% annualised.",
-    "expected_outcome": "A 10% defensive allocation typically reduces portfolio volatility from 40% to \u224837%. Daily average swing drops from $2,520 to \u2248$2,142 \u2014 meaningful improvement in day-to-day portfolio stability.",
+    "recommendation": "A 8\u201310% allocation to lower-volatility sectors (Healthcare, Consumer Staples or Utilities) is the usual lever. New buys go only through \ud83d\udcc8 Grow Today, which says when new entries are open.",
+    "expected_outcome": "Lower-volatility holdings reduce portfolio volatility; how much depends on the names you add and how they move with your book. Today's average daily swing is about \u00b1$2,520 (1 standard deviation) at 40% annualised.",
     "institutional_lens": "High volatility is not inherently bad \u2014 it must be compensated by proportionally higher Sharpe. When Sharpe is below 1.0 AND volatility is above 25%, you have the worst combination: significant risk without adequate reward. Institutional equity desks always pair volatility with Sharpe analysis. Volatility in isolation is noise; Sharpe-adjusted volatility is signal."
    },
    {
@@ -217,7 +217,7 @@
     "problem": "Your portfolio was **-35% below its peak** at its worst point within the last 6 months. A 35% drawdown requires a **54% rally** just to break even \u2014 the asymmetric math of losses that most investors underestimate.",
     "root_cause": "Review individual position drawdowns in the Overview drill-down.",
     "root_tickers": [],
-    "recommendation": "Verify that ratchet stops on deepest-drawdown positions were calibrated correctly. If any position drew down more than 25% without triggering a stop, the ATR multiplier was too wide. Tighten to ATR \u00d7 1.5 (instead of \u00d7 2.0) on your highest-drawdown names. For positions currently near their prior lows, re-evaluate whether the thesis still holds.",
+    "recommendation": "Verify that ratchet stops on deepest-drawdown positions were calibrated correctly. Held stops trail at ATR \u00d7 3; on your highest-drawdown names, consider tightening toward ATR \u00d7 1.5. For positions currently near their prior lows, re-evaluate whether the thesis still holds.",
     "expected_outcome": "Tighter stops on deep-drawdown positions historically reduce max drawdown depth by 5\u201310% while only marginally increasing stop-out frequency. The goal is never to avoid losses entirely \u2014 it's to make losses shallow and recoverable.",
     "institutional_lens": "Institutional wealth management uses a 15% portfolio drawdown as a mandatory review checkpoint \u2014 not an automatic stop, but a structured re-evaluation of every position thesis. The key diagnostic: is this drawdown caused by (a) broad market conditions \u2014 ride it out with stops in place \u2014 or (b) fundamental deterioration specific to these holdings \u2014 act immediately regardless of paper loss. Confusing (a) and (b) is the most expensive mistake in portfolio management."
    },

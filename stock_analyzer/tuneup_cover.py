@@ -3,9 +3,9 @@ sell sizes (BriefSkipSizeBlind B-C3, docs/plans/brief-skip-size-blind-b3-spec.md
 
 The beta card ("Sell ≈N% of X: portfolio beta drops ..."; the sale that reaches the beta
 target, at most BETA_TRIM_MAX_FRACTION of the name) and the Sharpe card (the drag
-names, "trim 40-50%" under conditions) are the two Tune-up types that name a concrete
-TRIM target, so they can restate a sale Act Today already makes (both rank the high-beta
-names). They used to be filtered at BUILD time against any non-news card on the name,
+names, "trim it" when the app rates one Sell or worse, composite below COMPOSITE_HOLD) are the two Tune-up types that
+name a concrete TRIM target, so they can restate a sale Act Today already makes (both rank
+the high-beta names). They used to be filtered at BUILD time against any non-news card on the name,
 silently and whatever its size (a Watch, or a 1-share Act sell, hid the beta card),
 and a stop breach that later recovered kept the card hidden. They now pass the build
 intact (`daily_briefing._portfolio_tuneup`) and are settled here, on Home, against the
@@ -26,7 +26,7 @@ has `exit` True (the whole position goes).
     `act_cover_note`; show -> kept. No subject -> kept (chips only).
   - Sharpe card: its chips lose every name in E; dropped with a note only when it had
     chips and none are left. A non-exit (trim) sell never removes a chip: the Sharpe
-    card says "trim 40-50%" under conditions, so it is not a sized restatement of it.
+    card says "trim it" under conditions (no size), so it is not a sized restatement of it.
   - every other card passes through unchanged, in place.
 
 THE FAIL DIRECTIONS (a card is never hidden on a guess): a view cover of None returns
@@ -108,15 +108,15 @@ def reconcile_trim_drivers(cards, view_cover) -> dict:
         subject = card.get("subject")
         if isinstance(subject, str) and _norm(subject):
             s = _norm(subject)
-            state = act_sell_cover.cover_state(
-                act_sell_cover.cover_for(view_cover, s), card.get("trim_shares"))
+            entry = act_sell_cover.cover_for(view_cover, s)
+            state = act_sell_cover.cover_state(entry, card.get("trim_shares"))
             if state == act_sell_cover.STATE_COVERED:
                 notes.append(_beta_covered_note(s))
                 continue
             if state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
                 out.append({**card, "tickers": chips,
                             "act_cover_note": act_sell_cover.cover_note(
-                                state, s, "beta trim", tail=_BETA_AFTER)})
+                                state, s, "beta trim", tail=_BETA_AFTER, entry=entry)})
                 continue
         out.append({**card, "tickers": chips})
     return {"cards": out, "notes": notes}

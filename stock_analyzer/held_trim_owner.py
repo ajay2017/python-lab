@@ -115,11 +115,13 @@ def tuneup_single_name_disposition(ticker, sell_cover, earnings_days,
                      the card shows: fail toward the sell.
     """
     t = _norm(ticker)
-    state = act_sell_cover.cover_state(act_sell_cover.cover_for(sell_cover, t), need)
+    entry = act_sell_cover.cover_for(sell_cover, t)
+    state = act_sell_cover.cover_state(entry, need)
     if state == act_sell_cover.STATE_COVERED:
         return {"state": "brief_owns", "text": _brief_owns_text(t)}
     if state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
-        return {"state": state, "text": act_sell_cover.cover_note(state, t, "ceiling trim")}
+        return {"state": state,
+                "text": act_sell_cover.cover_note(state, t, "ceiling trim", entry=entry)}
     return _earnings_note_or_show(t, earnings_days, weight_pct, n_positions, shares)
 
 
@@ -192,7 +194,20 @@ def _cover_map(view_cover) -> dict | None:
     return view_cover if isinstance(view_cover, dict) else None
 
 
-def reconcile_tuneup(cards, deferred, view_cover) -> dict:
+def _kept_card(card, subject, note, conditional) -> dict:
+    """`card` as shown beside its Act Today lines: `note` (the cover line, or None) plus, when
+    today's Act Today call carries a conditional report-day trim on `subject`
+    (`conditional` = `act_sell_cover.conditional_trim_tickers(view)`), the line naming it
+    (TuneupBesideConditionalNote). Returns `card` itself when there is nothing to add; else a
+    COPY with `act_cover_note`."""
+    extra = (act_sell_cover.conditional_beside_note(subject, "ceiling trim")
+             if isinstance(conditional, (set, frozenset)) and _norm(subject) in conditional
+             else None)
+    text = " ".join(x for x in (note, extra) if x)
+    return {**card, "act_cover_note": text} if text else card
+
+
+def reconcile_tuneup(cards, deferred, view_cover, conditional=None) -> dict:
     """Settle the build-time Tune-up deferrals against the Act Today view.
 
     `cards` = the Brief's `portfolio_tuneup`; `deferred` = its
@@ -209,7 +224,12 @@ def reconcile_tuneup(cards, deferred, view_cover) -> dict:
     order. A card or payload with no `trim_shares` reads need None (unknown under a
     non-exit cover). The old `{T: str}` shape (a memoized / locked Brief from before
     round 2) has no card to restore: its text is kept only under an EXIT cover, else
-    dropped, so there is never a false caption. Inputs are never mutated."""
+    dropped, so there is never a false caption. Inputs are never mutated.
+
+    `conditional` (W1 C2, TuneupBesideConditionalNote) = `act_sell_cover.conditional_trim_tickers
+    (view)`, or None. A kept / restored card whose subject has a conditional report-day trim in
+    today's Act Today call gets one more line in `act_cover_note` naming it; that trim never
+    covers the card (`item_covers` ignores it), so the card's state is unchanged."""
     cover = _cover_map(view_cover)
     texts: dict[str, str] = {}
     kept: list = []
@@ -220,15 +240,15 @@ def reconcile_tuneup(cards, deferred, view_cover) -> dict:
                 or not isinstance(subject, str) or not _norm(subject)):
             kept.append(card)
             continue
-        state = act_sell_cover.cover_state(
-            act_sell_cover.cover_for(cover, subject), card.get("trim_shares"))
+        entry = act_sell_cover.cover_for(cover, subject)
+        state = act_sell_cover.cover_state(entry, card.get("trim_shares"))
         if state == act_sell_cover.STATE_COVERED:
             texts[_norm(subject)] = _brief_owns_text(_norm(subject))
         elif state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
-            kept.append({**card, "act_cover_note":
-                         act_sell_cover.cover_note(state, subject, "ceiling trim")})
+            kept.append(_kept_card(card, subject, act_sell_cover.cover_note(
+                state, subject, "ceiling trim", entry=entry), conditional))
         else:
-            kept.append(card)
+            kept.append(_kept_card(card, subject, None, conditional))
     if not isinstance(deferred, dict):
         return {"cards": kept, "deferred_texts": texts}
     restored: list = []
@@ -246,17 +266,17 @@ def reconcile_tuneup(cards, deferred, view_cover) -> dict:
         if cover is None:
             restored.append(card)
             continue
-        state = act_sell_cover.cover_state(
-            act_sell_cover.cover_for(cover, t), card.get("trim_shares"))
+        entry = act_sell_cover.cover_for(cover, t)
+        state = act_sell_cover.cover_state(entry, card.get("trim_shares"))
         if state == act_sell_cover.STATE_COVERED:
             text = payload.get("text")
             if isinstance(text, str) and text:
                 texts[t] = text
         elif state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
-            restored.append({**card, "act_cover_note":
-                             act_sell_cover.cover_note(state, t, "ceiling trim")})
+            restored.append(_kept_card(card, t, act_sell_cover.cover_note(
+                state, t, "ceiling trim", entry=entry), conditional))
         else:
-            restored.append(card)
+            restored.append(_kept_card(card, t, None, conditional))
     return {"cards": kept + restored, "deferred_texts": texts}
 
 
@@ -279,7 +299,8 @@ def risk_analysis_single_name_line(ticker, sell_cover, earnings_days, weight_pct
                          f"(🏠 Home's Act Today isn't available for the current book: not built "
                          f"yet, failed, or out of date), so it may repeat a sell Act Today "
                          f"already sizes for {t}.")}
-    state = act_sell_cover.cover_state(act_sell_cover.cover_for(sell_cover, t), need)
+    entry = act_sell_cover.cover_for(sell_cover, t)
+    state = act_sell_cover.cover_state(entry, need)
     if state == act_sell_cover.STATE_COVERED:
         return {"state": "brief_owns", "tier": "info",
                 "text": (f"{t} already has a sell in today's Act Today call (🏠 Home). "
@@ -288,7 +309,7 @@ def risk_analysis_single_name_line(ticker, sell_cover, earnings_days, weight_pct
                          f"{SINGLE_NAME_CEILING:.0f}% afterwards.")}
     if state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
         return {"state": state, "tier": "info",
-                "text": act_sell_cover.cover_note(state, t, "ceiling trim")}
+                "text": act_sell_cover.cover_note(state, t, "ceiling trim", entry=entry)}
     d = _earnings_note_or_show(t, earnings_days, weight_pct, n_positions, shares)
     if d["state"] == "earnings_note":
         return {"state": "earnings_note", "tier": "caption", "text": d["text"]}
@@ -308,13 +329,15 @@ def rebalancer_trim_disposition(ticker, sell_cover, reduce_calls_ok, earnings_da
     """
     t = _norm(ticker)
     if reduce_calls_ok is True:
-        state = act_sell_cover.cover_state(act_sell_cover.cover_for(sell_cover, t), need)
+        entry = act_sell_cover.cover_for(sell_cover, t)
+        state = act_sell_cover.cover_state(entry, need)
         if state == act_sell_cover.STATE_COVERED:
             if isinstance(directive, str) and directive.strip():
                 return {"state": "brief_owns", "text": f"Today's Act Today call: {directive}"}
             return {"state": "brief_owns", "text": "Today's Act Today call already sells this name (🏠 Home)."}
         if state in (act_sell_cover.STATE_PARTIAL, act_sell_cover.STATE_UNKNOWN):
-            return {"state": state, "text": act_sell_cover.cover_note(state, t, "row")}
+            return {"state": state,
+                    "text": act_sell_cover.cover_note(state, t, "row", entry=entry)}
     d = (earnings_days or {}).get(t)
     if trim_sizing.in_earnings_window(d):
         return {"state": "earnings_note",
