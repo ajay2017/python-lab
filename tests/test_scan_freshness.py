@@ -19,7 +19,7 @@ from stock_analyzer import scan_freshness as sf
 from stock_analyzer import session_label
 from stock_analyzer.daily_briefing import _grow_today
 from stock_analyzer.session_label import SESSION_OPEN
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import make_port_df
 from tests.test_beta_gate_grow_today import _calls, _etf_scn, _with_beta
 from tests.test_daily_briefing import _scanner_df
@@ -499,7 +499,7 @@ def test_intraday_force_bypasses_the_freshness_rule(monkeypatch):
 # ── app.py / daily_briefing wiring pins ──────────────────────────────────────
 
 def test_every_build_daily_briefing_call_passes_scan_state():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     calls = _calls(tree, "build_daily_briefing")
     assert len(calls) == 2
     for c in calls:
@@ -509,7 +509,7 @@ def test_every_build_daily_briefing_call_passes_scan_state():
 
 
 def test_build_daily_briefing_forwards_scan_state_to_grow_today():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "daily_briefing.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "daily_briefing.py")
     bdb = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                and n.name == "build_daily_briefing")
     assert "scan_state" in {a.arg for a in bdb.args.kwonlyargs + bdb.args.args}
@@ -522,7 +522,7 @@ def test_build_daily_briefing_forwards_scan_state_to_grow_today():
 def test_headless_lanes_pass_no_scan_state():
     # the 09:45 scan lane is post-open by its lane guard; the intraday lane refuses a
     # non-fresh cache before calling (spec 4c)
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     for c in _calls(tree, "build_daily_briefing"):
         assert "scan_state" not in {k.arg for k in c.keywords}
 
@@ -531,7 +531,7 @@ _APP = (ROOT / "app.py").read_text(encoding="utf-8")
 
 
 def test_scanner_results_is_assigned_only_through_the_helper():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     bad = []
     for n in ast.walk(tree):
         targets = []

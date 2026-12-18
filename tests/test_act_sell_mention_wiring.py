@@ -27,7 +27,7 @@ from stock_analyzer import held_trim_owner as hto
 from stock_analyzer import rebalancer as reb
 from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
 from stock_analyzer.util import get_or_offline
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.test_rebalancer import _drift_row
 
 pytestmark = pytest.mark.fast
@@ -44,7 +44,7 @@ def _src() -> str:
 
 @lru_cache(maxsize=None)
 def _func_src(name: str) -> str:
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
     return source_segment(_src(), node)
 
@@ -245,7 +245,7 @@ def test_signals_folds_the_sells_into_the_headline_after_decide():
 
 
 def test_act_elsewhere_is_rendered_with_st_info_and_the_line_with_st_caption():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     hit = [n for n in ast.walk(tree) if isinstance(n, ast.If)
            and "['kind'] == 'act_elsewhere'" in ast.unparse(n.test)
            and "st.info(" in ast.unparse(n.body[0])]
@@ -297,7 +297,7 @@ def test_catalyst_header_label_is_unchanged_and_only_gains_the_tag():
 
 
 def test_every_expander_label_that_takes_a_tag_is_a_card_header():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     tagged = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
               and isinstance(n.func, ast.Attribute) and n.func.attr == "expander"
               and n.args and "act_sell_mention.card_tag(" in ast.unparse(n.args[0])]
@@ -307,7 +307,7 @@ def test_every_expander_label_that_takes_a_tag_is_a_card_header():
 
 
 def test_no_act_sell_mention_text_is_rendered_through_unsafe_allow_html():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Call) and any(
                 k.arg == "unsafe_allow_html" for k in n.keywords)):
@@ -320,7 +320,7 @@ def test_no_act_sell_mention_text_is_rendered_through_unsafe_allow_html():
 
 
 def test_the_new_text_is_rendered_only_by_st_info_or_st_caption():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     allowed = {"info", "caption"}
     bad = []
     for n in ast.walk(tree):

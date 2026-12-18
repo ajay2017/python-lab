@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -30,7 +30,7 @@ def _src() -> str:
 
 @lru_cache(maxsize=None)
 def _func_src(name: str) -> str:
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
     return source_segment(_src(), node)
 
@@ -61,7 +61,7 @@ def _exec_helpers(private, *names):
 
 # ── 1. the `_privacy` default ────────────────────────────────────────────────
 def test_every_privacy_read_defaults_to_true():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     calls = _session_get_calls(tree)
     assert len(calls) >= 20, "expected the known `_privacy` readers"
     for c in calls:
@@ -71,7 +71,7 @@ def test_every_privacy_read_defaults_to_true():
 
 
 def test_no_bare_subscript_read_of_privacy():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     for n in ast.walk(tree):
         if (isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load)
                 and isinstance(n.value, ast.Attribute) and n.value.attr == "session_state"
@@ -80,7 +80,7 @@ def test_no_bare_subscript_read_of_privacy():
 
 
 def test_privacy_setdefault_precedes_every_module_level_reader():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     sets = [n for n in ast.walk(tree)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
             and n.func.attr == "setdefault" and n.args

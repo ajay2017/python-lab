@@ -18,7 +18,7 @@ import ast
 import functools
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 _NAME = "position_sizing"
@@ -127,7 +127,7 @@ def test_position_sizing_defined_only_in_risk():
 
 
 def test_watchlist_calls_are_gated():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     par = _parents(tree)
     panel, lam = [], []
     for call in _scan(tree)["calls"]:

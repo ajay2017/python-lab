@@ -5,18 +5,32 @@ under xdist load, and ~19 test files each parsed it independently, so ~37 of
 the 40 slowest tests were just that parse (suite 281s wall vs a 450s hook
 timeout). Unpickling the same tree takes ~0.4s.
 
+Two entry points:
+* ``parse_file_cached(path)`` -- a FRESH, private tree on every call. Use it
+  for any test that mutates the tree (or that you are unsure about).
+* ``shared_tree(path)`` -- ONE read-only tree per (path, content) per process.
+  One parsed app.py tree is ~83 MB; 26 test modules held their own at module
+  level, so each xdist worker held ~2.2 GB for the whole run (2026-12-18: ~11 GB
+  at -n 5 on a 15.5 GB laptop, paging; a 1 s test took 373 s). The shared tree
+  is built once, then gc-frozen so later collections do not walk it.
+  conftest's pytest_sessionfinish calls ``verify_shared_trees()`` and fails the
+  run if any shared tree was changed.
+
 Guarantees:
 * Key = sha256(file bytes + sys.version + _CACHE_VERSION): any content change
   (mutation tests, another snapshot, an edit) or a Python upgrade misses and
   re-parses -- a stale tree is never served.
-* Every call returns a FRESH tree (unpickled from bytes), never a shared
-  mutable object. An in-process memo holds pickled BYTES, not trees.
+* ``parse_file_cached`` returns a FRESH tree (unpickled from bytes), never a
+  shared mutable object. An in-process memo holds pickled BYTES, not trees.
+* ``shared_tree`` returns THE SAME object on every call while the file content
+  is unchanged; READ-ONLY by contract, checked by a structural fingerprint.
 * The cache is only an optimisation: any lock/IO/pickle error or timeout falls
   back to a plain ``ast.parse`` of the same source.
 """
 from __future__ import annotations
 
 import ast
+import gc
 import hashlib
 import os
 import pickle
@@ -181,6 +195,95 @@ def parse_file_cached(path) -> ast.Module:
                 pass
     except Exception:
         return _plain_parse(raw, path)
+
+
+# --- shared_tree: one read-only tree per (path, content) per process ----------
+# resolved path -> (content key, tree, fingerprint at build time)
+_SHARED: dict[str, tuple[str, ast.Module, tuple[int, str]]] = {}
+
+
+def _fingerprint(tree: ast.AST) -> tuple[int, str]:
+    """Structural fingerprint: (node count, hash of every node's type, lineno,
+    col_offset, scalar field values and list lengths, in traversal order).
+
+    Catches the edits a test could plausibly make to a shared tree -- dropping
+    or reordering a body, renaming an identifier, changing a constant, swapping
+    a child. It deliberately ignores non-field attributes, so an idempotent
+    ``node._parent = ...`` annotation is not a change. ~0.7 s for app.py (288k
+    nodes), against ~30 s for a full ``ast.dump`` hash.
+    """
+    h = hashlib.blake2b(digest_size=16)
+    upd = h.update
+    n = 0
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        n += 1
+        parts = [type(node).__name__, getattr(node, "lineno", 0), getattr(node, "col_offset", 0)]
+        for f in node._fields:
+            v = getattr(node, f, None)
+            if isinstance(v, list):
+                parts.append(len(v))
+                stack.extend(c for c in v if isinstance(c, ast.AST))
+            elif isinstance(v, ast.AST):
+                stack.append(v)
+            else:
+                parts.append(v)
+        upd(repr(parts).encode())
+    return n, h.hexdigest()
+
+
+def shared_tree(path) -> ast.Module:
+    """Return THE SAME ``ast.Module`` for ``path`` on every call (per process).
+
+    READ-ONLY by contract: a test that mutates a tree (``NodeTransformer``,
+    ``node.body = ...``, ``fix_missing_locations`` on a tree it built from the
+    nodes, ...) must call ``parse_file_cached`` for a private copy instead.
+    ``verify_shared_trees()`` (run from conftest's pytest_sessionfinish) fails
+    the run when a shared tree no longer matches its build-time fingerprint.
+
+    Built through ``parse_file_cached`` (the on-disk cache / ``warm`` still
+    apply). If the file's content changes, a new tree replaces the old entry.
+    After a build the heap is gc-frozen so the permanent tree is never walked
+    by later collections (best effort).
+    """
+    path = Path(path)
+    raw = path.read_bytes()
+    rp = str(path.resolve())
+    try:
+        key = _key(raw)
+    except Exception:
+        return parse_file_cached(path)   # no key: cannot memoise safely
+    hit = _SHARED.get(rp)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    _SHARED.pop(rp, None)                 # content changed: drop the old tree
+    tree = parse_file_cached(path)
+    try:
+        fp = _fingerprint(tree)
+    except Exception:
+        fp = (-1, "")
+    _SHARED[rp] = (key, tree, fp)
+    try:
+        gc.collect()
+        gc.freeze()
+    except Exception:
+        pass
+    return tree
+
+
+def verify_shared_trees() -> list[str]:
+    """Return the resolved paths whose shared tree changed since it was built."""
+    changed = []
+    for rp, (_key_, tree, fp) in list(_SHARED.items()):
+        if fp == (-1, ""):
+            continue
+        try:
+            if _fingerprint(tree) != fp:
+                changed.append(rp)
+        except Exception:
+            changed.append(rp)
+    return changed
 
 
 # --- source_segment: ast.get_source_segment without re-splitting per call -----

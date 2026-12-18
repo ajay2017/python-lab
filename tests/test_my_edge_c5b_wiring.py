@@ -5,10 +5,10 @@ app.py isn't importable in tests, so these read its source (AST)."""
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 _SRC = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
-_TREE = parse_file_cached(Path(__file__).resolve().parent.parent / "app.py")
+_TREE = shared_tree(Path(__file__).resolve().parent.parent / "app.py")
 
 
 def _calls(attr):

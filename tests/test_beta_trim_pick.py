@@ -18,7 +18,7 @@ from pathlib import Path
 from stock_analyzer import risk_advisor
 from stock_analyzer.beta_repair import dollars_to_target_trim
 from stock_analyzer.constants import PORTFOLIO_BETA_ELEVATED
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import find_rec, make_port_df, make_risk_advisor_inputs
 from tests.test_risk_advisor import _et_noon_today_as_utc_iso
 
@@ -353,7 +353,7 @@ def test_g01_blocks_an_add_to_the_fourth_ranked_name_the_beta_card_sells():
 
 def test_rebalancer_builds_its_risk_trim_set_through_the_shared_helper():
     path = Path(__file__).resolve().parent.parent / "app.py"
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     assigns = [n.lineno for n in ast.walk(tree)
                if isinstance(n, (ast.Assign, ast.AnnAssign))
                and any(isinstance(t, ast.Name) and t.id == "_rb_risk_trim_set"

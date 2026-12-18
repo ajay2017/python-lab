@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -14,7 +14,7 @@ APP_PY = Path(__file__).resolve().parent.parent / "app.py"
 
 
 def _calls(attr_owner: str, attr: str):
-    tree = parse_file_cached(APP_PY)
+    tree = shared_tree(APP_PY)
     out = []
     for n in ast.walk(tree):
         if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)

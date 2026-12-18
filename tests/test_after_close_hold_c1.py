@@ -23,7 +23,7 @@ from stock_analyzer import session_phase as sp
 from stock_analyzer import tone_freshness as tf
 from stock_analyzer import trade_entry_checks
 from stock_analyzer import trend_hold as th
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.test_entry_hold_c4b import _PICK_LISTS, _read, _run, _scn
 
 pytestmark = pytest.mark.fast
@@ -515,12 +515,12 @@ def test_redeploy_matches_grow_entry_hold_after_the_close():
 
 # ═════════════════════ wiring pins (both ends) ════════════════════════════════
 def _app_fn(name):
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
 def test_pin_synth_sig_carries_the_phase_term_and_the_schema_is_49():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
                and any(isinstance(t, ast.Name) and t.id == "_synth_sig" for t in n.targets)]
     assert assigns
@@ -570,7 +570,7 @@ def test_a_build_straddling_the_close_reruns_once_from_its_basis():
 
 
 def test_pin_both_redeploy_callers_pass_now_et():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     calls = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "redeploy_grow_hold"]

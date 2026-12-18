@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 from stock_analyzer import act_sell_cover as asc
 from stock_analyzer import daily_briefing as db
@@ -369,7 +369,7 @@ def test_tuneup_cover_is_a_gate_file():
 
 
 def test_app_calls_reconcile_trim_drivers_exactly_once_and_renders_the_notes():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Attribute) and n.func.attr == "reconcile_trim_drivers"
              and isinstance(n.func.value, ast.Name) and n.func.value.id == "tuneup_cover"]

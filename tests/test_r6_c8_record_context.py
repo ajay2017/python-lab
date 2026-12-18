@@ -18,13 +18,13 @@ import pytest
 
 from stock_analyzer import market_time
 from stock_analyzer.util import todays_macro_regime
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
 _APP = Path(__file__).resolve().parent.parent / "app.py"
 _SRC = _APP.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 TODAY = date(2026, 12, 11)
 YESTERDAY = TODAY - timedelta(days=1)

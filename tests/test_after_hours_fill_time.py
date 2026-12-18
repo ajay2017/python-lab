@@ -18,7 +18,7 @@ from stock_analyzer import trade_time
 from stock_analyzer.constants import IMPORTED_TRADE_ANCHOR_ET_HOUR
 from stock_analyzer.market_time import ET, et_anchor_iso
 
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -210,7 +210,7 @@ _APP = Path(__file__).resolve().parent.parent / "app.py"
 
 def test_app_broker_save_branch_calls_broker_traded_at_iso():
     src = _APP.read_text(encoding="utf-8")
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     import ast
     hits = []
     for node in ast.walk(tree):

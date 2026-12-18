@@ -19,7 +19,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -28,7 +28,7 @@ APP_PY = ROOT / "app.py"
 
 
 def _parse_app_py() -> ast.Module:
-    return parse_file_cached(APP_PY)
+    return shared_tree(APP_PY)
 
 
 def _is_session_state_subscript(node: ast.expr, key: str) -> bool:

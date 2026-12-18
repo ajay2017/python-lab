@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from stock_analyzer import brief_chips as bc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -105,7 +105,7 @@ def _columns_calls(tree):
 
 
 def test_columns_are_4_3_5_in_tone_actions_gauge_order_inside_the_keyed_row():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     cols = _columns_calls(tree)
     assert len(cols) == 1
     assert "st.columns([5, 5, 3])" not in _SRC
@@ -123,7 +123,7 @@ def test_columns_are_4_3_5_in_tone_actions_gauge_order_inside_the_keyed_row():
 
 
 def test_the_style_is_emitted_with_st_html_before_the_row():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     html_calls = [
         n for n in ast.walk(tree)
         if isinstance(n, ast.Call) and ast.unparse(n.func) == "st.html"
@@ -144,7 +144,7 @@ def test_card_class_in_app_matches_the_css_class():
 
 
 def test_gauge_card_is_a_keyed_unbordered_container_drawn_only_when_something_shows():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     conts = [
         n for n in ast.walk(tree)
         if isinstance(n, ast.Call) and ast.unparse(n.func) == "st.container"
@@ -162,7 +162,7 @@ def test_gauge_card_is_a_keyed_unbordered_container_drawn_only_when_something_sh
 
 
 def test_gauge_caption_is_now_an_escaped_title_tooltip_and_no_longer_a_caption():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     # (1) no st.caption carries the text any more
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and ast.unparse(n.func) == "st.caption":

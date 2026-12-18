@@ -9,7 +9,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _func(name):
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     hits = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name]
     assert len(hits) == 1, name
     return hits[0]

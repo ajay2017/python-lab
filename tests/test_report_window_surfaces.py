@@ -34,7 +34,7 @@ from stock_analyzer.daily_briefing import _review_list
 from stock_analyzer.market_time import ET
 from stock_analyzer.portfolio import rebalance_actions
 from stock_analyzer.util import earnings_posture_alert_count
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -482,7 +482,7 @@ def test_alerts_days_1_to_7_keep_their_text(monkeypatch):
 # --- AST wiring: both ends --------------------------------------------------------------------------
 
 def _tree(rel):
-    return parse_file_cached(ROOT / rel)
+    return shared_tree(ROOT / rel)
 
 
 def _calls(tree, name):

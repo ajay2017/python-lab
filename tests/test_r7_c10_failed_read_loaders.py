@@ -22,10 +22,10 @@ import pytest
 from stock_analyzer.sector_fund_coverage import (
     attribution_partial_note, missing_fund_sectors,
 )
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _APP = Path(__file__).parent.parent / "app.py"
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 _SRC = _APP.read_text(encoding="utf-8")
 
 

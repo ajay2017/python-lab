@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -27,7 +27,7 @@ UNGUARDED = "_etf_candidates_for_grow_unguarded"
 
 
 def _tree():
-    return parse_file_cached(APP_PY)
+    return shared_tree(APP_PY)
 
 
 def _func_defs(tree, name):

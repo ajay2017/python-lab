@@ -13,7 +13,7 @@ import pytest
 from stock_analyzer import budget_view as bv
 from stock_analyzer import sizing_path as sp
 from stock_analyzer.constants import NET_CAPITAL_POSITION_CAP_PCT, SINGLE_NAME_CEILING
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import fresh_home_kw
 
 pytestmark = pytest.mark.fast
@@ -248,7 +248,7 @@ def _kw(call, name):
 
 
 def test_analysis_reads_the_verdict_and_applies_it():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     assert _calls(tree, "held_add_verdict", "_sizing_path")
     assert _calls(tree, "analysis_offer_held_add", "_sizing_path")
     # Both readers of the verdict (📈 Analysis and the ⚖️ Rebalancer) pass every leg,
@@ -261,7 +261,7 @@ def test_analysis_reads_the_verdict_and_applies_it():
 
 
 def test_held_sizing_goes_through_size_position_with_held_value():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     sp_calls = _calls(tree, "size_position", "_sizing_path")
     assert len(sp_calls) == 1
     ev = _kw(sp_calls[0], "existing_value")
@@ -294,7 +294,7 @@ def test_add_button_for_a_held_name_is_gated_on_the_verdict():
 
 
 def test_unknown_holdings_force_no_size_in_the_page():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     assert _calls(tree, "analysis_holdings_unknown", "_sizing_path")
     assert _calls(tree, "holdings_state", "_sizing_path")
     src = _APP.read_text(encoding="utf-8")
@@ -302,7 +302,7 @@ def test_unknown_holdings_force_no_size_in_the_page():
 
 
 def test_concentration_tile_comes_from_the_shared_function():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     assert _calls(tree, "concentration_tile", "_sizing_path")
     src = _APP.read_text(encoding="utf-8")
     assert "_gate_conc_ok   = ((_gc_tw or 0) < SINGLE_NAME_CEILING)" not in src
@@ -383,7 +383,7 @@ def test_add_verdict_without_grow_todays_shares_offers_no_size():
 
 def test_app_wires_the_unpriced_holdings_and_escapes_the_export_line():
     src = _APP.read_text(encoding="utf-8")
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     assert _calls(tree, "unpriced_holdings", "_sizing_path")
     assert src.count("held_tickers=_an_last_held") == 2          # sizing + concentration tile
     assert "unpriced=True" in src and "ticker=str(_t).strip().upper()" in src

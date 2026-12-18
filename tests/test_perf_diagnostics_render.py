@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
-_TREE = parse_file_cached(Path(__file__).parent.parent / "app.py")
+_TREE = shared_tree(Path(__file__).parent.parent / "app.py")
 
 
 def _named_assign(name: str) -> list[ast.Assign]:

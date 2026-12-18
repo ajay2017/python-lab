@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -56,7 +56,7 @@ def _is_act_today_view_call(n) -> bool:
 
 
 def test_exactly_one_act_today_view_call_inside_home():
-    home = _home_if_node(parse_file_cached(APP_PY))
+    home = _home_if_node(shared_tree(APP_PY))
     calls = [n for n in _walk_body(home.body) if _is_act_today_view_call(n)]
     assert len(calls) == 1, (
         f"expected exactly one act_today_view() call inside Home's render path, "
@@ -96,7 +96,7 @@ def _says_not_checked(stmt) -> bool:
 
 
 def test_outage_branch_renders_an_in_page_not_checked_error_before_st_stop():
-    home = _home_if_node(parse_file_cached(APP_PY))
+    home = _home_if_node(shared_tree(APP_PY))
     view_line = min(n.lineno for n in _walk_body(home.body) if _is_act_today_view_call(n))
     checked = 0
     for stmts in _stmt_lists(home):
@@ -123,7 +123,7 @@ def test_outage_branch_renders_an_in_page_not_checked_error_before_st_stop():
 def test_no_stop_before_the_view_without_an_outage_message():
     """Every st.stop() reached before act_today_view() sits right after the
     outage / no-holdings if-else, so a new early stop can't skip the message."""
-    home = _home_if_node(parse_file_cached(APP_PY))
+    home = _home_if_node(shared_tree(APP_PY))
     view_line = min(n.lineno for n in _walk_body(home.body) if _is_act_today_view_call(n))
     for stmts in _stmt_lists(home):
         for i, stmt in enumerate(stmts):

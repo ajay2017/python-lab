@@ -7,7 +7,7 @@ import ast
 import pathlib
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -22,7 +22,7 @@ _TREES: dict = {}
 
 def _tree(rel):
     if rel not in _TREES:
-        _TREES[rel] = parse_file_cached(_ROOT / rel)
+        _TREES[rel] = shared_tree(_ROOT / rel)
     return _TREES[rel]
 
 

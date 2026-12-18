@@ -14,7 +14,7 @@ import pytest
 from stock_analyzer import db
 from stock_analyzer import manual_stop_split as m
 from stock_analyzer import stop_breach_timing as sbt
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _ROOT = Path(__file__).resolve().parent.parent
 _APP = (_ROOT / "app.py").read_text(encoding="utf-8")
@@ -489,7 +489,7 @@ def test_the_brief_badge_reads_split_read_from_and_the_saved_note():
 
 
 def test_the_fetch_cache_is_short_and_a_failed_fetch_is_remembered():
-    tree = parse_file_cached(_ROOT / "app.py")
+    tree = shared_tree(_ROOT / "app.py")
     consts = {n.targets[0].id: eval(ast.unparse(n.value), {})   # arithmetic on literals
               for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
               and n.targets[0].id in ("_MS_SPLIT_FETCH_TTL_S", "_MS_SPLIT_FAIL_MEMO_S")}

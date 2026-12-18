@@ -13,7 +13,7 @@ import pytest
 
 from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import young_holding_stop as y
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 _APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
 _APP = _APP_PATH.read_text(encoding="utf-8")
@@ -21,7 +21,7 @@ B = chr(92)
 
 
 def _fn(name):
-    for node in ast.walk(parse_file_cached(_APP_PATH)):
+    for node in ast.walk(shared_tree(_APP_PATH)):
         if isinstance(node, ast.FunctionDef) and node.name == name:
             return source_segment(_APP, node)
     raise AssertionError(name)

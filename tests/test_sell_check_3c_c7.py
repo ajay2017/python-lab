@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import exit_advisor, forward_sim, regime_read
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -261,7 +261,7 @@ def test_the_curly_quotes_match_the_existing_app_captions():
 # ══════════════════════════ app.py wiring (source / AST) ═════════════════════════════
 def _calls(attr_owner, attr):
     n = 0
-    for node in ast.walk(parse_file_cached(ROOT / "app.py")):
+    for node in ast.walk(shared_tree(ROOT / "app.py")):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr == attr
                 and isinstance(node.func.value, ast.Name)

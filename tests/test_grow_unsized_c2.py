@@ -25,7 +25,7 @@ import pytest
 from stock_analyzer import budget_view, daily_budget, entry_day_view as edv
 from stock_analyzer import signal_reconciliation as sr
 from stock_analyzer import tone_freshness as tf
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -523,7 +523,7 @@ def test_grow_header_view_drops_the_cleared_keys():
 # ═══ app.py wiring pins ══════════════════════════════════════════════════════
 
 def _fn(name):
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     return next(n for n in ast.walk(tree)
                 if isinstance(n, ast.FunctionDef) and n.name == name)
 

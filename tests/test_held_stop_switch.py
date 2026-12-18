@@ -22,7 +22,7 @@ from stock_analyzer import portfolio as pf
 from stock_analyzer import risk
 from stock_analyzer import stop_breach_text as sbt
 from stock_analyzer.market_time import ET
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests._held_stops import hs_for
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -52,7 +52,7 @@ def _func(tree, name):
 
 # ── AST parity: both ends of every build_portfolio_df call ───────────────────
 def test_app_build_portfolio_df_calls_pass_held_stops_from_held_stops_for():
-    tree = parse_file_cached(_APP_PATH)
+    tree = shared_tree(_APP_PATH)
     calls = _calls(tree, "build_portfolio_df")
     # entry-fail-closed C2b: the 📋 Watchlist's LOCAL fit frame (never published; its
     # Stop columns are unused) is the one site allowed to pass held_stops=None, and it
@@ -83,7 +83,7 @@ def test_app_build_portfolio_df_calls_pass_held_stops_from_held_stops_for():
 
 
 def test_held_stops_for_uses_strict_trades_et_today_and_build_held_stops():
-    fn = _func(parse_file_cached(_APP_PATH), "_held_stops_for")
+    fn = _func(shared_tree(_APP_PATH), "_held_stops_for")
     src = ast.unparse(fn)
     assert "_budget_strict_trades()" in src
     assert "_today_et()" in src
@@ -93,12 +93,12 @@ def test_held_stops_for_uses_strict_trades_et_today_and_build_held_stops():
     # the buy-day range fallback (Yahoo can publish today's High / Low without a Close)
     assert _kw(bhs[0], "fetch_range") is not None, "fetch_range= must stay wired"
     assert "_cached_session_range(" in ast.unparse(_kw(bhs[0], "fetch_range"))
-    rng = _func(parse_file_cached(_APP_PATH), "_cached_session_range")
+    rng = _func(shared_tree(_APP_PATH), "_cached_session_range")
     assert "fetch_session_range(" in ast.unparse(rng)
 
 
 def test_unadjusted_history_is_cached_per_et_day_and_failures_raise():
-    tree = parse_file_cached(_APP_PATH)
+    tree = shared_tree(_APP_PATH)
     fn = _func(tree, "_cached_unadjusted_history")
     dec = ast.unparse(fn.decorator_list[0])
     assert "cache_data" in dec and "86400" in dec          # ttl = 1 day
@@ -108,7 +108,7 @@ def test_unadjusted_history_is_cached_per_et_day_and_failures_raise():
 
 
 def test_headless_build_context_wiring():
-    tree = parse_file_cached(_HEADLESS_PATH)
+    tree = shared_tree(_HEADLESS_PATH)
     ctx = _func(tree, "_build_context")
     src = ast.unparse(ctx)
     assert "db.load_trades_or_none()" in src
@@ -402,7 +402,7 @@ def test_fslr_episode_oct12_add_oct16_ratchet_restarts_at_the_add(early_trail):
 
 # ── review fixes ─────────────────────────────────────────────────────────────
 def test_exit_plan_for_a_held_sell_uses_the_held_stop_not_the_bundle_stop():
-    tree = parse_file_cached(_APP_PATH)
+    tree = shared_tree(_APP_PATH)
     hits = [n for n in ast.walk(tree) if isinstance(n, ast.Constant)
             and isinstance(n.value, str) and "ATR downside level" in n.value]
     assert len(hits) == 1
@@ -440,7 +440,7 @@ def test_analysis_merge_maps_every_held_row_and_never_skips_one():
 
 
 def test_held_stops_for_keeps_a_ticker_whose_build_raised():
-    fn = _func(parse_file_cached(_APP_PATH), "_held_stops_for")
+    fn = _func(shared_tree(_APP_PATH), "_held_stops_for")
     assert "unavailable_result" in ast.unparse(fn)
 
 

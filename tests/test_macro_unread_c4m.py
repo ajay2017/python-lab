@@ -31,7 +31,7 @@ from tests.test_daily_briefing import _etf_candidate
 from tests.test_entry_hold_c4b import (
     _OPEN_READ, _PICK_LISTS, _PREOPEN_READ, _read, _run_intraday, _run_scan, _scn,
 )
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import parse_file_cached, shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -158,7 +158,7 @@ def test_failure_line_never_raises():
 
 
 def test_macro_read_does_not_import_entry_eligibility_or_read_a_clock():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "macro_read.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "macro_read.py")
     mods = []
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom):
@@ -707,12 +707,12 @@ def _has_or_around_call(tree, callee):
 
 def test_pin_no_or_fallback_around_build_macro_calendar_in_producers():
     for path in ("stock_analyzer/headless_alert_engine.py", "app.py"):
-        tree = parse_file_cached(ROOT / path)
+        tree = shared_tree(ROOT / path)
         assert not _has_or_around_call(tree, "build_macro_calendar"), path
 
 
 def test_pin_one_name_feeds_the_brief_and_the_entry_context():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     fn = _fn(tree, "compute_morning_picks")
     brief_calls = [n for n in ast.walk(fn)
                    if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "build_daily_briefing"]
@@ -786,7 +786,7 @@ def test_pin_home_readers_are_none_safe():
 def test_pin_abstention_label_and_cron_kinds_carry_macro_unread():
     assert "macro_unread" in ee._ABSTENTION_CHECKS
     assert "macro_unread" in ee.HELD_KIND_LABELS
-    tree = parse_file_cached(ROOT / "cron_runner.py")
+    tree = shared_tree(ROOT / "cron_runner.py")
     fn = _fn(tree, "_watchlist_checks_held_line")
     src = source_segment((ROOT / "cron_runner.py").read_text(encoding="utf-8"), fn)
     assert "macro_read.CHECK_UNREAD" in src
@@ -804,7 +804,7 @@ def test_pin_the_app_watchlist_renders_the_macro_banner_escaped():
 
 
 def test_pin_grow_today_render_shows_the_macro_retry_caption_after_the_banner():
-    fn = _fn(parse_file_cached(ROOT / "app.py"), "_render_grow_today")
+    fn = _fn(shared_tree(ROOT / "app.py"), "_render_grow_today")
     src = source_segment(_APP_SRC, fn)
     i_hold = src.index('grow.get("entry_hold")')
     i_bear = src.index("if bear_msg:")

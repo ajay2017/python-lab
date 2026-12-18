@@ -18,12 +18,12 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
 _APP = Path(__file__).parent.parent / "app.py"
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 _KEY = "_movers_checked"
 

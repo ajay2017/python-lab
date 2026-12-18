@@ -12,7 +12,7 @@ import pathlib
 import re
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 from stock_analyzer.constants import CORR_MIN_OBS_TRUSTED
 
@@ -24,7 +24,7 @@ _TREE_BOX: list = []
 
 def _tree():
     if not _TREE_BOX:
-        _TREE_BOX.append(parse_file_cached(_ROOT / "app.py"))
+        _TREE_BOX.append(shared_tree(_ROOT / "app.py"))
     return _TREE_BOX[0]
 
 

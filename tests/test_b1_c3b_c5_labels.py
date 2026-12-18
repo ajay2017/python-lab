@@ -31,7 +31,7 @@ from stock_analyzer import stop_breach_timing as sbt
 from stock_analyzer import summary_view as sv
 from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
 from stock_analyzer.market_time import ET
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import make_port_df
 
 pytestmark = pytest.mark.fast
@@ -233,7 +233,7 @@ def test_keep_at_save_keeps_the_conditional_text_only_on_a_sell_dated_today():
 # ── C4: app.py wiring (AST: both ends) ────────────────────────────────────────
 
 _APP = (_ROOT / "app.py").read_text(encoding="utf-8")
-_APP_TREE = parse_file_cached(_ROOT / "app.py")
+_APP_TREE = shared_tree(_ROOT / "app.py")
 
 
 def _calls(tree, owner, attr):

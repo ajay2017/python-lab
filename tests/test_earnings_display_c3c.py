@@ -21,7 +21,7 @@ from stock_analyzer import earnings_date as ed
 from stock_analyzer import evening_debrief
 from stock_analyzer.signal_reconciliation import reconcile_signals
 from stock_analyzer.util import catalyst_watch_mini_state
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_PATH = ROOT / "app.py"
@@ -432,7 +432,7 @@ class TestReconcileEarningsKnown:
 
 # ── app.py source pins (no test imports app.py) ─────────────────────────────────
 def _func_src(name):
-    tree = parse_file_cached(APP_PATH)
+    tree = shared_tree(APP_PATH)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == name:
             return source_segment(APP, node)

@@ -14,7 +14,7 @@ from stock_analyzer import notify, period_inputs, scorecard, scorecard_inputs
 from stock_analyzer.constants import (
     LEVERAGE_REFERENCE_TARGET, TAX_RATE_LONG_TERM, TAX_RATE_SHORT_TERM,
 )
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -23,7 +23,7 @@ TODAY = date(2026, 11, 16)
 
 
 def _compute_fn():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "scorecard_inputs.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "scorecard_inputs.py")
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "compute")
 
 

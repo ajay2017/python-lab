@@ -14,7 +14,7 @@ from stock_analyzer import tone_freshness as tf
 from stock_analyzer.constants import (
     BRIEF_AUTO_REFRESH_MINUTES, TONE_HOME_READ_MAX_AGE_MINUTES,
 )
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -198,7 +198,7 @@ def test_pytz_now_is_accepted():
 
 
 def test_no_function_in_the_module_reads_the_clock():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "tone_freshness.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "tone_freshness.py")
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             assert node.func.attr not in ("now", "today", "utcnow", "fromtimestamp",
@@ -518,7 +518,7 @@ def _calls(tree, name):
 
 
 def test_pin_every_app_resolve_tone_state_call_passes_now_et():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     calls = _calls(tree, "resolve_tone_state")
     assert len(calls) == 5          # Home redeploy + Watchlist x2 + Analysis x2
     none_sites = []
@@ -535,7 +535,7 @@ def test_pin_every_app_resolve_tone_state_call_passes_now_et():
 
 
 def test_pin_every_app_tone_state_for_page_call_passes_now_et():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     calls = _calls(tree, "tone_state_for_page")
     assert len(calls) == 2
     for c in calls:
@@ -559,7 +559,7 @@ def test_pin_app_live_read_raises_on_failure_so_a_failed_read_is_never_cached():
 
 def test_pin_tone_dicts_with_tone_available_carry_tone_read_at_producer_end():
     for rel in ("app.py", "stock_analyzer/headless_alert_engine.py"):
-        tree = parse_file_cached(ROOT / rel)
+        tree = shared_tree(ROOT / rel)
         n_checked = 0
         for node in ast.walk(tree):
             if not isinstance(node, ast.Dict):
@@ -578,7 +578,7 @@ def test_pin_tone_dicts_with_tone_available_carry_tone_read_at_producer_end():
 
 
 def test_pin_unavailable_tone_dict_literals_carry_a_why():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     seen = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):

@@ -17,13 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
 _APP = Path(__file__).parent.parent / "app.py"
 _SRC = _APP.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 _LINES = _SRC.splitlines()
 _START = next(i for i, ln in enumerate(_LINES, 1) if ln.startswith('elif page == "💰 Account":'))

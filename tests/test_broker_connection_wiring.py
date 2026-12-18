@@ -13,7 +13,7 @@ import pytest
 
 import cron_runner as cr
 from stock_analyzer import broker_connection as bc
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -348,7 +348,7 @@ def test_the_real_email_body_survives_escaping(env, monkeypatch):
 
 
 # ── app.py wiring, pinned by AST (no test imports app.py) ────────────────────
-_APP = parse_file_cached(_REPO / "app.py")
+_APP = shared_tree(_REPO / "app.py")
 
 
 def _func(name):

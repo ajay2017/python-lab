@@ -20,7 +20,7 @@ from stock_analyzer import portfolio
 from stock_analyzer.constants import CORR_MIN_OBS_TRUSTED, SECTOR_REDUCE_TRIGGER
 from stock_analyzer.pair_add_gate import add_block_map, describe_reason
 from stock_analyzer.util import pair_trim_withheld_note
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.xdist_group(name="pair_trim_withheld_ast")
 
@@ -314,7 +314,7 @@ _TREE: dict = {}
 
 def _app():
     if "t" not in _TREE:
-        _TREE["t"] = parse_file_cached(APP_PY)
+        _TREE["t"] = shared_tree(APP_PY)
     return _TREE["t"]
 
 

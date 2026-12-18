@@ -17,7 +17,7 @@ from stock_analyzer import constants as C
 from stock_analyzer import entry_regime as er
 from stock_analyzer import market_trend as mt
 from stock_analyzer.data import is_trading_day, previous_trading_day
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -478,7 +478,7 @@ def test_no_decision_module_imports_entry_regime():
         rel = f.relative_to(ROOT).as_posix()
         if rel in _ENTRY_REGIME_IMPORT_ALLOWLIST or "__pycache__" in rel:
             continue
-        if _imports_entry_regime(parse_file_cached(f)):
+        if _imports_entry_regime(shared_tree(f)):
             offenders.append(rel)
     assert not offenders, f"entry_regime imported outside the allowlist: {offenders}"
 

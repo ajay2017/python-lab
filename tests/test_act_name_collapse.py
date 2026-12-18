@@ -20,7 +20,7 @@ from stock_analyzer import act_name_collapse as anc
 from stock_analyzer import act_sell_cover as asc
 from stock_analyzer import decision_bucket as dbk
 from stock_analyzer.act_today_view import act_today_view
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -314,7 +314,7 @@ def _func(tree, name):
 
 
 def test_act_today_view_calls_collapse_before_n_active():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "act_today_view.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "act_today_view.py")
     fn = _func(tree, "act_today_view")
     calls = [n for n in ast.walk(fn)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
@@ -332,7 +332,7 @@ def test_act_today_view_calls_collapse_before_n_active():
 
 @pytest.mark.parametrize("renderer", ["_render_act_card", "_render_review_card"])
 def test_both_card_renderers_read_the_rider_key(renderer):
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     fn = _func(tree, renderer)
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     seg = source_segment(src, fn)
@@ -463,7 +463,7 @@ def test_snapshot_row_carries_the_news_note_cleaned():
 
 @pytest.mark.parametrize("renderer", ["_render_act_card", "_render_review_card"])
 def test_both_card_renderers_read_the_news_note_key_through_safe_text(renderer):
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     seg = source_segment(src, _func(tree, renderer))
     assert "act_name_collapse.RISK_OFF_NEWS_KEY" in seg

@@ -23,7 +23,7 @@ from stock_analyzer import signals_headline as sh
 from stock_analyzer import stop_breach_text as sbt
 from stock_analyzer import stop_breach_timing as sbtm
 from stock_analyzer.market_time import ET
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import find_item, make_port_df
 
 pytestmark = pytest.mark.fast
@@ -410,7 +410,7 @@ def test_the_producers_take_a_now_et_keyword_defaulting_to_the_real_clock(fn):
 
 
 def test_every_cron_compute_protective_alerts_call_passes_now_et():
-    tree = parse_file_cached(_ROOT / "cron_runner.py")
+    tree = shared_tree(_ROOT / "cron_runner.py")
     calls = _calls_named(tree, "compute_protective_alerts")
     assert len(calls) == 3
     for c in calls:
@@ -418,7 +418,7 @@ def test_every_cron_compute_protective_alerts_call_passes_now_et():
 
 
 def test_app_home_calls_pass_the_memo_signature_clock():
-    tree = parse_file_cached(_ROOT / "app.py")
+    tree = shared_tree(_ROOT / "app.py")
     builds = _calls_named(tree, "build_daily_briefing")
     alerts_calls = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
                     and isinstance(c.func, ast.Name) and c.func.id == "alerts"]
@@ -431,7 +431,7 @@ def test_app_home_calls_pass_the_memo_signature_clock():
 
 
 def test_daily_briefing_threads_the_clock_into_both_act_today_calls():
-    tree = parse_file_cached(_ROOT / "stock_analyzer" / "daily_briefing.py")
+    tree = shared_tree(_ROOT / "stock_analyzer" / "daily_briefing.py")
     calls = _calls_named(tree, "_act_today")
     assert len(calls) == 2
     for c in calls:

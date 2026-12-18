@@ -828,7 +828,7 @@ def test_module_imports_no_streamlit_db_or_clock():
 # Parsed through the shared AST cache: a plain parse of the 3 MB app costs a minute.
 import ast as _ast
 
-from tests._ast_cache import parse_file_cached as _parse_cached
+from tests._ast_cache import shared_tree as _parse_cached
 
 
 def _app_tree():

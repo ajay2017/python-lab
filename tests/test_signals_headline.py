@@ -9,7 +9,7 @@ from stock_analyzer import held_stop_wiring as hsw
 from stock_analyzer import portfolio as pf
 from stock_analyzer import signals_headline as sh
 from stock_analyzer import stop_breach_text as sbt
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.test_held_stop_switch import _alert_df
 
 REAL = {"type": "trim", "trim_shares": 3, "ticker": "X"}
@@ -184,7 +184,7 @@ def test_alerts_breached_matches_brief_breached_set(gap):
 def test_app_signals_page_wiring():
     path = Path(__file__).resolve().parent.parent / "app.py"
     src = path.read_text(encoding="utf-8")
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
 
     def is_sh(n, name):
         return (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)

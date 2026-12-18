@@ -14,7 +14,7 @@ import pytest
 
 from stock_analyzer import constants as C
 from stock_analyzer import pillar_ceiling as pc
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -358,7 +358,7 @@ def test_pillar_ceiling_is_a_gate_file():
 
 def _app():
     src = _APP.read_text(encoding="utf-8")
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     parents = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):

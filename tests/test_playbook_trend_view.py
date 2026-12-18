@@ -12,7 +12,7 @@ import pytest
 
 from stock_analyzer import playbook_trend_view as pv
 from stock_analyzer.macro import RATE_SENSITIVITY, REGIME_FAVORED
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -373,7 +373,7 @@ def test_module_compares_no_constants_value():
 
 # ── app.py wiring (AST; app.py is never imported) ───────────────────────────
 
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 
 def _module_func(name: str) -> ast.FunctionDef:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -21,7 +21,7 @@ APP_PY = Path(__file__).resolve().parent.parent / "app.py"
 
 
 def _tree():
-    return parse_file_cached(APP_PY)
+    return shared_tree(APP_PY)
 
 
 def _calls(tree, attr):

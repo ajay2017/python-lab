@@ -7,7 +7,7 @@ is not visible here."""
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _APP = Path(__file__).resolve().parent.parent / "app.py"
 _LABEL_CALLS = {
@@ -56,7 +56,7 @@ def _offenders(tree):
 
 
 def test_no_label_pairs_two_bare_dollar_signs():
-    assert _offenders(parse_file_cached(_APP)) == []
+    assert _offenders(shared_tree(_APP)) == []
 
 
 def test_the_check_fires_on_a_pair_and_spares_an_escaped_one():

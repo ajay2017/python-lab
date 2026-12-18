@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from stock_analyzer import trigger_price_check as tpc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from stock_analyzer.constants import PREMORTEM_TRIGGER_PRICE_TOL
 
 pytestmark = pytest.mark.fast
@@ -133,7 +133,7 @@ def test_trigger_caption():
 
 # ── wiring pins (AST) ───────────────────────────────────────────────────────
 def _raw_subscripts(path):
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     out = []
     for n in ast.walk(tree):
         if (isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)

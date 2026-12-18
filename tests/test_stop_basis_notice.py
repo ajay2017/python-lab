@@ -19,7 +19,7 @@ from stock_analyzer import held_stop_carry as hc
 from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import home_notices as hn
 from stock_analyzer import stop_basis_notice as sbn
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_held_stop_carry import AVG
 from tests.test_held_stop_carry_wiring import (
     HOLD, MISMATCH_JOURNAL, _scenarios, build, falling, mrow)
@@ -375,7 +375,7 @@ def test_fix_pointer_is_the_real_page_and_expander_title_in_app_py():
     src = _APP_PATH.read_text(encoding="utf-8")
     page, expander = [p.strip() for p in sbn.FIX_POINTER.split("→")]
     assert f'"{page}"' in src                                             # the nav page name
-    tree = parse_file_cached(_APP_PATH)
+    tree = shared_tree(_APP_PATH)
     titles = [n.args[0].value for n in ast.walk(tree)
               if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
               and n.func.attr == "expander" and n.args and isinstance(n.args[0], ast.Constant)]
@@ -388,7 +388,7 @@ def _is_assign_to(node, name):
 
 
 def test_app_py_declares_and_fills_the_stopbasis_placeholder():
-    tree = parse_file_cached(_APP_PATH)
+    tree = shared_tree(_APP_PATH)
     decl = [n for n in ast.walk(tree) if _is_assign_to(n, "_alert_ph_stopbasis")]
     assert len(decl) == 1
     # right after _alert_ph_journalmatch in the dock's Notices tab
@@ -415,7 +415,7 @@ def test_app_py_declares_and_fills_the_stopbasis_placeholder():
 
 
 def test_cron_premarket_calls_stop_basis_lane_failure():
-    tree = parse_file_cached(_CRON_PATH)
+    tree = shared_tree(_CRON_PATH)
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_run_premarket")
     called = {c.func.attr for c in ast.walk(fn) if isinstance(c, ast.Call)
               and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name)

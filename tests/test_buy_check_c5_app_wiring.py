@@ -12,13 +12,13 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import buy_check_state as bcs, sector_unpriced as su
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
 _APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
 _SRC = _APP_PATH.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP_PATH)
+_TREE = shared_tree(_APP_PATH)
 
 
 def _nodes(cls):

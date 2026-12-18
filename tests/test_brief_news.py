@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer.data import curate_brief_news, curate_news_items
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -143,7 +143,7 @@ def _calls(tree, name):
 
 
 def test_both_app_brief_builds_pass_curate_brief_news():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     briefs = _calls(tree, "build_daily_briefing")
     assert len(briefs) >= 2
     for call in briefs:
@@ -162,7 +162,7 @@ def test_app_publishes_the_final_held_list_for_the_brief():
     # Assigned from `_brief_news` -- the full held list the LLM rescore overwrites
     # (`_news` is only the sidebar's top 20 since held-news chunk 1) -- and
     # never from _sidebar_news, which Market Scanner overwrites.
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     sets = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
             and isinstance(n.targets[0], ast.Subscript)
             and isinstance(n.targets[0].slice, ast.Constant)
@@ -172,7 +172,7 @@ def test_app_publishes_the_final_held_list_for_the_brief():
 
 
 def test_cron_brief_uses_curate_brief_news():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     assert _calls(tree, "curate_brief_news"), "the cron must build news via the shared helper"
     # The Brief's news has ONE builder (curate_brief_news). The ONLY other
     # curate_news_items call allowed is the Watchlist entry check's PER-TICKER

@@ -621,8 +621,8 @@ def test_clears_when_never_doubles_the_word_for_every_hold_kind(monkeypatch):
 
 # ═════════════════ 12. the fit context equals the Watchlist's gate input ═════════
 def test_portfolio_ctx_keys_equal_the_watchlists_gate_context_minus_soft_keys():
-    from tests._ast_cache import parse_file_cached
-    tree = parse_file_cached(_ROOT / "app.py")
+    from tests._ast_cache import shared_tree
+    tree = shared_tree(_ROOT / "app.py")
     found = []
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)

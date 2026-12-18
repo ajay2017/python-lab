@@ -9,7 +9,7 @@ import pathlib
 import pytest
 
 from stock_analyzer import watchlist_lane_checks as wlc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_watchlist_entries_headless import (
     _run_watchlist_entries, _wl_card, _prior_enter_now_df,
 )
@@ -157,7 +157,7 @@ def _calls(fn, attr):
             and isinstance(c.func, ast.Attribute) and c.func.attr == attr]
 
 
-_CRON = parse_file_cached(ROOT / "cron_runner.py")
+_CRON = shared_tree(ROOT / "cron_runner.py")
 
 
 def test_run_scan_extends_failures_with_lane_failures():

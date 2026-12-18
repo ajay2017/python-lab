@@ -876,8 +876,8 @@ def test_both_redeploy_callers_pass_the_buy_check_not_the_bundle_or_today():
     """Batch 4: the earnings leg (Q9) now runs inside `redeploy_buy_check.decide`, so
     `redeploy_call` takes the decided `buy_check=` and neither `bundle=` nor `today=`."""
     import ast
-    from tests._ast_cache import parse_file_cached
-    tree = parse_file_cached(ROOT / "app.py")
+    from tests._ast_cache import shared_tree
+    tree = shared_tree(ROOT / "app.py")
     calls = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "redeploy_call"]

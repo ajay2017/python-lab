@@ -13,7 +13,7 @@ import pytest
 
 import cron_runner as cr
 from stock_analyzer import db
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime.datetime(2026, 10, 30, 8, 30)
@@ -130,7 +130,7 @@ _APP = (_ROOT / "app.py").read_text(encoding="utf-8")
 
 
 def test_app_build_sites_use_strict_read():
-    tree = parse_file_cached(_ROOT / "app.py")
+    tree = shared_tree(_ROOT / "app.py")
     calls = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr in ("load_manual_stops", "load_manual_stops_or_none")]

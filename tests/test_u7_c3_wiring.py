@@ -14,14 +14,14 @@ from pathlib import Path
 import pytest
 
 from stock_analyzer import daily_budget, daily_briefing
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
 _ROOT = Path(__file__).resolve().parent.parent
 _APP_PATH = _ROOT / "app.py"
 _APP = _APP_PATH.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP_PATH)
+_TREE = shared_tree(_APP_PATH)
 
 
 def _name(call):

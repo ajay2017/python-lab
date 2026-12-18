@@ -16,7 +16,7 @@ import pytest
 
 from stock_analyzer import concentration_recs as cr
 from stock_analyzer import coord_freshness as cf
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -26,7 +26,7 @@ _KEY = "_concentration_recs_cache"
 
 
 def _tree():
-    return parse_file_cached(ROOT / "app.py")
+    return shared_tree(ROOT / "app.py")
 
 
 def _calls(tree, callee):

@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from stock_analyzer import coord_freshness, home_currency as hc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -325,7 +325,7 @@ def test_reason_has_no_dollar_or_html():
 
 # ═══════════════════════════ drift guard on the republisher ══════════════════
 def test_every_key_the_republishers_atomic_block_assigns_is_expired():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
               and n.name == "_refresh_portfolio_cache_after_trade")
     keys = set()

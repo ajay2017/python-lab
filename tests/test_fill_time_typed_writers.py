@@ -8,7 +8,7 @@ the broker prefill and the SPLIT row store False (docs/plans/fill-time-typed.md 
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 _ROOT = Path(__file__).resolve().parent.parent
 _APP = _ROOT / "app.py"
@@ -19,7 +19,7 @@ _STAGED = {"_pending_sell": "record", "_pending_buy": "record"}
 
 
 def _app_tree():
-    return parse_file_cached(_APP)
+    return shared_tree(_APP)
 
 
 def _app_text():

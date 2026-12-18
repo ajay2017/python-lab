@@ -20,7 +20,7 @@ from stock_analyzer import act_trim_fold as fold_mod
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import standing_trim_settle as sts
 from stock_analyzer.constants import DETERIORATION_TRIM_SUGGESTED_PCT, WEAK_CONVICTION_SCORE
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.conftest import make_port_df
 from tests.test_act_trim_fold import (
     _DET, _TODAY, _act, _book, _earn, _run, _stop, _weak,
@@ -368,7 +368,7 @@ def _app_src():
 
 
 def _render_act_card_src():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "_render_act_card":
             return source_segment(_app_src(), node)

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app.py"
@@ -51,7 +51,7 @@ def _line_of(text: str, needle: str) -> int:
 @pytest.fixture(scope="module")
 def app_parts():
     text = APP.read_text(encoding="utf-8")
-    tree = parse_file_cached(APP)
+    tree = shared_tree(APP)
     reports = (_line_of(text, "# ── Period report (C4)"), _line_of(text, "# ── 1 · Period result"))
     debrief = (_line_of(text, 'key="_wd_generate_btn"'), _line_of(text, "# Display most recent debrief"))
     return text, tree, reports, debrief
@@ -98,7 +98,7 @@ def test_no_leftover_min_snapshot_days_constant_anywhere():
 
 
 def _run_debrief_node():
-    tree = parse_file_cached(CRON)
+    tree = shared_tree(CRON)
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_run_debrief")
 
 

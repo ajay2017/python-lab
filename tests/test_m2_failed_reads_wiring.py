@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parent.parent
-_TREE = parse_file_cached(ROOT / "app.py")
+_TREE = shared_tree(ROOT / "app.py")
 
 
 def _calls(dotted):

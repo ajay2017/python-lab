@@ -27,7 +27,7 @@ from stock_analyzer import held_stop_view as hv
 from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import portfolio as pf
 from stock_analyzer import stop_breach_text as sbt
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 from tests.test_held_stop_floor import Scenario, T
 from tests.test_held_stop_lanes import _run_pm
 
@@ -494,7 +494,7 @@ def test_eod_writer_never_writes_a_manual_stop_it_reads_held_stops_only():
     body = ast.unparse(fn)
     assert "payload.get('held_stops')" in body or "payload['held_stops']" in body
     assert "port_df" not in body and "'Stop'" not in body and '"Stop"' not in body
-    run = next(n for n in ast.walk(parse_file_cached(_CRON_PATH)) if isinstance(n, ast.FunctionDef)
+    run = next(n for n in ast.walk(shared_tree(_CRON_PATH)) if isinstance(n, ast.FunctionDef)
                and n.name == "_run_eod")
     assert "_eod_held_stop_floors(payload, now_et)" in ast.unparse(run)
     assert "failures.extend(_eod_held_stop_floors(" in ast.unparse(run) and src
@@ -559,14 +559,14 @@ def _kw(call, name):
 
 
 def test_both_production_calls_pass_floors_and_the_app_reads_them_once_before_the_fan_out():
-    app = parse_file_cached(_APP_PATH)
+    app = shared_tree(_APP_PATH)
     calls = _calls(app, "build_held_stops")
     assert len(calls) == 1 and _kw(calls[0], "floors") is not None
     assert ast.unparse(_kw(calls[0], "floors")) == "_floors"
     held = ast.unparse(_func(app, "_held_stops_for"))
     assert held.count("_held_stop_floors_for(") == 1
     assert held.index("_held_stop_floors_for(") < held.index("ThreadPoolExecutor")
-    head = parse_file_cached(_HEADLESS_PATH)
+    head = shared_tree(_HEADLESS_PATH)
     hcalls = _calls(_func(head, "_build_context"), "build_held_stops")
     assert len(hcalls) == 1 and ast.unparse(_kw(hcalls[0], "floors")) == "held_stop_floors"
     load = _calls(_func(head, "_build_context"), "load_held_stop_floors_or_none")
@@ -574,7 +574,7 @@ def test_both_production_calls_pass_floors_and_the_app_reads_them_once_before_th
 
 
 def test_app_floor_reader_is_cached_per_et_day_and_raises_on_none():
-    app = parse_file_cached(_APP_PATH)
+    app = shared_tree(_APP_PATH)
     fn = _func(app, "_cached_held_stop_floors")
     dec = ast.unparse(fn.decorator_list[0])
     assert "cache_data" in dec and "86400" in dec
@@ -587,7 +587,7 @@ def test_app_floor_reader_is_cached_per_et_day_and_raises_on_none():
 
 
 def test_headless_payloads_carry_the_floor_inputs():
-    head = parse_file_cached(_HEADLESS_PATH)
+    head = shared_tree(_HEADLESS_PATH)
     for name in ("_build_context", "compute_eod", "compute_protective_alerts"):
         src = ast.unparse(_func(head, name))
         assert "'held_stops'" in src and "'held_stop_floors_readable'" in src, name

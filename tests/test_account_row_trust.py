@@ -21,7 +21,7 @@ from stock_analyzer import performance_review as pr
 from stock_analyzer import period_inputs as pi
 from stock_analyzer.account import account_money_fields
 from stock_analyzer.market_time import ET
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_account_snapshot_repair import (
     ANCHOR_30, BASE, CASH_AS_OF_30, CLOSES, NOW, late_bbb, row, trades)
 
@@ -538,7 +538,7 @@ def _calls(node, attr):
 
 
 def test_compute_period_core_masks_before_all_three_readers():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "period_inputs.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "period_inputs.py")
     fn = _fn(tree, "compute_period_core")
     assert _calls(fn, "exclude_stale_rows")
     for reader in ("reconcile_period", "leverage_section", "account_return"):
@@ -549,7 +549,7 @@ def test_compute_period_core_masks_before_all_three_readers():
 
 
 def test_app_reports_passes_masked_frames_to_build_review_and_engine_inputs():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     masked = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign)
               and _calls(n.value, "exclude_stale_rows")
               for tgt in n.targets if isinstance(tgt, ast.Tuple)
@@ -871,11 +871,11 @@ def test_every_row_masked_core_reads_usable_readings_not_no_snapshots():
 
 
 def test_screen_and_markdown_share_the_empty_state_helper():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     assert _calls(tree, "leverage_empty_text")
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     assert "No account snapshots recorded in this period" not in src   # lives only in the helper
-    pa_tree = parse_file_cached(ROOT / "stock_analyzer" / "period_attribution.py")
+    pa_tree = shared_tree(ROOT / "stock_analyzer" / "period_attribution.py")
     assert _calls(_fn(pa_tree, "format_period_markdown"), "leverage_empty_text")
 
 

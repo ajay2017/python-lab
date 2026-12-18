@@ -11,10 +11,10 @@ P1-f (widening it could switch on a call feeding a pinned LLM role).
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 ROOT = Path(__file__).resolve().parents[1]
-TREE = parse_file_cached(ROOT / "app.py")
+TREE = shared_tree(ROOT / "app.py")
 SECRET_NAMES = {"anthropic", "ANTHROPIC_API_KEY"}
 
 

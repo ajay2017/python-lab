@@ -12,7 +12,7 @@ import pytest
 
 from stock_analyzer.data import is_trading_day
 from stock_analyzer.perf_backtest import backtest_vs_spy
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -177,7 +177,7 @@ def test_tz_aware_inputs_are_normalised():
 # ── wiring pin (no test imports app.py) ──────────────────────────────────────
 
 _APP = Path(__file__).parent.parent / "app.py"
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 
 def _page_branch(page: str) -> ast.If:

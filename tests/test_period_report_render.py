@@ -12,13 +12,13 @@ from pathlib import Path
 import pytest
 
 from stock_analyzer import period_attribution as pa
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
 _APP = Path(__file__).parent.parent / "app.py"
 _SRC = _APP.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 for _n in ast.walk(_TREE):
     for _c in ast.iter_child_nodes(_n):
         _c._parent = _n  # type: ignore[attr-defined]
@@ -65,7 +65,7 @@ def _core_call():
 
 
 def _pi_func(name):
-    tree = parse_file_cached(_PI)
+    tree = shared_tree(_PI)
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
 
 

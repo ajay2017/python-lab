@@ -397,8 +397,8 @@ def test_headless_engine_passes_both_kwargs_from_one_drift_excuses_call():
 
 
 def test_app_home_passes_the_untimed_kwarg_and_the_renderer_reads_it():
-    from tests._ast_cache import parse_file_cached
-    tree = parse_file_cached(_ROOT / "app.py")
+    from tests._ast_cache import shared_tree
+    tree = shared_tree(_ROOT / "app.py")
     decides = _calls(tree, "decide_drift_banner")
     assert decides, "app.py no longer calls decide_drift_banner"
     for c in decides:

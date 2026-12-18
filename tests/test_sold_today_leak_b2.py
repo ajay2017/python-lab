@@ -12,13 +12,13 @@ import pathlib
 
 import pytest
 
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP = (ROOT / "app.py").read_text(encoding="utf-8")
-TREE = parse_file_cached(ROOT / "app.py")
+TREE = shared_tree(ROOT / "app.py")
 
 
 def _calls(name):

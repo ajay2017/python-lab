@@ -16,7 +16,7 @@ import pytest
 import pytz
 
 from stock_analyzer import notify
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import parse_file_cached, shared_tree, source_segment
 from stock_analyzer import wash_sale_note as wsn
 from stock_analyzer.constants import TAX_WASH_SALE_DAYS
 

@@ -34,7 +34,7 @@ from stock_analyzer.constants import (
     RISK_OFF_TREND_MA,
     RISK_OFF_VIX_LEVEL,
 )
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import make_port_df
 
 pytestmark = pytest.mark.fast
@@ -471,7 +471,7 @@ def test_dock_ignores_a_non_string_or_blank_short():
 
 # ═════════════════════ C4b: app.py wiring (AST / source) ═════════════════════════════
 def _tree():
-    return parse_file_cached(ROOT / "app.py")
+    return shared_tree(ROOT / "app.py")
 
 
 def _calls(tree, callee):
@@ -574,7 +574,7 @@ def test_app_never_compares_against_the_notice_module_output_for_a_decision():
     assert "['deterioration_basis']" not in _APP and '["deterioration_basis"]' not in _APP
     # code constants only (comments may name the values)
     import ast as _ast
-    from tests._ast_cache import parse_file_cached as _parse
+    from tests._ast_cache import shared_tree as _parse
     consts = {n.value for n in _ast.walk(_parse(ROOT / "app.py"))
               if isinstance(n, _ast.Constant) and isinstance(n.value, str)}
     for lit in ("depth_only", "deterioration_depth_only", "deterioration_basis"):
@@ -589,7 +589,7 @@ def test_risk_build_reads_the_sp500_in_the_same_try_as_the_risk_free_rate():
     drops the beta card. Pins the producer end (the try) and the consumer end (the bundle
     call reads _spy_for_risk)."""
     import ast as _ast
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     hits = []
     for n in _ast.walk(tree):
         if isinstance(n, _ast.Try):

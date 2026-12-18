@@ -38,7 +38,7 @@ from stock_analyzer.constants import (
     RISK_OFF_VIX_LEVEL,
     TECHNICAL_MIN_BARS,
 )
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.conftest import make_port_df
 
 pytestmark = pytest.mark.fast
@@ -359,7 +359,7 @@ def test_brief_does_not_change_its_act_today_for_the_new_key():
 
 # ═════════════════════ wiring: AST pins at both ends ═══════════════════════════════
 def _func(path, name):
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
 
 

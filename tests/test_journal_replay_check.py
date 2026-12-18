@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import journal_rebuild as jr
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 _APP = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -230,7 +230,7 @@ def _save_calls_with_arg(text):
     """(lineno) of every db.save_holdings( call whose first argument source is `text`."""
     src = _APP.read_text(encoding="utf-8")
     out = []
-    for node in ast.walk(parse_file_cached(_APP)):
+    for node in ast.walk(shared_tree(_APP)):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "save_holdings" and node.args
                 and source_segment(src, node.args[0]) == text):
@@ -256,7 +256,7 @@ def test_no_other_save_holdings_is_fed_by_a_replay_unguarded():
     """Only the four known args may feed a replay result into save_holdings."""
     src = _APP.read_text(encoding="utf-8")
     seen = []
-    for node in ast.walk(parse_file_cached(_APP)):
+    for node in ast.walk(shared_tree(_APP)):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "save_holdings" and node.args):
             seg = source_segment(src, node.args[0]) or ""
@@ -276,7 +276,7 @@ def _is_run_rebuild_button_if(node):
 
 
 def test_run_rebuild_click_only_previews():
-    found = [n for n in ast.walk(parse_file_cached(_APP)) if _is_run_rebuild_button_if(n)]
+    found = [n for n in ast.walk(shared_tree(_APP)) if _is_run_rebuild_button_if(n)]
     assert len(found) == 1
     for sub in ast.walk(found[0]):
         if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
@@ -317,7 +317,7 @@ def _in_orelse(if_node, call_line):
 def test_replay_fed_save_sits_in_the_orelse_of_its_guard(arg, needle):
     """The save must be the elif/else of the guard `if`, so an `elif` turned
     into a bare `if` (which would save after a hold) fails this pin."""
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     (line,) = _save_calls_with_arg(arg)
     guards = _guard_if_nodes(tree, needle)
     assert guards, f"no `if` testing {needle} found"

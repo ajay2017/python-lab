@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 from stock_analyzer import act_sell_cover as asc
 from stock_analyzer import standing_trim_settle as sts
@@ -344,7 +344,7 @@ def test_module_is_pure_and_a_gate_file():
 # ------------------------------------------------------------ app.py wiring pins
 
 def _app():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     return (ROOT / "app.py").read_text(encoding="utf-8"), tree
 
 

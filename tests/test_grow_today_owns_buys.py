@@ -11,7 +11,7 @@ Every "held-out" assertion here is paired with a control that FIRES in the same
 fixture and is asserted non-empty, so a no-op implementation cannot pass.
 """
 import ast
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 import inspect
 from datetime import date, timedelta
 from pathlib import Path

@@ -11,7 +11,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -35,7 +35,7 @@ def _release_memo():
 
 def _tree() -> ast.Module:
     if "tree" not in _MEMO:
-        _MEMO["tree"] = parse_file_cached(APP_PY)
+        _MEMO["tree"] = shared_tree(APP_PY)
     return _MEMO["tree"]
 
 

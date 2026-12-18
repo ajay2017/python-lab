@@ -25,7 +25,7 @@ from stock_analyzer.constants import (
     JOURNAL_MATCH_PRICE_TOL_USD,
     TRADE_LOG_DUP_WINDOW_SESSIONS,
 )
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _APP = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -550,7 +550,7 @@ def test_staging_uses_the_strict_journal_read():
 
 
 def test_findings_never_reach_save_trade():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     saves = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr in ("save_trade", "save_trade_result")]

@@ -23,7 +23,7 @@ import pytest
 import cron_runner as cr
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer import protective_coverage as pc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_cron_eod_write_failure_propagation import (
     _patch_defaults, _payload, _spy_book_writes)
 from tests.test_held_stop_carry_wiring import _scene, dbc, logs  # noqa: F401  (fixtures)
@@ -430,7 +430,7 @@ def test_cached_tickers_sorted_and_empty_when_unknown():
 # ── AST pins (both ends) ─────────────────────────────────────────────────────
 
 def _func(path, name):
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
 
 

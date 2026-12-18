@@ -22,7 +22,7 @@ from stock_analyzer import sector_cap_cover as scc
 from stock_analyzer import sector_trim_size as sts
 from stock_analyzer.constants import SECTOR_ELEVATED
 from stock_analyzer.portfolio import trim_allocation
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -614,7 +614,7 @@ def test_net_value_is_a_whole_dollar_ceil():
 
 def _render_act_card_node():
     import ast
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     for n in ast.walk(tree):
         if isinstance(n, ast.FunctionDef) and n.name == "_render_act_card":
             return n

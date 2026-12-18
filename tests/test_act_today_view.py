@@ -10,7 +10,7 @@ Two things this file guards:
 """
 import ast
 from pathlib import Path
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 import pandas as pd
 import pytest
@@ -248,7 +248,7 @@ def test_non_breach_item_never_demoted_regardless_of_gap():
 def _split_defensive_call_sites(path: Path) -> list[str]:
     """Call nodes only -- used to prove act_today_view.py genuinely INVOKES
     split_defensive (an any-reference hit alone wouldn't prove that)."""
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     hits = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -270,7 +270,7 @@ def _split_defensive_any_reference(path: Path) -> list[str]:
     a Call-only scan would pass on an aliased import that's never called
     under its original name, which is exactly the kind of fork this module
     exists to close."""
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     hits = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == "split_defensive":
@@ -379,7 +379,7 @@ def test_marked_stub_reads_offline_even_when_the_flag_says_false():
 # thing standing between the decision above and the render code using it.
 
 def _app_tree():
-    return parse_file_cached(APP_PY)
+    return shared_tree(APP_PY)
 
 
 def _calls_named(tree, name):

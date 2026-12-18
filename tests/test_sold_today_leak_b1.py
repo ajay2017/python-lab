@@ -28,7 +28,7 @@ from stock_analyzer import tone_freshness as tf
 from stock_analyzer.daily_briefing import _grow_today, build_daily_briefing
 from stock_analyzer.sold_today import tickers_sold_on
 from tests import test_grow_today_golden as golden
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 from tests.conftest import find_item, fresh_home_kw, make_port_df
 from tests.test_daily_briefing import COMPOSITE_BUY, _scanner_df
 from tests.test_entry_hold_c4b import (
@@ -164,7 +164,7 @@ def test_failure_line_never_raises():
 
 
 def test_journal_read_does_not_import_entry_eligibility_or_read_a_clock():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "journal_read.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "journal_read.py")
     mods = []
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom):
@@ -1095,7 +1095,7 @@ def _call_kwargs(tree, callee):
 
 
 def test_pin_cron_brief_call_passes_both_trades_df_and_trades_unread():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     calls = _call_kwargs(_fn(tree, "compute_morning_picks"), "build_daily_briefing")
     assert len(calls) == 1
     assert "trades_df" in calls[0] and "trades_unread" in calls[0]
@@ -1104,7 +1104,7 @@ def test_pin_cron_brief_call_passes_both_trades_df_and_trades_unread():
 
 
 def test_pin_build_context_ok_dict_always_carries_trades_read():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     fn = _fn(tree, "_build_context")
     ok_dicts = [d for d in ast.walk(fn) if isinstance(d, ast.Dict)
                 and any(isinstance(k, ast.Constant) and k.value == "ok" for k in d.keys)
@@ -1115,7 +1115,7 @@ def test_pin_build_context_ok_dict_always_carries_trades_read():
 
 
 def test_pin_watchlist_run_ctx_call_and_fallback_carry_the_strict_journal_read():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     fn = _fn(tree, "compute_watchlist_entries")
     calls = _call_kwargs(fn, "watchlist_run_ctx")
     assert len(calls) == 1 and "trades_read" in calls[0]
@@ -1172,7 +1172,7 @@ def test_pin_cron_registers_the_journal_in_kinds_text_and_both_failure_sites():
     assert "journal_read.CHECK_UNREAD" in src
     assert src.count("journal_read.failure_line(") == 2     # scan + intraday
     assert "JOURNAL UNREAD" in src
-    tree = parse_file_cached(ROOT / "cron_runner.py")
+    tree = shared_tree(ROOT / "cron_runner.py")
     scan = _fn(tree, "_run_scan")
     assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "failure_line"
                and getattr(n.func.value, "id", None) == "journal_read"

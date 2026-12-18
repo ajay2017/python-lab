@@ -30,7 +30,7 @@ from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import stop_breach_text as sbt
 from stock_analyzer import young_holding_stop as yhs
 from stock_analyzer.act_today_precedence import is_stop_breached
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 from tests.test_held_stop_carry import AVG, frame_from, make_row, steps_closes, trading_days
 from tests.test_held_stop_floor import Scenario, T
 from tests.test_held_stop_floor_wiring import _entry, _holdings, _journal
@@ -595,7 +595,7 @@ _FIVE = ("held_stop_carry", "held_stop_carry_readable", "held_stop_journal_reada
 
 
 def test_headless_passes_carry_and_publishes_the_five_keys_in_all_three_payloads():
-    head = parse_file_cached(_HEADLESS_PATH)
+    head = shared_tree(_HEADLESS_PATH)
     ctx_fn = _func(head, "_build_context")
     calls = _calls(ctx_fn, "build_held_stops")
     assert len(calls) == 1 and ast.unparse(_kw(calls[0], "carry")) == "held_stop_carry"
@@ -609,9 +609,9 @@ def test_headless_passes_carry_and_publishes_the_five_keys_in_all_three_payloads
 
 
 def test_the_carry_read_never_collapses_the_offline_sentinel():
-    src = ast.unparse(_func(parse_file_cached(_HEADLESS_PATH), "_build_context"))
+    src = ast.unparse(_func(shared_tree(_HEADLESS_PATH), "_build_context"))
     assert "held_stop_carry_readable = held_stop_carry is not None" in src
-    cron_src = ast.unparse(_func(parse_file_cached(_CRON_PATH), "_eod_held_stop_carry"))
+    cron_src = ast.unparse(_func(shared_tree(_CRON_PATH), "_eod_held_stop_carry"))
     assert " or {}" not in cron_src and " or []" not in cron_src
 
 
@@ -622,13 +622,13 @@ def test_eod_carry_writer_reads_held_stops_only_and_run_eod_calls_it_after_the_f
     body = ast.unparse(fn)
     assert "payload.get('held_stops')" in body
     assert "port_df" not in body and "'Stop'" not in body and '"Stop"' not in body
-    run = ast.unparse(_func(parse_file_cached(_CRON_PATH), "_run_eod"))
+    run = ast.unparse(_func(shared_tree(_CRON_PATH), "_run_eod"))
     assert "failures.extend(_eod_held_stop_carry(payload, now_et))" in run
     assert run.index("_eod_held_stop_floors(payload, now_et)") < run.index("_eod_held_stop_carry(payload, now_et)")
 
 
 def test_app_passes_carry_reads_it_once_before_the_fan_out_and_raises_on_none():
-    app = parse_file_cached(_APP_PATH)
+    app = shared_tree(_APP_PATH)
     calls = _calls(app, "build_held_stops")
     assert len(calls) == 1 and ast.unparse(_kw(calls[0], "carry")) == "_carry"
     held = ast.unparse(_func(app, "_held_stops_for"))

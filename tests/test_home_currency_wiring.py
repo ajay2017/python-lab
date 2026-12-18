@@ -9,7 +9,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -20,7 +20,7 @@ _TREE = None
 def _tree() -> ast.Module:
     global _TREE
     if _TREE is None:
-        _TREE = parse_file_cached(ROOT / "app.py")
+        _TREE = shared_tree(ROOT / "app.py")
     return _TREE
 
 

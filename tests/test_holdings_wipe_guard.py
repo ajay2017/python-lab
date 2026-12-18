@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import db, journal_rebuild
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from stock_analyzer.util import journal_read_failed_msg
 
 _APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -109,7 +109,7 @@ def test_journal_read_failed_msg_content():
 # ── 3. app.py pins (both ends) ──────────────────────────────────────────────
 
 def _tree():
-    return parse_file_cached(_APP)
+    return shared_tree(_APP)
 
 
 def _is_db_call(node, name):

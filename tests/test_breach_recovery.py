@@ -32,7 +32,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.macro_calendar import HIGH as MC_HIGH
 from stock_analyzer.util import stop_recovery_state
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -650,7 +650,7 @@ def test_synth_schema_version_keeps_the_breach_note_in_its_history():
 
 
 def _string_constants(path):
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
 
 

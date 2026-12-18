@@ -31,7 +31,7 @@ from stock_analyzer import benchmark_age as ba
 from stock_analyzer import exit_advisor, protective_coverage, regime_read, risk_off_check, sell_check_notice
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer.constants import RISK_OFF_TREND_MA, RISK_OFF_VIX_LEVEL
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -563,7 +563,7 @@ def test_cron_logs_the_benchmark_age_and_footers_the_note_without_a_fingerprint_
     src = (ROOT / "cron_runner.py").read_text(encoding="utf-8")
     assert "benchmark age: " in src
     assert "benchmark_age.note(" in src
-    tree = parse_file_cached(ROOT / "cron_runner.py")
+    tree = shared_tree(ROOT / "cron_runner.py")
     # the note joins _footer_lines (the email footer), never _footer_items (the fingerprint)
     hits = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
             and getattr(n.func, "attr", None) in ("append", "extend")
@@ -573,7 +573,7 @@ def test_cron_logs_the_benchmark_age_and_footers_the_note_without_a_fingerprint_
 
 
 def test_cron_brief_call_passes_the_stale_list_so_the_kwarg_stays_in_parity():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and getattr(n.func, "id", getattr(n.func, "attr", None)) == "build_daily_briefing"]
     assert len(calls) == 1
@@ -582,7 +582,7 @@ def test_cron_brief_call_passes_the_stale_list_so_the_kwarg_stays_in_parity():
 
 # ═════════════════════ app.py wiring (AST / source) ═════════════════════════════════
 def _tree():
-    return parse_file_cached(ROOT / "app.py")
+    return shared_tree(ROOT / "app.py")
 
 
 def _calls(tree, callee):

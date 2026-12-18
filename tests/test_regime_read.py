@@ -373,8 +373,8 @@ def test_app_wiring_c6_summary_and_risk_analysis_use_the_per_leg_read():
     # C6 review (blocking): _cached_spy raises on a failed Yahoo read, so every SPY
     # fetch feeding the signature or a regime read sits inside a try (AST check).
     import ast
-    from tests._ast_cache import parse_file_cached
-    tree = parse_file_cached(_REPO / "app.py")
+    from tests._ast_cache import shared_tree
+    tree = shared_tree(_REPO / "app.py")
     guarded = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Try):

@@ -9,7 +9,7 @@ portfolio — nothing to sell" -- an unpriced holding IS held.
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _APP = Path(__file__).resolve().parent.parent / "app.py"
 
@@ -24,7 +24,7 @@ def _names(node):
 
 
 def test_add_on_earnings_advice_only_on_an_add_call():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     hits = [n for n in ast.walk(tree) if isinstance(n, ast.IfExp)
             and any("consider reduced add-on size" in s for s in _str_consts(n.body))]
     assert len(hits) == 1, "the add-on advice must sit in exactly one conditional"
@@ -42,7 +42,7 @@ def test_add_on_earnings_advice_only_on_an_add_call():
 
 
 def test_unpriced_holding_never_reads_nothing_to_sell():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     ifs = [n for n in ast.walk(tree) if isinstance(n, ast.If)
            and any("nothing to sell" in s for s in _str_consts(n))
            and isinstance(n.test, ast.Compare) and isinstance(n.test.ops[0], ast.In)

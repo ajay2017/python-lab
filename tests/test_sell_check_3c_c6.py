@@ -17,7 +17,7 @@ import pytest
 from stock_analyzer import sell_check_notice as scn
 from stock_analyzer import signals_headline as sh
 from stock_analyzer import snapshot_context as sc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -180,7 +180,7 @@ def test_signals_act_attention_offline_are_unchanged():
 
 # ══════════════════════ app.py wiring (AST / source) ═════════════════════════════════
 def _tree():
-    return parse_file_cached(_APP)
+    return shared_tree(_APP)
 
 
 def _calls(tree, dotted):
@@ -319,7 +319,7 @@ def test_no_alerts_branch_goes_through_no_alerts_note_and_never_green_for_neutra
     seg = src[src.index("    with _sa_tab1:"):src.index("    with _sa_tab2:")]
     at = seg.index("elif not alert_list:")
     branch = seg[at:at + 900]
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     na = _calls(tree, "sell_check_notice.no_alerts_note")
     sh_calls = _calls(tree, "sell_check_notice.signals_head")
     assert len(na) == 1 and len(sh_calls) == 1
@@ -331,7 +331,7 @@ def test_no_alerts_branch_goes_through_no_alerts_note_and_never_green_for_neutra
     # the base kind is no longer rendered directly (that path ignored the items)
     assert '(st.info if _sa_na_kind == "info" else st.success)' not in seg
     # st.success is reachable here only under the "success" tone
-    ifexps = [n for n in ast.walk(parse_file_cached(_APP))
+    ifexps = [n for n in ast.walk(shared_tree(_APP))
               if isinstance(n, ast.IfExp) and "_sa_na" in ast.unparse(n)]
     assert len(ifexps) == 1
     n = ifexps[0]

@@ -13,7 +13,7 @@ from stock_analyzer.constants import (
     UNCLASSIFIED_SECTOR,
 )
 from stock_analyzer.portfolio import diversification_recommendations
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 
 def _recs(sector_wt, gap=2.0, weak_weight=8.0, value=100_000.0, weak_score=57.0):
@@ -318,7 +318,7 @@ def test_signals_render_site_calls_both_ends():
     # No test imports app.py: pin that the Signals sector card still decides the band
     # with card_state and words it with body (both ends, on the same module alias).
     calls = {"card_state": 0, "body": 0}
-    for node in ast.walk(parse_file_cached(_APP_PATH)):
+    for node in ast.walk(shared_tree(_APP_PATH)):
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "_sector_trigger_text"

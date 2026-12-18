@@ -3,7 +3,7 @@ LLM call. ``setting=`` on these functions is allowed only in the allowlisted fil
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARDED = {"complete", "llm_score_batch", "rescore_news_items_llm",

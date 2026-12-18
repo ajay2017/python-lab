@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODEL_ID = re.compile(r"^claude-[A-Za-z0-9.\-]+$")

@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 from stock_analyzer import period_attribution as pa
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 bs = chr(92)
 _SRC = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
@@ -84,7 +84,7 @@ def test_dollar_helpers_read_non_finite_as_unknown():
 def test_period_report_tables_are_markdown_tables_not_scrolling_dataframes():
     # Reports polish 2026-11-14: the waterfall and the Unexplained table render as
     # compact markdown tables (every row visible, nothing to size or scroll).
-    tree = parse_file_cached(Path(__file__).resolve().parent.parent / "app.py")
+    tree = shared_tree(Path(__file__).resolve().parent.parent / "app.py")
     md_hits = 0
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.args):

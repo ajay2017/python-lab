@@ -13,7 +13,7 @@ import pytest
 
 from stock_analyzer import broker_qty_check as bq
 from stock_analyzer.decision_bucket import _ACT_REVIEW_TYPES
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -253,7 +253,7 @@ def test_line_has_no_dollar_or_bold_markers(name, entry, showed):
 # ── app wiring (no test imports app.py: an AST pin) ──────────────────────────
 
 def _review_card_fn():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "_render_review_card":
             return node

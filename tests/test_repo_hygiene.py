@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -178,7 +178,7 @@ def test_app_top_level_imports_are_never_rebound_at_module_scope():
     """
     import ast
 
-    tree = parse_file_cached(_APP_PY)
+    tree = shared_tree(_APP_PY)
     imported = {}
     for node in tree.body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):

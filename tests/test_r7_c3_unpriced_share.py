@@ -41,7 +41,7 @@ from stock_analyzer.constants import (  # noqa: E402
     UNCLASSIFIED_SECTOR,
 )
 from stock_analyzer.watchlist_advisor import _portfolio_risk_gate  # noqa: E402
-from tests._ast_cache import parse_file_cached  # noqa: E402
+from tests._ast_cache import shared_tree  # noqa: E402
 from tests.conftest import make_port_df  # noqa: E402
 from tests.test_beta_gate_grow_today import (  # noqa: E402
     _OpenClock, _fit, _pick_scn, _run, _tickers, _with_beta,
@@ -928,8 +928,8 @@ def _hand_built_beta_pairs(tree):
 
 
 def test_every_g06_producer_goes_through_beta_fit_and_none_is_hand_built():
-    app = parse_file_cached(ROOT / "app.py")
-    hl = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    app = shared_tree(ROOT / "app.py")
+    hl = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     # no hand-built {"portfolio_beta": ...beta_or_none(...)} pair remains anywhere
     assert _hand_built_beta_pairs(app) == []
     assert _hand_built_beta_pairs(hl) == []
@@ -956,7 +956,7 @@ def test_every_g06_producer_goes_through_beta_fit_and_none_is_hand_built():
     assert _calls(_fn(hl, "compute_morning_picks"), "_unpriced_share.beta_fit")
     assert _calls(_fn(hl, "compute_watchlist_entries"), "_unpriced_share.beta_fit")
     # the delegate
-    rbc = parse_file_cached(ROOT / "stock_analyzer" / "redeploy_buy_check.py")
+    rbc = shared_tree(ROOT / "stock_analyzer" / "redeploy_buy_check.py")
     body = [n for n in _fn(rbc, "beta_fit_inputs").body
             if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
     assert len(body) == 1 and isinstance(body[0], ast.Return)

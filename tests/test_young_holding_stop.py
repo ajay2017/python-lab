@@ -20,7 +20,7 @@ from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import young_holding_stop as y
 from stock_analyzer.portfolio import build_portfolio_df
 from stock_analyzer.util import score_withheld_banner_text
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 _APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
 _APP = _APP_PATH.read_text(encoding="utf-8")
@@ -545,7 +545,7 @@ def test_footer_keeps_todays_note_when_the_manual_stops_could_not_be_read():
 
 # ── app.py is render-only for the split ──────────────────────────────────────
 def _fn_src(name):
-    tree = parse_file_cached(_APP_PATH)
+    tree = shared_tree(_APP_PATH)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == name:
             return source_segment(_APP, node)

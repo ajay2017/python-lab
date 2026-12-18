@@ -14,7 +14,7 @@ positional argument rendered with ast.unparse.
 import ast
 from pathlib import Path
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import parse_file_cached, shared_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,7 +126,7 @@ def test_debate_call_haiku_call_sites_pass_the_expected_role():
     only "role" for it. Pin each call site: the four rounds use the default
     (FAST, narrative: cut-off text kept), the judge passes EXTRACT (JSON: a
     cut-off verdict is never parsed)."""
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "debate_agent.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "debate_agent.py")
     roles = []
     for n in ast.walk(tree):
         if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)

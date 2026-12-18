@@ -28,7 +28,7 @@ from tests import test_cron_daily_budget as _bud
 from tests import test_grow_today_golden as golden
 from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_daily_briefing import _etf_candidate
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -457,7 +457,7 @@ def test_hold_reasons_without_a_hold_are_unchanged():
 def test_headless_diag_carries_entry_hold_producer_end():
     src = (ROOT / "stock_analyzer" / "headless_alert_engine.py").read_text(encoding="utf-8")
     assert '"entry_hold":' in src and "_hold.get(\"check\")" in src
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     keys = [k.value for n in ast.walk(tree) if isinstance(n, ast.Dict)
             for k in n.keys if isinstance(k, ast.Constant)]
     assert "entry_hold" in keys
@@ -673,7 +673,7 @@ def _calls_attr(tree, owner, name):
 
 
 def test_pin_grow_today_calls_grow_entry_hold_and_returns_entry_hold_keys():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "daily_briefing.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "daily_briefing.py")
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.FunctionDef) and n.name == "_grow_today")
     assert _calls_attr(fn, "tone_freshness", "grow_entry_hold"), "consumer end"
@@ -698,7 +698,7 @@ def test_pin_gate_ledger_returns_empty_for_a_hold_before_the_bear_branch():
 
 
 def test_pin_tone_dicts_in_headless_carry_tone_read_at():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     for n in ast.walk(tree):
         if isinstance(n, ast.Dict):
             ks = [k.value for k in n.keys if isinstance(k, ast.Constant)]
@@ -721,7 +721,7 @@ _APP_SRC = (ROOT / "app.py").read_text(encoding="utf-8")
 
 
 def _app_fn(name):
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     return next(n for n in ast.walk(tree)
                 if isinstance(n, ast.FunctionDef) and n.name == name)
 
@@ -894,7 +894,7 @@ def test_home_grow_hold_reads_the_synth_cache_only_when_built_today():
 
 
 def test_pin_both_app_redeploy_call_sites_pass_grow_hold():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     calls = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "redeploy_call"]

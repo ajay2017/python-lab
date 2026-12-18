@@ -1271,9 +1271,9 @@ def test_same_day_order_unreadable_new_time_raises():
 # app.py wiring (no test imports app.py; AST + source pins)
 
 def _app_tree_and_text():
-    from tests._ast_cache import parse_file_cached
+    from tests._ast_cache import shared_tree
     app = Path(__file__).parent.parent / "app.py"
-    return parse_file_cached(app), app.read_text(encoding="utf-8")
+    return shared_tree(app), app.read_text(encoding="utf-8")
 
 
 def _tec_calls(tree, name):

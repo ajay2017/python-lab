@@ -19,7 +19,7 @@ import cron_runner as cr
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer import protective_coverage as pc
 from stock_analyzer import regime_read as rr
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime.datetime(2026, 12, 1, 8, 30)       # after the go-live footer window
@@ -372,7 +372,7 @@ def test_build_context_logs_a_failed_spy_1y_fetch():
 # ── AST pins (both ends) ─────────────────────────────────────────────────────
 
 def _func(path, name):
-    tree = parse_file_cached(path)
+    tree = shared_tree(path)
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
 
 

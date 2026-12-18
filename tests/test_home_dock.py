@@ -10,7 +10,7 @@ import ast
 from pathlib import Path
 
 from stock_analyzer import home_dock as hd
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _APP = Path(__file__).parent.parent / "app.py"
 _SRC = _APP.read_text(encoding="utf-8")
@@ -77,7 +77,7 @@ def _is_index_strip_call(node) -> bool:
 
 
 def test_app_has_one_module_level_dock_container():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     all_dock = [n for n in ast.walk(tree) if _is_dock_container_call(n)]
     assert len(all_dock) == 1, f"expected one dock container in app.py, found {len(all_dock)}"
     top_level = [
@@ -91,7 +91,7 @@ def test_app_has_one_module_level_dock_container():
 
 
 def test_app_has_one_index_strip_call_inside_the_dock():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     calls = [n for n in ast.walk(tree) if _is_index_strip_call(n)]
     assert len(calls) == 1, f"expected exactly one _index_strip() call, found {len(calls)}"
     dock_with = next(
@@ -210,7 +210,7 @@ def _is_name_assigned_in(node, name):
 
 
 def test_home_placeholders_are_assigned_only_inside_the_dock():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     dock = _dock_with(tree)
     dock_nodes = {id(n) for n in ast.walk(dock)}
     names = _assigned_names(tree)
@@ -226,7 +226,7 @@ def test_home_placeholders_are_assigned_only_inside_the_dock():
 
 
 def test_notices_tab_holds_the_summary_and_every_alert_placeholder():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     dock = _dock_with(tree)
     notices = _with_named(dock, "_dock_tab_notices")
     prices = _with_named(dock, "_dock_tab_prices")
@@ -240,7 +240,7 @@ def test_notices_tab_holds_the_summary_and_every_alert_placeholder():
 
 
 def test_notices_tab_ends_with_a_descriptive_caption_not_an_all_clear():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     notices = _with_named(_dock_with(tree), "_dock_tab_notices")
     consts = [
         n.value for n in ast.walk(notices)
@@ -262,7 +262,7 @@ def _price_strip_calls(tree):
 def test_price_strip_has_exactly_two_exclusive_call_paths():
     """One in Home's `_dock_pane_prices` pane and one in the dock's other-page pane
     function; Home never calls the dock function (so one call per run)."""
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     calls = _price_strip_calls(tree)
     assert len(calls) == 2
     panes = [
@@ -291,7 +291,7 @@ def test_price_strip_has_exactly_two_exclusive_call_paths():
 
 
 def test_price_strip_is_a_module_level_fragment_defined_before_the_dock():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_price_strip"]
     assert len(fns) == 1, "_price_strip must be defined once, at module level"
     assert fns[0].lineno < _dock_with(tree).lineno
@@ -309,7 +309,7 @@ def test_old_expander_keys_are_gone():
 
 
 def test_home_notice_writes_the_one_summary_placeholder():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     fn = next(
         n for n in ast.walk(tree)
         if isinstance(n, ast.FunctionDef) and n.name == "_home_notice"
@@ -351,7 +351,7 @@ def _dock_tabs_call(dock):
 
 
 def test_dock_tabs_key_carries_a_run_counter_not_a_constant():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     call = _dock_tabs_call(_dock_with(tree))
     key = next(kw.value for kw in call.keywords if kw.arg == "key")
     assert isinstance(key, ast.Call), "the dock's tabs key must be computed per run"
@@ -367,7 +367,7 @@ def test_dock_tabs_key_carries_a_run_counter_not_a_constant():
 
 
 def test_run_counter_is_bumped_at_module_level_on_every_page_before_the_dock():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     dock = _dock_with(tree)
     bumps = [
         stmt for stmt in tree.body
@@ -392,7 +392,7 @@ def test_run_counter_is_bumped_at_module_level_on_every_page_before_the_dock():
 
 
 def test_tab_unpack_target_order_is_pinned():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     dock = _dock_with(tree)
     unpacks = [
         n for n in ast.walk(dock)
@@ -405,7 +405,7 @@ def test_tab_unpack_target_order_is_pinned():
 
 
 def test_notices_tab_summary_is_assigned_before_the_first_alert_placeholder():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     notices = _with_named(_dock_with(tree), "_dock_tab_notices")
     names = _assigned_names(notices)
     first_alert = min(
@@ -426,7 +426,7 @@ def _home_branch(tree):
 
 
 def test_dock_placeholder_uses_outside_the_dock_sit_inside_the_home_branch():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     dock_ids = {id(n) for n in ast.walk(_dock_with(tree))}
     home_ids = {id(n) for stmt in _home_branch(tree).body for n in ast.walk(stmt)}
     names = {n for n in _assigned_names(tree) if n.startswith("_alert_ph_")}
@@ -482,7 +482,7 @@ def _st_html_string_args(tree):
 
 def test_global_theme_is_style_only_st_html_without_tag_text_inside():
     import re
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     htmls = _st_html_string_args(tree)
     themes = [h for h in htmls if "Inter:wght" in h]
     assert len(themes) == 1, "the global theme must be one st.html call"
@@ -494,7 +494,7 @@ def test_global_theme_is_style_only_st_html_without_tag_text_inside():
 
 
 def test_dock_css_is_emitted_with_st_html():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     hits = [
         n for n in tree.body
         if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
@@ -514,7 +514,7 @@ def _fn(tree, name):
 
 
 def test_other_pages_dock_branch_calls_both_panes():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     other = ast.Module(body=_home_branch_of_dock(_dock_with(tree)).orelse, type_ignores=[])
     called = {n.func.id for n in ast.walk(other)
               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
@@ -525,7 +525,7 @@ def test_other_pages_dock_branch_calls_both_panes():
 
 
 def test_digest_pane_reads_with_get_or_offline_and_navigates_via_pending_page():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     fn = _fn(tree, "_render_dock_digest")
     src = ast.unparse(fn)
     assert "_get_or_offline(st.session_state, '_home_dock_digest')" in src
@@ -544,7 +544,7 @@ def test_digest_pane_reads_with_get_or_offline_and_navigates_via_pending_page():
 
 
 def test_live_prices_pane_reads_the_published_holdings_with_get_or_offline():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     fn = _fn(tree, "_render_dock_live_prices")
     src = ast.unparse(fn)
     assert "_get_or_offline(st.session_state, '_last_held_tickers')" in src
@@ -562,7 +562,7 @@ def _is_publish_call(n) -> bool:
 
 
 def test_home_resets_the_digest_to_none_near_its_top():
-    home = _home_branch(parse_file_cached(_APP))
+    home = _home_branch(shared_tree(_APP))
     first = home.body[:6]
     resets = [
         st_ for st_ in first
@@ -576,7 +576,7 @@ def test_home_resets_the_digest_to_none_near_its_top():
 
 
 def test_home_publishes_before_every_st_stop_and_at_the_end():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     home = _home_branch(tree)
     stops = []
     for node in ast.walk(ast.Module(body=home.body, type_ignores=[])):
@@ -607,7 +607,7 @@ def test_home_publishes_before_every_st_stop_and_at_the_end():
 
 
 def test_publish_helper_is_defined_before_its_first_call_and_stamps():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     home = _home_branch(tree)
     fn = next(n for n in home.body if isinstance(n, ast.FunctionDef)
               and n.name == "_publish_home_dock_digest")
@@ -683,7 +683,7 @@ def test_index_shorts_matches_provider_table():
 
 
 def test_index_strip_uses_missing_note_and_has_no_silent_return():
-    fn = next(n for n in parse_file_cached(_APP).body
+    fn = next(n for n in shared_tree(_APP).body
               if isinstance(n, ast.FunctionDef) and n.name == "_index_strip")
     src = ast.unparse(fn)
     assert "home_dock.missing_index_note(indices, _INDEX_SHORTS, trend_lines)" in src

@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import db, trade_confirm as tc
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -297,7 +297,7 @@ def test_backfill_error_and_readonly_are_false(monkeypatch):
 
 # ── 5. app.py wiring (AST, both ends) ────────────────────────────────────────
 
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 _SRC = _APP.read_text(encoding="utf-8")
 
 

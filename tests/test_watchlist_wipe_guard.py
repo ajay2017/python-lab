@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from stock_analyzer import db
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 _APP = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -148,7 +148,7 @@ def test_app_has_no_save_watchlist_and_uses_intent_only_writes():
 
 
 def test_app_never_feeds_the_whole_session_list_to_a_write():
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     names = {"add_to_watchlist", "remove_from_watchlist"}
     seen = 0
     for node in ast.walk(tree):

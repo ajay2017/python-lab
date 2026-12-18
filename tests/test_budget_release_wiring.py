@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 import cron_runner as cr
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_one_morning_email_cron import Run, _entry, _pick
 from tests.test_cron_daily_budget import BUDGET_INPUTS as ID_BUDGET_INPUTS
 from tests.test_cron_daily_budget import _TRADE_COLS, _ok_save
@@ -229,7 +229,7 @@ def test_intraday_unreadable_released_read_filters_nothing(monkeypatch):
 
 _APP = pathlib.Path(__file__).resolve().parent.parent / "app.py"
 _SRC = _APP.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 
 def _func(name):

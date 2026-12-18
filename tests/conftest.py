@@ -80,6 +80,45 @@ def pytest_configure(config):
         pass   # best effort: workers fall back to parsing on demand
 
 
+# ── Guard: shared parsed trees are read-only ────────────────────────────────
+# tests._ast_cache.shared_tree hands every caller in a process THE SAME tree
+# (one ~83 MB app.py tree instead of one per test module). A test that mutated
+# it would poison every later test, so each tree is fingerprinted at build time
+# and re-checked once here (~0.7 s per app.py-sized tree). An xdist worker has
+# its own trees, so it reports its findings to the controller through
+# workeroutput; the controller (or a plain run) prints them and fails the run.
+_SHARED_TREE_CHANGES: list = []
+
+
+def pytest_sessionfinish(session, exitstatus):
+    try:
+        from tests import _ast_cache
+        changed = _ast_cache.verify_shared_trees()
+    except Exception:
+        return   # best effort: the guard must never break a run itself
+    workeroutput = getattr(session.config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["shared_tree_changed"] = changed
+        return   # worker: the controller prints and sets the exit status
+    changed = sorted(set(changed) | set(_SHARED_TREE_CHANGES))
+    if changed:
+        print(
+            "\n!!! SHARED AST TREE MUTATED: " + ", ".join(changed) + "\n"
+            "!!! A test changed a tree returned by tests._ast_cache.shared_tree "
+            "(read-only by contract). Make that test call parse_file_cached for a "
+            "private copy.",
+            file=sys.stderr,
+        )
+        session.exitstatus = 1
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """xdist controller: collect each worker's shared-tree findings."""
+    out = getattr(node, "workeroutput", None) or {}
+    _SHARED_TREE_CHANGES.extend(out.get("shared_tree_changed") or [])
+
+
 # ── Guard: streamlit's one-time "run it with `streamlit run`" check ─────────
 # The first st.<element>() call in a bare-mode process runs
 # delta_generator._maybe_print_use_warning -> env_util.is_repl ->

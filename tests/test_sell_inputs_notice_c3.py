@@ -19,7 +19,7 @@ import pathlib
 import pytest
 
 from stock_analyzer import sell_check_notice as scn
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 pytestmark = pytest.mark.fast
 
@@ -28,7 +28,7 @@ _APP = ROOT / "app.py"
 
 
 def _tree():
-    return parse_file_cached(_APP)
+    return shared_tree(_APP)
 
 
 def _src(node) -> str:

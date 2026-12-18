@@ -19,7 +19,7 @@ from stock_analyzer.constants import (
     ATR_STOP_MULT, COMPOSITE_BUY, MOVER_MAX_PICKS, NEWS_SENTIMENT_NEGATIVE,
 )
 from stock_analyzer.daily_briefing import _grow_today
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_daily_briefing import _scanner_df, make_port_df
 
 pytestmark = pytest.mark.fast
@@ -177,7 +177,7 @@ def test_dropoff_skip_ranks_below_sector_unknown():
 # ── app wiring ───────────────────────────────────────────────────────────────
 
 def _app():
-    return parse_file_cached(ROOT / "app.py")
+    return shared_tree(ROOT / "app.py")
 
 
 def test_render_reads_the_bucket_from_grow():
@@ -292,11 +292,11 @@ def test_no_new_pick_is_ever_legacy_conflicted():
 
 
 def test_cron_logs_the_skip_count():
-    eng = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    eng = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     keys = {k.value for n in ast.walk(eng) if isinstance(n, ast.Dict)
             for k in n.keys if isinstance(k, ast.Constant)}
     assert "news_skipped" in keys
-    assert 'd.get("news_skipped")' in ast.unparse(parse_file_cached(ROOT / "cron_runner.py")).replace("'", '"')
+    assert 'd.get("news_skipped")' in ast.unparse(shared_tree(ROOT / "cron_runner.py")).replace("'", '"')
 
 
 def test_composite_skipped_mover_carries_its_breakout_for_the_render():
@@ -382,11 +382,11 @@ def test_app_wires_earnings_waiting():
 
 
 def test_cron_logs_the_earnings_wait_count():
-    eng = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    eng = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     keys = {k.value for n in ast.walk(eng) if isinstance(n, ast.Dict)
             for k in n.keys if isinstance(k, ast.Constant)}
     assert "earnings_waiting" in keys
-    assert 'd.get("earnings_waiting")' in ast.unparse(parse_file_cached(ROOT / "cron_runner.py")).replace("'", '"')
+    assert 'd.get("earnings_waiting")' in ast.unparse(shared_tree(ROOT / "cron_runner.py")).replace("'", '"')
 
 
 # ── Evening Debrief: breakout movers aren't graded as skips ──────────────────

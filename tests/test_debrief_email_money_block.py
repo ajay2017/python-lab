@@ -17,7 +17,7 @@ from stock_analyzer import debrief_advisor as da
 from stock_analyzer import notify
 from stock_analyzer import period_attribution as pa
 from stock_analyzer import period_inputs as pi
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.test_period_attribution import FRI, INT_EV, MON, D, week_world
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -249,7 +249,7 @@ def test_header_for_a_missing_timestamp_is_a_dash():
 def test_reports_page_and_email_share_the_rows_and_the_formatter():
     app = ROOT / "app.py"
     text = app.read_text(encoding="utf-8")
-    tree = parse_file_cached(app)
+    tree = shared_tree(app)
     wf = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
           and n.func.attr == "waterfall_rows" and isinstance(n.func.value, ast.Name)
           and n.func.value.id == "_pa_mod"]
@@ -261,14 +261,14 @@ def test_reports_page_and_email_share_the_rows_and_the_formatter():
     # the page renders the rows through report_display.waterfall_markdown, which formats each
     # cell with the same usd_plain(value, plus=not total) (pinned in tests/test_report_display.py)
     assert "_rdisp.waterfall_markdown(" in text
-    rd_tree = parse_file_cached(ROOT / "stock_analyzer" / "report_display.py")
+    rd_tree = shared_tree(ROOT / "stock_analyzer" / "report_display.py")
     assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "usd_plain"
                for n in ast.walk(rd_tree))
     # the email: the package builds its rows with the same function; notify formats with the same rule
-    da_tree = parse_file_cached(ROOT / "stock_analyzer" / "debrief_advisor.py")
+    da_tree = shared_tree(ROOT / "stock_analyzer" / "debrief_advisor.py")
     assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "waterfall_rows"
                for n in ast.walk(da_tree))
-    nt = parse_file_cached(ROOT / "stock_analyzer" / "notify.py")
+    nt = shared_tree(ROOT / "stock_analyzer" / "notify.py")
     mb = next(n for n in ast.walk(nt) if isinstance(n, ast.FunctionDef) and n.name == "_money_block")
     calls = [ast.unparse(n) for n in ast.walk(mb) if isinstance(n, ast.Call)]
     assert any(c.startswith("_pa.usd_plain(") and "plus=not total" in c for c in calls)

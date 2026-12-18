@@ -27,7 +27,7 @@ from stock_analyzer import journal_read, macro_read, tone_freshness
 from stock_analyzer import entry_day_view as edv
 from stock_analyzer import signal_reconciliation as sr
 from stock_analyzer import trend_hold as th
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -677,7 +677,7 @@ def _fn(tree, name):
 
 
 def _tree():
-    return parse_file_cached(ROOT / "app.py")
+    return shared_tree(ROOT / "app.py")
 
 
 def test_pin_the_held_cards_helper_has_no_banner_and_builds_cards_from_the_view():

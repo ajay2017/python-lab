@@ -14,7 +14,7 @@ import pytest
 
 from stock_analyzer import risk_window, watchlist_offline as wo
 from stock_analyzer import sector_trigger_text as stt
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -240,7 +240,7 @@ def test_steady_caption_is_none_when_there_is_nothing_to_show():
 
 
 def test_action_plan_steady_expander_reads_the_lens_with_the_pure_helper_not_a_subscript():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     ra = [n for n in ast.walk(tree) if isinstance(n, ast.If)
           and "_ra_plan_recs" in ast.unparse(n.test)]
     assert ra, "the Risk Action Plan branch on _ra_plan_recs must exist"
@@ -299,7 +299,7 @@ def _calls(tree, callee):
 
 
 def test_signals_reads_the_concentration_cache_through_get_or_offline():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     reads = [c for c in _calls(tree, "_get_or_offline")
              if len(c.args) == 2 and ast.unparse(c.args[0]) == "st.session_state"
              and isinstance(c.args[1], ast.Constant)
@@ -319,7 +319,7 @@ def test_signals_reads_the_concentration_cache_through_get_or_offline():
 
 
 def test_action_plan_reads_the_concentration_cache_through_get_or_offline():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     views = _calls(tree, "risk_action_plan_view")
     assert len(views) == 1
     args = [ast.unparse(a) for a in views[0].args]
@@ -328,7 +328,7 @@ def test_action_plan_reads_the_concentration_cache_through_get_or_offline():
 
 
 def test_banner_is_decided_by_the_module_and_its_text_rendered_as_a_warning():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     banners = _calls(tree, "risk_dashboard_banner")
     assert len(banners) == 1
     assert ast.unparse(banners[0].args[0]) == "_coord_cache_state('_port_risk_cache')"
@@ -352,7 +352,7 @@ def test_the_plan_unavailable_wording_lives_only_in_the_module():
 
 # ═════════════════════ plan card: unscored note, size-only mode (AST / source) ═══════════
 def _plan_if():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     ra = [n for n in ast.walk(tree) if isinstance(n, ast.If)
           and "_ra_plan_recs" in ast.unparse(n.test)]
     assert ra

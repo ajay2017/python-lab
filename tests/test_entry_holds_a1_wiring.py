@@ -23,7 +23,7 @@ from stock_analyzer import entry_eligibility as ee
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer import hold_reasons, redeploy_buy_check, trend_hold as th
 from stock_analyzer import entry_posture
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 from tests.test_trend_hold_a1 import (
     CLEAR_S, HOLD_F, HOLD_S, UNKNOWN_S, _result, _state,
 )
@@ -368,7 +368,7 @@ def test_watchlist_lane_clear_trend_still_calls_the_name():
 def test_pin_every_production_build_daily_briefing_caller_passes_trend_state():
     sites = []
     for path in ("stock_analyzer/headless_alert_engine.py", "app.py", "cron_runner.py"):
-        tree = parse_file_cached(ROOT / path)
+        tree = shared_tree(ROOT / path)
         for c in _calls(tree, "build_daily_briefing"):
             sites.append((path, _kw(c)))
     assert [p for p, _ in sites].count("app.py") == 2
@@ -378,7 +378,7 @@ def test_pin_every_production_build_daily_briefing_caller_passes_trend_state():
 
 
 def test_pin_app_passes_corr_gate_wired_true_at_both_brief_calls_and_the_cron_never():
-    app_calls = _calls(parse_file_cached(ROOT / "app.py"), "build_daily_briefing")
+    app_calls = _calls(shared_tree(ROOT / "app.py"), "build_daily_briefing")
     assert len(app_calls) == 2
     for c in app_calls:
         v = _kw(c)["corr_gate_wired"]
@@ -396,7 +396,7 @@ def test_pin_app_brief_trend_state_is_state_from_the_cached_read():
     # could straddle midnight and give one spurious unknown)
     assert "_now = _now_et()" in seg and seg.count("_now_et()") == 1
     assert "as_of_session(_now).isoformat()" in seg and "isoformat()), _now)" in seg
-    for c in _calls(parse_file_cached(ROOT / "app.py"), "build_daily_briefing"):
+    for c in _calls(shared_tree(ROOT / "app.py"), "build_daily_briefing"):
         v = _kw(c)["trend_state"]
         assert isinstance(v, ast.Name) and v.id == "_brief_trend_state"
     assert "_brief_trend_state = _trend_state_now()" in _APP
@@ -405,7 +405,7 @@ def test_pin_app_brief_trend_state_is_state_from_the_cached_read():
 def test_pin_every_production_watchlist_run_ctx_caller_passes_trend_state():
     n = 0
     for path in ("stock_analyzer/headless_alert_engine.py", "app.py"):
-        for c in _calls(parse_file_cached(ROOT / path), "watchlist_run_ctx"):
+        for c in _calls(shared_tree(ROOT / path), "watchlist_run_ctx"):
             n += 1
             assert "trend_state" in _kw(c), path
     assert n == 3                       # analysis, watchlist, headless
@@ -416,7 +416,7 @@ def test_pin_every_production_entry_check_caller_without_an_explicit_list_passes
                  "stock_analyzer/daily_briefing.py", "app.py", "cron_runner.py",
                  "stock_analyzer/headless_alert_engine.py",
                  "stock_analyzer/entry_eligibility.py"):   # analysis_entry_decision (Opus review A1)
-        for c in _calls(parse_file_cached(ROOT / path), "entry_check"):
+        for c in _calls(shared_tree(ROOT / path), "entry_check"):
             kw = _kw(c)
             dump = ast.dump(kw["checks"]) if "checks" in kw else ""
             if "checks" not in kw or "check_trend" in dump:
@@ -424,7 +424,7 @@ def test_pin_every_production_entry_check_caller_without_an_explicit_list_passes
 
 
 def test_pin_trend_fetch_is_one_call_site_per_run_in_the_engine():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "headless_alert_engine.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     fetches = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
                and getattr(c.func, "attr", None) == "fetch_or_none"]
     assert len(fetches) == 1            # one helper, called from the three entry points
@@ -440,7 +440,7 @@ def test_pin_trend_fetch_is_one_call_site_per_run_in_the_engine():
 
 # ═════════════════════ AST wiring pins: app.py ═══════════════════════════════════════
 def test_pin_trend_result_ok_is_a_thin_cache_wrapper_over_the_shared_fetch():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     fn = _fn(tree, "_trend_result_ok")
     src = source_segment(_APP, fn)
     assert "market_trend_fetch.fetch(" in src
@@ -466,14 +466,14 @@ def test_pin_synth_signature_carries_the_trend_and_the_schema_is_50():
 
 
 def test_pin_redeploy_buy_check_wrapper_passes_the_state():
-    fn = _fn(parse_file_cached(ROOT / "app.py"), "_redeploy_buy_check")
+    fn = _fn(shared_tree(ROOT / "app.py"), "_redeploy_buy_check")
     decide = [c for c in _calls(fn, "decide")]
     assert len(decide) == 1 and "trend_state" in _kw(decide[0])
     assert "_trend_state_now()" in source_segment(_APP, fn)
 
 
 def test_pin_analysis_passes_the_state_to_the_run_context_banner_and_tiles():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     for callee in ("analysis_hold_banner", "analysis_gate_tiles"):
         calls = _calls(tree, callee)
         assert calls, callee
@@ -486,7 +486,7 @@ def test_pin_analysis_passes_the_state_to_the_run_context_banner_and_tiles():
 
 
 def test_pin_watchlist_page_passes_the_state_to_the_run_context_banner_and_ledger():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     banner = _calls(tree, "watchlist_banner")
     assert len(banner) == 1 and "trend_state" in _kw(banner[0])
     ledger = _calls(tree, "build_watchlist_suppression_rows")
@@ -496,7 +496,7 @@ def test_pin_watchlist_page_passes_the_state_to_the_run_context_banner_and_ledge
 
 
 def test_pin_grow_today_render_lists_trend_held_names_without_a_size_or_trade_button():
-    tree = parse_file_cached(ROOT / "app.py")
+    tree = shared_tree(ROOT / "app.py")
     helper = source_segment(_APP, _fn(tree, "_render_grow_trend_held"))
     assert "trend_held_picks" in helper and "trend_held_adds" in helper
     # round (b) C3: the greyed cards replaced the bordered box; the one trend box is the

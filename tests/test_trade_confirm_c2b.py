@@ -10,7 +10,7 @@ from datetime import date
 
 from stock_analyzer import trade_confirm as tc
 from stock_analyzer import trade_entry_checks as tec
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.test_trade_confirm import (
     _APP, _TICK_F, _TICK_G, _app_text, _dups, _slice,
 )
@@ -222,7 +222,7 @@ def test_matched_manual_entry_flips_its_pending_import_and_stale_ids_are_cleared
 def test_the_match_link_never_reaches_the_record_literal_or_save_trade():
     t = _app_text()
     assert "_tj_match_link" not in _slice(t, "record = {", "# SnapTrade dedup key")
-    tree = parse_file_cached(_APP)
+    tree = shared_tree(_APP)
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("save_trade", "save_trade_result"):
             assert "_tj_match_link" not in ast.unparse(n)

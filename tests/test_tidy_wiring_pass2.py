@@ -17,7 +17,7 @@ from stock_analyzer import entry_eligibility as ee
 from stock_analyzer import tone_freshness as tf
 from stock_analyzer import trend_hold as th
 from stock_analyzer import watchlist_offline as wo
-from tests._ast_cache import parse_file_cached, source_segment
+from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
 
@@ -27,7 +27,7 @@ ET = ZoneInfo("America/New_York")
 
 
 def _tree():
-    return parse_file_cached(ROOT / "app.py")
+    return shared_tree(ROOT / "app.py")
 
 
 def _fn(name):

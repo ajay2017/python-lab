@@ -10,7 +10,7 @@ import itertools
 import pathlib
 
 import pytest
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 
 from stock_analyzer import portfolio
 from stock_analyzer.util import correlation_record_withheld_note
@@ -25,7 +25,7 @@ _COV_KEY = "_corr_coverage_cache"
 
 def _app():
     if "tree" not in _APP:
-        _APP["tree"] = parse_file_cached(_ROOT / "app.py")
+        _APP["tree"] = shared_tree(_ROOT / "app.py")
     return _APP["tree"]
 
 

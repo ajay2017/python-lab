@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import constants as C
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from stock_analyzer import post_event_verdict as pev
 from stock_analyzer.macro_playbook import (
     _SCENARIOS,
@@ -465,7 +465,7 @@ def test_post_event_tab_calls_decide_and_not_the_old_chain():
 
 
 def test_app_no_longer_imports_the_classifier_helpers():
-    tree = parse_file_cached(_REPO / "app.py")
+    tree = shared_tree(_REPO / "app.py")
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "stock_analyzer.macro_playbook":

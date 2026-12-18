@@ -26,7 +26,7 @@ from stock_analyzer.constants import (
     TICKER_BETA_CRITICAL,
 )
 from stock_analyzer.daily_briefing import _grow_today
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_daily_briefing import _etf_candidate, _scanner_df
 from tests.test_grow_today_golden import (
@@ -475,18 +475,18 @@ def _calls(tree, name):
 
 def test_every_build_daily_briefing_call_passes_beta_fit():
     for rel in ("app.py", "stock_analyzer/headless_alert_engine.py"):
-        tree = parse_file_cached(ROOT / rel)
+        tree = shared_tree(ROOT / rel)
         calls = _calls(tree, "build_daily_briefing")
         assert calls, rel
         for c in calls:
             assert "beta_fit" in {k.arg for k in c.keywords}, f"{rel}:{c.lineno}"
     # app.py has exactly the two Brief builds (the stale-bundle rebuild and the main build)
-    app_tree = parse_file_cached(ROOT / "app.py")
+    app_tree = shared_tree(ROOT / "app.py")
     assert len(_calls(app_tree, "build_daily_briefing")) == 2
 
 
 def test_build_daily_briefing_forwards_beta_fit_to_grow_today():
-    tree = parse_file_cached(ROOT / "stock_analyzer" / "daily_briefing.py")
+    tree = shared_tree(ROOT / "stock_analyzer" / "daily_briefing.py")
     bdb = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                and n.name == "build_daily_briefing")
     assert "beta_fit" in {a.arg for a in bdb.args.kwonlyargs + bdb.args.args}

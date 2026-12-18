@@ -635,8 +635,8 @@ def test_app_passes_add_verdicts_to_build_rebalance_plan():
     """No test imports app.py: pin the wiring on the shared cached parse."""
     import ast
     from pathlib import Path
-    from tests._ast_cache import parse_file_cached
-    tree = parse_file_cached(Path(__file__).resolve().parent.parent / "app.py")
+    from tests._ast_cache import shared_tree
+    tree = shared_tree(Path(__file__).resolve().parent.parent / "app.py")
     calls = [n for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
              and n.func.id == "build_rebalance_plan"]

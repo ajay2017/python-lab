@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tests._ast_cache import parse_file_cached
+from tests._ast_cache import shared_tree
 from stock_analyzer import investigator as inv
 from stock_analyzer import self_track_record as stv
 from stock_analyzer.constants import (
@@ -330,7 +330,7 @@ def test_investigator_adapter_without_ledger_reads_not_checked():
 
 _APP = Path(__file__).resolve().parent.parent / "app.py"
 _SRC = _APP.read_text(encoding="utf-8")
-_TREE = parse_file_cached(_APP)
+_TREE = shared_tree(_APP)
 
 
 def test_my_edge_passes_the_ledger_to_classify_buys_and_the_coverage_caption():
