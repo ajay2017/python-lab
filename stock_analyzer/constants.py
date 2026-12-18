@@ -1628,6 +1628,12 @@ SPLIT_PREVIEW_FACTORS = (1.5, 2, 3, 4, 5, 10, 20)  # split factors the preview r
 # SPLIT_PREVIEW_RATIO_REL_TOL x shares); Apply rounds shares to 2 places. A disagreeing row sends
 # the split check back to the old date rule. Data-integrity tuning: gates no buy, sell or size.
 SPLIT_BASIS_SHARE_AGREE_FLOOR_SH = 0.01   # shares
+# M3a (owner 2026-12-17, M3 Q3): calendar days before a trade date (S1, at log time) or before a
+# position's start (S2, the split card) in which a Yahoo split counts as "just before", so a
+# pre-split BUY logged with a post-ex-date date is named / flagged. The window is (end - this, end]
+# for S1 and (start - this, start) for S2. `price_check_history_period` adds it to
+# TRADE_LOG_PRICE_CHECK_MAX_AGE_DAYS. Data-integrity tuning: gates no buy, sell or size.
+SPLIT_PRE_START_WINDOW_DAYS = 10
 
 # Max fundamentals age (days) allowed for a new-position recommendation.
 # Older fundamentals can make a deteriorating ticker appear composite-healthy.

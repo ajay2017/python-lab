@@ -39,6 +39,7 @@ from stock_analyzer import regime_read
 from stock_analyzer import young_coverage
 from stock_analyzer import benchmark_age
 from stock_analyzer import split_detector
+from stock_analyzer import split_pre_start   # M3a: a pre-split buy logged after the ex-date
 from stock_analyzer import split_basis   # B3 C1: an applied split is read by ratio, not by SPLIT-row date
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import stop_breach_text as _stop_breach_text
@@ -154,7 +155,8 @@ def _vix_level() -> float | None:
     return _vix_read()[0]
 
 
-def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
+def _compute_split_flagged(rows, trades_strict, errors: list, broker_snapshot=None,
+                           pending_imports=None) -> set:
     """The tickers whose stored cost basis is unreliable (an unaccounted split).
 
     R5 C4 (SplitDetectorTwoPaths): ONE decision for the 08:00 protective email AND the
@@ -165,6 +167,14 @@ def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
     (`split_basis.by_ticker`), the same rule Home uses, with the C4 date rule as fallback. Each name is checked on its own: a failure appends
     `split check failed for T: ...` to `errors` and never raises.
 
+    M3a: `broker_snapshot` (`db.load_broker_position_snapshot()`, None = unknown) is the SAME
+    snapshot Home and Risk Analysis pass, so the pre-start rule (a pre-split buy logged with a
+    post-ex-date date, flagged on a Robinhood count of journal shares x the ratio) reaches the
+    08:00 email too. A name whose pre-start check couldn't run (no complete snapshot from after
+    the split, or a still-pending Robinhood fill dated on or after the position's start, or a
+    snapshot older than the journal's latest trade of the name) is not flagged here; the lines
+    in `errors` say so. `pending_imports` = `db.load_snaptrade_pending_imports_or_none()`.
+
     Accepted fail-direction, not an oversight: `detect_split_adjustment`'s own
     `fetch_splits()` swallows a yfinance failure into an empty Series, which reads as
     "no split" here. A real split coinciding with a Yahoo outage is not flagged that
@@ -173,6 +183,7 @@ def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
     through = split_detector.recorded_through_by_ticker(trades_strict)
     bases = split_basis.by_ticker(trades_strict)
     flagged: set[str] = set()
+    unchecked: list = []
     for t, shares, avg, price in rows:
         if not t or shares <= 0 or avg <= 0 or price <= 0:
             continue
@@ -181,11 +192,16 @@ def _compute_split_flagged(rows, trades_strict, errors: list) -> set:
                 t, shares, avg, price,
                 recorded_through=(through.get(t) if through is not None else None),
                 basis=(bases.get(t) if bases is not None else None),
-                basis_known=bases is not None)
+                basis_known=bases is not None,
+                broker_snapshot=broker_snapshot, unchecked=unchecked,
+                pending_imports=pending_imports)
             if adj is not None:
                 flagged.add(t)
         except Exception as e:
             errors.append(f"split check failed for {t}: {e}")
+    _unchecked_text = split_pre_start.unchecked_caption(unchecked)
+    if _unchecked_text:
+        errors.append(_unchecked_text)
     return flagged
 
 
@@ -438,8 +454,17 @@ def _build_context(today: date) -> dict:
     # (deterioration withheld) and the picks Brief both read this set. Raw holdings
     # Shares, and the journal's SPLIT rows say which splits are already applied.
     try:
+        try:
+            _split_snap = db.load_broker_position_snapshot()
+        except Exception:
+            _split_snap = None       # unknown: the pre-start check reads "couldn't check"
+        try:
+            _split_pending = db.load_snaptrade_pending_imports_or_none()
+        except Exception:
+            _split_pending = None    # unknown: an unconfirmed fill can't be ruled out
         split_flagged = _compute_split_flagged(
-            _split_rows_raw(holdings_df, port_df), trades_strict, errors)
+            _split_rows_raw(holdings_df, port_df), trades_strict, errors,
+            broker_snapshot=_split_snap, pending_imports=_split_pending)
     except Exception as _sp_e:
         # None, not set(): "the check couldn't run" must not read as "checked, none
         # flagged". compute_protective_alerts treats None like a missing key (the

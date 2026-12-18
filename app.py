@@ -103,6 +103,7 @@ from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
 from stock_analyzer import split_basis as _split_basis   # B3 C1: ratio basis + the Apply guard
+from stock_analyzer import split_pre_start   # M3a: a pre-split buy logged after the ex-date
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
@@ -3417,6 +3418,14 @@ def _cached_broker_snapshot():
     drift check AND every sizing surface (`_effective_net_capital`), so both
     describe the same snapshot object."""
     return db.load_broker_position_snapshot()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_pending_imports():
+    """The Robinhood fills still waiting in 📥 Pending Imports (`status = 'pending'`), one read
+    per 120 s for the split check (M3a: an unconfirmed fill can make the broker's share count
+    differ from the journal's). None = couldn't read."""
+    return db.load_snaptrade_pending_imports_or_none()
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -7636,9 +7645,21 @@ if page == "🏠 Home":
     st.session_state.pop("_home_data_outage_at", None)  # this load succeeded — clear any outage flag
 
     # ── Stock split detection ─────────────────────────────────────────────────
-    _sp_check_key = f"_split_check_{_today_et()}"
+    # M3a: the SAME broker snapshot and pending imports every surface passes. The cache key
+    # carries the snapshot's `captured_at` (`split_pre_start.cache_keys`), so a name whose
+    # pre-start check couldn't run is re-checked when a new snapshot lands, not every rerun.
+    try:
+        _sp_snap = _cached_broker_snapshot()
+    except Exception:
+        _sp_snap = None
+    try:
+        _sp_pending = _cached_pending_imports()
+    except Exception:
+        _sp_pending = None
+    _sp_check_key, _sp_unchecked_key = split_pre_start.cache_keys(_today_et(), _sp_snap)
     _sp_journal_unread = False     # True only on a run whose own check read no journal
     _sp_local_flags = None         # that run's flags, never cached (see below)
+    _sp_pre_unchecked = []         # M3a: names whose pre-start split check couldn't run
     if _sp_check_key not in st.session_state:
         with st.spinner("Checking for splits…"):
             # R5 C4 (SplitDetectorTwoPaths): the cache holds EVERY flag, journal-aware (the
@@ -7649,16 +7670,26 @@ if page == "🏠 Home":
             # used for this run only and recomputed on the next, so a recovered journal is
             # seen; meanwhile Apply is off (it could re-apply an already-applied split).
             _sp_strict = _budget_strict_trades()
+            # a name whose pre-start check couldn't run lands in `_sp_pre_unchecked` and is
+            # said below (cached with the flags), never read as clean
             _sp_new = detect_portfolio_splits(
                 st.session_state.holdings_df,
                 st.session_state.get("_live_prices", {}),
                 trades_df=_sp_strict,
+                broker_snapshot=_sp_snap,
+                pending_imports=_sp_pending,
+                unchecked=_sp_pre_unchecked,
             )
             if _sp_strict is not None:
                 st.session_state[_sp_check_key] = _sp_new
+                st.session_state[_sp_unchecked_key] = list(_sp_pre_unchecked)
             else:
                 _sp_local_flags = _sp_new
                 _sp_journal_unread = True
+    else:
+        _sp_cached_unchecked = st.session_state.get(_sp_unchecked_key)
+        _sp_pre_unchecked = (list(_sp_cached_unchecked)
+                             if isinstance(_sp_cached_unchecked, list) else [])
     _all_splits = (_sp_local_flags if _sp_local_flags is not None
                    else st.session_state.get(_sp_check_key, []))
     _dismissed_sp = st.session_state.get("_dismissed_splits", set())
@@ -7742,6 +7773,12 @@ if page == "🏠 Home":
                 f"</div></div>",
                 unsafe_allow_html=True,
             )
+            # M3a: a flag raised because the journal's first buy is dated after the ex-date
+            # (the decision and the text live in `split_pre_start`; plain text, `$`-free)
+            _sp_pre_line = split_pre_start.card_line(_sp)
+            if _sp_pre_line:
+                st.caption(_sp_pre_line)
+                st.caption(split_pre_start.apply_note(_sp))
             if _sp_journal_unread:
                 st.caption(
                     "The trade journal couldn't be read, so the app can't confirm this split "
@@ -7914,6 +7951,10 @@ if page == "🏠 Home":
             _split_dismissed_flags(_all_splits, _dismissed_sp))
         if _sp_dismissed_line:
             st.caption(_sp_dismissed_line)
+        # M3a: names whose pre-start split check couldn't run (this run's own check)
+        _sp_unchecked_line = split_pre_start.unchecked_caption(_sp_pre_unchecked)
+        if _sp_unchecked_line:
+            st.caption(_sp_unchecked_line)
 
     total_val   = port_df["Market Value"].sum()
     total_cost  = (port_df["Avg Cost"] * port_df["Shares"]).sum()
@@ -23591,14 +23632,31 @@ elif page == "🔗 Risk Analysis":
         # R5 C4 (ForwardSimPeakSplit): the same split flags 🏠 Home withholds on (Home's cached
         # list when Home ran this session, else the same journal-aware check, not cached here),
         # minus the ones dismissed there. A failed check withholds nothing.
+        _fs_unchecked = []     # M3a: names whose pre-start split check couldn't run
         try:
-            _fs_sp_all = st.session_state.get(f"_split_check_{_today_et()}")
+            try:
+                _fs_snap = _cached_broker_snapshot()      # M3a: the same snapshot as Home
+            except Exception:
+                _fs_snap = None
+            _fs_key, _fs_unchecked_key = split_pre_start.cache_keys(_today_et(), _fs_snap)
+            _fs_sp_all = st.session_state.get(_fs_key)
             if not isinstance(_fs_sp_all, list):
+                try:
+                    _fs_pending = _cached_pending_imports()
+                except Exception:
+                    _fs_pending = None
                 _fs_sp_all = detect_portfolio_splits(
                     st.session_state.holdings_df,
                     st.session_state.get("_live_prices", {}),
                     trades_df=_budget_strict_trades(),
+                    broker_snapshot=_fs_snap,
+                    pending_imports=_fs_pending,
+                    unchecked=_fs_unchecked,
                 )
+            else:
+                _fs_cached_unchecked = st.session_state.get(_fs_unchecked_key)
+                _fs_unchecked = (list(_fs_cached_unchecked)
+                                 if isinstance(_fs_cached_unchecked, list) else [])
             _fs_split_flagged = _split_flagged_tickers(_split_pending_flags(
                 _fs_sp_all, st.session_state.get("_dismissed_splits", set())))
         except Exception:      # noqa: BLE001 — diagnostic page, never break it
@@ -23608,6 +23666,9 @@ elif page == "🔗 Risk Analysis":
                 "The split check couldn't run, so a name with an unrecorded split may show "
                 "tiers built on a wrong cost basis."
             )
+        _fs_unchecked_line = split_pre_start.unchecked_caption(_fs_unchecked)
+        if _fs_unchecked_line:
+            st.caption(_fs_unchecked_line)
         try:
             _fs_out = _fsim.simulate(
                 _fs_sc, port_df, held_data,
@@ -35587,7 +35648,13 @@ elif page == "📒 Trade Journal":
                 _d, _today_et(), _bar_hist, _bar_sr)
             _band = trade_entry_checks.price_band_finding(
                 _px, _d, _bar, _today_et(), now_et=_now_et(), unchecked_reason=_bar_why)
-            _pf = trade_entry_checks.price_band_entry_finding(_band, _px, _d)
+            # M3a S1: a price outside the day's range that matches it before a split just ahead
+            # of the date is named on the tick (the decision is `split_pre_start.pre_split_price`)
+            _pre_split = (split_pre_start.pre_split_price(
+                _px, _bar, trade_entry_checks.history_splits(_bar_hist), _d)
+                if _bar is not None else None)
+            _pf = trade_entry_checks.price_band_entry_finding(
+                _band, _px, _d, pre_split=_pre_split)
             if _pf is not None:
                 _out_f.append(_pf)
         except Exception:
@@ -37563,6 +37630,18 @@ elif page == "📒 Trade Journal":
                                 record["traded_at"], _today_et(), False)
                         except Exception:
                             _entry_stage["logging_as"] = ""
+                        # M3a (SplitCheckEdgeCases (1)): the same split-entry order tick as the
+                        # manual path below: a broker fill dated before the ticker's latest
+                        # SPLIT row would be replayed first and overwritten by it. It guards
+                        # itself: on an exception the "couldn't check" info is appended.
+                        try:
+                            _bk_sp = trade_entry_checks.split_row_order_finding(
+                                _dup_journal, ticker_input, action, record["traded_at"])
+                        except Exception:
+                            _bk_sp = trade_entry_checks.split_row_order_unchecked_finding(
+                                ticker_input)
+                        if _bk_sp is not None:
+                            _entry_stage["findings"].append(_bk_sp)
                 else:
                     _tj_ft = st.session_state.get("_tj_fill_time")
                     # RecTime: True only when the owner typed a fill time; a blank
@@ -50539,7 +50618,7 @@ When a ticker surfaces as a new position to initiate, the one thing you often al
 
 **When the journal has gaps, it says so.** A sell with no matching buy — from a rebaselined holding or history that pre-dates your imports — raises a visible banner and is left out of the totals rather than quietly producing a wrong number. A stock split inside a round trip is flagged too, because the per-share prices either side of it aren't comparable (the P&L figures still are).
 
-**Stock splits.** When a holding's cost looks 35% or more off its price and Yahoo lists a stock split for it in the last two years, 🏠 Home shows a **⚠️ Stock Split Detected** card with the before and after share count and cost. Until you press **✅ Apply Adjustment**, the app holds back that name's Watch / Trim / Exit calls on 🏠 Home and its Brief, in the 🛡️ Risk Analysis forward simulation and in the 08:00 email, because they would be built on the wrong cost; a stop breach on it still shows and is still emailed. Apply Adjustment fixes your shares and cost and records a split entry in your journal, and from then on that split no longer flags, even if the price later falls a long way. The app tells an applied split by its ratio: if your journal's history for the holding already includes the split's ratio, the split no longer flags, even if the split entry's date or Yahoo's date later moves; when the journal doesn't add up (or you have held the name for about two years or more), it falls back to the split entry's date. **Apply Adjustment is turned off, with the reason under the card,** when your holdings or trade journal can't be read, when your holdings changed since the card was built (or you no longer hold the name), or when your holdings and journal disagree on the share count. If Robinhood already shows your holdings' share count on or after the split date, the card asks you to tick a box first: if Robinhood already applied the split, don't Apply. In 📒 Trade Journal, a trade you log with a date and time before a name's split entry needs a tick, because a Rebuild would replay it before the split entry and the split entry would then replace that name's shares and cost; the Rebuild preview also lists such trades and asks for the same tick. **Dismiss** hides the card on 🏠 Home for this session only, and Home says that the 08:00 email still holds the name's calls back. If your trade journal can't be read, the app can't tell whether you already applied the split, so the card shows with Apply Adjustment turned off until the journal can be read. **A manual stop you set before a split** is in the share prices of the day you set it, so after the split the app reads it in today's prices (divided by the split ratio, rounded down to the cent) everywhere it is used, and 🏠 Home says so: "…was set before the 2:1 split on <date>; it is read as <new stop> in today's share prices." Press **Save adjusted stop** under that line (Apply Adjustment does the same) to save it that way; if the stop changed since the page loaded, it isn't overwritten and Home tells you. If a manual stop can't be checked for a split (for example the split data didn't load), the app uses it as you saved it and Home warns you. The 08:00 email carries the same lines at the bottom.
+**Stock splits.** When a holding's cost looks 35% or more off its price and Yahoo lists a stock split for it in the last two years, 🏠 Home shows a **⚠️ Stock Split Detected** card with the before and after share count and cost. Until you press **✅ Apply Adjustment**, the app holds back that name's Watch / Trim / Exit calls on 🏠 Home and its Brief, in the 🛡️ Risk Analysis forward simulation and in the 08:00 email, because they would be built on the wrong cost; a stop breach on it still shows and is still emailed. Apply Adjustment fixes your shares and cost and records a split entry in your journal, and from then on that split no longer flags, even if the price later falls a long way. The app tells an applied split by its ratio: if your journal's history for the holding already includes the split's ratio, the split no longer flags, even if the split entry's date or Yahoo's date later moves; when the journal doesn't add up (or you have held the name for about two years or more), it falls back to the split entry's date. **Apply Adjustment is turned off, with the reason under the card,** when your holdings or trade journal can't be read, when your holdings changed since the card was built (or you no longer hold the name), or when your holdings and journal disagree on the share count. If Robinhood already shows your holdings' share count on or after the split date, the card asks you to tick a box first: if Robinhood already applied the split, don't Apply. In 📒 Trade Journal, a trade you log with a date and time before a name's split entry needs a tick, because a Rebuild would replay it before the split entry and the split entry would then replace that name's shares and cost; the Rebuild preview also lists such trades and asks for the same tick. **A buy made before a split but logged with a date after it** (since 2026-12-18): when you log a trade by hand and its price fits that day's range only as it was before a split in the 10 days up to that date, the confirm card names the split and asks for a tick; use Robinhood's real fill date. If such a buy is already in your journal, 🏠 Home shows the split card when Robinhood holds exactly your journal's shares times the split ratio, with a line saying your first buy is dated after the split's ex-date. That check needs a Robinhood snapshot taken after both the split and your latest trade in the name, and no fill of it still waiting in 📥 Pending Imports; otherwise Home (and 🔗 Risk Analysis) say they couldn't check it. If the journal has no open position for a held name, Apply asks for a tick, because the split entry will be its only record. **Dismiss** hides the card on 🏠 Home for this session only, and Home says that the 08:00 email still holds the name's calls back. If your trade journal can't be read, the app can't tell whether you already applied the split, so the card shows with Apply Adjustment turned off until the journal can be read. **A manual stop you set before a split** is in the share prices of the day you set it, so after the split the app reads it in today's prices (divided by the split ratio, rounded down to the cent) everywhere it is used, and 🏠 Home says so: "…was set before the 2:1 split on <date>; it is read as <new stop> in today's share prices." Press **Save adjusted stop** under that line (Apply Adjustment does the same) to save it that way; if the stop changed since the page loaded, it isn't overwritten and Home tells you. If a manual stop can't be checked for a split (for example the split data didn't load), the app uses it as you saved it and Home warns you. The 08:00 email carries the same lines at the bottom.
 
 **You don't have to go looking for it.** When a ticker you've traded before comes up, a one-line note appears on the **📋 Trade Plan** tab itself (and on **🚪 Exit Plan** when the verdict is a Sell), telling you how many round trips you've closed in that name, what they netted, and what your last exit price was against today's. It's deliberately **facts only** — a count and a number. It will never tell you whether your instinct in this name is good or bad, because that's a judgement about the decision you're in the middle of making, and it isn't the app's place to put its thumb on that scale.
 

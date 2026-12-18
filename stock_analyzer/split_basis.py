@@ -78,7 +78,8 @@ def _tkr(v) -> str:
 
 
 def by_ticker(trades_df) -> "dict | None":
-    """{TICKER: {start, journal_ratio, shares, recorded_through}} for every OPEN position,
+    """{TICKER: {start, journal_ratio, shares, recorded_through, last_trade_at}} for every OPEN
+    position,
     or None when the journal can't be read (None, not a frame, or a non-empty frame
     missing a needed column). An empty frame is readable: {}.
 
@@ -95,6 +96,11 @@ def by_ticker(trades_df) -> "dict | None":
       shares            the replayed share count
       recorded_through  the ET date of the ticker's latest SPLIT row over ALL its rows
                         (`split_detector.recorded_through_by_ticker`)
+      last_trade_at     (M3a) the UTC instant (a tz-aware pandas Timestamp) of the latest row of
+                        the ticker the replay reads (any action, the ticker's whole history, not
+                        only the open position), parsed as the replay parses `traded_at`; None
+                        when any of those rows has an unreadable time. `split_pre_start` needs a
+                        broker snapshot taken strictly after it
 
     Never raises (an unexpected failure reads as unreadable, None)."""
     try:
@@ -120,6 +126,8 @@ def _by_ticker(trades_df):
     df = df.sort_values(["_sort_ts", "id"], ascending=True, na_position="last")
 
     state: dict = {}
+    last_ts: dict = {}         # ticker -> its latest readable row time (UTC)
+    bad_ts: set = set()        # tickers with a row whose time can't be read
     for row in df.to_dict("records"):
         ticker = _tkr(row.get("ticker"))
         action = str(row.get("action", "")).upper()
@@ -130,6 +138,12 @@ def _by_ticker(trades_df):
             continue
         if not ticker or shares <= 0 or price <= 0:
             continue
+
+        ts = row.get("_sort_ts")
+        if ts is None or pd.isna(ts):
+            bad_ts.add(ticker)
+        elif ticker not in last_ts or ts > last_ts[ticker]:
+            last_ts[ticker] = ts
 
         if "SPLIT" in action:
             prev = state.get(ticker)
@@ -171,6 +185,7 @@ def _by_ticker(trades_df):
             "journal_ratio": h["ratio"],
             "shares": h["shares"],
             "recorded_through": through.get(tk),
+            "last_trade_at": None if tk in bad_ts else last_ts.get(tk),
         }
     return out
 
@@ -299,7 +314,11 @@ def apply_guard(flag, holdings_row, basis_t, broker_snapshot, *, journal_unreada
     within `BROKER_DRIFT_SHARE_TOL` of the holdings' shares, so Robinhood may already have
     applied the split. A snapshot that is missing, partial, earlier than the split date, or
     unreadable gives no tick. The share tolerance is compared on 9-place rounding, so a
-    count exactly at the tolerance is inside it."""
+    count exactly at the tolerance is inside it.
+    A second tick (M3a Q5, owner 2026-12-17): `basis_t` is not a dict (the journal has no open
+    position for the name, so (c) was skipped): "The trade journal has no open T position, so
+    this split entry will be its only T record." When both ticks apply they are joined with a
+    space, the no-position line first; one tick-box covers both."""
     out = {"refuse": None, "tick": None}
     if journal_unreadable:
         out["refuse"] = REFUSE_JOURNAL
@@ -338,7 +357,17 @@ def apply_guard(flag, holdings_row, basis_t, broker_snapshot, *, journal_unreada
                          f"({_shares_text(j_sh)}) disagree; fix that drift first.")
         return out
 
-    out["tick"] = _broker_tick(flag, h_sh, broker_snapshot)
+    broker_tick = _broker_tick(flag, h_sh, broker_snapshot)
+    # M3a Q5 (owner 2026-12-17): the journal has no open position for the held name, so (c)
+    # had nothing to compare; say that this split entry becomes the ticker's only journal
+    # record (a tick, never a refusal). Combined with the broker tick when both apply.
+    no_position_tick = None
+    if not isinstance(basis_t, dict):
+        tk = _tkr(flag.get("ticker"))
+        no_position_tick = (f"The trade journal has no open {tk} position, so this split "
+                            f"entry will be its only {tk} record.")
+    ticks = [t for t in (no_position_tick, broker_tick) if t]
+    out["tick"] = " ".join(ticks) if ticks else None
     return out
 
 

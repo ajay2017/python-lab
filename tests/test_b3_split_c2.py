@@ -139,9 +139,11 @@ def test_a_row_with_an_unreadable_time_or_id_is_skipped():
            ("x", "AAA", "BUY", "2026-12-09T15:00:00+00:00"),
            (4, "AAA", "BUY", "2026-12-09T15:00:00+00:00"))
     assert [r["id"] for r in srn.rows_hidden_by_split(j)] == [4]
-    # an unreadable SPLIT time hides nothing
+    # M3a (SplitCheckEdgeCases (2)): an unreadable SPLIT time replays LAST (+infinity), so it
+    # hides every later-id BUY / SELL of the ticker
     j2 = _j((1, "AAA", "SPLIT", "garbage"), (2, "AAA", "BUY", "2026-12-09T15:00:00+00:00"))
-    assert srn.rows_hidden_by_split(j2) == []
+    got2 = srn.rows_hidden_by_split(j2)
+    assert [(r["id"], r["split_id"], r["split_at_et"]) for r in got2] == [(2, 1, None)]
 
 
 def test_et_dates_across_the_utc_boundary_and_dst_end():
@@ -251,7 +253,10 @@ def test_a_buy_and_a_sell_dated_before_the_latest_split_row_tick():
             f"pressed). This {act} is dated earlier, so a rebuild replays it before the split "
             "entry, and the split entry then replaces AAA's shares and cost: this trade would "
             "not count. Use the real fill date and time from Robinhood; tick only if the split "
-            "entry already includes this trade.")
+            "entry already includes this trade. If the real fill was before the split entry was "
+            "recorded, log it with its real time, then fix the split entry (a Rebuild preview "
+            "lists this trade). A fill before the split's ex-date carries pre-split shares and "
+            "price.")
 
 
 def test_equal_time_and_later_are_not_findings():
@@ -373,7 +378,8 @@ def test_the_manual_entry_stage_calls_the_finding_with_its_own_try_for_buy_and_s
     mine = seg[seg.index("B3 C2 (SplitBackdatedPostSplitTrade)"):]
     assert "_tj_ft" not in mine and "action ==" not in mine
     assert "except Exception:" in mine
-    assert _APP.count("trade_entry_checks.split_row_order_finding(") == 1
+    # M3a (SplitCheckEdgeCases (1)): the broker "Log this" staging calls it too (2 sites)
+    assert _APP.count("trade_entry_checks.split_row_order_finding(") == 2
 
 
 def test_the_rebuild_tick_label_covers_both_kinds_of_warning():

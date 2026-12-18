@@ -1830,6 +1830,11 @@ _GATE_FILES = {
     # verdict of the pre-registered flicker measurement; gated so the test cannot drift
     # unreviewed before a counted read (like rebuy_after_loss_readout).
     "stock_analyzer/exit_flicker_readout.py",
+    # Added 2026-12-17 (M3a, docs/plans/m3-history.md; owner Q1-Q12 as recommended): decides
+    # whether a pre-split BUY logged with a post-ex-date date is named at log time (S1) and
+    # whether the split card flags it on broker evidence (S2); a wrong call hides a real
+    # unapplied split or applies a second split to an already-split holding.
+    "stock_analyzer/split_pre_start.py",
 }
 
 

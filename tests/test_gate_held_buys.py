@@ -339,10 +339,56 @@ def test_position_nets_buys_and_sells_before_the_day():
     assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 1)) == 0
 
 
-def test_position_split_is_ignored():
+def test_position_split_row_sets_the_net_to_its_shares():
+    # M3a (HeldBuySplitPosition): a journal SPLIT row stores the post-split TOTAL
     t = _trades(("CPA", "BUY", 5, "2026-12-01T10:00:00-05:00"),
                 ("CPA", "SPLIT", 15, "2026-12-02T10:00:00-05:00"))
-    assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 10)) == 5
+    assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 10)) == 15
+    # before the split date the net is still the pre-split count
+    assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 2)) == 5
+
+
+def test_position_buy_split_sell_nets_to_the_post_split_balance():
+    t = _trades(("CPA", "BUY", 10, "2026-12-01T10:00:00-05:00"),
+                ("CPA", "SPLIT", 100, "2026-12-02T10:00:00-05:00"),
+                ("CPA", "SELL", 50, "2026-12-03T10:00:00-05:00"))
+    assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 10)) == 50.0
+
+
+def test_position_replays_in_traded_at_then_id_order_not_row_order():
+    t = pd.DataFrame([
+        {"id": 3, "ticker": "CPA", "action": "SELL", "shares": 50, "traded_at": "2026-12-03T15:00:00+00:00"},
+        {"id": 2, "ticker": "CPA", "action": "SPLIT", "shares": 100, "traded_at": "2026-12-02T15:00:00+00:00"},
+        {"id": 1, "ticker": "CPA", "action": "BUY", "shares": 10, "traded_at": "2026-12-01T15:00:00+00:00"},
+    ])
+    assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 10)) == 50.0
+
+
+def test_position_split_row_the_replay_skips_is_skipped_not_unknown():
+    # M3a: the replay skips a SPLIT row whose shares or price is unreadable or <= 0
+    for sh, px in ((None, 50.0), ("x", 50.0), (0, 50.0), (-3, 50.0), (15, 0), (15, -1),
+                   (15, None), (15, "x")):
+        # plain row dicts, so a None stays None (a pandas float column would make it NaN)
+        t = [{"ticker": "CPA", "action": "BUY", "shares": 5, "price": 100.0,
+              "traded_at": "2026-12-01T10:00:00-05:00"},
+             {"ticker": "CPA", "action": "SPLIT", "shares": sh, "price": px,
+              "traded_at": "2026-12-02T10:00:00-05:00"}]
+        assert ghb.position_at_day_start(t, "CPA", date(2026, 12, 10)) == 5, (sh, px)
+    ok = pd.DataFrame([
+        {"ticker": "CPA", "action": "BUY", "shares": 5, "price": 100.0,
+         "traded_at": "2026-12-01T10:00:00-05:00"},
+        {"ticker": "CPA", "action": "SPLIT", "shares": 15, "price": 33.3,
+         "traded_at": "2026-12-02T10:00:00-05:00"}])
+    assert ghb.position_at_day_start(ok, "CPA", date(2026, 12, 10)) == 15
+
+
+def test_position_split_with_an_unreadable_date_is_unknown_but_skipped_split_is_not():
+    bad2 = _trades(("CPA", "BUY", 5, "2026-12-01T10:00:00-05:00"),
+                   ("CPA", "SPLIT", 15, "garbage"))
+    assert ghb.position_at_day_start(bad2, "CPA", date(2026, 12, 10)) is None
+    skipped = _trades(("CPA", "BUY", 5, "2026-12-01T10:00:00-05:00"),
+                      ("CPA", "SPLIT", 0, "garbage"))
+    assert ghb.position_at_day_start(skipped, "CPA", date(2026, 12, 10)) == 5
 
 
 def test_position_unknowable_cases():

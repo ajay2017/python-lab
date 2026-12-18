@@ -123,10 +123,12 @@ def test_the_app_skips_the_coverage_line_only_for_a_compared_day():
 # ── 3. price_check_history_period ────────────────────────────────────────────
 
 def test_history_period_follows_the_constant(monkeypatch):
-    assert tec.price_check_history_period() == "3mo"                 # 35 days today
-    for age, want in ((27, "1mo"), (28, "3mo"), (35, "3mo"), (88, "3mo"), (89, "6mo"),
-                      (179, "6mo"), (180, "1y"), (364, "1y"), (365, "2y"), (3649, "10y"),
-                      (3650, "max")):
+    assert tec.price_check_history_period() == "3mo"                 # 35 + 10 + 1 days today
+    # M3a: the period must also span SPLIT_PRE_START_WINDOW_DAYS (10) before the oldest date,
+    # so each boundary sits 10 days lower than the bare max-age one
+    for age, want in ((17, "1mo"), (18, "3mo"), (35, "3mo"), (78, "3mo"), (79, "6mo"),
+                      (169, "6mo"), (170, "1y"), (354, "1y"), (355, "2y"), (3639, "10y"),
+                      (3640, "max")):
         monkeypatch.setattr(tec, "TRADE_LOG_PRICE_CHECK_MAX_AGE_DAYS", age)
         got = tec.price_check_history_period()
         assert got == want, (age, got)

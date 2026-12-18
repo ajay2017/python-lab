@@ -188,6 +188,9 @@ def detect_split_adjustment(
     recorded_through=None,
     basis=None,
     basis_known: bool = False,
+    broker_snapshot=None,
+    unchecked: list | None = None,
+    pending_imports=None,
 ) -> dict | None:
     """
     Returns a split adjustment dict if an unaccounted split is detected, else None.
@@ -198,6 +201,18 @@ def detect_split_adjustment(
     `basis_known=True` the splits that count are `split_basis.pending(basis, splits)`
     instead (`basis` = this ticker's `split_basis.by_ticker` entry, None = none; the
     `recorded_through` date is then only the fallback for a name with no basis).
+
+    M3a (SplitPreBuyDatedAfterEx): when `split_basis.pending` finds nothing and the holdings
+    match the journal, `split_pre_start.pending_pre_start` looks for a Yahoo split just BEFORE
+    the position's first BUY (a pre-split buy logged with a post-ex-date date) and flags it
+    only when `broker_snapshot` (`db.load_broker_position_snapshot()`'s dict) shows the
+    journal's shares x the ratio. The flag then carries `basis_reason="pre_start"` plus
+    `pre_start_broker_shares`, `pre_start_journal_shares` and `position_start`. When that
+    `pending_imports` (`db.load_snaptrade_pending_imports_or_none()`'s rows) is passed straight
+    through: its default None reads as "couldn't read", so a caller that wants the check to be
+    able to flag must pass it. When that
+    check can't run (no complete snapshot from after the ex-date) the name is appended,
+    upper-cased, to `unchecked` (when given) and None is returned, so the caller can say so.
 
     Keys in returned dict
     ---------------------
@@ -217,6 +232,7 @@ def detect_split_adjustment(
 
     if splits is None:
         splits = fetch_splits(ticker, lookback_days)
+    pre_start_info = None
     if basis_known:
         from stock_analyzer import split_basis as _split_basis
         if _split_basis.holdings_match_journal(stored_shares, basis):
@@ -225,9 +241,19 @@ def detect_split_adjustment(
             # longer shows, so `pending` falls back to the date rule for it (injected splits
             # are held to the same window). Today's date, not the fetch moment, so the
             # boundary errs toward the fallback.
+            raw_splits = splits
             splits = _split_basis.pending(
-                basis, splits, fallback_through=recorded_through,
+                basis, raw_splits, fallback_through=recorded_through,
                 window_start=_today_et() - _timedelta(days=lookback_days))
+            if splits.empty and isinstance(basis, dict):
+                from stock_analyzer import split_pre_start as _split_pre_start
+                pre = _split_pre_start.pending_pre_start(
+                    ticker, basis, raw_splits, broker_snapshot, pending_imports=pending_imports)
+                if pre["state"] == "flag":
+                    splits = pre["splits"]
+                    pre_start_info = pre
+                elif pre["state"] == "unchecked" and unchecked is not None:
+                    unchecked.append(str(ticker or "").strip().upper())
         else:
             # the holdings disagree with the journal's replay (e.g. a SPLIT row redated
             # before the ex-date while the holdings were never adjusted): the replay is not
@@ -263,7 +289,7 @@ def detect_split_adjustment(
     # Human-readable ratio string  e.g. "5:1", "1:10", "3:2"
     ratio_str = ratio_label(ratio)
 
-    return {
+    out = {
         "ticker":        ticker,
         "split_ratio":   ratio,
         "ratio_str":     ratio_str,
@@ -280,6 +306,13 @@ def detect_split_adjustment(
         # Context
         "current_price": current_price,
     }
+    if pre_start_info is not None:
+        # M3a: raised by the position-start rule on broker evidence, not by the ratio basis
+        out["basis_reason"] = "pre_start"
+        out["pre_start_broker_shares"] = pre_start_info["broker_shares"]
+        out["pre_start_journal_shares"] = pre_start_info["journal_shares"]
+        out["position_start"] = pre_start_info["start"]
+    return out
 
 
 def detect_portfolio_splits(
@@ -289,6 +322,9 @@ def detect_portfolio_splits(
     lookback_days: int = _LOOKBACK_DAYS,
     *,
     trades_df=None,
+    broker_snapshot=None,
+    unchecked: list | None = None,
+    pending_imports=None,
 ) -> list[dict]:
     """
     Scan all holdings for unaccounted splits.
@@ -303,6 +339,13 @@ def detect_portfolio_splits(
                    splits the owner already applied: `split_basis.by_ticker` reads them by
                    RATIO (B3 C1), with `recorded_through_by_ticker` as the fallback date
                    rule; None keeps the journal-blind rule.
+    broker_snapshot : `db.load_broker_position_snapshot()`'s dict (None = unknown); passed to
+                   `detect_split_adjustment` for the pre-start flag (M3a). Every surface
+                   passes the SAME snapshot.
+    pending_imports : `db.load_snaptrade_pending_imports_or_none()`'s rows (None = couldn't
+                   read); passed to `detect_split_adjustment`, so every surface passes the same.
+    unchecked    : when a list, the upper-cased tickers whose pre-start check couldn't run
+                   (no complete snapshot from after the split) are appended to it.
 
     Returns list of adjustment dicts, excluding already dismissed splits.
     """
@@ -329,7 +372,9 @@ def detect_portfolio_splits(
             ticker, shares, avg_cost, curr_price, lookback_days,
             recorded_through=(through.get(tk_up) if through is not None else None),
             basis=(bases.get(tk_up) if bases is not None else None),
-            basis_known=bases is not None)
+            basis_known=bases is not None,
+            broker_snapshot=broker_snapshot, unchecked=unchecked,
+            pending_imports=pending_imports)
         if adj is None:
             continue
 

@@ -78,6 +78,7 @@ from stock_analyzer.constants import (
     NYSE_HOLIDAYS,
     NYSE_REGULAR_CLOSE_ET,
     NYSE_REGULAR_OPEN_ET,
+    SPLIT_PRE_START_WINDOW_DAYS,
     TRADE_LOG_PRICE_BAND_TOL_PCT,
     TRADE_LOG_PRICE_CHECK_MAX_AGE_DAYS,
     TRADE_PRICE_SANITY_FLOOR,
@@ -114,6 +115,9 @@ KIND_BROKER_UNCHECKED = "BROKER_UNCHECKED"
 # Finding kinds (price band)
 KIND_PRICE_OUTSIDE_RANGE = "PRICE_OUTSIDE_RANGE"
 KIND_PRICE_UNCHECKED = "PRICE_UNCHECKED"
+# A typed price outside the day's range that matches it before a split just ahead of the date
+# (M3a S1; `split_pre_start.pre_split_price`)
+KIND_PRE_SPLIT_PRICE = "PRE_SPLIT_PRICE"
 
 # What a finding is about: `trade_confirm.confirm_gate` words the tick-box by it.
 GROUP_TIME = "time"
@@ -860,6 +864,17 @@ def same_day_order_finding(journal, ticker, action, traded_at) -> "dict | None":
     }
 
 
+def _replay_reads_row(shares, price) -> bool:
+    """Whether `db.recalculate_from_trades` applies a row with these shares / price: it reads
+    `float(x or 0)` and skips a row on a TypeError / ValueError or when either is <= 0."""
+    try:
+        sh = float(shares or 0)
+        px = float(price or 0)
+    except (TypeError, ValueError):
+        return False
+    return not (sh <= 0 or px <= 0)
+
+
 def split_row_order_unchecked_finding(ticker) -> dict:
     """The info finding for "the split-entry order check could not run" (never a silent
     clean). One source for the text: `split_row_order_finding` returns it for an
@@ -883,11 +898,14 @@ def split_row_order_finding(journal, ticker, action, traded_at) -> "dict | None"
     staged row has the highest id).
 
     * Journal None, not a frame, or a non-empty frame missing `ticker` / `action` /
-      `traded_at`, or SPLIT rows for the ticker none of whose times can be read: the
+      `traded_at`, or ANY SPLIT row of the ticker whose time can't be read (the replay
+      sorts it last, so it overwrites every row for the ticker, this trade included): the
       info finding (`split_row_order_unchecked_finding`), never a silent clean.
     * No SPLIT row for `ticker` (strip, upper; the action matched as a substring, as
-      the replay does): None.
-    * The latest SPLIT row (by parsed time, then id; an unreadable time is skipped)
+      the replay does): None. A SPLIT row whose shares or price is unreadable or <= 0 is
+      not a split entry (`db.recalculate_from_trades` skips it); with no `shares` / `price`
+      column the rows are not filtered.
+    * The latest SPLIT row (by parsed time, then id)
       is later than `traded_at`: a tick finding (group "time") naming when it was
       recorded. Otherwise None.
     `traded_at` unreadable -> ValueError. `action` is "BUY" / "SELL". Plain text, no `$`.
@@ -902,14 +920,19 @@ def split_row_order_finding(journal, ticker, action, traded_at) -> "dict | None"
         return None
     df = journal[journal["ticker"].astype(str).str.strip().str.upper() == tk]
     df = df[df["action"].astype(str).str.upper().str.contains("SPLIT", regex=False)]
+    if {"shares", "price"} <= set(df.columns):
+        # a SPLIT row the replay skips (shares or price unreadable or <= 0) is not a split entry
+        df = df[[_replay_reads_row(sh, px) for sh, px in zip(df["shares"], df["price"])]]
     if df.empty:
         return None
     ts = pd.to_datetime(df["traded_at"], errors="coerce", utc=True, format="ISO8601")
+    if ts.isna().any():
+        # the replay sorts a SPLIT row with an unreadable time LAST, so it would overwrite this
+        # trade whatever its date: can't tell, never a silent clean (SplitCheckEdgeCases (2))
+        return split_row_order_unchecked_finding(tk)
     ids = (pd.to_numeric(df["id"], errors="coerce") if "id" in df.columns
            else pd.Series(0, index=df.index))
-    rows = [(t, -math.inf if pd.isna(i) else float(i)) for t, i in zip(ts, ids) if not pd.isna(t)]
-    if not rows:
-        return split_row_order_unchecked_finding(tk)
+    rows = [(t, -math.inf if pd.isna(i) else float(i)) for t, i in zip(ts, ids)]
     latest = max(rows)[0]
     if not t_new < latest.to_pydatetime():
         return None
@@ -922,7 +945,10 @@ def split_row_order_finding(journal, ticker, action, traded_at) -> "dict | None"
                  f"This {act} is dated earlier, so a rebuild replays it before the split "
                  f"entry, and the split entry then replaces {tk}'s shares and cost: this "
                  "trade would not count. Use the real fill date and time from Robinhood; "
-                 "tick only if the split entry already includes this trade."),
+                 "tick only if the split entry already includes this trade. If the real "
+                 "fill was before the split entry was recorded, log it with its real time, "
+                 "then fix the split entry (a Rebuild preview lists this trade). A fill "
+                 "before the split's ex-date carries pre-split shares and price."),
     }
 
 
@@ -984,10 +1010,12 @@ _YF_PERIOD_DAYS = (("1mo", 28), ("3mo", 89), ("6mo", 180), ("1y", 365),
 def price_check_history_period() -> str:
     """The yfinance `period` for the history `bar_for_price_check` reads: the
     shortest one that spans more than `TRADE_LOG_PRICE_CHECK_MAX_AGE_DAYS`
-    calendar days (the oldest date `price_check_needs_bar` lets through), so a
-    raised constant moves the period with it instead of quietly leaving the split
-    check without history ("max" past ten years)."""
-    need = int(TRADE_LOG_PRICE_CHECK_MAX_AGE_DAYS) + 1
+    calendar days (the oldest date `price_check_needs_bar` lets through) PLUS
+    `SPLIT_PRE_START_WINDOW_DAYS` (M3a: `split_pre_start.pre_split_price` reads the
+    splits that fall that far before the oldest trade date), so a raised constant
+    moves the period with it instead of quietly leaving the split check without
+    history ("max" past ten years)."""
+    need = (int(TRADE_LOG_PRICE_CHECK_MAX_AGE_DAYS) + int(SPLIT_PRE_START_WINDOW_DAYS) + 1)
     for period, days in _YF_PERIOD_DAYS:
         if days >= need:
             return period
@@ -1049,6 +1077,36 @@ def _history_bar(history, dates, d) -> "dict | None":
         if not lows:
             return None
         return _usable_bar({"low": min(lows), "high": max(highs)})
+    except Exception:
+        return None
+
+
+def history_splits(history) -> "pd.Series | None":
+    """The ticker's splits read off the unadjusted history frame (M3a S1): the nonzero
+    "Stock Splits" values as a Series of ratios indexed by ET calendar date (tz-naive
+    midnight; `split_detector._index_date` reads them back as those dates).
+
+    None (unchecked, never "no splits") when `history` is None / empty / not a frame, has
+    no "Stock Splits" column, its index can't be read, or a nonzero split sits on a row whose
+    date can't be read. An empty Series = readable, no splits."""
+    if not isinstance(history, pd.DataFrame) or len(history) == 0:
+        return None
+    if "Stock Splits" not in history.columns:
+        return None
+    dates = _index_et_dates(history.index)
+    if dates is None:
+        return None
+    try:
+        keep_d, keep_v = [], []
+        for i, rd in enumerate(dates):
+            sp = _num(history["Stock Splits"].iloc[i])
+            if sp is None or sp == 0:
+                continue
+            if rd is None:
+                return None
+            keep_d.append(pd.Timestamp(rd))
+            keep_v.append(sp)
+        return pd.Series(keep_v, index=pd.DatetimeIndex(keep_d), dtype=float)
     except Exception:
         return None
 
@@ -1205,7 +1263,7 @@ def price_check_failed_finding() -> dict:
     return _price_unchecked(PRICE_CHECK_FAILED_REASON)
 
 
-def price_band_entry_finding(band, price, trade_date=None) -> "dict | None":
+def price_band_entry_finding(band, price, trade_date=None, *, pre_split=None) -> "dict | None":
     """A `price_band_finding` result as a confirm-card finding, or None.
 
     `{"kind", "severity", "text", "group": "price"}`:
@@ -1215,6 +1273,11 @@ def price_band_entry_finding(band, price, trade_date=None) -> "dict | None":
         shown is the bar's own low / high; the leeway names
         `TRADE_LOG_PRICE_BAND_TOL_PCT`. `trade_date` (optional) names the day,
         else "that day".
+      * outside AND `pre_split` (`split_pre_start.pre_split_price`'s dict) has state
+        "match" -> PRE_SPLIT_PRICE (a tick, not a block; owner 2026-12-17, M3 Q2): the same
+        sentence, then "but matches it before the 2:1 stock split (ex-date Mon Dec 1). If you
+        bought before the split, use the real fill date from Robinhood; tick only if this
+        price really is from that day."
       * unchecked -> PRICE_UNCHECKED (info): "Price not checked against the day's
         range: {reason}." An unreadable `band` reads as unchecked too ("the check
         failed"), never as clean.
@@ -1231,13 +1294,26 @@ def price_band_entry_finding(band, price, trade_date=None) -> "dict | None":
         if px is None or lo is None or hi is None:
             return price_check_failed_finding()
         d = _as_date(trade_date) if trade_date is not None else None
-        day = f"{_fmt_date(d)}'s" if d is not None else "that day's"
+        day_name = _fmt_date(d) if d is not None else "that day"
+        day = f"{day_name}'s" if d is not None else "that day's"
         rng = "trading range so far" if band.get("so_far") else "trading range"
+        base = (f"${_fmt_price(px)} is outside {day} {rng} "
+                f"(${_fmt_price(lo)} – ${_fmt_price(hi)}, with "
+                f"{TRADE_LOG_PRICE_BAND_TOL_PCT:g}% leeway)")
+        if isinstance(pre_split, dict) and pre_split.get("state") == "match":
+            ex = _as_date(pre_split.get("split_date"))
+            ratio_str = str(pre_split.get("ratio_str") or "").strip()
+            if ex is not None and ratio_str:
+                return {
+                    "kind": KIND_PRE_SPLIT_PRICE, "severity": SEV_TICK, "group": GROUP_PRICE,
+                    "text": (f"{base} but matches it before the {ratio_str} stock split "
+                             f"(ex-date {_fmt_date(ex)}). If you bought before the split, use "
+                             "the real fill date from Robinhood; tick only if this price "
+                             f"really is from {day_name}."),
+                }
         return {
             "kind": KIND_PRICE_OUTSIDE_RANGE, "severity": SEV_TICK, "group": GROUP_PRICE,
-            "text": (f"${_fmt_price(px)} is outside {day} {rng} "
-                     f"(${_fmt_price(lo)} – ${_fmt_price(hi)}, with "
-                     f"{TRADE_LOG_PRICE_BAND_TOL_PCT:g}% leeway)"),
+            "text": base,
         }
     reason = str(band.get("reason") or "").strip() or PRICE_CHECK_FAILED_REASON
     return _price_unchecked(reason)

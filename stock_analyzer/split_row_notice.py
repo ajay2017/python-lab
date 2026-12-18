@@ -209,7 +209,13 @@ def rows_hidden_by_split(trades_df) -> "list | None":
     action matched as a substring of the upper-cased text, as `recalculate_from_trades`
     reads it) when R.id > S.id AND R.traded_at < S.traded_at (both parsed as the replay
     parses them: UTC ISO8601). EQUAL timestamps are not hidden: the replay breaks a tie by
-    id, so the later id replays after S. A row whose time or id can't be read is skipped.
+    id, so the later id replays after S. A BUY / SELL whose time or id can't be read is
+    skipped. A SPLIT row whose TIME can't be read is treated as +infinity (M3a,
+    SplitCheckEdgeCases (2): the replay sorts an unreadable time LAST, so that row replays
+    after every other row), so it hides every BUY / SELL of the ticker with a higher id (the
+    id rule is kept); a SPLIT row whose id can't be read is skipped. A SPLIT row the replay
+    ignores (shares or price unreadable or <= 0, `db.recalculate_from_trades`) hides nothing
+    (SplitCheckEdgeCases (3)); with no `shares` / `price` column no row is ignored.
     Each R is listed once, against the latest S (by time, then id) that hides it.
 
     -> `[{"ticker", "id", "action", "traded_at_et", "split_id", "split_at_et"}]`, ordered
@@ -223,27 +229,40 @@ def rows_hidden_by_split(trades_df) -> "list | None":
         return []
     if not {"id", "ticker", "action", "traded_at"} <= set(trades_df.columns):
         return None
-    df = trades_df[["id", "ticker", "action", "traded_at"]].copy()
+    cols = ["id", "ticker", "action", "traded_at"]
+    has_amounts = {"shares", "price"} <= set(trades_df.columns)
+    df = trades_df[cols + (["shares", "price"] if has_amounts else [])].copy()
     df["tk"] = df["ticker"].astype(str).str.strip().str.upper()
     df["ac"] = df["action"].astype(str).str.upper()
     df["ts"] = pd.to_datetime(df["traded_at"], errors="coerce", utc=True, format="ISO8601")
     df["rid"] = pd.to_numeric(df["id"], errors="coerce")
-    df = df[df["ts"].notna() & df["rid"].notna()]
+    df["is_split"] = df["ac"].str.contains("SPLIT", regex=False)
+    if has_amounts:
+        # the replay skips a row whose shares or price is unreadable or <= 0
+        replays = pd.Series([_replays_row(sh, px) for sh, px in zip(df["shares"], df["price"])],
+                            index=df.index, dtype=bool)
+        df = df[replays | ~df["is_split"]]
+    # a SPLIT row keeps an unreadable time (+infinity); every other row needs both
+    df = df[df["rid"].notna() & (df["ts"].notna() | df["is_split"])]
 
     def _id(x):
         return int(x) if float(x).is_integer() else float(x)
 
+    def _split_key(r):
+        # +infinity sorts last: (is the time unreadable, the time, the id); sorted reverse
+        # puts the latest first, an unreadable time ahead of every readable one
+        return (bool(pd.isna(r.ts)), r.ts if not pd.isna(r.ts) else 0, r.rid)
+
     out: list = []
     for tk, grp in df.groupby("tk", sort=True):
-        is_split = grp["ac"].str.contains("SPLIT", regex=False)
-        splits = sorted(grp[is_split].itertuples(), key=lambda r: (r.ts, r.rid), reverse=True)
+        splits = sorted(grp[grp["is_split"]].itertuples(), key=_split_key, reverse=True)
         if not splits:
             continue
-        trades = grp[~is_split & (grp["ac"].str.contains("BUY", regex=False)
-                                 | grp["ac"].str.contains("SELL", regex=False))]
+        trades = grp[~grp["is_split"] & (grp["ac"].str.contains("BUY", regex=False)
+                                         | grp["ac"].str.contains("SELL", regex=False))]
         for r in sorted(trades.itertuples(), key=lambda r: (r.ts, r.rid)):
             for s in splits:                       # latest first
-                if r.rid > s.rid and r.ts < s.ts:
+                if r.rid > s.rid and (pd.isna(s.ts) or r.ts < s.ts):
                     out.append({
                         "ticker": tk,
                         "id": _id(r.rid),
@@ -255,6 +274,17 @@ def rows_hidden_by_split(trades_df) -> "list | None":
                     })
                     break
     return out
+
+
+def _replays_row(shares, price) -> bool:
+    """Whether `db.recalculate_from_trades` applies a row with these shares / price: it reads
+    `float(x or 0)` and skips a row on a TypeError / ValueError or when either is <= 0."""
+    try:
+        sh = float(shares or 0)
+        px = float(price or 0)
+    except (TypeError, ValueError):
+        return False
+    return not (sh <= 0 or px <= 0)
 
 
 def _hidden_line(tk: str, rows: list) -> str:

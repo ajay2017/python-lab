@@ -441,7 +441,9 @@ def _both(monkeypatch, journal, yahoo, rows):
     app_set = {f["ticker"] for f in sd.detect_portfolio_splits(holdings, prices, trades_df=journal)}
     errors: list = []
     cron_set = hae._compute_split_flagged(rows, journal, errors)
-    assert errors == []
+    # M3a: with no broker snapshot a name whose first buy is dated after a window split reads
+    # "couldn't check" (a note, not a failure); every OTHER error must still be absent
+    assert [e for e in errors if not e.startswith("Couldn't check ")] == []
     return app_set, cron_set
 
 

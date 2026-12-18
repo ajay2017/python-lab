@@ -249,13 +249,32 @@ def coverage_start(suppressions) -> "date | None":
 _TRADE_COLS = ("ticker", "action", "shares", "traded_at")
 
 
+def _split_row_replays(r) -> bool:
+    """Whether `db.recalculate_from_trades` applies this SPLIT row: it reads
+    `float(x or 0)` for shares and price and skips the row on a TypeError / ValueError or when
+    either is <= 0. A row with no `price` key is judged on its shares alone."""
+    try:
+        sh = float(r.get("shares") or 0)
+        px = float(r.get("price") or 0) if "price" in r else 1.0
+    except (TypeError, ValueError):
+        return False
+    return not (sh <= 0 or px <= 0)
+
+
 def position_at_day_start(trades, ticker, day) -> "float | None":
-    """Net shares of `ticker` held when ET day `day` began: BUY minus SELL over
-    trades whose ET date (`trade_day.et_day`) is before `day`. SPLIT and any other
-    action are ignored (only the sign matters here). None when it can't be known:
-    no journal, a non-empty frame without ticker / action / shares / traded_at, an
-    unreadable `day`, or a BUY / SELL of this ticker with an unreadable date or
-    share count. An empty journal is 0.0.
+    """Net shares of `ticker` held when ET day `day` began, replayed over the trades whose
+    ET date (`trade_day.et_day`) is before `day`: BUY adds, SELL subtracts, and a SPLIT row
+    SETS the net to its shares (a journal SPLIT row stores the post-split TOTAL, as
+    `db.recalculate_from_trades` reads it; M3a, HeldBuySplitPosition: it used to be ignored,
+    so a 10-share position that split 10:1 then sold 50 read -40, and a split name read as
+    flat or held on the wrong side). The rows replay in the db's order: parsed `traded_at`
+    (UTC, unreadable last), then `id` (a row with no id keeps its place). A SPLIT row the
+    replay skips is skipped here too (`float(x or 0)` semantics: shares or price unreadable or
+    <= 0; a row with no `price` key is judged on its shares only), whatever its date. Any
+    other action is ignored. None when it can't be known: no journal, a non-empty frame
+    without ticker / action / shares / traded_at, an unreadable `day`, or a BUY / SELL of this
+    ticker with an unreadable date or share count, or a replayable SPLIT with an unreadable
+    date. An empty journal is 0.0.
     """
     if trades is None:
         return None
@@ -278,11 +297,13 @@ def position_at_day_start(trades, ticker, day) -> "float | None":
                     and _norm_text(r.get("ticker")) == tk]
         except TypeError:
             return None
-    net = 0.0
-    for r in rows:
+    entries = []
+    for seq, r in enumerate(rows):
         act = _norm_text(r.get("action"))
-        if act not in ("BUY", "SELL"):
+        if act not in ("BUY", "SELL", "SPLIT"):
             continue
+        if act == "SPLIT" and not _split_row_replays(r):
+            continue                  # `db.recalculate_from_trades` skips it
         d = et_day(r.get("traded_at"))
         try:
             sh = float(r.get("shares"))
@@ -292,7 +313,20 @@ def position_at_day_start(trades, ticker, day) -> "float | None":
             return None
         if d >= d0:
             continue
-        net += sh if act == "BUY" else -sh
+        ts = pd.to_datetime(r.get("traded_at"), errors="coerce", utc=True, format="ISO8601")
+        try:
+            rid = float(r.get("id"))
+        except (TypeError, ValueError):
+            rid = math.inf
+        if rid != rid:
+            rid = math.inf
+        entries.append((bool(pd.isna(ts)), 0 if pd.isna(ts) else ts.value, rid, seq, act, sh))
+    net = 0.0
+    for _nat, _ts, _rid, _seq, act, sh in sorted(entries, key=lambda e: e[:4]):
+        if act == "SPLIT":
+            net = sh
+        else:
+            net += sh if act == "BUY" else -sh
     return net
 
 
