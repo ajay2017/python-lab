@@ -1437,6 +1437,20 @@ def test_ticker_sectors_cpa_curated_industrials():
     assert resolve_sector("CPA", "Other") == "Industrials"
 
 
+def test_ticker_sectors_sndk_curated_semiconductors():
+    """SNDK (2026-12-18): held SanDisk had no curated sector (🩺 System Trust ⑦
+    "Held tickers with no curated sector"), so it took Yahoo's broad
+    "Technology" label (deliberately untranslated) or "Other", outside the
+    Semiconductors weight the sector ceiling reads. Owner 2026-12-18:
+    Semiconductors, with MU. The provider label must not win over the map."""
+    from stock_analyzer.portfolio import TICKER_SECTORS, resolve_sector
+
+    assert TICKER_SECTORS.get("SNDK") == "Semiconductors"
+    assert resolve_sector("SNDK") == "Semiconductors"
+    assert resolve_sector("SNDK", "Technology") == "Semiconductors"
+    assert resolve_sector("SNDK", "Other") == "Semiconductors"
+
+
 # ─── Discovery-universe macro-gate coverage — RETIRED 2026-09-01 ────────────
 # `DISCOVERY_UNIVERSE`, the module-level dict these content checks (curated-
 # sector coverage / macro-rate-known values / the specific removals-and-

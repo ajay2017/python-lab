@@ -261,6 +261,12 @@ TICKER_SECTORS = {
     # with no curated sector". Owner 2026-12-17: Copa Holdings (a Panama-based
     # airline, NYSE-listed), Industrials, the same bucket as FDX / UNP / UPS.
     "CPA": "Industrials",
+    # SNDK added 2026-12-18: held, flagged by 🩺 System Trust ⑦ "Held tickers
+    # with no curated sector". Owner 2026-12-18: SanDisk (NAND flash memory),
+    # Semiconductors, the same bucket as MU. Yahoo's broad "Technology" label
+    # is deliberately not translated (sector_vocab), so unmapped it sat outside
+    # the Semiconductors weight the sector ceiling reads.
+    "SNDK": "Semiconductors",
     # DE/EMR/ETN/FDX/HON/ITW/MMM/PH/PWR/UNP/UPS added 2026-09-23 (Phase 3 C3):
     # all 11 sit in discovery_universe with no entry here, same raw-GICS-
     # shadow class as the fixes above -- classified alongside CAT/GE/GEV.
