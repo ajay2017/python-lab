@@ -191,8 +191,23 @@ import sys
 # now costs 25 minutes instead of 15, the accepted trade. Trimming the slowest
 # tests (bug register HookNearCap) is still the way to win the margin back.
 # Memory-bound runs still exceed 1500 (the 1709 s run): the fix for those is not
-# running other suites or heavy apps during the hook, not a higher cap.
-_PYTEST_TIMEOUT_SEC = 1500
+# running other suites or heavy apps during the hook, not a higher cap (superseded
+# 2026-12-17, below).
+#
+# 2026-12-17: raised 1500 -> 2400 (owner decision, after two timeouts). The suite is
+# now ~28,460 tests. The TrendHeldBuys commit's hook timed out at 1500 twice (19:32
+# and 20:28 ET) with no other test run or agent of the lead's in flight, and no
+# python process left after the first one (Get-Process); the
+# same tree's full suite then ran green by hand in 898 s at normal priority, 5
+# workers (28456 passed). Likely cause (inferred, not measured inside the hook): the
+# hook's below-normal priority loses CPU to other load. After the first timeout,
+# Win32_Processor read 43-45% load with no python running, and Get-Process showed
+# logioptionsplus_agent (Logitech Options+) at ~39,800 CPU-seconds. So the hook's
+# wall time can run well past a normal-priority run. 2400 is ~2.7x that 898 s run.
+# A real hang now costs 40 minutes, the accepted trade. Trimming the slowest tests
+# (bug register HookNearCap; that night's slowest test, an app.py AST walk in
+# tests/test_sell_check_3c_c7.py, took 208 s) is still the way to win the margin back.
+_PYTEST_TIMEOUT_SEC = 2400
 
 # The antipattern scan's own limit. It FAILS OPEN on timeout (reported as
 # "SKIPPED" in the pass line, commit allowed), so a too-tight value does not
