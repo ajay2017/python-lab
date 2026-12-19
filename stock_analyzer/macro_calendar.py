@@ -111,8 +111,12 @@ _STATIC: list[tuple] = [
      "Sep 2027 — Quarterly dot-plot and SEP released."),
     ("2027-10-27", "14:00", "FOMC Rate Decision",   "Fed Policy",  HIGH,
      "Oct 2027 — Fed rate decision + statement."),
-    ("2027-12-08", "14:00", "FOMC Rate Decision",   "Fed Policy",  HIGH,
-     "Dec 2027 — Quarterly dot-plot and SEP released."),
+    # 2026-12-19: the Fed's FOMC calendar page (federalreserve.gov/monetarypolicy/
+    # fomccalendars.htm, "Last Update: December 09, 2026") lists the last 2027
+    # meeting as November 16-17* (with an SEP), not the Dec 7-8 of the 2025-09-05
+    # release above, and no December 2027 meeting. Row moved 2027-12-08 -> 2027-11-17.
+    ("2027-11-17", "14:00", "FOMC Rate Decision",   "Fed Policy",  HIGH,
+     "Nov 2027 — Quarterly dot-plot and SEP released."),
 
     # CPI 2025 (BLS ~10th–15th each month)
     ("2025-01-15", "08:30", "CPI Inflation",        "Inflation",   HIGH,   "Dec 2024 CPI"),

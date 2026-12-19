@@ -986,6 +986,74 @@ def test_verified_rows_carry_their_period_label():
     assert labels[("2026-12-16", "Retail Sales")] == "Nov 2026 Retail Sales"
 
 
+# ── BEA 2027 GDP advance estimates (register row Gdp2027, 2026-12-19) ─────────
+# Read by the owner from bea.gov -> News -> Schedule -> 2027 on 2026-12-19
+# ("GDP (Advance Estimate)" rows, all 8:30 AM ET): the 2026-10-31 hand entry
+# matched on all four. G-07 holds new buys on GDP day, so a one-day slip moves
+# the hold. A change here must cite the BEA schedule page; never edit from memory.
+_BEA_GDP_ADVANCE_2027 = {
+    "2027-01-28": "Q4 2026 GDP",
+    "2027-04-29": "Q1 2027 GDP",
+    "2027-07-29": "Q2 2027 GDP",
+    "2027-10-28": "Q3 2027 GDP",
+}
+
+
+def test_2027_gdp_advance_rows_match_bea_schedule_read_2026_12_19():
+    from stock_analyzer import macro_calendar as mc
+    rows = [r for r in mc._STATIC
+            if r[2] == "GDP Advance Estimate" and r[0].startswith("2027-")]
+    assert sorted(r[0] for r in rows) == sorted(_BEA_GDP_ADVANCE_2027)
+    for r in rows:
+        assert r[1] == "08:30", r
+        assert r[5] == _BEA_GDP_ADVANCE_2027[r[0]], r
+
+
+# ── All 2027 BLS / Census / Fed release dates (2026-12-19) ───────────────────
+# Read 2026-12-19 from the agencies' own pages (all 8:30 AM ET; FOMC = the
+# statement day, 2:00 PM ET):
+#   CPI / PPI / jobs: bls.gov/schedule/news_release/{cpi,ppi,empsit}.htm
+#   Retail Sales:     census.gov/retail/release_schedule.html (Advance report)
+#   FOMC:             federalreserve.gov/monetarypolicy/fomccalendars.htm
+#                     ("Last Update: December 09, 2026"; Nov 16-17 replaced the
+#                     2025-09-05 release's Dec 7-8, so the Dec 8 row was moved)
+# All 48 BLS / Census rows matched the hand entry; only the FOMC row changed.
+# A change here must cite the source page in the commit; never edit from memory.
+_VERIFIED_2027_2026_12_19 = {
+    "CPI Inflation": [
+        "2027-01-13", "2027-02-11", "2027-03-10", "2027-04-13", "2027-05-12", "2027-06-10",
+        "2027-07-14", "2027-08-11", "2027-09-14", "2027-10-14", "2027-11-10", "2027-12-10"],
+    "PPI Producer Prices": [
+        "2027-01-14", "2027-02-12", "2027-03-12", "2027-04-14", "2027-05-13", "2027-06-11",
+        "2027-07-15", "2027-08-10", "2027-09-10", "2027-10-15", "2027-11-12", "2027-12-15"],
+    "Non-Farm Payrolls": [
+        "2027-01-08", "2027-02-05", "2027-03-05", "2027-04-02", "2027-05-07", "2027-06-04",
+        "2027-07-02", "2027-08-06", "2027-09-03", "2027-10-08", "2027-11-05", "2027-12-03"],
+    "Retail Sales": [
+        "2027-01-15", "2027-02-17", "2027-03-16", "2027-04-16", "2027-05-14", "2027-06-16",
+        "2027-07-16", "2027-08-16", "2027-09-16", "2027-10-15", "2027-11-16", "2027-12-15"],
+    "FOMC Rate Decision": [
+        "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+        "2027-07-28", "2027-09-15", "2027-10-27", "2027-11-17"],
+}
+
+
+def test_2027_rows_match_agency_schedules_read_2026_12_19():
+    from stock_analyzer import macro_calendar as mc
+    for name, expected in _VERIFIED_2027_2026_12_19.items():
+        rows = [r for r in mc._STATIC if r[2] == name and r[0].startswith("2027-")]
+        assert sorted(r[0] for r in rows) == expected, f"{name}: != agency schedule"
+        want_time = "14:00" if name == "FOMC Rate Decision" else "08:30"
+        assert {r[1] for r in rows} == {want_time}, f"{name}: release time"
+
+
+def test_no_december_2027_fomc_row_after_the_fed_moved_it():
+    from stock_analyzer import macro_calendar as mc
+    labels = {(r[0], r[2]): r[5] for r in mc._STATIC}
+    assert ("2027-12-08", "FOMC Rate Decision") not in labels
+    assert labels[("2027-11-17", "FOMC Rate Decision")].startswith("Nov 2027")
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # CpiYoyGap C2 — date-keyed FRED changes wired into macro_calendar
 # (docs/plans/cpi-yoy-gap-spec.md; pure core in tests/test_fred_periods.py)
