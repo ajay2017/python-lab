@@ -1143,6 +1143,10 @@ LLM_HEALTH_ERROR_WARN_PCT = 5.0
 LLM_HEALTH_MIN_CALLS = 20
 LLM_HEALTH_WINDOW_DAYS = 7          # ET calendar days, today included
 
+# UTC score dates, today included, read by 🩺 System Trust's score drift readout (LLM-1 item 3,
+# plan llm-model-routing.md §18.2; owner Q11 2026-12-19: display only, no amber marker).
+LLM_SCORE_DRIFT_WINDOW_DAYS = 30
+
 # ── Pre-Mortem trigger: production in-text price check ───────────────────────
 # (Not an LLM_EVAL_* value: changing it does NOT need an eval criteria bump.)
 # Production's in-text price check (trigger_price_check; owner U1, 2026-11-01): the

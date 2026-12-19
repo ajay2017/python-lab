@@ -2,6 +2,8 @@
 
 # LLM model routing: move to current models, and change models without code changes
 
+**Status (2026-12-19, night):** Part B item 3 BUILT and SHIPPED (F-351): `score_drift.py` + the System Trust "Score drift vs VADER" readout (button, cached 1 h, display only). NEXT: item 1 (monthly decision-role check), then Investigator Phase 5 (owner 2026-12-19).
+
 **Status (2026-12-19, evening):** Part B item 2 BUILT and SHIPPED (F-350): `llm_role_health` (DDL applied by the owner 2026-12-19), `llm_health.py`, the per-(role, model) tally in `llm_usage`, `cron_runner._flush_llm_health` after the heartbeat, and the "Cron lanes, last 7 days" table on 🩺 System Trust → AI models. NEXT: item 3 (score drift readout), then item 1.
 
 **Status (2026-12-19, later):** Batch LLM-1 Part A BUILT and SHIPPED (section 18): A1 `refactor(llm)` carries an effort with each code default (`llm.CODE_DEFAULT_EFFORTS`, `llm.code_default_setting`); A2 `fix(llm)` moves `CODE_DEFAULTS` to what production runs (fast / score / extract_trigger Haiku 5.5, deep / extract Sonnet 5.5; filter stays Haiku 4.5, extract_strong stays Opus 4.8) and `LLM_SCORE_CODE_DEFAULT_SHIFT_PTS` 0.0 → 0.0453. NEXT: Part B monitoring, item 2 → 3 → 1.

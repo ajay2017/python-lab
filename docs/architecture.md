@@ -424,6 +424,7 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `LLM_HEALTH_ERROR_WARN_PCT` | 5.0 | 🩺 System Trust → AI models, "Cron lanes" table (F-350): a (role, lane, model) group is amber when its errors are at least this % of its calls over `LLM_HEALTH_WINDOW_DAYS`, and only with at least `LLM_HEALTH_MIN_CALLS` calls (`llm_health.summarize`). Display only: never blocks, switches or emails. Owner Q9 2026-12-19 (plan `docs/plans/llm-model-routing.md` §18.2 item 2). |
 | `LLM_HEALTH_MIN_CALLS` | 20 | Fewest calls in the window before a group's error % is judged; below it the row reads "too few calls" (`llm_health.summarize`). Owner Q9 2026-12-19. |
 | `LLM_HEALTH_WINDOW_DAYS` | 7 | ET calendar days, today included, that the "Cron lanes" table on 🩺 System Trust → AI models sums over (`llm_role_health.run_date`). Owner Q9 2026-12-19. |
+| `LLM_SCORE_DRIFT_WINDOW_DAYS` | 30 | UTC score dates, today included, that 🩺 System Trust → AI models' score drift readout reads from `sentiment_llm_cache` (`score_drift.window_bounds`; F-351). Display only, no marker (owner Q11 2026-12-19, plan `docs/plans/llm-model-routing.md` §18.2 item 3). |
 | `LLM_EVAL_FILTER_MIN_HEADLINES` / `LLM_EVAL_FILTER_MAX_LOOSEN_PCT` / `LLM_EVAL_FILTER_MAX_CRITICAL_RELEASE_PCT` | 150 / 5.0 / 2.0 | `filter` is suppress-only, so a more lenient model releases protective news cards. Sample: ≥ 150 negative headlines scored in every run (else fails); a headline with no valid score in any run, after one retry of its batch, is excluded and counted. Limits, net of the noise floor: % whose alert tier gets less severe, and % moving from critical to above the warn line, both over the compared negative headlines (not only the critical ones). |
 | `PREMORTEM_TRIGGER_PRICE_TOL` | $0.01 | **Owner decision U1, 2026-11-01.** Production's in-text price check (`trigger_price_check`): the AI's checkable Pre-Mortem price must appear as a numeral in the investor's own commitment within this many dollars (<=), else no trigger is saved (it is not monitored or used as the R-Multiple declared stop) and the confirm screen says so. Deliberately separate from the eval's `LLM_EVAL_TRIGGER_PRICE_TOL`. |
 | `LLM_EVAL_TRIGGER_PRICE_TOL` / `LLM_EVAL_TRIGGER_MAX_INVENTED` / `LLM_EVAL_TRIGGER_MAX_WRONG_DIRECTION` / `LLM_EVAL_TRIGGER_MAX_WRONG_PRICE` / `LLM_EVAL_TRIGGER_MAX_MISSES` / `LLM_EVAL_TRIGGER_MAX_REAL_DISAGREE` | $0.01 / 0 / 0 / 0 / 1 / 1 | `extract_trigger`: the Pre-Mortem price becomes the permanent R-Multiple declared stop, saved without confirmation. Counts are summed over both runs. On a hand-labelled fixture and real past trades (a trade with no stored trigger direction is unlabelled: only invented prices and parse failures count): no invented price, no reversed direction, no fixture price off by more than $0.01; at most 1 fixture miss and 1 other real-trade disagreement. |
@@ -3923,6 +3924,16 @@ per-role rows.
   cut-off and no-reply counts (`snapshot_by_model`); each cron process writes that one to
   `llm_role_health` at the end of its run (§6.53). The per-role table on the page still counts
   this app process only.
+- **`score_drift` (F-351, 2026-12-19).** Read-only readout of the `score` role's drift: for
+  each `sentiment_llm_cache` row in the last `LLM_SCORE_DRIFT_WINDOW_DAYS` UTC score dates it
+  re-runs VADER on the stored headline texts (`llm_role_eval.vader_headlines`; VADER pinned at
+  3.3.2) and pairs each stored LLM score with VADER's BY TEXT (`pairs_for_row`). Per (score
+  date, model, effort), and per (model, effort) over the window (`overall`): mean VADER, mean
+  LLM, mean LLM − VADER, label agreement, % at the `SENTIMENT_LLM_MAX_SWING` cap, % unchanged,
+  and the mean composite points the LLM moved a ticker-day (`llm_role_eval.delta_composite`).
+  A NULL-model row is labelled as the legacy Haiku 4.5 row. App: a button loads
+  `_score_drift_readout` (`st.cache_data`, 1 h), which raises on an unreadable table so a
+  "couldn't read" is never cached; the page shows it as unavailable.
 
 ### `stock_analyzer/ai_provider.py`
 
