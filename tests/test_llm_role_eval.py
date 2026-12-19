@@ -772,7 +772,8 @@ def _identifiers(path):
     return names, attrs
 
 
-@pytest.mark.parametrize("rel", ["stock_analyzer/llm_role_eval.py", "scripts/llm_role_eval.py"])
+@pytest.mark.parametrize("rel", ["stock_analyzer/llm_role_eval.py", "scripts/llm_role_eval.py",
+                                 "stock_analyzer/llm_eval_monitor.py"])
 def test_eval_never_writes_cache_trades_or_reference_tables(rel):
     names, attrs = _identifiers(ROOT / rel)
     assert not (names & _FORBIDDEN_NAMES)
@@ -1193,3 +1194,102 @@ def test_real_trade_with_its_price_in_the_text_stays_labelled():
     m = ev.eval_trigger([], [row], lambda t, s: NOT, candidate=CAND).metrics
     assert m["real_other"] == 2 and m["misses"] == 2
     assert all("unlabelled" not in d for d in m["real_disagreements"])
+
+
+# --- the runner moved to stock_analyzer/llm_eval_monitor.py (LLM-1 Part B item 1, C1) -------------
+def test_monitor_module_owns_the_runner_and_the_script_aliases_it():
+    from stock_analyzer import llm_eval_monitor as mon
+    script = _load_script()
+    assert script.FIXTURE is mon.FIXTURE and mon.FIXTURE.exists()
+    assert script.SAMPLE_SEED == mon.SAMPLE_SEED == 20261101 and script.WORKERS == mon.WORKERS == 3
+    assert script._current_setting is mon.current_setting
+    assert script._score_cumulative is mon.score_cumulative
+    assert script._window is mon.window
+    assert script.score_sample is mon.score_sample and script.sample_rows is mon.sample_rows
+    assert script._recording_complete is mon.recording_complete
+
+
+def test_monitor_window_is_the_utc_lookback_with_today_excluded():
+    from datetime import date, timedelta
+    from stock_analyzer import llm_eval_monitor as mon
+    d = date(2026, 12, 19)
+    assert mon.window(d) == ((d - timedelta(days=C.LLM_EVAL_SCORE_LOOKBACK_DAYS)).isoformat(),
+                             "2026-12-18")
+
+
+class _Boom:
+    """A db / ni module double whose every read answers None (couldn't read)."""
+    @staticmethod
+    def load_premortem_trigger_rows():
+        return None
+
+    @staticmethod
+    def load_sentiment_cache_sample(since, until):
+        return None
+
+
+class _ScoreDB(_Boom):
+    @staticmethod
+    def load_sentiment_cache_sample(since, until):
+        return [{"ticker": "AAA", "model": CUR.model, "effort": CUR.effort, "headlines": []}]
+
+    @staticmethod
+    def load_score_history_composites(since, until):
+        return None
+
+
+_READ_FAILURES = [
+    ("extract_trigger", _Boom, None, "couldn't read trades (premortem rows)."),
+    ("filter", _Boom, None, "couldn't read sentiment_llm_cache."),
+    ("score", _Boom, None, "couldn't read sentiment_llm_cache."),
+    ("score", _ScoreDB, None, "couldn't read score_history."),
+    ("extract_trigger", _Boom, "NO_SUCH_FIXTURE.json",
+     "couldn't read the labelled fixture (tests/fixtures/premortem_trigger_cases.json)."),
+]
+
+
+@pytest.mark.parametrize("role,db_mod,fixture,why", _READ_FAILURES)
+def test_eval_role_returns_none_and_the_exact_reason_on_a_read_failure(role, db_mod, fixture, why):
+    import types
+    from stock_analyzer import llm_eval_monitor as mon
+    tally = types.SimpleNamespace(last=lambda: None)
+    logged = []
+    res, got = mon.eval_role(role, db_mod=db_mod, ni_mod=None, pm_mod=None, api_key="k",
+                             current=CUR, candidate=CAND, tally=tally, log=logged.append,
+                             fixture_path=ROOT / "tests" / "fixtures" / fixture if fixture else None)
+    assert res is None and got == why
+
+
+@pytest.mark.parametrize("role,db_mod,fixture,why", _READ_FAILURES)
+def test_script_run_eval_exits_1_with_the_same_message(role, db_mod, fixture, why, monkeypatch, capsys):
+    import types
+    script = _load_script()
+    if fixture:
+        monkeypatch.setattr(script, "FIXTURE", ROOT / "tests" / "fixtures" / fixture)  # reaches the moved runner
+    args = types.SimpleNamespace(role=role, max_rows=None)
+    tally = types.SimpleNamespace(last=lambda: None)
+    with pytest.raises(SystemExit) as ei:
+        script._run_eval(args, db_mod, None, None, "k", CUR, CAND, tally)
+    assert ei.value.code == 1
+    assert f"ERROR: {why}" in capsys.readouterr().err
+
+
+def test_eval_role_records_the_score_window_in_the_metrics():
+    import types
+    from stock_analyzer import llm_eval_monitor as mon
+    from datetime import date
+
+    class _DB:
+        @staticmethod
+        def load_sentiment_cache_sample(since, until):
+            return []
+
+        @staticmethod
+        def load_score_history_composites(since, until):
+            return {}
+
+    tally = types.SimpleNamespace(last=lambda: None)
+    res, why = mon.eval_role("score", db_mod=_DB, ni_mod=None, pm_mod=None, api_key="k",
+                             current=CUR, candidate=CAND, tally=tally, log=lambda m: None,
+                             today_utc=date(2026, 12, 19))
+    assert why is None and res.metrics["window"] == list(mon.window(date(2026, 12, 19)))

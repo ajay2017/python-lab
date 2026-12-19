@@ -1859,6 +1859,11 @@ _GATE_FILES = {
     "stock_analyzer/owner_sectors.py",
     "stock_analyzer/sector_coverage.py",
     "stock_analyzer/industry_suggest.py",
+    # LLM-1 Part B item 1 (2026-12-19, F-352): the eval runner shared with
+    # scripts/llm_role_eval.py (sample, current model); in C2 it decides whether the
+    # monthly check of the live decision-role models reads clean / finding / couldn't
+    # run and what System Trust and the finding email say.
+    "stock_analyzer/llm_eval_monitor.py",
 }
 
 

@@ -21,24 +21,26 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import random
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from stock_analyzer import constants as C  # noqa: E402
-from stock_analyzer import llm, llm_role_eval as ev, sentiment_cache  # noqa: E402
+from stock_analyzer import llm, llm_eval_monitor as mon, llm_role_eval as ev  # noqa: E402
 
-FIXTURE = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "premortem_trigger_cases.json"
-SAMPLE_SEED = 20261101   # fixed: --max-rows picks the same rows every run
+# The runner moved to stock_analyzer/llm_eval_monitor.py (shared with the monthly check);
+# these names stay here so this script's callers and tests are unchanged. Only FIXTURE and
+# WORKERS are passed through to `mon.eval_role`; patching `_score_cumulative`, `_window`,
+# `SAMPLE_SEED` or `sample_rows` on this script no longer reaches the runner, so patch
+# `stock_analyzer.llm_eval_monitor` instead.
+FIXTURE = mon.FIXTURE
+SAMPLE_SEED = mon.SAMPLE_SEED
+WORKERS = mon.WORKERS
 MAX_DISAGREEMENT_LINES = 20
 MAX_DIAGNOSTIC_LINES = 20
-WORKERS = 3   # production's own rescore pool is 3 (news_intelligence._RESCORE_WORKERS)
 
 
 def _die(msg: str, code: int = 2):
@@ -56,62 +58,12 @@ def _code_sha() -> str | None:
         return None
 
 
-def _current_setting(role: str) -> llm.RoleSetting:
-    """What production resolves for `role` now."""
-    try:
-        from stock_analyzer import llm_decision_settings as lds  # C4's module: lazy
-        rs = lds.current_setting().get(role)
-        if rs is not None:
-            return rs
-    except Exception:  # noqa: BLE001
-        pass
-    return llm.resolved_setting(role) or llm.code_default_setting(role)
-
-
-def _score_cumulative() -> float:
-    try:
-        from stock_analyzer import llm_decision_settings as lds
-        entry = lds.get_snapshot().entries.get(llm.ROLE_SCORE)
-        return lds.score_cumulative_for(entry, sentiment_cache.score_date_today())
-    except Exception:  # noqa: BLE001
-        return C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS  # the no-entry total, not 0
-
-
-def _window() -> tuple[str, str]:
-    today = datetime.now(timezone.utc).date()          # UTC: the cache's own score_date basis
-    return ((today - timedelta(days=C.LLM_EVAL_SCORE_LOOKBACK_DAYS)).isoformat(),
-            (today - timedelta(days=1)).isoformat())   # today excluded
-
-
-def score_sample(rows, current: llm.RoleSetting) -> list:
-    """The cache rows produced by ``current`` (``sentiment_cache.row_matches``: a
-    NULL model reads as Haiku 4.5, not as whatever ``CODE_DEFAULTS`` says today)."""
-    return [r for r in rows if sentiment_cache.row_matches(r, current)]
-
-
-def sample_rows(items, n):
-    """`n` items at random (fixed seed) from `items`, in their original order; all of
-    them when `n` is falsy or >= len. Returns (sample, total)."""
-    items = list(items)
-    total = len(items)
-    if not n or n >= total:
-        return items, total
-    idx = sorted(random.Random(SAMPLE_SEED).sample(range(total), n))
-    return [items[i] for i in idx], total
-
-
-def _recording_complete(tally):
-    """(real, wrapped) llm.complete: the wrapper records every call in `tally`."""
-    real = llm.complete
-
-    def wrapped(*a, **kw):
-        r = real(*a, **kw)
-        try:
-            tally.record(r)
-        except Exception:  # noqa: BLE001 - never break a call over bookkeeping
-            pass
-        return r
-    return real, wrapped
+_current_setting = mon.current_setting
+_score_cumulative = mon.score_cumulative
+_window = mon.window
+score_sample = mon.score_sample
+sample_rows = mon.sample_rows
+_recording_complete = mon.recording_complete
 
 
 def _print_report(res: ev.EvalResult, role: str) -> None:
@@ -237,63 +189,14 @@ def main(argv=None) -> int:
 
 
 def _run_eval(args, db, ni, pm, api_key, current, candidate, tally):
-    # Same-thread reads of the last llm.complete result (see ev.CallTally).
-    kinds = {"failure_kind": lambda: ev.classify_failure(tally.last()),
-             "failure_info": lambda: ev.call_info(tally.last())}
-    total = None
-    if args.role == llm.ROLE_EXTRACT_TRIGGER:
-        fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        real = db.load_premortem_trigger_rows()
-        if real is None:
-            _die("couldn't read trades (premortem rows).", 1)
-        total = len(fixture) + len(real)
-        if args.max_rows:
-            fixture, real = fixture[:args.max_rows], real[:args.max_rows]
-        print(f"fixture cases {len(fixture)}, real trades with a commitment {len(real)}")
-        res = ev.eval_trigger(
-            fixture, real,
-            lambda text, setting: pm.extract_trigger_outcome(text, api_key, setting=setting)["raw"],
-            candidate=candidate, workers=WORKERS, **kinds)
-    else:
-        since, until = _window()
-        rows = db.load_sentiment_cache_sample(since, until)
-        if rows is None:
-            _die("couldn't read sentiment_llm_cache.", 1)
-        print(f"cache rows {since}..{until}: {len(rows)}")
-        if args.role == llm.ROLE_SCORE:
-            rows = score_sample(rows, current)
-            print(f"rows produced by the current entry ({current.model}, {current.effort}): {len(rows)}")
-            rows, total = sample_rows(rows, args.max_rows)
-            if args.max_rows:
-                print(f"sampled {len(rows)} of {total}")
-            history = db.load_score_history_composites(since, until)
-            if history is None:
-                _die("couldn't read score_history.", 1)
-            res = ev.eval_score(
-                rows, history,
-                lambda hl, ticker, setting: ni.rescore_headlines_llm(
-                    hl, api_key, ticker, setting=setting),
-                current=current, candidate=candidate,
-                cumulative_shift_pts=_score_cumulative(), workers=WORKERS, **kinds)
-        else:
-            heads = [{"ticker": r.get("ticker"), "title": h.get("headline")}
-                     for r in rows for h in (r.get("headlines") or [])
-                     if isinstance(h, dict)]
-            # Select the NEGATIVE headlines first, then sample those: sampling all
-            # headlines before the selection left only a handful of negatives.
-            # eval_filter's own selection is idempotent on already-shaped items.
-            heads = ev.select_negative_headlines(heads)
-            print(f"negative headlines: {len(heads)}")
-            heads, total = sample_rows(heads, args.max_rows)
-            if args.max_rows:
-                print(f"sampled {len(heads)} of {total}")
-            res = ev.eval_filter(
-                heads,
-                lambda items, setting: ni.llm_score_batch(items, api_key, setting=setting),
-                current=current, candidate=candidate, workers=WORKERS, **kinds)
-
-    res.metrics["sample_total"] = total
-    res.metrics["max_rows"] = args.max_rows or None
+    # FIXTURE / WORKERS are passed through so a patch of this module's globals still
+    # reaches the moved runner.
+    res, why = mon.eval_role(args.role, db_mod=db, ni_mod=ni, pm_mod=pm, api_key=api_key,
+                             current=current, candidate=candidate, tally=tally,
+                             max_rows=args.max_rows, log=print, workers=WORKERS,
+                             fixture_path=FIXTURE)
+    if res is None:
+        _die(why, 1)
     return res
 
 

@@ -143,7 +143,9 @@ def _raw_subscripts(path):
 
 
 def test_eval_script_reads_the_raw_answer_of_the_outcome():
-    subs = _raw_subscripts(ROOT / "scripts" / "llm_role_eval.py")
+    # the runner moved from scripts/llm_role_eval.py (LLM-1 Part B item 1 C1); the script is now an adapter
+    assert _raw_subscripts(ROOT / "scripts" / "llm_role_eval.py") == []
+    subs = _raw_subscripts(ROOT / "stock_analyzer" / "llm_eval_monitor.py")
     assert len(subs) == 1
     call = subs[0].value
     assert isinstance(call, ast.Call) and call.func.attr == "extract_trigger_outcome"

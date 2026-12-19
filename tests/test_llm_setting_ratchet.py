@@ -19,6 +19,9 @@ ALLOWED = {
     # existing editable-role passthroughs (debate_agent calls _call_haiku)
     "stock_analyzer/debate_agent.py", "stock_analyzer/premarket_stance.py",
     "scripts/llm_role_eval.py",
+    # the eval runner moved out of the script (LLM-1 Part B item 1 C1): it carries the
+    # candidate / current setting into the production call functions, as the script did
+    "stock_analyzer/llm_eval_monitor.py",
 }
 
 
