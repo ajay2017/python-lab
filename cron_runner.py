@@ -114,6 +114,8 @@ from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import stop_basis_notice as _stop_basis_notice
 from stock_analyzer import journal_read
 from stock_analyzer import llm
+from stock_analyzer import llm_health
+from stock_analyzer import llm_usage
 from stock_analyzer import budget_room
 from stock_analyzer import macro_read
 from stock_analyzer import morning_email
@@ -5691,6 +5693,25 @@ def _run_broker(now_et, force: bool) -> int:
     return rc
 
 
+def _flush_llm_health(lane, now_et) -> None:
+    """LLM-1 Part B item 2: write this run's per-(role, model) LLM tally to `llm_role_health`
+    and log exactly one line. Never raises and never touches the lane's rc / heartbeat: a
+    missing table, a DB error or a lane that made no LLM call is only a log line."""
+    try:
+        rows = llm_health.rows_for_run(llm_usage.snapshot_by_model(), lane=lane, ran_at=now_et)
+        if not rows:
+            _log("llm_role_health: skipped (no LLM calls this run).")
+        elif db.save_llm_role_health(rows):
+            _log(f"llm_role_health: {len(rows)} row(s) saved.")
+        else:
+            _log("llm_role_health: write FAILED (table missing or DB error; lane unaffected).")
+    except Exception as exc:  # noqa: BLE001 - never a lane failure
+        try:
+            _log(f"llm_role_health: UNCAUGHT — {type(exc).__name__} (ignored — lane unaffected)")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main() -> int:
     force = os.environ.get("ALERT_FORCE", "") == "1"
     test_email = os.environ.get("ALERT_TEST_EMAIL", "") == "1"
@@ -5827,6 +5848,13 @@ def main() -> int:
             _record_heartbeat(_job_name, now_et, status="ok")
         return rc
     finally:
+        # After the heartbeat on purpose (every _record_heartbeat above has already run),
+        # and it can never change rc, the heartbeat or the exception being raised. A run
+        # killed by SIGTERM / os._exit loses its counts (accepted, plan §18.2).
+        try:
+            _flush_llm_health(_lane, now_et)
+        except Exception:  # noqa: BLE001 - nothing here may touch the lane's outcome
+            pass
         _disarm_sigterm(_prev_sigterm)
 
 

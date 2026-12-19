@@ -220,6 +220,13 @@ _INVENTORY: tuple[_Store, ...] = (
     # red because the resolver then runs on provider labels alone (docs/sql/owner-sectors.sql,
     # applied by hand).
     _Store("owner_sectors",              "Your sector settings",                      "interactive", "daily", False),
+    # llm_role_health (LLM-1 Part B item 2, 2026-12-19): one row per cron lane run per
+    # (role, model) that made an LLM call, written at the end of the run by ANY lane
+    # (cron_runner._flush_llm_health, after the heartbeat). Conditional like exit_signals: a
+    # run with no LLM call writes nothing, so absence is legitimate; DDL applied by hand
+    # (docs/sql/llm-role-health.sql), so existence-only is what makes an un-applied table
+    # visible. Premarket is the lane that calls a model first.
+    _Store("llm_role_health",            "Cron LLM health per role",                  "premarket", "daily", False),
 )
 
 

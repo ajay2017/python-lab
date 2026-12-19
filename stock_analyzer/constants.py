@@ -1135,6 +1135,14 @@ LLM_EVAL_TRIGGER_MAX_REAL_DISAGREE = 1      # real trades: other disagreements w
 # origin). Moved 0.0 -> 0.0453 with the code-default catch-up (plan 18, A2).
 LLM_SCORE_CODE_DEFAULT_SHIFT_PTS = 0.0453
 
+# ── Cron LLM health (owner Q9 2026-12-19, plan llm-model-routing.md §18.2 item 2) ──
+# 🩺 System Trust → AI models, "Cron lanes" table (`llm_health.summarize`): a role / lane /
+# model group warns when its error % over the window reaches LLM_HEALTH_ERROR_WARN_PCT, and
+# only with at least LLM_HEALTH_MIN_CALLS calls in the window (fewer = "too few calls", no verdict).
+LLM_HEALTH_ERROR_WARN_PCT = 5.0
+LLM_HEALTH_MIN_CALLS = 20
+LLM_HEALTH_WINDOW_DAYS = 7          # ET calendar days, today included
+
 # ── Pre-Mortem trigger: production in-text price check ───────────────────────
 # (Not an LLM_EVAL_* value: changing it does NOT need an eval criteria bump.)
 # Production's in-text price check (trigger_price_check; owner U1, 2026-11-01): the

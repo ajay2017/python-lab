@@ -7251,6 +7251,95 @@ def save_exit_tier_sightings(rows: "list[dict]") -> bool:
         return False
 
 
+# ── llm_role_health (LLM-1 Part B item 2) ───────────────────────────────────
+# Optional table -- DDL in docs/sql/llm-role-health.sql (applied by hand). One row per
+# cron lane run per (role, model) that made an LLM call (`llm_health.rows_for_run`),
+# written at the end of the run AFTER the heartbeat; 🩺 System Trust reads the last
+# LLM_HEALTH_WINDOW_DAYS days. Until the table exists the save returns False (and
+# records the error) and the load returns None; neither ever fails a lane or a page.
+
+_LLM_ROLE_HEALTH_INTS = ("calls", "errors", "refused", "cut_off", "api_errors",
+                         "fell_back", "input_tokens", "output_tokens")
+_LLM_ROLE_HEALTH_PAGE_SIZE = 1000
+
+
+def save_llm_role_health(rows: "list[dict]") -> bool:
+    """Persist llm_role_health rows (UPSERT ONLY). True iff the upsert executed.
+
+    - is_readonly() / no DB / no rows -> False (nothing is written).
+    - on_conflict="lane,ran_at,role,model", ignore_duplicates=True (first writer wins, so
+      a replayed flush adds nothing). NO plain insert and no compat retry.
+    - Drops rows missing lane / ran_at / run_date / role / model, or with calls <= 0.
+    - Never raises: any failure returns False after recording the error."""
+    if is_readonly():
+        return False
+    if not rows or not has_db():
+        return False
+    from stock_analyzer.llm_health import LAST_ERROR_MAX_CHARS as _LAST_ERROR_MAX_CHARS
+
+    def _iso(v):
+        if v is None:
+            return None
+        return v.isoformat() if hasattr(v, "isoformat") else (str(v) or None)
+
+    def _int(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+    payload: list[dict] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        lane = str(r.get("lane") or "").strip()
+        role = str(r.get("role") or "").strip()
+        model = str(r.get("model") or "").strip()
+        ran_at, run_date = _iso(r.get("ran_at")), _iso(r.get("run_date"))
+        calls = _int(r.get("calls"))
+        if not (lane and role and model and ran_at and run_date) or calls <= 0:
+            continue
+        err = r.get("last_error")
+        rec = {"ran_at": ran_at, "run_date": run_date[:10], "lane": lane, "role": role,
+               "model": model,
+               "last_error": str(err)[:_LAST_ERROR_MAX_CHARS] if err else None}
+        for k in _LLM_ROLE_HEALTH_INTS:
+            rec[k] = _int(r.get(k))
+        payload.append(rec)
+    if not payload:
+        return False
+    try:
+        _client().table("llm_role_health").upsert(
+            payload,
+            on_conflict="lane,ran_at,role,model",
+            ignore_duplicates=True,
+        ).execute()
+        return True
+    except Exception as exc:
+        _record_db_error(f"llm_role_health_write: {str(exc)[:100]}")
+        return False
+
+
+def load_llm_role_health_or_none(since_date: str) -> "list[dict] | None":
+    """`llm_role_health` rows with run_date >= `since_date` (an ISO `YYYY-MM-DD`), oldest
+    run first, or None.
+
+    Offline-sentinel contract: None on ANY failure (no DB, missing table, network /
+    auth error, a response that is not a list), which records a Supabase error when the
+    query raised; [] when the read SUCCEEDED and nothing is in the window. Every page via
+    `_read_all_pages` so a server-side row cap can't truncate the window. Never raises."""
+    if not has_db():
+        return None
+    try:
+        rows = _read_all_pages(
+            lambda: (_client().table("llm_role_health").select("*")
+                     .gte("run_date", str(since_date)[:10])
+                     .order("ran_at").order("id")),
+            _LLM_ROLE_HEALTH_PAGE_SIZE,
+        )
+        return [r for r in rows if isinstance(r, dict)]
+    except Exception as exc:
+        _record_db_error(f"llm_role_health_read: {str(exc)[:100]}")
+        return None
+
+
 # PostgREST's own server-side default row cap on an unpaginated `.select()`
 # -- see _RECOMMENDATIONS_PAGE_SIZE's docstring for the full history. This
 # table hasn't grown past the cap yet, but the fix is identical and cheap

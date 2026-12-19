@@ -421,6 +421,9 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `LLM_EVAL_SCORE_MAX_BAND_CROSS_PCT` / `LLM_EVAL_SCORE_MAX_BUY_ENTRY_CROSS_PCT` | 2.0 / 1.0 | Net % of held ticker-days whose composite band changes (`COMPOSITE_HOLD` / `COMPOSITE_BUY` / `COMPOSITE_STRONG_BUY`), and net % newly crossing UP into ≥ `COMPOSITE_BUY`. The Buy-entry limit is the tightest because it loosens entries. |
 | `LLM_EVAL_SCORE_MAX_CUMULATIVE_SHIFT_PTS` | 1.0 | Owner decision U6: \|sum of signed mean shifts\| across successive `score` switches, since each eval measures only against the previous model. |
 | `LLM_SCORE_CODE_DEFAULT_SHIFT_PTS` | 0.0453 | The cumulative `score` shift (composite points, signed, measured from the Haiku 4.5 drift origin `sentiment_cache.LEGACY_CACHE_MODEL`) of the model and effort in `llm.CODE_DEFAULTS["score"]` / `llm.CODE_DEFAULT_EFFORTS["score"]`. Read when no decision entry exists (`llm_decision_settings.score_cumulative_for`) and written by a score Reset, so falling back to the code default carries that model's real drift instead of restarting at 0. 0.0453 = the live score entry's `cumulative_shift_pts` (eval #12 `mean_shift_net`, Haiku 5.5 / low; owner SQL 2026-12-19). Re-measure whenever the default pair moves. Not an `LLM_EVAL_*` name on purpose: changing it needs no eval criteria-version bump. (LLM-1, docs/plans/llm-model-routing.md §18.) |
+| `LLM_HEALTH_ERROR_WARN_PCT` | 5.0 | 🩺 System Trust → AI models, "Cron lanes" table (F-350): a (role, lane, model) group is amber when its errors are at least this % of its calls over `LLM_HEALTH_WINDOW_DAYS`, and only with at least `LLM_HEALTH_MIN_CALLS` calls (`llm_health.summarize`). Display only: never blocks, switches or emails. Owner Q9 2026-12-19 (plan `docs/plans/llm-model-routing.md` §18.2 item 2). |
+| `LLM_HEALTH_MIN_CALLS` | 20 | Fewest calls in the window before a group's error % is judged; below it the row reads "too few calls" (`llm_health.summarize`). Owner Q9 2026-12-19. |
+| `LLM_HEALTH_WINDOW_DAYS` | 7 | ET calendar days, today included, that the "Cron lanes" table on 🩺 System Trust → AI models sums over (`llm_role_health.run_date`). Owner Q9 2026-12-19. |
 | `LLM_EVAL_FILTER_MIN_HEADLINES` / `LLM_EVAL_FILTER_MAX_LOOSEN_PCT` / `LLM_EVAL_FILTER_MAX_CRITICAL_RELEASE_PCT` | 150 / 5.0 / 2.0 | `filter` is suppress-only, so a more lenient model releases protective news cards. Sample: ≥ 150 negative headlines scored in every run (else fails); a headline with no valid score in any run, after one retry of its batch, is excluded and counted. Limits, net of the noise floor: % whose alert tier gets less severe, and % moving from critical to above the warn line, both over the compared negative headlines (not only the critical ones). |
 | `PREMORTEM_TRIGGER_PRICE_TOL` | $0.01 | **Owner decision U1, 2026-11-01.** Production's in-text price check (`trigger_price_check`): the AI's checkable Pre-Mortem price must appear as a numeral in the investor's own commitment within this many dollars (<=), else no trigger is saved (it is not monitored or used as the R-Multiple declared stop) and the confirm screen says so. Deliberately separate from the eval's `LLM_EVAL_TRIGGER_PRICE_TOL`. |
 | `LLM_EVAL_TRIGGER_PRICE_TOL` / `LLM_EVAL_TRIGGER_MAX_INVENTED` / `LLM_EVAL_TRIGGER_MAX_WRONG_DIRECTION` / `LLM_EVAL_TRIGGER_MAX_WRONG_PRICE` / `LLM_EVAL_TRIGGER_MAX_MISSES` / `LLM_EVAL_TRIGGER_MAX_REAL_DISAGREE` | $0.01 / 0 / 0 / 0 / 1 / 1 | `extract_trigger`: the Pre-Mortem price becomes the permanent R-Multiple declared stop, saved without confirmation. Counts are summed over both runs. On a hand-labelled fixture and real past trades (a trade with no stored trigger direction is unlabelled: only invented prices and parse failures count): no invented price, no reversed direction, no fixture price off by more than $0.01; at most 1 fixture miss and 1 other real-trade disagreement. |
@@ -3607,6 +3610,16 @@ weak report before it may ever size a trim again.
 - **Retention:** in `data_maintenance._PROTECTED_TABLES`.
 - **No routing effect:** no recommendation, gate or sizing reads this table.
 
+### 6.53 `llm_role_health` table
+
+DDL: `docs/sql/llm-role-health.sql` (applied by the owner 2026-12-19). LLM-1 Part B item 2 (F-350; plan `docs/plans/llm-model-routing.md` §18.2).
+
+**One row per cron lane run per (role, model) that made at least one LLM call.** Columns: `ran_at` (the lane run's start clock, ET-aware), `run_date` (its ET date), `lane` (`premarket` / `scan` / `intraday` / `eod` / `thesis` / `maintenance` / `broker`, or a manual `debrief` / `monthly` run; the Sunday lane's thesis review, weekly debrief and monthly report all count as `thesis`), `role`, `model` (the model asked for, `LLMResult.requested_model`), `calls`, `errors` (no usable reply), `refused` (`stop_reason` refusal), `cut_off` (`stop_reason` max_tokens; a cut-off narrative reply still counts as a success), `api_errors` (no reply at all: an exception, HTTP error, timeout or no key), `fell_back` (a refusal fallback served the reply), `input_tokens`, `output_tokens`, `last_error` (the run's last error text, already key-redacted by `llm._err_text`, at most 300 characters). Unique on `(lane, ran_at, role, model)`; CHECKs keep every outcome count between 0 and `calls`, and the token counts at 0 or more.
+
+**Writer.** Every `llm.complete` result is tallied by `llm_usage.record` twice: per role (the existing app-process table) and per (role, requested model) with the counts above (`llm_health.classify`). At the end of a cron run, `cron_runner._flush_llm_health` turns the per-model tally into rows (`llm_health.rows_for_run`) and saves them with `db.save_llm_role_health` (upsert, `ignore_duplicates`). It runs in `main()`'s `finally`, after every heartbeat write, and never changes the lane's exit code, heartbeat or failure email; a missing table or failed write only logs one line. A run killed by SIGTERM before its `finally` loses its counts. The app process never writes it (owner Q10: cron lanes only).
+
+**Reader.** 🩺 System Trust → AI models, "Cron lanes, last N days": `db.load_llm_role_health_or_none(since)` (None = couldn't read), summed per (role, lane, model) by `llm_health.summarize` over `LLM_HEALTH_WINDOW_DAYS`, amber at `LLM_HEALTH_ERROR_WARN_PCT` with at least `LLM_HEALTH_MIN_CALLS` calls. Registered in `system_health` (existence-only: a run with no LLM call writes nothing).
+
 ### `stock_analyzer/rec_events_capture.py`
 
 Pure `build_rec_event_rows(fired_date, port_df, port_risk, held_data, trades_df, ...)`.
@@ -3906,7 +3919,10 @@ per-role rows.
 - **`ai_models_view.settings_status(snapshot)`.** Words the four snapshot states.
 - **`llm_usage`.** A process-level per-role tally (calls, errors, fallbacks, tokens, last
   error, last served model), written only by `llm.complete` and read only by System Trust.
-  Cron lanes run in their own processes and aren't counted.
+  Since 2026-12-19 (F-350) it also keeps a per-(role, requested model) tally with refusal,
+  cut-off and no-reply counts (`snapshot_by_model`); each cron process writes that one to
+  `llm_role_health` at the end of its run (§6.53). The per-role table on the page still counts
+  this app process only.
 
 ### `stock_analyzer/ai_provider.py`
 
