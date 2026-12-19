@@ -19,9 +19,15 @@ import pytest
 from stock_analyzer import data_maintenance as dm
 from stock_analyzer import db
 from stock_analyzer.constants import DATA_MAINT_ORPHAN_CACHE_GRACE_DAYS
-from stock_analyzer.market_time import today_et
+from stock_analyzer import owner_sectors as _os
+from stock_analyzer.market_time import now_et, today_et
 
 pytestmark = pytest.mark.fast
+
+# SectorSetInApp: check 7 takes what its caller read (keyword-only, no defaults). A read that
+# succeeded and found no owner rows: the pre-feature behaviour for every held-name test below.
+_OK_SNAP = _os.next_snapshot(_os.EMPTY, {}, now_et())
+_SECTOR_KW = dict(asset_types={}, provider_labels={}, owner_snap=_OK_SNAP)
 
 
 # ── protected-table guard ─────────────────────────────────────────────────────
@@ -223,7 +229,7 @@ def test_run_all_checks_propagates_none_roster_to_orphan_check(monkeypatch):
         lambda: pd.DataFrame(columns=["ticker", "inputs_hash"]),
     )
     monkeypatch.setattr(db, "load_snaptrade_pending_imports", lambda status="pending": [])
-    rows = dm.run_all_checks(None, set(), set())
+    rows = dm.run_all_checks(None, set(), set(), **_SECTOR_KW)
     orphan_rows = [r for r in rows if r["key"].startswith("orphan_cache_")]
     assert len(orphan_rows) == 1  # collapsed, see test_orphan_cache_none_held_roster...
     assert all(r["severity"] == "unknown" for r in orphan_rows)
@@ -460,7 +466,7 @@ def test_run_all_checks_isolates_a_raising_check(monkeypatch):
     monkeypatch.setattr(db, "run_impossible_states_q0",
                         lambda closed: {"rows": None, "error": "test: not run"})
 
-    rows = dm.run_all_checks(set(), set(), set())
+    rows = dm.run_all_checks(set(), set(), set(), **_SECTOR_KW)
     keys = {r["key"] for r in rows}
     assert "orphan_cache_error" in keys
     assert any(r["severity"] == "unknown" for r in rows if r["key"] == "orphan_cache_error")
@@ -488,7 +494,7 @@ def test_run_all_checks_never_raises_end_to_end(monkeypatch):
     monkeypatch.setattr(db, "load_snaptrade_pending_imports", lambda status="pending": [])
     monkeypatch.setattr(db, "run_impossible_states_q0",
                         lambda closed: {"rows": None, "error": "offline"})
-    rows = dm.run_all_checks(set(), set(), set())
+    rows = dm.run_all_checks(set(), set(), set(), **_SECTOR_KW)
     assert isinstance(rows, list) and len(rows) > 0
     assert all(r.get("severity") in ("ok", "warn", "down", "unknown") for r in rows)
 
@@ -655,27 +661,27 @@ def test_add_account_flow_end_to_end_accepts_new_flow(monkeypatch):
 # ── check 7 — held tickers with no curated sector ────────────────────────────
 
 def test_unmapped_sectors_none_held_is_unknown():
-    out = dm.check_unmapped_sectors(None)
+    out = dm.check_unmapped_sectors(None, **_SECTOR_KW)
     assert [r["severity"] for r in out] == ["unknown"]
     assert "wasn't checked" in out[0]["detail"]
 
 
 def test_unmapped_sectors_all_mapped_is_ok():
-    out = dm.check_unmapped_sectors({"MSFT", "NVDA"})
+    out = dm.check_unmapped_sectors({"MSFT", "NVDA"}, **_SECTOR_KW)
     assert out[0]["severity"] == "ok" and out[0]["count"] == 0
 
 
 def test_unmapped_sectors_warns_naming_the_ticker_case_insensitively(monkeypatch):
     from stock_analyzer import portfolio
     monkeypatch.delitem(portfolio.TICKER_SECTORS, "WK", raising=False)
-    out = dm.check_unmapped_sectors({" wk ", "msft"})
+    out = dm.check_unmapped_sectors({" wk ", "msft"}, **_SECTOR_KW)
     assert out[0]["severity"] == "warn" and out[0]["count"] == 1
     assert "WK" in out[0]["detail"] and "MSFT" not in out[0]["detail"]
 
 
 def test_unmapped_sectors_caps_the_listed_names():
     held = {f"ZZZ{i:02d}" for i in range(20)}
-    out = dm.check_unmapped_sectors(held)
+    out = dm.check_unmapped_sectors(held, **_SECTOR_KW)
     assert out[0]["count"] == 20 and "+5 more" in out[0]["detail"]
 
 
@@ -684,11 +690,11 @@ def test_run_all_checks_includes_unmapped_sectors_and_isolates_a_raise(monkeypat
                  "check_analyst_coverage_duplicates", "check_thesis_reviews_duplicates",
                  "check_pending_import_anomalies", "check_impossible_states"):
         monkeypatch.setattr(dm, name, lambda *_a, **_k: [])
-    assert [r["key"] for r in dm.run_all_checks({"MSFT"}, set(), set())] == ["unmapped_sectors"]
+    assert [r["key"] for r in dm.run_all_checks({"MSFT"}, set(), set(), **_SECTOR_KW)] == ["unmapped_sectors"]
 
     def _boom(*_a, **_k):
         raise RuntimeError("x")
     monkeypatch.setattr(dm, "check_unmapped_sectors", _boom)
-    rows = dm.run_all_checks({"MSFT"}, set(), set())
+    rows = dm.run_all_checks({"MSFT"}, set(), set(), **_SECTOR_KW)
     assert [r["key"] for r in rows] == ["unmapped_sectors_error"]
     assert rows[0]["severity"] == "unknown"

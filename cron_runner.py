@@ -130,6 +130,8 @@ from stock_analyzer import young_coverage
 from stock_analyzer import benchmark_age
 from stock_analyzer import risk_window
 from stock_analyzer import scan_freshness as _scan_freshness
+from stock_analyzer import owner_sectors
+from stock_analyzer import sector_coverage
 from stock_analyzer import sector_unpriced
 from stock_analyzer import tone_freshness as _tone_freshness
 from stock_analyzer import wash_sale_note
@@ -909,6 +911,87 @@ def _capture_exit_sightings(payload, source: str) -> None:
              f"{str(_es_err)[:120]}) — not a lane failure.")
 
 
+def _install_owner_sectors(now_et):
+    """SectorSetInApp: read the owner-set sector table ONCE at the start of a lane run,
+    install it as the process copy and pin it for this run, so every reader
+    (`portfolio.resolve_sector` and the gates behind it) sees one map. Never raises.
+
+    A failed read is NOT a lane failure: it never reaches `failures`, the return code or the
+    failure email. The lane falls back to the provider-label chain (as before the feature);
+    the emails that make a buy call say so (`_owner_sectors_email_line`). Each lane reads
+    once at its start, so a row written mid-run applies from the next run (plan scenario 15).
+    Returns the installed snapshot."""
+    prev = owner_sectors.snapshot()
+    try:
+        try:
+            result = db.load_owner_sectors_or_none()
+            snap = owner_sectors.next_snapshot(prev, result, now_et)
+        except Exception as exc:   # noqa: BLE001 - the copy must install whatever happens
+            _log(f"owner_sectors: loader raised {type(exc).__name__}: {str(exc)[:120]}")
+            result = None
+            snap = owner_sectors.next_snapshot(prev, None, now_et)
+        if result is None:
+            _log("owner_sectors: READ FAILED — provider labels used")
+        else:
+            _log(f"owner_sectors: {len(result)} row(s)")
+        owner_sectors.install(snap)
+        owner_sectors.pin_for_run(snap)
+        return snap
+    except Exception as exc:   # noqa: BLE001 - never a lane failure
+        _log(f"owner_sectors: install failed ({type(exc).__name__}: {str(exc)[:120]}) — "
+             "provider labels used")
+        return prev
+
+
+def _owner_sectors_email_line(now_et, *, holdings_df=None, held_data=None, candidates=()):
+    """SectorSetInApp (U2): the one failed-read line for a lane's email, or None.
+
+    None unless the installed copy's last read failed (`stale_copy` / `no_copy`), so a
+    run whose read worked costs nothing here (no DB read at all). Otherwise the scope is
+    every name the email speaks about that is NOT on the curated map and is not a fund:
+    the held names (`holdings_df`, read from the DB when the lane has no frame) plus the
+    names it offers as buys (`candidates`: dicts with "ticker" and optionally "asset_type").
+    A name an earlier copy placed stays in scope (that copy may be out of date).
+    The fallback each name gets comes from `sector_coverage.classify_held`, with Yahoo's
+    label from the held bundle (`held_data`) else the sector cache (one DB read per
+    uncurated name; never `load_all` or a network call). Never raises: a failure here is
+    logged and reads as no line, so it can never cost the lane its email."""
+    try:
+        snap = owner_sectors.snapshot()
+        if owner_sectors.status(snap) not in ("stale_copy", "no_copy"):
+            return None
+        from stock_analyzer.portfolio import TICKER_SECTORS as _curated
+        if holdings_df is None:
+            holdings_df = db.load_holdings_or_none()
+        held = []
+        if holdings_df is not None and "Ticker" in getattr(holdings_df, "columns", ()):
+            held = [str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()]
+        asset_types = dict(sector_coverage.asset_types_from_df(holdings_df))
+        cand = []
+        for c in (candidates or ()):
+            tk = str((c or {}).get("ticker") or "").strip().upper()
+            if not tk:
+                continue
+            cand.append(tk)
+            if tk not in asset_types and c.get("asset_type") is not None:
+                asset_types[tk] = c.get("asset_type")
+        names = sorted(set(held) | set(cand))
+        labels = sector_coverage.provider_labels_for(
+            names, curated=_curated, held_data=held_data,
+            cache_loader=db.load_sector_cache)
+        entries = sector_coverage.classify_held(
+            names, asset_types=asset_types, provider_labels=labels,
+            owner_snap=snap, curated=_curated)
+        not_scoped = ("curated", "curated_owner_agree", "curated_owner_disagree", "fund")
+        scope = {e["ticker"]: e for e in entries
+                 if e["held"] and e["category"] not in not_scoped}
+        return sector_coverage.failed_read_notice(snap, sorted(scope), scope, now_et)
+    except Exception as exc:   # noqa: BLE001 - a notice must never fail the lane
+        _log(f"owner_sectors: email line skipped (raised {type(exc).__name__}: "
+             f"{str(exc)[:120]}) — no line this run.")
+        return None
+
+
 def _run_premarket(now_et, force: bool) -> int:
     # 2026-10-11 audit D-M2: this lane returned 0 unconditionally, so every
     # write below could fail with the heartbeat still green. Same contract as
@@ -1380,10 +1463,16 @@ def _run_premarket(now_et, force: bool) -> int:
             # alert: one footer line (added after the fingerprint, so a failing read
             # never re-sends by itself).
             _bk_unchecked = payload.get("broker_unchecked_line")
+            # SectorSetInApp (U2): this lane's email (a protective email: it has no buy
+            # candidates) says so when the owner's sector settings couldn't be read, for the
+            # held names that fall back to Yahoo's label. A footer line, as the other
+            # disclosures here: it rides an email sent for another reason, never a send reason.
+            _os_line = _owner_sectors_email_line(now_et)
             subject, html = render_alert_email(
                 alerts, payload.get("built_at", today_str), velocity_alerts=velocity_alerts,
                 split_withheld=split_withheld,
-                footer_lines=_footer_lines + ([_bk_unchecked] if _bk_unchecked else []),
+                footer_lines=(_footer_lines + ([_bk_unchecked] if _bk_unchecked else [])
+                              + ([_os_line] if _os_line else [])),
                 broker_only=(_broker_only if _bo_items else None),
                 day_n=_resend["day_n"],
                 first_emailed={k: v.get("since") for k, v in _resend["open"].items()},
@@ -3416,6 +3505,16 @@ def _run_scan(now_et, force: bool) -> int:
                 + [c.get("ticker") for c in _wle_entries], now_et)
             if _wash:
                 _unpriced_kw["wash_notes"] = _wash
+            # SectorSetInApp (U2): one amber line when the owner's sector settings couldn't be
+            # read this run; forwarded ONLY then. Scope: uncurated held names + this email's
+            # pick / other setups / Watchlist cards. Never raises (a failure = no line).
+            _os_line = _owner_sectors_email_line(
+                now_et,
+                holdings_df=(_scan_ctx.get("holdings_df") if isinstance(_scan_ctx, dict) else None),
+                held_data=(_scan_ctx.get("held_data") if isinstance(_scan_ctx, dict) else None),
+                candidates=([top_pick] if top_pick else []) + list(other_picks) + list(_wle_entries))
+            if _os_line:
+                _unpriced_kw["owner_sectors_line"] = _os_line
             # CronSectorClaim: forward which fit leg ran ONLY when the Watchlist payload
             # carries it; a payload without the keys renders as before.
             _wl_kw = {}
@@ -3762,6 +3861,11 @@ def _run_intraday(now_et, force: bool) -> int:
             _id_wash = _wash_notes_for_email([e.get("ticker") for e in entries], now_et)
             if _id_wash:
                 _id_unpriced_kw["wash_notes"] = _id_wash
+            # SectorSetInApp (U2): the failed-read line, forwarded ONLY when there is one.
+            # This lane loads no held bundles (cache labels), and reads the holdings itself.
+            _id_os_line = _owner_sectors_email_line(now_et, candidates=entries)
+            if _id_os_line:
+                _id_unpriced_kw["owner_sectors_line"] = _id_os_line
             subject, html = render_intraday_entry_email(
                 entries=entries,
                 spy_drop=spy_drop_pct,
@@ -4955,7 +5059,24 @@ def _run_maintenance(now_et, force: bool) -> int:
             if _ru_du is not None else None
         )
 
-        _dq_findings = _dm.run_all_checks(_dq_held, _dq_watchlist, _dq_discovery)
+        # SectorSetInApp: check 7 also needs each held name's asset type (a fund can't be given a
+        # sector), Yahoo's sector (the sector cache: no bundles in this lane) and the owner copy.
+        from stock_analyzer import owner_sectors as _dq_os
+        from stock_analyzer import sector_coverage as _dq_sc
+        from stock_analyzer.portfolio import TICKER_SECTORS as _dq_curated
+
+        _dq_labels = (
+            _dq_sc.provider_labels_for(
+                _dq_held, curated=_dq_curated, held_data=None,
+                cache_loader=_dq_db.load_sector_cache)
+            if _dq_held is not None else {}
+        )
+        _dq_findings = _dm.run_all_checks(
+            _dq_held, _dq_watchlist, _dq_discovery,
+            asset_types=_dq_sc.asset_types_from_df(_dq_held_df),
+            provider_labels=_dq_labels,
+            owner_snap=_dq_os.snapshot(),
+        )
         _dq_warn = [f for f in _dq_findings if f.get("severity") == "warn"]
         _dq_unknown = [f for f in _dq_findings if f.get("severity") in ("unknown", "down")]
 
@@ -5599,6 +5720,12 @@ def main() -> int:
     if not cron_fire_day.counts_as_run(mode, now_et, force):
         _log(cron_fire_day.off_day_line(mode, now_et))
         return 0
+
+    # SectorSetInApp: the owner-set sector copy, read once, for EVERY lane that does work
+    # (every reader of `portfolio.resolve_sector` below sees it). After the off-day return so
+    # an off-day run never reads the DB; before the thesis branch and the job. Never raises
+    # and a failed read is not a lane failure.
+    _install_owner_sectors(now_et)
 
     # Every non-thesis mode dispatches exactly one job per invocation.
     _job_name, _job_fn = {

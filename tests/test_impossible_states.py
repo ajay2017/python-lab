@@ -214,7 +214,9 @@ def test_run_all_checks_includes_the_audit(monkeypatch):
                  "check_analyst_coverage_duplicates", "check_thesis_reviews_duplicates",
                  "check_pending_import_anomalies"):
         monkeypatch.setattr(dm, name, lambda *_a, **_k: [])
-    out = dm.run_all_checks(set(), set(), set())
+    from stock_analyzer import owner_sectors
+    out = dm.run_all_checks(set(), set(), set(), asset_types={}, provider_labels={},
+                            owner_snap=owner_sectors.EMPTY)
     assert [f["key"] for f in out if f["key"] != "unmapped_sectors"] == ["impossible_states_D4"]
 
 

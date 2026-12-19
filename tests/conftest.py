@@ -299,6 +299,21 @@ def _stub_llm_settings_loader(monkeypatch):
     llm_usage.reset()
 
 
+@pytest.fixture(autouse=True)
+def _reset_owner_sectors(monkeypatch):
+    """SectorSetInApp: the owner-set sector map is a process holder plus a per-run
+    ContextVar pin (`owner_sectors`). Clear both before and after every test so one
+    test's installed map never leaks into the next, and stub the table read to
+    "read OK, empty" so no test reads a real `owner_sectors` table (a `{}` map
+    resolves exactly as before the feature). `raising=False`: `db` gains the loader
+    in a later chunk. A test that needs rows installs a snapshot itself."""
+    from stock_analyzer import db, owner_sectors
+    owner_sectors.reset_for_tests()
+    monkeypatch.setattr(db, "load_owner_sectors_or_none", lambda: {}, raising=False)
+    yield
+    owner_sectors.reset_for_tests()
+
+
 def make_risk_advisor_inputs(
     rows,
     *,

@@ -108,6 +108,9 @@ from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
 from stock_analyzer import split_basis as _split_basis   # B3 C1: ratio basis + the Apply guard
 from stock_analyzer import split_pre_start   # M3a: a pre-split buy logged after the ex-date
+from stock_analyzer import owner_sectors   # SectorSetInApp C5: the owner-set sector copy (sync, pin, write helper)
+from stock_analyzer import sector_coverage   # SectorSetInApp C5: every sentence of the sector setters / notices
+from stock_analyzer.sector_vocab import CURATED_SECTORS   # SectorSetInApp C5: the setter dropdown's options
 from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
@@ -4101,6 +4104,308 @@ if not st.session_state.get("db_loaded"):
         else:
             st.session_state.pop("_db_load_failure", None)
             st.session_state.db_loaded = True
+
+# ── Owner-set sectors (SectorSetInApp C5, docs/plans/sector-set-in-app.md §2-3) ──
+# The decisions live in stock_analyzer/owner_sectors.py (when to read, the copy, the
+# fingerprint) and stock_analyzer/sector_coverage.py (every sentence); this block is
+# render-only wiring. Everything is defined HERE, above its first call (the sync call
+# just below; the page branches further down call the rest).
+
+def _owner_sectors_sync() -> None:
+    """Once per run: read the `owner_sectors` table when `owner_sectors.should_read`
+    says so, install the result as the process copy, pin one snapshot for this run,
+    and bump the coordination epoch when ANOTHER session changed the table since
+    this session last looked (so Home's memo is rebuilt on the new sectors). The
+    first run of a session never bumps. Never raises: a failure here must not take
+    the page down (the resolver then uses the copy it has, or today's label chain)."""
+    try:
+        _osy_ok = st.session_state.get("_owner_sectors_last_attempt_ok")   # None = never tried this session
+        if owner_sectors.should_read(
+                _osy_ok, st.session_state.get("nav_page", "🏠 Home"),
+                bool(st.session_state.get("_sysh_refresh"))):
+            _osy_result = db.load_owner_sectors_or_none()                   # None = couldn't read
+            owner_sectors.install(owner_sectors.next_snapshot(
+                owner_sectors.snapshot(), _osy_result, _now_et()))
+            st.session_state["_owner_sectors_last_attempt_ok"] = _osy_result is not None
+        _osy_snap = owner_sectors.snapshot()
+        owner_sectors.pin_for_run(_osy_snap)   # every run, read or not
+        _osy_fp = owner_sectors.fingerprint(_osy_snap)
+        _osy_seen = st.session_state.get("_owner_sectors_seen_fp")
+        if _osy_seen is not None and _osy_seen != _osy_fp:
+            _bump_coord_epoch()
+        st.session_state["_owner_sectors_seen_fp"] = _osy_fp
+    except Exception:
+        pass
+
+
+def _os_held_inputs():
+    """(held tickers, {TICKER: Asset Type}) from this session's holdings, or
+    (None, {}) when they weren't read (a failed first load leaves an EMPTY frame,
+    which must not read as "nothing held")."""
+    if not st.session_state.get("db_loaded"):
+        return None, {}
+    _osh_df = _get_or_offline(st.session_state, "holdings_df")
+    if _osh_df is None or "Ticker" not in _osh_df.columns:
+        return None, {}
+    return [str(t) for t in _osh_df["Ticker"].tolist()], sector_coverage.asset_types_from_df(_osh_df)
+
+
+def _os_provider_labels(tickers) -> dict:
+    """Yahoo sector / industry per name not on the map: this session's loaded
+    bundles first, then the sector cache. No provider fetch."""
+    return sector_coverage.provider_labels_for(
+        tickers, curated=TICKER_SECTORS,
+        held_data=_get_or_offline(st.session_state, "_last_held_data"),
+        cache_loader=db.load_sector_cache)
+
+
+def _owner_sector_after_write(op, ticker, row) -> None:
+    """After a CONFIRMED owner-sector write: move this process's copy by that one
+    row, pin it, record its fingerprint (so the next run doesn't bump the epoch a
+    second time), rebuild the portfolio frame on the new sectors (else bump the
+    epoch), drop the 5-minute health cache, and rerun."""
+    owner_sectors.install(owner_sectors.apply_write(
+        owner_sectors.snapshot(), op, ticker, row, _now_et()))
+    _osw_snap = owner_sectors.snapshot()
+    owner_sectors.pin_for_run(_osw_snap)
+    st.session_state["_owner_sectors_seen_fp"] = owner_sectors.fingerprint(_osw_snap)
+    _osw_h = _get_or_offline(st.session_state, "holdings_df")
+    if _osw_h is not None:
+        _refresh_portfolio_cache_after_trade(_osw_h)
+        if st.session_state.get("_refresh_error") is not None:
+            # The rebuild didn't finish, so its own epoch bump may not have run: the
+            # derived caches still describe the old sectors.
+            _bump_coord_epoch()
+    else:
+        _bump_coord_epoch()
+    st.session_state.pop("_system_health_cache", None)
+    st.rerun()
+
+
+def _owner_sector_setter_ui(ticker, *, pick_key, set_key, set_via, suggestion, note,
+                            provider_sector, provider_industry, is_fund, port_df) -> None:
+    """One setter: the 18-sector dropdown (pre-filled with the suggestion, else
+    blank), a "Set sector" button (off until a sector is chosen), the suggestion
+    note and the weight preview for the chosen sector. Never inside a form."""
+    _ops_opts = sorted(CURATED_SECTORS)
+    _ops_idx = _ops_opts.index(suggestion) if suggestion in _ops_opts else None
+    _ops_c1, _ops_c2 = st.columns([3, 1])
+    _ops_chosen = _ops_c1.selectbox(
+        f"Sector for {ticker}", options=_ops_opts, index=_ops_idx,
+        placeholder="— choose a sector —", key=pick_key, label_visibility="collapsed")
+    _ops_clicked = _ops_c2.button("Set sector", key=set_key, disabled=not _ops_chosen)
+    if note:
+        st.caption(note)
+    if _ops_chosen:
+        _ops_prev = sector_coverage.weight_preview(ticker, _ops_chosen, port_df)
+        if _ops_prev:
+            st.caption(_ops_prev)
+    if _ops_clicked:
+        _ops_res = db.insert_owner_sector(
+            ticker, _ops_chosen, set_via=set_via, provider_sector=provider_sector,
+            provider_industry=provider_industry, suggested_sector=suggestion,
+            curated=TICKER_SECTORS, is_fund=is_fund, held_or_buying=True)
+        if _ops_res.get("ok"):
+            _owner_sector_after_write("set", ticker, _ops_res.get("row"))
+        else:
+            st.error(sector_coverage.write_error_text(_ops_res))
+
+
+def _owner_sector_failed_notice(extra_tickers=()):
+    """The "your own sector settings couldn't be read" text for a page that names
+    uncurated stocks (held ones plus `extra_tickers`: today's picks / the
+    watchlist), or None. Uses only what the session already holds."""
+    try:
+        _osn_snap = owner_sectors.snapshot()
+        if owner_sectors.status(_osn_snap) not in ("stale_copy", "no_copy"):
+            return None
+        _osn_held, _osn_assets = _os_held_inputs()
+        _osn_names = sorted({str(t).strip().upper()
+                             for t in list(_osn_held if _osn_held is not None else []) + list(extra_tickers) if t})
+        _osn_entries = sector_coverage.classify_held(
+            _osn_names, asset_types=_osn_assets, provider_labels=_os_provider_labels(_osn_names),
+            owner_snap=_osn_snap, curated=TICKER_SECTORS)
+        _osn_scope = [e["ticker"] for e in _osn_entries
+                      if e["held"] and e["ticker"] not in TICKER_SECTORS and e["category"] != "fund"]
+        return sector_coverage.failed_read_notice(
+            _osn_snap, _osn_scope, {e["ticker"]: e for e in _osn_entries}, _now_et())
+    except Exception:
+        return None
+
+
+def _owner_sector_bundle_for(ticker):
+    """A loaded bundle with a price for a typed ticker (this session's held data,
+    else the cached `load_all`), or None. A failed load is remembered for the
+    session so a typo isn't re-fetched on every rerun."""
+    _osb_data = _get_or_offline(st.session_state, "_last_held_data")
+    _osb = _osb_data.get(ticker) if isinstance(_osb_data, dict) else None
+    if not isinstance(_osb, dict):
+        _osb_miss = st.session_state.setdefault("_os_bundle_miss", set())
+        if ticker in _osb_miss:
+            return None
+        try:
+            _osb = load_all(ticker)
+        except Exception:
+            _osb_miss.add(ticker)
+            return None
+    try:
+        _osb_px = float(_osb.get("current_price") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return _osb if _osb_px > 0 else None
+
+
+def _owner_sector_log_trade_prompt(action, ticker) -> None:
+    """📒 Log Trade: the optional sector prompt above the trade form (never inside
+    it). The text and who gets a setter are `sector_coverage.log_trade_prompt`."""
+    try:
+        _lt_snap = owner_sectors.snapshot()
+        _lt_tk = str(ticker or "").strip().upper()
+        if not _lt_tk:
+            return
+        if sector_coverage.log_trade_prompt(
+                action, _lt_tk, curated=TICKER_SECTORS, owner_snap=_lt_snap,
+                fund=False, provider=None) is None:
+            return   # a SELL, a name on the map, or a name that already has an owner row
+        _lt_held, _lt_assets = _os_held_inputs()
+        _lt_bundle = _owner_sector_bundle_for(_lt_tk) if _lt_snap.owner_map is not None else None
+        _lt_fund = owner_sectors.is_fund(
+            _lt_assets.get(_lt_tk), _lt_bundle.get("asset_type") if _lt_bundle is not None else None)
+        _lt_provider = ({"sector": _lt_bundle.get("sector"), "industry": _lt_bundle.get("industry")}
+                        if _lt_bundle is not None else None)
+        _lt = sector_coverage.log_trade_prompt(
+            action, _lt_tk, curated=TICKER_SECTORS, owner_snap=_lt_snap,
+            fund=_lt_fund, provider=_lt_provider)
+        if _lt is None:
+            return
+        st.info(_lt["text"])
+        if _lt["setter"] and not db.is_readonly():
+            _lt_is_held = _lt_held is not None and _lt_tk in {str(t).strip().upper() for t in _lt_held}
+            _owner_sector_setter_ui(
+                _lt_tk, pick_key=f"_os_lt_pick_{_lt_tk}", set_key=f"_os_lt_set_{_lt_tk}",
+                set_via="log_trade", suggestion=_lt["suggestion"], note=_lt["suggest_note"],
+                provider_sector=_lt_provider.get("sector"), provider_industry=_lt_provider.get("industry"),
+                is_fund=_lt_fund,
+                port_df=_get_or_offline(st.session_state, "_last_port_df") if _lt_is_held else None)
+            st.caption(sector_coverage.loosening_caption())
+    except Exception:
+        pass
+
+
+def _render_owner_sectors_block() -> None:
+    """🩺 System Trust ⑦, under the section: the failed-read notice, one setter per
+    held name not on the map, the owner-set table (names no longer held too, each
+    with a two-step Remove), then the map-vs-owner disagreements and held funds.
+    Built fresh from the snapshot (not the 5-minute health cache)."""
+    _osb_snap = owner_sectors.snapshot()
+    _osb_held, _osb_assets = _os_held_inputs()
+    if _osb_held is None:
+        st.caption(sector_coverage.check_row([], _osb_snap, False)["detail"])
+        return
+    _osb_labels = _os_provider_labels(_osb_held)
+    _osb_entries = sector_coverage.classify_held(
+        _osb_held, asset_types=_osb_assets, provider_labels=_osb_labels,
+        owner_snap=_osb_snap, curated=TICKER_SECTORS)
+    _osb_notice = sector_coverage.failed_read_notice(
+        _osb_snap,
+        [e["ticker"] for e in _osb_entries
+         if e["held"] and e["ticker"] not in TICKER_SECTORS and e["category"] != "fund"],
+        {e["ticker"]: e for e in _osb_entries}, _now_et())
+    if _osb_notice is not None:
+        st.warning(_osb_notice)
+    # No setter / Remove without a usable copy (an insert would be blind to rows the
+    # app couldn't read) and none for a read-only viewer.
+    _osb_can_edit = (owner_sectors.status(_osb_snap) not in ("no_copy", "not_loaded")
+                     and not db.is_readonly())
+    _osb_port_df = _get_or_offline(st.session_state, "_last_port_df")
+
+    # 1. one setter per held name that is not on the map, has no owner row, is not a fund
+    if _osb_can_edit:
+        _osb_setters = [e for e in _osb_entries
+                        if e["held"] and e["category"] in ("translated", "raw", "other")]
+        for _e in _osb_setters:
+            _t = _e["ticker"]
+            st.markdown(f"**{_t}**")
+            _yparts = []
+            if _e["provider_sector"]:
+                _yparts.append(f'sector "{_e["provider_sector"]}"')
+            if _e["provider_industry"]:
+                _yparts.append(f'industry "{_e["provider_industry"]}"')
+            _yline = ("Yahoo: " + ", ".join(_yparts)) if _yparts else "Yahoo gave no sector or industry"
+            if _e["category"] == "translated":
+                _yline += f" · counted as {_e['resolved_sector']} today"
+            st.caption(_yline)
+            _owner_sector_setter_ui(
+                _t, pick_key=f"_os_pick_{_t}", set_key=f"_os_set_{_t}", set_via="system_trust",
+                suggestion=_e["suggestion"],
+                note=sector_coverage.suggest_note(_t, _e["provider_industry"], _e["suggestion"]),
+                provider_sector=_e["provider_sector"], provider_industry=_e["provider_industry"],
+                is_fund=False, port_df=_osb_port_df)
+        if _osb_setters:
+            st.caption(sector_coverage.loosening_caption())
+
+    # 2. the owner-set table, including names no longer held
+    _osb_owned = [e for e in _osb_entries if e["owner_sector"] is not None]
+    _osb_rows = _osb_snap.rows if _osb_snap.rows is not None else {}
+    if _osb_owned:
+        st.markdown("**Your sector settings**")
+        _hc = st.columns([1.2, 2, 4, 3, 1.6])
+        for _col, _lbl in zip(_hc, ("Ticker", "Your sector", "Yahoo when set", "Set", "")):
+            _col.caption(_lbl)
+        for _e in _osb_owned:
+            _t = _e["ticker"]
+            _row = _osb_rows.get(_t)
+            _row = _row if isinstance(_row, dict) else {}
+            _ysrc = " / ".join(x for x in (_row.get("provider_sector"), _row.get("provider_industry")) if x)
+            _ysrc = (_ysrc or "no Yahoo label") + (
+                f" (suggested {_row['suggested_sector']})" if _row.get("suggested_sector") else " (no suggestion)")
+            _rc = st.columns([1.2, 2, 4, 3, 1.6])
+            _rc[0].markdown(f"**{_t}**" + ("" if _e["held"] else " · not held"))
+            _rc[1].markdown(str(_e["owner_sector"]))
+            _rc[2].caption(_ysrc)
+            _rc[3].caption(sector_coverage.set_when_label(_row))
+            if _osb_can_edit:
+                if _rc[4].button("Remove…", key=f"_os_rm_{_t}"):
+                    st.session_state["_os_remove_pending"] = _t
+                    st.rerun()
+        # Remove is two steps: the click above only names the entry; the confirm says what changes.
+        _osb_pend = st.session_state.get("_os_remove_pending")
+        if _osb_pend is not None:
+            _pe = next((e for e in _osb_owned if e["ticker"] == _osb_pend), None)
+            if _pe is None or not _osb_can_edit:
+                st.session_state.pop("_os_remove_pending", None)
+            else:
+                _fbc, _fbs = None, None
+                if _pe["held"]:
+                    # Where the name lands WITHOUT its entry (the resolver's chain after the owner step).
+                    _fbe = sector_coverage.classify_held(
+                        [_osb_pend], asset_types=_osb_assets, provider_labels=_osb_labels,
+                        owner_snap=owner_sectors.EMPTY, curated=TICKER_SECTORS)[0]
+                    _fbc, _fbs = _fbe["category"], _fbe["resolved_sector"]
+                st.warning(sector_coverage.remove_confirm_text(
+                    _osb_pend, _pe["owner_sector"], _fbc, _fbs))
+                _yc, _kc, _ = st.columns([2, 1, 3])
+                if _yc.button(f"Yes, remove {_osb_pend}'s sector", key=f"_os_rm_yes_{_osb_pend}"):
+                    _dres = db.delete_owner_sector(_osb_pend, _pe["owner_sector"])
+                    st.session_state.pop("_os_remove_pending", None)
+                    if _dres.get("ok"):
+                        _owner_sector_after_write("remove", _osb_pend, None)
+                    else:
+                        st.error(sector_coverage.write_error_text(_dres))
+                if _kc.button("Keep it", key=f"_os_rm_keep_{_osb_pend}"):
+                    st.session_state.pop("_os_remove_pending", None)
+                    st.rerun()
+
+    # 3. the app's map and the owner's entry disagree (the map wins) / held funds
+    for _e in _osb_entries:
+        if _e["category"] == "curated_owner_disagree":
+            st.warning(sector_coverage.disagree_text(_e["ticker"], _e["resolved_sector"], _e["owner_sector"]))
+    for _e in _osb_entries:
+        if _e["held"] and _e["category"] == "fund":
+            st.info(sector_coverage.fund_info_text(_e["ticker"]))
+
+
+_owner_sectors_sync()   # once per run: after the db-load block, before any `page ==` branch
 
 # ── Read-only viewer mode ────────────────────────────────────────────────────
 # PRIMARY: login password role (auth_role="owner" → full access,
@@ -12984,6 +13289,13 @@ if page == "🏠 Home":
         # None = could not verify; [] = verified, nothing expired.
         # Do NOT collapse with "or []" — that destroys the sentinel contract.
         _macro_coverage_expired = grow.get("macro_coverage_expired")
+
+        # SectorSetInApp C5: say so when the owner-set sectors couldn't be read, before
+        # the cards (the sector cap / macro checks then used the earlier copy or Yahoo's labels).
+        _g_os_notice = _owner_sector_failed_notice(
+            [p.get("ticker") for p in list(new_picks) + list(add_pos) if isinstance(p, dict)])
+        if _g_os_notice is not None:
+            st.warning(_g_os_notice)
 
         # Buy-check C4b: the header text and the "cleared all checks" line come from
         # one pure view; a held day (market move unread / not today's session)
@@ -33616,6 +33928,11 @@ elif page == "📋 Watchlist":
         "when to open, when to wait, and when the thesis has broken. "
         "An institutional PM doesn't just track watchlist tickers; they actively manage them."
     )
+    # SectorSetInApp C5: say so when the owner-set sectors couldn't be read (the sector
+    # checks below then use the earlier copy, or Yahoo's labels).
+    _wl_os_notice = _owner_sector_failed_notice(st.session_state.watchlist)
+    if _wl_os_notice is not None:
+        st.warning(_wl_os_notice)
 
     # ── Sidebar: manage watchlist ─────────────────────────────────────────────
     with st.sidebar:
@@ -37093,6 +37410,11 @@ elif page == "📒 Trade Journal":
                 "wrong for this row — double-check the date if that wasn't "
                 "intentional."
             )
+
+        # SectorSetInApp C5: an optional "set its sector" prompt for a BUY of a name that
+        # is not on the app's sector map. OUTSIDE the form below, so it can never block
+        # or slow the save; its Set button is a normal button, not a form submit.
+        _owner_sector_log_trade_prompt(_live_action, _live_ticker)
 
         # st.form prevents double-submission on rerun (shares / price / notes only)
         with st.form("log_trade_form", clear_on_submit=True):
@@ -43817,7 +44139,9 @@ elif page == "🎖️ Recommendation Outcomes":
 # ═════════════════════════════════════════════════════════════════════════════
 elif page == "🩺 System Trust":
     st.title("🩺 System Trust — pipeline health")
-    st.caption("Owner-only · diagnostic · changes no gate, no recommendation, no composite")
+    st.caption("Owner-only · diagnostic · changes no gate, no recommendation, no composite, "
+               "except a sector you set or remove under ⑦ (it changes the sector a held name "
+               "is checked under)")
 
     if db.is_readonly():
         # Defense in depth: the sidebar nav entry is already hidden for a
@@ -44079,8 +44403,12 @@ elif page == "🩺 System Trust":
         "docs/sql/impossible-states-function.sql in Supabase). "
         "Runs weekly from the Saturday maintenance cron lane (email on a "
         "finding only) and here. Detection only — nothing here deletes or "
-        "changes a row."
+        "changes a row, except a sector you set or remove in the ⑦ sector "
+        "settings below."
     )
+    # SectorSetInApp C5: the sector setters / owner-set table for ⑦, built fresh
+    # (not from the 5-minute health cache above). Render-only: sector_coverage decides.
+    _render_owner_sectors_block()
 
     _sysh_ca = _health.get("computed_at")
     if _sysh_ca:
@@ -49390,7 +49718,7 @@ elif page == "🔔 Catalyst Watch":
             for _tk in _tks:
                 _cw_secmap[_tk.upper()] = _sec
         for _t in _cw_held:
-            _cw_secmap.setdefault(_t, TICKER_SECTORS.get(_t, ""))
+            _cw_secmap.setdefault(_t, owner_sectors.mapped_sector(_t, TICKER_SECTORS) or "")
         _cw_tracked = set(_cw_secmap) | _cw_held | _cw_watch
         # surface-proprioception F-260 finding: distinguish None (Daily Brief
         # never ran or crashed this session) from a genuinely-computed empty
@@ -51118,7 +51446,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** shows the same scenario-impact analysis after a release, for the outcome that played out. FRED publishes a release's result, not the forecast, so the app can't tell a beat from a miss by itself: it names Beat / In-Line / Missed only against a consensus forecast you type in the "Consensus est." box (in line = within the band shown in each outcome's condition text: 50K for jobs, 0.05 pp for CPI, 0.3 pp for GDP), and only when FRED's figure is for this release's month or quarter. Otherwise it shows a plain change against the previous print (never a verdict) and you pick the outcome from what you saw reported. FOMC is never compared: FRED's fed funds figure is a monthly average that doesn't contain the decision, so you always pick it. The per-holding notes use the pre-event constants (`MACRO_OPP_BULL_MOVE` and `MACRO_OPP_SCORE`, `MACRO_PROTECT_BEAR_MOVE` and `MACRO_WATCH_MED_WEIGHT`, `MACRO_WATCH_BEAR_MOVE`) and are awareness only: **TAILWIND** (a high-conviction name with a sector tailwind) points to 📈 Analysis for any add and its size; **PROTECT** and **WATCH** point to the sell and stop checks on 🏠 Act Today (no trim size, no stop instruction); **HOLD** means no change from this release. The dollar impact and market move shown are the scenario model's, not today's actual move. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.
 - **🤖 AI Snapshot** (on 🏠 Home) — an on-demand, point-in-time LLM narrative of your book right now: executive summary, risk flags, and a “what the app is telling you today” list copied from Today's Brief (the AI narrative is instructed not to add trades; it is paused while the Brief is offline). Pick your own AI provider (Claude/OpenAI/Gemini/Groq). Claude uses the ⚙️ App Settings `fast` model by default (you can pick another under ⚙️ Provider settings). For thesis health see 🧠 AI Insights; for the weekly / monthly reviews see 📄 Reports.
 - **🔬 Model Lab** — owner-only, **EXPERIMENTAL**, not shown in read-only viewer mode. A quarantined measurement layer with two independent sections. **Forward Volatility Forecaster** (Phase 1) tests whether a simple 20-day forward-volatility forecast (EWMA) beats a naive "next 20 days ≈ last 20 days" baseline, per ticker + the portfolio aggregate. **Earnings-Move Magnitude** (Phase 2) tests whether the app's own already-live pre-earnings sizing heuristic beats a naive "assume it moves like its own past prints" baseline, per held ticker around its scheduled print — unsigned magnitude only, never a directional call, and no "upcoming, not yet matured" preview (an outcome is only ever shown after it's known). Both sections feed **no gate, no recommendation, no composite score, no threshold** — a dead end by design that consumes nothing from elsewhere in the app and publishes nothing back. Each section's skill number is withheld until enough forecasts have matured to be meaningful, and is shown both blended and live-only so a mostly-backfilled number can't masquerade as live-validated.
-- **🩺 System Trust** — owner-only, not shown in read-only viewer mode. A **pipeline-health diagnostic** that answers one question: *can I trust what the app told me today?* Six checks read live at page load: **① Cron liveness** (did each scheduled job actually fire?), **② Data stores** (does every expected data table exist and have fresh data — this catches the case where a table was never created and writes were failing silently), **③ Data providers** (are the live-price sources healthy this session — including whether the database itself is reachable), **④ In-session data** (which analyses loaded this run), **⑤ Reference data** (is any hand-maintained ticker list overdue for a refresh), and **⑥ Write outcomes** (did today's interactive ledger writes — 6 write paths: the buy recommendations log, the Grow Today gate suppression ledger, the Watchlist Ready-to-Enter log, and the 3 Watchlist/Rebalancer/Analysis gate-ledger capture sites added 2026-09-13 — actually save, or did a swallowed failure look identical to a healthy "nothing to record"?). Check ⑤ is deliberately left OFF the Home banner: it is a standing chore that stays amber for weeks until someone acts, and a permanent amber would train you to ignore the banner that also reports dead cron jobs. Check ⑥, unlike ④/⑤, DOES feed the Home banner — it is a same-session pass/fail signal, not a standing condition or a cold-load cache. Each row is green / amber / red. When something is degraded, a one-line banner also appears at the top of 🏠 Home linking here; when everything's healthy, that banner stays hidden. **Reports only — it changes no recommendation, no gate, nothing.** Below the checks, **🤖 AI models** lists which model each AI role runs on and where that choice comes from (code default, ⚙️ App Settings, or an environment variable), whether the app's API key can use it, and this app process's calls, errors and fallbacks per role (cron runs happen in their own processes and aren't counted). Under it, a **Portfolio Investigator — AI provider** section lets you choose which AI model the 🔎 Investigator tab (🧠 AI Insights) uses — separate from 🤖 AI Snapshot's own provider choice, not shared or inherited. Only a model that's already passed a required accuracy check is offered.
+- **🩺 System Trust** — owner-only, not shown in read-only viewer mode. A **pipeline-health diagnostic** that answers one question: *can I trust what the app told me today?* Six checks read live at page load: **① Cron liveness** (did each scheduled job actually fire?), **② Data stores** (does every expected data table exist and have fresh data — this catches the case where a table was never created and writes were failing silently), **③ Data providers** (are the live-price sources healthy this session — including whether the database itself is reachable), **④ In-session data** (which analyses loaded this run), **⑤ Reference data** (is any hand-maintained ticker list overdue for a refresh), and **⑥ Write outcomes** (did today's interactive ledger writes — 6 write paths: the buy recommendations log, the Grow Today gate suppression ledger, the Watchlist Ready-to-Enter log, and the 3 Watchlist/Rebalancer/Analysis gate-ledger capture sites added 2026-09-13 — actually save, or did a swallowed failure look identical to a healthy "nothing to record"?). Check ⑤ is deliberately left OFF the Home banner: it is a standing chore that stays amber for weeks until someone acts, and a permanent amber would train you to ignore the banner that also reports dead cron jobs. Check ⑥, unlike ④/⑤, DOES feed the Home banner — it is a same-session pass/fail signal, not a standing condition or a cold-load cache. Each row is green / amber / red. When something is degraded, a one-line banner also appears at the top of 🏠 Home linking here; when everything's healthy, that banner stays hidden. **Reports only, with one exception:** a sector you set or remove under ⑦ changes the sector a held name is checked under (the sector cap and the macro checks). Below the checks, **🤖 AI models** lists which model each AI role runs on and where that choice comes from (code default, ⚙️ App Settings, or an environment variable), whether the app's API key can use it, and this app process's calls, errors and fallbacks per role (cron runs happen in their own processes and aren't counted). Under it, a **Portfolio Investigator — AI provider** section lets you choose which AI model the 🔎 Investigator tab (🧠 AI Insights) uses — separate from 🤖 AI Snapshot's own provider choice, not shared or inherited. Only a model that's already passed a required accuracy check is offered. A held stock with no sector on the app's map can be given one of the app's 18 sectors here (or when you log the buy); the app's own map always wins, and Remove says what loosens.
 - **🛑 The Road Not Taken** — owner-only, not shown in read-only viewer mode. Grades the app's own restraint: every time a gate held back a pick, an add, or downgraded a call, this page shows what the forward return vs SPY over the following ~30 trading days would have been — did the app's caution help or hurt? Covers 14 gates: the original 8 inside Grow Today (macro/sector filters, single-name ceiling, drift conflict, cooldown, early-deterioration WATCH, bear-day tone) plus 6 more — a Rebalancer ADD suppression, a Watchlist ENTER_NOW downgrade to NEAR_ENTRY (sector, beta, or unvalidated R:R — 3 separate gates), and an Analysis add-to-position suppression on a breached stop. A downgrade and an outright suppression are graded as distinct claims (a downgraded name still rendered, just weaker), never blended together. Per gate, not aggregate, and a gate shows no verdict at all ("building") until enough matured, priced, distinct-ticker calls have accrued — expect every gate to read "building" for the first couple of months, longer for the 6 gates added 2026-09-13. **A pure retrospective measurement — it never changes what the engine recommends, gates, or sizes**, today or in the future.
 - **🎖️ Recommendation Outcomes** — owner-only, not shown in read-only viewer mode. Asks whether past Rebalancer trims, the Risk Advisor's beta-card trim, and Diversification ADD calls actually helped — the trim types compare each call's own predicted metric (target single-name weight, or predicted portfolio beta) against what the portfolio's risk-metric history actually shows at that same call's ~30-trading-day horizon, always as a portfolio-level proxy (never claimed as a per-ticker-causal result); the ADD type shows the added name's own return vs SPY as one leg, and the portfolio's correlation/diversification-score shift as a separate leg — never blended into a single "diversification worked" claim. A call only counts as "acted on" when you traded the SAME named ticker, in the right direction, within 10 trading days of the call firing — trading a different name to address the same concern moves the numbers on 💰 Account's own charts but doesn't credit this specific call. Each type shows no verdict at all ("building") until enough matured, distinct-ticker calls have accrued. Tax-Harvest calls are tracked separately (see 💰 Account's running total), not graded here. **A pure retrospective measurement — it never changes what the engine recommends, gates, or sizes.**
 - **⚙️ App Settings** — owner-only, not shown in read-only viewer mode. Lets you curate the three ticker-roster lists the engine reads — the Grow Today scan universe, the Movers discovery net, and the Diversification candidate roster — from inside the app instead of by editing code. **Edits the engine's INPUT SET, never a decision rule**: no gate, threshold, scoring weight, or `COMPOSITE_BUY` lives here or is ever editable through this page. The database is the single source of truth for these lists — if it's unreachable, the affected page shows "unavailable" rather than silently falling back to a frozen list. Every save is validated (a typo'd symbol blocks the save, never saves with a warning) and versioned in an append-only history, the same way git records why an investment threshold changed. **🤖 AI models** (bottom of the page) picks which model runs three AI roles: **fast** (the pre-market stance, the multi-agent debates, 💬 Ask and the other short narratives), **deep** (thesis reviews and drafts, the weekly debrief, the monthly report) and **extract** (analyst-report and earnings-playbook extraction, which you still review in a preview before saving). For each: **Check model** confirms your API key can use it and shows its effort levels; **Test role** sends one real request shaped like that role's strictest real use and shows the stop reason, tokens, time taken, approximate cost and whether the reply has the format the app reads; **Save** unlocks only after a passing test of that exact model and effort; **Reset to code default** undoes it. Below them, **Decision roles (eval-gated)** lets you switch the three roles whose output feeds the composite's news sentiment, the Act Today / Review news filter and the Pre-Mortem trigger (your R-Multiple declared stop): **score**, **filter** and **extract_trigger**. Because a wrong model there would move scores or hide warnings, Save needs more than a passing Test role: a passing **eval** of that exact model and effort, which you run from a shell with the command the page shows (for score and filter it compares the new model with the current one on your own stored news scores and headlines, and must be recent and measured against the model in effect now; for extract_trigger it checks the new model against labelled examples and your past trades). A **score** switch takes effect at 00:00 UTC on the date shown before you save (normally the next one), so a day's scores aren't split between two models in normal operation; you can't save another score switch while one is pending. The broker ticker lookup (extract_strong) stays fixed in code and is listed read-only. Picking a model changes no rule, and until you save one every role stays on its code default.

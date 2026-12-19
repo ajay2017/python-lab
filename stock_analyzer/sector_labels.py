@@ -16,9 +16,11 @@ scripts/predictive_analytics_audit.py). `canonical_sector` collapses them.
 Order:
   1. the curated map by ticker (the single source of truth, as in
      `portfolio.resolve_sector`);
-  2. an alias table for labels with an unambiguous curated equivalent;
-  3. "Watchlist" or blank → UNCLASSIFIED_SECTOR;
-  4. anything else is returned as-is.
+  2. the sector the owner set in the app for this ticker
+     (`owner_sectors`, SectorSetInApp; same step as `resolve_sector`);
+  3. an alias table for labels with an unambiguous curated equivalent;
+  4. "Watchlist" or blank → UNCLASSIFIED_SECTOR;
+  5. anything else is returned as-is.
 
 Owner decision 2026-09-30: "Technology", "Consumer Cyclical" and
 "AI & Data Platforms" have no clean curated equivalent (the curated map splits
@@ -30,6 +32,7 @@ sector-ceiling gate classifies via `portfolio.resolve_sector` and is untouched.
 """
 from __future__ import annotations
 
+from stock_analyzer import owner_sectors
 from stock_analyzer.constants import UNCLASSIFIED_SECTOR
 from stock_analyzer.sector_vocab import PROVIDER_TO_CURATED
 
@@ -55,13 +58,17 @@ def is_placeholder_sector(label: str | None) -> bool:
 
 
 def canonical_sector(ticker: str | None, stored: str | None) -> str:
-    """Curated label for `ticker`, else the aliased `stored` label, else
-    UNCLASSIFIED_SECTOR for a placeholder, else `stored` stripped."""
+    """Curated label for `ticker`, else the owner-set sector, else the aliased
+    `stored` label, else UNCLASSIFIED_SECTOR for a placeholder, else `stored`
+    stripped."""
     from stock_analyzer.portfolio import TICKER_SECTORS  # lazy: portfolio is heavy
 
     tk = str(ticker or "").strip().upper()
     if tk and tk in TICKER_SECTORS:
         return TICKER_SECTORS[tk]
+    owned = owner_sectors.lookup(tk, owner_sectors.current_map())   # SectorSetInApp
+    if owned:
+        return owned
     raw = "" if stored is None else str(stored).strip()
     key = raw.lower()
     if key in _NOT_A_SECTOR:

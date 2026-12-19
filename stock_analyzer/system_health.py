@@ -213,6 +213,13 @@ _INVENTORY: tuple[_Store, ...] = (
     # production entirely as of 2026-08-30 (`relation "judgment_grades" does
     # not exist`) — registering it here is what finally makes that visible.
     _Store("judgment_grades",            "Judge grading harness",                     "interactive", "daily", False),
+    # owner_sectors (SectorSetInApp, 2026-12-19): the sectors the OWNER set in the app for names
+    # not on the curated map, written only by the 🩺 ⑦ setter / 📒 Log Trade prompt (like
+    # judgment_grades, no cron lane: "interactive" is a display label). Existence-only on
+    # purpose: an empty table is legitimate (nothing set yet), and a missing table must read
+    # red because the resolver then runs on provider labels alone (docs/sql/owner-sectors.sql,
+    # applied by hand).
+    _Store("owner_sectors",              "Your sector settings",                      "interactive", "daily", False),
 )
 
 
@@ -1015,8 +1022,10 @@ def check_data_quality(session_state: Any = None) -> list[dict]:
     discovered" to the orphan-cache check, silently misreporting a held
     ticker with an aging cache row as an undisclosed orphan whenever any
     ONE of these three reads fails), never aborts the whole check.
-    `session_state` is accepted for signature parity with the other checks
-    but not read directly — nothing here needs it.
+    `session_state` (SectorSetInApp) is read only for the Home bundle cache
+    `_last_held_data` (Yahoo sector / industry per held name, via
+    `util.get_or_offline`); a name with no bundle there falls back to the
+    sector cache.
     """
     try:
         from stock_analyzer import db
@@ -1038,7 +1047,26 @@ def check_data_quality(session_state: Any = None) -> list[dict]:
             if du_payload is not None else None
         )
 
-        return data_maintenance.run_all_checks(held, watchlist, discovery)
+        # SectorSetInApp: ⑦'s sector row also needs each held name's asset type (a fund can't be
+        # given a sector), Yahoo's sector / industry (the Home bundle when this session has one,
+        # else the sector cache) and the owner-settings copy. Curated names need no label.
+        from stock_analyzer import owner_sectors, sector_coverage
+        from stock_analyzer.portfolio import TICKER_SECTORS
+        from stock_analyzer.util import get_or_offline
+
+        provider_labels = (
+            sector_coverage.provider_labels_for(
+                held, curated=TICKER_SECTORS,
+                held_data=get_or_offline(session_state, "_last_held_data"),
+                cache_loader=db.load_sector_cache)
+            if held is not None else {}
+        )
+        return data_maintenance.run_all_checks(
+            held, watchlist, discovery,
+            asset_types=sector_coverage.asset_types_from_df(held_df),
+            provider_labels=provider_labels,
+            owner_snap=owner_sectors.snapshot(),
+        )
     except Exception as exc:
         return [{
             "key": "data_quality_error", "label": "Data-quality checks",

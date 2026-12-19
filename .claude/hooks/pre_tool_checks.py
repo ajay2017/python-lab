@@ -1850,6 +1850,15 @@ _GATE_FILES = {
     # unreadable); the owner's 35% override rule reads it, so a false "none" or an
     # understated weight could let an override buy break that rule.
     "stock_analyzer/cluster_watch.py",
+    # SectorSetInApp (2026-12-19, F-349; Design = planner PROCEED, owner Q1-Q12 + U1-U5):
+    # owner_sectors holds the owner-set sector map resolve_sector reads (a sector-cap and
+    # macro-gate input for app and crons); sector_coverage decides the ⑦ severity, the
+    # failed-read notices, the Remove wording and the weight preview; industry_suggest
+    # pre-fills the sector a gate will use (owner-signed table). A wrong call loosens the
+    # 35% cap or a macro hold, or shows a clean ⑦ on an unread map.
+    "stock_analyzer/owner_sectors.py",
+    "stock_analyzer/sector_coverage.py",
+    "stock_analyzer/industry_suggest.py",
 }
 
 

@@ -6,6 +6,7 @@ import numpy as np
 from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_SELL, DIVERSIFY_SCAN_CAP, UNCLASSIFIED_SECTOR, SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER, SECTOR_CEILING, SECTOR_REDUCE_TRIGGER, ATR_STOP_MULT, GAP_TO_STOP_ROUND_DECIMALS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD, APPROACHING_STOP_GAP_PCT, ALERT_PNL_PROFIT_TAKE_PCT, ALERT_PNL_STOP_LOSS_PCT, REBALANCE_TRIM_PNL_PCT, REBALANCE_ADD_MIN_SCORE, REBALANCE_ADD_UNDERSIZED_PCT, REBALANCE_REVIEW_GAP_PCT, DIVERSIFY_REDUCE_HIGH_URGENCY_PCT, DIVERSIFY_ADD_SKIP_PCT, DIVERSIFY_ADD_TARGET_PCT, PT_TARGET_LOOKBACK_DAYS, STOP_RATCHET_LEVELS, EARNINGS_IMMINENT_DAYS, EARNINGS_CRITICAL_DAYS, REDEPLOY_CORR_DIVERSIFIER_MAX, REDEPLOY_CORR_CORRELATED_MIN, CORR_MIN_OBS_TRUSTED, BETA_MIN_RETURNS
 from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer import asset_type
+from stock_analyzer import owner_sectors
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import report_day as _report_day   # #25: report-day earnings wording
@@ -304,9 +305,13 @@ TICKER_SECTORS = {
 }
 
 
-def resolve_sector(ticker: str, fallback: str = "") -> str:
+def resolve_sector(ticker: str, fallback: str = "", *, owner_map=owner_sectors.CURRENT) -> str:
     """Single source of truth for a ticker's sector bucket: curated
-    TICKER_SECTORS first, then a provider-supplied fallback (yfinance/scanner
+    TICKER_SECTORS first, then the sector the OWNER set in the app for this
+    name (`owner_sectors`, SectorSetInApp; `owner_map` defaults to the map in
+    force for this run, `None` / `{}` = no owner rows, today's chain exactly;
+    a row can never move a curated name, and a label that is not a curated
+    sector is ignored), then a provider-supplied fallback (yfinance/scanner
     sector) TRANSLATED to a curated label where sector_vocab has an
     unambiguous one ("Financial Services" -> "Financials"), else the stripped
     raw provider label, then the UNCLASSIFIED_SECTOR catch-all. Used by both
@@ -322,6 +327,8 @@ def resolve_sector(ticker: str, fallback: str = "") -> str:
     _fb = str(fallback).strip() if fallback else ""
     return (
         TICKER_SECTORS.get(str(ticker).strip().upper())
+        or owner_sectors.lookup(
+            ticker, owner_sectors.current_map() if owner_map is owner_sectors.CURRENT else owner_map)
         or (_to_curated_sector(_fb) if _fb else None)
         # R7 C3 (MacroGap leg 2): a provider label that isn't a sector ("nan", "Unknown",
         # "None", "Watchlist", "Other") is the unclassified bucket, not a one-name sector

@@ -725,7 +725,7 @@ def test_check_data_quality_propagates_none_roster_not_empty_set(monkeypatch):
 
     captured = {}
 
-    def _spy(held, watchlist, discovery):
+    def _spy(held, watchlist, discovery, **_sector_kw):
         captured["held"] = held
         captured["watchlist"] = watchlist
         captured["discovery"] = discovery

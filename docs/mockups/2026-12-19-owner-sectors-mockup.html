@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<!--
+  MOCKUP: SectorSetInApp (set a sector in the app for a name not on the curated map)
+  Status: PRE-APPROVAL. Static HTML only, no code written yet.
+  Register row: docs/bug-register.md SectorSetInApp (planner 2026-12-18, owner Q1-Q12 as recommended).
+  DDL: docs/sql/owner-sectors.sql (owner runs it before the build ships).
+  Tickers LCID / WDC / DAL / QQQM are EXAMPLES, not holdings. Yahoo labels shown are illustrative;
+  the suggestion table (section 5) is checked against live Yahoo data by a read-only probe before build.
+  What "today" means for an uncurated name (checked at HEAD 2026-12-19):
+    - portfolio.resolve_sector: curated map -> Yahoo label translated by sector_vocab.to_curated
+      (e.g. "Industrials", "Financial Services") -> raw Yahoo label (e.g. "Technology") -> "Other".
+    - daily_briefing ~2023: Grow Today holds a pick back when its sector is "Other", or when a
+      sector-keyed macro event is in the window and the label isn't one of the app's sectors
+      (macro_sector_gate.decide "unknown").
+    - A raw label ("Technology") is its own bucket for the 35% sector cap.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DRISHTA: Set a sector in the app (mockup)</title>
+<style>
+  :root{
+    --bg:#0e1117; --card:#111827; --line:#374151; --line-soft:#1f2937;
+    --txt:#f9fafb; --dim:#9ca3af; --mid:#d1d5db;
+    --grn:#22c55e; --grn-d:#052e16;
+    --red:#ef4444; --red-d:#450a0a;
+    --amb:#f59e0b; --amb-d:#422006;
+    --blu:#60a5fa; --blu-d:#0c1e3a; --blu-mid:#2563eb;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);padding:28px 32px 80px;
+       font-family:"Source Sans Pro",-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5}
+  .wrap{max-width:1000px;margin:0 auto}
+  h1{font-size:1.45em;margin-bottom:6px}
+  .mocknote{background:#1e1b4b;border-left:4px solid #818cf8;border-radius:8px;
+       padding:10px 14px;margin:14px 0 24px;color:#c7d2fe;font-size:.86em}
+  .mocknote strong{color:#e0e7ff}
+  .step{display:flex;align-items:center;gap:10px;margin:34px 0 12px}
+  .num{background:#1d4ed8;color:#fff;border-radius:50%;width:26px;height:26px;display:flex;
+       align-items:center;justify-content:center;font-size:.82em;font-weight:700;flex-shrink:0}
+  .stitle{font-weight:700;font-size:1.05em}
+  .ssub{color:var(--dim);font-size:.84em}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:12px}
+  .h5{font-weight:700;font-size:1em;margin-bottom:10px}
+  .row{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:8px;margin-bottom:8px}
+  .row.amb{background:var(--amb-d);border-left:4px solid var(--amb)}
+  .row.grn{background:var(--grn-d);border-left:4px solid var(--grn)}
+  .row.red{background:var(--red-d);border-left:4px solid var(--red)}
+  .row.blu{background:var(--blu-d);border-left:4px solid var(--blu)}
+  .cap{color:var(--dim);font-size:.85em;margin:6px 0}
+  .setter{border:1px solid var(--line-soft);border-radius:8px;padding:12px;margin:8px 0}
+  .tk{font-weight:700;font-size:1.02em}
+  .yl{color:var(--mid);font-size:.86em}
+  .ctrl{display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap}
+  select{background:#1f2937;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:.95em;min-width:300px}
+  .btn{background:#1f2937;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 12px;font-size:.9em}
+  .btn.pri{background:var(--blu-mid);border-color:var(--blu-mid)}
+  .btn.dng{background:#7f1d1d;border-color:#b91c1c}
+  .sug{color:var(--grn);font-size:.83em;margin-top:4px}
+  .nosug{color:var(--amb);font-size:.83em;margin-top:4px}
+  table{width:100%;border-collapse:collapse;font-size:.88em;margin-top:6px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+  th{color:var(--dim);font-weight:600}
+  .form{border:1px dashed var(--line);border-radius:8px;padding:12px;margin-top:10px;color:var(--dim)}
+  .q{background:#1c1917;border-left:4px solid #a8a29e;border-radius:6px;padding:8px 12px;margin:8px 0;font-size:.87em;color:#e7e5e4}
+</style>
+</head>
+<body><div class="wrap">
+
+<h1>Set a sector in the app: mockup for approval</h1>
+<div class="mocknote">
+  <strong>What this replaces:</strong> today every held name missing from the app's sector map (<code>portfolio.TICKER_SECTORS</code>) needs
+  its own reviewed code commit (CSGP 12-13, CPA 12-17, SNDK 12-18).<br>
+  <strong>What an unmapped name does today:</strong> if Yahoo's sector label is one of the app's 18 sectors, or translates to one
+  ("Industrials", "Financial Services"), the name is already counted there. If it doesn't ("Technology", "Consumer Cyclical",
+  "Communication Services"), the name becomes a one-name bucket of its own for the 35% sector cap, and Grow Today holds it back
+  in the days before a sector-keyed macro event (CPI, jobs report, Fed). With no Yahoo label at all it is "Other" and always held back.<br>
+  <strong>Agreed shape (owner 12-18):</strong> a dropdown of the app's 18 sectors (no "Other"), on 🩺 System Trust ⑦ and as an optional prompt on
+  📒 Log Trade; a Yahoo-industry suggestion that is never applied on its own; mapped names can't be changed here; one lookup for app and crons.<br>
+  <strong>Examples only:</strong> LCID, WDC, DAL and QQQM are not holdings; their Yahoo labels are illustrative.
+</div>
+
+<!-- ───────────────────────── 1 ───────────────────────── -->
+<div class="step"><div class="num">1</div><div><div class="stitle">🩺 System Trust ⑦: held names with no sector on the map</div>
+<div class="ssub">The existing amber row stays and now says what each name does today; a setter sits under it, one per name.</div></div></div>
+
+<div class="panel">
+  <div class="h5">⑦ Data quality: row hygiene + impossible-states audit</div>
+  <div class="row amb">🟡 <div><b>Held tickers with no curated sector</b><br>
+    3 held ticker(s) are not on the app's sector map: DAL, LCID, WDC.<br>
+    · DAL counts as <b>Industrials</b> from Yahoo's label. Setting it keeps it there if Yahoo's label changes.<br>
+    · LCID ("Consumer Cyclical") and WDC ("Technology"): Yahoo's label isn't one of the app's sectors, so each is a one-name bucket for
+    the 35% sector cap and is held back from new buys before a sector-keyed macro event.</div></div>
+
+  <div class="setter">
+    <div class="tk">LCID</div>
+    <div class="yl">Yahoo: sector "Consumer Cyclical", industry "Auto Manufacturers"</div>
+    <div class="ctrl">
+      <select><option>EV &amp; Auto</option><option>— choose a sector —</option></select>
+      <button class="btn pri">Set sector</button>
+    </div>
+    <div class="sug">Suggested from Yahoo's industry "Auto Manufacturers" (every name on the app's map with that industry is in EV &amp; Auto).
+    Nothing is saved until you press Set sector.</div>
+  </div>
+
+  <div class="setter">
+    <div class="tk">WDC</div>
+    <div class="yl">Yahoo: sector "Technology", industry "Computer Hardware"</div>
+    <div class="ctrl">
+      <select><option>— choose a sector —</option><option>AI &amp; Cloud</option><option>…</option><option>Utilities</option></select>
+      <button class="btn">Set sector</button>
+    </div>
+    <div class="nosug">No suggestion: names on the app's map with this Yahoo industry sit in more than one sector. Pick the one that fits what WDC mainly does.</div>
+  </div>
+
+  <div class="setter">
+    <div class="tk">DAL</div>
+    <div class="yl">Yahoo: sector "Industrials", industry "Airlines" · counted as Industrials today</div>
+    <div class="ctrl">
+      <select><option>Industrials</option><option>— choose a sector —</option></select>
+      <button class="btn">Set sector</button>
+    </div>
+    <div class="sug">Suggested from Yahoo's industry "Airlines" (CPA, the app's mapped airline, is in Industrials).</div>
+  </div>
+
+  <div class="cap">The list holds the app's 18 sectors only; "Other" is not offered. A name already on the map can't be changed here
+  (that stays a code change). Funds can't be set: a fund's sectors come from its holdings.</div>
+  <div class="cap"><b>Setting a sector can loosen checks as well as tighten them.</b> A held-back name becomes buyable before macro events,
+  and the macro check then follows the sector you pick, so a wrong sector checks the wrong events. The name's weight joins that sector for
+  the 35% sector cap. For a macro event, the added weight can lift the book's exposure past 60%, which turns a sized pre-event trim into a
+  watch-only note. Pick what the company mainly does.</div>
+</div>
+
+<!-- ───────────────────────── 2 ───────────────────────── -->
+<div class="step"><div class="num">2</div><div><div class="stitle">After setting: ⑦ turns green and lists every sector you set</div>
+<div class="ssub">An owner-set sector is permanent (⑦ green). Remove takes a second, explicit step that says what changes.</div></div></div>
+
+<div class="panel">
+  <div class="row grn">🟢 <div><b>Held tickers with no curated sector</b><br>
+    all 11 held ticker(s) have a sector: 8 on the app's map, 3 set by you (DAL, LCID, WDC).</div></div>
+
+  <table>
+    <tr><th>Ticker</th><th>Your sector</th><th>Yahoo when set</th><th>Set</th><th></th></tr>
+    <tr><td>DAL</td><td>Industrials</td><td>Industrials / Airlines (suggested Industrials)</td><td>Sat Dec 19, 10:12 AM ET · System Trust</td><td><button class="btn">Remove…</button></td></tr>
+    <tr><td>LCID</td><td>EV &amp; Auto</td><td>Consumer Cyclical / Auto Manufacturers (suggested EV &amp; Auto)</td><td>Sat Dec 19, 10:13 AM ET · System Trust</td><td><button class="btn">Remove…</button></td></tr>
+    <tr><td>WDC</td><td>Semiconductors</td><td>Technology / Computer Hardware (no suggestion)</td><td>Sat Dec 19, 10:15 AM ET · Log Trade</td><td><button class="btn">Remove…</button></td></tr>
+  </table>
+
+  <div class="row red" style="margin-top:12px">⚠️ <div><b>Remove WDC's sector (Semiconductors)?</b><br>
+    WDC goes back to Yahoo's label "Technology": a one-name bucket for the 35% sector cap, held back from new buys before a sector-keyed
+    macro event. Semiconductors' share drops by WDC's weight, so a cap or macro check on Semiconductors can loosen.
+    <div class="ctrl"><button class="btn dng">Yes, remove WDC's sector</button><button class="btn">Keep it</button></div></div></div>
+  <div class="cap">For DAL the confirm says "DAL goes back to Industrials from Yahoo's label; nothing else changes today."</div>
+</div>
+
+<!-- ───────────────────────── 3 ───────────────────────── -->
+<div class="step"><div class="num">3</div><div><div class="stitle">📒 Log Trade: buying a name with no sector on the map</div>
+<div class="ssub">Optional prompt, OUTSIDE the trade form, so it can never block or slow the save. Only for a BUY of a stock (not a fund) that is not on the map and not already set by you.</div></div></div>
+
+<div class="panel">
+  <div class="row blu">ℹ️ <div><b>WDC is not on the app's sector map.</b> Yahoo calls it "Technology", which isn't one of the app's sectors, so
+    WDC is a one-name bucket for the 35% sector cap and is held back from new buys before a sector-keyed macro event.
+    You can set its sector now, or later on 🩺 System Trust ⑦.</div></div>
+  <div class="ctrl" style="margin:4px 0 6px 10px">
+    <select><option>— choose a sector —</option><option>Semiconductors</option><option>Enterprise Tech</option><option>…</option></select>
+    <button class="btn">Set sector</button>
+  </div>
+  <div class="nosug" style="margin-left:10px">No suggestion: names on the app's map with Yahoo's industry "Computer Hardware" sit in more than one sector.</div>
+  <div class="cap" style="margin-left:10px">Setting a sector can loosen checks as well as tighten them (details on 🩺 System Trust ⑦).</div>
+  <div class="cap" style="margin-left:10px">For a name Yahoo already places (DAL): "DAL is not on the app's sector map; it counts as Industrials from Yahoo's label. Set it to keep it there."</div>
+
+  <div class="form">[ existing Log Trade form, unchanged: date · ticker · BUY · shares · price · thesis · 📋 Decision Context … · Confirm ]</div>
+</div>
+
+<!-- ───────────────────────── 4 ───────────────────────── -->
+<div class="step"><div class="num">4</div><div><div class="stitle">Edge cases the owner will see</div>
+<div class="ssub">None of these change a decision without saying so.</div></div></div>
+
+<div class="panel">
+  <div class="h5">a. Your sector settings couldn't be read (database read failed)</div>
+  <div class="row amb">⚠️ <div><b>Your own sector settings couldn't be read just now.</b> The app is using the copy it read at 9:41 AM ET
+    (DAL Industrials, LCID EV &amp; Auto, WDC Semiconductors).</div></div>
+  <div class="row amb">⚠️ <div><b>Your own sector settings couldn't be read</b>, and there is no earlier copy. Each name falls back to Yahoo's label:
+    DAL Industrials; LCID "Consumer Cyclical" and WDC "Technology" are one-name buckets again and held back before a sector-keyed macro event.</div></div>
+  <div class="cap">First form: in the app after an earlier good read this session. Second form: a fresh app session, and the cron emails
+  (premarket, scan), which have no earlier copy. Shown on 🏠 Grow Today, 📋 Watchlist, both emails and ⑦.</div>
+</div>
+
+<div class="panel">
+  <div class="h5">b. Code later puts the name on the map with a different sector</div>
+  <div class="row amb">🟡 <div><b>WDC: the app's map now says Enterprise Tech; you set Semiconductors.</b> The map wins, so WDC counts as
+    Enterprise Tech everywhere. Your entry is kept until you remove it.
+    <div class="ctrl"><button class="btn">Remove my entry for WDC…</button></div></div></div>
+  <div class="cap">When the map and your entry agree, ⑦ stays green and says "WDC is now on the app's map".</div>
+</div>
+
+<div class="panel">
+  <div class="h5">c. A fund</div>
+  <div class="row blu">ℹ️ <div><b>QQQM is a fund.</b> A fund's sectors come from its holdings, so it can't be given one sector here.</div></div>
+</div>
+
+<div class="panel">
+  <div class="h5">d. A name you set but can't price today</div>
+  <div class="cap">It counts toward its own sector only (planner rule), with the existing "unpriced" disclosure. Nothing new on screen.</div>
+</div>
+
+<!-- ───────────────────────── 5 ───────────────────────── -->
+<div class="step"><div class="num">5</div><div><div class="stitle">Draft suggestion table (owner signs it off)</div>
+<div class="ssub">A Yahoo industry gets a suggestion only when every name on the app's map with that industry sits in ONE sector. Otherwise: no suggestion, the dropdown starts blank.</div></div></div>
+
+<div class="panel">
+  <div class="cap"><b>Draft from memory of Yahoo's industry names, NOT verified.</b> Before build, a read-only probe pulls Yahoo's industry for
+  every name on the app's map. An industry whose names split across two sectors loses its suggestion, and the probed table replaces this one
+  for your sign-off.</div>
+  <table>
+    <tr><th>Yahoo industry (examples)</th><th>Suggest</th><th>Map names expected to back it</th></tr>
+    <tr><td>Semiconductors · Semiconductor Equipment &amp; Materials</td><td>Semiconductors</td><td>NVDA, AMD, MU, AMAT, LRCX</td></tr>
+    <tr><td>Banks · Capital Markets · Asset Management · Credit Services · Financial Data &amp; Stock Exchanges</td><td>Financials</td><td>JPM, GS, BX, COF, CME</td></tr>
+    <tr><td>Biotechnology · Drug Manufacturers · Medical Devices · Healthcare Plans</td><td>Healthcare</td><td>REGN, LLY, MDT, UNH</td></tr>
+    <tr><td>Oil &amp; Gas (E&amp;P, Integrated, Midstream, Refining)</td><td>Energy</td><td>XOM, EOG, KMI, VLO</td></tr>
+    <tr><td>Airlines · Railroads · Integrated Freight &amp; Logistics · Farm &amp; Heavy Machinery</td><td>Industrials</td><td>CPA, UNP, FDX, CAT</td></tr>
+    <tr><td>REIT (any) · Real Estate Services</td><td>Real Estate</td><td>AMT, PLD, O, CSGP</td></tr>
+    <tr><td>Telecom Services</td><td>Communications</td><td>T, VZ, TMUS, CMCSA</td></tr>
+    <tr><td>Solar · Utilities - Renewable</td><td>Clean Energy</td><td>ENPH, FSLR, BEP</td></tr>
+    <tr><td>Auto Manufacturers</td><td>EV &amp; Auto</td><td>TSLA, F, GM</td></tr>
+    <tr><td>Discount Stores · Grocery Stores · Restaurants · Tobacco · Home Improvement Retail</td><td>Consumer Staples &amp; Retail</td><td>COST, KR, MCD, PM, HD</td></tr>
+    <tr><td style="color:var(--amb)">Software (Infrastructure / Application) · IT Services · Computer Hardware · Internet Content · Aerospace &amp; Defense · Utilities - Regulated Electric · Uranium · Entertainment</td>
+        <td style="color:var(--amb)">none</td><td>expected to split across sectors on the map</td></tr>
+  </table>
+</div>
+
+<!-- ───────────────────────── Qs ───────────────────────── -->
+<div class="step"><div class="num">?</div><div><div class="stitle">For the owner</div></div></div>
+<div class="q"><b>A.</b> Approve screens 1–4: the setter under the ⑦ row, the prompt above the Log Trade form, and the Remove confirm that says what changes?</div>
+<div class="q"><b>B.</b> Approve the suggestion rule in 5 (only when the map's names with that industry all sit in one sector), with the probed table coming back for your sign-off before build?</div>
+<div class="q"><b>C.</b> Run <code>docs/sql/owner-sectors.sql</code> in Supabase (new table <code>owner_sectors</code>, RLS on, service-role only; the app doesn't read it until the build ships). Paste the four verify results.</div>
+
+</div></body></html>

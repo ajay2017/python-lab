@@ -973,6 +973,18 @@ def _amber_box(title: str, body: str) -> str:
 
 _UNPRICED_BOX_TITLE = "⚠️ Sector weights may read low this run"
 
+# SectorSetInApp (U2): the failed-read line for the owner's own sector settings
+# (`sector_coverage.failed_read_notice`, plain text); one amber box, escaped here.
+_OWNER_SECTORS_BOX_TITLE = "⚠️ Your own sector settings weren't read this run"
+
+
+def _owner_sectors_box(line: "str | None") -> str:
+    """The amber box for `owner_sectors_line`, or "" when there is no line (None / blank)."""
+    if not line or not str(line).strip():
+        return ""
+    from stock_analyzer.util import safe_html as _sh
+    return _amber_box(_OWNER_SECTORS_BOX_TITLE, _sh(line))
+
 # The exit box's disclosure when the list is shown but the check was only partly run.
 _EXITS_PARTIAL_LINE = ("Some exit checks couldn't run or weren't freshly priced at this run; "
                        "the list above may be incomplete. Check 🏠 Home before buying.")
@@ -1005,6 +1017,7 @@ def render_daily_action_email(
     list_label: str = "this morning's emails",
     unchecked_names: "list[str] | None" = None,
     unchecked_budget_counts: bool = False,
+    owner_sectors_line: "str | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -1073,6 +1086,10 @@ def render_daily_action_email(
     `wash_notes` (entry-holds A2-3): {TICKER: wash-sale note text} from
     `wash_sale_note`, one amber line under the #1 pick and under any other setup named
     in it. Awareness only; None / empty renders exactly as before.
+    `owner_sectors_line` (SectorSetInApp, U2) -- `sector_coverage.failed_read_notice`: when
+    the owner's own sector settings couldn't be read this run, one amber box above the
+    other notices says the names not on the app's map fell back to Yahoo's label. Plain
+    text, escaped here. None / blank (the default) renders exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -1177,7 +1194,7 @@ def render_daily_action_email(
         watchlist_state, unchecked_names, unchecked_budget_counts)
     unchecked_html = (_amber_box(_html.escape(_unchecked[0]), _html.escape(_unchecked[1]))
                       if _unchecked else "")
-    budget_html = unchecked_html + _notice_html + budget_html
+    budget_html = _owner_sectors_box(owner_sectors_line) + unchecked_html + _notice_html + budget_html
 
     # ── Section 2: the top scan pick card ─────────────────────────────────────
     score_bits = []
@@ -1377,6 +1394,7 @@ def render_intraday_entry_email(
     excluded: "list[dict] | None" = None,
     book_unpriced_line: "str | None" = None,
     wash_notes: "dict[str, str] | None" = None,
+    owner_sectors_line: "str | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the intraday pullback entry-window email.
 
@@ -1394,6 +1412,9 @@ def render_intraday_entry_email(
     rendered as in the 09:45 emails; None / empty (the default) renders nothing.
     `wash_notes` (entry-holds A2-3): {TICKER: wash-sale note text}; one amber line under
     each entry named in it. None / empty renders exactly as before.
+    `owner_sectors_line` (SectorSetInApp, U2): the same one amber box as in the morning email
+    (`sector_coverage.failed_read_notice`, plain text, escaped here); None / blank renders
+    nothing.
     """
     n = len(entries)
     top = entries[0]
@@ -1471,6 +1492,7 @@ def render_intraday_entry_email(
     if book_unpriced_line:
         budget_html = (_amber_box(_UNPRICED_BOX_TITLE, _html.escape(str(book_unpriced_line)))
                        + budget_html)
+    budget_html = _owner_sectors_box(owner_sectors_line) + budget_html
 
     # Names left out of this email, one line each (G-35). Only rendered when
     # given: the email exists because another name is an entry.

@@ -6127,6 +6127,126 @@ def save_sector_cache(ticker: str, sector: str) -> bool:
         return False
 
 
+# ── Owner-set sectors (SectorSetInApp, docs/plans/sector-set-in-app.md) ──────
+# One row per ticker the OWNER placed in a curated sector (docs/sql/owner-sectors.sql).
+# The pure copy / resolver lives in `owner_sectors`; these are only the table I/O.
+
+_OWNER_SECTORS_COLS = ("sector", "provider_sector", "provider_industry",
+                       "suggested_sector", "set_via", "created_at", "updated_at")
+
+
+def load_owner_sectors_or_none() -> "dict | None":
+    """{TICKER: {sector, provider_sector, provider_industry, suggested_sector,
+    set_via, created_at, updated_at}} for every `owner_sectors` row.
+
+    Offline-sentinel contract: None on ANY failure (no DB, missing table, network /
+    auth error, a response that is not a list), which records a Supabase error when
+    the query raised; {} when the read SUCCEEDED and the table is empty. Never
+    collapse the two: None keeps the caller's last good copy, {} clears it
+    (`owner_sectors.next_snapshot`). A row whose ticker is blank or not already
+    `strip().upper()` (the DDL forbids it), or whose sector is not a non-blank
+    string, is skipped. A non-curated sector STRING is kept: ⑦ flags it and
+    `owner_sectors.lookup` refuses it. One unpaged select: the table holds one row
+    per owner-set name. Never raises, never calls st.error / st.warning."""
+    if not has_db():
+        return None
+    try:
+        data = _client().table("owner_sectors").select("*").order("ticker").execute().data
+        if not isinstance(data, list):
+            return None
+        out: dict = {}
+        for r in data:
+            if not isinstance(r, dict):
+                continue
+            tk = r.get("ticker")
+            if not isinstance(tk, str) or not tk or tk != tk.strip().upper():
+                continue
+            sec = r.get("sector")
+            if not isinstance(sec, str) or not sec.strip():
+                continue
+            out[tk] = {c: r.get(c) for c in _OWNER_SECTORS_COLS}
+        return out
+    except Exception as exc:
+        _record_db_error(f"owner_sectors_read: {str(exc)[:100]}")
+        return None
+
+
+def insert_owner_sector(ticker, sector, *, set_via, provider_sector=None,
+                        provider_industry=None, suggested_sector=None,
+                        curated, is_fund, held_or_buying) -> dict:
+    """Insert ONE owner-set sector row. Returns {"ok", "error", "reason", "row"}
+    with error None | "readonly" | "invalid" | "exists" | "failed".
+
+    Order: read-only session -> "readonly"; `owner_sectors.validate_set` false ->
+    "invalid" (`reason` = its reason code); no credentials -> "failed"; then
+    `.insert()`. NEVER an upsert: a row that already exists must surface as
+    "exists" (another tab got there first), not be overwritten. The first two
+    make no client call. `created_at` / `updated_at` are not sent (DB defaults).
+    A duplicate key (Postgres 23505) is "exists" and is not recorded as an API
+    error; any other exception is "failed" (`reason` = the message) and recorded.
+    On success `row` is the inserted row (the DB's copy when it echoes one, else
+    what was sent), ticker normalised `strip().upper()`. Never raises."""
+    if is_readonly():
+        return {"ok": False, "error": "readonly", "reason": None, "row": None}
+    from stock_analyzer import owner_sectors as _os
+    ok, reason = _os.validate_set(ticker, sector, curated=curated, is_fund=is_fund,
+                                  held_or_buying=held_or_buying, set_via=set_via)
+    if not ok:
+        return {"ok": False, "error": "invalid", "reason": reason, "row": None}
+    if not has_db():
+        return {"ok": False, "error": "failed", "reason": "no_db", "row": None}
+    payload = {
+        "ticker": str(ticker).strip().upper(),
+        "sector": sector,
+        "provider_sector": provider_sector,
+        "provider_industry": provider_industry,
+        "suggested_sector": suggested_sector,
+        "set_via": set_via,
+    }
+    try:
+        data = _client().table("owner_sectors").insert(payload).execute().data
+    except Exception as exc:
+        msg = str(exc)
+        if getattr(exc, "code", None) == "23505" or "23505" in msg or "duplicate key" in msg.lower():
+            return {"ok": False, "error": "exists", "reason": None, "row": None}
+        _record_db_error(f"owner_sectors_insert: {msg[:100]}")
+        return {"ok": False, "error": "failed", "reason": msg[:200], "row": None}
+    row = dict(payload)
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        row = dict(data[0])
+        row["ticker"] = str(row.get("ticker") or payload["ticker"]).strip().upper()
+    return {"ok": True, "error": None, "reason": None, "row": row}
+
+
+def delete_owner_sector(ticker, expected_sector) -> dict:
+    """Remove one owner-set sector row, only if it still says `expected_sector`
+    (compare-and-delete: `ticker` AND `sector` both filter the delete, so a row
+    another tab changed or removed is never deleted by a stale screen). Returns
+    {"ok", "error"} with error None | "readonly" | "changed" | "failed".
+
+    Read-only session -> "readonly" with no client call. A blank ticker or
+    `expected_sector` -> "failed" with no call (never an unfiltered delete); no
+    credentials -> "failed". supabase-py returns the deleted rows by default, so an
+    empty `data` means nothing matched -> "changed". Any exception -> "failed",
+    recorded. Never raises."""
+    if is_readonly():
+        return {"ok": False, "error": "readonly"}
+    tk = str(ticker or "").strip().upper()
+    if not tk or not isinstance(expected_sector, str) or not expected_sector.strip():
+        return {"ok": False, "error": "failed"}
+    if not has_db():
+        return {"ok": False, "error": "failed"}
+    try:
+        data = (_client().table("owner_sectors").delete()
+                .eq("ticker", tk).eq("sector", expected_sector).execute().data)
+    except Exception as exc:
+        _record_db_error(f"owner_sectors_delete: {str(exc)[:100]}")
+        return {"ok": False, "error": "failed"}
+    if not isinstance(data, list) or not data:
+        return {"ok": False, "error": "changed"}
+    return {"ok": True, "error": None}
+
+
 # ── LLM sentiment day-cache (ticker × date) ─────────────────────────────────
 # Persists the bidirectional LLM-rescored headlines and their avg_sent so the
 # Streamlit app and the headless cron runner always read the same composite

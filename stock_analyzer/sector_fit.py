@@ -21,6 +21,7 @@ macro-sector) comparison.
 """
 from __future__ import annotations
 
+from stock_analyzer import owner_sectors
 from stock_analyzer.constants import UNCLASSIFIED_SECTOR
 from stock_analyzer.portfolio import resolve_sector, TICKER_SECTORS
 from stock_analyzer.sector_labels import is_placeholder_sector
@@ -61,7 +62,9 @@ def sector_gate_context(ticker: str, provider_sector: str | None, port_df) -> di
                         row/provider label resolved the ticker — the sector
                         ceiling and macro sector checks could not run at all
                         for it (a data abstention, not "measured at 0%").
-        label_source : "curated" (ticker is in TICKER_SECTORS), "translated"
+        label_source : "curated" (ticker is in TICKER_SECTORS), "owner" (not
+                        curated; the owner set its sector in the app,
+                        `owner_sectors`, SectorSetInApp), "translated"
                         (not curated; the provider label was translated to a
                         curated label by sector_vocab.to_curated), "provider"
                         (not curated, label kept raw: no curated equivalent),
@@ -90,6 +93,8 @@ def sector_gate_context(ticker: str, provider_sector: str | None, port_df) -> di
 
     if tk and tk in TICKER_SECTORS:
         label_source = "curated"
+    elif tk and owner_sectors.lookup(tk, owner_sectors.current_map()) == sector:
+        label_source = "owner"
     elif classified and provider_label and to_curated(provider_label) == sector:
         label_source = "translated"
     elif classified:

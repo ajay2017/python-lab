@@ -265,8 +265,23 @@ def _adapt_rec_outcomes(data_bundle: dict) -> dict:
 
 
 def _adapt_ticker_sectors(data_bundle: dict) -> dict:
+    """Curated sector map with the owner-set sectors (SectorSetInApp) merged UNDER
+    it (curated wins), `owner_set` = the sorted tickers that come ONLY from the
+    owner's settings, and `owner_sectors_read` = False when no owner map could be
+    read (so the lookup is the curated map alone and an owner-set name may be
+    missing from it)."""
+    from stock_analyzer import owner_sectors
     from stock_analyzer.portfolio import TICKER_SECTORS
-    return {"ticker_sectors": dict(TICKER_SECTORS)}
+    owner_map = owner_sectors.current_map()
+    merged: dict = {}
+    for tk in (owner_map or {}):
+        sector = owner_sectors.lookup(tk, owner_map)
+        if sector:
+            merged[tk] = sector
+    owner_set = sorted(tk for tk in merged if tk not in TICKER_SECTORS)
+    merged.update(TICKER_SECTORS)
+    return {"ticker_sectors": merged, "owner_set": owner_set,
+            "owner_sectors_read": owner_map is not None}
 
 
 def _adapt_sector_exposure(data_bundle: dict) -> dict:
