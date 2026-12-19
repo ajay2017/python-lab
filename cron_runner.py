@@ -141,7 +141,7 @@ from stock_analyzer.notify import (
     render_alert_email, render_test_email, render_pullback_email,
     render_daily_action_email, render_intraday_entry_email, send_email_resend,
     render_db_outage_email, render_liveness_email,
-    render_data_quality_email,
+    render_data_quality_email, render_llm_monitor_email,
 )
 
 _ET = pytz.timezone("America/New_York")
@@ -4864,7 +4864,12 @@ def _run_maintenance(now_et, force: bool) -> int:
     values on rows that already exist or should exist; ③ (added 2026-09-28,
     docs/plans/data-maintenance-framework.md Phase 1) only DETECTS orphaned
     cache rows / duplicate inserts / stuck state transitions and emails a
-    report — it deletes or changes nothing.
+    report — it deletes or changes nothing. ④ (LLM-1 Part B item 1, F-352;
+    `_run_llm_monitor_subjob`) re-runs each decision role's current model on recent
+    inputs when its monthly check is due and emails only a finding; it runs LAST,
+    after the failure email, and can never change rc, the failure detail or the
+    heartbeat, except a redeploy kill while it runs, which the SIGTERM handler
+    reports as a failed lane.
     """
     global _LAST_LANE_FAILURE_DETAIL
     _LAST_LANE_FAILURE_DETAIL = None
@@ -5115,7 +5120,50 @@ def _run_maintenance(now_et, force: bool) -> int:
         # over a run where both backfills blew up.
         _LAST_LANE_FAILURE_DETAIL = "; ".join(failures)
         _notify_failure("maintenance", _LAST_LANE_FAILURE_DETAIL)
+
+    # ④ monthly decision-role check: AFTER the failure email so a ⓪–③ failure alert isn't
+    # delayed by the check's ~15 min of LLM calls; measurement-only (never touches rc), except a
+    # redeploy kill while it runs, which the SIGTERM handler reports as a failed lane (rows
+    # already saved stay; the role in progress is due again).
+    _run_llm_monitor_subjob(now_et)
     return rc
+
+
+def _run_llm_monitor_subjob(now_et) -> None:
+    """④ LLM-1 Part B item 1 (F-352): monthly decision-role check. MEASUREMENT-ONLY. Never raises and never
+    reads or changes rc, `failures`, `_LAST_LANE_FAILURE_DETAIL` or the heartbeat; a finding is an email.
+    Except a redeploy kill while it runs, which the SIGTERM handler reports as a failed lane (rows
+    already saved stay; the role in progress is due again)."""
+    try:
+        from stock_analyzer import llm_eval_monitor as _lem
+
+        def _say(m):
+            _log(f"maintenance/llm_monitor: {m}")
+
+        api_key = llm.resolve_anthropic_key()
+        if not api_key:
+            _say("INERT — no ANTHROPIC_API_KEY set; nothing checked.")
+            return
+
+        def _started(_roles):
+            if _RUN_STATE is not None:
+                _RUN_STATE["notes"].append("④ LLM decision-role check started (⓪–③ finished)")
+
+        def _load():
+            return db.load_llm_role_monitor_latest_or_none(_lem.ROLE_ORDER)
+
+        def _save(row):
+            return db.save_llm_role_monitor_run(row)   # a CALL, so the inventory-completeness test sees it
+
+        runs = _lem.run_due(now_et, api_key=api_key, load_latest=_load, save=_save, log=_say, on_start=_started)
+        if runs and _lem.has_finding(runs):
+            _subj, _html = render_llm_monitor_email(_lem.email_items(runs), built_at=now_et.isoformat())
+            _send_email("llm_monitor", _subj, _html)
+    except Exception as exc:  # noqa: BLE001 - never a lane failure
+        try:
+            _log(f"maintenance/llm_monitor: UNCAUGHT — {type(exc).__name__} (ignored — lane unaffected)")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _save_conn_state(now_et, fingerprint) -> bool:
@@ -5699,6 +5747,9 @@ def _flush_llm_health(lane, now_et) -> None:
     missing table, a DB error or a lane that made no LLM call is only a log line."""
     try:
         rows = llm_health.rows_for_run(llm_usage.snapshot_by_model(), lane=lane, ran_at=now_et)
+        # Calls made inside a `llm_usage.scope` (the monthly check) are the lane "<lane>-<scope>".
+        for _sc, _t in sorted(llm_usage.snapshot_by_scope().items()):
+            rows += llm_health.rows_for_run(_t, lane=f"{lane}-{_sc}", ran_at=now_et)
         if not rows:
             _log("llm_role_health: skipped (no LLM calls this run).")
         elif db.save_llm_role_health(rows):

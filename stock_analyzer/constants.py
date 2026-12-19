@@ -1147,6 +1147,18 @@ LLM_HEALTH_WINDOW_DAYS = 7          # ET calendar days, today included
 # plan llm-model-routing.md §18.2; owner Q11 2026-12-19: display only, no amber marker).
 LLM_SCORE_DRIFT_WINDOW_DAYS = 30
 
+# ── Monthly decision-role check (LLM-1 Part B item 1, plan llm-model-routing.md §18.2; F-352) ──
+# The Saturday maintenance lane re-runs each decision role's CURRENT model on recent inputs
+# (`llm_eval_monitor`) and emails only a finding. Owner 2026-12-19: the drift limit applies to
+# |mean_shift_current| (the signed mean shift of today's re-score vs the stored scores); the
+# minimum samples reuse LLM_EVAL_SCORE_MIN_TICKER_DAYS / LLM_EVAL_FILTER_MIN_HEADLINES. Not
+# LLM_EVAL_* values: changing one does NOT need an eval criteria bump.
+LLM_MONITOR_EVERY_DAYS = 28            # ET days since the last COMPLETED (clean / finding) check before the Saturday lane runs it again
+LLM_MONITOR_STALE_DAYS = 35            # System Trust turns the role amber at this age of the last completed check
+LLM_MONITOR_SCORE_MAX_ROWS = 250       # score: stored ticker-days re-scored (a fixed-seed subsample)
+LLM_MONITOR_FILTER_MAX_HEADLINES = 300 # filter: negative headlines scored three times
+LLM_MONITOR_SCORE_MAX_DRIFT_PTS = 0.5  # score finding when |mean_shift_current| exceeds this (composite pts); the boundary is clean
+
 # ── Pre-Mortem trigger: production in-text price check ───────────────────────
 # (Not an LLM_EVAL_* value: changing it does NOT need an eval criteria bump.)
 # Production's in-text price check (trigger_price_check; owner U1, 2026-11-01): the

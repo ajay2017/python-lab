@@ -314,6 +314,19 @@ def _reset_owner_sectors(monkeypatch):
     owner_sectors.reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _no_llm_monitor_run(monkeypatch):
+    """LLM-1 item 1 (F-352): `_run_maintenance` ends with the monthly decision-role check
+    (`cron_runner._run_llm_monitor_subjob`), which reads `llm_role_monitor_runs` first and
+    spends LLM calls only when that read succeeds. Read it as "couldn't read" (None) so every
+    existing maintenance test skips the check with no spend and no network, and the same for an
+    app page render. A test of the check itself patches the loader (monkeypatch stacks).
+    `raising=False`: harmless before `db` has the loader."""
+    from stock_analyzer import db
+    monkeypatch.setattr(db, "load_llm_role_monitor_latest_or_none",
+                        lambda roles=None: None, raising=False)
+
+
 def make_risk_advisor_inputs(
     rows,
     *,

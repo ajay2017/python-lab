@@ -11,12 +11,18 @@ the cron lanes' last days from the table below it).
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import threading
 
 _lock = threading.Lock()
 _tally: dict = {}
 _by_model: dict = {}
+# Scoped tally (LLM-1 Part B item 1): while a `scope(name)` is open, the by-(role, model)
+# counts go to `_by_scope[name]` instead of `_by_model`, so a cron lane's own production
+# tally stays free of the monthly check's calls. The per-role `_tally` counts everything.
+_scope: str | None = None
+_by_scope: dict = {}
 
 
 def _blank() -> dict:
@@ -61,7 +67,8 @@ def record(role, result) -> None:
             if getattr(result, "fell_back", False):
                 row["fell_back"] += 1
             row["last_model"] = result.model
-            bm = _by_model.setdefault((role, model), _blank_by_model())
+            bucket = _by_model if _scope is None else _by_scope.setdefault(_scope, {})
+            bm = bucket.setdefault((role, model), _blank_by_model())
             bm["calls"] += 1
             for k, v in flags.items():
                 bm[k] += v
@@ -89,8 +96,39 @@ def snapshot_by_model() -> dict:
         return copy.deepcopy(_by_model)
 
 
+def snapshot_by_scope() -> dict:
+    """A deep copy: scope -> {(role, model): counters}, for calls made inside a `scope`."""
+    with _lock:
+        return copy.deepcopy(_by_scope)
+
+
+@contextlib.contextmanager
+def scope(name):
+    """Tag every ``record`` made while open with ``name`` (process-global, under ``_lock``):
+    those calls land in ``snapshot_by_scope()[name]`` and NOT in ``snapshot_by_model()``.
+    The previous scope is restored in a ``finally``.
+
+    Only for a cron sub-job running alone in its process, never the app (a process-global
+    scope would capture another session's calls). Any future cron sub-job that makes
+    non-production calls must use it, or its calls count as the lane's own."""
+    global _scope
+    if not isinstance(name, str) or not name:
+        raise ValueError("llm_usage.scope needs a non-empty str name")
+    with _lock:
+        prev = _scope
+        _scope = name
+    try:
+        yield
+    finally:
+        with _lock:
+            _scope = prev
+
+
 def reset() -> None:
     """For tests."""
+    global _scope
     with _lock:
         _tally.clear()
         _by_model.clear()
+        _by_scope.clear()
+        _scope = None

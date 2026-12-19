@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.llm_role_health (
     id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ran_at         TIMESTAMPTZ NOT NULL,          -- the lane run's start clock (ET-aware)
     run_date       DATE        NOT NULL,          -- ET date of ran_at
-    lane           TEXT        NOT NULL,          -- premarket | scan | intraday | eod | thesis | maintenance | broker | debrief | monthly
+    lane           TEXT        NOT NULL,          -- premarket | scan | intraday | eod | thesis | maintenance | maintenance-monitor | broker | debrief | monthly
     role           TEXT        NOT NULL,          -- llm role: fast | deep | extract | extract_strong | score | filter | extract_trigger
     model          TEXT        NOT NULL,          -- the model ASKED for (requested_model)
     calls          INTEGER     NOT NULL,

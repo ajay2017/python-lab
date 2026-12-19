@@ -2668,3 +2668,83 @@ def render_data_quality_email(findings: "list[dict]", built_at: str) -> "tuple[s
       </div>
     </body></html>"""
     return subject, body
+
+
+def render_llm_monitor_email(items: "list[dict]", built_at: str) -> "tuple[str, str]":
+    """Email (subject, html) for the monthly decision-role check
+    (`stock_analyzer.llm_eval_monitor.email_items`; LLM-1 Part B item 1, F-352).
+
+    Called from the Saturday maintenance lane ONLY when at least one role has a finding;
+    a clean or could-not-run month is silent (System Trust shows it). One block per finding
+    role (role, model, effort, summary, the finding lines), then one line per other role
+    checked in the same run. Nothing was switched: models change only in App Settings.
+
+    STYLING: dark-on-light, same as render_data_quality_email. Every interpolation goes
+    through `util.safe_html`. Pure string building: no DB, no Streamlit, no network.
+    """
+    from stock_analyzer.util import safe_html as _sh
+
+    rows = [i for i in (items or []) if isinstance(i, dict)]
+    found = [i for i in rows if i.get("verdict") == "finding"]
+    others = [i for i in rows if i.get("verdict") != "finding"]
+    n = len(found)
+    subject = (f"DRISHTA · Monthly AI check: {n} finding{'s' if n != 1 else ''} "
+               f"({', '.join(str(i.get('role')) for i in found)})")
+
+    def _ident(i: dict) -> str:
+        model, effort = i.get("model"), i.get("effort")
+        return f"{model}, effort {effort}" if effort else f"{model}"
+
+    found_html = ""
+    for i in found:
+        _fl = i.get("findings")
+        lines = "".join(
+            f'<div style="color:#7f1d1d;font-size:12px;margin-top:4px">{_sh(str(f))}</div>'
+            for f in (_fl if isinstance(_fl, (list, tuple)) else ()))
+        if i.get("saved") is False:
+            lines += ('<div style="color:#7f1d1d;font-size:12px;margin-top:6px;font-weight:700">'
+                      "This result could not be saved, so System Trust won't show it; see the "
+                      "cron-maintenance log.</div>")
+        found_html += f"""
+        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:4px;
+                    padding:10px 14px;margin:0 0 12px 0">
+          <div style="color:#991b1b;font-weight:700;font-size:13px">
+            {_sh(str(i.get("role")))} ({_sh(_ident(i))})
+          </div>
+          <div style="color:#52525b;font-size:12px;margin-top:2px">{_sh(str(i.get("summary")))}</div>
+          {lines}
+        </div>"""
+
+    other_html = ""
+    for i in others:
+        if i.get("verdict") == "couldnt_run":
+            text = f"couldn't run: {i.get('reason')}"
+        elif i.get("verdict") == "clean":
+            text = "clean (no change found)"
+        else:
+            text = f"{i.get('verdict')}"
+        other_html += (f'<div style="color:#52525b;font-size:12px;margin-top:4px">'
+                       f'{_sh(str(i.get("role")))}: {_sh(text)}</div>')
+    if other_html:
+        other_html = f'<div style="margin:0 0 14px 0">{other_html}</div>'
+
+    body = f"""<!DOCTYPE html><html><body style="margin:0;padding:20px;background:#f4f4f5">
+      <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #d4d4d8;
+                  border-radius:8px;padding:22px;font-family:Arial,Helvetica,sans-serif">
+        <div style="color:#18181b;font-size:18px;font-weight:700">
+          DRISHTA · Monthly decision-role check
+        </div>
+        <div style="color:#52525b;font-size:12px;margin-top:4px;margin-bottom:16px">
+          Chore report · built {_sh(_fmt_built_at(built_at))} ET ·
+          measurement only, never gates a recommendation
+        </div>
+        {found_html}
+        {other_html}
+        <div style="color:#71717a;font-size:11px;margin-top:16px;
+                    border-top:1px solid #e4e4e7;padding-top:10px">
+          Nothing was switched. Models change only in ⚙️ App Settings, after a passing eval.
+          Details: 🩺 System Trust → 🤖 AI models → Monthly decision-role check.
+        </div>
+      </div>
+    </body></html>"""
+    return subject, body

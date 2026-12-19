@@ -227,6 +227,12 @@ _INVENTORY: tuple[_Store, ...] = (
     # (docs/sql/llm-role-health.sql), so existence-only is what makes an un-applied table
     # visible. Premarket is the lane that calls a model first.
     _Store("llm_role_health",            "Cron LLM health per role",                  "premarket", "daily", False),
+    # llm_role_monitor_runs (LLM-1 Part B item 1, F-352): one row per decision role per monthly
+    # check, written by the Saturday maintenance lane (cron_runner._run_llm_monitor_subjob).
+    # Conditional: a not-due check writes nothing, so absence is legitimate (the card itself
+    # says "no monthly check has run yet"); DDL applied by hand (docs/sql/llm-role-monitor-runs.sql),
+    # so existence-only is what makes an un-applied table visible.
+    _Store("llm_role_monitor_runs",      "Monthly AI decision-role check",            "maintenance", "monthly", False),
 )
 
 

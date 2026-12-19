@@ -7340,6 +7340,90 @@ def load_llm_role_health_or_none(since_date: str) -> "list[dict] | None":
         return None
 
 
+# ── llm_role_monitor_runs (LLM-1 Part B item 1, F-352) ──────────────────────
+# Optional table -- DDL in docs/sql/llm-role-monitor-runs.sql (applied by hand). One row per
+# decision role per monthly check run (`llm_eval_monitor.row_for`), written by the Saturday
+# maintenance lane; 🩺 System Trust reads the newest completed (clean / finding) row and the
+# newest row of any verdict per role. Until the table exists the save returns False (and
+# records the error) and the load returns None; neither ever fails a lane or a page.
+
+_LLM_MONITOR_ROLES = ("score", "filter", "extract_trigger")
+_LLM_MONITOR_VERDICTS = ("clean", "finding", "couldnt_run")
+_LLM_MONITOR_READ_COLS = ("id,ran_at,run_date,role,model,effort,verdict,summary,findings,"
+                          "reason,sample_n,sample_total")   # never `metrics`: forensics only
+
+
+def save_llm_role_monitor_run(row: "dict") -> bool:
+    """Persist one llm_role_monitor_runs row (UPSERT ONLY). True iff the upsert executed.
+
+    - is_readonly() / no DB / an empty row -> False (nothing is written).
+    - A row that breaks the table's own rules (role / verdict outside the sets, a missing
+      ran_at / run_date / finished_at / summary, a reason without couldnt_run or the reverse,
+      findings that aren't a list of str or aren't non-empty exactly for a finding) is dropped:
+      False, and the client is never called.
+    - on_conflict="role,ran_at", ignore_duplicates=True (first writer wins, so a replayed run
+      adds nothing). NO plain insert.
+    - Never raises: any failure returns False after recording the error."""
+    if is_readonly():
+        return False
+    if not row or not isinstance(row, dict) or not has_db():
+        return False
+    role, verdict = row.get("role"), row.get("verdict")
+    findings = row.get("findings")
+    if findings is None:
+        findings = []
+    if (role not in _LLM_MONITOR_ROLES or verdict not in _LLM_MONITOR_VERDICTS
+            or not (row.get("ran_at") and row.get("run_date") and row.get("finished_at")
+                    and row.get("summary"))
+            or (verdict == "couldnt_run") != bool(row.get("reason"))
+            or not isinstance(findings, list) or not all(isinstance(f, str) for f in findings)
+            or (verdict == "finding") != bool(findings)):
+        return False
+    try:
+        import json as _json
+        rec = _json.loads(_json.dumps({**row, "findings": findings}, default=str))
+        _client().table("llm_role_monitor_runs").upsert(
+            [rec],
+            on_conflict="role,ran_at",
+            ignore_duplicates=True,
+        ).execute()
+        return True
+    except Exception as exc:
+        _record_db_error(f"llm_role_monitor_runs_write: {str(exc)[:100]}")
+        return False
+
+
+def load_llm_role_monitor_latest_or_none(roles) -> "dict | None":
+    """`{role: {"verdict_row": dict | None, "last_row": dict | None}}` for each of `roles`:
+    the newest COMPLETED (clean / finding) row and the newest row of any verdict, or None.
+
+    Offline-sentinel contract: None on ANY failure (no DB, missing table, network / auth
+    error, a response that is not a list), which records a Supabase error when a query
+    raised; a dict whose rows are None when the read SUCCEEDED and a role has no row yet
+    (an empty table is NOT None). Two one-row queries per role, never `metrics`, no
+    `maybe_single`. Never raises."""
+    if not has_db():
+        return None
+    try:
+        out: dict = {}
+        for role in roles:
+            def _newest(completed_only: bool):
+                q = (_client().table("llm_role_monitor_runs").select(_LLM_MONITOR_READ_COLS)
+                     .eq("role", role))
+                if completed_only:
+                    q = q.in_("verdict", ["clean", "finding"])
+                data = (q.order("ran_at", desc=True).order("id", desc=True)
+                        .limit(1).execute().data)
+                if not isinstance(data, list):
+                    raise ValueError("llm_role_monitor_runs: response data is not a list")
+                return data[0] if data and isinstance(data[0], dict) else None
+            out[role] = {"verdict_row": _newest(True), "last_row": _newest(False)}
+        return out
+    except Exception as exc:
+        _record_db_error(f"llm_role_monitor_runs_read: {str(exc)[:100]}")
+        return None
+
+
 # PostgREST's own server-side default row cap on an unpaginated `.select()`
 # -- see _RECOMMENDATIONS_PAGE_SIZE's docstring for the full history. This
 # table hasn't grown past the cap yet, but the fix is identical and cheap
