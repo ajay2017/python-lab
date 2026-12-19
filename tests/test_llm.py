@@ -29,13 +29,13 @@ def test_resolve_model_explicit_wins():
 
 
 def test_resolve_model_empty_explicit_falls_back():
-    assert llm.resolve_model("fast", "") == llm.HAIKU_4_5
+    assert llm.resolve_model("fast", "") == llm.HAIKU_5_5
 
 
 @pytest.mark.parametrize("role,model", [
-    ("fast", llm.HAIKU_4_5), ("filter", llm.HAIKU_4_5), ("score", llm.HAIKU_4_5),
-    ("extract_trigger", llm.HAIKU_4_5), ("deep", llm.SONNET_4_6),
-    ("extract", llm.SONNET_4_6), ("extract_strong", llm.OPUS_4_8)])
+    ("fast", llm.HAIKU_5_5), ("filter", llm.HAIKU_4_5), ("score", llm.HAIKU_5_5),
+    ("extract_trigger", llm.HAIKU_5_5), ("deep", llm.SONNET_5_5),
+    ("extract", llm.SONNET_5_5), ("extract_strong", llm.OPUS_4_8)])
 def test_role_defaults(role, model):
     assert llm.resolve_model(role) == model
 
@@ -317,8 +317,14 @@ def test_forwards_client_kwargs_and_timeout():
                      client_factory=f)
     assert r.text == "ok"
     assert f.calls == [{"api_key": "k", "max_retries": 0, "timeout": 3}]
-    assert f.requests == [{"model": llm.SONNET_4_6, "max_tokens": 50,
-                           "messages": MSG, "system": "s", "timeout": 7}]
+    # deep resolves to Sonnet 5.5 on the code default: the known-modern shape,
+    # sent through the beta client (it carries the fallback beta).
+    assert f.requests == []
+    assert f.beta_requests == [llm.build_request(
+        "deep", llm.SONNET_5_5, max_tokens=50, messages=MSG, system="s", timeout=7)]
+    assert f.beta_requests[0]["model"] == llm.SONNET_5_5
+    assert f.beta_requests[0]["betas"] == [llm.FALLBACK_BETA]
+    assert "temperature" not in f.beta_requests[0]
 
 
 def test_default_factory_is_anthropic(monkeypatch):
@@ -397,7 +403,7 @@ def test_opus_5_request_is_forwarded_unchanged():
 @pytest.mark.parametrize("role", sorted(llm.DECISION_ROLES))
 def test_decision_role_rejects_a_different_explicit_model(role):
     with pytest.raises(ValueError, match="App Settings after a passing eval"):
-        llm.resolve_model(role, "claude-haiku-5-5")
+        llm.resolve_model(role, "claude-sonnet-5-5")
 
 
 @pytest.mark.parametrize("role", sorted(llm.DECISION_ROLES))
@@ -407,9 +413,11 @@ def test_decision_role_accepts_its_own_default(role):
 
 @pytest.mark.parametrize("role", sorted(llm.DECISION_ROLES))
 def test_decision_role_explicit_must_equal_the_setting_when_one_is_given(role):
-    st = {role: llm.RoleSetting("claude-haiku-5-5")}
-    assert llm.resolve_model_with_source(role, "claude-haiku-5-5", setting=st, env={}) == (
-        "claude-haiku-5-5", "explicit")
+    # a model no decision role's code default equals (score / extract_trigger
+    # default to Haiku 5.5, filter to Haiku 4.5)
+    st = {role: llm.RoleSetting("claude-sonnet-5-5")}
+    assert llm.resolve_model_with_source(role, "claude-sonnet-5-5", setting=st, env={}) == (
+        "claude-sonnet-5-5", "explicit")
     with pytest.raises(ValueError):
         llm.resolve_model_with_source(role, llm.CODE_DEFAULTS[role], setting=st, env={})
 
@@ -426,7 +434,7 @@ def test_complete_on_pinned_override_errors_without_calling():
         made.append(kw)
         raise AssertionError("client must not be constructed")
 
-    res = llm.complete("score", api_key="sk-test-key-123", model="claude-haiku-5-5",
+    res = llm.complete("score", api_key="sk-test-key-123", model="claude-sonnet-5-5",
                        messages=[{"role": "user", "content": "x"}], max_tokens=10,
                        client_factory=factory)
     assert res.text is None and "App Settings" in (res.error or "")
@@ -499,7 +507,7 @@ RS = llm.RoleSetting
 
 
 def test_resolve_code_default_with_source():
-    assert llm.resolve_model_with_source("fast", env={}) == (llm.HAIKU_4_5, "code")
+    assert llm.resolve_model_with_source("fast", env={}) == (llm.HAIKU_5_5, "code")
 
 
 def test_resolve_explicit_beats_env_and_setting():
@@ -527,13 +535,13 @@ def test_resolve_bad_env_ignored(bad):
         "fast", setting={"fast": RS("claude-s")}, env={"DRISHTA_LLM_MODEL_FAST": bad})
     assert got == ("claude-s", "setting")
     assert llm.resolve_model_with_source(
-        "fast", env={"DRISHTA_LLM_MODEL_FAST": bad}) == (llm.HAIKU_4_5, "code")
+        "fast", env={"DRISHTA_LLM_MODEL_FAST": bad}) == (llm.HAIKU_5_5, "code")
 
 
 @pytest.mark.parametrize("entry", ["claude-s", RS("gpt-4"), {"model": "claude-s"}, None])
 def test_resolve_bad_setting_entry_ignored(entry):
     got = llm.resolve_model_with_source("fast", setting={"fast": entry}, env={})
-    assert got == (llm.HAIKU_4_5, "code")
+    assert got == (llm.HAIKU_5_5, "code")
 
 
 @pytest.mark.parametrize("role", sorted(llm.DECISION_ROLES))
@@ -771,7 +779,7 @@ def test_complete_decision_explicit_other_than_setting_is_refused():
 def test_complete_error_result_carries_source():
     f = _Factory(exc=RuntimeError("boom"))
     r = llm.complete("deep", api_key="k", messages=MSG, max_tokens=5, client_factory=f)
-    assert r.requested_model == llm.SONNET_4_6 and r.model_source == "code"
+    assert r.requested_model == llm.SONNET_5_5 and r.model_source == "code"
 
 
 # ---- Phase 2: Models API helpers ----
@@ -919,17 +927,17 @@ def test_resolved_setting_returns_the_entry_only_when_the_source_is_setting(monk
 
 def test_resolved_follows_setting_but_not_for_pinned(monkeypatch):
     _patch_provider(monkeypatch, {"fast": RS("claude-haiku-5-5"),
-                                  "score": RS("claude-haiku-5-5")})
+                                  "score": RS("claude-sonnet-5-5")})
     assert llm.resolved("fast") == "claude-haiku-5-5"
     assert llm.resolved_with_source("fast") == ("claude-haiku-5-5", "setting")
-    assert llm.resolved("score") == llm.HAIKU_4_5
+    assert llm.resolved("score") == llm.HAIKU_5_5      # the code default, not the setting
     assert llm.resolved("fast", "claude-x") == "claude-x"
 
 
 def test_provider_exception_means_code_default(monkeypatch):
     from stock_analyzer import llm_settings
     monkeypatch.setattr(llm_settings, "current_setting", lambda: 1 / 0)
-    assert llm.resolved_with_source("fast") == (llm.HAIKU_4_5, "code")
+    assert llm.resolved_with_source("fast") == (llm.HAIKU_5_5, "code")
 
 
 def test_complete_env_source(monkeypatch):

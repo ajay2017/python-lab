@@ -1130,7 +1130,10 @@ LLM_EVAL_TRIGGER_MAX_REAL_DISAGREE = 1      # real trades: other disagreements w
 # `sentiment_cache.LEGACY_CACHE_MODEL`) of the model + effort in
 # `llm.CODE_DEFAULTS["score"]` / `llm.CODE_DEFAULT_EFFORTS["score"]`. Re-measure it
 # whenever that pair moves. Deliberately NOT an LLM_EVAL_* value (no criteria bump).
-LLM_SCORE_CODE_DEFAULT_SHIFT_PTS = 0.0
+# 0.0453 = the live score entry's `cumulative_shift_pts` (owner SQL 2026-12-19;
+# eval #12 `mean_shift_net` 0.04532846715328469, Haiku 5.5 / low vs the Haiku 4.5
+# origin). Moved 0.0 -> 0.0453 with the code-default catch-up (plan 18, A2).
+LLM_SCORE_CODE_DEFAULT_SHIFT_PTS = 0.0453
 
 # ── Pre-Mortem trigger: production in-text price check ───────────────────────
 # (Not an LLM_EVAL_* value: changing it does NOT need an eval criteria bump.)

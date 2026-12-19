@@ -300,15 +300,21 @@ def test_score_effective_from_boundary_day_is_the_new_model():
 
 def test_grey_note_when_saved_model_differs_from_the_code_default():
     # A1: the note compares the (model, effort) pair, so the default model with its
-    # code-default effort (None today) is no difference.
+    # code-default effort (Haiku 5.5 / medium for extract_trigger since A2) is no
+    # difference, while the same model at another effort is one.
     d = _dsnap({"filter": _entry(), "extract_trigger": _entry(
-        model=llm.CODE_DEFAULTS["extract_trigger"], effort=None,
+        model=llm.CODE_DEFAULTS["extract_trigger"],
+        effort=llm.CODE_DEFAULT_EFFORTS.get("extract_trigger"),
         eval_id=None, criteria_version=None)})
     rows = v.build_rows(_snap(), env={}, decision_snapshot=d)
     assert any("differs from the code-default fallback" in n
                for n in _row(rows, "filter")["grey_notes"])
     assert _row(rows, "extract_trigger")["grey_notes"] == []
     assert _row(rows, "extract_trigger")["detail"].startswith("No eval behind")
+    d2 = _dsnap({"extract_trigger": _entry(
+        model=llm.CODE_DEFAULTS["extract_trigger"], effort="low")})
+    assert any("differs from the code-default fallback" in n for n in _row(
+        v.build_rows(_snap(), env={}, decision_snapshot=d2), "extract_trigger")["grey_notes"])
 
 
 def test_env_note_on_decision_role_with_a_saved_entry():

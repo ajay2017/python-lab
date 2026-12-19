@@ -11,7 +11,8 @@ Inert until a row exists: no row, an unreadable table, or an invalid row all
 resolve to ``llm.CODE_DEFAULTS`` (owner decision U4); the state stays readable
 through ``get_snapshot().state`` (alias ``.status``) for System Trust.
 
-A model other than the reviewed code default needs a stored passing eval
+A (model, effort) pair other than the reviewed code default's
+(``llm.code_default_setting``) needs a stored passing eval
 (``eval_id`` + ``criteria_version``). The score role also carries a date key
 (``effective_from``, a ``score_date``) so a switch never splits one day's cached
 scores across two models.

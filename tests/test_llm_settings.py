@@ -375,8 +375,8 @@ def test_current_setting_returns_mapping(monkeypatch):
 
 def test_resolution_summary_and_never_raises(monkeypatch):
     out = ls.resolution_summary()
-    assert out == (f"fast={llm.HAIKU_4_5} (code) · deep={llm.SONNET_4_6} (code) · "
-                   f"extract={llm.SONNET_4_6} (code) · settings=no_row")
+    assert out == (f"fast={llm.HAIKU_5_5} (code) · deep={llm.SONNET_5_5} (code) · "
+                   f"extract={llm.SONNET_5_5} (code) · settings=no_row")
     monkeypatch.setattr(llm, "resolved_with_source", lambda *a: 1 / 0)
     assert isinstance(ls.resolution_summary(), str)
 

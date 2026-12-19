@@ -7,12 +7,18 @@ Yahoo headlines (2026-10-17)."""
 import pandas as pd
 import pytest
 
-from stock_analyzer import bundle_loader
+from stock_analyzer import bundle_loader, llm
 from stock_analyzer import entry_eligibility as ee
 from stock_analyzer import news_feed as nf
 from stock_analyzer import news_relevance as nr
 from stock_analyzer.data import curate_news_items
 from stock_analyzer.held_news_check import warning_news_by_ticker
+
+# A cached score row written by today's scorer carries the score code default's
+# model + effort (sentiment_cache.row_matches); a row with no model is the legacy
+# Haiku 4.5 shape and is a miss for the code default.
+_D = llm.code_default_setting(llm.ROLE_SCORE)
+_SCORE_ROW = {"model": _D.model, "effort": _D.effort}
 
 pytestmark = pytest.mark.fast
 
@@ -351,7 +357,7 @@ def test_llm_cache_hit_headlines_are_relevance_filtered(loader, monkeypatch):
     from stock_analyzer import news_intelligence as ni
     row = {"headlines": [{"headline": "Marvell wins", "score": 0.5},
                          {"headline": "Dell collapses", "score": -0.9}],
-           "avg_sent": -0.2}
+           "avg_sent": -0.2, **_SCORE_ROW}
     _Db.reset(cache_row=row)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     monkeypatch.setattr(ni, "rescore_headlines_llm", lambda *a, **k: pytest.fail("must not rescore"))
@@ -364,7 +370,8 @@ def test_llm_cache_hit_headlines_are_relevance_filtered(loader, monkeypatch):
 
 def test_cache_hit_filter_skipped_when_unchecked(loader, monkeypatch):
     from stock_analyzer import news_intelligence as ni
-    row = {"headlines": [{"headline": "Dell collapses", "score": -0.9}], "avg_sent": -0.5}
+    row = {"headlines": [{"headline": "Dell collapses", "score": -0.9}], "avg_sent": -0.5,
+           **_SCORE_ROW}
     # stored avg deliberately != mean of its scores (-0.9): an unguarded recompute
     # would change it, so this pins that the unchecked path serves the row as-is.
     _Db.reset(cache_row=row)

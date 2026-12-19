@@ -420,7 +420,7 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `LLM_EVAL_SCORE_MAX_MEAN_SHIFT_PTS` / `LLM_EVAL_SCORE_MAX_MEAN_ABS_SHIFT_PTS` / `LLM_EVAL_SCORE_MAX_SELF_SPREAD_PTS` | 0.5 / 1.0 / 0.5 | Composite points moved by the candidate's news sentiment vs the current model. Bias and disagreement are net of the noise floor (current model re-run against itself): systematic bias (\|signed mean\|), overall disagreement (mean \|shift\|), and candidate run-to-run spread (raw mean \|run A − run B\|, not net of the noise floor). Sentiment is 10% of the composite and each headline's AI shift is capped at `SENTIMENT_LLM_MAX_SWING`, so any model change moves a composite by at most 5.0 points. |
 | `LLM_EVAL_SCORE_MAX_BAND_CROSS_PCT` / `LLM_EVAL_SCORE_MAX_BUY_ENTRY_CROSS_PCT` | 2.0 / 1.0 | Net % of held ticker-days whose composite band changes (`COMPOSITE_HOLD` / `COMPOSITE_BUY` / `COMPOSITE_STRONG_BUY`), and net % newly crossing UP into ≥ `COMPOSITE_BUY`. The Buy-entry limit is the tightest because it loosens entries. |
 | `LLM_EVAL_SCORE_MAX_CUMULATIVE_SHIFT_PTS` | 1.0 | Owner decision U6: \|sum of signed mean shifts\| across successive `score` switches, since each eval measures only against the previous model. |
-| `LLM_SCORE_CODE_DEFAULT_SHIFT_PTS` | 0.0 | The cumulative `score` shift (composite points, signed, measured from the Haiku 4.5 drift origin `sentiment_cache.LEGACY_CACHE_MODEL`) of the model and effort in `llm.CODE_DEFAULTS["score"]` / `llm.CODE_DEFAULT_EFFORTS["score"]`. Read when no decision entry exists (`llm_decision_settings.score_cumulative_for`) and written by a score Reset, so falling back to the code default carries that model's real drift instead of restarting at 0. Re-measure whenever the default pair moves. Not an `LLM_EVAL_*` name on purpose: changing it needs no eval criteria-version bump. (LLM-1, docs/plans/llm-model-routing.md §18.) |
+| `LLM_SCORE_CODE_DEFAULT_SHIFT_PTS` | 0.0453 | The cumulative `score` shift (composite points, signed, measured from the Haiku 4.5 drift origin `sentiment_cache.LEGACY_CACHE_MODEL`) of the model and effort in `llm.CODE_DEFAULTS["score"]` / `llm.CODE_DEFAULT_EFFORTS["score"]`. Read when no decision entry exists (`llm_decision_settings.score_cumulative_for`) and written by a score Reset, so falling back to the code default carries that model's real drift instead of restarting at 0. 0.0453 = the live score entry's `cumulative_shift_pts` (eval #12 `mean_shift_net`, Haiku 5.5 / low; owner SQL 2026-12-19). Re-measure whenever the default pair moves. Not an `LLM_EVAL_*` name on purpose: changing it needs no eval criteria-version bump. (LLM-1, docs/plans/llm-model-routing.md §18.) |
 | `LLM_EVAL_FILTER_MIN_HEADLINES` / `LLM_EVAL_FILTER_MAX_LOOSEN_PCT` / `LLM_EVAL_FILTER_MAX_CRITICAL_RELEASE_PCT` | 150 / 5.0 / 2.0 | `filter` is suppress-only, so a more lenient model releases protective news cards. Sample: ≥ 150 negative headlines scored in every run (else fails); a headline with no valid score in any run, after one retry of its batch, is excluded and counted. Limits, net of the noise floor: % whose alert tier gets less severe, and % moving from critical to above the warn line, both over the compared negative headlines (not only the critical ones). |
 | `PREMORTEM_TRIGGER_PRICE_TOL` | $0.01 | **Owner decision U1, 2026-11-01.** Production's in-text price check (`trigger_price_check`): the AI's checkable Pre-Mortem price must appear as a numeral in the investor's own commitment within this many dollars (<=), else no trigger is saved (it is not monitored or used as the R-Multiple declared stop) and the confirm screen says so. Deliberately separate from the eval's `LLM_EVAL_TRIGGER_PRICE_TOL`. |
 | `LLM_EVAL_TRIGGER_PRICE_TOL` / `LLM_EVAL_TRIGGER_MAX_INVENTED` / `LLM_EVAL_TRIGGER_MAX_WRONG_DIRECTION` / `LLM_EVAL_TRIGGER_MAX_WRONG_PRICE` / `LLM_EVAL_TRIGGER_MAX_MISSES` / `LLM_EVAL_TRIGGER_MAX_REAL_DISAGREE` | $0.01 / 0 / 0 / 0 / 1 / 1 | `extract_trigger`: the Pre-Mortem price becomes the permanent R-Multiple declared stop, saved without confirmation. Counts are summed over both runs. On a hand-labelled fixture and real past trades (a trade with no stored trigger direction is unlabelled: only invented prices and parse failures count): no invented price, no reversed direction, no fixture price off by more than $0.01; at most 1 fixture miss and 1 other real-trade disagreement. |
@@ -3779,12 +3779,18 @@ further down.)*
 The single path for every Anthropic call in the app and the crons (LLM model routing Phase 1,
 `docs/plans/llm-model-routing.md`, commits `74234dc`..P1-e). Callers name a **role**, not a model:
 `fast`, `deep`, `extract`, `extract_strong`, `extract_trigger`, `filter`, `score`.
-`CODE_DEFAULTS` maps each role to a model, today the same models the call sites used to hardcode
-(Haiku 4.5 for fast/filter/score/extract_trigger, Sonnet 4.6 for deep/extract, Opus 4.8 for
-extract_strong). `PINNED_ROLES` (`score`, `filter`, `extract_trigger`) feed the sentiment
-pillar, Act Today's news checks and the Pre-Mortem declared stop, so their model can only be
-changed in this file, by a reviewed commit: `resolve_model` raises if a caller passes a
-different model for one.
+`CODE_DEFAULTS` maps each role to its fallback model (Phase 1 set them to the models the call
+sites used to hardcode). Since LLM-1 (2026-12-19, `docs/plans/llm-model-routing.md` §18) they are
+the safety net used when the ⚙️ App Settings row is missing, unreadable or invalid, or a role is
+Reset, and equal what production runs: Haiku 5.5 for fast/score/extract_trigger, Sonnet 5.5 for
+deep/extract, with `CODE_DEFAULT_EFFORTS` score "low" and extract_trigger "medium" (the efforts
+their evals passed at; `code_default_setting(role)` returns the pair). `filter` stays on Haiku 4.5
+(its 5.5 evals #15 / #16 failed) and `extract_strong` on Opus 4.8 (until the broker-import preview
+check); a test pins that only these two fall back to a 4.x model. A stored score `prior: null`
+reads as `sentiment_cache.LEGACY_CACHE_MODEL` (Haiku 4.5), never as the current code default. `PINNED_ROLES` (`score`, `filter`, `extract_trigger`) feed the sentiment
+pillar, Act Today's news checks and the Pre-Mortem declared stop, so their model changes only
+through ⚙️ App Settings behind a stored passing eval (F-316) or a reviewed `CODE_DEFAULTS`
+commit, and `resolve_model` raises if a caller passes a model other than the one it resolves.
 
 `complete(role, *, api_key, messages, max_tokens, system=None, model=None, temperature=None,
 timeout=None, client_kwargs=None)` resolves the model, builds the request with
@@ -4711,7 +4717,7 @@ flowchart LR
 
     subgraph LLM_LAYER["③ AI Intelligence Layer  (additive)"]
         direction TB
-        CLAUDE(["Claude AI\nSonnet 4.6 / Haiku"])
+        CLAUDE(["Claude AI\nmodel per role\n(⚙️ App Settings)"])
         F1["F-1 Thesis Review  ·  INTACT / WEAKENING / BROKEN"]
         F5["F-5 Thesis Draft  ·  editable BUY-time draft"]
         F3["F-3 Weekly Debrief  ·  4-section narrative"]
@@ -4740,24 +4746,24 @@ flowchart LR
 
 | ID | Feature | File | Model | Trigger | Max output | Result cached |
 |----|---------|------|-------|---------|------------|---------------|
-| F-1 | Thesis Review | `thesis_advisor.py` | Sonnet 4.6 | On-demand button + Sunday cron | 300 tok | DB `thesis_reviews` |
-| F-5 | Thesis Draft | `thesis_advisor.py` | Sonnet 4.6 | On-demand (BUY form) | 300 tok | Editable field only (not auto-saved) |
+| F-1 | Thesis Review | `thesis_advisor.py` | `llm.ROLE_DEEP` (⚙️ App Settings) | On-demand button + Sunday cron | 300 tok | DB `thesis_reviews` |
+| F-5 | Thesis Draft | `thesis_advisor.py` | `llm.ROLE_DEEP` (⚙️ App Settings) | On-demand (BUY form) | 300 tok | Editable field only (not auto-saved) |
 | F-3 | Weekly Debrief | `debrief_advisor.py` | `llm.ROLE_DEEP` (⚙️ App Settings) | On-demand + Sunday cron | 1500 tok | DB `weekly_debriefs` |
 | F-4 | Monthly Report | `intelligence_report.py` | `llm.ROLE_DEEP` (⚙️ App Settings) | On-demand + 1st-Sunday cron | 1000 tok | DB `monthly_reports` (frozen `viz_json`) |
-| F-6 | Analyst Coverage extract | `analyst_intel.py` | Sonnet 4.6 | On-demand (paste + Extract) | 1500 tok | DB `analyst_coverage` (after editable-preview save) |
-| F-174 | Pre-Earnings Playbook extract | `earnings_intel.py` | Sonnet 4.6 | On-demand (paste + Extract) | `ANALYST_EXTRACT_MAX_TOKENS` (8000 tok, shared budget) | DB `earnings_context` (after editable-preview save) |
-| F-176 | F-1 Earnings Thesis Checkpoint | `thesis_advisor.py` | Sonnet 4.6 | On-demand (Positions tab CTA, gated on a recent `earnings_results` row) | 300 tok | DB `thesis_reviews` |
-| F-197 | Multi-Agent Debate — entry (Phase 1) | `debate_agent.py` | Haiku (5 sequential calls/run) | On-demand (⚔️ Debate button, Grow Today candidate card) | 200 tok × 4 rounds + 300 tok judge | DB `debate_cache` (`debate_type='entry'`) |
-| F-197 | Multi-Agent Debate — exit "Challenge This Exit" (Phase 2, D2) | `debate_agent.py` | Haiku (5 sequential calls/run) | On-demand (⚔️ Challenge This Exit button, deterioration TRIM/EXIT card) | 200 tok × 4 rounds + 300 tok judge | DB `debate_cache` (`debate_type='exit'`) |
-| F-198 | Structural Scan narrative (Phase 1) | `structural_scanner.py` | Haiku (1 call/day) | On-demand ("🧬 Generate structural narrative" button, 🧩 Intelligence tab) | 300 tok | DB `structural_scan_cache` |
-| F-199 | Hidden Same-Bet Detector (D1) | `thesis_cluster.py` | Haiku (1 call/day) | On-demand ("🧠 Check for hidden shared bets" button, 🧩 Intelligence → 🧬 Structural Scan tab) | 600 tok | DB `thesis_cluster_cache` |
-| F-201 | Missed-Opportunity Pattern (O1) | `missed_opportunity.py` | Haiku (1 call/day) | On-demand ("🔍 Look for a pattern" button, 📊 Recommendations History → Summary tab) | 600 tok | DB `missed_opportunity_cache` |
+| F-6 | Analyst Coverage extract | `analyst_intel.py` | `llm.ROLE_EXTRACT` (⚙️ App Settings) | On-demand (paste + Extract) | 1500 tok | DB `analyst_coverage` (after editable-preview save) |
+| F-174 | Pre-Earnings Playbook extract | `earnings_intel.py` | `llm.ROLE_EXTRACT` (⚙️ App Settings) | On-demand (paste + Extract) | `ANALYST_EXTRACT_MAX_TOKENS` (8000 tok, shared budget) | DB `earnings_context` (after editable-preview save) |
+| F-176 | F-1 Earnings Thesis Checkpoint | `thesis_advisor.py` | `llm.ROLE_DEEP` (⚙️ App Settings) | On-demand (Positions tab CTA, gated on a recent `earnings_results` row) | 300 tok | DB `thesis_reviews` |
+| F-197 | Multi-Agent Debate — entry (Phase 1) | `debate_agent.py` | `llm.ROLE_FAST` rounds + `llm.ROLE_EXTRACT`-handled judge, all on the resolved fast model (5 sequential calls/run) | On-demand (⚔️ Debate button, Grow Today candidate card) | 200 tok × 4 rounds + 300 tok judge | DB `debate_cache` (`debate_type='entry'`) |
+| F-197 | Multi-Agent Debate — exit "Challenge This Exit" (Phase 2, D2) | `debate_agent.py` | `llm.ROLE_FAST` rounds + `llm.ROLE_EXTRACT`-handled judge, all on the resolved fast model (5 sequential calls/run) | On-demand (⚔️ Challenge This Exit button, deterioration TRIM/EXIT card) | 200 tok × 4 rounds + 300 tok judge | DB `debate_cache` (`debate_type='exit'`) |
+| F-198 | Structural Scan narrative (Phase 1) | `structural_scanner.py` | `llm.ROLE_FAST` (⚙️ App Settings; 1 call/day) | On-demand ("🧬 Generate structural narrative" button, 🧩 Intelligence tab) | 300 tok | DB `structural_scan_cache` |
+| F-199 | Hidden Same-Bet Detector (D1) | `thesis_cluster.py` | `llm.ROLE_FAST` (⚙️ App Settings; 1 call/day) | On-demand ("🧠 Check for hidden shared bets" button, 🧩 Intelligence → 🧬 Structural Scan tab) | 600 tok | DB `thesis_cluster_cache` |
+| F-201 | Missed-Opportunity Pattern (O1) | `missed_opportunity.py` | `llm.ROLE_FAST` (⚙️ App Settings; 1 call/day) | On-demand ("🔍 Look for a pattern" button, 📊 Recommendations History → Summary tab) | 600 tok | DB `missed_opportunity_cache` |
 | F-202 | Signal Coherence Auditor (D3) | `signal_reconciliation.py` (`classify_composite_direction`), `db.py` (`load_debate_verdicts`) | **None — zero LLM calls** | Live on every render, 🧩 Intelligence → 🧭 Signal Coherence tab | 0 tok | None — no cache table (pure Python join, computed fresh each render) |
 | F-203 | Watchlist Resurrection (O4) | `db.py` (`load_watchlist_added_dates`) | **None — zero LLM calls** | Live on every render, 👁️ Watchlist page (highlight over existing cards) | 0 tok | None — no cache table (pure Python predicate, computed fresh each render) |
-| F-200 | Regime-Aware Adversarial Scenario (Phase 1) | `regime_stress.py` | Haiku (1 call/day) | On-demand ("🎯 Generate regime-aware scenario" button, 🔗 Risk Analysis → 🔥 Stress Testing tab) | 400 tok | DB `regime_scenario_cache` |
-| — | Pre-market Stance | `premarket_stance.py` | Haiku | Manual refresh button | 500 tok | Session state, keyed by trading date |
+| F-200 | Regime-Aware Adversarial Scenario (Phase 1) | `regime_stress.py` | `llm.ROLE_FAST` (⚙️ App Settings; 1 call/day) | On-demand ("🎯 Generate regime-aware scenario" button, 🔗 Risk Analysis → 🔥 Stress Testing tab) | 400 tok | DB `regime_scenario_cache` |
+| — | Pre-market Stance | `premarket_stance.py` | `llm.ROLE_FAST` (⚙️ App Settings) | Manual refresh button | 500 tok | Session state, keyed by trading date |
 | — | AI Monitoring Brief | `app.py` | Sonnet or Haiku (user pick) | Manual button | 700 tok | Session state, keyed by (provider, model) |
-| — | VADER rescorer (`rescore_news_items_llm`) | `news_intelligence.py` | Haiku | Home load + Analysis page (automatic, per held ticker set) | Small JSON list | Session, keyed by day + sorted-ticker-set. Suppress-only: can only raise a VADER compound score, never lower; removes false-positive negatives from financial news. temperature=0, 8s timeout, VADER fallback on any failure. Never creates a new Act Today card or flips a buy-candidate verdict. |
+| — | VADER rescorer (`rescore_news_items_llm`) | `news_intelligence.py` | `llm.ROLE_FILTER` (code default Haiku 4.5; eval-gated in ⚙️ App Settings) | Home load + Analysis page (automatic, per held ticker set) | Small JSON list | Session, keyed by day + sorted-ticker-set. Suppress-only: can only raise a VADER compound score, never lower; removes false-positive negatives from financial news. temperature=0, 8s timeout, VADER fallback on any failure. Never creates a new Act Today card or flips a buy-candidate verdict. |
 
 ### 12.3 Prompt construction pattern
 
@@ -4781,7 +4787,7 @@ DB / session data
 | F-4 Monthly Report | ~1 600 | ~400 | Band/verdict breakdowns; largest prompt |
 | Pre-market Stance | ~600 | ~200 | Futures + macro regime + top 5 holdings |
 
-At the current weekly/monthly call frequency the total annual API cost is approximately **$1–2 USD** (Sonnet 4.6: $3/M input, $15/M output; Haiku: $0.80/M input, $4/M output). Prompt caching would save ≈15–30% on system-prompt tokens but is not implemented — revisit if call volume grows 10×.
+This table's per-feature token figures date from before the role routing; the cost now depends on the model each role resolves to (prices per million tokens, input / output: Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50, Haiku 4.5 $1 / $5 for `filter`, Opus 4.8 $5 / $25 for `extract_strong`). The 2026-11-14 console check put steady-state volume at about 100–150K tokens a day (`docs/plans/llm-model-routing.md`); the old "$1–2 a year" estimate assumed Sonnet 4.6 and Haiku 4.5 and is no longer a measurement. Prompt caching would save ≈15–30% on system-prompt tokens but is not implemented — revisit if call volume grows 10×.
 
 ### 12.5 Secrets and graceful degradation
 

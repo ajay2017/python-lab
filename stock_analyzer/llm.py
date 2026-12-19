@@ -34,6 +34,8 @@ from dataclasses import dataclass, replace
 HAIKU_4_5 = "claude-haiku-4-5-20251001"
 SONNET_4_6 = "claude-sonnet-4-6"
 OPUS_4_8 = "claude-opus-4-8"
+HAIKU_5_5 = "claude-haiku-5-5"
+SONNET_5_5 = "claude-sonnet-5-5"
 
 # --- Roles -----------------------------------------------------------------
 ROLE_FAST = "fast"
@@ -69,20 +71,28 @@ ENV_PREFIX = "DRISHTA_LLM_MODEL_"  # env var = prefix + role.upper()
 # effort is limited to these.
 ALLOWED_EFFORTS = ("low", "medium", "high")
 
-# Equal to today's models: Phase 1 changes no model.
+# The safety net used when the App Settings row is missing / unreadable /
+# invalid, or a role is reset. Equals what production runs (owner SQL
+# 2026-12-19). ``filter`` stays Haiku 4.5 until a passing eval (evals #15 / #16
+# failed); ``extract_strong`` stays Opus 4.8 until the D2-1 broker-import
+# preview check (plan llm-model-routing.md section 18).
 CODE_DEFAULTS = types.MappingProxyType({
-    ROLE_FAST: HAIKU_4_5,
+    ROLE_FAST: HAIKU_5_5,
     ROLE_FILTER: HAIKU_4_5,
-    ROLE_SCORE: HAIKU_4_5,
-    ROLE_EXTRACT_TRIGGER: HAIKU_4_5,
-    ROLE_DEEP: SONNET_4_6,
-    ROLE_EXTRACT: SONNET_4_6,
+    ROLE_SCORE: HAIKU_5_5,
+    ROLE_EXTRACT_TRIGGER: HAIKU_5_5,
+    ROLE_DEEP: SONNET_5_5,
+    ROLE_EXTRACT: SONNET_5_5,
     ROLE_EXTRACT_STRONG: OPUS_4_8,
 })
 # The effort each code default was evaluated / tested at; a role absent here
-# (None) sends no effort field beyond the profile default. A legacy or opus-4x
-# default must stay None (those profiles never send effort).
-CODE_DEFAULT_EFFORTS = types.MappingProxyType({})
+# (None) sends no effort field beyond the profile default (production runs
+# fast / deep / extract with effort null). A legacy or opus-4x default must
+# stay None (those profiles never send effort).
+CODE_DEFAULT_EFFORTS = types.MappingProxyType({
+    ROLE_SCORE: "low",            # eval #12
+    ROLE_EXTRACT_TRIGGER: "medium",  # eval #14
+})
 
 
 def code_default_setting(role: str) -> RoleSetting:

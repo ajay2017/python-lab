@@ -74,7 +74,7 @@ def _score_cumulative() -> float:
         entry = lds.get_snapshot().entries.get(llm.ROLE_SCORE)
         return lds.score_cumulative_for(entry, sentiment_cache.score_date_today())
     except Exception:  # noqa: BLE001
-        return 0.0
+        return C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS  # the no-entry total, not 0
 
 
 def _window() -> tuple[str, str]:

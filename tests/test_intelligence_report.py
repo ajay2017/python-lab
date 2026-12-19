@@ -50,6 +50,7 @@ class _FakeMessages:
 class _FakeClient:
     def __init__(self, response_text, **kwargs):
         self.messages = _FakeMessages(response_text)
+        self.beta = self   # Sonnet 5.5 (deep / extract default) goes through client.beta.messages
 
 
 def _install_fake_anthropic(response_text):

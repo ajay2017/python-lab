@@ -8,10 +8,12 @@ import pytest
 
 from stock_analyzer import ai_models_settings as ams
 from stock_analyzer import (llm, llm_decision_settings as lds, llm_role_eval,
-                            news_intelligence, premortem_monitor, reference_data)
+                            news_intelligence, premortem_monitor, reference_data,
+                            sentiment_cache)
 from stock_analyzer.constants import (
     LLM_EVAL_CRITERIA_VERSION,
     LLM_EVAL_MAX_AGE_DAYS,
+    LLM_SCORE_CODE_DEFAULT_SHIFT_PTS as CODE_DEFAULT_SHIFT,
     LLM_EVAL_SCORE_MAX_CUMULATIVE_SHIFT_PTS as CUM_LIMIT,
 )
 
@@ -70,17 +72,19 @@ def _test_ok(entry):
 def _base_for(role, cur, today="2026-11-20"):
     """(model, effort) the role resolves to on ``today`` given its stored entry."""
     if cur is None:
-        return llm.CODE_DEFAULTS[role], None
+        d = llm.code_default_setting(role)   # since 2026-12-19: (Haiku 5.5, "low") for score
+        return d.model, d.effort
     if role == "score" and today < cur["effective_from"]:
         prior = cur.get("prior")
+        # a stored `prior: None` is the drift origin (Haiku 4.5), not the code default
         return ((prior["model"], prior["effort"]) if prior
-                else (llm.CODE_DEFAULTS[role], None))
+                else (sentiment_cache.LEGACY_CACHE_MODEL, None))
     return cur["model"], cur["effort"]
 
 
 def _eval(entry, role="score", *, age=timedelta(days=1), shift=0.2, passed=True,
           base=None, **over):
-    base = base or (llm.CODE_DEFAULTS[role], None)
+    base = base or _base_for(role, None)
     base_keys = {"current_model": base[0], "current_effort": base[1]}
     row = {"id": 7, "role": role, "model": entry["model"], "effort": entry["effort"],
            "capabilities_hash": llm_role_eval.capabilities_hash(entry["capabilities"]),
@@ -233,7 +237,9 @@ def test_decision_run_test_reports_a_raising_complete_and_no_key():
 # ---- can_save_decision ----
 @pytest.mark.parametrize("role", ROLES)
 def test_can_save_decision_allows_a_fully_gated_candidate(role):
-    e = _entry()
+    # effort "high" is no role's code default ((Haiku 5.5, low) is score's since
+    # 2026-12-19, (Haiku 5.5, medium) extract_trigger's)
+    e = _entry(effort="high")
     assert _decide(role, e) == (True, "")
 
 
@@ -254,10 +260,10 @@ def test_requires_the_test_role_first():
 
 
 def test_no_eval_and_a_failed_eval_are_refused_with_the_command():
-    e = _entry()
+    e = _entry(effort="high")   # (Haiku 5.5, low) is score's code default now
     ok, why = ams.can_save_decision("score", e, _test_ok(e), None, None, NOW)
     assert ok is False
-    assert "python scripts/llm_role_eval.py --role score --model claude-haiku-5-5 --effort low" in why
+    assert "python scripts/llm_role_eval.py --role score --model claude-haiku-5-5 --effort high" in why
     ok, why = _decide("filter", e, eval_row=_eval(e, "filter", passed=False))
     assert ok is False and "did not pass" in why
 
@@ -325,7 +331,8 @@ def test_candidate_already_in_effect_is_refused(role):
     saved = _entry(model="claude-sonnet-5-5", effort=None)
     ok, why = _decide(role, saved, current=_cur(role, "claude-sonnet-5-5", None))
     assert ok is False and "already" in why
-    default = _entry(model=llm.CODE_DEFAULTS[role], effort=None)
+    d = llm.code_default_setting(role)
+    default = _entry(model=d.model, effort=d.effort)
     ok, why = _decide(role, default, current=None)
     assert ok is False and "code default" in why
 
@@ -366,7 +373,11 @@ def test_score_entry_effective_from_and_cumulative():
 
 def test_score_entry_cumulative_never_negative_zero():
     e = _entry()
+    # no current entry: the total starts at the code default's own (0.0453) + the shift
     entry = ams.build_decision_entry("score", e, _eval(e, shift=-0.0), None, NOW)
+    assert entry["cumulative_shift_pts"] == CODE_DEFAULT_SHIFT
+    # a -0.0 total plus a -0.0 shift would be -0.0: it is stored as +0.0
+    entry = ams.build_decision_entry("score", e, _eval(e, shift=-0.0), _cur(cum=-0.0), NOW)
     assert entry["cumulative_shift_pts"] == 0.0
     assert math.copysign(1.0, entry["cumulative_shift_pts"]) == 1.0
 
@@ -574,19 +585,20 @@ def test_decision_history_lines():
 # ---- Opus review fixes (F1-F9) ----
 @pytest.mark.parametrize("role", ["score", "filter"])
 def test_f1_eval_baseline_must_equal_what_resolves_today(role):
-    e = _entry()
+    e = _entry(effort="high")
+    d = llm.code_default_setting(role)
     ok, why = _decide(role, e, eval_row=_eval(e, role, base=("claude-sonnet-5-5", None)))
     assert ok is False
     assert "this eval measured" in why and "claude-sonnet-5-5" in why
     assert "is in effect now; re-run the eval" in why
-    ok, why = _decide(role, e, eval_row=_eval(e, role, base=(llm.CODE_DEFAULTS[role], "low")))
+    ok, why = _decide(role, e, eval_row=_eval(e, role, base=(d.model, "medium")))
     assert ok is False and "re-run the eval" in why           # effort mismatch
     row = _eval(e, role)
     del row["metrics"]["current_model"]
     del row["metrics"]["current_effort"]
     ok, why = _decide(role, e, eval_row=row)
     assert ok is False and "re-run the eval" in why           # fields missing
-    assert _decide(role, e, eval_row=_eval(e, role, base=(llm.CODE_DEFAULTS[role], None))
+    assert _decide(role, e, eval_row=_eval(e, role, base=(d.model, d.effort))
                    ) == (True, "")
 
 
@@ -634,7 +646,7 @@ def test_f2a_score_save_refused_while_a_switch_is_pending():
 
 
 def test_f2c_score_cumulative_for_both_sides_of_effective_from():
-    assert lds.score_cumulative_for(None, "2026-11-20") == 0.0
+    assert lds.score_cumulative_for(None, "2026-11-20") == CODE_DEFAULT_SHIFT
     e = _cur(effective_from="2026-11-21", cum=0.7)
     assert lds.score_cumulative_for(e, "2026-11-21") == 0.7
     assert lds.score_cumulative_for(e, "2026-11-30") == 0.7
@@ -678,8 +690,8 @@ def test_f2d_reset_during_a_pending_switch_keeps_the_pre_switch_total_until_it_a
     pending["cumulative_before"] = 0.4
     out = lds.reset_role({"version": 1, "roles": {"score": pending}}, "score", NOW)
     e = out["roles"]["score"]
-    # pending window: the pre-switch total (0.4); once applied: back at the origin (0).
-    assert e["cumulative_before"] == 0.4 and e["cumulative_shift_pts"] == 0.0
+    # pending window: the pre-switch total (0.4); once applied: the code default's total.
+    assert e["cumulative_before"] == 0.4 and e["cumulative_shift_pts"] == CODE_DEFAULT_SHIFT
     assert lds.validate_role_entry("score", e) == []
 
 
@@ -777,11 +789,12 @@ def test_f6_a_failure_part_way_still_restores_every_module(monkeypatch):
 
 
 def test_f7_any_decision_save_refused_while_the_decision_row_is_invalid():
-    e = _entry()
+    e = _entry(effort="high")
     ok, why = _decide("score", e, snapshot_state=lds.STATE_INVALID)
     assert ok is False
     assert why == ("the saved decision-role row is invalid; Reset score first "
-                   "(its running drift total then restarts at 0), then save again")
+                   "(its running drift total then restarts at the code default's total), "
+                   "then save again")
     assert _decide("score", e, snapshot_state=lds.STATE_OK) == (True, "")
     # A filter / extract_trigger Save would rewrite the row from an empty base and
     # drop score's entry and its drift total, so it is refused too.
@@ -790,11 +803,12 @@ def test_f7_any_decision_save_refused_while_the_decision_row_is_invalid():
 
 
 def test_f9_reset_of_a_default_score_entry_is_a_no_op():
-    default = _cur(model=llm.CODE_DEFAULTS["score"], effort=None, effective_from="2026-11-10")
+    d_eff = llm.CODE_DEFAULT_EFFORTS.get("score")
+    default = _cur(model=llm.CODE_DEFAULTS["score"], effort=d_eff, effective_from="2026-11-10")
     snap = _snap({"version": 1, "roles": {"score": default}})
     ok, why = ams.can_reset_decision("score", snap, NOW)
     assert ok is False and why
-    pending = _cur(model=llm.CODE_DEFAULTS["score"], effort=None, effective_from="2026-11-25")
+    pending = _cur(model=llm.CODE_DEFAULTS["score"], effort=d_eff, effective_from="2026-11-25")
     snap = _snap({"version": 1, "roles": {"score": pending}})
     assert ams.can_reset_decision("score", snap, NOW) == (True, "")
     other = _cur(effective_from="2026-11-10")

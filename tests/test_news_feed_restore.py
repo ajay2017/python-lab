@@ -9,12 +9,18 @@ No network: yf.Search / yf.Ticker are faked; db.* is stubbed.
 import pandas as pd
 import pytest
 
-from stock_analyzer import bundle_loader
+from stock_analyzer import bundle_loader, llm
 from stock_analyzer import news_feed as nf
 from stock_analyzer.constants import NEWS_MAX_AGE_DAYS, NEWS_SEARCH_FETCH_COUNT
 from stock_analyzer.data import curate_news_items, _parse_news_item
 from stock_analyzer.providers import yfinance_provider as yp
 from stock_analyzer.sentiment import analyze_news
+
+# A cached score row written by today's scorer carries the score code default's
+# model + effort (sentiment_cache.row_matches); a row with no model is the legacy
+# Haiku 4.5 shape and is a miss for the code default.
+_D = llm.code_default_setting(llm.ROLE_SCORE)
+_SCORE_ROW = {"model": _D.model, "effort": _D.effort}
 
 pytestmark = pytest.mark.fast
 
@@ -373,7 +379,7 @@ def test_nonempty_rescore_is_saved(loader, monkeypatch):
 
 
 def test_cached_empty_row_with_live_headlines_is_a_miss(loader, monkeypatch):
-    _Db.reset(cache_row={"headlines": [], "avg_sent": 0.0})
+    _Db.reset(cache_row={"headlines": [], "avg_sent": 0.0, **_SCORE_ROW})
     monkeypatch.setattr(loader, "fetch_ticker_bundle", lambda t, p: _bundle([_item(ts=NOW)]))
     calls = []
 
@@ -387,7 +393,7 @@ def test_cached_empty_row_with_live_headlines_is_a_miss(loader, monkeypatch):
 
 
 def test_cached_empty_row_with_no_live_headlines_is_a_hit(loader, monkeypatch):
-    _Db.reset(cache_row={"headlines": [], "avg_sent": 0.0})
+    _Db.reset(cache_row={"headlines": [], "avg_sent": 0.0, **_SCORE_ROW})
     monkeypatch.setattr(loader, "fetch_ticker_bundle", lambda t, p: _bundle([]))
     _patch_llm(monkeypatch, lambda *a, **k: pytest.fail("must not rescore"))
     out = loader.load_bundle("ACME")
@@ -395,7 +401,7 @@ def test_cached_empty_row_with_no_live_headlines_is_a_hit(loader, monkeypatch):
 
 
 def test_cached_nonempty_row_is_a_hit(loader, monkeypatch):
-    row = {"headlines": [{"headline": "h", "score": 0.1}], "avg_sent": 0.1}
+    row = {"headlines": [{"headline": "h", "score": 0.1}], "avg_sent": 0.1, **_SCORE_ROW}
     _Db.reset(cache_row=row)
     monkeypatch.setattr(loader, "fetch_ticker_bundle", lambda t, p: _bundle([_item(ts=NOW)]))
     _patch_llm(monkeypatch, lambda *a, **k: pytest.fail("must not rescore"))

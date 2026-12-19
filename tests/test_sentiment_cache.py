@@ -13,7 +13,8 @@ from stock_analyzer import sentiment_cache as sc
 
 H45 = llm.HAIKU_4_5
 H55 = "claude-haiku-5-5"
-DEFAULT = llm.RoleSetting(model=llm.CODE_DEFAULTS[llm.ROLE_SCORE])
+DEFAULT = llm.code_default_setting(llm.ROLE_SCORE)   # (Haiku 5.5, "low") since 2026-12-19
+LEGACY = llm.RoleSetting(model=sc.LEGACY_CACHE_MODEL)
 
 
 # ---- row_matches ----
@@ -21,10 +22,13 @@ def test_legacy_model_is_haiku_4_5_not_the_code_default_alias():
     assert sc.LEGACY_CACHE_MODEL == H45
 
 
-def test_null_row_hits_the_code_default_entry():
-    assert llm.CODE_DEFAULTS[llm.ROLE_SCORE] == H45   # the premise: today's behaviour
+def test_null_row_hits_the_legacy_entry_and_misses_the_code_default():
+    # A NULL-model row is Haiku 4.5 / no effort; the code default moved to
+    # Haiku 5.5 / low on 2026-12-19 (LEGACY_CACHE_MODEL deliberately did not).
+    assert llm.CODE_DEFAULTS[llm.ROLE_SCORE] != H45
     for row in ({}, {"model": None, "effort": None}, {"model": "", "effort": ""}):
-        assert sc.row_matches(row, DEFAULT) is True
+        assert sc.row_matches(row, LEGACY) is True
+        assert sc.row_matches(row, DEFAULT) is False
 
 
 def test_null_row_misses_a_haiku_5_5_entry():
@@ -47,14 +51,16 @@ def test_equal_pair_hits():
 
 
 def test_non_dict_row_reads_as_legacy():
-    assert sc.row_matches(None, DEFAULT) is True
+    assert sc.row_matches(None, LEGACY) is True
+    assert sc.row_matches(None, DEFAULT) is False
 
 
 # ---- resolve_score_entry ----
 def test_resolve_no_row_gives_code_default(monkeypatch):
     monkeypatch.setattr(lds, "current_setting", lambda score_date=None: {})
     e = sc.resolve_score_entry("2026-11-10")
-    assert e == DEFAULT and e.effort is None and e.capabilities is None
+    assert e == DEFAULT and e.effort == "low" and e.capabilities is None
+    assert (e.model, e.effort) == (H55, "low")
 
 
 def test_resolve_provider_raising_gives_code_default(monkeypatch):
@@ -78,7 +84,9 @@ def test_resolve_passes_the_date_and_honours_effective_from(monkeypatch):
     monkeypatch.setattr(lds, "current_setting", cur)
     before = sc.resolve_score_entry("2026-11-09")
     after = sc.resolve_score_entry("2026-11-10")
-    assert before == DEFAULT
+    # a stored `prior: None` before effective_from is the origin (Haiku 4.5),
+    # not the code default, which moved to Haiku 5.5 / low on 2026-12-19
+    assert before == LEGACY and before != DEFAULT
     assert (after.model, after.effort) == (H55, "low")
     assert seen == ["2026-11-09", "2026-11-10"]
 
@@ -377,12 +385,27 @@ def env(monkeypatch):
 _ROW = {"headlines": [{"headline": "Acme beats earnings", "score": 0.1}], "avg_sent": 0.1}
 
 
-def test_null_row_is_a_hit_with_no_decision_row(env):
+def test_null_row_is_a_hit_for_a_legacy_entry(env):
+    env["entry"] = LEGACY
     _Db.reset(cache_row=dict(_ROW, model=None, effort=None, served_model=None))
     out = bundle_loader.load_bundle("ACME")
     assert env["rescore"] == [] and _Db.saved == []
     assert out["headlines"] == _ROW["headlines"]
     assert len(env["resolve"]) == 1
+
+
+def test_row_made_by_the_code_default_is_a_hit_with_no_decision_row(env):
+    # no re-score on a fallback: a row stored under the pair the code default now is
+    _Db.reset(cache_row=dict(_ROW, model=H55, effort="low", served_model=None))
+    out = bundle_loader.load_bundle("ACME")
+    assert env["rescore"] == [] and _Db.saved == []
+    assert out["headlines"] == _ROW["headlines"]
+
+
+def test_null_row_is_a_miss_for_the_code_default_entry(env):
+    _Db.reset(cache_row=dict(_ROW, model=None, effort=None, served_model=None))
+    bundle_loader.load_bundle("ACME")
+    assert len(env["rescore"]) == 1
 
 
 def test_other_model_row_is_a_miss_rescored_and_overwritten(env):
@@ -405,16 +428,16 @@ def test_one_entry_flows_to_compare_call_and_save(env):
     assert (kw["model"], kw["effort"]) == (env["alt"].model, env["alt"].effort)
 
 
-def test_miss_with_code_default_passes_the_entry_and_saves_legacy_pair(env):
+def test_miss_with_code_default_passes_the_entry_and_saves_its_pair(env):
     _Db.reset(cache_row=None)
     bundle_loader.load_bundle("ACME")
     assert env["rescore"][0]["setting"] == {llm.ROLE_SCORE: DEFAULT}
     (args, kw), = _Db.saved
-    assert (kw["model"], kw["effort"]) == (H45, None)
+    assert (kw["model"], kw["effort"]) == (H55, "low")
 
 
 def test_code_default_entry_builds_the_same_request_as_no_setting():
-    """HEAD-equivalence: RoleSetting(CODE_DEFAULTS model) builds HEAD's request."""
+    """The code-default entry builds the same request as no setting at all."""
     def req(setting):
         seen = {}
 
@@ -434,7 +457,8 @@ def test_code_default_entry_builds_the_same_request_as_no_setting():
 
     with_entry = req({llm.ROLE_SCORE: DEFAULT})
     assert with_entry and with_entry == req({})
-    assert with_entry["model"] == H45
+    assert with_entry["model"] == H55
+    assert with_entry["output_config"] == {"effort": "low"}
 
 
 def _names(node):

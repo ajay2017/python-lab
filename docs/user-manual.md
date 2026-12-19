@@ -321,10 +321,10 @@ Emails delivered via Resend with per-ET-day idempotency + DST safety (F-143/F-14
 Advisory-only LLM surfaces (`architecture.md §12`), each with a hard boundary: **it never tunes a gate or originates a call.** Tiered by cost:
 
 - **Haiku (fast track):** scoring — sentiment rescore (Phase 2b), thesis-red-team counter-evidence (F-196).
-- **Extract role:** Ideas Inbox fact extraction (F-154) and the pre-earnings playbook run on the `extract` role (code default Sonnet 4.6 in `llm.py`; switchable below).
+- **Extract role:** Ideas Inbox fact extraction (F-154) and the pre-earnings playbook run on the `extract` role (Sonnet 5.5 in ⚙️ App Settings and as the code default; switchable below).
 - **Claude (deep track):** reflection & narrative — thesis authoring/review (F-5/F-151), weekly debrief (F-152), monthly report (F-153), Portfolio Q&A (F-225, retrospective — narrates history, never a live session reader), multi-agent debate (F-197).
 
-Every Claude call names a role and goes through `stock_analyzer/llm.py`; the model per role is a code default, except `fast` / `deep` / `extract`, which ⚙️ App Settings → 🤖 AI models can switch after a passing test (F-313). Per-request timeout `LLM_REQUEST_TIMEOUT_SEC` (=30s); a timeout just yields the offline/None fallback. Monthly report suppresses narration below `MONTHLY_REPORT_MIN_GRADED` (=5) matured entries rather than commenting on 1–2 data points.
+Every Claude call names a role and goes through `stock_analyzer/llm.py`; ⚙️ App Settings → 🤖 AI models picks the model per role: `fast` / `deep` / `extract` after a passing test (F-313), and the decision roles `score` / `filter` / `extract_trigger` only after a stored passing eval (F-316); `extract_strong` stays in code. The code default in `llm.py` is the safety net when the saved row can't be used; since 2026-12-19 it equals what production runs (Haiku 5.5 / Sonnet 5.5, with score at low effort and extract_trigger at medium), except `filter` (Haiku 4.5, its 5.5 evals failed) and `extract_strong` (Opus 4.8). Per-request timeout `LLM_REQUEST_TIMEOUT_SEC` (=30s); a timeout just yields the offline/None fallback. Monthly report suppresses narration below `MONTHLY_REPORT_MIN_GRADED` (=5) matured entries rather than commenting on 1–2 data points.
 
 ## II.11 Persistence (database) & deployment
 

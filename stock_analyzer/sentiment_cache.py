@@ -18,7 +18,8 @@ def score_date_today() -> str:
 
 # The model every row with a NULL ``model`` column was made by: those rows predate
 # the provenance columns, when the score role was pinned to Haiku 4.5. It is NOT
-# ``llm.CODE_DEFAULTS["score"]``, which a later reviewed commit will move.
+# ``llm.CODE_DEFAULTS["score"]``, which moved to Haiku 5.5 / low on 2026-12-19;
+# this constant deliberately stays Haiku 4.5.
 LEGACY_CACHE_MODEL = llm.HAIKU_4_5
 
 

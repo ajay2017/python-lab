@@ -28,6 +28,7 @@ from stock_analyzer.constants import (
     LLM_EVAL_MAX_AGE_DAYS,
     LLM_EVAL_SCORE_MAX_CUMULATIVE_SHIFT_PTS,
     LLM_REQUEST_TIMEOUT_SEC,
+    LLM_SCORE_CODE_DEFAULT_SHIFT_PTS,
     THESIS_REVIEW_MAX_TOKENS,
 )
 
@@ -875,7 +876,8 @@ def can_save_decision(role, entry, last_test, eval_row, current_score_entry,
         # Any Save would rewrite the row from an empty base, silently dropping the
         # other roles' entries and score's running drift total: Reset only.
         return False, ("the saved decision-role row is invalid; Reset score first "
-                       "(its running drift total then restarts at 0), then save again")
+                       "(its running drift total then restarts at the code default's total), "
+                       "then save again")
     if _stored_pair(role, current_score_entry) == (model, effort):
         where = ("the saved choice" if isinstance(current_score_entry, dict)
                  else "the code default")
@@ -1006,7 +1008,8 @@ def base_payload_for_decision(status, row) -> tuple[dict | None, list[str]]:
 def can_reset_decision(role, snapshot, now_utc=None) -> tuple[bool, str]:
     """Reset to the code default is offered when the role has a stored entry or
     the stored row is invalid (a reset replaces it). A score entry that is already
-    the code default (no effort, nothing pending) is a no-op and isn't offered."""
+    the code-default (model, effort) pair, with nothing pending, is a no-op and
+    isn't offered."""
     lds = llm_decision_settings
     state = getattr(snapshot, "state", None)
     if state == lds.STATE_INVALID:
@@ -1103,8 +1106,8 @@ def decision_role_view(role, snapshot, now_utc: datetime) -> dict:
         try:
             cum = lds.score_cumulative_for(entry, today)
         except Exception:  # noqa: BLE001
-            cum = 0.0
-        cum = float(cum) if _finite(cum) else 0.0
+            cum = LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
+        cum = float(cum) if _finite(cum) else LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
         after = entry.get("cumulative_shift_pts")
         pend_txt = ""
         if (isinstance(entry.get("effective_from"), str) and today < entry["effective_from"]

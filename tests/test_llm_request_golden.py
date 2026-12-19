@@ -144,6 +144,9 @@ class _FakeClient:
     def __init__(self, rec, ctor_kwargs):
         self.kwargs = ctor_kwargs
         self.messages = _FakeMessages(rec, ctor_kwargs)
+        # A known Sonnet / Opus 5.5 request carries `betas` and goes through
+        # client.beta.messages.create (llm._complete); record it the same way.
+        self.beta = SimpleNamespace(messages=_FakeMessages(rec, ctor_kwargs))
 
 
 # ── cases (one per public entry point) ───────────────────────────────────────

@@ -52,6 +52,7 @@ class _FakeMessages:
 class _FakeClient:
     def __init__(self, response_text=None, raise_exc=None, **kwargs):
         self.messages = _FakeMessages(response_text, raise_exc)
+        self.beta = self  # Sonnet 5.5 (deep) requests go through client.beta.messages
 
 
 def _install_fake_anthropic(response_text=None, raise_exc=None):
@@ -71,6 +72,7 @@ def _install_fake_anthropic_capturing(response_text, captured):
     class _CapturingClient:
         def __init__(self, **kwargs):
             self.messages = _CapturingMessages()
+            self.beta = self
 
     fake_mod = types.ModuleType("anthropic")
     fake_mod.Anthropic = lambda **kwargs: _CapturingClient(**kwargs)
@@ -268,7 +270,7 @@ def test_review_thesis_full_round_trip_intact():
     result = ta.review_thesis("AAPL", "my thesis", {}, api_key="fake-key")
     assert result["status"] == "INTACT"
     assert result["raw"] == "Some supporting prose.\nVerdict: INTACT"
-    assert result["model"] == "claude-sonnet-4-6"
+    assert result["model"] == "claude-sonnet-5-5"
     assert "reviewed_at" in result
 
 
@@ -412,7 +414,7 @@ def test_draft_thesis_full_round_trip():
     _install_fake_anthropic("A candidate thesis. Breaks if margins compress.")
     result = ta.draft_thesis("AAPL", {}, api_key="fake-key")
     assert result["draft"] == "A candidate thesis. Breaks if margins compress."
-    assert result["model"] == "claude-sonnet-4-6"
+    assert result["model"] == "claude-sonnet-5-5"
     assert "generated_at" in result
 
 
@@ -1017,6 +1019,7 @@ def _install_fake_anthropic_no_text_block():
     class _C:
         def __init__(self, **kwargs):
             self.messages = _M()
+            self.beta = self
 
     fake_mod = types.ModuleType("anthropic")
     fake_mod.Anthropic = _C

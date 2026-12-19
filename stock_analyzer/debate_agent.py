@@ -2,8 +2,9 @@
 Multi-Agent Debate — Phase 1 (entry debate from Grow Today).
 
 Runs a structured 4-round Bull vs Bear debate on an entry candidate, then
-issues a Judge verdict. All LLM calls use claude-haiku-4-5-20251001 for cost
-efficiency (~5 Haiku calls per debate run).
+issues a Judge verdict. Every round and the judge run on the `fast` role's
+model (App Settings, else the code default) for cost efficiency (~5 small-model
+calls per debate run).
 
 Design principles (mirrors premortem_advisor.py):
 - No Streamlit imports — pure logic only.

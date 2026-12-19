@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from stock_analyzer import constants as C
 from stock_analyzer import db, llm, llm_decision_settings as lds, llm_settings, reference_data
 
 H45 = llm.HAIKU_4_5
@@ -55,13 +56,17 @@ def test_eval_required_unless_code_default(role):
     assert lds.validate_payload(_payload(**{role: _e()}))            # new model, no eval
     assert lds.validate_payload(_payload(**{role: _e(eval_id=1)}))   # no criteria_version
     assert lds.validate_payload(_payload(**{role: _e(criteria_version=1)}))
-    assert lds.validate_payload(_payload(**{role: _e(model=H45, effort=None)})) == []
+    d = llm.code_default_setting(role)   # filter (Haiku 4.5, None); extract_trigger (Haiku 5.5, medium)
+    assert lds.validate_payload(_payload(**{role: _e(model=d.model, effort=d.effort)})) == []
 
 
 def test_score_eval_required_unless_code_default():
-    p = _payload(score=_e(effective_from="2026-11-10"))
+    # (Haiku 5.5, "low") IS the score code default since 2026-12-19, so any other
+    # effort is a new setting and needs an eval
+    p = _payload(score=_e(effort="medium", effective_from="2026-11-10"))
     assert lds.validate_payload(p)
-    p = _payload(score=_e(model=H45, effort=None, effective_from="2026-11-10"))
+    d = llm.code_default_setting("score")
+    p = _payload(score=_e(model=d.model, effort=d.effort, effective_from="2026-11-10"))
     assert lds.validate_payload(p) == []
 
 
@@ -246,7 +251,7 @@ def test_broken_llm_models_row_does_not_touch_decision_roles(monkeypatch):
     llm_settings.invalidate()
     _snap_for(monkeypatch, "ok", _row(_payload(filter=_evald())))
     assert llm.resolved_with_source("filter") == (NEW, "setting")
-    assert llm.resolved_with_source("fast") == (H45, "code")
+    assert llm.resolved_with_source("fast") == (llm.HAIKU_5_5, "code")
 
 
 def test_llm_models_row_naming_a_decision_role_is_still_invalid():
@@ -316,7 +321,7 @@ def test_decision_role_explicit_model_with_a_failing_provider_means_no_setting(m
 
 def test_provider_exception_means_code_default(monkeypatch):
     monkeypatch.setattr(lds, "current_setting", lambda *a, **k: 1 / 0)
-    assert llm.resolved_with_source("score") == (H45, "code")
+    assert llm.resolved_with_source("score") == (llm.HAIKU_5_5, "code")
 
 
 # ---- helpers for C5 ----
@@ -339,11 +344,14 @@ def test_reset_score_is_date_keyed_and_restarts_the_total_at_the_origin():
     assert e["model"] == llm.CODE_DEFAULTS["score"]
     assert e["effective_from"] == "2026-11-02"
     assert e["prior"] == {"model": NEW, "effort": "low", "capabilities": CAPS}
-    # The code default (Haiku 4.5) IS the drift origin: once the reset applies the
-    # total is 0, and while it is pending today's total (0.4) still resolves.
-    assert e["cumulative_shift_pts"] == 0.0 and e["cumulative_before"] == 0.4
+    # The code default (Haiku 5.5 / low) sits C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
+    # (0.0453, from eval #12) from the Haiku 4.5 drift origin: once the reset
+    # applies the total restarts there, and while it is pending today's total
+    # (0.4) still resolves.
+    assert e["cumulative_shift_pts"] == C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
+    assert e["cumulative_before"] == 0.4
     assert lds.score_cumulative_for(e, "2026-11-01") == 0.4
-    assert lds.score_cumulative_for(e, "2026-11-02") == 0.0
+    assert lds.score_cumulative_for(e, "2026-11-02") == C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
     assert lds.validate_payload(out) == []
     late = lds.reset_role(_payload(score=cur), "score", _utc(23, 56, 0))
     assert late["roles"]["score"]["effective_from"] == "2026-11-03"
@@ -381,7 +389,7 @@ def test_reset_score_without_a_current_entry():
     assert out["roles"]["score"]["prior"] == {
         "model": llm.CODE_DEFAULTS["score"],
         "effort": llm.CODE_DEFAULT_EFFORTS.get("score"), "capabilities": None}
-    assert out["roles"]["score"]["cumulative_shift_pts"] == 0.0
+    assert out["roles"]["score"]["cumulative_shift_pts"] == C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
     assert lds.validate_payload(out) == []
 
 

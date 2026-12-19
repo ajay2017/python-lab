@@ -395,7 +395,7 @@ def test_generate_case_against_valid_response_round_trip():
     result = pa.generate_case_against("AAPL", inputs, api_key="fake-key")
     assert result is not None
     assert len(result["case_against"]) == 3
-    assert result["model"] == "claude-haiku-4-5-20251001"
+    assert result["model"] == "claude-haiku-5-5"
     assert "generated_at" in result
 
 
