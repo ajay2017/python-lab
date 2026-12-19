@@ -1126,6 +1126,12 @@ LLM_EVAL_TRIGGER_MAX_WRONG_PRICE = 0        # fixture cases: price off by more t
 LLM_EVAL_TRIGGER_MAX_MISSES = 1             # fixture cases: a stated trigger not extracted
 LLM_EVAL_TRIGGER_MAX_REAL_DISAGREE = 1      # real trades: other disagreements with the stored trigger
 
+# The cumulative score shift (pts, vs the Haiku 4.5 drift origin
+# `sentiment_cache.LEGACY_CACHE_MODEL`) of the model + effort in
+# `llm.CODE_DEFAULTS["score"]` / `llm.CODE_DEFAULT_EFFORTS["score"]`. Re-measure it
+# whenever that pair moves. Deliberately NOT an LLM_EVAL_* value (no criteria bump).
+LLM_SCORE_CODE_DEFAULT_SHIFT_PTS = 0.0
+
 # ── Pre-Mortem trigger: production in-text price check ───────────────────────
 # (Not an LLM_EVAL_* value: changing it does NOT need an eval criteria bump.)
 # Production's in-text price check (trigger_price_check; owner U1, 2026-11-01): the

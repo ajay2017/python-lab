@@ -166,8 +166,11 @@ def test_score_entry_for_either_side_of_effective_from():
     assert lds.score_entry_for(e, "2026-11-10").model == NEW
     assert lds.score_entry_for(e, "2026-11-11").model == NEW
     assert lds.score_entry_for(e, "2026-11-09") == llm.RoleSetting(H45, None, None)
+    # A1: a missing prior reads as the legacy Haiku 4.5 (never "the code default",
+    # which moves), up to the day before effective_from.
     e2 = lds.canonicalize(_score(effective_from="2026-11-10", prior=None))
-    assert lds.score_entry_for(e2, "2026-11-09") is None
+    assert lds.score_entry_for(e2, "2026-11-09") == llm.RoleSetting(H45, None, None)
+    assert lds.score_entry_for(e2, "2026-11-10").model == NEW
 
 
 def test_score_entry_for_carries_effort_and_capabilities():
@@ -210,7 +213,9 @@ def test_current_setting_with_a_row(monkeypatch):
     assert lds.current_setting("2026-11-10")["score"].model == NEW
     assert lds.current_setting("2026-11-10")["filter"].model == NEW
     before = lds.current_setting("2026-11-09")
-    assert "score" not in before and before["filter"].model == NEW
+    # A1: the None prior before effective_from resolves to Haiku 4.5 explicitly
+    assert before["score"] == llm.RoleSetting(H45, None, None)
+    assert before["filter"].model == NEW
 
 
 def test_invalid_role_entry_is_skipped_with_a_warning(monkeypatch):
@@ -353,10 +358,12 @@ def test_reset_score_with_a_pending_switch_keeps_what_resolves_today():
     assert lds.score_entry_for(e, "2026-11-01").model == x["model"]
     assert lds.score_entry_for(e, "2026-11-02") is not None
     assert lds.score_entry_for(e, "2026-11-02").model == llm.CODE_DEFAULTS["score"]
-    # pending over the code default: nothing to keep
+    # pending over a None prior (legacy Haiku 4.5): the prior is written out
+    # explicitly, never None (A1)
     none_prior = _score(effective_from="2026-11-02", prior=None)
     out2 = lds.reset_role(_payload(score=none_prior), "score", _utc(12, 0, 0))
-    assert out2["roles"]["score"]["prior"] is None
+    assert out2["roles"]["score"]["prior"] == {
+        "model": H45, "effort": None, "capabilities": None}
 
 
 def test_negative_zero_cumulative_shift_hashes_like_zero():
@@ -370,7 +377,10 @@ def test_negative_zero_cumulative_shift_hashes_like_zero():
 
 def test_reset_score_without_a_current_entry():
     out = lds.reset_role(_payload(), "score", _utc(12, 0, 0))
-    assert out["roles"]["score"]["prior"] is None
+    # A1: the prior is the code-default pair written out (never None)
+    assert out["roles"]["score"]["prior"] == {
+        "model": llm.CODE_DEFAULTS["score"],
+        "effort": llm.CODE_DEFAULT_EFFORTS.get("score"), "capabilities": None}
     assert out["roles"]["score"]["cumulative_shift_pts"] == 0.0
     assert lds.validate_payload(out) == []
 

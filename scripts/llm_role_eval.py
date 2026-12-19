@@ -65,7 +65,7 @@ def _current_setting(role: str) -> llm.RoleSetting:
             return rs
     except Exception:  # noqa: BLE001
         pass
-    return llm.resolved_setting(role) or llm.RoleSetting(model=llm.CODE_DEFAULTS[role])
+    return llm.resolved_setting(role) or llm.code_default_setting(role)
 
 
 def _score_cumulative() -> float:

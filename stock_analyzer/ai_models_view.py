@@ -143,9 +143,13 @@ def _decision_extras(role, entry, today) -> tuple[dict, list[str], list[str]]:
         lines.append(line)
     grey: list[str] = []
     # The plan's grey note is for a switch that has TAKEN EFFECT, not one still pending.
-    if entry.get("model") != llm.CODE_DEFAULTS[role] and not pending:
-        grey.append(f"Saved model {entry.get('model')} differs from the code default "
-                    f"{llm.CODE_DEFAULTS[role]}: code default not yet moved to match")
+    default = llm.code_default_setting(role)
+    saved_effort = entry.get("effort") or None
+    if (entry.get("model"), saved_effort) != (default.model, default.effort) and not pending:
+        grey.append(f"{role}: Saved model {entry.get('model')}"
+                    f"{' / ' + saved_effort if saved_effort else ''} differs from the "
+                    f"code-default fallback {default.model}"
+                    f"{' / ' + default.effort if default.effort else ''}")
     return ({"eval_id": eval_id, "criteria_version": crit, "pending": pending,
              "cumulative_shift_pts": cum}, lines, grey)
 

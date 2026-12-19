@@ -25,9 +25,9 @@ LEGACY_CACHE_MODEL = llm.HAIKU_4_5
 def resolve_score_entry(score_date: str) -> llm.RoleSetting:
     """The ONE score setting a bundle uses for ``score_date``: the cache compare,
     the LLM call and the cache write all take this same entry. The saved
-    ``llm_models_decision`` entry for that date, else the code default (effort
-    None, capabilities None). Never raises."""
-    default = llm.RoleSetting(model=llm.CODE_DEFAULTS[llm.ROLE_SCORE])
+    ``llm_models_decision`` entry for that date, else the code default (its
+    code-default effort, capabilities None). Never raises."""
+    default = llm.code_default_setting(llm.ROLE_SCORE)
     try:
         from stock_analyzer import llm_decision_settings
         entry = llm_decision_settings.current_setting(score_date=score_date).get(

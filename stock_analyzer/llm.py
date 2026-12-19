@@ -79,6 +79,19 @@ CODE_DEFAULTS = types.MappingProxyType({
     ROLE_EXTRACT: SONNET_4_6,
     ROLE_EXTRACT_STRONG: OPUS_4_8,
 })
+# The effort each code default was evaluated / tested at; a role absent here
+# (None) sends no effort field beyond the profile default. A legacy or opus-4x
+# default must stay None (those profiles never send effort).
+CODE_DEFAULT_EFFORTS = types.MappingProxyType({})
+
+
+def code_default_setting(role: str) -> RoleSetting:
+    """The code default for ``role`` as a ``RoleSetting`` (model + its
+    code-default effort, capabilities None). Unknown role raises ValueError (a
+    programming error, like ``resolve_model_with_source``)."""
+    if role not in ROLES:
+        raise ValueError(f"unknown LLM role: {role!r}")
+    return RoleSetting(CODE_DEFAULTS[role], CODE_DEFAULT_EFFORTS.get(role))
 
 # --- Profiles --------------------------------------------------------------
 PROFILE_LEGACY = "legacy-sampling"
@@ -494,14 +507,19 @@ def _complete(role, *, api_key, messages, max_tokens, system, model,
         entry = None
         if source == SOURCE_SETTING:
             entry = setting[role]
-        elif (source == SOURCE_EXPLICIT and role in DECISION_ROLES
-                and isinstance(setting, Mapping)):
+        elif source == SOURCE_CODE:
+            entry = code_default_setting(role)
+        elif source == SOURCE_EXPLICIT and role in DECISION_ROLES:
             # An explicit model that equals the saved decision setting IS that
             # setting (resolve_model_with_source refuses any other), so it runs
             # with the entry's effort and capabilities, not the bare defaults.
-            cand = setting.get(role)
+            cand = setting.get(role) if isinstance(setting, Mapping) else None
             if isinstance(cand, RoleSetting) and cand.model == resolved:
                 entry = cand
+            elif (not (isinstance(cand, RoleSetting) and _claude_id(cand.model))
+                    and resolved == CODE_DEFAULTS[role]):
+                # No saved entry: the explicit model IS the code default.
+                entry = code_default_setting(role)
         if entry is not None:
             effort, capabilities = entry.effort, entry.capabilities
         request = build_request(role, resolved, max_tokens=max_tokens,

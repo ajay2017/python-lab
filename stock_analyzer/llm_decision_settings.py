@@ -35,6 +35,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
+from stock_analyzer import constants as C
 from stock_analyzer import llm, llm_settings, reference_data, sentiment_cache
 
 TABLE_NAME = "llm_models_decision"
@@ -133,8 +134,14 @@ def validate_role_entry(role, entry) -> list[str]:
     errors.extend(_base_errors(entry))
 
     model = entry.get("model")
+    default_effort = llm.CODE_DEFAULT_EFFORTS.get(role)
+    # The reviewed default is a (model, effort) pair: the default model at
+    # another effort is a different setting and needs an eval.
     at_default = (isinstance(model, str)
-                  and model.strip() == llm.CODE_DEFAULTS[role])
+                  and model.strip() == llm.CODE_DEFAULTS[role]
+                  and (entry.get("effort") or None) == default_effort)
+    default_label = llm.CODE_DEFAULTS[role] + (
+        f" / {default_effort}" if default_effort else "")
     for key, ok in (("eval_id", lambda v: _is_int(v, 1)),
                     ("criteria_version", lambda v: _is_int(v, 1))):
         if key in entry and entry[key] is not None:
@@ -142,7 +149,7 @@ def validate_role_entry(role, entry) -> list[str]:
                 errors.append(f"{key} must be a positive int")
         elif not at_default:
             errors.append(f"{key} is required unless the model is the code "
-                          f"default ({llm.CODE_DEFAULTS[role]})")
+                          f"default ({default_label})")
 
     if role == llm.ROLE_SCORE:
         if not _valid_date(entry.get("effective_from")):
@@ -228,13 +235,18 @@ def _to_setting(e: dict) -> llm.RoleSetting:
                            types.MappingProxyType(dict(caps)) if caps else None)
 
 
-def score_entry_for(entry: dict, score_date: str) -> llm.RoleSetting | None:
+def score_entry_for(entry: dict, score_date: str) -> llm.RoleSetting:
     """The score setting for ``score_date``: the entry from its
-    ``effective_from``, else ``prior``, else None (the code default)."""
+    ``effective_from``, else ``prior``. A missing prior reads as
+    ``sentiment_cache.LEGACY_CACHE_MODEL`` (Haiku 4.5, no effort): every entry
+    saved with ``prior: None`` was written while the code default was that model,
+    so it must not follow the code default when that moves."""
     if score_date >= entry["effective_from"]:
         return _to_setting(entry)
     prior = entry.get("prior")
-    return _to_setting(prior) if isinstance(prior, dict) else None
+    if isinstance(prior, dict):
+        return _to_setting(prior)
+    return llm.RoleSetting(sentiment_cache.LEGACY_CACHE_MODEL)
 
 
 def _finite_float(v, default: float = 0.0) -> float:
@@ -244,11 +256,12 @@ def _finite_float(v, default: float = 0.0) -> float:
 
 def score_cumulative_for(entry, score_date: str) -> float:
     """The cumulative score shift (pts) of the model that resolves on
-    ``score_date``: 0.0 with no entry; ``cumulative_shift_pts`` from the entry's
+    ``score_date``: ``C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS`` with no entry (the code
+    default's own total); ``cumulative_shift_pts`` from the entry's
     ``effective_from``; before it, ``cumulative_before`` (the total of the model
     that resolved when the entry was saved), else ``cumulative_shift_pts``."""
     if not isinstance(entry, Mapping):
-        return 0.0
+        return C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS
     cum = _finite_float(entry.get("cumulative_shift_pts"))
     if score_date >= str(entry.get("effective_from")):
         return cum
@@ -326,31 +339,33 @@ def apply_role(payload, role, entry) -> dict:
 
 def reset_role(payload, role, now_utc: datetime) -> dict:
     """Back to the code default. filter / extract_trigger: the entry is removed.
-    score: date-keyed, so a new entry at ``CODE_DEFAULTS["score"]`` that takes
-    effect from ``score_effective_from(now_utc)``. Its ``prior`` is the model that
-    resolves TODAY (``score_entry_for(current, <UTC date of now_utc>)``; None = the
-    code default), never a pending not-yet-effective entry, so a reset can't start a
-    pending model early. ``cumulative_before`` is ``score_cumulative_for(current,
-    today)``, the total of what resolves today (correct while the reset is pending).
-    ``cumulative_shift_pts`` (the total once the reset applies) is 0.0 when the code
-    default IS the drift origin (``sentiment_cache.LEGACY_CACHE_MODEL``, Haiku 4.5,
-    which every total is measured from), else that same carried total.
-    TODO(C8): once CODE_DEFAULTS["score"] moves off the drift origin, a reset needs
-    the moved default's own total (e.g. a reviewed constant) instead of the carry."""
+    score: date-keyed, so a new entry at the code default (``CODE_DEFAULTS["score"]``
+    and its ``CODE_DEFAULT_EFFORTS`` effort) that takes effect from
+    ``score_effective_from(now_utc)``. Its ``prior`` is ALWAYS written explicitly:
+    the setting that resolves TODAY (``score_entry_for(current, <UTC date of
+    now_utc>)``), never a pending not-yet-effective entry, so a reset can't start a
+    pending model early; with no (or a malformed) current entry it is the code-default
+    pair. Never None: a None prior reads as the legacy Haiku 4.5, not as the code
+    default. ``cumulative_before`` is ``score_cumulative_for(current, today)``, the
+    total of what resolves today (correct while the reset is pending), and
+    ``cumulative_shift_pts`` (the total once the reset applies) is the code default's
+    own total, ``C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS``."""
     roles = _roles_copy(payload)
     if role != llm.ROLE_SCORE:
         roles.pop(role, None)
         return {"version": PAYLOAD_VERSION, "roles": roles}
     current = roles.get(role)
+    default = llm.code_default_setting(llm.ROLE_SCORE)
     entry = {
-        "model": llm.CODE_DEFAULTS[llm.ROLE_SCORE],
-        "effort": None,
+        "model": default.model,
+        "effort": default.effort,
         "capabilities": None,
         "checked_at": None,
         "effective_from": score_effective_from(now_utc),
-        "prior": None,
-        "cumulative_shift_pts": 0.0,
-        "cumulative_before": 0.0,
+        "prior": {"model": default.model, "effort": default.effort,
+                  "capabilities": None},
+        "cumulative_shift_pts": C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS,
+        "cumulative_before": C.LLM_SCORE_CODE_DEFAULT_SHIFT_PTS,
     }
     if isinstance(current, dict):
         # prior = what the current entry resolves to TODAY (UTC, the
@@ -366,13 +381,9 @@ def reset_role(payload, role, now_utc: datetime) -> dict:
                 "model": rs.model, "effort": rs.effort,
                 "capabilities": dict(rs.capabilities) if rs.capabilities else None}
         try:
-            cum = score_cumulative_for(current, today) + 0.0
+            entry["cumulative_before"] = score_cumulative_for(current, today) + 0.0
         except Exception:  # noqa: BLE001
-            cum = 0.0
-        entry["cumulative_before"] = cum
-        entry["cumulative_shift_pts"] = (
-            0.0 if llm.CODE_DEFAULTS[llm.ROLE_SCORE] == sentiment_cache.LEGACY_CACHE_MODEL
-            else cum)
+            pass   # keeps the constant
     roles[role] = entry
     return {"version": PAYLOAD_VERSION, "roles": roles}
 
@@ -488,7 +499,7 @@ def resolution_summary() -> str:
                 prior = entry.get("prior")
                 prior_model = prior.get("model") if isinstance(prior, Mapping) else None
                 detail += (f", from {entry.get('effective_from')}"
-                           f", prior {prior_model or llm.CODE_DEFAULTS[role]}")
+                           f", prior {prior_model or sentiment_cache.LEGACY_CACHE_MODEL}")
             parts.append(f"{role}={model} ({detail})")
         state = snap.state + (" (stale)" if snap.stale else "")
         return " · ".join(parts) + f" · decision_settings={state}"

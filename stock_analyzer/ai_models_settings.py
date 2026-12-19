@@ -19,7 +19,8 @@ import time
 import types
 from datetime import datetime, timedelta, timezone
 
-from stock_analyzer import llm, llm_decision_settings, llm_settings, market_time
+from stock_analyzer import (
+    llm, llm_decision_settings, llm_settings, market_time, sentiment_cache)
 from stock_analyzer.constants import (
     ANALYST_EXTRACT_MAX_TOKENS,
     ANALYST_EXTRACT_TIMEOUT_SEC,
@@ -809,7 +810,14 @@ def decide_decision_candidate(role, model, effort, capabilities, retrieve_error,
 def _stored_pair(role, current):
     if isinstance(current, dict) and current.get("model"):
         return current.get("model"), current.get("effort") or None
-    return llm.CODE_DEFAULTS[role], None
+    return _code_default_pair(role)
+
+
+def _code_default_pair(role):
+    """(model, effort-or-None) of the code default: what a role runs on with no
+    saved entry."""
+    d = llm.code_default_setting(role)
+    return d.model, d.effort or None
 
 
 def _finite(v) -> bool:
@@ -838,7 +846,7 @@ def _resolved_today_pair(role, stored, today):
             rs = None
         if rs is not None:
             return rs.model, rs.effort or None
-        return llm.CODE_DEFAULTS[role], None
+        return _code_default_pair(role)
     return _stored_pair(role, stored)
 
 
@@ -954,13 +962,14 @@ def build_decision_entry(role, entry, eval_row, current_entry,
         parts = _cumulative_parts(current_entry, eval_row, now.date().isoformat())
         if parts is None:
             raise ValueError("the eval has no mean_shift_net")
-        prior = None
+        # Always an explicit prior (never None): no current entry means the code
+        # default resolved today, written out as its pair.
+        rs = llm.code_default_setting(role)
         if isinstance(current_entry, dict):
             rs = llm_decision_settings.score_entry_for(
                 current_entry, now.date().isoformat())
-            if rs is not None:
-                prior = {"model": rs.model, "effort": rs.effort,
-                         "capabilities": dict(rs.capabilities) if rs.capabilities else None}
+        prior = {"model": rs.model, "effort": rs.effort,
+                 "capabilities": dict(rs.capabilities) if rs.capabilities else None}
         out["effective_from"] = llm_decision_settings.score_effective_from(now)
         out["prior"] = prior
         out["cumulative_before"] = round(parts[0], 4) + 0.0
@@ -1008,7 +1017,7 @@ def can_reset_decision(role, snapshot, now_utc=None) -> tuple[bool, str]:
             e = entries[role]
             now = _as_utc(now_utc) or utc_now()
             pending = now.date().isoformat() < str(e.get("effective_from"))
-            if (e.get("model") == llm.CODE_DEFAULTS[role] and not e.get("effort")
+            if ((e.get("model"), e.get("effort") or None) == _code_default_pair(role)
                     and not pending):
                 return False, "score already runs on the code default"
         return True, ""
@@ -1066,8 +1075,9 @@ def decision_role_view(role, snapshot, now_utc: datetime) -> dict:
     if isinstance(entry, dict):
         rs = (lds.score_entry_for(entry, today) if role == llm.ROLE_SCORE
               else lds._to_setting(entry))
-    model = rs.model if rs else llm.CODE_DEFAULTS[role]
-    effort = rs.effort if rs else None
+    default = llm.code_default_setting(role)
+    model = rs.model if rs else default.model
+    effort = rs.effort if rs else default.effort
     out = {
         "role": role, "model": model, "effort": effort,
         "source": llm.SOURCE_SETTING if rs else llm.SOURCE_CODE,
@@ -1089,7 +1099,7 @@ def decision_role_view(role, snapshot, now_utc: datetime) -> dict:
         out["prior_line"] = "Prior model: " + (
             f"{prior.get('model')} ({_effort_text(prior.get('effort'))})"
             if isinstance(prior, dict) else
-            f"code default ({llm.CODE_DEFAULTS[role]})")
+            f"{sentiment_cache.LEGACY_CACHE_MODEL} (the code default when it was saved)")
         try:
             cum = lds.score_cumulative_for(entry, today)
         except Exception:  # noqa: BLE001

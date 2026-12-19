@@ -373,7 +373,10 @@ def test_score_entry_cumulative_never_negative_zero():
 
 def test_score_prior_is_what_resolves_today_not_a_pending_entry():
     e = _entry()
-    assert ams.build_decision_entry("score", e, _eval(e), None, NOW)["prior"] is None
+    # A1: no current entry -> the code-default pair, written out (never None)
+    assert ams.build_decision_entry("score", e, _eval(e), None, NOW)["prior"] == {
+        "model": llm.CODE_DEFAULTS["score"],
+        "effort": llm.CODE_DEFAULT_EFFORTS.get("score"), "capabilities": None}
     effective = _cur(effective_from="2026-11-10")            # in effect on 11-20
     prior = ams.build_decision_entry("score", e, _eval(e), effective, NOW)["prior"]
     assert prior == {"model": "claude-sonnet-5-5", "effort": None, "capabilities": CAPS}
@@ -381,7 +384,9 @@ def test_score_prior_is_what_resolves_today_not_a_pending_entry():
     pending = _cur(effective_from="2026-11-25", prior=old)   # not yet effective
     assert ams.build_decision_entry("score", e, _eval(e), pending, NOW)["prior"] == old
     pending_noprior = _cur(effective_from="2026-11-25", prior=None)
-    assert ams.build_decision_entry("score", e, _eval(e), pending_noprior, NOW)["prior"] is None
+    # A1: a pending entry with a None prior resolves to the legacy Haiku 4.5, written out
+    assert ams.build_decision_entry("score", e, _eval(e), pending_noprior, NOW)["prior"] == {
+        "model": llm.HAIKU_4_5, "effort": None, "capabilities": None}
 
 
 def test_score_entry_without_a_measured_shift_raises():
@@ -513,7 +518,9 @@ def test_decision_role_view_defaults_and_score_dates():
     assert "+0.30 pts" in v["cumulative_line"]
     before = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)
     v = ams.decision_role_view("score", snap, before)
-    assert v["model"] == llm.CODE_DEFAULTS["score"] and v["source"] == llm.SOURCE_CODE
+    # A1: the None prior resolves to the legacy Haiku 4.5 through the saved entry
+    # (source "setting", it was "code" before A1)
+    assert v["model"] == llm.HAIKU_4_5 and v["source"] == llm.SOURCE_SETTING
     assert v["effective_line"].startswith("Pending: claude-sonnet-5-5 (no explicit effort) applies")
     snap_e = _snap({"version": 1, "roles": {"score": _cur(effort="low", effective_from="2026-11-10")}})
     v = ams.decision_role_view("score", snap_e, before)

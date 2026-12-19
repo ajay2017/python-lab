@@ -279,11 +279,14 @@ def test_score_pending_switch_shows_today_prior_and_the_effective_date():
     assert "pts after the pending switch" in r["detail"]
 
 
-def test_score_without_prior_before_effective_date_is_the_code_default():
+def test_score_without_prior_before_effective_date_is_the_legacy_model():
+    # A1: a None prior reads as the legacy Haiku 4.5 (LEGACY_CACHE_MODEL), resolved
+    # through the saved entry, so it keeps meaning Haiku 4.5 when the code default
+    # moves (it was labelled "code default" before A1).
     d = _dsnap({"score": _score_entry()})
     r = _row(v.build_rows(_snap(), env={}, decision_snapshot=d, today="2026-11-09"),
              "score")
-    assert r["model"] == llm.CODE_DEFAULTS["score"] and r["source_label"] == "code default"
+    assert r["model"] == llm.HAIKU_4_5 and r["source_label"] == "App Settings"
     assert r["pending"] is not None
 
 
@@ -296,10 +299,13 @@ def test_score_effective_from_boundary_day_is_the_new_model():
 
 
 def test_grey_note_when_saved_model_differs_from_the_code_default():
+    # A1: the note compares the (model, effort) pair, so the default model with its
+    # code-default effort (None today) is no difference.
     d = _dsnap({"filter": _entry(), "extract_trigger": _entry(
-        model=llm.CODE_DEFAULTS["extract_trigger"], eval_id=None, criteria_version=None)})
+        model=llm.CODE_DEFAULTS["extract_trigger"], effort=None,
+        eval_id=None, criteria_version=None)})
     rows = v.build_rows(_snap(), env={}, decision_snapshot=d)
-    assert any("code default not yet moved to match" in n
+    assert any("differs from the code-default fallback" in n
                for n in _row(rows, "filter")["grey_notes"])
     assert _row(rows, "extract_trigger")["grey_notes"] == []
     assert _row(rows, "extract_trigger")["detail"].startswith("No eval behind")
