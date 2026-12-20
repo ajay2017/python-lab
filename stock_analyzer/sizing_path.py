@@ -280,6 +280,7 @@ _PAUSE_BUCKETS = (
     "entry_held_adds",
     "room_blocked_adds",
     "beta_blocked_adds",   # G-06 (beta-gate C2): reads the item's own `reason` sentence
+    "group_held_adds",     # G-39g (ClusterWeightUncapped C2a): reads the item's own `reason`
 )
 
 _UNKNOWN_REASON = "Grow Today's add call for today isn't available — open 🏠 Home to build it."

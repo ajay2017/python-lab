@@ -92,6 +92,12 @@ _BUCKET_LANES: dict[str, str] = {
     # a pacing / flat-day hold is not a would-have-been call (pinned in the tests).
     "trend_held_picks":          "new_pick",
     "trend_held_adds":           "add_winner",
+    # G-39g (ClusterWeightUncapped C2a, 2026-12-20): the correlated-group cap on Grow Today.
+    # `group_cap.apply_to_grow` moves a held pick / add into these two buckets with gate_id
+    # "G-39g" ONLY for a firm hold (a no-decision / unread hold carries None: skipped above).
+    # `group_held_other` (overflow names) is deliberately NOT listed: not a would-have-been call.
+    "group_held_picks":          "new_pick",
+    "group_held_adds":           "add_winner",
 }
 
 # Readout-definitions batch 2 (G06LaneMerged, 2026-11-28): Grow Today's beta holds
@@ -103,6 +109,8 @@ _BUCKET_GATE_ID: dict[str, str] = {
     "beta_blocked_adds":  "G-06g",
     "trend_held_picks":   "G-37g",
     "trend_held_adds":    "G-37g",
+    "group_held_picks":   "G-39g",
+    "group_held_adds":    "G-39g",
 }
 
 # `entry_hold.check` values of a Grow Today hold that is a FINAL PASS over a fully
@@ -265,6 +273,10 @@ _WATCHLIST_KIND: dict[str, str] = {
     # Entry-holds Batch A1 (2026-11-30): the S&P 500 trend hold, written ONLY when the
     # trend is the sole hold on the card (watchlist_advisor._hold_suppression_kind).
     "entry_trend": "G-37",
+    # ClusterWeightUncapped C2a (2026-12-20): the correlated-group cap on the Watchlist (inert
+    # until C2b sends kind "group"). "group_unmeasured" / "group_unread" are deliberately NOT
+    # here: a no-decision / couldn't-run hold writes no row.
+    "group": "G-39",
 }
 
 # Short, fixed reason text per suppression_kind — the watchlist card itself
@@ -277,6 +289,7 @@ _WATCHLIST_REASON: dict[str, str] = {
     "entry_macro": "Imminent HIGH macro event in the sector — Watchlist ENTER_NOW held today.",
     "entry_tone":  "Bear-day market tone — Watchlist ENTER_NOW deferred today.",
     "entry_trend": "S&P 500 trend Weakening or Falling — Watchlist ENTER_NOW held today.",
+    "group": "Correlated group at or above the group cap — ENTER_NOW downgraded to NEAR_ENTRY.",
 }
 
 # Action each ledgered kind rides on: the three fit gates downgrade to

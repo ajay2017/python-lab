@@ -1092,6 +1092,11 @@ _APP_ONLY_BRIEF_KWARGS = {
     # only words the Act Today stop-breach card; the cron emails only new_picks, so it
     # cannot change the email.
     "now_et",
+    # ClusterWeightUncapped C2a (2026-12-20): the correlated-group read. NOT "cannot change the
+    # email": it can (a pick the app holds for its group would still be emailed). The cron is
+    # wired in C3 (docs/plans/cluster-weight-b-c.md), which removes this entry; until then the
+    # cron call must NOT pass it (pinned in tests/test_group_cap_c2a.py).
+    "group_read",
     # F-226 personalized-discovery badge (personalized_match); display only.
     "winner_profile",
     # Disclosure-only (news-feed-restore 3b): adds a `news_feed_disclosure` key

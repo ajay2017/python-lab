@@ -208,6 +208,19 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "a day's new buys, so a stale count can show a size the budget "
                "no longer has room for",
     },
+    # Added with ClusterWeightUncapped C2a (2026-12-20): Home's correlated-group read (which
+    # holdings move together, each group's weight, the holdings it could not measure) with the
+    # ET day and portfolio epoch it describes. GATE tier: it holds buys and adds into a group at
+    # or above GROUP_CEILING; a stale read would clear a buy the cap holds (or hold one it
+    # clears). Consumers read it through get_or_offline, decide from it only when its day is
+    # today and its epoch current, and otherwise hold with the "Home not loaded" reason. None =
+    # Home's read failed (never {}). Home is the producer, so the expiry pops it
+    # (home_currency.expiry_keys) rather than the key checking its own day.
+    "_group_cap_cache": {
+        "producer": "home", "tier": TIER_GATE,
+        "why": "Home's correlated-group read; holds a buy or add into a group at or above the "
+               "group cap, so a stale read can clear a buy the cap holds",
+    },
     # Added with the dock's other-page Notices line (C1b): what 🏠 Home's last
     # finished build said about Act Today and the Needs-a-look line, read by the
     # bottom dock on every other page. DECISION tier: it tells the owner whether
@@ -492,6 +505,7 @@ _DIMENSION_LABELS = {
     "_mirror_overhangs": "Investor Mirror",
     "_pi_factor_tilt_cache": "factor exposure",
     "_new_position_budget_cache": "today's new-position budget",
+    "_group_cap_cache": "correlated-group cap",
     "_wl_budget_plan_cache": "Watchlist share counts",
     "_wl_held_cache": "Watchlist held-today list",
     "_home_dock_digest": "Home's Act Today line",
@@ -590,7 +604,9 @@ SURFACE_KEYS: dict[str, tuple] = {
     "macro": (),
     "an":    ("_port_risk_cache",
               "_reduce_calls", "_new_position_budget_cache", "_wl_budget_plan_cache",
-              "_home_synth_cache"),
+              "_home_synth_cache",
+              # ClusterWeightUncapped C2a: the group read Analysis will hold a buy from (C2b)
+              "_group_cap_cache"),
     # `_judgment_opinions_today` added with R3 RegistryGaps: The Judge reads the
     # list Home's witnesses built (app.py ~15942) and synthesizes / audits it.
     "judge": ("_reduce_calls", "_judgment_opinions_today", "_judgment_capture_failed"),
@@ -607,7 +623,9 @@ SURFACE_KEYS: dict[str, tuple] = {
     "me":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
               "_reduce_calls"),
     "wl":    ("_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
-              "_new_position_budget_cache", "_home_synth_cache"),
+              "_new_position_budget_cache", "_home_synth_cache",
+              # ClusterWeightUncapped C2a: the group read the Watchlist will downgrade from (C2b)
+              "_group_cap_cache"),
     # The bottom dock's Notices line on every page but Home (C1b). The dock carries
     # its own staleness wording (home_dock_digest.digest_line), not the stale banner,
     # so this suffix is for the registry's own map; no _render_portfolio_stale_banner

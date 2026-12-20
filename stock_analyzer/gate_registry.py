@@ -48,4 +48,8 @@ GATE_IDS: dict[str, str] = {
     # are graded as the separate populations they are (the G-06 / G-06g precedent).
     "G-37": "S&P 500 trend Weakening or Falling → Watchlist ENTER_NOW held",
     "G-37g": "S&P 500 trend Weakening or Falling → Grow Today new pick / ETF pick / add held",
+    # ClusterWeightUncapped C2a (2026-12-20): a correlated group at or above GROUP_CEILING holds
+    # new buys into it. Watchlist id and Grow Today's lettered id (the G-37 / G-37g precedent).
+    "G-39": "Correlated group at or above the group cap → Watchlist ENTER_NOW downgraded to NEAR_ENTRY",
+    "G-39g": "Correlated group at or above the group cap → Grow Today new pick / ETF pick / add held",
 }

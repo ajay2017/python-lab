@@ -1900,6 +1900,9 @@ _GATE_FILES = {
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.
     "stock_analyzer/group_cap.py",
+    # ClusterWeightUncapped C2a (2026-12-20): adapts the group cap to Grow Today / Watchlist /
+    # Analysis / Home; a wrong adapter fails a hold open or holds a clear buy.
+    "stock_analyzer/group_cap_surfaces.py",
 }
 
 

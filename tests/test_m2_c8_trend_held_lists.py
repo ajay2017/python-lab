@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from stock_analyzer import trend_hold
+from stock_analyzer import group_cap_surfaces, trend_hold
 from tests._ast_cache import shared_tree, source_segment
 
 pytestmark = pytest.mark.fast
@@ -186,6 +186,10 @@ def test_leads_exclusion_keys_vs_what_the_trend_path_now_draws():
     drawn_elsewhere = {"new_picks", "add_positions", "overflow_picks", "flat_day_held",
                        "trend_held_pick_cards", "trend_held_add_cards",
                        "trend_held_picks", "trend_held_adds"}
+    # ClusterWeightUncapped C2a: the group buckets are always empty on a trend-hold day (the group
+    # pass is a no-op when entry_hold is set); on a buying day the group held block draws the
+    # picks / adds / other records, and the card copies duplicate those names.
+    drawn_elsewhere |= set(group_cap_surfaces.GROUP_BUCKETS) | set(group_cap_surfaces.GROUP_CARD_BUCKETS)
     # counted but NOT drawn on the trend-hold path (the banners above the held lists)
     assert counted - drawn_by_held_lists - drawn_elsewhere == {"composite_unavailable"}
     # drawn by the held lists but never counted as shown

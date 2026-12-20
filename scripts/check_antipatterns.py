@@ -229,6 +229,7 @@ _SENTINEL_KEYS = frozenset({
     "_wl_held_cache", "_news_feed_cache", "_brief_news_flags_cache", "_home_dock_digest",
     "_n_danger_cache", "_n_warning_cache", "_earnings_posture_alerts_cache",
     "_judgment_opinions_today", "_judgment_capture_failed",
+    "_group_cap_cache",
 })
 
 # The RENDER LAYER: the two entrypoints, which together are ~40k lines that no

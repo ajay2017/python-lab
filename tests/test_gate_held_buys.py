@@ -55,10 +55,12 @@ def test_no_classified_id_is_unregistered():
 
 
 def test_held_call_lists_match_the_plan():
-    assert ghb.HELD_CALL_GATES["downgrade"] == {"G-37", "G-28", "G-29", "G-05", "G-06", "G-13"}
-    assert ghb.HELD_CALL_GATES["new_pick"] == {"G-37g", "G-07", "G-16", "G-30", "G-06g"}
+    # G-39 / G-39g: ClusterWeightUncapped C2a (the correlated-group cap)
+    assert ghb.HELD_CALL_GATES["downgrade"] == {
+        "G-37", "G-28", "G-29", "G-05", "G-06", "G-13", "G-39"}
+    assert ghb.HELD_CALL_GATES["new_pick"] == {"G-37g", "G-07", "G-16", "G-30", "G-06g", "G-39g"}
     assert ghb.HELD_CALL_GATES["add_winner"] == {
-        "G-37g", "G-25", "G-26", "G-30", "G-06g", "G-31", "G-04", "G-16"}
+        "G-37g", "G-25", "G-26", "G-30", "G-06g", "G-31", "G-04", "G-16", "G-39g"}
     assert ghb.SELL_SIDE_CONFLICT_GATES == {"G-01", "G-02", "G-09", "G-18", "G-20"}
     assert ghb.NO_TICKER_GATES == {"G-23"}
     assert ghb.OWNER_CAUSED_GATES == {"G-24"}

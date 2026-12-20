@@ -33,7 +33,7 @@ session), so a 09:45 email, a 15:00 visit and a Saturday visit agree. The caller
 Pure: pandas / numpy / constants / sibling pure modules. No streamlit, no db. Never raises (every
 public function reads a failure as the unread decision).
 
-NOT WIRED until C2: nothing imports this module yet.
+Wired in C2a through stock_analyzer/group_cap_surfaces.py (Grow Today, Home).
 """
 from __future__ import annotations
 
@@ -532,18 +532,20 @@ def _decide_candidate(rd, t, candidate) -> dict:
     m_names = sorted(h for h in pair_unm if member_of[h] in M)
     unmeasured = sorted(set(um_held) | set(pair_unm))
     common = dict(group=group, lo=lo, hi=hi, linked=linked, unmeasured=unmeasured)
-    if lo is None or hi is None:
-        whys = ["a holding's weight couldn't be read"]
-        if lo is not None:
-            whys += _unmeasured_whys(rd)
-        return _nd_decision(t, False, cap, whys=whys, **common)
-    if L and lo >= cap:
+    # a firm hold needs only `lo` (a known group at or above the cap), so an unknown weight
+    # elsewhere in the book (`hi` None) never turns it into "no decision" (C2a carried fix)
+    if L and lo is not None and lo >= cap:
         tops, seen_comp = [], set()
         for h, c in linked:                       # the top-corr name of each linked group
             if member_of[h] not in seen_comp:
                 seen_comp.add(member_of[h])
                 tops.append((h, c))
         return _held_decision(t, False, cap, group, lo, linked, tops)
+    if lo is None or hi is None:
+        whys = ["a holding's weight couldn't be read"]
+        if lo is not None:
+            whys += _unmeasured_whys(rd)
+        return _nd_decision(t, False, cap, whys=whys, **common)
     if hi >= cap:
         whys = _unmeasured_whys(rd)
         if m_names:

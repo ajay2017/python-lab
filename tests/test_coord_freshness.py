@@ -267,9 +267,11 @@ class TestSurfaceNarrowing:
         # shown there is capped by the same budget).
         # _home_synth_cache added with R3 RegistryGaps: the Watchlist reads Home's
         # memoized Brief directly (add verdicts, macro events, the buy check).
+        # _group_cap_cache added with ClusterWeightUncapped C2a: the Watchlist downgrades an
+        # ENTER_NOW into a group at the cap (G-39, wired in C2b) from Home's group read.
         assert set(cf.keys_for_surface("wl")) == {
             "_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
-            "_new_position_budget_cache", "_home_synth_cache",
+            "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache",
         }
 
     def test_every_registered_surface_lists_only_real_registry_keys(self):
@@ -688,6 +690,8 @@ class TestApplyStampsRefusesTheOfflineSentinel:
             # R3 RegistryGaps: Home's memo is also mapped to `wl`, and this
             # scenario never published it either.
             "_home_synth_cache": cf.ABSENT,
+            # ClusterWeightUncapped C2a: Home's group read, mapped to `wl` for C2b.
+            "_group_cap_cache": cf.ABSENT,
         }
         # Only the genuinely-stale one speaks, and _port_risk_cache is
         # decision-tier, so it is a quiet caption -- NOT a warning claiming a

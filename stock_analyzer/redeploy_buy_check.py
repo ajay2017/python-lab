@@ -68,6 +68,10 @@ _GROW_PICK_HOLD_BUCKETS = (
     "earnings_waiting",
     "news_skipped",
     "flat_day_held",
+    # ClusterWeightUncapped C2a: the correlated-group cap's holds (the item's own reason and
+    # clears_when; gate id G-39g for a firm hold)
+    "group_held_picks",
+    "group_held_adds",
 )
 
 # What a bucket's hold clears on when the item carries no `clears_when` of its own.

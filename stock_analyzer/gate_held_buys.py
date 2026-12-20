@@ -61,12 +61,12 @@ from stock_analyzer.trade_day import et_day
 # Lane strings are the ones gate_ledger.py writes.
 HELD_CALL_GATES: dict[str, frozenset] = {
     # Grow Today, new-pick lane.
-    "new_pick": frozenset({"G-37g", "G-07", "G-16", "G-30", "G-06g"}),
+    "new_pick": frozenset({"G-37g", "G-07", "G-16", "G-30", "G-06g", "G-39g"}),
     # Grow Today, add-to-winner lane.
     "add_winner": frozenset({"G-37g", "G-25", "G-26", "G-30", "G-06g",
-                             "G-31", "G-04", "G-16"}),
+                             "G-31", "G-04", "G-16", "G-39g"}),
     # Watchlist: ENTER_NOW held (ENTRY_HELD) or downgraded to NEAR_ENTRY.
-    "downgrade": frozenset({"G-37", "G-28", "G-29", "G-05", "G-06", "G-13"}),
+    "downgrade": frozenset({"G-37", "G-28", "G-29", "G-05", "G-06", "G-13", "G-39"}),
 }
 HELD_CALL_IDS: frozenset = frozenset().union(*HELD_CALL_GATES.values())
 
@@ -120,6 +120,8 @@ GATE_PHRASES: dict[str, str] = {
     "G-26": "the correlation check",
     "G-31": "the position-size cap",
     "G-04": "the position-size cap",
+    "G-39": "the correlated-group cap",
+    "G-39g": "the correlated-group cap",
 }
 LANE_SURFACES: dict[str, str] = {
     "new_pick": "Grow Today",
@@ -385,8 +387,8 @@ def held_by_ids(rows) -> "list | None":
 # rest: macro, bear-day, beta, news, sector cap, R:R, correlation, size. An id not
 # listed sorts last. Not gate-id string order.
 _PICK_ORDER: tuple = tuple(sorted(TREND_HOLD_GATES)) + (
-    "G-28", "G-07", "G-29", "G-06", "G-06g", "G-30", "G-16", "G-05", "G-13",
-    "G-25", "G-26", "G-31", "G-04")
+    "G-28", "G-07", "G-29", "G-06", "G-06g", "G-30", "G-16", "G-05", "G-39", "G-39g",
+    "G-13", "G-25", "G-26", "G-31", "G-04")
 
 
 def _pick_rank(gate_id) -> int:

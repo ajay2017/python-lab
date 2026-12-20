@@ -475,6 +475,11 @@ _BUCKET_ITEMS = {
     "earnings_waiting": {"ticker": T, "label": "⚠️ Caution", "one_liner": "Wait for the print"},
     "news_skipped": {"ticker": T, "label": "❌ Negative News", "one_liner": "negative tone"},
     "flat_day_held": {"ticker": T, "reason": "flat", "clears_when": "c5"},
+    # ClusterWeightUncapped C2a: the correlated-group cap's holds
+    "group_held_picks": {"ticker": T, "reason": "Not buying today: grp", "clears_when": "c6",
+                         "gate_id": "G-39g"},
+    "group_held_adds": {"ticker": T, "reason": "Not an add today: grp", "clears_when": "c7",
+                        "gate_id": "G-39g"},
 }
 
 
@@ -533,7 +538,9 @@ def test_grow_day_hold_reads_a_real_entry_hold():
 
 
 def test_drift_guard_every_picks_bucket_daily_briefing_builds_is_covered():
-    src = (_ROOT / "stock_analyzer" / "daily_briefing.py").read_text(encoding="utf-8")
+    # the group buckets' literals live in group_cap.py / group_cap_surfaces.py (C2a), not here
+    src = "".join((_ROOT / "stock_analyzer" / f).read_text(encoding="utf-8")
+                  for f in ("daily_briefing.py", "group_cap.py", "group_cap_surfaces.py"))
     literals = set(re.findall(r'"([a-z_]+_picks)"', src))
     assert {"macro_blocked_picks", "beta_blocked_picks", "new_picks", "overflow_picks"} <= literals
     held_lists = literals - {"new_picks", "overflow_picks"}

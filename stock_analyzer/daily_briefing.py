@@ -138,6 +138,7 @@ from stock_analyzer import tone_freshness
 from stock_analyzer import macro_read
 from stock_analyzer import journal_read
 from stock_analyzer import trend_hold
+from stock_analyzer import group_cap_surfaces   # ClusterWeightUncapped C2a: the correlated-group cap, a final pass after the trend hold
 from stock_analyzer import corr_add_unread
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer.text_fmt import share_word
@@ -5345,6 +5346,7 @@ def build_daily_briefing(
     benchmark_stale: list | None = None,
     sell_inputs: dict | None = None,
     now_et=None,
+    group_read: dict | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5440,6 +5442,16 @@ def build_daily_briefing(
                      would-be calls move to `trend_held_picks` / `trend_held_adds`).
                      None (the default: not wired, tests, any caller before A1) changes
                      nothing but adds the always-present `trend_*` keys.
+    group_read:      optional (ClusterWeightUncapped C2a) `group_cap.read`'s result, the
+                     correlated-group read of the book. Applied as a FINAL pass after the
+                     trend pass (`group_cap_surfaces.apply_grow_safely`): a new pick, ETF
+                     pick or add that joins a group at or above `GROUP_CEILING` (or whose
+                     group can't be decided, or when the read is unread) moves to
+                     `group_held_picks` / `group_held_adds` (gate id G-39g only for a firm
+                     hold), and an overflow name it holds moves to `group_held_other`. A
+                     day already held (entry_hold set, trend hold included, or a bear tone)
+                     moves nothing. None (the default: not wired, the cron until C3, tests)
+                     changes nothing and adds no group key: the output is byte-identical.
     corr_gate_wired: optional (entry-holds Batch A1, CorrNoneProceeds) passed straight
                      through to _grow_today (see its docstring): True arms the hold on an
                      add whose G-26 / G-25 correlation map is None. The default False
@@ -5698,6 +5710,13 @@ def build_daily_briefing(
         for _, _pr in port_df.iterrows():
             _held_prices[str(_pr["Ticker"]).upper()] = _f(_pr.get("Price"), None)
     grow = trend_hold.apply_to_grow(grow, trend_state, add_prices=_held_prices)
+    # ClusterWeightUncapped C2a: the correlated-group cap, a final pass AFTER the trend pass so
+    # it adds nothing on a trend-held day (the G-37 / G-37g populations stay unchanged). None =
+    # not wired: byte-identical output. Never unfiltered: see `apply_grow_safely`.
+    if group_read is not None:
+        _group_cands = group_cap_surfaces.candidate_bundles(grow_composites, etf_candidates)
+        grow = group_cap_surfaces.apply_grow_safely(grow, group_read, _group_cands, _held_prices)
+        grow = group_cap_surfaces.hold_overflow(grow, group_read, _group_cands)
     # EW C3: a single-name card on a name the Brief SELLS defers to that sell (with a
     # visible caption via `portfolio_tuneup_deferred`); never raw reduce_call keys.
     # DeferSizeBlind: only to a sell that COVERS the card's own trim (sell_cover).

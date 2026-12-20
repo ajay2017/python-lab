@@ -465,7 +465,13 @@ _HELD_BACK_OTHER_TREND = (
     ("trend_held_adds",       "trend hold (would-be adds)"),
     ("trend_held_other",      "pacing / flat-day names (the trend also holds them)"),
 )
-_HELD_BACK_OTHER = _HELD_BACK_OTHER_TREND + (
+_HELD_BACK_OTHER_GROUP = (
+    # ClusterWeightUncapped C2a: the correlated-group cap's holds (docs/plans/cluster-weight-b-c.md).
+    ("group_held_picks",      "correlated-group cap (would-be picks)"),
+    ("group_held_adds",       "correlated-group cap (would-be adds)"),
+    ("group_held_other",      "correlated-group cap (also cleared)"),
+)
+_HELD_BACK_OTHER = _HELD_BACK_OTHER_TREND + _HELD_BACK_OTHER_GROUP + (
     ("news_skipped",          "❌ signal-check skip"),
     ("earnings_waiting",      "⏳ waiting on earnings"),
     ("macro_blocked_picks",   "macro event"),
