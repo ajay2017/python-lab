@@ -143,6 +143,16 @@ def _quick_score(ticker: str, df: pd.DataFrame) -> dict | None:
         return None
 
 
+def _with_read_attrs(df: pd.DataFrame, **attrs) -> pd.DataFrame:
+    """Attach the "what was read" record to a scan frame (`DataFrame.attrs`).
+
+    Set on the FINAL frame, after any `insert` / `reset_index`, because those
+    return or mutate frames whose attrs would not carry over reliably. attrs
+    pickle with the frame, so `st.cache_data` keeps them."""
+    df.attrs.update(attrs)
+    return df
+
+
 def scan_sectors(
     selected_sectors: list[str],
     universe: "dict[str, list[str]]",
@@ -181,6 +191,21 @@ def scan_sectors(
     the ⚙️ App Settings editor (only ticker membership is UI-editable)
     specifically so this stays true; a genuinely new bucket is still a
     reviewed code + DB change.
+
+    NAMES WHAT IT DID NOT READ (ScanDropUnnamed, batch 2 C1). Yahoo can drop a
+    requested ticker from a batch download; the ranking alone cannot say so.
+    Every returned frame (the ranked frame, the "no results" empty frame, and
+    the early empties) carries `DataFrame.attrs`:
+      * `requested`       - how many tickers were asked for;
+      * `unread`          - requested tickers whose price slice was missing or
+                            empty (or whose slice raised), in request order. A
+                            ticker that was read but not scored (too little
+                            history) counts as read, not unread;
+      * `download_failed` - True only when `yf.download` itself raised (then
+                            `unread` is every ticker).
+    The `if not all_tickers` empty carries requested 0 / unread []. Ranking,
+    columns and Rank numbering are unchanged; attrs are set on the final frame
+    after `insert`, and survive a pickle round-trip (st.cache_data).
     """
     all_tickers, ticker_sector = [], {}
     for sector in selected_sectors:
@@ -198,7 +223,7 @@ def scan_sectors(
             ticker_sector[t] = "Watchlist"
 
     if not all_tickers:
-        return pd.DataFrame()
+        return _with_read_attrs(pd.DataFrame(), requested=0, unread=[])
 
     try:
         raw = yf_watch.watched("scanner_sectors", yf.download)(
@@ -206,9 +231,13 @@ def scan_sectors(
             auto_adjust=True, progress=False, threads=True,
         )
     except Exception:
-        return pd.DataFrame()
+        return _with_read_attrs(
+            pd.DataFrame(), requested=len(all_tickers), unread=list(all_tickers),
+            download_failed=True,
+        )
 
     results = []
+    unread: list[str] = []
     for ticker in all_tickers:
         try:
             # MultiIndex first: yfinance 1.x keeps (Price, Ticker) columns for a
@@ -218,18 +247,22 @@ def scan_sectors(
             elif len(all_tickers) == 1:
                 df = raw
             else:
+                unread.append(ticker)
                 continue
             if df.empty:
+                unread.append(ticker)
                 continue
             result = _quick_score(ticker, df)
             if result:
                 result["Sector"] = ticker_sector[ticker]
                 results.append(result)
         except Exception:
+            unread.append(ticker)
             continue
 
     if not results:
-        return pd.DataFrame()
+        return _with_read_attrs(
+            pd.DataFrame(), requested=len(all_tickers), unread=unread)
 
     out = (
         pd.DataFrame(results)
@@ -237,7 +270,7 @@ def scan_sectors(
         .reset_index(drop=True)
     )
     out.insert(0, "Rank", range(1, len(out) + 1))
-    return out
+    return _with_read_attrs(out, requested=len(all_tickers), unread=unread)
 
 
 def _day_change_pct(close: pd.Series) -> float | None:
@@ -251,8 +284,20 @@ def _day_change_pct(close: pd.Series) -> float | None:
     return (float(c.iloc[-1]) / prev - 1) * 100
 
 
+def _last_bar_date(df: pd.DataFrame):
+    """Calendar date of a frame's last bar; None when it cannot be read.
+
+    Dates only (the index may be tz-aware or naive, and different tickers may
+    carry different times of day), so the stale check compares sessions, not
+    instants."""
+    try:
+        return pd.Timestamp(df.index[-1]).date()
+    except Exception:
+        return None
+
+
 def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_DAY_GAIN_PCT,
-                        period: str = "3mo") -> pd.DataFrame:
+                        period: str = "3mo", *, now_et=None) -> pd.DataFrame:
     """
     Scan a broad ticker list for today's biggest 1-day GAINERS, and RAISE when
     the scan could not read prices (ScanMoversEmptyCached, 2026-11-22).
@@ -271,11 +316,47 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
       * an empty DataFrame (no raise) = prices were read and no ticker cleared
         the gain bar (a quiet day), or the ticker list was empty;
       * RuntimeError = `yf.download` raised, returned nothing, or no requested
-        ticker yielded a non-empty price frame (nothing could be checked).
+        ticker has a current bar (nothing could be checked).
     A cache wrapper that lets the RuntimeError propagate never stores a
     failure; `scan_movers` below is the best-effort wrapper that swallows it.
+
+    NAMES WHAT IT DID NOT READ (MoversPartial / ScanDropUnnamed /
+    LivenessMissesDelisted leg 2, batch 2 C1). The ranked frame AND the
+    quiet-day empty frame carry `DataFrame.attrs` (the `if not tickers` empty
+    and the raises do not):
+      * `requested` - how many tickers were asked for;
+      * `read`      - tickers with a current bar (non-empty and not stale);
+      * `unread`    - requested tickers whose price slice was missing, empty or
+                      raised, in request order;
+      * `stale`     - tickers whose last bar is from an earlier session than the
+                      reference session, in request order.
+
+    STALE-BAR RULE (owner-approved): a name whose last bar is not from the
+    latest session is never a mover candidate, so a delisted or halted name's
+    final-day move cannot read as today's mover. The reference session is
+    relative to the batch (the newest last-bar date across every ticker that
+    returned a frame), NOT a bare clock: a calendar rule would make every name
+    stale for the minutes after the open, before Yahoo creates today's bar, and
+    the lane would then read as "no movers", a failed read reading as clean. If
+    every name's last bar is yesterday's (Yahoo lag) nothing is stale.
+
+    The batch-newest date is CAPPED at the current session
+    (`session_label.price_move_session(now_et)[1]`: today once the session has
+    opened, else the last trading day before today). One name with a later bar
+    (a KRX name whose next-day bar exists from ~19:00 ET, or a Yahoo
+    pre-open/phantom row) must not make every other name stale, which would
+    read as a clean "no movers". A name dated after the cap is not stale and its
+    move still counts. `now_et` defaults to `market_time.now_et()`; tests pass
+    it. Last-bar dates come from the Close column's valid rows, so a NaN Volume
+    on the last row does not make a current mover read as stale.
     """
-    tickers = [str(t).upper().strip() for t in (tickers or []) if str(t).strip()]
+    from stock_analyzer import market_time, session_label
+    if now_et is None:
+        now_et = market_time.now_et()
+    # Order-preserving de-dup: a repeated ticker must not repeat in stale /
+    # unread, so requested = read + unread + stale holds.
+    tickers = list(dict.fromkeys(
+        str(t).upper().strip() for t in (tickers or []) if str(t).strip()))
     if not tickers:
         return pd.DataFrame()
 
@@ -290,22 +371,55 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
     if raw is None or raw.empty:
         raise RuntimeError("movers price download returned no data")
 
-    results = []
-    read_any = False  # at least one ticker yielded a non-empty price frame
+    # Pass 1: slice every ticker's frame; name the ones that could not be read.
+    frames: dict[str, pd.DataFrame] = {}
+    unread: list[str] = []
     for ticker in tickers:
         try:
             # yfinance 1.x returns (Price, Ticker) MultiIndex columns even for a
             # one-element list, so read the ticker's slice whenever the columns
             # are a MultiIndex; flat columns only for a single ticker.
             if isinstance(raw.columns, pd.MultiIndex):
-                df = raw.xs(ticker, axis=1, level=1).dropna()
+                df = raw.xs(ticker, axis=1, level=1)
             elif len(tickers) == 1:
                 df = raw
             else:
+                unread.append(ticker)
                 continue
+            # Keep rows where Close is valid (not an all-column dropna): a NaN
+            # Volume on the last row must not move the last-bar date back.
+            # `_day_change_pct` and `_quick_score` already dropna per column.
+            df = df[df["Close"].notna()]
             if df.empty:
+                unread.append(ticker)
                 continue
-            read_any = True
+            frames[ticker] = df
+        except Exception:
+            unread.append(ticker)
+            continue
+
+    # Stale = last bar earlier than the batch-newest last bar, capped at the
+    # current session so one later-dated name cannot make the rest stale.
+    last_dates = {t: _last_bar_date(df) for t, df in frames.items()}
+    known = [d for d in last_dates.values() if d is not None]
+    cap = session_label.price_move_session(now_et)[1]
+    if known and cap is not None:
+        latest = min(max(known), cap)
+    else:
+        latest = max(known) if known else None
+    stale = [t for t in tickers
+             if t in frames and latest is not None
+             and last_dates[t] is not None and last_dates[t] < latest]
+    stale_set = set(stale)
+    read = len(frames) - len(stale)
+
+    # Pass 2: movers among the tickers with a current bar.
+    results = []
+    for ticker in tickers:
+        if ticker not in frames or ticker in stale_set:
+            continue
+        try:
+            df = frames[ticker]
             day_chg = _day_change_pct(df["Close"])
             if day_chg is None or day_chg < min_day_gain_pct:
                 continue
@@ -318,11 +432,13 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
         except Exception:
             continue
 
-    if not read_any:
+    if read == 0:
         raise RuntimeError("movers scan read no price frame for any ticker")
 
+    attrs = dict(requested=len(tickers), read=read, unread=unread, stale=stale)
+
     if not results:
-        return pd.DataFrame()
+        return _with_read_attrs(pd.DataFrame(), **attrs)
 
     out = (
         pd.DataFrame(results)
@@ -330,7 +446,7 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
         .reset_index(drop=True)
     )
     out.insert(0, "Rank", range(1, len(out) + 1))
-    return out
+    return _with_read_attrs(out, **attrs)
 
 
 def scan_movers(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_DAY_GAIN_PCT,
