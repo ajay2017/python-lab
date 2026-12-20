@@ -1,6 +1,6 @@
 # Batch 1d — sell-card text rated H (kickoff brief)
 
-**Status:** KICKOFF APPROVED 2026-12-20 (owner: "all as recommended, unless there is any potential risk if not looked broadly"). The lead's broader check (below, "Broader check 2026-12-20") changed Q1b and Q1c, and tightened the Q4b wording; Q2b, Q5 and Q6 stand. Build waits for Option B C3 to be committed (1d edits `app.py`). Brief checked at HEAD `b0425810`.
+**Status:** DONE 2026-12-20 (`1eba140a`, F-355; Opus review SHIP after one FIX-FIRST round; residuals logged as Batch1dResiduals L; live legs in docs/live-checks.md). Earlier: KICKOFF APPROVED 2026-12-20 (owner: "all as recommended, unless there is any potential risk if not looked broadly"). The lead's broader check (below, "Broader check 2026-12-20") changed Q1b and Q1c, and tightened the Q4b wording; Q2b, Q5 and Q6 stand. Build waits for Option B C3 to be committed (1d edits `app.py`). Brief checked at HEAD `b0425810`.
 
 Source: `docs/reviews/2026-12-20-awareness-only-sweep.md`, rows #1, #2, #4, #6, #14, #15, plus "Proposed order" item 11. Owner answers already given 2026-12-20: Q1 = trim, Q2 = delete the tax note's wait clause, Q3 = leverage interim lines now, Q4 = cluster interim line now. The ClusterWeightUncapped B/C planner was started the same day, separately (`docs/plans/cluster-weight-b-c.md` when it returns). Rule: the app decides, it does not inform (CLAUDE.md "Operating posture").
 
