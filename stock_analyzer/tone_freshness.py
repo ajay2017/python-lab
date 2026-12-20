@@ -455,7 +455,9 @@ def tone_card_view(market_context, now_et) -> dict:
     picks are held).  ``is_stale`` / ``last_close_text`` come from
     ``session_label.price_move_session`` (it knows holidays): True and the last
     completed session ("Wed Nov 25") before the open and on a closed day.
-    ``date_text`` is today's date plus " · data as of ..." when stale.  Never raises."""
+    ``date_text`` is today's date plus " · data as of ..." when stale.  On a read tone
+    an unread NASDAQ row says "Nasdaq — not read" (``nasdaq_available`` False, or no
+    finite ``nasdaq_pct``).  Never raises."""
     ctx = market_context if isinstance(market_context, dict) else {}
     try:
         is_today, last = session_label.price_move_session(now_et)
@@ -481,8 +483,11 @@ def tone_card_view(market_context, now_et) -> dict:
              "🛡️ Protect Mode — Markets Down" if tone == "bear" else
              "📊 Hold Steady — Mixed Market")
     sp = ctx.get("sp500_pct", 0.0)
-    nq = ctx.get("nasdaq_pct", 0.0)
+    # YfBatchDropsTicker C2: a missing NASDAQ row is "not read", never a flat 0.00%. A
+    # context built before `nasdaq_available` existed reads as available (additive key).
+    nq = ctx.get("nasdaq_pct")
+    nq_read = ctx.get("nasdaq_available", True) is not False and _finite(nq)
     return {**base, "tone_key": tone, "label": label,
             "sp_line": f"S&P 500 {float(sp):+.2f}%" if _finite(sp) else "S&P 500 — not read",
-            "nq_line": f"Nasdaq {float(nq):+.2f}%" if _finite(nq) else None,
+            "nq_line": f"Nasdaq {float(nq):+.2f}%" if nq_read else "Nasdaq — not read",
             "note": None}

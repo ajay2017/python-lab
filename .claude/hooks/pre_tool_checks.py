@@ -1870,6 +1870,18 @@ _GATE_FILES = {
     # Grow Today's header and Catalyst Watch's flag. A wrong call gives the bonus to a fund
     # that is not leading, or reads a failed read as "nothing leading".
     "stock_analyzer/leading_sectors.py",
+    # YfBatchDropsTicker C2 (2026-12-19, F-353): name the unread inputs on three market
+    # readouts. macro_regime_inputs.py: which of the regime's seven signals were not read, shown
+    # on the macro regime banner so a regime scored on fewer inputs is not read as scored on all.
+    "stock_analyzer/macro_regime_inputs.py",
+    # cross_asset_view.py: decides when the Brief shows a cross-asset line (the stress score
+    # against CROSS_ASSET_STRESS_BRIEF_SCORE, or the unread signals could have reached it) and
+    # what it says; a wrong call hides a stress read or shows a false one.
+    "stock_analyzer/cross_asset_view.py",
+    # factor_tilt_view.py: which factor funds were not measured, for the Intelligence page and
+    # the LLM evidence line (`util.factor_tilt_evidence_line`); a wrong call tells the model a
+    # partial lean is a full one.
+    "stock_analyzer/factor_tilt_view.py",
 }
 
 

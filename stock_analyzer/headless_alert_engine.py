@@ -1058,6 +1058,8 @@ def _read_market_context() -> dict:
         "tone": classify_tone(_sp_pct),
         "sp500_pct": _sp_pct,
         "nasdaq_pct": float(_nq["change_pct"]) if _nq else 0.0,
+        # YfBatchDropsTicker C2: the NASDAQ row actually read (a missing row left 0.0 above).
+        "nasdaq_available": _nq is not None,
         "leading_sectors": [],
         "tone_available": _sp is not None,
         "tone_read_at": datetime.now(_ET),
@@ -1126,8 +1128,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     # Market tone (drives the bull-only new-pick gate) — mirrors the app's
     # _market_context assembly (S&P daily move → bull/bear/flat). leading_sectors
     # is left empty headlessly: it only flavours the thesis text, not the gating.
-    market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [],
-                      "tone_available": False}
+    market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "nasdaq_available": False,
+                      "leading_sectors": [], "tone_available": False}
     try:
         market_context = _read_market_context()
     except Exception as e:

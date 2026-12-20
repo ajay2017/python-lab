@@ -153,6 +153,9 @@ from stock_analyzer import home_dock_digest
 from stock_analyzer import home_currency   # R3 CostOnlySig: the Brief memo signature's holdings term carries Avg Cost + Asset Type
 from stock_analyzer import market_trend
 from stock_analyzer import leading_sectors   # YfBatchDropsTicker C1: leading status only for CONFIRMED leaders when sector funds are unread
+from stock_analyzer import macro_regime_inputs   # YfBatchDropsTicker C2: the regime banner names the inputs not read
+from stock_analyzer import cross_asset_view   # YfBatchDropsTicker C2: the Brief / Risk Analysis cross-asset lines name the signals not read
+from stock_analyzer import factor_tilt_view   # YfBatchDropsTicker C2: the factor lean names the factors not measured
 from stock_analyzer import playbook_trend_view
 from stock_analyzer import brief_chips
 from stock_analyzer import act_trim_fold   # BriefSkipSizeBlind: the journal-context gate for a folded min_trim
@@ -9507,6 +9510,10 @@ if page == "🏠 Home":
                 "tone":            _mkt_tone,
                 "sp500_pct":       _sp_pct,
                 "nasdaq_pct":      _nq_pct,
+                # YfBatchDropsTicker C2: the NASDAQ row actually read (a missing row left
+                # _nq_pct at 0.0); the tone card says "Nasdaq — not read". Additive; absent on
+                # old bundles, read with .get(..., True).
+                "nasdaq_available": _nq_row is not None,
                 "leading_sectors": _lead_sectors,
                 # False = the sector-fund read failed (additive; absent on old
                 # bundles, read with .get(..., True)).
@@ -9522,7 +9529,7 @@ if page == "🏠 Home":
                 "tone_read_at":    _now_et(),
             }
         except Exception:
-            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
+            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "nasdaq_available": False, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
                                # ToneExceptNoReadAt: the read time of this FAILED read, so the
                                # tone_unread hold can merge the time clears; the failed
                                # tone_available still reads as unread everywhere.
@@ -9730,7 +9737,7 @@ if page == "🏠 Home":
             # caption false after a brief crash (shared-entry-check chunk-2
             # follow-up 5). Fall back only when it never became a dict.
             if not isinstance(_market_context, dict):
-                _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
+                _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "nasdaq_available": False, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
                                      "tone_read_at": _now_et()}   # ToneExceptNoReadAt (sibling)
 
         # Daily new-position budget post-pass — BEFORE the rec-log capture below,
@@ -12059,27 +12066,21 @@ if page == "🏠 Home":
                         if _fg_live_up is not None:
                             st.caption(_fg_live_up)
 
-    # Cross-asset macro note — shown when ≥ CROSS_ASSET_STRESS_BRIEF_SCORE signals are stressed
-    from stock_analyzer.constants import CROSS_ASSET_STRESS_BRIEF_SCORE as _CA_BRIEF_MIN
-    _ca_brief = _cached_cross_asset()
-    if _ca_brief.get("score", 0) >= _CA_BRIEF_MIN:
-        _home_notice("crossasset", "info")
-        with _alert_ph_crossasset.container():
-            st.info(
-                f"📡 **Cross-asset:** {_ca_brief['summary']} "
-                f"Check the **🔗 Risk Analysis** page for the full breakdown.",
-                icon=None,
-            )
-    elif _ca_brief.get("label") == "—":
-        _home_notice("crossasset", "caption")
-        # Total cross-asset outage: the module returns label "—" (never a
-        # fabricated "Calm") precisely so blind ≠ calm. Echo that quietly on
-        # the Brief so a silent card isn't read as a macro all-clear.
-        with _alert_ph_crossasset.container():
-            st.caption(
-                "📡 Cross-asset macro signals are offline (market data unavailable) — "
-                "no stress read this run."
-            )
+    # Cross-asset macro note (YfBatchDropsTicker C2, owner D3): the pure view decides what shows,
+    # from the stress score against CROSS_ASSET_STRESS_BRIEF_SCORE and the signals not read.
+    # stress = the one-liner plus the unread names; partial = the unread signals could have
+    # reached the notice level; offline = a total outage, echoed quietly so a silent card isn't
+    # read as a macro all-clear.
+    _ca_notice = cross_asset_view.brief_notice(_cached_cross_asset())
+    if _ca_notice is not None:
+        if _ca_notice["kind"] == "stress":
+            _home_notice("crossasset", "info")
+            with _alert_ph_crossasset.container():
+                st.info(_ca_notice["text"], icon=None)
+        else:
+            _home_notice("crossasset", "caption")
+            with _alert_ph_crossasset.container():
+                st.caption(_ca_notice["text"])
 
     # ── Quick Research — label · input · button on one row ────────────────
     # Collapsed from a header banner + caption + input row down to a single
@@ -21874,15 +21875,7 @@ elif page == "🔗 Risk Analysis":
             st.markdown("---")
             st.markdown("#### 📡 Cross-Asset Pulse")
             _ca = _cached_cross_asset()
-            _ca_rows = [
-                ("credit",   "Credit spreads (HYG)"),
-                ("vix_term", "VIX term structure"),
-                ("dollar",   "Dollar (DXY)"),
-                ("copper",   "Copper"),
-                ("curve",    "Yield curve (3m10y)"),
-                ("oil",         "Oil (WTI, 5d move)"),
-                ("yield_shock", "10Y yield (5d move)"),
-            ]
+            _ca_rows = list(cross_asset_view.SIGNAL_DISPLAY_NAMES.items())
             for _ca_key, _ca_name in _ca_rows:
                 _ca_sig = _ca.get(_ca_key, {})
                 if not _ca_sig.get("available", False):
@@ -21911,7 +21904,8 @@ elif page == "🔗 Risk Analysis":
                 )
                 st.markdown(
                     f"<div style='margin-top:8px;font-size:0.85em;color:{_ca_color};font-weight:600'>"
-                    f"Overall: {_ca_label} · {_ca_score} of {_ca_avail} signals stressed</div>"
+                    f"Overall: {_ca_label} · {_ca_score} of {_ca_avail} signals stressed"
+                    f"{_safe_html(cross_asset_view.overall_suffix(_ca))}</div>"
                     f"<div style='font-size:0.78em;color:#6b7280;margin-top:2px'>"
                     f"Cross-asset signals update every 30 min. They are awareness only — "
                     f"they never move a gate or change a recommendation.</div>",
@@ -23156,7 +23150,8 @@ elif page == "🔗 Risk Analysis":
             f"{_rgt_regime['color']};border-radius:8px;padding:12px 16px;margin-bottom:12px'>"
             f"<div style='font-size:0.72em;color:{_rgt_regime['color']};font-weight:700;"
             f"letter-spacing:0.08em'>CURRENT MACRO REGIME — AUTO-DETECTED"
-            f"  ·  {_rgt_regime.get('confidence', 0)}% confidence</div>"
+            f"  ·  {_rgt_regime.get('confidence', 0)}% confidence"
+            f"{macro_regime_inputs.coverage_tag(_rgt_regime)}</div>"
             f"<div style='font-size:1.05em;font-weight:700;color:#eee;margin-top:4px'>"
             f"{_rgt_regime['icon']}  {_rgt_regime['label']}</div>"
             f"</div>",
@@ -23631,6 +23626,11 @@ elif page == "🔗 Risk Analysis":
                         _rs_col1, _rs_col2 = st.columns(2)
                         _rs_col1.metric("Current regime", _rs_regime.get("label", "—"))
                         _rs_col2.metric("Regime confidence", f"{_rs_regime.get('confidence', 0)}/100")
+                        # YfBatchDropsTicker C2 sibling (review 2026-12-19): the third regime surface
+                        # names unread inputs too, so a partial read never looks complete here.
+                        _rs_regime_cov = macro_regime_inputs.coverage_tag(_rs_regime)
+                        if _rs_regime_cov:
+                            st.caption(f"Regime label{_rs_regime_cov}; it is picked from the inputs that were read.")
 
                         _rs_scan_date = str(_today_et())
                         _rs_cached = db.load_regime_scenario_cache(_rs_scan_date)
@@ -25118,12 +25118,15 @@ elif page == "🧩 Intelligence":
                 )
                 st.plotly_chart(_pi_tilt_fig, width="stretch")
 
-                _pi_dom_factor = max(_pi_tilt_valid, key=lambda k: abs(_pi_tilt_valid[k]))
-                _pi_dom_val = _pi_tilt_valid[_pi_dom_factor]
-                st.markdown(
-                    f"Your portfolio leans **{_pi_dom_factor}**-tilted "
-                    f"(weighted correlation **{_pi_dom_val:+.2f}**)."
-                )
+                _pi_lean = factor_tilt_view.lean_text(_pi_factor_cache)
+                if _pi_lean is not None:
+                    st.markdown(_pi_lean)
+
+            # YfBatchDropsTicker C2: a factor whose fund price wasn't read is named, so the
+            # lean above isn't taken for one among all five.
+            _pi_missing_note = factor_tilt_view.missing_note(_pi_factor_cache)
+            if _pi_missing_note is not None:
+                st.caption(_pi_missing_note)
 
             _pi_factor_total = len(_pi_pdf)
             if _pi_factor_cache["n_included"] < _pi_factor_total:
@@ -50589,6 +50592,8 @@ elif page == "📅 Economic Calendar":
                 _regime_src_tag  = (
                     f"  ·  {_regime.get('confidence', 0)}% confidence"
                     f"  ·  {'FRED+Market' if _regime.get('source') == 'fred+market' else 'ESTIMATED'}"
+                    # YfBatchDropsTicker C2 (owner D2): the label stands; the inputs not read are named.
+                    f"{macro_regime_inputs.coverage_tag(_regime)}"
                 )
                 _regime_fed_tag  = ("  ·  Fed " + _regime.get("fed_trend", "unknown").title()) if _regime.get("fed_trend", "unknown") != "unknown" else ""
                 # CPI tag by basis: "latest" = the newest month's true 12-month change,

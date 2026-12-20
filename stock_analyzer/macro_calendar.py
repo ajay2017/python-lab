@@ -42,6 +42,7 @@ from stock_analyzer.constants import (
     REGIME_WINNING_SCORE_MIN,
 )
 from stock_analyzer import fred_periods as _fp
+from stock_analyzer import macro_regime_inputs as _mri   # YfBatchDropsTicker C2: name the unread regime inputs
 
 def _today_et() -> _date:
     return _datetime.now(_pytz.timezone("America/New_York")).date()
@@ -1236,7 +1237,10 @@ def detect_macro_regime(fred_key: str | None = None) -> dict:
       rationale   : one-sentence explanation
       confidence  : int 0-100
       scores      : dict of raw scores per regime
-      signals     : list of (label, reading, icon, regime_hint) tuples
+      signals     : list of (label, reading, icon, regime_hint) tuples; an input
+                    that was not read at all is appended as (label, "not read",
+                    "⚠️", None)
+      unread_signals : labels of the inputs not read (absent on the neutral fallback)
       source      : "fred+market" | "fallback"
     """
     try:
@@ -1460,6 +1464,12 @@ def detect_macro_regime(fred_key: str | None = None) -> dict:
     if not any_success:
         return _NEUTRAL_REGIME
 
+    # YfBatchDropsTicker C2 (owner D2): the label and scores are unchanged; the inputs that
+    # were not read are named (a "not read" pill each, and `unread_signals` for the banner
+    # tag), so a regime scored on four of seven signals does not read as scored on all seven.
+    _unread = _mri.unread_labels(signals)
+    signals = _mri.with_unread_entries(signals)
+
     winner = max(scores, key=lambda k: scores[k])
     winning_score = scores[winner]
 
@@ -1562,5 +1572,6 @@ def detect_macro_regime(fred_key: str | None = None) -> dict:
         "confidence": confidence,
         "scores":     dict(scores),
         "signals":    signals,
+        "unread_signals": _unread,
         "source":     source,
     }

@@ -783,10 +783,18 @@ def factor_tilt_evidence_line(factor_tilt: Any) -> str:
         )
 
     dom = max(valid, key=lambda k: abs(valid[k]))
-    return (
+    line = (
         f"Factor tilt: portfolio leans {dom}-tilted "
         f"(weighted correlation {valid[dom]:+.2f})"
     )
+    # YfBatchDropsTicker C2: a factor whose fund price was not read is named, so the model
+    # does not take the lean for one among all five. Appended ONLY when a factor is missing
+    # (a complete read keeps today's exact line). Local import: factor_tilt_view imports util.
+    from stock_analyzer.factor_tilt_view import missing_factors
+    missing = missing_factors(factor_tilt)
+    if missing:
+        line += f"; not measured: {', '.join(missing)} (fund price not read)"
+    return line
 
 
 def md_bold_to_html(value: Any) -> str:
