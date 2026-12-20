@@ -19,6 +19,118 @@ from stock_analyzer.constants import (
 from stock_analyzer.fundamentals import _SECTOR_NORMS, _FUND_BANDS
 
 
+def valuation_breakdown(
+    financials: dict,
+    analyst_data: dict,
+    current_price: float | None,
+    sector: str = "",
+) -> list[dict]:
+    """Per-leg valuation points, in the order the legs are evaluated.
+
+    One dict per leg that computed (Forward P/E, FCF Yield, PT Upside, Analyst
+    Consensus): ``leg`` (the signals key), ``text``, ``points``, ``max`` (that
+    leg's share of the denominator), ``scored`` and ``objective`` (True only
+    for Forward P/E and FCF Yield). A leg with missing data is absent. The
+    "PT Upside" not-scored text is a display-only entry (``scored`` False,
+    ``max`` 0). ``valuation_score`` is derived from this list.
+    """
+    legs: list[dict] = []
+
+    norms = _SECTOR_NORMS.get(sector, _SECTOR_NORMS["_default"])
+
+    # ── Forward P/E (sector-relative, 25 pts) ──────────────────────────────────
+    pe = financials.get("forward_pe")
+    if pe is not None and pe > 0:
+        pe_cheap  = norms["pe_cheap"]
+        pe_fair   = norms["pe_fair_hi"]
+        pe_exp    = norms["pe_exp"]
+        if pe < pe_cheap:
+            pts, label = 25, f"Cheap vs {sector or 'peers'} (P/E {pe:.1f})"
+        elif pe <= pe_fair:
+            pts, label = 19, f"Fair value for {sector or 'sector'} (P/E {pe:.1f})"
+        elif pe <= pe_exp:
+            pts, label = 10, f"Moderately expensive for {sector or 'sector'} (P/E {pe:.1f})"
+        else:
+            pts, label = 2,  f"Expensive vs {sector or 'peers'} (P/E {pe:.1f})"
+        legs.append({"leg": "Forward P/E", "text": label, "points": pts, "max": 25,
+                     "scored": True, "objective": True})
+
+    # ── FCF Yield (value signal, 20 pts) ─────────────────────────────────────
+    # fcf_yield is stored as a percentage (e.g. 5.0 = 5%); use _FUND_BANDS for
+    # consistent thresholds with the rest of the scoring stack.
+    fcf = financials.get("fcf_yield")
+    if fcf is not None:
+        if fcf >= _FUND_BANDS["fcf_excel"]:
+            pts, label = 20, f"Excellent — cheap per $1 FCF ({fcf:.1f}%)"
+        elif fcf >= _FUND_BANDS["fcf_good"]:
+            pts, label = 15, f"Good FCF yield ({fcf:.1f}%)"
+        elif fcf >= _FUND_BANDS["fcf_modest"]:
+            pts, label = 8,  f"Modest FCF yield ({fcf:.1f}%)"
+        elif fcf >= 0:
+            pts, label = 3,  f"Low FCF yield ({fcf:.1f}%)"
+        else:
+            pts, label = 0,  f"Negative FCF yield ({fcf:.1f}%)"
+        legs.append({"leg": "FCF Yield", "text": label, "points": pts, "max": 20,
+                     "scored": True, "objective": True})
+
+    # ── PT Upside to consensus avg target (25 pts) ───────────────────────────
+    # Analyst-derived, NOT objective — does not count toward val_available.
+    # The target is chosen once, upstream (valuation_target.choose_pt_target:
+    # provider first, saved research as fallback). There is deliberately NO
+    # fallback to financials["analyst_target"] here -- it would let a provider
+    # target the chooser rejected (too few analysts, implausible) back in.
+    avg_pt = analyst_data.get("avg_pt")
+    _pt_ok = (not isinstance(avg_pt, bool) and isinstance(avg_pt, numbers.Real)
+              and math.isfinite(float(avg_pt)) and float(avg_pt) > 0)
+    if _pt_ok and current_price and current_price > 0:
+        upside_pct = (avg_pt - current_price) / current_price * 100
+        if upside_pct >= VALUATION_PT_UPSIDE_STRONG:
+            pts, label = 25, f"Strong upside to consensus target (+{upside_pct:.0f}%)"
+        elif upside_pct >= VALUATION_PT_UPSIDE_GOOD:
+            pts, label = 20, f"Good upside to consensus (+{upside_pct:.0f}%)"
+        elif upside_pct >= VALUATION_PT_UPSIDE_MODEST:
+            pts, label = 12, f"Modest upside to consensus (+{upside_pct:.0f}%)"
+        elif upside_pct >= VALUATION_PT_UPSIDE_NEUTRAL:
+            pts, label = 6,  f"Near consensus target (+{upside_pct:.0f}%)"
+        elif upside_pct >= VALUATION_PT_UPSIDE_NEAR:
+            pts, label = 2,  f"Slightly above consensus target ({upside_pct:.0f}%)"
+        else:
+            pts, label = 0,  f"Above analyst target — overvalued on consensus ({upside_pct:.0f}%)"
+        _pt_tag = analyst_data.get("pt_tag")
+        legs.append({"leg": "PT Upside",
+                     "text": f"{label} ({_pt_tag})" if _pt_tag else label,
+                     "points": pts, "max": 25, "scored": True, "objective": False})
+    else:
+        # Not scored: say why instead of the leg silently vanishing. Display only --
+        # 0 points and NOTHING added to the denominator, so the score is identical.
+        _why = analyst_data.get("pt_not_scored")
+        if isinstance(_why, str) and _why.strip():
+            legs.append({"leg": "PT Upside", "text": _why, "points": 0, "max": 0,
+                         "scored": False, "objective": False})
+
+    # ── Analyst consensus rating ──────────────────────────────────────────────
+    # Analyst-derived, NOT objective — does not count toward val_available.
+    # The leg's max is max(VALUATION_CONSENSUS_PTS.values()) — the dict's
+    # OWN best achievable award — not a hardcoded literal. This is a load-bearing
+    # invariant every other leg already has (each leg's max equals its own best
+    # possible pts): fixed 2026-09-13 alongside the Phase B weight
+    # compression (analyst-weight-audit), because scaling the dict's values without
+    # also scaling this denominator would have silently turned "Strong Buy" into a
+    # partial-credit outcome — the single best rating filling only a fraction of its
+    # own leg, dragging down every other pillar component for the best-rated names.
+    label_raw = analyst_data.get("consensus_label")
+    if label_raw and analyst_data.get("has_coverage"):
+        pts = VALUATION_CONSENSUS_PTS.get(label_raw, 0)
+        _cons_tag = analyst_data.get("consensus_tag")
+        _cons_sig = f"{label_raw} (analyst consensus)"
+        legs.append({"leg": "Analyst Consensus",
+                     "text": f"{_cons_sig} ({_cons_tag})" if _cons_tag else _cons_sig,
+                     "points": pts, "max": max(VALUATION_CONSENSUS_PTS.values()),
+                     "scored": True, "objective": False})
+
+    return legs
+
+
 def valuation_score(
     financials: dict,
     analyst_data: dict,
@@ -47,104 +159,12 @@ def valuation_score(
     display facts about what was captured, independent of whether the overall pillar is
     trustworthy enough to score.
     """
-    points = 0
-    max_points = 0
-    objective_max_points = 0   # Forward P/E + FCF Yield ONLY — gates val_available
-    signals: dict[str, str] = {}
-
-    norms = _SECTOR_NORMS.get(sector, _SECTOR_NORMS["_default"])
-
-    # ── Forward P/E (sector-relative, 25 pts) ──────────────────────────────────
-    pe = financials.get("forward_pe")
-    if pe is not None and pe > 0:
-        max_points += 25
-        objective_max_points += 25
-        pe_cheap  = norms["pe_cheap"]
-        pe_fair   = norms["pe_fair_hi"]
-        pe_exp    = norms["pe_exp"]
-        if pe < pe_cheap:
-            pts, label = 25, f"Cheap vs {sector or 'peers'} (P/E {pe:.1f})"
-        elif pe <= pe_fair:
-            pts, label = 19, f"Fair value for {sector or 'sector'} (P/E {pe:.1f})"
-        elif pe <= pe_exp:
-            pts, label = 10, f"Moderately expensive for {sector or 'sector'} (P/E {pe:.1f})"
-        else:
-            pts, label = 2,  f"Expensive vs {sector or 'peers'} (P/E {pe:.1f})"
-        points += pts
-        signals["Forward P/E"] = label
-
-    # ── FCF Yield (value signal, 20 pts) ─────────────────────────────────────
-    # fcf_yield is stored as a percentage (e.g. 5.0 = 5%); use _FUND_BANDS for
-    # consistent thresholds with the rest of the scoring stack.
-    fcf = financials.get("fcf_yield")
-    if fcf is not None:
-        max_points += 20
-        objective_max_points += 20
-        if fcf >= _FUND_BANDS["fcf_excel"]:
-            pts, label = 20, f"Excellent — cheap per $1 FCF ({fcf:.1f}%)"
-        elif fcf >= _FUND_BANDS["fcf_good"]:
-            pts, label = 15, f"Good FCF yield ({fcf:.1f}%)"
-        elif fcf >= _FUND_BANDS["fcf_modest"]:
-            pts, label = 8,  f"Modest FCF yield ({fcf:.1f}%)"
-        elif fcf >= 0:
-            pts, label = 3,  f"Low FCF yield ({fcf:.1f}%)"
-        else:
-            pts, label = 0,  f"Negative FCF yield ({fcf:.1f}%)"
-        points += pts
-        signals["FCF Yield"] = label
-
-    # ── PT Upside to consensus avg target (25 pts) ───────────────────────────
-    # Analyst-derived, NOT objective — does not contribute to objective_max_points.
-    # The target is chosen once, upstream (valuation_target.choose_pt_target:
-    # provider first, saved research as fallback). There is deliberately NO
-    # fallback to financials["analyst_target"] here -- it would let a provider
-    # target the chooser rejected (too few analysts, implausible) back in.
-    avg_pt = analyst_data.get("avg_pt")
-    _pt_ok = (not isinstance(avg_pt, bool) and isinstance(avg_pt, numbers.Real)
-              and math.isfinite(float(avg_pt)) and float(avg_pt) > 0)
-    if _pt_ok and current_price and current_price > 0:
-        max_points += 25
-        upside_pct = (avg_pt - current_price) / current_price * 100
-        if upside_pct >= VALUATION_PT_UPSIDE_STRONG:
-            pts, label = 25, f"Strong upside to consensus target (+{upside_pct:.0f}%)"
-        elif upside_pct >= VALUATION_PT_UPSIDE_GOOD:
-            pts, label = 20, f"Good upside to consensus (+{upside_pct:.0f}%)"
-        elif upside_pct >= VALUATION_PT_UPSIDE_MODEST:
-            pts, label = 12, f"Modest upside to consensus (+{upside_pct:.0f}%)"
-        elif upside_pct >= VALUATION_PT_UPSIDE_NEUTRAL:
-            pts, label = 6,  f"Near consensus target (+{upside_pct:.0f}%)"
-        elif upside_pct >= VALUATION_PT_UPSIDE_NEAR:
-            pts, label = 2,  f"Slightly above consensus target ({upside_pct:.0f}%)"
-        else:
-            pts, label = 0,  f"Above analyst target — overvalued on consensus ({upside_pct:.0f}%)"
-        points += pts
-        _pt_tag = analyst_data.get("pt_tag")
-        signals["PT Upside"] = f"{label} ({_pt_tag})" if _pt_tag else label
-    else:
-        # Not scored: say why instead of the leg silently vanishing. Display only --
-        # 0 points and NOTHING added to the denominator, so the score is identical.
-        _why = analyst_data.get("pt_not_scored")
-        if isinstance(_why, str) and _why.strip():
-            signals["PT Upside"] = _why
-
-    # ── Analyst consensus rating ──────────────────────────────────────────────
-    # Analyst-derived, NOT objective — does not contribute to objective_max_points.
-    # max_points contribution is max(VALUATION_CONSENSUS_PTS.values()) — the dict's
-    # OWN best achievable award — not a hardcoded literal. This is a load-bearing
-    # invariant every other leg already has (each leg's max_points contribution equals
-    # its own best possible pts): fixed 2026-09-13 alongside the Phase B weight
-    # compression (analyst-weight-audit), because scaling the dict's values without
-    # also scaling this denominator would have silently turned "Strong Buy" into a
-    # partial-credit outcome — the single best rating filling only a fraction of its
-    # own leg, dragging down every other pillar component for the best-rated names.
-    label_raw = analyst_data.get("consensus_label")
-    if label_raw and analyst_data.get("has_coverage"):
-        max_points += max(VALUATION_CONSENSUS_PTS.values())
-        pts = VALUATION_CONSENSUS_PTS.get(label_raw, 0)
-        points += pts
-        _cons_tag = analyst_data.get("consensus_tag")
-        _cons_sig = f"{label_raw} (analyst consensus)"
-        signals["Analyst Consensus"] = f"{_cons_sig} ({_cons_tag})" if _cons_tag else _cons_sig
+    breakdown = valuation_breakdown(financials, analyst_data, current_price, sector)
+    signals: dict[str, str] = {e["leg"]: e["text"] for e in breakdown}
+    points = sum(e["points"] for e in breakdown)
+    max_points = sum(e["max"] for e in breakdown)
+    # Forward P/E + FCF Yield ONLY — gates val_available
+    objective_max_points = sum(e["max"] for e in breakdown if e["objective"])
 
     val_available = objective_max_points > 0
     score = round((points / max_points) * 100, 1) if val_available else 50.0

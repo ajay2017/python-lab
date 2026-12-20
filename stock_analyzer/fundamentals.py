@@ -174,6 +174,94 @@ _FUND_BANDS = {
 }
 
 
+def business_quality_breakdown(financials: dict, sector: str = "") -> list[dict]:
+    """Per-leg Business Quality points, in the order the legs are evaluated.
+
+    One dict per leg that computed (Revenue Growth, Earnings Growth, Profit
+    Margin, Debt/Equity): ``leg`` (the signals key), ``text``, ``points``,
+    ``max`` (20 each), ``scored`` and ``objective`` (always False here). A leg
+    with missing data is absent. The "⚠ Data Quality" note is a final
+    display-only entry (``scored`` False, ``max`` 0). ``business_quality_score``
+    is derived from this list.
+    """
+    norms = _SECTOR_NORMS.get(sector, _SECTOR_NORMS["_default"])
+    sector_label = sector if sector else "market"
+
+    legs: list[dict] = []
+
+    def _leg(name: str, text: str, pts: int) -> None:
+        legs.append({"leg": name, "text": text, "points": pts, "max": 20,
+                     "scored": True, "objective": False})
+
+    # ── Revenue growth (sector-relative) ─────────────────────────────────────
+    rev_growth = financials.get("revenue_growth")
+    if rev_growth is not None:
+        pct = rev_growth * 100
+        if pct > norms["rev_strong"]:
+            _leg("Revenue Growth", f"{pct:.1f}% — Strong for {sector_label}", 20)
+        elif pct > norms["rev_healthy"]:
+            _leg("Revenue Growth", f"{pct:.1f}% — Healthy", 15)
+        elif pct > 0:
+            _leg("Revenue Growth", f"{pct:.1f}% — Slow growth", 8)
+        else:
+            _leg("Revenue Growth", f"{pct:.1f}% — Declining revenue", 2)
+
+    # ── Earnings growth ───────────────────────────────────────────────────────
+    earn_growth = financials.get("earnings_growth")
+    if earn_growth is not None:
+        pct = earn_growth * 100
+        if pct > _FUND_BANDS["earn_accel"]:
+            _leg("Earnings Growth", f"{pct:.1f}% — Accelerating", 20)
+        elif pct > _FUND_BANDS["earn_solid"]:
+            _leg("Earnings Growth", f"{pct:.1f}% — Solid", 15)
+        elif pct > 0:
+            _leg("Earnings Growth", f"{pct:.1f}% — Modest", 8)
+        else:
+            _leg("Earnings Growth", f"{pct:.1f}% — Contracting earnings", 2)
+
+    # ── Profit margins (sector-relative) ─────────────────────────────────────
+    margins = financials.get("profit_margins")
+    if margins is not None:
+        pct = margins * 100
+        if pct > norms["mgn_excel"]:
+            _leg("Profit Margin", f"{pct:.1f}% — Excellent for {sector_label}", 20)
+        elif pct > norms["mgn_good"]:
+            _leg("Profit Margin", f"{pct:.1f}% — Good", 15)
+        elif pct > 5:
+            _leg("Profit Margin", f"{pct:.1f}% — Thin", 8)
+        else:
+            _leg("Profit Margin", f"{pct:.1f}% — Marginal/Loss", 2)
+
+    # ── Debt-to-equity (lower = safer balance sheet) ──────────────────────────
+    de = financials.get("debt_to_equity")
+    if de is not None:
+        if de < _FUND_BANDS["de_low"]:
+            _leg("Debt/Equity", f"{de:.0f}% — Very low debt", 20)
+        elif de < _FUND_BANDS["de_mid"]:
+            _leg("Debt/Equity", f"{de:.0f}% — Manageable", 14)
+        elif de < _FUND_BANDS["de_high"]:
+            _leg("Debt/Equity", f"{de:.0f}% — Elevated", 8)
+        else:
+            _leg("Debt/Equity", f"{de:.0f}% — High leverage", 2)
+
+    # ── Data quality check ────────────────────────────────────────────────────
+    # The 4 BQ metrics are: rev_growth, earn_growth, margins, debt_to_equity.
+    # FCF Yield and Forward P/E are now scored in the Valuation pillar (valuation.py).
+    # Display only: no points, nothing in the denominator.
+    _missing = len(CORE_BQ_KEYS) - count_core_metrics(financials)
+    if _missing >= 3:
+        legs.append({
+            "leg": "⚠ Data Quality",
+            "text": (
+                f"{_missing}/4 core BQ metrics unavailable from the data provider — "
+                "business quality score is based on limited data and may be unreliable"
+            ),
+            "points": 0, "max": 0, "scored": False, "objective": False,
+        })
+
+    return legs
+
+
 def business_quality_score(financials: dict, sector: str = "") -> tuple[float, dict]:
     """
     Returns a Business Quality score 0–100 and a dict of signal details.
@@ -182,93 +270,10 @@ def business_quality_score(financials: dict, sector: str = "") -> tuple[float, d
     Metrics are benchmarked against sector norms so high-growth tech
     companies are not penalised for sector-appropriate multiples.
     """
-    norms = _SECTOR_NORMS.get(sector, _SECTOR_NORMS["_default"])
-    sector_label = sector if sector else "market"
-
-    signals: dict = {}
-    points = 0
-    max_points = 0
-
-    # ── Revenue growth (sector-relative) ─────────────────────────────────────
-    rev_growth = financials.get("revenue_growth")
-    if rev_growth is not None:
-        max_points += 20
-        pct = rev_growth * 100
-        if pct > norms["rev_strong"]:
-            points += 20
-            signals["Revenue Growth"] = f"{pct:.1f}% — Strong for {sector_label}"
-        elif pct > norms["rev_healthy"]:
-            points += 15
-            signals["Revenue Growth"] = f"{pct:.1f}% — Healthy"
-        elif pct > 0:
-            points += 8
-            signals["Revenue Growth"] = f"{pct:.1f}% — Slow growth"
-        else:
-            points += 2
-            signals["Revenue Growth"] = f"{pct:.1f}% — Declining revenue"
-
-    # ── Earnings growth ───────────────────────────────────────────────────────
-    earn_growth = financials.get("earnings_growth")
-    if earn_growth is not None:
-        max_points += 20
-        pct = earn_growth * 100
-        if pct > _FUND_BANDS["earn_accel"]:
-            points += 20
-            signals["Earnings Growth"] = f"{pct:.1f}% — Accelerating"
-        elif pct > _FUND_BANDS["earn_solid"]:
-            points += 15
-            signals["Earnings Growth"] = f"{pct:.1f}% — Solid"
-        elif pct > 0:
-            points += 8
-            signals["Earnings Growth"] = f"{pct:.1f}% — Modest"
-        else:
-            points += 2
-            signals["Earnings Growth"] = f"{pct:.1f}% — Contracting earnings"
-
-    # ── Profit margins (sector-relative) ─────────────────────────────────────
-    margins = financials.get("profit_margins")
-    if margins is not None:
-        max_points += 20
-        pct = margins * 100
-        if pct > norms["mgn_excel"]:
-            points += 20
-            signals["Profit Margin"] = f"{pct:.1f}% — Excellent for {sector_label}"
-        elif pct > norms["mgn_good"]:
-            points += 15
-            signals["Profit Margin"] = f"{pct:.1f}% — Good"
-        elif pct > 5:
-            points += 8
-            signals["Profit Margin"] = f"{pct:.1f}% — Thin"
-        else:
-            points += 2
-            signals["Profit Margin"] = f"{pct:.1f}% — Marginal/Loss"
-
-    # ── Debt-to-equity (lower = safer balance sheet) ──────────────────────────
-    de = financials.get("debt_to_equity")
-    if de is not None:
-        max_points += 20
-        if de < _FUND_BANDS["de_low"]:
-            points += 20
-            signals["Debt/Equity"] = f"{de:.0f}% — Very low debt"
-        elif de < _FUND_BANDS["de_mid"]:
-            points += 14
-            signals["Debt/Equity"] = f"{de:.0f}% — Manageable"
-        elif de < _FUND_BANDS["de_high"]:
-            points += 8
-            signals["Debt/Equity"] = f"{de:.0f}% — Elevated"
-        else:
-            points += 2
-            signals["Debt/Equity"] = f"{de:.0f}% — High leverage"
-
-    # ── Data quality check ────────────────────────────────────────────────────
-    # The 4 BQ metrics are: rev_growth, earn_growth, margins, debt_to_equity.
-    # FCF Yield and Forward P/E are now scored in the Valuation pillar (valuation.py).
-    _missing = len(CORE_BQ_KEYS) - count_core_metrics(financials)
-    if _missing >= 3:
-        signals["⚠ Data Quality"] = (
-            f"{_missing}/4 core BQ metrics unavailable from the data provider — "
-            "business quality score is based on limited data and may be unreliable"
-        )
+    breakdown = business_quality_breakdown(financials, sector)
+    signals: dict = {e["leg"]: e["text"] for e in breakdown}
+    points = sum(e["points"] for e in breakdown)
+    max_points = sum(e["max"] for e in breakdown)
 
     score = (points / max_points * 100) if max_points > 0 else 50
     return round(score, 1), signals
