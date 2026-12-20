@@ -5,7 +5,9 @@ must return exactly what the pre-refactor functions returned (score value AND
 type, signals values AND key order, val_available).
 
 The ``_legacy_*`` functions below are verbatim copies of the pre-refactor code
-(HEAD 072135b7), frozen here as the identity oracle.
+(HEAD 072135b7), frozen here as the identity oracle. A later reviewed change to a
+scoring formula (a point award, band or label) must update or retire this oracle in
+the same commit; never edit the live scoring code to match a stale copy.
 """
 import itertools
 import math
@@ -492,6 +494,15 @@ def _bq_cases():
               ("", {"revenue_growth": 0.2, "earnings_growth": 0.3, "profit_margins": 0.3}),
               ("", {"revenue_growth": 0.2, "earnings_growth": 0.3,
                     "profit_margins": 0.3, "debt_to_equity": 10})]
+    # Odd numeric inputs (reviewer note 1): NaN / inf / numpy scalars are not None, so
+    # they reach the band comparisons; pin that old and new treat them the same.
+    _odd = (NAN, float("inf"), float("-inf"), np.float64(0.12), np.float64(NAN), np.int64(45))
+    for sector in ("", "Technology"):
+        for v in _odd:
+            for key in ("revenue_growth", "earnings_growth", "profit_margins", "debt_to_equity"):
+                cases.append((sector, {key: v}))
+            cases.append((sector, {"revenue_growth": v, "earnings_growth": v,
+                                   "profit_margins": v, "debt_to_equity": v}))
     return cases
 
 
@@ -547,6 +558,15 @@ def _val_cases():
                               {"avg_pt": pt, "pt_not_scored": why}, price))
     cases.append(("", {}, {}, None))
     cases.append(("", {}, {"has_coverage": False, "consensus_label": "Buy"}, 10.0))
+    # Odd numeric inputs (reviewer note 1): NaN / inf / numpy forward P/E and FCF yield,
+    # and a NaN price.
+    _odd = (NAN, float("inf"), float("-inf"), np.float64(18.0), np.float64(NAN), np.int64(3))
+    for v in _odd:
+        cases.append(("", {"forward_pe": v}, {}, 100.0))
+        cases.append(("", {"fcf_yield": v}, {}, 100.0))
+        cases.append(("Technology", {"forward_pe": v, "fcf_yield": v},
+                      {"avg_pt": 120.0, "consensus_label": "Buy", "has_coverage": True}, 100.0))
+    cases.append(("", {"forward_pe": 12.0}, {"avg_pt": 120.0}, NAN))
     return cases
 
 
@@ -599,6 +619,8 @@ def _check_entries(bd):
     for e in bd:
         assert set(e) == _KEYS
         assert isinstance(e["leg"], str) and isinstance(e["text"], str)
+        # Pins today's integer awards on purpose (reviewer note 2): a reviewed change
+        # to non-integer points (e.g. a 7.5 consensus award) updates this line with it.
         assert type(e["points"]) is int and type(e["max"]) is int
         assert type(e["scored"]) is bool and type(e["objective"]) is bool
         if e["scored"]:
