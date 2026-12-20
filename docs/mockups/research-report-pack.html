@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: ResearchReportPack (📄 Full report popup)</title>
+<style>
+  :root { --bg:#0e1117; --panel:#161a23; --panel2:#1c212c; --line:#2a3040; --txt:#e5e7eb;
+          --dim:#9ca3af; --dimmer:#6b7280; --green:#22c55e; --amber:#f59e0b; --red:#ef4444;
+          --grey:#9ca3af; --blue:#60a5fa; --gold:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#05070b; color:var(--txt); font:14px/1.5 "Source Sans Pro",Segoe UI,Arial,sans-serif; }
+  .note { max-width:1100px; margin:16px auto; padding:12px 16px; border:1px dashed #475569;
+          border-radius:8px; color:#cbd5e1; background:#0b1220; font-size:13px; }
+  .note b { color:#f1f5f9; }
+  .note code { color:#fbbf24; }
+  .states { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .states button { background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:6px;
+                   padding:4px 10px; cursor:pointer; font-size:12px; }
+  .states button.on { border-color:var(--gold); color:var(--gold); }
+  /* the st.dialog */
+  .dialog { max-width:1100px; margin:12px auto 40px; background:var(--bg); border:1px solid var(--line);
+            border-radius:10px; box-shadow:0 10px 40px #000a; }
+  .dhead { display:flex; justify-content:space-between; align-items:center; padding:14px 20px;
+           border-bottom:1px solid var(--line); }
+  .dhead h2 { margin:0; font-size:18px; }
+  .x { color:var(--dim); font-size:18px; }
+  .dbody { padding:16px 20px 20px; }
+  .strip { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .tk { color:var(--gold); font-weight:700; font-size:16px; }
+  .chip { padding:2px 10px; border-radius:10px; font-size:12px; font-weight:700; border:1px solid; }
+  .asof { color:var(--dimmer); font-size:12px; margin-top:4px; }
+  .banner { padding:12px 14px; border-radius:8px; margin:12px 0 6px; border-left:5px solid; }
+  .banner b { font-size:15px; }
+  .banner .body { color:#ccc; font-size:13px; margin-top:2px; }
+  .src { color:var(--dimmer); font-size:12px; }
+  h3 { font-size:14px; margin:22px 0 8px; color:#f3f4f6; border-bottom:1px solid var(--line); padding-bottom:4px; }
+  h3 .sub { color:var(--dimmer); font-weight:400; font-size:12px; margin-left:6px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card h4 { margin:0 0 6px; font-size:13px; color:#e5e7eb; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:5px 8px; border-bottom:1px solid #222838; vertical-align:top; }
+  th { color:var(--dim); font-weight:600; font-size:12px; }
+  .ok { color:var(--green); font-weight:700; } .no { color:var(--red); font-weight:700; } .na { color:var(--grey); font-weight:700; }
+  .bar { height:6px; background:#222838; border-radius:3px; overflow:hidden; margin-top:3px; }
+  .bar i { display:block; height:100%; background:var(--blue); }
+  .muted { color:var(--dim); } .small { font-size:12px; }
+  ul.facts { margin:4px 0 0 18px; padding:0; } ul.facts li { margin:2px 0; }
+  .hl { margin:3px 0; font-size:13px; } .hl a { color:var(--blue); text-decoration:none; }
+  .btns { display:flex; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line); }
+  .btn { background:#262c3a; border:1px solid #3a4256; color:#e5e7eb; padding:6px 14px; border-radius:6px; font-size:13px; }
+  .btn.primary { border-color:#ff4b4b; color:#fff; background:#ff4b4b; }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; background:#2a3040; color:#cbd5e1; margin-left:6px; }
+  .q { max-width:1100px; margin:0 auto 40px; }
+  .q li { margin:6px 0; }
+  .hidden { display:none; }
+  .chartbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  .rng button { background:#1c212c; color:#cbd5e1; border:1px solid #2a3040; padding:3px 10px; border-radius:5px; cursor:pointer; font-size:12px; margin-right:3px; }
+  .rng button.later { opacity:.45; cursor:not-allowed; border-style:dashed; }
+  .rng button.on { background:#ff4b4b22; border-color:#ff4b4b; color:#fff; }
+  .tgl label { font-size:12px; color:var(--dim); margin-left:12px; cursor:pointer; }
+  .chg { font-size:13px; margin:8px 0 2px; }
+  #chart { width:100%; height:300px; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  .box-research { max-width:1100px; margin:12px auto; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:14px 20px; }
+</style>
+</head>
+<body>
+
+<div class="note">
+  <b style="color:#22c55e">APPROVED by the owner 2026-12-20, all questions as recommended</b> (answers in docs/plans/research-report-pack.md).<br>
+  <b>Mockup: ResearchReportPack</b> (register row, owner idea 2026-12-20). <b>Static, illustrative numbers.</b> Ticker AMD is an example of a name heard in the news; the
+  holdings named (OKTA, CRWD, NVDA, SNOW, ANT) are only there to make the "against your book" section concrete, and every figure is made up.
+  <br><b>Placement (decided 2026-12-20):</b> a <code>📄 Full report ↗</code> button on 🏠 🔍 Research a Stock opens this as a large popup,
+  the same pattern as the dock's "Full trend table ↗". <b>Golden rule shape:</b> the app's decision first (the same <code>buy_decision.decide</code> call the box shows),
+  then the evidence behind it. No second verdict, no LLM buy/sell call, and no "consider…" wording. A section that couldn't load says so in words.
+  <div class="states">Decision state (switches the badge and banner only; the checks table stays on the trend-hold example):
+    <button class="on" data-s="hold">Not an entry today (trend hold, today's real state)</button>
+    <button data-s="buy">Buy today</button>
+    <button data-s="held">Held name (add check)</button>
+    <button data-s="none">No decision (a check couldn't run)</button>
+  </div>
+</div>
+
+<!-- 1. Where the button lives -->
+<div class="box-research">
+  <div class="small muted" style="margin-bottom:6px">1 · 🏠 Research a Stock box, unchanged except the new button row (bottom)</div>
+  <div class="strip">
+    <span class="tk">AMD</span><span class="muted small">Advanced Micro Devices</span><span class="muted small">Semiconductors</span>
+    <span>$142.30</span>
+    <span class="chip" style="color:var(--amber);border-color:var(--amber);background:#f59e0b22">Not an entry today</span>
+    <span class="chip" style="color:var(--green);border-color:var(--green);background:#22c55e22">🟢 Buy 68/100</span>
+  </div>
+  <div class="small muted" style="margin-top:8px">… decision banner, facts, 3 headlines as today …</div>
+  <div class="btns" style="margin-top:10px">
+    <span class="btn">▶ Analyze AMD</span><span class="btn">📄 Full report ↗</span><span class="btn">✕ Clear</span>
+  </div>
+</div>
+
+<!-- 2. The popup -->
+<div class="dialog">
+  <div class="dhead"><h2>📄 AMD: full report</h2><span class="x">✕</span></div>
+  <div class="dbody">
+    <div class="small muted" style="margin-bottom:6px">2 · The popup (<code>st.dialog(width="large")</code>)</div>
+
+    <div class="strip">
+      <span class="tk">AMD</span><span class="muted">Advanced Micro Devices</span><span class="muted small">Semiconductors</span>
+      <span>$142.30 <span class="small" style="color:var(--green)">+4.1% on Fri</span></span>
+      <span class="chip" id="badge" style="color:var(--amber);border-color:var(--amber);background:#f59e0b22">Not an entry today</span>
+      <span class="chip" style="color:var(--green);border-color:var(--green);background:#22c55e22">🟢 Buy 68/100</span>
+    </div>
+    <div class="asof">Built Sun Dec 20, 3:42 PM ET · prices as of the Fri Dec 18 close · market closed</div>
+
+    <!-- DECISION -->
+    <div id="dec-hold" class="banner" style="background:#f59e0b18;border-color:var(--amber)">
+      <b style="color:var(--amber)">Not an entry today — S&amp;P 500 trend is Weakening (as of Fri Dec 18 close)</b>
+      <div class="body">The verdict stands on its own numbers; no size is offered today. 📋 Watchlist and 🏠 Grow Today apply the same check.
+        Clears when: on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
+    </div>
+    <div id="dec-buy" class="banner hidden" style="background:#22c55e18;border-color:var(--green)">
+      <b style="color:var(--green)">✅ Buy today — the entry checks pass</b>
+      <div class="body">Share count: ▶ Analyze AMD (it sizes against today's new-position budget).</div>
+    </div>
+    <div id="dec-held" class="banner hidden" style="background:#f59e0b18;border-color:var(--amber)">
+      <b style="color:var(--amber)">Not an add today — S&amp;P 500 trend is Weakening (as of Fri Dec 18 close)</b>
+      <div class="body">The verdict stands on its own numbers; no add size is offered today. Clears when: on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
+    </div>
+    <div id="dec-none" class="banner hidden" style="background:#9ca3af18;border-color:var(--grey)">
+      <b style="color:var(--grey)">No decision — your holdings couldn't be checked this session</b>
+      <div class="body">A name you hold would read as new, so no buy or add call is made. The evidence below is facts only.</div>
+    </div>
+    <div class="src">Same decision as the 🔍 Research a Stock box and 📈 Analysis (one function, <code>buy_decision.decide</code>).</div>
+
+    <!-- CHART -->
+    <h3>Price chart <span class="sub">facts only: no buy zone is shaded unless the decision is Buy today</span></h3>
+    <div class="chartbar">
+      <div class="rng">
+        <button data-r="1D" disabled class="later" title="Second step: needs a new intraday fetch">1D · later</button><button data-r="1W">1W</button><button data-r="1M">1M</button>
+        <button data-r="3M" class="on">3M</button><button data-r="6M">6M</button><button data-r="1Y">1Y</button>
+      </div>
+      <div class="tgl">
+        <label><input type="checkbox" id="t-spx"> vs S&amp;P 500</label>
+        <label><input type="checkbox" id="t-ma" checked> 50 / 200-day</label>
+        <label><input type="checkbox" id="t-lv" checked> Stop + support / resistance</label>
+        <label><input type="checkbox" id="t-tr" checked> Your trades</label>
+      </div>
+    </div>
+    <div id="chg" class="chg"></div>
+    <svg id="chart" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+    <div id="chartnote" class="src"></div>
+
+    <!-- NEW: STOCK OR MARKET + CHASING -->
+    <h3>The move in context <span class="sub">new · is it the stock or the market, and how stretched is the price</span></h3>
+    <div class="grid2">
+      <div class="card"><h4>Stock or market? <span class="tag">new</span></h4>
+        <table>
+          <tr><th></th><th>Fri</th><th>1 week</th><th>1 month</th></tr>
+          <tr><td>AMD</td><td style="color:var(--green)">+4.1%</td><td style="color:var(--green)">+7.8%</td><td style="color:var(--green)">+12.4%</td></tr>
+          <tr><td class="muted">Semiconductors fund (SMH)</td><td style="color:var(--green)">+1.2%</td><td style="color:var(--green)">+2.0%</td><td style="color:var(--green)">+3.1%</td></tr>
+          <tr><td class="muted">S&amp;P 500</td><td style="color:var(--red)">−0.3%</td><td style="color:var(--red)">−0.9%</td><td style="color:var(--green)">+0.4%</td></tr>
+        </table>
+        <div style="margin-top:6px">Volume Fri: <b>2.6×</b> its 50-day average (118M vs 45M shares).</div>
+        <div class="src">Fund = the sector's fund the app already reads for leading sectors. A row that couldn't be read says "not read", never a blank.</div></div>
+      <div class="card"><h4>How stretched is the price <span class="tag">new</span></h4>
+        <ul class="facts">
+          <li>9.0% above the 20-day average ($130.55)</li>
+          <li>5.6% above the 50-day average ($134.80)</li>
+          <li>RSI (14): 61</li>
+          <li>Fri opened 2.3% above Thu's close (gap up)</li>
+        </ul>
+        <div class="src" style="color:#f59e0b">Facts only. The buy decision doesn't check how stretched a price is yet
+          (register row EntryCheckNoExtension); the fix belongs in the decision, not in this report.</div></div>
+    </div>
+
+    <!-- HELD NAME ONLY: YOUR POSITION (owner Q2) -->
+    <div id="pos-held" class="hidden">
+      <h3>Your position <span class="sub">held names only</span></h3>
+      <div class="grid3">
+        <div class="card"><h4>Shares and cost</h4>6 shares · avg cost $129.70 · value $853.80</div>
+        <div class="card"><h4>Profit / loss</h4><span style="color:var(--green)">+$75.60 (+9.7%)</span> · held 23 trading days</div>
+        <div class="card"><h4>Held stop</h4>$132.50 (−6.9% from the price) · breakeven guard at $142.67 (+10%)</div>
+      </div>
+    </div>
+
+    <!-- CHECKS -->
+    <h3>Checks behind the decision <span class="sub">every check the buy decision runs, in the order it runs them</span></h3>
+    <table>
+      <tr><th style="width:26%">Check</th><th style="width:9%">Result</th><th>Reading</th><th style="width:28%">Clears when</th></tr>
+      <tr><td>Verdict is Buy or Strong Buy</td><td class="ok">✓</td><td>Buy, 68/100 (Buy band starts at 65)</td><td class="muted">—</td></tr>
+      <tr><td>Market trend (S&amp;P 500)</td><td class="no">✗ holds</td><td>Weakening as of the Fri Dec 18 close</td><td>First day after a Steady or Rising close</td></tr>
+      <tr><td>Market tone</td><td class="ok">✓</td><td>Not risk-off (Brief tone: Neutral)</td><td class="muted">—</td></tr>
+      <tr><td>Macro calendar</td><td class="ok">✓</td><td>No high-impact event for Semiconductors in the next 2 sessions</td><td class="muted">—</td></tr>
+      <tr><td>News</td><td class="ok">✓</td><td>No negative critical headline in the last 3 days</td><td class="muted">—</td></tr>
+      <tr><td>Data fresh</td><td class="ok">✓</td><td>Last bar Fri Dec 18 (the latest session)</td><td class="muted">—</td></tr>
+      <tr><td>Reward : risk ≥ 2×</td><td class="ok">✓</td><td>2.4× (stop $128.10, base target $176.40)</td><td class="muted">—</td></tr>
+      <tr><td>Earnings window</td><td class="ok">✓</td><td>Next report Tue Feb 3 (31 sessions away)</td><td class="muted">—</td></tr>
+      <tr><td>Sector cap (35%)</td><td class="ok">✓</td><td>Semiconductors 18.2% of the book now</td><td class="muted">—</td></tr>
+      <tr><td>Correlated group cap (35%)</td><td class="na">—</td><td>Links to NVDA (0.71); that group would be 9.8% + a starter, under 35%. <span class="tag">shown once group cap C2 ships</span></td><td class="muted">—</td></tr>
+      <tr><td>New-position budget</td><td class="ok">✓</td><td>Room for a starter today ($1,850 left)</td><td class="muted">—</td></tr>
+      <tr><td>Leverage stopgap (3.0×)</td><td class="ok">✓</td><td>2.02× on 🏠 Home</td><td class="muted">—</td></tr>
+    </table>
+    <div class="src">A check that couldn't run shows <span class="na">—</span> with the reason ("couldn't read the macro calendar"), never a green tick.</div>
+
+    <!-- WHAT WOULD CHANGE -->
+    <h3>What would change the call</h3>
+    <div class="grid2">
+      <div class="card"><h4>⬆ To reach Strong Buy (80)</h4>12 points. The smallest lift: <b>Valuation</b> (now 41/100; it carries 25% of the score).</div>
+      <div class="card"><h4>⬇ To drop to Hold (below 65)</h4>3 points of buffer. The biggest weight: <b>Technical</b> (now 74/100); a close below the 50-day ($134.80) would cost about 6 points.</div>
+    </div>
+
+    <!-- SCORE MADE OF -->
+    <h3>What the score is made of <span class="sub">the four pillars, each with the facts that moved it</span></h3>
+    <table>
+      <tr><th style="width:18%">Pillar</th><th style="width:16%">Score</th><th>Lifts it</th><th>Weighs on it</th></tr>
+      <tr><td>Technical</td><td>74<div class="bar"><i style="width:74%"></i></div></td><td>Above the 50- and 200-day; RSI 61; 3-month return +18%</td><td>Up 4.1% on Fri, 9% above the 20-day</td></tr>
+      <tr><td>Business Quality</td><td>78<div class="bar"><i style="width:78%"></i></div></td><td>Revenue +24% y/y; gross margin 53%; net cash</td><td>Operating margin 11%, below peers</td></tr>
+      <tr><td>Valuation</td><td>41<div class="bar"><i style="width:41%"></i></div></td><td>PEG 1.1</td><td>Forward P/E 34 vs sector 26; EV/Sales 8.9</td></tr>
+      <tr><td>Sentiment</td><td>69<div class="bar"><i style="width:69%"></i></div></td><td>14 of 18 recent headlines positive</td><td>Insider selling $42M in 90 days</td></tr>
+    </table>
+
+    <!-- PRICE -->
+    <h3>Price levels <span class="sub">facts; the entry zone shows only on a Buy today (Option B rule)</span></h3>
+    <div class="grid3">
+      <div class="card"><h4>Levels</h4><ul class="facts"><li>Resistance $148.90, $156.20</li><li>Support $134.80 (50-day), $126.50</li><li>52-week range $94.10 – $164.70</li></ul></div>
+      <div class="card"><h4>Scenarios (base 6 months)</h4><ul class="facts"><li>Bull $198.00 (+39%)</li><li>Base $176.40 (+24%)</li><li>Bear $118.60 (−17%)</li></ul></div>
+      <div class="card"><h4>Stop the app would use</h4><ul class="facts"><li>ATR stop $128.10 (−10.0%)</li><li>ATR 14-day $4.74 (3.3%)</li></ul></div>
+    </div>
+
+    <!-- NEW: EXIT PLAN -->
+    <h3>If you buy: the exit plan the app will run <span class="sub">new · the app's own rules from the day you buy</span></h3>
+    <div class="grid2">
+      <div class="card"><h4>Stop and the stop-raise ladder <span class="tag">new</span></h4>
+        <table>
+          <tr><th>When the price reaches</th><th>The stop moves to</th><th>Rule</th></tr>
+          <tr><td>Buy at $142.30</td><td>$128.10 (−10.0%)</td><td class="muted">ATR stop</td></tr>
+          <tr><td>+10% · $156.53</td><td>$145.15 (+2%)</td><td class="muted">Breakeven guard</td></tr>
+          <tr><td>+25% · $177.88</td><td>$156.53 (+10%)</td><td class="muted">Protect 10% gain</td></tr>
+          <tr><td>+50% · $213.45</td><td>$177.88 (+25%)</td><td class="muted">Protect 25% gain</td></tr>
+          <tr><td>+75% · $249.03</td><td>$199.22 (+40%)</td><td class="muted">Protect 40% gain</td></tr>
+        </table>
+        <div class="src">Ladder from <code>STOP_RATCHET_LEVELS</code>; the held stop only moves up. Prices worked from today's price; the real ladder starts from your fill.</div></div>
+      <div class="card"><h4>What else applies once you hold it <span class="tag">new</span></h4>
+        <ul class="facts">
+          <li>Base target $176.40 (+24%), the R:R check's target</li>
+          <li>Earnings Tue Feb 3 fall inside a typical hold: the report-day rules apply that week</li>
+          <li>A thesis is drafted when you log the buy, and the weekly thesis lane reviews it</li>
+        </ul>
+        <div id="risk-hold" style="margin-top:8px"><b>Dollar loss at the stop:</b> <span class="muted">no size today (the trend hold), so no dollar figure.</span></div>
+        <div id="risk-buy" class="hidden" style="margin-top:8px"><b>Dollar loss at the stop:</b> 12 shares × $14.20 = <b>$170</b> (0.4% of the account), for the size ▶ Analyze offers.</div>
+        <div id="risk-held" class="hidden" style="margin-top:8px"><b>Dollar loss at your held stop:</b> 6 shares × $9.80 = $59 (0.1% of the account).</div>
+        <div id="risk-none" class="hidden" style="margin-top:8px"><b>Dollar loss at the stop:</b> <span class="muted">no decision, so no size and no dollar figure.</span></div>
+      </div>
+    </div>
+
+    <!-- BOOK -->
+    <h3>Against your book</h3>
+    <div class="grid2">
+      <div class="card"><h4>Where it would sit</h4>
+        <ul class="facts">
+          <li>Semiconductors: 18.2% now (NVDA, SNDK)</li>
+          <li>Beta 1.86 vs your book's 1.42</li>
+          <li>Leverage 2.02× (🏠 Home)</li>
+          <li>You don't hold AMD</li>
+        </ul></div>
+      <div class="card"><h4>Most correlated holdings (last 60 sessions) <span class="tag">shown once group cap C2 ships</span></h4>
+        <table><tr><th>Holding</th><th>Correlation</th><th>Weight</th></tr>
+          <tr><td>NVDA</td><td>0.71</td><td>9.8%</td></tr>
+          <tr><td>SNOW</td><td>0.52</td><td>6.1%</td></tr>
+          <tr><td>CRWD</td><td>0.44</td><td>11.0%</td></tr>
+        </table>
+        <div class="src">Largest held group today: ANT / CRWD / OKTA 31.8% (🏠 Home).</div></div>
+    </div>
+
+    <!-- NEWS -->
+    <h3>News and sentiment <span class="sub">last 7 days, newest first</span></h3>
+    <div class="hl">🟢 <a href="#">AMD wins hyperscaler order for MI400 accelerators</a> <span class="muted small">· Reuters · Fri</span></div>
+    <div class="hl">🟢 <a href="#">AMD raises data-center guidance at investor day</a> <span class="muted small">· CNBC · Thu</span></div>
+    <div class="hl">⚪ <a href="#">Chip stocks swing as rate path debate continues</a> <span class="muted small">· WSJ · Wed</span></div>
+    <div class="hl">🔴 <a href="#">Director sells 120,000 AMD shares</a> <span class="muted small">· MarketWatch · Tue</span></div>
+    <div class="hl">🟢 <a href="#">AMD and partner unveil new AI PC chips</a> <span class="muted small">· The Verge · Mon</span></div>
+    <div class="src">Sentiment pillar 69/100 · critical-news check: no negative critical headline (the News check above).</div>
+
+    <!-- FUNDAMENTALS -->
+    <h3>Fundamentals and valuation</h3>
+    <table>
+      <tr><th>Revenue growth y/y</th><th>Earnings growth y/y</th><th>Gross margin</th><th>Operating margin</th><th>Forward P/E</th><th>PEG</th><th>EV/Sales</th><th>Net debt</th></tr>
+      <tr><td>+24%</td><td>+31%</td><td>53%</td><td>11%</td><td>34</td><td>1.1</td><td>8.9</td><td>Net cash</td></tr>
+    </table>
+    <div class="small" style="margin-top:6px">Short interest 2.9% of float · insiders hold 0.5% <span class="tag">new</span></div>
+
+    <!-- ANALYSTS -->
+    <h3>Analyst view</h3>
+    <div class="grid2">
+      <div class="card"><h4>🏦 Street consensus (data provider)</h4>32 analysts · mean rating 1.8 (1 = Strong Buy, 5 = Sell) · mean target $171 (+20%), range $120 – $220</div>
+      <div class="card"><h4>📋 Your saved research (Ideas Inbox)</h4><span class="muted">None saved for AMD.</span></div>
+    </div>
+
+    <!-- HISTORY -->
+    <h3>Your history with AMD</h3>
+    <div class="card">2 past trades. Mar 2026: bought 8 at $118.40, sold at $131.20 (+10.8%, 41 days). Jul 2026: bought 6 at $156.10, stopped out at $139.70 (−10.5%, 12 days).
+      <div class="src">What you wrote at the time (Jul): "AI accelerator ramp; buying the dip after earnings."</div></div>
+
+    <!-- NEW: OVERRIDE RECORD -->
+    <div class="card" style="margin-top:10px"><h4>Your record when you buy names the app held back <span class="tag">new</span></h4>
+      <b>Bought while held — avg alpha vs SPY:</b> building
+      <div class="small muted">Building — need ≥8 matured buys of names a gate held (have 5).</div>
+      <div class="src">Same figure as 🎯 My Edge → 🧭 Self vs Engine. An observed pattern in your own decisions, not a verdict on it. Once there are 8 matured buys it shows the average, e.g. "+2.1pp".</div></div>
+
+    <!-- NEW: NEXT STEP -->
+    <h3>Next step <span class="sub">new · follows from the decision at the top</span></h3>
+    <div id="next-hold" class="banner" style="background:#f59e0b12;border-color:var(--amber)">
+      <b style="color:var(--amber)">Add AMD to your 📋 Watchlist</b>
+      <div class="body">The morning email's Watchlist part re-runs this same check every trading day and names AMD on the day it becomes an entry.
+        Today it clears on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
+      <div style="margin-top:8px"><span class="btn">📋 Add AMD to Watchlist</span></div>
+    </div>
+    <div id="next-buy" class="banner hidden" style="background:#22c55e12;border-color:var(--green)">
+      <b style="color:var(--green)">Open ▶ Analyze AMD for the share count</b>
+      <div class="body">It sizes the buy against today's new-position budget. Log the fill in 💰 Account → 🧾 Journal and the exit plan above starts from your fill price.</div>
+    </div>
+    <div id="next-held" class="banner hidden" style="background:#f59e0b12;border-color:var(--amber)">
+      <b style="color:var(--amber)">Keep holding: no add today</b>
+      <div class="body">Your held stop $132.50 stays in place. The add check runs again each day on 📈 Grow Today.</div>
+    </div>
+    <div id="next-none" class="banner hidden" style="background:#9ca3af12;border-color:var(--grey)">
+      <b style="color:var(--grey)">Open 💰 Account to reload your holdings</b>
+      <div class="body">The decision returns once the holdings can be checked. Until then the app makes no buy or add call.</div>
+    </div>
+
+    <div class="btns">
+      <span class="btn primary">⬇️ Download report</span><span class="btn">▶ Analyze AMD</span><span class="btn">Close</span>
+    </div>
+    <div class="src" style="margin-top:6px">Sources: prices Yahoo (Fri close) · fundamentals Finnhub · news Finnhub + sentiment model · consensus FMP · trades your journal. Each section names its own source when it differs.</div>
+  </div>
+</div>
+
+<div class="note q">
+  <b>For the owner to decide on this mockup</b> (the lead's recommendation is in brackets):
+  <ol>
+    <li><b>Sections and order</b>: decision → price chart → the move in context → checks → what would change it → score pillars → price levels → exit plan → book → news → fundamentals → analysts → your history + override record → next step. Anything to drop, add or reorder? [keep this order; the decision and its checks stay at the top]</li>
+    <li><b>Held name</b>: the same report, with the add or sell decision in the banner and a "Your position" card (shares, cost, P&amp;L, held stop) above the checks. [yes]</li>
+    <li><b>Download format</b>: Markdown (like today's "⬇️ Download Brief") or HTML that prints cleanly to PDF. [HTML, so it can be saved as PDF]</li>
+    <li><b>No AI summary in v1</b>: no LLM-written paragraph, so the report never carries a second voice and loads with no AI model running. [no LLM]</li>
+    <li><b>📈 Analysis "📋 Analysis Summary"</b>: point it at the same report builder in a later chunk, fixing its "Moderate Risk" label and hedging "Rationale" line then. [later chunk, same plan]</li>
+    <li><b>Price chart ranges</b>: 1W / 1M / 3M / 6M come with no extra fetch; 1Y and the 200-day line use one 2-year history call when the report opens (the 52-week range already comes with the data load). <b>1D</b> needs a new intraday fetch the app doesn't have, and on a weekend or holiday it shows the last session with its date. Default range? [ship 1W–1Y with 3M as the default; add 1D as a second step]</li>
+    <li><b>Chart overlays</b>: the "vs S&amp;P 500" line (useful while the trend hold binds), the 50 / 200-day averages, the stop and support / resistance lines, and your past buys and sells as dots. Keep all four? [yes; the stop line is the one the app would use, and no entry zone is shaded unless the decision is Buy today]</li>
+    <li><b>Chart in the download</b>: an HTML download can carry the same interactive chart (plotly writes it into the file, no new package); a still picture would need a new image package on Railway. [interactive chart inside the HTML file]</li>
+    <li><b>"How stretched is the price"</b>: the report shows the facts, but the buy decision ignores them today. Promote EntryCheckNoExtension (L) so the decision itself checks extension, planner first? [yes, promote to M and place it with 1e or 1b; until it ships the report shows the facts plus the amber note]</li>
+    <li><b>Next step box</b>: the planner must confirm the morning email's Watchlist part names a watched name on the day it becomes an entry, before the box promises that. [check before building]</li>
+    <li><b>"If you buy anyway" size</b>: not in the report. That belongs to OverrideStarterSize, decided after the first "Bought while held" result. [leave out]</li>
+  </ol>
+</div>
+
+<script>
+/* ---------- illustrative chart (seeded, made-up prices) ---------- */
+(function(){
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const N = 460, LAST = 142.30;
+  // daily walk backwards from the last close, with a mild uptrend
+  const px = new Array(N); px[N-1] = LAST;
+  for (let i = N-2; i >= 0; i--) px[i] = px[i+1] / (1 + 0.0011 + (rnd()-0.5)*0.045);
+  const spx = new Array(N); spx[N-1] = 6050;
+  for (let i = N-2; i >= 0; i--) spx[i] = spx[i+1] / (1 + 0.0004 + (rnd()-0.5)*0.016);
+  const sma = (a, n, i) => { if (i < n-1) return null; let s=0; for (let k=i-n+1;k<=i;k++) s+=a[k]; return s/n; };
+  // trading dates ending Fri 2026-12-18 (weekdays only, holidays ignored in a mockup)
+  const dates = new Array(N); let d = new Date(2026, 11, 18);
+  for (let i = N-1; i >= 0; i--) { dates[i] = new Date(d); do { d.setDate(d.getDate()-1); } while (d.getDay()===0 || d.getDay()===6); }
+  const fmt = x => x.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+  const trades = [ {i:N-200, k:'Buy 8'}, {i:N-159, k:'Sell 8'}, {i:N-110, k:'Buy 6'}, {i:N-98, k:'Stopped out'} ];
+  const LEN = {'1W':5, '1M':21, '3M':63, '6M':126, '1Y':252};
+  const STOP = 128.10, RES = [148.90, 156.20], SUP = [134.80, 126.50];
+  // 1D: 78 five-minute bars for the last session (Fri), ending at the close
+  const intra = new Array(78); intra[77] = LAST;
+  for (let i = 76; i >= 0; i--) intra[i] = intra[i+1] / (1 + 0.0005 + (rnd()-0.5)*0.006);
+  const intraT = i => { const m = 570 + i*5; return `${Math.floor(m/60)>12?Math.floor(m/60)-12:Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`; };
+
+  const svg = document.getElementById('chart'), chg = document.getElementById('chg'), note = document.getElementById('chartnote');
+  let range = '3M';
+  const W = 1000, H = 300, L = 8, R = 70, T = 14, B = 26;
+  const el = (tag, at, txt) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); if (txt) e.textContent = txt; svg.appendChild(e); return e; };
+  const pct = (a, b) => ((b/a - 1) * 100);
+  const sgn = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+
+  function draw(){
+    svg.innerHTML = '';
+    const vsSpx = document.getElementById('t-spx').checked, showMa = document.getElementById('t-ma').checked,
+          showLv = document.getElementById('t-lv').checked, showTr = document.getElementById('t-tr').checked;
+    let ys, xs, labels, spxs = null, ma50 = null, ma200 = null, idx0;
+    if (range === '1D') {
+      ys = intra.slice(); labels = ys.map((_, i) => intraT(i));
+      const prev = px[N-2]; chg.innerHTML = `<b>${sgn(pct(prev, LAST))}</b> on Fri Dec 18 <span class="muted">(the last session; the market is closed today)</span>`;
+      note.textContent = '1D = the last full session in 5-minute bars, so on a weekend or holiday it is the last trading day, labelled with its date. Needs one new intraday fetch (the app has none today).';
+    } else {
+      const n = LEN[range]; idx0 = N - n - 1;   // include the prior close as the base
+      ys = px.slice(idx0); labels = dates.slice(idx0).map(fmt);
+      const s = spx.slice(idx0);
+      chg.innerHTML = `<b>${sgn(pct(ys[0], LAST))}</b> over ${range} <span class="muted">· S&amp;P 500 ${sgn(pct(s[0], s[s.length-1]))} · ${labels[0]} – Fri Dec 18 close</span>`;
+      if (vsSpx) { const b0 = ys[0], s0 = s[0]; ys = ys.map(v => pct(b0, v)); spxs = s.map(v => pct(s0, v)); }
+      else if (showMa) { ma50 = ys.map((_, k) => sma(px, 50, idx0+k)); ma200 = ys.map((_, k) => sma(px, 200, idx0+k)); }
+      note.textContent = range === '1Y'
+        ? '1Y and the 200-day line come from one 2-year history call (the existing data.fetch_price_history) made when the report opens.'
+        : '1W / 1M / 3M / 6M prices come from the 6 months the report already loads; the 200-day line needs the 2-year call made when the report opens.';
+    }
+    const pool = ys.concat(spxs || [], (ma50||[]).filter(v=>v!=null), (ma200||[]).filter(v=>v!=null));
+    if (!vsSpx && showLv && range !== '1D') pool.push(STOP, ...RES.filter(v => v < Math.max(...ys)*1.08), ...SUP.filter(v => v > Math.min(...ys)*0.92));
+    let lo = Math.min(...pool), hi = Math.max(...pool); const pad = (hi-lo)*0.08; lo -= pad; hi += pad;
+    const X = i => L + (W-L-R) * i / (ys.length-1), Y = v => T + (H-T-B) * (1 - (v-lo)/(hi-lo));
+    // grid + y labels
+    for (let g = 0; g <= 4; g++) { const v = lo + (hi-lo)*g/4; el('line', {x1:L, x2:W-R, y1:Y(v), y2:Y(v), stroke:'#222838'});
+      el('text', {x:W-R+6, y:Y(v)+4, fill:'#6b7280', 'font-size':11}, vsSpx ? sgn(v) : '$'+v.toFixed(0)); }
+    // x labels
+    const step = Math.max(1, Math.floor(ys.length/6));
+    for (let i = 0; i < ys.length; i += step) el('text', {x:X(i), y:H-8, fill:'#6b7280', 'font-size':11, 'text-anchor':'middle'}, labels[i]);
+    // levels
+    if (!vsSpx && showLv && range !== '1D') {
+      const lv = (v, c, t, dash) => { if (v < lo || v > hi) return; el('line', {x1:L, x2:W-R, y1:Y(v), y2:Y(v), stroke:c, 'stroke-dasharray':dash, 'stroke-width':1.2});
+        el('text', {x:W-R-4, y:Y(v)-3, fill:c, 'font-size':10.5, 'text-anchor':'end'}, t); };
+      RES.forEach(v => lv(v, '#ef4444', 'R $'+v.toFixed(2), '3 3'));
+      SUP.forEach(v => lv(v, '#22c55e', 'S $'+v.toFixed(2), '3 3'));
+      lv(STOP, '#ff6600', 'Stop the app would use $'+STOP.toFixed(2), '6 3 2 3');
+    }
+    const path = (a, c, w, dash) => { let p = ''; a.forEach((v, i) => { if (v == null) return; p += (p ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); });
+      if (p) el('path', {d:p, fill:'none', stroke:c, 'stroke-width':w, 'stroke-dasharray':dash||''}); };
+    if (ma200) path(ma200, '#a78bfa', 1.2, '');
+    if (ma50) path(ma50, '#22d3ee', 1.2, '');
+    if (spxs) path(spxs, '#9ca3af', 1.5, '4 3');
+    const up = ys[ys.length-1] >= ys[0];
+    // area + line
+    let area = `M${X(0)} ${Y(ys[0])}`; ys.forEach((v, i) => area += `L${X(i).toFixed(1)} ${Y(v).toFixed(1)}`); area += `L${X(ys.length-1)} ${H-B}L${X(0)} ${H-B}Z`;
+    el('path', {d:area, fill: up ? '#22c55e14' : '#ef444414'});
+    path(ys, up ? '#22c55e' : '#ef4444', 2, '');
+    // trades
+    if (showTr && range !== '1D' && !vsSpx) trades.forEach(t => { const k = t.i - idx0; if (k < 0 || k >= ys.length) return;
+      const buy = t.k.startsWith('Buy'); el('circle', {cx:X(k), cy:Y(ys[k]), r:5, fill: buy ? '#60a5fa' : '#fbbf24', stroke:'#0e1117', 'stroke-width':1.5});
+      el('text', {x:X(k), y:Y(ys[k]) + (buy ? 18 : -10), fill: buy ? '#60a5fa' : '#fbbf24', 'font-size':10.5, 'text-anchor':'middle'}, t.k); });
+    // legend
+    const leg = []; leg.push(['AMD', up ? '#22c55e' : '#ef4444']);
+    if (spxs) leg.push(['S&P 500', '#9ca3af']); if (ma50) leg.push(['50-day', '#22d3ee']); if (ma200) leg.push(['200-day', '#a78bfa']);
+    leg.forEach((l, i) => { el('rect', {x:L+8+i*90, y:T, width:10, height:3, fill:l[1]}); el('text', {x:L+22+i*90, y:T+5, fill:'#cbd5e1', 'font-size':11}, l[0]); });
+  }
+  document.querySelectorAll('.rng button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.rng button').forEach(x => x.classList.remove('on')); b.classList.add('on'); range = b.dataset.r; draw(); });
+  ['t-spx','t-ma','t-lv','t-tr'].forEach(id => document.getElementById(id).onchange = draw);
+  draw();
+})();
+</script>
+<script>
+  const badge = document.getElementById('badge');
+  const looks = { hold:['Not an entry today','amber'], buy:['Buy today','green'], held:['Not an add today','amber'], none:['No decision','grey'] };
+  document.querySelectorAll('.states button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.states button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    ['hold','buy','held','none'].forEach(s => ['dec-','risk-','next-'].forEach(p =>
+      document.getElementById(p+s).classList.toggle('hidden', s !== b.dataset.s)));
+    document.getElementById('pos-held').classList.toggle('hidden', b.dataset.s !== 'held');
+    const [t,c] = looks[b.dataset.s]; badge.textContent = t;
+    badge.style.color = `var(--${c})`; badge.style.borderColor = `var(--${c})`;
+  });
+</script>
+</body>
+</html>
