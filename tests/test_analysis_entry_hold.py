@@ -6,6 +6,7 @@ is pure and tested at every branch; app.py is render-only wiring that no test
 imports, so its wiring is pinned structurally (text/AST slices of the Analysis
 page).  Every "no size" test has a firing control (an eligible twin).
 """
+import ast
 import datetime
 import pathlib
 import re
@@ -356,18 +357,32 @@ def test_hold_verdict_add_prefill_reads_the_gated_size():
     assert "position_sizing(" not in detailed
 
 
+def _app_fn_src(name):
+    from tests._ast_cache import shared_tree, source_segment
+    tree = shared_tree(_ROOT / "app.py")
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return source_segment(APP, fn)
+
+
 def test_per_run_ctx_uses_the_watchlists_helpers_in_separate_try_blocks():
+    # Option B C1a: the run context is `_buy_check_run_ctx` (moved verbatim out of the
+    # Analysis page); the per-ticker inputs + entry check are in buy_decision.py.
     src = _analysis_src()
-    blk = src[src.index("# ── Shared new-entry check: may this page offer"):
-              src.index("# Daily new-position budget")]
+    page = src[src.index("# ── Shared new-entry check: may this page offer"):
+               src.index("# Daily new-position budget")]
+    ctx = _app_fn_src("_buy_check_run_ctx")
+    bd = (_ROOT / "stock_analyzer" / "buy_decision.py").read_text(encoding="utf-8")
     for fn in ("home_tone_state", "resolve_tone_state", "pick_macro_events",
-               "watchlist_run_ctx", "analysis_entry_decision", "analysis_notes"):
-        assert f"_entry_elig.{fn}(" in blk, fn
-    assert blk.count("        try:\n            _an_home_syn") == 1
-    assert "_an_macro_events = None\n        try:" in blk   # macro in its own try
-    assert "curate_news_items({_t: _r})" in blk
-    assert "sector_fit.sector_gate_context(" in blk
-    assert 'f"_wl_macro_cal_{_today_et()}"' in blk        # one calendar build shared
+               "watchlist_run_ctx"):
+        assert f"_entry_elig.{fn}(" in ctx, fn
+    assert "_entry_elig.analysis_entry_decision(" in bd
+    assert "_entry_elig.analysis_notes(" in page
+    assert "_buy_check_run_ctx(_an_need_ctx, _an_pdf)" in page
+    assert ctx.count("        try:\n            _an_home_syn") == 1
+    assert "_an_macro_events = None\n        try:" in ctx   # macro in its own try
+    assert "curate_news_items({ticker: bundle})" in bd
+    assert "sector_fit.sector_gate_context(" in bd
+    assert 'f"_wl_macro_cal_{_today_et()}"' in ctx        # one calendar build shared
 
 
 def test_banner_tiles_and_button_wiring():

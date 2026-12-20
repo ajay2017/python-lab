@@ -1886,6 +1886,11 @@ _GATE_FILES = {
     # yf.download call (the closure returns the same frame or re-raises the same exception); an
     # edit that mutates the frame or swallows an exception would change decisions.
     "stock_analyzer/yf_watch.py",
+    # Option B C1a (2026-12-20, docs/plans/option-b-research-decides.md): the one per-ticker
+    # buy / add decision (entry check -> holdings unknown / unpriced -> held add -> sold today
+    # -> portfolio-fit holds) that 📈 Analysis and 🏠 Research a Stock both render; a wrong call
+    # offers a size the checks hold back, or holds one they pass.
+    "stock_analyzer/buy_decision.py",
 }
 
 

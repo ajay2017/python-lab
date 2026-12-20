@@ -247,13 +247,21 @@ def _kw(call, name):
     return next((k.value for k in call.keywords if k.arg == name), None)
 
 
+_BD = _ROOT / "stock_analyzer" / "buy_decision.py"
+
+
 def test_analysis_reads_the_verdict_and_applies_it():
+    # Option B C1a: 📈 Analysis's read moved into buy_decision.decide (one pure function
+    # a second page calls too); the ⚖️ Rebalancer's own read stays in app.py.
     tree = shared_tree(_APP)
-    assert _calls(tree, "held_add_verdict", "_sizing_path")
-    assert _calls(tree, "analysis_offer_held_add", "_sizing_path")
-    # Both readers of the verdict (📈 Analysis and the ⚖️ Rebalancer) pass every leg,
-    # including the HomeBundleAddAge pair (`home_ctx` / `now_et`, both required).
-    sites = _calls(tree, "held_add_verdict", "_sizing_path")
+    bd_tree = shared_tree(_BD)
+    assert _calls(bd_tree, "held_add_verdict", "_sizing_path")
+    assert _calls(bd_tree, "analysis_offer_held_add", "_sizing_path")
+    assert not _calls(tree, "analysis_offer_held_add", "_sizing_path")
+    # Both readers of the verdict (📈 Analysis via decide and the ⚖️ Rebalancer) pass every
+    # leg, including the HomeBundleAddAge pair (`home_ctx` / `now_et`, both required).
+    sites = (_calls(tree, "held_add_verdict", "_sizing_path")
+             + _calls(bd_tree, "held_add_verdict", "_sizing_path"))
     assert len(sites) == 2
     for v in sites:
         for k in ("brief_date", "today", "brief_epoch", "epoch", "home_ctx", "now_et"):
@@ -295,7 +303,7 @@ def test_add_button_for_a_held_name_is_gated_on_the_verdict():
 
 def test_unknown_holdings_force_no_size_in_the_page():
     tree = shared_tree(_APP)
-    assert _calls(tree, "analysis_holdings_unknown", "_sizing_path")
+    assert _calls(shared_tree(_BD), "analysis_holdings_unknown", "_sizing_path")
     assert _calls(tree, "holdings_state", "_sizing_path")
     src = _APP.read_text(encoding="utf-8")
     assert '_an_holdings_state == "unknown"' in src
@@ -386,7 +394,8 @@ def test_app_wires_the_unpriced_holdings_and_escapes_the_export_line():
     tree = shared_tree(_APP)
     assert _calls(tree, "unpriced_holdings", "_sizing_path")
     assert src.count("held_tickers=_an_last_held") == 2          # sizing + concentration tile
-    assert "unpriced=True" in src and "ticker=str(_t).strip().upper()" in src
+    bd = _BD.read_text(encoding="utf-8")
+    assert "unpriced=True" in bd and "ticker=tk" in bd and "tk = str(ticker).strip().upper()" in bd
     seg = src.split("**Trade**: no add size today")[1][:200]
     assert "chr(92)" in seg                                      # $ escaped for LaTeX
     assert "_sizing_path.RISK_ADD_REASON_LABEL" in src
@@ -394,14 +403,16 @@ def test_app_wires_the_unpriced_holdings_and_escapes_the_export_line():
 
 
 def test_unpriced_override_is_guarded_and_runs_before_the_sizing_loop():
-    """C2 review (non-blocking 1): the override must key on _an_unpriced and
+    """C2 review (non-blocking 1): the override must key on the unpriced set and
     run before the loop that builds the asks / sizes, or an unpriced holding
-    is sized as a fresh buy again."""
+    is sized as a fresh buy again. (Option B C1a: the override is in buy_decision.decide;
+    the page calls decide before the sizing loop.)"""
+    bd = _BD.read_text(encoding="utf-8")
+    guard = "if unpriced:"
+    assert bd.count(guard) == 1
+    g = bd.index(guard)
+    override = bd.index("unpriced=True", g)
+    assert override - g < 400                                  # the guard's own body
+    assert 'unpriced = tk in book["unpriced"]' in bd and bd.index('unpriced = tk in book["unpriced"]') < g
     src = _APP.read_text(encoding="utf-8")
-    guard = "if str(_t).strip().upper() in _an_unpriced:"
-    assert src.count(guard) == 1
-    g = src.index(guard)
-    override = src.index("unpriced=True", g)
-    assert override - g < 300                                  # the guard's own body
-    loop = src.index("_an_ps_f255 = {}", g)                    # sizing starts after it
-    assert g < override < loop
+    assert src.index("buy_decision.decide(") < src.index("_an_ps_f255 = {}")   # sizing starts after it

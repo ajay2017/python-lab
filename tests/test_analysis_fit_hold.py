@@ -399,24 +399,45 @@ def _analysis_block():
     return APP[start: start + 10 + m.start()] if m else APP[start:]
 
 
+BD = (_ROOT / "stock_analyzer" / "buy_decision.py").read_text(encoding="utf-8")
+
+
+def _app_fn_src(name):
+    """The source of one module-level function in app.py (Option B C1a moved the book
+    reads out of the Analysis page into `_buy_book_inputs` / `_buy_check_run_ctx`)."""
+    from tests._ast_cache import shared_tree, source_segment
+    tree = shared_tree(_ROOT / "app.py")
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return source_segment(APP, fn)
+
+
 def test_analysis_calls_apply_for_not_held_names_only():
+    # Option B C1a: the call moved into `buy_decision.decide`; app.py calls only that.
     block = _analysis_block()
-    assert "analysis_fit_hold.apply(" in block
-    i = block.index("analysis_fit_hold.apply(")
-    window = block[max(0, i - 700): i + 400]
-    # not-held, not-unpriced; the unknown-book branch is the sibling `if`, not this loop
-    assert "in _an_held_set" in window and "in _an_unpriced" in window
-    assert "continue" in window
-    assert "holdings_state=_an_holdings_state" in window
-    assert "sctx=_an_sctx_by.get(_t)" in window
-    # it runs after the sold-today pass and before the budget asks read offer_size
-    assert block.index("journal_read.analysis_sold_today(") < i < block.index("_an_asks = []")
+    assert "analysis_fit_hold.apply(" not in block
+    assert "buy_decision.decide(" in block
+    assert "analysis_fit_hold.apply(" in BD
+    i = BD.index("analysis_fit_hold.apply(")
+    window = BD[max(0, i - 400): i + 300]
+    # not-held, not-unpriced; the unknown-book branch is the sibling `if`, not this call
+    assert "if not held and not unpriced:" in window
+    assert "holdings_state=holdings_state" in window
+    assert "sctx=sctx" in window
+    # it runs after the sold-today pass
+    assert BD.index("journal_read.analysis_sold_today(") < i
+    # the unknown-book branch (`analysis_holdings_unknown`) is the earlier sibling of the
+    # `else` that holds this call
+    assert BD.index('if holdings_state == "unknown":') < BD.index("else:", BD.index(
+        'if holdings_state == "unknown":')) < i
+    # decide runs before the budget asks read offer_size
+    assert block.index("buy_decision.decide(") < block.index("_an_asks = []")
     # a single call site: every downstream reader keys on offer_size
-    assert block.count("analysis_fit_hold.apply(") == 1
+    assert BD.count("analysis_fit_hold.apply(") == 1
+    assert APP.count("analysis_fit_hold.apply(") == 0
 
 
 def test_analysis_builds_beta_fit_from_a_fresh_port_risk_cache_via_get_or_offline():
-    block = _analysis_block()
+    block = _app_fn_src("_buy_book_inputs")
     m = re.search(r"_an_beta_fit\s*=\s*redeploy_buy_check\.beta_fit_inputs\((.*?)\)\n",
                   block, re.S)
     assert m, "the Analysis page must build _an_beta_fit with beta_fit_inputs"
@@ -435,18 +456,26 @@ def test_analysis_builds_beta_fit_from_a_fresh_port_risk_cache_via_get_or_offlin
     assert '"_coord_stamps"' in assign and "== coord_freshness.FRESH" in assign
     assert "else None" in assign
     assert '_port_risk_cache") or' not in assign + args
+    # the page reads the book through the helper, and the helper's beta_fit reaches decide
+    assert "_buy_book_inputs()" in _analysis_block()
+    assert '"beta_fit": _an_beta_fit' in block
+    assert 'beta_fit=book["beta_fit"]' in BD
 
 
 def test_analysis_keeps_the_sector_context_per_ticker():
     block = _analysis_block()
-    assert "_an_sctx_by[_t] = _an_sctx" in block
+    assert "buy_decision.ticker_inputs(_t, _r, _an_pdf)" in block
+    assert 'sctx=_an_in["sctx"]' in block
+    assert "sctx=sctx" in BD
 
 
 def test_no_comparison_against_a_constant_added_to_the_wiring():
     block = _analysis_block()
-    i = block.index("analysis_fit_hold.apply(")
+    i = block.index("buy_decision.decide(")
     wiring = block[i - 900: i + 400]
     assert "SECTOR_CEILING" not in wiring and "BETA_CEILING" not in wiring
+    j = BD.index("analysis_fit_hold.apply(")
+    assert "SECTOR_CEILING" not in BD[j - 900: j + 400] and "BETA_CEILING" not in BD
 
 
 def test_caption_wording_says_a_buy_check():

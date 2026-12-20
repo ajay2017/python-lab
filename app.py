@@ -182,6 +182,7 @@ from stock_analyzer import corr_add_unread      # entry-holds Batch A1: wording 
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
 from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
+from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy / add decision 📈 Analysis builds (and a second page reads)
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer.valuation_target import pt_label as _pt_label
 # Note markers imported from the module that DETECTS them, so a reworded
@@ -5882,6 +5883,161 @@ def _trend_state_now() -> dict:
     _now = _now_et()   # one clock read: two could straddle midnight (Opus review A1)
     return trend_hold.state_from(
         _cached_market_trend(market_trend.as_of_session(_now).isoformat()), _now)
+
+
+def _buy_book_inputs() -> dict:
+    """The book / Grow Today inputs the shared per-ticker buy decision reads
+    (Option B C1a: moved verbatim from the 📈 Analysis page; the decision itself is
+    `stock_analyzer/buy_decision.py`). Render-only I/O: `{pdf, held_set, last_held,
+    holdings_state, unpriced, memo, grow, built_at, beta_fit}`."""
+    _an_pdf = st.session_state.get("_port_df_enriched", pd.DataFrame())
+    _an_held_set = set()
+    if _an_pdf is not None and not _an_pdf.empty and "Ticker" in _an_pdf.columns:
+        _an_held_set = {str(_x).strip().upper() for _x in _an_pdf["Ticker"].values}
+    # ── S-D C2: a HELD name's add is Grow Today's call, never decided here ──
+    # Holdings state first (D4): when the book can't be read, no ticker gets a
+    # size -- a held name would otherwise be sized as a fresh entry. Then, for
+    # every held name, Grow Today's verdict for today (read from Home's memoised
+    # brief only while it still describes today and the current book) decides
+    # whether any add size is offered at all.
+    _an_port_state = _coord_cache_state("_port_df_enriched")
+    _an_holdings_state = _sizing_path.holdings_state(
+        _an_port_state, st.session_state.get("_last_held_tickers"), _an_pdf)
+    # A holding Home couldn't price is dropped from the enriched book but is
+    # still in _last_held_tickers: it must NOT be read as "not held" and sized
+    # as a fresh buy -- no share count at all for it.
+    _an_last_held = st.session_state.get("_last_held_tickers")
+    _an_unpriced = (
+        _sizing_path.unpriced_holdings(_an_last_held, _an_pdf)
+        if _an_holdings_state == "ready" else set())
+    _an_memo = _get_or_offline(st.session_state, "_home_synth_cache")
+    _an_brief = _get_or_offline(_get_or_offline(_an_memo, "bundle"), "_daily_brief")
+    _an_grow = (_an_brief.get("grow_today")
+                if isinstance(_an_brief, dict) and not is_offline_brief(_an_brief) else None)
+    _an_built_at = _get_or_offline(_an_memo, "built_at")
+    # Batch 4b (AnalysisSizesHeld): a not-held Buy meets the SAME hard portfolio-fit holds as
+    # 📋 Watchlist (G-05 sector cap, unknown / unpriced sector, G-06 beta, fit / beta couldn't
+    # be checked) before any size shows. Held names (Grow Today's call) and unpriced holdings
+    # are skipped; the decision is in analysis_fit_hold.
+    # One freshness per number (as 📋 Watchlist): a risk cache stamped before the
+    # book last changed is not passed, so the book beta reads unread and a name whose
+    # own beta could bind is held (beta_unknown), never judged on an old book.
+    # The unknown-book branch never reads it (every size is already withheld there).
+    _an_beta_fit = None
+    if _an_holdings_state != "unknown":
+        _an_risk_cache = (
+            _get_or_offline(st.session_state, "_port_risk_cache")
+            if coord_freshness.classify(
+                st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache")
+            == coord_freshness.FRESH
+            else None)
+        _an_beta_fit = redeploy_buy_check.beta_fit_inputs(
+            _an_risk_cache, _an_last_held, _an_pdf,
+            cost_rows=st.session_state.get("holdings_df"))
+    return {"pdf": _an_pdf, "held_set": _an_held_set, "last_held": _an_last_held,
+            "holdings_state": _an_holdings_state, "unpriced": _an_unpriced,
+            "memo": _an_memo, "grow": _an_grow, "built_at": _an_built_at,
+            "beta_fit": _an_beta_fit}
+
+
+def _buy_check_run_ctx(need_ctx, pdf) -> dict:
+    """The per-run tone / macro / trades / trend context the shared per-ticker buy
+    decision reads (Option B C1a: moved verbatim from the 📈 Analysis page).
+    `need_ctx` is `buy_decision.needs_run_ctx(...)`: the tone / macro / journal reads
+    run only when a not-held Buy needs the check. `pdf` is the book frame from
+    `_buy_book_inputs()["pdf"]`. Returns `{run_ctx, tone_state, home_state,
+    trend_state, sold}`."""
+    _an_need_ctx = need_ctx
+    _an_pdf = pdf
+    _an_tone_state = {"tone": None, "sp500_pct": None, "available": False,
+                      "source": None, "as_of": None, "why": "live_failed",
+                      "home_read_at": None}
+    _an_home_state = _entry_elig.HOME_NOT_TODAY
+    # Entry-holds Batch A1: the S&P 500 trend state, read whenever the page runs (a held
+    # Buy's ADD size is held by the trend too, so it is needed even when no not-held Buy
+    # needs the rest of the check).
+    _an_trend_state = _trend_state_now()
+    _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
+                   "trend_state": _an_trend_state}
+    # SoldTodayLeak (C5-B): the names sold today, from the STRICT journal read (None =
+    # couldn't be read -> the entry check holds, `trades_unread`; the session frame
+    # reads a failed load as "nothing sold"). Read once, only when a not-held Buy
+    # needs the check, and shared by the run context and the sold-today pass below.
+    _an_sold = (tickers_sold_on(_budget_strict_trades(), _today_et())
+                if _an_need_ctx else None)
+    if _an_need_ctx:
+        _an_home_b = None
+        _an_home_is_today = False
+        try:
+            _an_home_syn = _get_or_offline(st.session_state, "_home_synth_cache")
+            _an_home_is_today = (
+                _get_or_offline(_an_home_syn, "date") == _today_et().isoformat())
+            _an_home_b = (_get_or_offline(_an_home_syn, "bundle")
+                          if _an_home_is_today else None)
+            _an_home_mc = _get_or_offline(_an_home_b, "_market_context")
+            _an_home_state = _entry_elig.home_tone_state(_an_home_mc, _an_home_is_today)
+            _an_read_at = _get_or_offline(_an_home_mc, "tone_read_at")
+            _an_now = _now_et()
+            _an_tone_state = _entry_elig.resolve_tone_state(
+                _an_home_mc, _an_home_is_today, _an_read_at, None, False,
+                now_et=_an_now)
+            if not _an_tone_state["available"]:
+                # Home's read is missing, aged or from an earlier session: read
+                # the S&P live (buy-check C4a); a failed read leaves the state
+                # unavailable and the check HOLDS the entry.
+                _an_live_pct = None
+                _an_live_at = None
+                try:
+                    _an_live = _cached_sp500_read()
+                    _an_live_pct = _an_live["pct"]
+                    _an_live_at = _an_live["read_at"]
+                except Exception:
+                    _an_live_pct = None
+                _an_tone_state = _entry_elig.resolve_tone_state(
+                    _an_home_mc, _an_home_is_today, _an_read_at,
+                    _an_live_pct, _an_live_pct is not None,
+                    now_et=_an_now, live_read_at=_an_live_at)
+        except Exception:
+            _an_tone_state = {"tone": None, "sp500_pct": None, "available": False,
+                              "source": None, "as_of": None, "why": "live_failed",
+                              "home_read_at": None}
+        _an_macro_events = None
+        try:
+            _an_home_events = _get_or_offline(_an_home_b, "_macro_events")
+            _an_live_events = None
+            if not (_an_home_is_today and _an_home_events is not None):
+                # Same per-day key the Watchlist uses: one calendar build shared.
+                _an_mc_key = f"_wl_macro_cal_{_today_et()}"
+                _an_live_events = st.session_state.get(_an_mc_key)
+                if _an_live_events is None:
+                    try:
+                        _an_fred = (
+                            st.secrets.get("fred", {}).get("api_key")
+                            or os.environ.get("FRED_API_KEY", "")
+                        )
+                        _an_live_events = build_macro_calendar(
+                            _an_pdf, fred_key=_an_fred or None,
+                            days_ahead=ECONOMIC_CALENDAR_WINDOW_DAYS, days_behind=7,
+                            today=_today_et(),
+                        )
+                        st.session_state[_an_mc_key] = _an_live_events
+                    except Exception:
+                        _an_live_events = None
+            _an_macro_events = _entry_elig.pick_macro_events(
+                _an_home_events, _an_home_is_today, _an_live_events)
+        except Exception:
+            _an_macro_events = None
+        try:
+            _an_run_ctx = _entry_elig.watchlist_run_ctx(
+                _an_tone_state, _an_macro_events, _today_et(), _now_et(),
+                trades_read=_an_sold is not None, trend_state=_an_trend_state)
+        except Exception:
+            _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
+                           "trades_read": _an_sold is not None,
+                           "trend_state": _an_trend_state}
+    return {"run_ctx": _an_run_ctx, "tone_state": _an_tone_state,
+            "home_state": _an_home_state, "trend_state": _an_trend_state,
+            "sold": _an_sold}
 
 
 _TREND_RED = "#ef4444"
@@ -30275,198 +30431,31 @@ elif page == "📈 Analysis":
     # SAME helpers as 📋 Watchlist (today's Home Brief first, else a live read;
     # tone and macro in SEPARATE try blocks) so the two pages cannot disagree
     # on the same ticker. Built only when a not-held Buy needs the check.
-    _an_pdf = st.session_state.get("_port_df_enriched", pd.DataFrame())
-    _an_held_set = set()
-    if _an_pdf is not None and not _an_pdf.empty and "Ticker" in _an_pdf.columns:
-        _an_held_set = {str(_x).strip().upper() for _x in _an_pdf["Ticker"].values}
-    _an_basis_lbl = {}
-    for _t, _r in results.items():
-        _b = _verdict_basis(_r)
-        _an_basis_lbl[_t] = (
-            _b, None if _b == "withheld"
-            else (_r["etf_rec"] if _b == "etf" else _r["rec"])["label"])
-    _an_need_ctx = any(
-        _entry_elig.analysis_needs_check(_b, _l, str(_t).strip().upper() in _an_held_set)
-        for _t, (_b, _l) in _an_basis_lbl.items())
-    _an_tone_state = {"tone": None, "sp500_pct": None, "available": False,
-                      "source": None, "as_of": None, "why": "live_failed",
-                      "home_read_at": None}
-    _an_home_state = _entry_elig.HOME_NOT_TODAY
-    # Entry-holds Batch A1: the S&P 500 trend state, read whenever the page runs (a held
-    # Buy's ADD size is held by the trend too, so it is needed even when no not-held Buy
-    # needs the rest of the check).
-    _an_trend_state = _trend_state_now()
-    _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
-                   "trend_state": _an_trend_state}
-    # SoldTodayLeak (C5-B): the names sold today, from the STRICT journal read (None =
-    # couldn't be read -> the entry check holds, `trades_unread`; the session frame
-    # reads a failed load as "nothing sold"). Read once, only when a not-held Buy
-    # needs the check, and shared by the run context and the sold-today pass below.
-    _an_sold = (tickers_sold_on(_budget_strict_trades(), _today_et())
-                if _an_need_ctx else None)
-    if _an_need_ctx:
-        _an_home_b = None
-        _an_home_is_today = False
-        try:
-            _an_home_syn = _get_or_offline(st.session_state, "_home_synth_cache")
-            _an_home_is_today = (
-                _get_or_offline(_an_home_syn, "date") == _today_et().isoformat())
-            _an_home_b = (_get_or_offline(_an_home_syn, "bundle")
-                          if _an_home_is_today else None)
-            _an_home_mc = _get_or_offline(_an_home_b, "_market_context")
-            _an_home_state = _entry_elig.home_tone_state(_an_home_mc, _an_home_is_today)
-            _an_read_at = _get_or_offline(_an_home_mc, "tone_read_at")
-            _an_now = _now_et()
-            _an_tone_state = _entry_elig.resolve_tone_state(
-                _an_home_mc, _an_home_is_today, _an_read_at, None, False,
-                now_et=_an_now)
-            if not _an_tone_state["available"]:
-                # Home's read is missing, aged or from an earlier session: read
-                # the S&P live (buy-check C4a); a failed read leaves the state
-                # unavailable and the check HOLDS the entry.
-                _an_live_pct = None
-                _an_live_at = None
-                try:
-                    _an_live = _cached_sp500_read()
-                    _an_live_pct = _an_live["pct"]
-                    _an_live_at = _an_live["read_at"]
-                except Exception:
-                    _an_live_pct = None
-                _an_tone_state = _entry_elig.resolve_tone_state(
-                    _an_home_mc, _an_home_is_today, _an_read_at,
-                    _an_live_pct, _an_live_pct is not None,
-                    now_et=_an_now, live_read_at=_an_live_at)
-        except Exception:
-            _an_tone_state = {"tone": None, "sp500_pct": None, "available": False,
-                              "source": None, "as_of": None, "why": "live_failed",
-                              "home_read_at": None}
-        _an_macro_events = None
-        try:
-            _an_home_events = _get_or_offline(_an_home_b, "_macro_events")
-            _an_live_events = None
-            if not (_an_home_is_today and _an_home_events is not None):
-                # Same per-day key the Watchlist uses: one calendar build shared.
-                _an_mc_key = f"_wl_macro_cal_{_today_et()}"
-                _an_live_events = st.session_state.get(_an_mc_key)
-                if _an_live_events is None:
-                    try:
-                        _an_fred = (
-                            st.secrets.get("fred", {}).get("api_key")
-                            or os.environ.get("FRED_API_KEY", "")
-                        )
-                        _an_live_events = build_macro_calendar(
-                            _an_pdf, fred_key=_an_fred or None,
-                            days_ahead=ECONOMIC_CALENDAR_WINDOW_DAYS, days_behind=7,
-                            today=_today_et(),
-                        )
-                        st.session_state[_an_mc_key] = _an_live_events
-                    except Exception:
-                        _an_live_events = None
-            _an_macro_events = _entry_elig.pick_macro_events(
-                _an_home_events, _an_home_is_today, _an_live_events)
-        except Exception:
-            _an_macro_events = None
-        try:
-            _an_run_ctx = _entry_elig.watchlist_run_ctx(
-                _an_tone_state, _an_macro_events, _today_et(), _now_et(),
-                trades_read=_an_sold is not None, trend_state=_an_trend_state)
-        except Exception:
-            _an_run_ctx = {"tone_state": _an_tone_state, "macro_map": None,
-                           "trades_read": _an_sold is not None,
-                           "trend_state": _an_trend_state}
+    # Option B C1a: the reads are the two helpers above (`_buy_book_inputs`,
+    # `_buy_check_run_ctx`) and the per-ticker decision is ONE pure function
+    # (`stock_analyzer/buy_decision.py`) that a second page calls too; this block only
+    # rebinds the names the rest of the page reads.
+    _an_bk = _buy_book_inputs()
+    _an_pdf = _an_bk["pdf"]
+    _an_held_set = _an_bk["held_set"]
+    _an_last_held = _an_bk["last_held"]
+    _an_holdings_state = _an_bk["holdings_state"]
+    _an_unpriced = _an_bk["unpriced"]
+    _an_built_at = _an_bk["built_at"]
+    _an_need_ctx = buy_decision.needs_run_ctx(results, _an_held_set)
+    _an_rc = _buy_check_run_ctx(_an_need_ctx, _an_pdf)
+    _an_tone_state = _an_rc["tone_state"]
+    _an_home_state = _an_rc["home_state"]
+    _an_trend_state = _an_rc["trend_state"]
+    _an_run_ctx = _an_rc["run_ctx"]
     _an_entry = {}
-    _an_sctx_by = {}
+    _an_now_et = _now_et()
+    _an_epoch = _coord_epoch()
     for _t, _r in results.items():
-        _b, _l = _an_basis_lbl[_t]
-        try:
-            _an_sctx = sector_fit.sector_gate_context(_t, _r.get("sector"), _an_pdf)
-        except Exception:
-            # R7 C11 (MacroGap leg 1): `error` lets the macro hold say "couldn't be
-            # resolved" instead of "no sector label from the data provider".
-            _an_sctx = {"sector": None, "classified": False, "error": True}
-        _an_sctx_by[_t] = _an_sctx
-        try:
-            _an_news_items = curate_news_items({_t: _r})
-        except Exception:
-            _an_news_items = None
-        _an_entry[_t] = _entry_elig.analysis_entry_decision(
-            bundle=_r, basis=_b, label=_l, held=str(_t).strip().upper() in _an_held_set,
-            run_ctx=_an_run_ctx, sector=_an_sctx["sector"],
-            classified=_an_sctx["classified"], news_items=_an_news_items,
-            earnings=_r.get("earnings"), today=_today_et(), ticker=_t,
-            sector_error=_an_sctx.get("error") is True)
-    # ── S-D C2: a HELD name's add is Grow Today's call, never decided here ──
-    # Holdings state first (D4): when the book can't be read, no ticker gets a
-    # size -- a held name would otherwise be sized as a fresh entry. Then, for
-    # every held name, Grow Today's verdict for today (read from Home's memoised
-    # brief only while it still describes today and the current book) decides
-    # whether any add size is offered at all.
-    _an_port_state = _coord_cache_state("_port_df_enriched")
-    _an_holdings_state = _sizing_path.holdings_state(
-        _an_port_state, st.session_state.get("_last_held_tickers"), _an_pdf)
-    # A holding Home couldn't price is dropped from the enriched book but is
-    # still in _last_held_tickers: it must NOT be read as "not held" and sized
-    # as a fresh buy -- no share count at all for it.
-    _an_last_held = st.session_state.get("_last_held_tickers")
-    _an_unpriced = (
-        _sizing_path.unpriced_holdings(_an_last_held, _an_pdf)
-        if _an_holdings_state == "ready" else set())
-    _an_memo = _get_or_offline(st.session_state, "_home_synth_cache")
-    _an_brief = _get_or_offline(_get_or_offline(_an_memo, "bundle"), "_daily_brief")
-    _an_grow = (_an_brief.get("grow_today")
-                if isinstance(_an_brief, dict) and not is_offline_brief(_an_brief) else None)
-    _an_built_at = _get_or_offline(_an_memo, "built_at")
-    _an_add_v = {}
-    if _an_holdings_state == "unknown":
-        for _t in list(_an_entry):
-            _an_entry[_t] = _sizing_path.analysis_holdings_unknown(_an_entry[_t])
-    else:
-        for _t in list(_an_entry):
-            if str(_t).strip().upper() in _an_unpriced:
-                _an_entry[_t] = _sizing_path.analysis_holdings_unknown(
-                    _an_entry[_t], ticker=str(_t).strip().upper(), unpriced=True)
-            elif str(_t).strip().upper() in _an_held_set:
-                _an_add_v[_t] = _sizing_path.held_add_verdict(
-                    _t, _an_grow, brief_date=_get_or_offline(_an_memo, "date"),
-                    today=_today_et(), brief_epoch=_get_or_offline(_an_memo, "epoch"),
-                    epoch=_coord_epoch(),
-                    # HomeBundleAddAge: an "add" older than Home's usable read
-                    # (the memo's market context carries the build time) is "unknown".
-                    home_ctx=_get_or_offline(
-                        _get_or_offline(_an_memo, "bundle"), "_market_context"),
-                    now_et=_now_et())
-                _an_entry[_t] = _sizing_path.analysis_offer_held_add(
-                    _an_entry[_t], _an_add_v[_t])
-            elif _an_sold and str(_t).strip().upper() in _an_sold:
-                # SoldTodayLeak (QB3): a not-held, priced Buy the owner SOLD today gets
-                # no size ("held: you sold X today"), the same rule as 📋 Watchlist
-                # and Grow Today; a known sell never reads as unread.
-                _an_entry[_t] = journal_read.analysis_sold_today(
-                    _an_entry[_t], str(_t).strip().upper())
-        # Batch 4b (AnalysisSizesHeld): a not-held Buy meets the SAME hard portfolio-fit
-        # holds as 📋 Watchlist (G-05 sector cap, unknown / unpriced sector, G-06 beta,
-        # fit / beta couldn't be checked) before any size shows. Held names (Grow Today's
-        # call) and unpriced holdings are skipped; the decision is in analysis_fit_hold.
-        # One freshness per number (as 📋 Watchlist): a risk cache stamped before the
-        # book last changed is not passed, so the book beta reads unread and a name whose
-        # own beta could bind is held (beta_unknown), never judged on an old book.
-        _an_risk_cache = (
-            _get_or_offline(st.session_state, "_port_risk_cache")
-            if coord_freshness.classify(
-                st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache")
-            == coord_freshness.FRESH
-            else None)
-        _an_beta_fit = redeploy_buy_check.beta_fit_inputs(
-            _an_risk_cache, _an_last_held, _an_pdf,
-            cost_rows=st.session_state.get("holdings_df"))
-        for _t in list(_an_entry):
-            if (str(_t).strip().upper() in _an_held_set
-                    or str(_t).strip().upper() in _an_unpriced):
-                continue
-            _an_entry[_t] = analysis_fit_hold.apply(
-                _an_entry[_t], ticker=_t, bundle=results[_t],
-                sctx=_an_sctx_by.get(_t), beta_fit=_an_beta_fit,
-                holdings_state=_an_holdings_state)
+        _an_in = buy_decision.ticker_inputs(_t, _r, _an_pdf)
+        _an_entry[_t] = buy_decision.decide(
+            ticker=_t, bundle=_r, sctx=_an_in["sctx"], news_items=_an_in["news_items"],
+            book=_an_bk, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch)
     # Single-ticker page: the hold also sits DIRECTLY under the verdict strip
     # above, so the first line is never an unqualified "Strong Buy" for a name
     # the entry check is holding back (mockup scene 4).

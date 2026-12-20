@@ -184,10 +184,14 @@ def test_grow_today_render_shows_the_journal_retry_caption_inside_the_hold_block
 
 
 def test_analysis_marks_a_not_held_name_sold_today_after_the_held_branch():
-    i = APP.index("_an_entry[_t] = _sizing_path.analysis_offer_held_add(")
-    seg = APP[i:i + 900]
-    assert "elif _an_sold and str(_t).strip().upper() in _an_sold:" in seg
+    # Option B C1a: the pass moved into buy_decision.decide (same order: held add, then
+    # sold today); the run context's `sold` set is what it reads.
+    bd = (ROOT / "stock_analyzer" / "buy_decision.py").read_text(encoding="utf-8")
+    i = bd.index("out = _sizing_path.analysis_offer_held_add(")
+    seg = bd[i:i + 900]
+    assert 'elif run["sold"] and tk in run["sold"]:' in seg
     assert "journal_read.analysis_sold_today(" in seg
+    assert "buy_decision.decide(" in APP and "run=_an_rc" in APP
 
 
 def test_trade_journal_buy_confirm_shows_the_same_day_sell_note_as_a_caption():

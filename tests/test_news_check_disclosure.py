@@ -214,8 +214,14 @@ def test_email_shows_news_checked_line_only_when_passed():
 
 # ── app.py wiring (structural) ──────────────────────────────────────────────
 def test_app_wiring():
-    i = APP.index("_entry_elig.analysis_entry_decision(")
-    assert "ticker=_t" in APP[i:i + 600]
+    # Option B C1a: the entry-check call moved into buy_decision.decide; the page calls it
+    # with the ticker, and decide passes the ticker on to the check.
+    bd = (pathlib.Path(__file__).resolve().parent.parent / "stock_analyzer"
+          / "buy_decision.py").read_text(encoding="utf-8")
+    i = bd.index("_entry_elig.analysis_entry_decision(")
+    assert "ticker=ticker" in bd[i:i + 600]
+    j = APP.index("buy_decision.decide(")
+    assert "ticker=_t" in APP[j:j + 300]
     assert 'st.caption(f"📰 News checked:' in APP
     assert '_wr.get("entry_passed")' in APP
     # S-D C4: the shown-button set (`_ap_shown`) drives the context caption.

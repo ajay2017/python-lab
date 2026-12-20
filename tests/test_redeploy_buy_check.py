@@ -928,8 +928,11 @@ def test_signals_reads_the_book_from_homes_one_build_via_get_or_offline():
 
 
 def test_both_held_add_verdict_sites_pass_the_age_leg():
-    sites = _attr_calls(_app_tree(), "held_add_verdict", "_sizing_path")
-    assert len(sites) == 2                                   # 📈 Analysis + ⚖️ Rebalancer
+    # 📈 Analysis (Option B C1a: now inside buy_decision.decide) + ⚖️ Rebalancer (app.py)
+    sites = (_attr_calls(_app_tree(), "held_add_verdict", "_sizing_path")
+             + _attr_calls(_parse_cached(_ROOT / "stock_analyzer" / "buy_decision.py"),
+                           "held_add_verdict", "_sizing_path"))
+    assert len(sites) == 2
     for c in sites:
         assert {"home_ctx", "now_et"} <= _kwnames(c)
 

@@ -152,9 +152,14 @@ def test_all_four_risk_budget_sites_caption_the_left_out_holdings():
 
 # ── MacroGap leg 1 ───────────────────────────────────────────────────────────
 def test_the_analysis_sector_crash_sets_error_and_passes_it_on():
-    assert '_an_sctx = {"sector": None, "classified": False, "error": True}' in APP_SRC
-    assert 'sector_error=_an_sctx.get("error") is True' in APP_SRC
+    # Option B C1a: the Analysis per-ticker stack moved into stock_analyzer/buy_decision.py
+    # (`ticker_inputs` builds the sector context, `decide` passes `error` on); app.py keeps
+    # neither the fallback dict nor the entry-check call.
+    bd = (ROOT / "stock_analyzer" / "buy_decision.py").read_text(encoding="utf-8")
+    assert 'sctx = {"sector": None, "classified": False, "error": True}' in bd
+    assert 'sector_error=sctx.get("error") is True' in bd
     assert '"classified": False}' not in APP_SRC
+    assert "buy_decision.ticker_inputs(" in APP_SRC and "buy_decision.decide(" in APP_SRC
 
 
 # ── User Guide (R7J C3 follow-up) ────────────────────────────────────────────
