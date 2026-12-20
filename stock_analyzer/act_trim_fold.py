@@ -464,7 +464,7 @@ def apply_payload(act_item, payload) -> bool:
     act_item["directive"] = directive
     act_item["why"] = why
     # `reason` was synthesized in _consolidate_act_today before this; refresh it so its
-    # readers (quick_research, premarket tooltip) see the minimum trim too.
+    # readers (premarket tooltip) see the minimum trim too; quick_research no longer reads it.
     act_item["reason"] = reason
     return True
 

@@ -1,10 +1,12 @@
-"""Tests for stock_analyzer/quick_research.py — entry-timing verdicts and the
-portfolio-context bullet builder feeding the Daily Briefing "Research a Stock"
-feature. Pure computation, no I/O. Constants used (from
-stock_analyzer/constants.py): PORTFOLIO_BETA_ELEVATED=1.3,
-TICKER_BETA_HIGH=1.5, TICKER_BETA_CRITICAL=1.8, SECTOR_CEILING=35.0,
-SECTOR_ELEVATED=25.0. Previously zero test coverage.
+"""Tests for stock_analyzer/quick_research.py: the FACTS under the decision banner of the
+Daily Briefing "Research a Stock" feature (Option B C1b,
+docs/plans/option-b-research-decides.md). The module states facts only: one Price line
+(RSI, the last session's move named by its session, 5 sessions, 1 month, trend), the
+Signal line (label and score), Key Context facts and position facts. The decision itself
+is `buy_decision.research_view` (tests/test_buy_decision.py). Pure computation, no I/O.
 """
+import datetime
+
 import pandas as pd
 import pytest
 
@@ -13,298 +15,209 @@ from stock_analyzer import quick_research as qr
 pytestmark = pytest.mark.fast
 
 
-# ─── _entry_timing — high_risk_avoid tier, each trigger independently ────────
+# ─── helpers ─────────────────────────────────────────────────────────────────
+
+# A weekend visit: the last bar is Fri 2026-12-18, "today" is Sun 2026-12-20.
+SUNDAY = datetime.date(2026, 12, 20)
+FRIDAY_BAR = "2026-12-18"
+
+
+def _dated(closes, last=FRIDAY_BAR, rsi=None):
+    idx = pd.bdate_range(end=last, periods=len(closes))
+    df = pd.DataFrame({"Close": closes}, index=idx)
+    if rsi is not None:
+        df["RSI"] = rsi
+    return df
+
+
+def _price_line(result):
+    return next(b for b in result["bullets"] if b.startswith("**Price:**"))
+
+
+# ─── the Price line: facts only, no tier label, no advice word ───────────────
+
+_ADVICE_PHRASES = (
+    "Normal Entry Conditions", "Avoid Chasing", "Wait for Pullback", "Potential Entry",
+    "Entry Timing", "may wait", "overbought", "oversold", "pullback", "consolidat",
+    "technical setup supports",
+)
 
-def test_entry_timing_rsi_80_alone_triggers_high_risk_avoid():
-    r = qr._entry_timing(rsi_val=80.0, move_1d=0.0, move_5d=0.0)
-    assert r["verdict"] == "high_risk_avoid"
 
+@pytest.mark.parametrize("rsi,closes", [
+    (85.0, [100.0] * 5 + [140.0]),         # an extreme read and a +40% move
+    (72.0, [100.0, 101, 102, 103, 104, 108.0]),
+    (30.0, [100.0, 99, 98, 97, 96, 95.0]),  # a low read
+    (50.0, [100.0, 100, 100, 100, 100, 100.0]),
+])
+def test_price_line_states_the_numbers_and_no_tier_label(rsi, closes):
+    data = _base_data(closes)
+    data["df"] = _dated(closes, rsi=rsi)
+    result = qr.research_ticker("XYZ", data, today=SUNDAY)
+    blob = " ".join(result["bullets"]).lower()
+    for phrase in _ADVICE_PHRASES:
+        assert phrase.lower() not in blob, phrase
+    assert f"RSI {rsi:.0f}" in _price_line(result)
+    assert "entry" not in result            # the entry-timing verdict is gone
 
-def test_entry_timing_rsi_just_below_80_does_not_trigger_tier1():
-    r = qr._entry_timing(rsi_val=79.9, move_1d=0.0, move_5d=0.0)
-    assert r["verdict"] != "high_risk_avoid"
 
+def test_price_line_shape_and_values():
+    closes = [100.0 + i for i in range(30)]
+    data = _base_data(closes)
+    data["df"] = _dated(closes, rsi=61.0)
+    line = _price_line(qr.research_ticker("XYZ", data, today=SUNDAY))
+    assert line.startswith("**Price:** RSI 61 · ")
+    assert " on Fri · " in line
+    assert "over 5 sessions" in line and "over 5 days" not in line
+    assert "1-month +" in line and line.endswith("Uptrend")
 
-def test_entry_timing_move1d_15_alone_triggers_high_risk_avoid():
-    r = qr._entry_timing(rsi_val=50.0, move_1d=15.0, move_5d=0.0)
-    assert r["verdict"] == "high_risk_avoid"
 
+def test_one_day_move_names_the_session_not_today_on_a_weekend():
+    closes = [100.0, 101.0, 102.0, 103.0, 104.0, 105.0]
+    data = _base_data(closes)
+    data["df"] = _dated(closes)
+    weekend = _price_line(qr.research_ticker("XYZ", data, today=SUNDAY))
+    assert "today" not in weekend and "+1.0% on Fri" in weekend
+    # a weekday visit with today's bar says "today"
+    midweek = _price_line(qr.research_ticker("XYZ", data, today=datetime.date(2026, 12, 18)))
+    assert "+1.0% today" in midweek
 
-def test_entry_timing_move5d_25_alone_triggers_high_risk_avoid():
-    r = qr._entry_timing(rsi_val=50.0, move_1d=0.0, move_5d=25.0)
-    assert r["verdict"] == "high_risk_avoid"
 
+def test_one_day_move_after_a_holiday_names_the_last_session():
+    closes = [100.0, 101.0, 102.0, 103.0, 104.0, 105.0]
+    data = _base_data(closes)
+    data["df"] = _dated(closes, last="2026-12-24")           # Thu, then the Dec 25 holiday
+    line = _price_line(qr.research_ticker("XYZ", data, today=datetime.date(2026, 12, 25)))
+    assert "today" not in line and "on Thu" in line
+
 
-# ─── _entry_timing — wait_pullback tier, each trigger independently ──────────
+def test_a_bar_with_no_date_says_the_last_session():
+    # the legacy fixtures carry a RangeIndex: no date to name, never "today"
+    line = _price_line(qr.research_ticker("XYZ", _base_data([100, 101, 102]), today=SUNDAY))
+    assert "in the last session" in line and "today" not in line
 
-def test_entry_timing_rsi_68_alone_triggers_wait_pullback():
-    r = qr._entry_timing(rsi_val=68.0, move_1d=0.0, move_5d=0.0)
-    assert r["verdict"] == "wait_pullback"
 
+def test_rsi_is_left_out_when_there_is_none():
+    closes = [100.0, 101.0, 102.0]
+    data = _base_data(closes)
+    data["df"] = _dated(closes)                               # no RSI column
+    assert "RSI" not in _price_line(qr.research_ticker("XYZ", data, today=SUNDAY))
 
-def test_entry_timing_move1d_5_alone_triggers_wait_pullback():
-    r = qr._entry_timing(rsi_val=50.0, move_1d=5.0, move_5d=0.0)
-    assert r["verdict"] == "wait_pullback"
 
+def test_a_move_without_the_history_is_left_out_not_shown_as_zero():
+    two = _price_line(qr.research_ticker("XYZ", _base_data([100.0, 110.0]), today=SUNDAY))
+    assert "+10.0%" in two and "over 5 sessions" not in two and "1-month" not in two
+    one = _price_line(qr.research_ticker("XYZ", _base_data([100.0]), today=SUNDAY))
+    assert "%" not in one
 
-def test_entry_timing_move5d_12_alone_triggers_wait_pullback():
-    r = qr._entry_timing(rsi_val=50.0, move_1d=0.0, move_5d=12.0)
-    assert r["verdict"] == "wait_pullback"
 
+def test_rsi_is_not_shown_when_the_technical_pillar_is_unmeasured():
+    closes = [100.0, 101.0, 102.0]
+    data = _base_data(closes)
+    data["df"] = _dated(closes, rsi=55.0)
+    shown = _price_line(qr.research_ticker("XYZ", data, today=SUNDAY))
+    assert "RSI 55" in shown                                    # fires first
+    data["t_available"] = False
+    data["t_bars"] = 3
+    assert "RSI" not in _price_line(qr.research_ticker("XYZ", data, today=SUNDAY))
 
-def test_entry_timing_just_below_wait_pullback_thresholds_falls_through():
-    r = qr._entry_timing(rsi_val=67.9, move_1d=4.9, move_5d=11.9)
-    assert r["verdict"] == "buy_now"
 
+def test_signal_line_is_label_and_score_only():
+    result = qr.research_ticker("XYZ", _base_data([100, 101, 102]), today=SUNDAY)
+    sig = result["bullets"][0]
+    assert sig == "**Signal: ✅ Buy (72/100)**"
+    assert "Solid setup" not in " ".join(result["bullets"])    # the rationale is not repeated
 
-# ─── _entry_timing — oversold tier, gated on rsi_val is not None ─────────────
 
-def test_entry_timing_rsi_35_triggers_oversold():
-    r = qr._entry_timing(rsi_val=35.0, move_1d=0.0, move_5d=0.0)
-    assert r["verdict"] == "oversold"
+# ─── _position_facts — facts about the name in the book, no advice ───────────
 
+_ADVICE_WORDS = (
+    "size down", "skip", "half-size", "≤ 5%", "standard", "defer", "consider",
+    "reducing", "monitor", "room to add", "over-concentrate", "adding", "conservative",
+    "Under Stress", "squeeze", "avoid", "verify",
+)
 
-def test_entry_timing_rsi_just_above_35_is_buy_now():
-    r = qr._entry_timing(rsi_val=35.1, move_1d=0.0, move_5d=0.0)
-    assert r["verdict"] == "buy_now"
 
+def _no_advice(text):
+    for w in _ADVICE_WORDS:
+        assert w.lower() not in text.lower(), w
 
-def test_entry_timing_rsi_none_never_hits_oversold_even_though_default_is_50():
-    # rsi_val=None defaults internally to 50.0 for tier1/2 checks, but tier3
-    # ("oversold") is explicitly gated on `rsi_val is not None` -- a None
-    # input can never land in oversold no matter the default.
-    r = qr._entry_timing(rsi_val=None, move_1d=0.0, move_5d=0.0)
-    assert r["verdict"] == "buy_now"
 
+def test_position_facts_held_states_shares_cost_and_pnl():
+    ctx = {"held": True, "held_shares": 10.0, "held_avg_cost": 50.0, "held_pnl_pct": 5.0}
+    out = qr._position_facts("XYZ", ctx)
+    assert out == "**Your position:** 10 shares @ $50.00 avg (P&L +5.0%)."
+    _no_advice(out)
 
-# ─── _entry_timing — first-matching-tier-wins precedence ────────────────────
 
-def test_entry_timing_rsi80_makes_lower_tier_conditions_moot():
-    # rsi=80 alone satisfies tier 1; move_1d/move_5d values that would also
-    # satisfy tier 2 are irrelevant since tier 1 is checked (and wins) first.
-    r = qr._entry_timing(rsi_val=80.0, move_1d=6.0, move_5d=13.0)
-    assert r["verdict"] == "high_risk_avoid"
+def test_position_facts_held_ignores_the_ratings_signal():
+    ctx = {"held": True, "held_shares": 10.0, "held_avg_cost": 50.0, "held_signal": "Sell"}
+    out = qr._position_facts("XYZ", ctx)
+    assert "Sell" not in out and "Signal" not in out
+    _no_advice(out)
 
 
-# ─── _entry_timing — "why" reason list construction (high_risk_avoid) ───────
+def test_position_facts_held_without_shares_or_cost_says_held():
+    out = qr._position_facts("XYZ", {"held": True, "held_shares": None, "held_avg_cost": None})
+    assert out.startswith("**Your position:** Held")
 
-def test_entry_timing_why_includes_surge_clause_when_move1d_high():
-    r = qr._entry_timing(rsi_val=50.0, move_1d=20.0, move_5d=0.0)
-    assert "surged" in r["explanation"]
-    assert "over 5 days" not in r["explanation"]
 
+@pytest.mark.parametrize("weight", [0.0, 10.0, 25.0, 34.9, 35.0, 60.0])
+def test_position_facts_not_held_is_sector_weight_and_beta_at_any_weight(weight):
+    ctx = {"held": False, "sector_of_ticker": "Tech", "sector_weight_pct": weight,
+           "ticker_beta": 2.04, "portfolio_beta": 1.5}
+    out = qr._position_facts("XYZ", ctx)
+    assert out == f"**Portfolio:** Tech: {weight:.0f}% of book · beta 2.0"
+    _no_advice(out)
 
-def test_entry_timing_why_includes_rsi_clause_when_rsi_high():
-    r = qr._entry_timing(rsi_val=85.0, move_1d=0.0, move_5d=0.0)
-    assert "severely overbought" in r["explanation"]
 
+def test_position_facts_not_held_carries_only_what_the_context_has():
+    assert qr._position_facts("XYZ", {"held": False, "ticker_beta": 1.0}) == "**Portfolio:** beta 1.0"
+    only_sector = qr._position_facts(
+        "XYZ", {"held": False, "sector_of_ticker": "Tech", "sector_weight_pct": None})
+    assert only_sector == "**Portfolio:** Tech"
+    assert "not available" in qr._position_facts("XYZ", {"held": False})
 
-def test_entry_timing_why_includes_5day_clause_only_when_move5d_high_and_move1d_low():
-    r = qr._entry_timing(rsi_val=50.0, move_1d=0.0, move_5d=30.0)
-    assert "over 5 days" in r["explanation"]
 
+def test_position_facts_same_sector_sells_are_a_fact_with_no_verb():
+    ctx = {"held": False, "sector_of_ticker": "Tech", "sector_weight_pct": 12.0,
+           "sector_act_today": [{"ticker": "A"}, {"ticker": "B"}]}
+    out = qr._position_facts("XYZ", ctx)
+    assert out == "**Portfolio:** Tech: 12% of book · Same sector: 🏠 Act Today sells A, B today."
+    _no_advice(out)
+    held = qr._position_facts("XYZ", {**ctx, "held": True, "held_shares": 2.0,
+                                      "held_avg_cost": 10.0})
+    assert held == ("**Your position:** 2 shares @ $10.00 avg. "
+                    "Same sector: 🏠 Act Today sells A, B today.")
 
-def test_entry_timing_why_excludes_5day_clause_when_move1d_also_high():
-    # move_5d>=25 AND move_1d>=15 -- the 5-day clause is suppressed per the
-    # `if move_5d>=25 and move_1d<15` guard (move_1d already told the story).
-    r = qr._entry_timing(rsi_val=50.0, move_1d=16.0, move_5d=30.0)
-    assert "over 5 days" not in r["explanation"]
-    assert "surged" in r["explanation"]
 
+def test_position_facts_same_sector_excludes_this_ticker():
+    ctx = {"held": False, "sector_of_ticker": "Tech", "sector_weight_pct": 12.0,
+           "sector_act_today": [{"ticker": "XYZ"}]}
+    assert "Same sector" not in qr._position_facts("XYZ", ctx)
 
-def test_entry_timing_why_all_three_clauses_present():
-    r = qr._entry_timing(rsi_val=85.0, move_1d=0.0, move_5d=30.0)
-    assert "RSI 85" in r["explanation"]
-    assert "over 5 days" in r["explanation"]
-
-
-# ─── _portfolio_bullet — priority tier order ─────────────────────────────────
-
-def _full_ctx():
-    """Ctx satisfying tiers 1+2+3+4 simultaneously -- used to prove tier 1
-    wins outright."""
-    return {
-        "act_today_flags": [{"reason": "Stop breached", "action": "Sell"}],
-        "sector_of_ticker": "Technology",
-        "sector_act_today": [{"ticker": "OTHER"}],
-        "held": True,
-        "held_shares": 10.0,
-        "held_avg_cost": 50.0,
-        "held_pnl_pct": 5.0,
-        "held_signal": "Hold",
-        "sector_weight_pct": 40.0,
-        "portfolio_beta": 1.5,
-        "ticker_beta": 2.0,
-    }
-
-
-def test_portfolio_bullet_tier1_act_today_wins_over_all_others():
-    bullet = qr._portfolio_bullet("XYZ", _full_ctx())
-    assert "Act Today" in bullet
-    assert "Sell" in bullet
-
-
-def test_portfolio_bullet_tier2_sector_stress_wins_when_no_tier1():
-    ctx = _full_ctx()
-    ctx["act_today_flags"] = []
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "Sector Under Stress" in bullet
 
+def test_position_facts_same_sector_more_than_3_shows_plus_count():
+    ctx = {"held": False, "sector_of_ticker": "Tech", "sector_weight_pct": 12.0,
+           "sector_act_today": [{"ticker": t} for t in "ABCDE"]}
+    assert "A, B, C (+2 more) today" in qr._position_facts("XYZ", ctx)
 
-def test_portfolio_bullet_tier3_held_wins_when_no_tier1_or_2():
-    ctx = _full_ctx()
-    ctx["act_today_flags"] = []
-    ctx["sector_act_today"] = []
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "Your Position" in bullet
 
+def test_position_facts_has_no_raw_act_today_line_for_this_ticker():
+    # the banner carries the verified call; the raw flag line is gone
+    ctx = {"held": True, "held_shares": 10.0, "held_avg_cost": 50.0,
+           "act_today_flags": [{"reason": "Stop breached", "action": "Sell"}]}
+    out = qr._position_facts("XYZ", ctx)
+    assert "Act Today" not in out and "Stop breached" not in out
 
-def test_portfolio_bullet_tier4_new_position_wins_when_none_above():
-    ctx = _full_ctx()
-    ctx["act_today_flags"] = []
-    ctx["sector_act_today"] = []
-    ctx["held"] = False
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "Portfolio Fit" in bullet
 
-
-# ─── _portfolio_bullet — tier2 excludes THIS ticker from the "other" list ────
-
-def test_portfolio_bullet_tier2_excludes_this_ticker_from_sector_acts():
-    ctx = {
-        "act_today_flags": [],
-        "sector_of_ticker": "Technology",
-        "sector_act_today": [{"ticker": "XYZ"}],  # only itself -- no "others"
-        "held": False,
-    }
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    # No other tickers under stress -> falls through to tier 3/4, not tier 2.
-    assert "Sector Under Stress" not in bullet
-
-
-def test_portfolio_bullet_tier2_more_than_3_others_shows_plus_count():
-    ctx = {
-        "act_today_flags": [],
-        "sector_of_ticker": "Technology",
-        "sector_act_today": [{"ticker": t} for t in ["A", "B", "C", "D", "E"]],
-        "held": False,
-    }
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "+2 more" in bullet
-
-
-# ─── _portfolio_bullet — reason truncation at 110 chars ──────────────────────
-
-def test_portfolio_bullet_reason_untruncated_when_short():
-    reason = "Stop breached at $45."
-    ctx = {"act_today_flags": [{"reason": reason, "action": "Sell"}]}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert reason in bullet
-
-
-def test_portfolio_bullet_reason_truncated_when_over_110_chars():
-    reason = "A" * 150 + "."
-    ctx = {"act_today_flags": [{"reason": reason, "action": "Sell"}]}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "…" in bullet
-    assert "A" * 150 not in bullet
-
-
-# ─── _portfolio_bullet — held branch note logic ──────────────────────────────
-
-def test_portfolio_bullet_held_sell_signal_gives_reduce_note():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": True,
-           "held_shares": 10.0, "held_avg_cost": 50.0, "held_signal": "Sell"}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "reducing" in bullet
-
-
-def test_portfolio_bullet_held_avoid_signal_gives_reduce_note():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": True,
-           "held_shares": 10.0, "held_avg_cost": 50.0, "held_signal": "Avoid"}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "reducing" in bullet
-
-
-def test_portfolio_bullet_held_hold_signal_gives_monitor_note():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": True,
-           "held_shares": 10.0, "held_avg_cost": 50.0, "held_signal": "Hold"}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "monitor" in bullet.lower()
-
-
-def test_portfolio_bullet_held_neither_signal_gives_no_note():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": True,
-           "held_shares": 10.0, "held_avg_cost": 50.0, "held_signal": "Buy"}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert bullet.rstrip().endswith("**Buy**.")
-
-
-def test_portfolio_bullet_held_shares_avg_cost_fallback_when_missing():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": True,
-           "held_shares": None, "held_avg_cost": None, "held_signal": "Hold"}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "Already held" in bullet
-
-
-# ─── _portfolio_bullet — new-position sector-ceiling 3-way branch ────────────
-
-def test_portfolio_bullet_new_position_sector_at_ceiling_boundary():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "sector_of_ticker": "Tech", "sector_weight_pct": 35.0}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "over-concentrate" in bullet
-
-
-def test_portfolio_bullet_new_position_sector_just_below_ceiling_is_elevated():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "sector_of_ticker": "Tech", "sector_weight_pct": 34.9}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "moderate concentration" in bullet
-
-
-def test_portfolio_bullet_new_position_sector_at_elevated_boundary():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "sector_of_ticker": "Tech", "sector_weight_pct": 25.0}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "moderate concentration" in bullet
-
-
-def test_portfolio_bullet_new_position_sector_below_elevated_has_room():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "sector_of_ticker": "Tech", "sector_weight_pct": 10.0}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "room to add" in bullet
-
-
-def test_portfolio_bullet_new_position_sector_zero_weight_not_currently_held():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "sector_of_ticker": "Tech", "sector_weight_pct": 0.0}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "not currently held" in bullet
-
-
-# ─── _portfolio_bullet — new-position beta-fit 2-tier branch ────────────────
-
-def test_portfolio_bullet_new_position_beta_critical_and_port_elevated():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "portfolio_beta": 1.31, "ticker_beta": 1.81}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "already elevated portfolio beta" in bullet
-
-
-def test_portfolio_bullet_new_position_beta_high_alone():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "portfolio_beta": 1.0, "ticker_beta": 1.51}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "High beta" in bullet
-
-
-def test_portfolio_bullet_new_position_no_concerns_fallback():
-    ctx = {"act_today_flags": [], "sector_act_today": [], "held": False,
-           "portfolio_beta": 1.0, "ticker_beta": 1.0}
-    bullet = qr._portfolio_bullet("XYZ", ctx)
-    assert "No concentration or beta concerns" in bullet
+def test_quick_research_source_carries_no_threshold_import_and_no_advice_phrase():
+    import pathlib
+    src = pathlib.Path(qr.__file__).read_text(encoding="utf-8")
+    assert "stock_analyzer.constants" not in src
+    for phrase in ("Normal Entry Conditions", "Avoid Chasing", "Wait for Pullback",
+                   "Potential Entry", "may wait", "squeeze potential", "size down",
+                   "half-size", "standard position sizing"):
+        assert phrase not in src, phrase
 
 
 # ─── research_ticker — fundamentals-gated bullet 1 + score/signal withheld ───
@@ -390,7 +303,8 @@ def test_research_ticker_etf_available_shows_real_etf_verdict_not_withheld():
     assert result["signal"] == "Buy"
     assert result["score"] == 86.0
     assert "withheld" not in result["bullets"][0]
-    assert "Favorable technical trend" in result["bullets"][0]
+    assert result["bullets"][0] == "**Signal: ✅ Buy (86/100)**"
+    assert "Favorable technical trend" not in result["bullets"][0]   # no rationale line
 
 
 def test_research_ticker_etf_unavailable_still_withholds():
@@ -414,14 +328,15 @@ def test_research_ticker_stock_bundle_unaffected_by_etf_branch():
 
 
 def test_research_ticker_etf_real_verdict_and_aum_thin_caption_both_fire():
-    # Phase 4's AUM-thin clause (bullet 4) must still fire alongside a NOW-real
+    # Phase 4's AUM-thin clause (Key Context) must still fire alongside a NOW-real
     # ETF verdict (bullet 1) — this combination was never actually reachable
     # before this fix, since bullet 1 was always withheld for any ETF.
     data = _etf_data([100, 101, 102], etf_available=True, etf_aum_thin=True)
     result = qr.research_ticker("SPY", data)
     assert "withheld" not in result["bullets"][0]
     assert result["signal"] == "Buy"
-    assert "verify liquidity" in result["bullets"][3]
+    assert "Small fund by assets under management" in result["bullets"][2]
+    assert "verify" not in result["bullets"][2].lower()
 
 
 # ─── research_ticker — momentum move calc len(close) guards ─────────────────
@@ -484,33 +399,34 @@ def test_research_ticker_trend_mixed_fallback():
     assert result["trend"] == "Mixed"
 
 
-# ─── research_ticker — key-context bullet (bullet 4) optional clauses ───────
+# ─── research_ticker — key-context bullet (Key Context) optional clauses ───────
 
 def test_research_ticker_key_context_no_signals_fallback():
     data = _base_data([100, 101, 102])
     result = qr.research_ticker("XYZ", data)
-    assert "No additional signals" in result["bullets"][3]
+    assert "No additional signals" in result["bullets"][2]
 
 
 def test_research_ticker_key_context_earnings_imminent_clause():
     data = _base_data([100, 101, 102])
     data["earnings"] = "2026-08-01"
     result = qr.research_ticker("XYZ", data)
-    assert "Earnings" in result["bullets"][3]
+    assert "Earnings 2026-08-01" in result["bullets"][2]
+    assert "avoid" not in result["bullets"][2].lower()
 
 
 def test_research_ticker_key_context_upgrades_net_2_clause():
     data = _base_data([100, 101, 102])
     data["revisions"] = {"net": 2, "upgrades_90d": 3, "downgrades_90d": 1}
     result = qr.research_ticker("XYZ", data)
-    assert "upgrades" in result["bullets"][3]
+    assert "upgrades" in result["bullets"][2]
 
 
 def test_research_ticker_key_context_downgrades_net_neg2_clause():
     data = _base_data([100, 101, 102])
     data["revisions"] = {"net": -2, "upgrades_90d": 0, "downgrades_90d": 2}
     result = qr.research_ticker("XYZ", data)
-    assert "downgrades" in result["bullets"][3]
+    assert "downgrades" in result["bullets"][2]
 
 
 def test_research_ticker_key_context_upside_pct_clause():
@@ -519,8 +435,8 @@ def test_research_ticker_key_context_upside_pct_clause():
     data["val_pt_choice"] = {"target": 120.0, "source": "provider"}
     data["upside_tag"] = "Yahoo Finance mean, 31 analysts"
     result = qr.research_ticker("XYZ", data)
-    assert "target" in result["bullets"][3]
-    assert "Yahoo Finance mean, 31 analysts" in result["bullets"][3]
+    assert "target" in result["bullets"][2]
+    assert "Yahoo Finance mean, 31 analysts" in result["bullets"][2]
     assert result["upside_pct"] == pytest.approx(20.0)
 
 
@@ -531,7 +447,7 @@ def test_research_ticker_ignores_raw_financials_analyst_target():
     result = qr.research_ticker("XYZ", data)
     assert result["upside_pct"] is None
     assert result["analyst_target"] is None
-    assert "Analyst target" not in result["bullets"][3]
+    assert "Analyst target" not in result["bullets"][2]
     data["val_pt_choice"] = {"target": None}
     result = qr.research_ticker("XYZ", data)
     assert result["upside_pct"] is None and result["analyst_target"] is None
@@ -541,14 +457,15 @@ def test_research_ticker_key_context_short_interest_clause_above_15():
     data = _base_data([100, 101, 102])
     data["financials"] = {"analyst_target": None, "short_pct_float": 20.0}
     result = qr.research_ticker("XYZ", data)
-    assert "Short interest" in result["bullets"][3]
+    assert "Short interest 20% of float" in result["bullets"][2]
+    assert "squeeze" not in result["bullets"][2]
 
 
 def test_research_ticker_key_context_short_interest_at_15_not_included():
     data = _base_data([100, 101, 102])
     data["financials"] = {"analyst_target": None, "short_pct_float": 15.0}
     result = qr.research_ticker("XYZ", data)
-    assert "Short interest" not in result["bullets"][3]
+    assert "Short interest" not in result["bullets"][2]
 
 
 def test_research_ticker_key_context_etf_aum_thin_clause():
@@ -556,7 +473,7 @@ def test_research_ticker_key_context_etf_aum_thin_clause():
     data["asset_type"] = "etf"
     data["etf_aum_thin"] = True
     result = qr.research_ticker("XYZ", data)
-    assert "verify liquidity" in result["bullets"][3]
+    assert "Small fund by assets under management" in result["bullets"][2]
 
 
 def test_research_ticker_key_context_etf_aum_not_thin_omits_clause():
@@ -564,7 +481,7 @@ def test_research_ticker_key_context_etf_aum_not_thin_omits_clause():
     data["asset_type"] = "etf"
     data["etf_aum_thin"] = False
     result = qr.research_ticker("XYZ", data)
-    assert "verify liquidity" not in result["bullets"][3]
+    assert "Small fund by assets under management" not in result["bullets"][2]
 
 
 def test_research_ticker_key_context_stock_never_shows_aum_thin_clause():
@@ -573,21 +490,21 @@ def test_research_ticker_key_context_stock_never_shows_aum_thin_clause():
     # never accidentally satisfy the ETF-only clause.
     data = _base_data([100, 101, 102])
     result = qr.research_ticker("XYZ", data)
-    assert "verify liquidity" not in result["bullets"][3]
+    assert "Small fund by assets under management" not in result["bullets"][2]
 
 
 # ─── research_ticker — portfolio_ctx None vs {} vs dict ──────────────────────
 
-def test_research_ticker_portfolio_ctx_none_omits_5th_bullet():
+def test_research_ticker_portfolio_ctx_none_omits_the_position_bullet():
     data = _base_data([100, 101, 102])
     result = qr.research_ticker("XYZ", data, portfolio_ctx=None)
-    assert len(result["bullets"]) == 4
+    assert len(result["bullets"]) == 3
 
 
-def test_research_ticker_portfolio_ctx_empty_dict_adds_5th_bullet():
+def test_research_ticker_portfolio_ctx_empty_dict_adds_the_position_bullet():
     data = _base_data([100, 101, 102])
     result = qr.research_ticker("XYZ", data, portfolio_ctx={})
-    assert len(result["bullets"]) == 5
+    assert len(result["bullets"]) == 4
 
 
 # ─── research_ticker — headlines truncated to 3 ──────────────────────────────
@@ -596,12 +513,3 @@ def test_research_ticker_headlines_truncated_to_3():
     data = _base_data([100, 101, 102])
     result = qr.research_ticker("XYZ", data)
     assert len(result["headlines"]) == 3
-
-
-# ─── research_ticker — entry-timing bullet delegates to _entry_timing ───────
-
-def test_research_ticker_entry_bullet_matches_entry_timing_output():
-    data = _base_data([100, 101, 102], rsi=80.0)
-    result = qr.research_ticker("XYZ", data)
-    assert result["entry"]["verdict"] == "high_risk_avoid"
-    assert "High Risk" in result["bullets"][2]

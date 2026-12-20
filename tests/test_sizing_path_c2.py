@@ -407,7 +407,8 @@ def test_unpriced_override_is_guarded_and_runs_before_the_sizing_loop():
     run before the loop that builds the asks / sizes, or an unpriced holding
     is sized as a fresh buy again. (Option B C1a: the override is in buy_decision.decide;
     the page calls decide before the sizing loop.)"""
-    bd = _BD.read_text(encoding="utf-8")
+    # only `decide` (above the Research-box view section, which has its own `if unpriced:`)
+    bd = _BD.read_text(encoding="utf-8").split("# ── Option B C1b: the 🏠 Research a Stock box")[0]
     guard = "if unpriced:"
     assert bd.count(guard) == 1
     g = bd.index(guard)

@@ -20,8 +20,15 @@ none in this file. Never raises: any failure is a fail-CLOSED decision (no size)
 """
 from __future__ import annotations
 
+import logging
+
+from stock_analyzer import act_sell_mention as _act_sell_mention
 from stock_analyzer import analysis_fit_hold
+from stock_analyzer import budget_view as _budget_view
+from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import entry_eligibility as _entry_elig
+from stock_analyzer import hold_reasons as _hold_reasons
+from stock_analyzer import leverage_stopgap as _leverage_stopgap
 from stock_analyzer import journal_read
 from stock_analyzer import sector_fit
 from stock_analyzer import sizing_path as _sizing_path
@@ -139,6 +146,9 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
         out.update(basis=basis, label=label, held=held, unpriced=unpriced, sctx=sctx)
         return out
     except Exception:
+        # C1a review N3: a swallowed crash must leave a traceback in the logs.
+        logging.getLogger(__name__).exception(
+            "buy_decision.decide crashed for %s", ticker)
         return {"offer_size": False, "hold": None, "holds": [], "unchecked": [],
                 "passed": [], "reason_if_no_size": "entry check couldn't run",
                 # entry_checked True + hold None: the page's own crash banner fires
@@ -147,3 +157,185 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
                 "entry_checked": True, "crashed": True, "decide_crashed": True,
                 "basis": basis, "label": label, "held": held, "unpriced": unpriced,
                 "sctx": sctx if isinstance(sctx, dict) else None}
+
+
+# ── Option B C1b: the 🏠 Research a Stock box states the app's own decision ──────
+# The view is a pure function of the decision (the same `decide` dict 📈 Analysis
+# reads) and a few facts the page reads from its caches. One banner, never a second
+# voice beside it: the facts under it (quick_research.py) carry no advice verbs.
+
+_CRASH_TITLE = "No decision — the buy check couldn't run"
+_CRASH_BODY = "No buy or add call until it can run; reload the page to retry."
+_ADD_SIZE_TEXT = "The size is on its 🏠 Grow Today card below."
+_ADD_BADGES = {"add": "Add today", "paused": "Add paused", "not_called": "No add today"}
+_BUDGET_UNCHECKED = "today's new-position budget couldn't be checked"
+
+
+def not_a_buy_line(label) -> str:
+    """The one sentence for a name whose verdict is not a Buy / Strong Buy (the app
+    enters only on those); shared by the Research box and the Trade Plan."""
+    return (f"Not a buy — the verdict is {label}; "
+            "the app enters only on a Buy or Strong Buy.")
+
+
+def plan_kind(decision) -> str:
+    """The verdict kind word ``act_sell_mention.analysis_plan_note`` reads for a decision
+    ("withheld" / "sell" / "hold" / "buy"), the way 📈 Analysis picks it per branch."""
+    d = decision if isinstance(decision, dict) else {}
+    if d.get("basis") == "withheld":
+        return "withheld"
+    label = d.get("label")
+    if label in ("Sell", "Strong Sell"):
+        return "sell"
+    if label == "Hold":
+        return "hold"
+    return "buy"
+
+
+def _view(badge, tone, title, body="", source=None, caption=None) -> dict:
+    return {"badge": badge, "tone": tone, "title": title, "body": body,
+            "source": source, "caption": caption}
+
+
+def _crash_view() -> dict:
+    return _view("No decision", "grey", _CRASH_TITLE, _CRASH_BODY)
+
+
+def _budget_gate(budget, held, t) -> "dict | None":
+    """The view that replaces "Buy today" / "Add today" when today's new-position budget
+    (Home's ``_new_position_budget_cache``) leaves no room for ``t``, or None when it does.
+    In order: ``budget`` None / not a dict / a state other than ok or called = couldn't be
+    checked (grey, no decision); state "called" = no new-position size today (amber), worded
+    from the cache's own reason, or from the leverage stopgap's own text when ``called_by``
+    names it; then the name's OWN entry (``per_ticker[T]``, the status Home's post-pass wrote
+    on its Grow Today card): exhausted (the room, the remainder floor or the owner's "Not
+    buying today") reads amber with the card's own short reason, unknown reads grey; then a
+    whole budget with nothing left. A name with its own sized / partial / reserved entry has
+    its room, so the whole-budget check skips it. Never re-words the budget's reasons."""
+    badge = "No add today" if held else "Not a buy today"
+    unsure = "No add decision" if held else "No decision"
+    if not isinstance(budget, dict) or budget.get("state") not in ("ok", "called"):
+        return _view(unsure, "grey", "No decision — " + _BUDGET_UNCHECKED)
+    if budget.get("state") != "ok":
+        if budget.get("called_by") == _leverage_stopgap.CALLED_BY:
+            why = _hold_reasons.leverage_unsized_why()
+        else:
+            why = str(budget.get("reason") or _daily_budget.CALLED_REASON)
+        return _view(badge, "amber", f"{badge} — {why}")
+    ent = get_or_offline(get_or_offline(budget, "per_ticker"), t)
+    status = ent.get("status") if isinstance(ent, dict) else None
+    if status == _daily_budget.BUDGET_EXHAUSTED:
+        # The card's own short reason (budget_view._unsized_why), read off the same flags.
+        why = str(ent.get("reason") or "").strip() or _budget_view.unsized_reason(
+            _daily_budget.apply_to_sizing({"ticker": t}, ent))
+        return _view(badge, "amber", f"{badge} — {why}")
+    if status == _daily_budget.BUDGET_UNKNOWN:
+        why = str(ent.get("reason") or "").strip()
+        return _view(unsure, "grey", "No decision — " + (why or _BUDGET_UNCHECKED))
+    if status in (_daily_budget.SIZED, _daily_budget.BUDGET_PARTIAL,
+                  _daily_budget.BUDGET_RESERVED):
+        return None
+    if _budget_view.no_room_left(budget):
+        return _view(badge, "amber", f"{badge} — "
+                     + _budget_view.unsized_reason({"budget_exhausted": True}))
+    return None
+
+
+def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
+                  tone_state, home_state, trend_state, built_at, budget,
+                  stop_breached) -> dict:
+    """``{badge, tone, title, body, source, caption}`` for the banner on top of the
+    🏠 Research a Stock box: the app's buy call (not held) or add call (held) for the
+    ticker, from ``decide``'s dict. ``tone`` is green / amber / grey / red. ``act_note`` is
+    ``act_sell_mention.analysis_plan_note``'s dict for the name, ``sells_checked`` whether
+    today's Act Today sells could be verified, ``reduce_call`` whether the name has an open
+    Reduce/Exit call, ``built_at`` Home's build time. ``budget`` is
+    ``_new_position_budget_cache`` as published (None = couldn't be checked) and
+    ``stop_breached`` whether the held name's stop is breached (the app's own
+    ``act_today_precedence.is_stop_breached``, read by the caller). Both gate only the
+    calls that would otherwise read "Buy today" / "Add today". Never raises: any failure
+    is the "No decision — the buy check couldn't run" view."""
+    try:
+        return _research_view(
+            decision, ticker=ticker, act_note=act_note, sells_checked=sells_checked,
+            reduce_call=reduce_call, tone_state=tone_state, home_state=home_state,
+            trend_state=trend_state, built_at=built_at, budget=budget,
+            stop_breached=stop_breached)
+    except Exception:
+        return _crash_view()
+
+
+def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
+                   tone_state, home_state, trend_state, built_at, budget,
+                   stop_breached) -> dict:
+    d = decision
+    if not isinstance(d, dict) or d.get("decide_crashed") is True:
+        return _crash_view()
+    t = str(ticker).strip().upper()
+    held = d.get("held") is True
+    note = act_note if isinstance(act_note, dict) else {}
+    if held and note.get("act_sell") is True:
+        line = note.get("line") or _act_sell_mention.RESEARCH_SELL_LINE.format(t=t)
+        return _view("Act Today sells", "red", line)
+    if d.get("basis") == "withheld":
+        return _view("No add decision" if held else "No decision", "grey",
+                     "No decision — verdict withheld",
+                     "The composite couldn't be measured, so there is no buy or add call; "
+                     "the Signal line below says why.")
+    unpriced = d.get("unpriced") is True
+    if d.get("holdings_unknown") is True and not unpriced:
+        return _view("No decision", "grey",
+                     "No decision — your holdings couldn't be checked this session",
+                     "A name you hold would read as new, so no buy or add call is made.")
+    if unpriced:
+        return _view("No decision", "grey",
+                     "No decision — " + str(d.get("holdings_note")
+                                            or f"your {t} holding couldn't be priced"))
+    if held:
+        if reduce_call or note.get("show_add") is False:
+            return _view("No add today", "amber",
+                         f"No add today — {t} has an open Reduce/Exit call.")
+        if d.get("trend_held") is True:
+            # The S&P 500 trend holds a held Buy's add too: never "Add today" beside it.
+            b = _entry_elig.analysis_hold_banner(d, tone_state, home_state, trend_state)
+            if b is not None:
+                return _view("Not an add today", "amber", b["title"], b["body"],
+                             b.get("source"))
+        caption = (None if sells_checked is True
+                   else f"⚪ Today's Act Today call couldn't be checked for {t}.")
+        if stop_breached is True:
+            # Analysis hides its add box on a breached stop (protect capital first).
+            return _view("No add today", "amber", "No add today — the stop is breached",
+                         caption=caption)
+        va = d.get("held_add")
+        box = _sizing_path.add_call_box(
+            va, ps=None, size_text=_ADD_SIZE_TEXT, built_at=built_at)
+        state = va.get("state") if isinstance(va, dict) else None
+        if state == "add":
+            gate = _budget_gate(budget, True, t)
+            if gate is not None:
+                gate["caption"] = caption
+                return gate
+        return _view(_ADD_BADGES.get(state, "No add decision"), box["tone"],
+                     box["title"], box["body"], box["source"], caption)
+    label = d.get("label")
+    if not _entry_elig.analysis_needs_check(d.get("basis"), label, False):
+        return _view("Not a buy", "grey", not_a_buy_line(label))
+    if d.get("offer_size") is True:
+        gate = _budget_gate(budget, False, t)
+        if gate is not None:
+            return gate
+        raw = d.get("unchecked")
+        whys = [str(u["why"]) for u in (raw if isinstance(raw, list) else [])
+                if isinstance(u, dict) and u.get("why")]
+        body = (f"Share count: ▶ Analyze {t} "
+                "(it sizes against today's new-position budget).")
+        if whys:
+            body += " Not checked: " + "; ".join(whys) + "."
+        return _view("Buy today", "green", "✅ Buy today — the entry checks pass", body)
+    b = _entry_elig.analysis_hold_banner(d, tone_state, home_state, trend_state)
+    if b is not None:
+        return _view("Not an entry today", "amber", b["title"], b["body"], b.get("source"))
+    return _view("No decision", "grey",
+                 "No decision — " + str(d.get("reason_if_no_size")
+                                        or "the entry check gave no reading"))

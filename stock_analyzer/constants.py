@@ -2266,18 +2266,6 @@ SENTIMENT_VELOCITY_MIN_ARTICLES = 4     # min articles required to compute a vel
 PREMARKET_FUTURES_TONE_PCT = 0.4  # ES=F % change cutoff for bull/bear/flat futures_tone()
 PREMARKET_MOVER_MIN_PCT    = 0.5  # min |% change| for a held/watchlist ticker to qualify as a pre-market mover
 
-# ── Quick Research entry-timing verdict (quick_research._entry_timing) ──────
-# Directly actionable ("High Risk — Avoid Chasing" / "Wait for Pullback" /
-# "Oversold — Potential Entry" / "Normal Entry Conditions"). Were bare
-# literals despite driving a user-facing verdict (2026-08-04 audit finding).
-QUICK_RESEARCH_RSI_SEVERE_OVERBOUGHT = 80   # RSI >= this -> "High Risk — Avoid Chasing"
-QUICK_RESEARCH_MOVE_1D_EXTREME_PCT   = 15   # 1-day move % >= this -> same tier
-QUICK_RESEARCH_MOVE_5D_EXTREME_PCT   = 25   # 5-day move % >= this -> same tier
-QUICK_RESEARCH_RSI_ELEVATED          = 68   # RSI >= this -> "Wait for Pullback"
-QUICK_RESEARCH_MOVE_1D_ELEVATED_PCT  = 5    # 1-day move % >= this -> same tier
-QUICK_RESEARCH_MOVE_5D_ELEVATED_PCT  = 12   # 5-day move % >= this -> same tier
-QUICK_RESEARCH_RSI_OVERSOLD          = 35   # RSI <= this -> "Oversold — Potential Entry"
-
 # ── Trade Journal entry-sanity guards (app.py) — anti-fat-finger, not a
 # gate/scoring value. Were bare literals despite the same form correctly
 # importing RR_ENTRY_MIN/COMPOSITE_BUY/etc. from here (2026-08-04 audit

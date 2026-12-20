@@ -1187,7 +1187,10 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None,
     binding = decision.get("hold")
     if not isinstance(binding, dict):
         return {
-            "title": "Not an entry today — the entry check couldn't run",
+            # C1a review N2: a HELD name's crashed check is an add check, not an entry check.
+            "title": ("Not an add today — the add check couldn't run"
+                      if decision.get("held") is True
+                      else "Not an entry today — the entry check couldn't run"),
             "body": ("The verdict stands on its own numbers; no size is offered "
                      "until the check can run. Reload the page to retry."),
             "source": None,

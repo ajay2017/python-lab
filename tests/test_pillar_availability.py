@@ -453,33 +453,52 @@ def test_watchlist_etf_never_gets_technical_only_recheck_card():
     assert "sessions have accrued" not in r2["detail"].lower()
 
 
-# ── quick_research entry-timing coherence ───────────────────────────────────
+# ── quick_research: no entry-timing call, RSI only on a measured technical pillar ──
+# (Option B C1b: the entry-timing tiers were retired; the Price line is facts only.)
 
-def test_quick_research_entry_timing_buy_now_replaced_when_technical_unmeasured():
-    # 3 bars -> RSI None -> _entry_timing defaults it to 50 -> buy_now
-    ok = qr.research_ticker("AAA", _qr_data(t_available=True))
-    assert ok["entry"]["verdict"] == "buy_now"                         # fires first
-    bad = qr.research_ticker("AAA", _qr_data(t_available=False, t_bars=3))
-    assert bad["entry"]["verdict"] == "not_assessed"
-    assert "Normal Entry Conditions" not in bad["bullets"][2]
-    assert "Technical setup supports" not in bad["bullets"][2]
-    for k in ("verdict", "label", "color", "bg", "icon", "explanation"):
-        assert k in bad["entry"] and bad["entry"][k]
-    long_bad = qr.research_ticker("AAA", _qr_data(t_available=False, t_bars=_LONG))
-    assert long_bad["entry"]["verdict"] == "not_assessed"
+def _price_line(r):
+    return next(b for b in r["bullets"] if b.startswith("**Price:**"))
 
 
-def test_quick_research_protective_entry_outcome_kept_when_technical_unmeasured():
-    closes = [100, 101, 102, 103, 104, 140]    # +35% move: high_risk_avoid
+def _rsi_df(rsi=55.0, closes=(100.0, 101.0, 102.0)):
+    return pd.DataFrame({"Close": list(closes), "RSI": [rsi] * len(closes)})
+
+
+def test_quick_research_gives_no_entry_timing_call_either_way():
+    for kw in ({}, dict(t_available=True), dict(t_available=False, t_bars=3),
+               dict(t_available=False, t_bars=_LONG)):
+        r = qr.research_ticker("AAA", _qr_data(df=_rsi_df(), **kw))
+        assert "entry" not in r
+        blob = " ".join(r["bullets"])
+        for phrase in ("Normal Entry Conditions", "Entry Timing", "Technical setup supports",
+                       "Avoid Chasing", "Wait for Pullback", "Potential Entry"):
+            assert phrase not in blob, phrase
+
+
+def test_quick_research_price_line_drops_rsi_when_technical_unmeasured():
+    ok = qr.research_ticker("AAA", _qr_data(df=_rsi_df(), t_available=True))
+    assert "RSI 55" in _price_line(ok)                                 # fires first
+    for kw in (dict(t_available=False, t_bars=3), dict(t_available=False, t_bars=_LONG),
+               dict(t_available=False)):
+        bad = qr.research_ticker("AAA", _qr_data(df=_rsi_df(), **kw))
+        assert "RSI" not in _price_line(bad)
+        assert "Uptrend" in _price_line(bad)          # the other facts stay
+
+
+def test_quick_research_real_moves_are_kept_when_technical_unmeasured():
+    closes = [100, 101, 102, 103, 104, 140]    # a +40% 5-session move is a real fact
     df = pd.DataFrame({"Close": closes})
     ok = qr.research_ticker("AAA", _qr_data(df=df, current_price=140, t_available=True))
-    assert ok["entry"]["verdict"] == "high_risk_avoid"
     bad = qr.research_ticker("AAA", _qr_data(df=df, current_price=140, t_available=False, t_bars=6))
-    assert bad["entry"]["verdict"] == "high_risk_avoid"
+    for r in (ok, bad):
+        line = _price_line(r)
+        assert "+40.0% over 5 sessions" in line and "+34.6%" in line
 
 
-def test_quick_research_legacy_entry_timing_unchanged():
-    assert qr.research_ticker("AAA", _qr_data())["entry"]["verdict"] == "buy_now"
+def test_quick_research_legacy_same_as_true_for_the_price_line():
+    a = qr.research_ticker("AAA", _qr_data(df=_rsi_df()))
+    b = qr.research_ticker("AAA", _qr_data(df=_rsi_df(), t_available=True))
+    assert _price_line(a) == _price_line(b)
 
 
 # ── held add-to-winner / undersized-add lanes (via port_df Score Available) ──
@@ -523,35 +542,37 @@ def test_held_add_lanes_legacy_same_as_true():
 
 # ── review round 3 ──────────────────────────────────────────────────────────
 
-def _oversold_df():
-    from stock_analyzer.constants import QUICK_RESEARCH_RSI_OVERSOLD
-    return pd.DataFrame({"Close": [100.0, 100.0, 100.0],
-                         "RSI": [QUICK_RESEARCH_RSI_OVERSOLD] * 3})
-
-
-def test_quick_research_oversold_replaced_when_technical_unmeasured():
-    ok = qr.research_ticker("AAA", _qr_data(df=_oversold_df(), t_available=True))
-    assert ok["entry"]["verdict"] == "oversold"                        # fires first
-    bad = qr.research_ticker("AAA", _qr_data(df=_oversold_df(), t_available=False, t_bars=3))
-    assert bad["entry"]["verdict"] == "not_assessed"
-
-
 def test_quick_research_moves_note_true_per_cause():
     short = qr.research_ticker("AAA", _qr_data(t_available=False, t_bars=30))["bullets"][0]
     assert "cover only the history available" in short
     flat = qr.research_ticker("AAA", _qr_data(t_available=False, t_bars=_LONG))["bullets"][0]
     assert "cover only the history" not in flat and "too short" not in flat
-    assert "verify the quote is actually trading" in flat
+    # A plain fact, no advice verb (Option B C1b ride-along): never "verify ... before relying".
+    assert flat.endswith("The price moves below are shown as reported.")
+    assert "verify" not in flat and "relying" not in flat
     both = qr.research_ticker("AAA", _qr_data(
         t_available=False, t_bars=_LONG, fundamentals_available=False))["bullets"][0]
-    assert "verify the quote is actually trading" in both and "too short" not in both
+    assert both.endswith("The price moves below are shown as reported.")
+    assert "verify" not in both and "too short" not in both
 
 
-def test_quick_research_bullet3_has_no_doubled_entry_timing_phrase():
-    bad = qr.research_ticker("AAA", _qr_data(t_available=False, t_bars=3))
-    assert bad["bullets"][2].count("Entry Timing") == 1
-    ok = qr.research_ticker("AAA", _qr_data(t_available=True))
-    assert ok["bullets"][2].startswith("**Entry Timing: ")
+def test_quick_research_second_bullet_is_the_price_line_only():
+    for kw in (dict(t_available=False, t_bars=3), dict(t_available=True)):
+        r = qr.research_ticker("AAA", _qr_data(**kw))
+        assert r["bullets"][1].startswith("**Price:** ")
+        assert "Entry Timing" not in " ".join(r["bullets"])
+
+
+def test_no_entry_advice_phrase_anywhere_in_the_research_sources():
+    """The retired entry-timing labels must not come back through either module that
+    words the box: source text of quick_research.py and buy_decision.py."""
+    import pathlib
+    from stock_analyzer import buy_decision
+    for mod in (qr, buy_decision):
+        src = pathlib.Path(mod.__file__).read_text(encoding="utf-8")
+        for phrase in ("Normal Entry Conditions", "Avoid Chasing", "Wait for Pullback",
+                       "Potential Entry", "may wait"):
+            assert phrase not in src, (mod.__name__, phrase)
 
 
 # ── withheld_heading / withheld_lead: name exactly the missing pillar(s) ────

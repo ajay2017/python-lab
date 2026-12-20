@@ -428,6 +428,19 @@ def unsized_reason(sz, called=False) -> str:
     return _unsized_why(sz, called)
 
 
+def no_room_left(cache) -> bool:
+    """True when the Home budget cache is state "ok" and its `left` is a real number at or
+    below zero (today's whole budget is spent). A missing / NaN / boolean `left`, any other
+    state or a non-dict cache is False: nothing is claimed about a budget that wasn't read."""
+    if not isinstance(cache, dict) or cache.get("state") != "ok":
+        return False
+    left = cache.get("left")
+    if isinstance(left, bool):
+        return False
+    v = _num(left)
+    return v is not None and v <= 0
+
+
 def risk_footer(grow, mask=False, called=False) -> "dict | None":
     """Grow Today's risk footer, totalled from the FINAL sizes: pass the
     POST-BUDGET `grow_today` dict (`postpass` output). Setups are the new picks

@@ -12276,49 +12276,94 @@ if page == "🏠 Home":
             _qr_resolved = resolve_company_name(_t_raw)
             _t = _qr_resolved["symbol"] if _qr_resolved else _t_raw.upper()
         st.session_state["_qr_resolved"] = _qr_resolved
-        with st.spinner(f"Analyzing {_t}..."):
+        # Option B C1b: only the ticker is kept. The box is recomputed on every Home render
+        # (load_all is cached), so the buy / add call it states is today's, never a
+        # snapshot from the click.
+        st.session_state["_qr_ticker"] = _t
+
+    _qr_t = st.session_state.get("_qr_ticker")
+    if _qr_t:
+        _qr_res = None
+        with st.spinner(f"Analyzing {_qr_t}..."):
             try:
-                _qr_raw = load_all(_t)
-                # Build portfolio context so the 5th bullet is portfolio-aware
-                _qr_held_row = port_df[port_df["Ticker"] == _t]
+                _qr_raw = load_all(_qr_t)
+                # The app's own decision for this ticker: the SAME pure function 📈 Analysis
+                # calls (buy_decision.decide), then one banner from it (research_view).
+                _qr_bk = _buy_book_inputs()
+                _qr_in = buy_decision.ticker_inputs(_qr_t, _qr_raw, _qr_bk["pdf"])
+                _qr_rcx = _buy_check_run_ctx(
+                    buy_decision.needs_run_ctx({_qr_t: _qr_raw}, _qr_bk["held_set"]),
+                    _qr_bk["pdf"])
+                _qr_dec = buy_decision.decide(
+                    ticker=_qr_t, bundle=_qr_raw, sctx=_qr_in["sctx"],
+                    news_items=_qr_in["news_items"], book=_qr_bk, run=_qr_rcx,
+                    today=_today_et(), now_et=_now_et(), epoch=_coord_epoch())
+                # Today's verified Act Today sells (None = couldn't check) and the verified
+                # Reduce/Exit call for this name, read the way 📈 Analysis reads them.
+                _qr_sells = _verified_act_today_sells()
+                _qr_red_ok = (
+                    _coord_cache_state("_reduce_calls") == "ready"
+                    and not st.session_state.get("_daily_brief_offline", False))
+                _qr_red_map = (_get_or_offline(st.session_state, "_reduce_calls")
+                               if _qr_red_ok else None)
+                _qr_reduce = bool(_get_or_offline(_qr_red_map, str(_qr_t).upper()))
+                _qr_note = act_sell_mention.analysis_plan_note(
+                    _qr_t, buy_decision.plan_kind(_qr_dec), _qr_sells,
+                    held=_qr_dec.get("held") is True, reduce_call=_qr_reduce,
+                    surface="research")
+                # The held row (also the position-facts context below).
+                _qr_held_row = port_df[port_df["Ticker"] == _qr_t]
                 _qr_is_held  = not _qr_held_row.empty
+                # Stop breached on a held name: the SAME test 📈 Analysis runs
+                # (`_sa_held_protection`): live price vs the held (ratcheted / manual) Stop,
+                # skipped when the row's Gap to Stop (%) is missing. Home's port_df price
+                # is the live-merged one.
+                _qr_stop_breached = False
+                if _qr_is_held:
+                    _qr_hrow = _qr_held_row.iloc[0]
+                    _qr_stop_breached = act_today_precedence.is_stop_breached(
+                        _pos_or_zero(_qr_hrow.get("Price")) or None,
+                        _pos_or_zero(_qr_hrow.get("Stop")) or None,
+                        gap_missing=bool(pd.isna(_qr_hrow.get("Gap to Stop (%)"))))
+                _qr_view = buy_decision.research_view(
+                    _qr_dec, ticker=_qr_t, act_note=_qr_note,
+                    sells_checked=_qr_sells is not None, reduce_call=_qr_reduce,
+                    tone_state=_qr_rcx["tone_state"], home_state=_qr_rcx["home_state"],
+                    trend_state=_qr_rcx["trend_state"], built_at=_qr_bk["built_at"],
+                    # Today's new-position budget as Home published it (None = couldn't
+                    # be checked), the cache Grow Today's cards are sized from.
+                    budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
+                    stop_breached=_qr_stop_breached)
                 # sector_gate_context (sector_gate_spec.md, 2026-09-30, Hole 1
                 # fix) — same helper Watchlist/cron use, so a curated-mapped
                 # ticker's weight is summed against its real bucket, not
                 # whatever raw provider label load_all() happened to return.
-                _qr_sctx = sector_fit.sector_gate_context(_t, _qr_raw.get("sector"), port_df)
+                _qr_sctx = sector_fit.sector_gate_context(_qr_t, _qr_raw.get("sector"), port_df)
                 _qr_sector = _qr_sctx["sector"] if _qr_sctx["classified"] else ""
                 _qr_sec_wt = _qr_sctx["weight_pct"]
-                # Sector-level Act Today awareness — when the user asks about
-                # a ticker in a sector where OTHER positions are flagged for
-                # action, that signals sector stress even if THIS ticker
-                # looks individually fine. Tells the user to wait for the
-                # broader sector picture to stabilise before adding.
+                # Same-sector fact: the OTHER held names in this sector that today's
+                # VERIFIED Act Today call sells (never the raw Brief cards).
                 _qr_sector_acts = []
-                if _qr_sector:
+                if _qr_sector and _qr_sells is not None:
                     _qr_held_tickers_in_sec = set(
                         port_df[port_df["Sector"] == _qr_sector]["Ticker"].tolist()
                     )
                     _qr_sector_acts = [
-                        a for a in _daily_brief.get("act_today", [])
-                        if a.get("ticker") and a["ticker"] in _qr_held_tickers_in_sec
-                        and a["ticker"] != _t
+                        {"ticker": a} for a in sorted(_qr_held_tickers_in_sec & _qr_sells)
+                        if a != _qr_t
                     ]
                 _qr_ctx = {
                     "held":              _qr_is_held,
                     "held_shares":       float(_qr_held_row["Shares"].iloc[0])   if _qr_is_held else None,
                     "held_avg_cost":     float(_qr_held_row["Avg Cost"].iloc[0]) if _qr_is_held else None,
                     "held_pnl_pct":      float(_qr_held_row["P&L (%)"].iloc[0])  if _qr_is_held else None,
-                    "held_signal":       str(_qr_held_row["Signal"].iloc[0])     if _qr_is_held else None,
                     "sector_of_ticker":  _qr_sector,
                     "sector_weight_pct": _qr_sec_wt,
                     "portfolio_beta":    (_port_risk or {}).get("beta"),
                     "ticker_beta":       (_qr_raw.get("risk_metrics") or {}).get("beta"),
-                    "act_today_flags":   [a for a in _daily_brief.get("act_today", [])
-                                          if a.get("ticker") == _t],
                     "sector_act_today":  _qr_sector_acts,
                 }
-                _qr_out = _qr_research(_t, _qr_raw, portfolio_ctx=_qr_ctx)
+                _qr_out = _qr_research(_qr_t, _qr_raw, portfolio_ctx=_qr_ctx, today=_today_et())
                 # R7 C3 (QuickResearchUnpriced): when a holding that couldn't be priced sits
                 # in this name's sector (or its sector isn't known), the sector weight above
                 # reads low; say so under it. Words only, no size (decision in
@@ -12326,19 +12371,17 @@ if page == "🏠 Home":
                 _qr_unp = sector_unpriced.decide(_qr_sector, _synth_unpriced, lane="analysis")
                 if isinstance(_qr_out, dict) and _qr_unp is not None:
                     _qr_out = {**_qr_out, "sector_unpriced_note": _qr_unp["reason"]}
-                st.session_state["_qr_result"] = _qr_out
+                _qr_res = {**_qr_out, "view": _qr_view}
             except Exception as _qr_e:
                 # Previously only `str(_qr_e)` was kept, discarding the traceback --
                 # a recurrence was undiagnosable even from Railway logs. exc_info=True
                 # logs the full traceback so the next occurrence is actually traceable.
                 import logging as _qr_logging
                 _qr_logging.getLogger(__name__).error(
-                    "Research a Stock failed for %s", _t, exc_info=True
+                    "Research a Stock failed for %s", _qr_t, exc_info=True
                 )
-                st.session_state["_qr_result"] = {"error": str(_qr_e), "ticker": _t}
+                _qr_res = {"error": str(_qr_e), "ticker": _qr_t}
 
-    _qr_res = st.session_state.get("_qr_result")
-    if _qr_res:
         _qr_resolved_info = st.session_state.get("_qr_resolved")
         if _qr_resolved_info:
             # 2026-09-21 UX audit I3: disclose that a choice was made among
@@ -12378,8 +12421,10 @@ if page == "🏠 Home":
             with st.expander("Technical details"):
                 st.caption(str(_qr_res["error"]))
         else:
-            _qr_e = _qr_res["entry"]
-            # Header strip: ticker | name | sector | price | entry verdict badge
+            _qr_vw = _qr_res["view"]
+            _qr_vcol = {"green": "#22c55e", "amber": "#f59e0b", "red": "#ef4444"}.get(
+                _qr_vw["tone"], "#9ca3af")
+            # Header strip: ticker | name | sector | price | the app's decision badge | verdict
             # Composite chip shows "{score}/100" only when the verdict is real;
             # a withheld verdict (fundamentals missing) carries score=None so the
             # chip reads "🚫 Verdict withheld" with no fabricated number (§9 P1).
@@ -12389,25 +12434,45 @@ if page == "🏠 Home":
             st.markdown(
                 f"<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap;"
                 f"border-top:1px solid #374151;padding-top:10px;margin-top:4px'>"
-                f"<span style='color:#fbbf24;font-size:1em;font-weight:700'>{_qr_res['ticker']}</span>"
+                f"<span style='color:#fbbf24;font-size:1em;font-weight:700'>{_safe_html(_qr_res['ticker'])}</span>"
                 + (f"<span style='color:#d1d5db;font-size:0.85em'>{_safe_text(_qr_res['name'])}</span>"
                    if _qr_res.get("name") and _qr_res["name"] != _qr_res["ticker"] else "")
                 + (f"<span style='color:#9ca3af;font-size:0.8em'>{_safe_text(_qr_res['sector'])}</span>"
                    if _qr_res.get("sector") else "")
                 + (f"<span style='color:#f9fafb;font-size:0.9em'>${_qr_res['price']:.2f}</span>"
                    if _qr_res.get("price") else "")
-                + f"<span style='background:{_qr_e['color']}22;border:1px solid {_qr_e['color']};"
-                f"color:{_qr_e['color']};padding:2px 10px;border-radius:10px;"
-                f"font-size:0.78em;font-weight:700'>{_qr_e['icon']} {_qr_e['label']}</span>"
+                + f"<span style='background:{_qr_vcol}22;border:1px solid {_qr_vcol};"
+                f"color:{_qr_vcol};padding:2px 10px;border-radius:10px;"
+                f"font-size:0.78em;font-weight:700'>{_safe_html(_qr_vw['badge'])}</span>"
                 f"<span style='background:{_qr_res['signal_color']}22;border:1px solid {_qr_res['signal_color']};"
                 f"color:{_qr_res['signal_color']};padding:2px 10px;border-radius:10px;"
                 f"font-size:0.78em;font-weight:700'>{_qr_res['signal_icon']} {_qr_res['signal']}{_qr_score_sfx}</span>"
                 f"</div>",
                 unsafe_allow_html=True,
             )
-            # 4-bullet actionable summary
+            # The app's decision: ONE banner, then plain facts under it.
+            if _qr_vw["body"]:
+                st.markdown(
+                    f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_qr_vcol)}18;"
+                    f"border-left:5px solid {_safe_html(_qr_vcol)};margin:8px 0'>"
+                    f"<b style='color:{_safe_html(_qr_vcol)}'>{_safe_html(_qr_vw['title'])}</b>"
+                    f"<br><span style='color:#ccc;font-size:0.9em'>{_safe_html(_qr_vw['body'])}</span></div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_qr_vcol)}18;"
+                    f"border-left:5px solid {_safe_html(_qr_vcol)};margin:8px 0'>"
+                    f"<b style='color:{_safe_html(_qr_vcol)}'>{_safe_html(_qr_vw['title'])}</b></div>",
+                    unsafe_allow_html=True,
+                )
+            if _qr_vw["source"]:
+                st.caption(_qr_vw["source"].replace("$", chr(92) + "$"))
+            if _qr_vw["caption"]:
+                st.caption(_qr_vw["caption"])
+            # Facts under the decision (no advice verbs)
             for _qr_b in _qr_res["bullets"]:
-                st.markdown(f"- {_qr_b}")
+                st.markdown(f"- {_qr_b.replace('$', chr(92) + '$')}")
             _qr_unp_note = _qr_res.get("sector_unpriced_note")
             if isinstance(_qr_unp_note, str) and _qr_unp_note:
                 st.caption("⚠️ " + _qr_unp_note + ".")
@@ -12444,7 +12509,8 @@ if page == "🏠 Home":
                     st.rerun()
             with _qr_bc2:
                 if st.button("✕ Clear", key="_qr_clear_btn"):
-                    del st.session_state["_qr_result"]
+                    st.session_state.pop("_qr_ticker", None)
+                    st.session_state.pop("_qr_resolved", None)
                     st.rerun()
 
     st.markdown("</div>", unsafe_allow_html=True)

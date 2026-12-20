@@ -226,8 +226,14 @@ _ANALYSIS_HEAD = ("🏠 {t} has a sell in today's Act Today call (see 🏠 Home 
                   "size). ")
 
 
+# Option B C1b: the 🏠 Research a Stock box sits on Home, above the Act Today cards, so its
+# line states the call and says where the size is, with none of Analysis's page clauses.
+RESEARCH_SELL_LINE = ("🏠 {t} has a sell in today's Act Today call; the size is on its "
+                      "Act Today card below. Follow that call first.")
+
+
 def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
-                       reduce_call=False) -> dict:
+                       reduce_call=False, surface="analysis") -> dict:
     """What 📈 Analysis → Trade Plan says about a HELD name Act Today sells
     (AnalysisHoldVsActTrim, 2026-11-30) -> ALWAYS the keys `line`, `caption`,
     `act_sell`, `show_add`, `hold_subject`. Never raises (any error reads as the
@@ -251,11 +257,18 @@ def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
     held name: `show_add` is then False whatever `sells` says (tightening only; the
     verified set can be None, e.g. after a trade is logged, while the raw check fires).
     No size is quoted (🏠 Home owns the number). No `$`, `**`, `<` or `>`
-    in any text."""
+    in any text.
+
+    `surface` "analysis" (default) words the line for 📈 Analysis. "research" (the 🏠 Research
+    a Stock box, which sits on Home above the Act Today cards) words it `RESEARCH_SELL_LINE`
+    whatever the verdict: no "see 🏠 Home", no "this page's ..." clause, no exit-plan clause;
+    every other key is unchanged."""
     try:
         if not held:
             return dict(_SILENT_NOTE)
         out = _plan_note(ticker, verdict, sells, covered)
+        if surface == "research" and out.get("line"):
+            out["line"] = RESEARCH_SELL_LINE.format(t=_norm(ticker))
         if reduce_call:
             out["show_add"] = False
         return out

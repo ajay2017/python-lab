@@ -4083,8 +4083,8 @@ def _consolidate_act_today(items: list[dict], port_df) -> list[dict]:
         consolidated.append(primary)
 
     # Back-compat: synthesize a flat `reason` string on every item from the
-    # structured fields. Older consumers (quick_research _portfolio_bullet,
-    # premarket movers tooltip) read item["reason"] directly — keep it
+    # structured fields. Older consumers (premarket movers tooltip; quick_research's
+    # _position_facts does not read it) read item["reason"] directly — keep it
     # populated so they don't KeyError on the new structured shape.
     def _synth_reason(it: dict) -> str:
         if it.get("reason"):
