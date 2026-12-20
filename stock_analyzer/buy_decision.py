@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 
 from stock_analyzer import act_sell_mention as _act_sell_mention
+from stock_analyzer import act_today_precedence as _act_today_precedence
 from stock_analyzer import analysis_fit_hold
 from stock_analyzer import budget_view as _budget_view
 from stock_analyzer import daily_budget as _daily_budget
@@ -34,7 +35,7 @@ from stock_analyzer import sector_fit
 from stock_analyzer import sizing_path as _sizing_path
 from stock_analyzer.data import curate_news_items
 from stock_analyzer.pillar_availability import verdict_basis
-from stock_analyzer.util import get_or_offline
+from stock_analyzer.util import finite_or_none, get_or_offline
 
 
 def basis_label(bundle) -> tuple:
@@ -167,6 +168,10 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
 _CRASH_TITLE = "No decision — the buy check couldn't run"
 _CRASH_BODY = "No buy or add call until it can run; reload the page to retry."
 _ADD_SIZE_TEXT = "The size is on its 🏠 Grow Today card below."
+# 📈 Analysis's held Hold has no sized box of its own: an add call there says where the size is.
+_HOLD_ADD_SIZE_TEXT = "The size is on its 🏠 Grow Today card on Home."
+# A breached stop outranks any add (protect capital first): the Research box and the Hold box say it.
+_NO_ADD_STOP_BREACHED = "No add today — the stop is breached"
 _ADD_BADGES = {"add": "Add today", "paused": "Add paused", "not_called": "No add today"}
 _BUDGET_UNCHECKED = "today's new-position budget couldn't be checked"
 
@@ -176,6 +181,116 @@ def not_a_buy_line(label) -> str:
     enters only on those); shared by the Research box and the Trade Plan."""
     return (f"Not a buy — the verdict is {label}; "
             "the app enters only on a Buy or Strong Buy.")
+
+
+def show_entry_zone(basis, label, held, offer_size) -> bool:
+    """Whether the Trade Plan / Scorecard may print an entry zone for a name. True only for
+    a NOT-held Buy / Strong Buy with a real verdict (ETF: the etf_rec label, as
+    ``basis_label`` reads it) whose entry checks leave a size on offer (``offer_size`` is
+    True): a zone is where the app would enter, so a Buy the checks hold back shows "-"
+    like its greyed Grow Today card (owner Q8-5). False for a held name, a Hold / Sell /
+    Strong Sell and a withheld verdict. Never raises."""
+    try:
+        return bool(_entry_elig.analysis_needs_check(basis, label, bool(held))
+                    and offer_size is True)
+    except Exception:
+        return False
+
+
+def stop_breached(price, held_stop, *, gap_missing=False) -> bool:
+    """Whether a HELD name's stop is breached, by the app's own rule
+    (``act_today_precedence.is_stop_breached``, the call 📈 Analysis's ``_sa_held_protection``
+    makes): ``price`` the live price, ``held_stop`` the held (ratcheted / manual) stop, a
+    non-positive or unreadable one meaning no stop, ``gap_missing`` True when the holding's
+    "Gap to Stop (%)" is NaN (a data gap, never a breach). Never raises (False)."""
+    try:
+        return _act_today_precedence.is_stop_breached(
+            price, finite_or_none(held_stop) or None, gap_missing=bool(gap_missing)) is True
+    except Exception:
+        return False
+
+
+def hold_add_box(held_add, show_add, *, built_at, ps=None, size_text=None,
+                 same_size=False, stop_breached=False) -> "dict | None":
+    """The add box a HELD Hold's Trade Plan shows: Grow Today's own add call relayed
+    (``sizing_path.add_call_box``, the very box a held Buy shows), never a score rule of
+    this page's own. None when ``show_add`` is not True (a sold-today or Reduce/Exit name
+    has no add call here). A breached stop (``stop_breached`` True, see ``stop_breached``)
+    is a grey "➕ No add today — the stop is breached" box whatever Grow Today says.
+    ``ps`` / ``same_size`` pass straight through; ``size_text`` defaults to where the size
+    is ("... Grow Today card on Home"), since a Hold has no sized box of its own. Never
+    raises (a failure is the box's own "Add call not available")."""
+    if show_add is not True:
+        return None
+    if stop_breached is True:
+        return {"tone": "grey", "show_home": False, "source": None,
+                "title": "➕ " + _NO_ADD_STOP_BREACHED, "body": ""}
+    try:
+        return _sizing_path.add_call_box(
+            held_add, ps=ps, size_text=size_text or _HOLD_ADD_SIZE_TEXT,
+            same_size=same_size, built_at=built_at)
+    except Exception:
+        return _sizing_path.add_call_box(None, built_at=built_at)
+
+
+_HELD_SELL_UNKNOWN = "No sell decision — today's Act Today sell check couldn't run."
+
+
+def held_sell_line(ticker, sells, held_stop, *, price=None, gap_missing=False) -> dict:
+    """``{"state": "sold" | "breached" | "not_sold" | "unknown", "line": str | None}``: the sell call a
+    HELD Sell / Strong Sell name's Trade Plan shows, RELAYED from the published Act Today
+    decision (``sells`` = app.py ``_verified_act_today_sells()``: a set of tickers, or None
+    when today's sell check couldn't be verified). Never a sell call of this page's own.
+
+    sold      Act Today sells the name today -> ``line`` None: the page already names that
+              call (``act_sell_mention.analysis_plan_note``'s warning), so no second box.
+    not_sold  checked, the name is not sold -> "No sell today — Act Today doesn't sell T;
+              the held stop $X is the exit." (the stop clause only when ``held_stop`` is a
+              positive number).
+    unknown   ``sells`` None -> "No sell decision — ... couldn't run."
+    breached  not sold (or unverified) but the held stop is breached NOW (``price`` /
+              ``gap_missing`` as ``stop_breached``; the sells set is Home's memoised Brief and
+              never sees a breach after the build, nor a watch-the-close stop) -> ``line`` None:
+              the page's own "⛔ Your stop is breached" caption carries the call alone, never a
+              "No sell today" beside it. Sold wins over breached (one named call).
+    The state is read from ``analysis_plan_note`` (the one reader of the sells set). Never
+    raises: any failure reads as unknown."""
+    try:
+        t = str(ticker).strip().upper()
+        note = _act_sell_mention.analysis_plan_note(t, "sell", sells, held=True)
+        if note.get("act_sell") is True:
+            return {"state": "sold", "line": None}
+        if stop_breached(price, held_stop, gap_missing=gap_missing):
+            return {"state": "breached", "line": None}
+        if note.get("caption"):
+            return {"state": "unknown", "line": _HELD_SELL_UNKNOWN}
+        stop = finite_or_none(held_stop)
+        # a usable stop is a positive number: truthy (not 0) and equal to its own abs
+        if stop and stop == abs(stop):
+            tail = f"; the held stop ${stop:.2f} is the exit."
+        else:
+            tail = "."
+        return {"state": "not_sold",
+                "line": f"No sell today — Act Today doesn't sell {t}{tail}"}
+    except Exception:
+        return {"state": "unknown", "line": _HELD_SELL_UNKNOWN}
+
+
+def unread_holding_line(ticker, unpriced, holdings_state) -> "str | None":
+    """The "No sell decision" line for a name 📈 Analysis can't tell is held, else None.
+    ``holdings_state`` "unknown" (this session couldn't read which names you hold) or
+    ``ticker`` in ``unpriced`` (a holding 🏠 Home couldn't price, dropped from the priced book
+    but still held): such a name must never read "not in your portfolio" / "Not a buy" on a
+    Sell. Unknown holdings win (as in ``decide``). Never raises (None)."""
+    try:
+        if holdings_state == "unknown":
+            return "No sell decision — your holdings couldn't be read this session."
+        t = str(ticker).strip().upper()
+        if isinstance(unpriced, (set, frozenset, list, tuple)) and t in unpriced:
+            return f"No sell decision — your {t} holding couldn't be priced."
+    except Exception:
+        pass
+    return None
 
 
 def plan_kind(decision) -> str:
@@ -305,7 +420,7 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                    else f"⚪ Today's Act Today call couldn't be checked for {t}.")
         if stop_breached is True:
             # Analysis hides its add box on a breached stop (protect capital first).
-            return _view("No add today", "amber", "No add today — the stop is breached",
+            return _view("No add today", "amber", _NO_ADD_STOP_BREACHED,
                          caption=caption)
         va = d.get("held_add")
         box = _sizing_path.add_call_box(

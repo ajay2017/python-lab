@@ -3,8 +3,10 @@
 Option B (docs/plans/option-b-research-decides.md), chunk C1b (ResearchTodayOnWeekend):
 a 1-day move read off the last two closes belongs to the LAST SESSION, which on a weekend
 or holiday visit is not "today". ``session_word`` names it ("today" / "on Fri" /
-"on Dec 11"). Pure: no streamlit import, no I/O; the caller passes both dates in
-(``market_time.today_et()`` for today). Never raises.
+"on Dec 11"). Option B C2 (TradePlanRecheckWeekend) adds ``recheck_date``: the re-check
+date a held Hold's Trade Plan box names is never a weekend or holiday. Pure: no streamlit
+import, no I/O; the caller passes the dates in (``market_time.today_et()`` for today).
+``session_word`` never raises.
 """
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
+from stock_analyzer.constants import HOLD_RECHECK_CALENDAR_DAYS
+from stock_analyzer.data import is_trading_day
 from stock_analyzer.market_time import ET
 
 _FALLBACK = "in the last session"
@@ -62,3 +66,14 @@ def session_word(last_bar, today) -> str:
         return f"on {bar:%b} {bar.day}"
     except Exception:
         return _FALLBACK
+
+
+def recheck_date(today) -> date:
+    """The date a held Hold's "re-check" line names: ``today`` plus
+    ``HOLD_RECHECK_CALENDAR_DAYS`` calendar days, then forward to the next NYSE session
+    (``data.is_trading_day``: a weekend or a full-day holiday is skipped). ``today`` is an
+    ET date. A date that is already a session day stays as is."""
+    d = today + timedelta(days=HOLD_RECHECK_CALENDAR_DAYS)
+    while not is_trading_day(d):
+        d += timedelta(days=1)
+    return d

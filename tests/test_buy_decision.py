@@ -1305,3 +1305,389 @@ def test_research_block_helpers_are_defined_above_home():
                  "def _verified_act_today_sells():"):
         assert src.index(name) < i_home, name
 
+
+# ═══════════════════════ C2: Trade Plan entry zone / held add box / held sell relay ═══
+
+@pytest.mark.parametrize("basis,label,held,offer,want", [
+    ("equity", "Buy", False, True, True),
+    ("equity", "Strong Buy", False, True, True),
+    ("etf", "Buy", False, True, True),               # an ETF reads its etf_rec label
+    ("etf", "Strong Buy", False, True, True),
+    ("equity", "Buy", False, False, False),          # a Buy the checks hold back: "—" (Q8-5)
+    ("equity", "Strong Buy", False, None, False),
+    ("equity", "Buy", False, 1, False),              # only a real True offers a zone
+    ("equity", "Buy", True, True, False),            # held: a zone is an entry
+    ("equity", "Hold", False, True, False),
+    ("equity", "Sell", False, True, False),
+    ("equity", "Strong Sell", False, True, False),
+    ("etf", "Hold", False, True, False),
+    ("etf", "Sell", False, True, False),
+    ("withheld", None, False, True, False),
+    ("withheld", "Buy", False, True, False),
+    (None, None, False, True, False),
+])
+def test_show_entry_zone(basis, label, held, offer, want):
+    assert bd.show_entry_zone(basis, label, held, offer) is want
+
+
+def test_show_entry_zone_never_raises():
+    assert bd.show_entry_zone(object(), [], {}, "x") is False
+
+
+def test_show_entry_zone_agrees_with_a_real_decision():
+    """The zone shows exactly when `decide` offers a size to a not-held Buy."""
+    for label in ("Strong Buy", "Buy", "Hold", "Sell", "Strong Sell"):
+        d = _decide(bundle=_bundle(label))
+        want = label in ("Strong Buy", "Buy") and d["offer_size"] is True
+        assert bd.show_entry_zone(d["basis"], d["label"], d["held"], d["offer_size"]) is want
+    held_back = _decide(bundle=_bundle("Buy"), news=NEG_NEWS)
+    assert held_back["offer_size"] is False
+    assert bd.show_entry_zone(held_back["basis"], held_back["label"], held_back["held"],
+                              held_back["offer_size"]) is False
+    etf = _decide(bundle=_etf_bundle("Buy"))
+    assert bd.show_entry_zone(etf["basis"], etf["label"], etf["held"], etf["offer_size"]) is (
+        etf["offer_size"] is True)
+
+
+@pytest.mark.parametrize("grow", [_ADD, _PAUSED, _NOT_CALLED, None])
+def test_hold_add_box_is_the_add_call_box_of_the_held_add(grow):
+    d = _decide(bundle=_bundle("Hold"), book=_held_book(grow=grow))
+    box = bd.hold_add_box(d.get("held_add"), True, built_at="10:00")
+    assert box == sp.add_call_box(d.get("held_add"), ps=None, size_text=bd._HOLD_ADD_SIZE_TEXT,
+                                  built_at="10:00")
+    for field in ("title", "body", "source"):
+        assert "Add to position if score" not in str(box[field] or "")
+        assert _banned_in(box[field] or "") == []
+
+
+@pytest.mark.parametrize("show_add", [False, None, 0, "yes"])
+def test_hold_add_box_is_none_unless_show_add_is_true(show_add):
+    d = _decide(bundle=_bundle("Hold"), book=_held_book())
+    assert bd.hold_add_box(d["held_add"], show_add, built_at="10:00") is None
+
+
+def test_hold_add_box_passes_the_size_through_like_the_buy_box():
+    va = {"state": "add", "item": {"score": 80.0}}
+    ps = {"shares": 3, "total_cost": 300.0}
+    kw = dict(ps=ps, size_text="the size text", same_size=True)
+    assert bd.hold_add_box(va, True, built_at="10:00", **kw) == sp.add_call_box(
+        va, built_at="10:00", **kw)
+    assert bd.hold_add_box(va, True, built_at="10:00", size_text="the size text")["body"] == "the size text"
+
+
+def test_hold_add_box_an_add_call_says_where_the_size_is():
+    # F3: a Hold has no sized box of its own, so an add call never reads "No share count..."
+    box = bd.hold_add_box({"state": "add", "item": {"score": 80.0}}, True, built_at="10:00")
+    assert box["body"] == "The size is on its 🏠 Grow Today card on Home."
+    assert "No share count" not in box["body"]
+
+
+@pytest.mark.parametrize("grow", [_ADD, _PAUSED, _NOT_CALLED, None])
+def test_hold_add_box_breached_stop_is_a_grey_no_add_box(grow):
+    # B2: a breached stop outranks every add state, and the words are the Research box's
+    d = _decide(bundle=_bundle("Hold"), book=_held_book(grow=grow))
+    box = bd.hold_add_box(d.get("held_add"), True, built_at="10:00", stop_breached=True)
+    assert box == {"tone": "grey", "show_home": False, "source": None,
+                   "title": "➕ No add today — the stop is breached", "body": ""}
+    research = _rv(_decide(book=_held_book()), stop_breached=True)
+    assert research["title"] in box["title"]
+
+
+def test_hold_add_box_breached_stop_still_steps_aside_for_a_sold_or_reduce_name():
+    # show_add False (sold today / Reduce-Exit) stays None: that banner speaks for the name
+    assert bd.hold_add_box(None, False, built_at="10:00", stop_breached=True) is None
+
+
+@pytest.mark.parametrize("flag", [False, None, 0, "yes"])
+def test_hold_add_box_only_a_real_true_breach_replaces_the_box(flag):
+    box = bd.hold_add_box({"state": "not_called", "reason": "r"}, True, built_at="10:00",
+                          stop_breached=flag)
+    assert box["title"] == "➕ No add call today"
+
+
+def test_hold_add_box_never_raises_on_a_malformed_verdict():
+    box = bd.hold_add_box(object(), True, built_at="10:00")
+    assert box["title"] == "➕ Add call not available"
+
+
+_STOP = 12.5
+
+
+@pytest.mark.parametrize("ticker", [TICKER, "newt", " NEWT "])
+def test_held_sell_line_sold_today_names_no_second_call(ticker):
+    out = bd.held_sell_line(ticker, {TICKER, "OTHR"}, _STOP)
+    assert out == {"state": "sold", "line": None}
+
+
+def test_held_sell_line_checked_and_not_sold_names_the_held_stop():
+    for sells in (set(), {"OTHR"}, frozenset({"OTHR"})):
+        out = bd.held_sell_line(TICKER, sells, _STOP)
+        assert out["state"] == "not_sold"
+        assert out["line"] == ("No sell today — Act Today doesn't sell NEWT; "
+                               "the held stop $12.50 is the exit.")
+
+
+@pytest.mark.parametrize("stop", [None, 0, -1.0, float("nan"), "n/a", float("inf")])
+def test_held_sell_line_without_a_usable_stop_drops_only_the_stop_clause(stop):
+    out = bd.held_sell_line(TICKER, set(), stop)
+    assert out == {"state": "not_sold", "line": "No sell today — Act Today doesn't sell NEWT."}
+
+
+@pytest.mark.parametrize("sells", [None, "garbage", 5])
+def test_held_sell_line_unverified_check_is_no_decision(sells):
+    out = bd.held_sell_line(TICKER, sells, _STOP)
+    assert out == {"state": "unknown",
+                   "line": "No sell decision — today's Act Today sell check couldn't run."}
+
+
+def test_held_sell_line_never_reads_an_unverified_set_as_not_sold():
+    assert bd.held_sell_line(TICKER, None, _STOP)["state"] != "not_sold"
+    assert bd.held_sell_line(TICKER, set(), _STOP)["state"] == "not_sold"
+
+
+@pytest.mark.parametrize("label", ["Sell", "Strong Sell"])
+@pytest.mark.parametrize("make", [_bundle, _etf_bundle])
+def test_held_sell_line_is_the_same_relay_for_sell_and_strong_sell_stock_and_etf(label, make):
+    # the relay reads the published sells and the stop only; the verdict label moves nothing
+    d = _decide(bundle=make(label), book=_held_book())
+    assert d["held"] is True and d["label"] == label
+    lines = {bd.held_sell_line(TICKER, s, _STOP)["state"]: bd.held_sell_line(TICKER, s, _STOP)["line"]
+             for s in ({TICKER}, set(), None)}
+    assert lines == {"sold": None,
+                     "not_sold": "No sell today — Act Today doesn't sell NEWT; "
+                                 "the held stop $12.50 is the exit.",
+                     "unknown": "No sell decision — today's Act Today sell check couldn't run."}
+
+
+def test_held_sell_line_carries_none_of_the_retired_advice():
+    for s in ({TICKER}, set(), None):
+        line = bd.held_sell_line(TICKER, s, _STOP)["line"] or ""
+        for phrase in ("Exit full position", "Consider reducing or exiting",
+                       "raise your stop loss", "bearish signals"):
+            assert phrase not in line
+
+
+def test_held_sell_line_raises_nothing(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(bd._act_sell_mention, "analysis_plan_note", boom)
+    assert bd.held_sell_line(TICKER, {TICKER}, _STOP)["state"] == "unknown"
+
+
+# ── C2 wiring (AST / source): app.py reads these, the retired text is gone ──
+def _analysis_page():
+    src = _APP.read_text(encoding="utf-8")
+    a = src.index('elif page == "📈 Analysis":')
+    return src[a:src.index("\nelif page == ", a + 10)]
+
+
+@pytest.mark.parametrize("gone", [
+    "Add to position if score", "Add to position only if score", "_hold_add_txt",
+    "Consider reducing or exiting", "Exit full position. Multiple bearish",
+    "Avoid opening a position", "Not an entry — wait for these signals",
+    "informational Sell signal for awareness only", "consider reduced add-on size",
+    "Wait for clearer trend", "_today_et() + timedelta(days=7)",
+    "sizing opportunity — add shares", "Consider trimming to bring",
+    "original thesis still holds before this position grows",
+    "Investor Mirror — Orphan Conviction", "Investor Mirror — Accidental Overexposure",
+    "Investor Mirror — Legacy Overhang", "_earn_is_add",
+])
+def test_app_no_longer_carries_the_retired_text(gone):
+    # (the 🎯 My Edge Investor Mirror tab keeps its own, differently worded lines)
+    # Analysis page only: the in-app User Guide's own text is a docs-sync item (C3)
+    assert gone not in _analysis_page(), gone
+
+
+def test_the_analysis_page_no_longer_reads_the_mirror_caches():
+    page = _analysis_page()
+    for k in ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs"):
+        assert k not in page, k
+
+
+def test_app_calls_the_c2_helpers():
+    src = _APP.read_text(encoding="utf-8")
+    assert src.count("session_dates.recheck_date(_today_et())") == 1
+    assert "buy_decision.hold_add_box(" in src
+    assert "buy_decision.held_sell_line(" in src
+    assert src.count("buy_decision.show_entry_zone(") == 3   # scorecard, Hold metric, Buy metric
+    assert "buy_decision.not_a_buy_line(" in src
+    tree = shared_tree(_APP)
+    assert len(_attr_calls(tree, "show_entry_zone", base="buy_decision")) == 3
+    assert len(_attr_calls(tree, "hold_add_box", base="buy_decision")) == 1
+    assert len(_attr_calls(tree, "held_sell_line", base="buy_decision")) == 1
+    assert len(_attr_calls(tree, "recheck_date", base="session_dates")) == 1
+
+
+def test_the_held_buy_and_hold_boxes_share_one_render_helper():
+    src = _APP.read_text(encoding="utf-8")
+    assert src.count("def _render_add_call_box(box, ticker):") == 1
+    assert src.count("_render_add_call_box(") == 3            # def + held Buy + held Hold
+    assert src.count("key=f\"_an_addcall_home_{ticker}\"") == 1
+    # defined above the Analysis page (app.py runs top to bottom)
+    assert src.index("def _render_add_call_box(") < src.index('elif page == "📈 Analysis":')
+
+
+def test_the_held_sell_box_relays_act_today_and_the_not_held_box_says_not_a_buy():
+    page = _analysis_page()
+    i = page.index("buy_decision.held_sell_line(")
+    seg = page[i - 900:i + 1700]
+    assert "_an_act_sells" in seg and '_pos_or_zero(_sa_holding.get("Stop"))' in seg
+    assert "buy_decision.not_a_buy_line(rec[\"label\"])" in seg
+    assert "if _exit_action:" in seg                        # a name Act Today sells gets no second box
+    assert "_safe_html(_exit_action)" in seg
+    # the warning naming the Act Today sell is still rendered above the box
+    assert page.index('ticker, "sell", _an_act_sells') < i
+
+
+# ── C2 fix round: stop breach (B1 / B2), unread holdings (F2), no duplicate caption (F4) ──
+@pytest.mark.parametrize("price,stop,gap_missing,want", [
+    (9.0, 10.0, False, True),        # price through the stop
+    (10.0, 10.0, False, True),       # at the stop
+    (10.004, 10.0, False, True),     # gap 0.04% rounds to 0.0: breached (the Brief's own test)
+    (10.1, 10.0, False, False),      # gap ~1%: not breached
+    (11.0, 10.0, False, False),
+    (9.0, 10.0, True, False),        # a NaN gap is a data gap, never a breach
+    (9.0, None, False, False),       # no held stop = nothing to breach
+    (9.0, 0.0, False, False),
+    (9.0, float("nan"), False, False),
+    (9.0, -5.0, False, False),
+    (9.0, "bad", False, False),
+    (None, 10.0, False, False),
+    (0, 10.0, False, False),
+])
+def test_stop_breached_mirrors_the_apps_rule(price, stop, gap_missing, want):
+    from stock_analyzer import act_today_precedence as atp
+    assert bd.stop_breached(price, stop, gap_missing=gap_missing) is want
+    if isinstance(stop, (int, float)) and stop == stop and stop > 0:
+        assert bd.stop_breached(price, stop, gap_missing=gap_missing) is atp.is_stop_breached(
+            price, stop, gap_missing=gap_missing)
+
+
+def test_stop_breached_never_raises():
+    assert bd.stop_breached(object(), object(), gap_missing=object()) is False
+
+
+@pytest.mark.parametrize("sells", [set(), {"OTHR"}, None])
+def test_held_sell_line_breached_and_not_sold_steps_aside(sells):
+    out = bd.held_sell_line(TICKER, sells, 10.0, price=9.5)
+    assert out == {"state": "breached", "line": None}
+
+
+def test_held_sell_line_breached_and_sold_is_the_sold_state():
+    assert bd.held_sell_line(TICKER, {TICKER}, 10.0, price=9.5) == {"state": "sold", "line": None}
+
+
+def test_held_sell_line_not_breached_is_unchanged():
+    out = bd.held_sell_line(TICKER, set(), 10.0, price=11.0)
+    assert out["state"] == "not_sold" and "the held stop $10.00 is the exit" in out["line"]
+    assert bd.held_sell_line(TICKER, None, 10.0, price=11.0)["state"] == "unknown"
+    # no price given (older callers): never a breach
+    assert bd.held_sell_line(TICKER, set(), 10.0)["state"] == "not_sold"
+
+
+def test_held_sell_line_a_missing_gap_is_not_a_breach():
+    out = bd.held_sell_line(TICKER, set(), 10.0, price=9.5, gap_missing=True)
+    assert out["state"] == "not_sold"
+
+
+def test_held_sell_line_never_says_no_sell_today_when_breached():
+    for sells in (set(), None, {"OTHR"}, {TICKER}):
+        for stop in (10.0, 9.5, None):
+            line = bd.held_sell_line(TICKER, sells, stop, price=9.0)["line"] or ""
+            if stop == 10.0 or stop == 9.5:
+                assert "No sell today" not in line
+
+
+@pytest.mark.parametrize("unpriced,state,want", [
+    (set(), "unknown", "No sell decision — your holdings couldn't be read this session."),
+    ({TICKER}, "unknown", "No sell decision — your holdings couldn't be read this session."),
+    ({TICKER}, "ready", "No sell decision — your NEWT holding couldn't be priced."),
+    ({"OTHR"}, "ready", None),
+    (set(), "ready", None),
+    (None, "ready", None),
+    ("garbage", "ready", None),
+])
+def test_unread_holding_line(unpriced, state, want):
+    assert bd.unread_holding_line(TICKER, unpriced, state) == want
+    assert bd.unread_holding_line(" newt ", unpriced, state) == want
+
+
+def test_unread_holding_line_agrees_with_decide_on_who_is_unread():
+    d = _decide(bundle=_bundle("Sell"), book=_book(unpriced={TICKER}))
+    assert d["unpriced"] is True
+    assert bd.unread_holding_line(TICKER, {TICKER}, "ready") is not None
+    d = _decide(bundle=_bundle("Sell"), book=_book(holdings_state="unknown"))
+    assert d.get("holdings_unknown") is True
+    assert bd.unread_holding_line(TICKER, set(), "unknown") is not None
+
+
+def test_unread_holding_line_never_raises():
+    assert bd.unread_holding_line(object(), object(), object()) is None
+
+
+@pytest.mark.parametrize("gone", [
+    "a break below this may accelerate the decline", "Exit before stop is tested",
+    "momentum has reversed", "ATR downside level",
+])
+def test_the_not_held_sell_captions_are_gone(gone):
+    # B3: advice on a name you don't hold; the held branch uses held_exit_stop_caption
+    assert gone not in _analysis_page(), gone
+    assert gone not in _APP.read_text(encoding="utf-8")
+
+
+def test_the_sell_branch_feeds_the_live_breach_inputs_and_the_unread_guard():
+    page = _analysis_page()
+    i = page.index("buy_decision.held_sell_line(")
+    seg = page[i:i + 400]
+    assert "price=price" in seg and 'gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)")))' in seg
+    assert "buy_decision.unread_holding_line(" in page
+    j = page.index("buy_decision.unread_holding_line(")
+    assert "_an_unpriced" in page[j:j + 120] and "_an_holdings_state" in page[j:j + 120]
+    # the info line is gated on the guard, the box has a Sell-decision case for it
+    assert "if _sell_unread is None:" in page and "elif _sell_unread is not None:" in page
+
+
+def test_the_sell_branch_has_no_unverified_caption_of_its_own():
+    # F4: the Sell decision box says the check couldn't run once, so the plan-note caption
+    # is not printed on the Sell branch (it stays on the Hold and Buy branches)
+    page = _analysis_page()
+    a = page.index("_an_note_s = act_sell_mention.analysis_plan_note(")
+    seg = page[a:a + 400]
+    assert 'st.warning(_an_note_s["line"])' in seg
+    assert '_an_note_s["caption"]' not in seg
+    assert '_an_note_h["caption"]' in page and '_an_note_b["caption"]' in page
+
+
+def test_the_hold_branch_passes_the_breach_into_the_add_box():
+    page = _analysis_page()
+    i = page.index("buy_decision.hold_add_box(")
+    seg = page[i:i + 700]
+    assert "stop_breached=buy_decision.stop_breached(" in seg
+    assert "price, _hold_stop" in seg
+    assert 'gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)")))' in seg
+    assert "size_text" not in seg        # the default says where the size is
+
+
+_PARITY_PRICES = (None, 0, float("nan"), 99.94, 100.0, 100.06, 120.0)
+_PARITY_STOPS = (None, 0, -1, float("nan"), 100.0)
+_PARITY_GAPS = (None, float("nan"), 0, -1, 1)
+
+
+@pytest.mark.parametrize("price", _PARITY_PRICES)
+@pytest.mark.parametrize("stop", _PARITY_STOPS)
+@pytest.mark.parametrize("gap", _PARITY_GAPS)
+def test_a_relay_breach_always_has_the_stop_caption_beside_it(price, stop, gap):
+    # C2 review round 2 (non-blocking 1): held_sell_line's "breached" state prints no line
+    # because the Exit Plan's ⛔ caption states the call. So every breach the relay sees
+    # must also render that caption, else the Sell box goes empty with no call stated.
+    import math
+    from stock_analyzer import held_stop_view as hv
+    held_stop = stop if (stop is not None and not (isinstance(stop, float) and math.isnan(stop))
+                         and stop > 0) else 0.0          # app.py's _pos_or_zero(Stop)
+    gap_missing = gap is None or (isinstance(gap, float) and math.isnan(gap))
+    if not bd.stop_breached(price, held_stop, gap_missing=gap_missing):
+        return
+    row = {"Ticker": "OKTA", "Stop": stop, "Gap to Stop (%)": gap, "Stop Type": None}
+    now = datetime.datetime(2026, 12, 21, 10, 30, tzinfo=ZoneInfo("America/New_York"))
+    cap = hv.held_exit_stop_caption(row, price, now_et=now)
+    assert cap is not None and cap.startswith("⛔"), (price, stop, gap, cap)

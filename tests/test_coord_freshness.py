@@ -199,6 +199,18 @@ class TestSurfaceNarrowing:
             assert sev == "warn", suffix
             assert "SUPPRESS" in msg, suffix
 
+    def test_analysis_no_longer_claims_the_mirror_caches_but_my_edge_does(self):
+        """Option B C2 (#27) removed 📈 Analysis's Investor Mirror banner, so nothing on
+        that page reads the three keys: a surface list is a claim about what a page reads
+        (see the next test's docstring), and a wrong one captions a live figure as stale.
+        🎯 My Edge stays their producer and surface."""
+        mirror = ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs")
+        for k in mirror:
+            assert k not in cf.SURFACE_KEYS["an"], k
+            assert k in cf.SURFACE_KEYS["me"], k
+            assert "Analysis" not in cf.PORTFOLIO_DEPENDENT_KEYS[k]["why"] or \
+                "no page reads" in cf.PORTFOLIO_DEPENDENT_KEYS[k]["why"]
+
     def test_a_decorative_only_surface_stays_a_caption(self):
         """🔔 Catalyst Watch (`cw`) reads only decorative keys, so it stays a caption.
 

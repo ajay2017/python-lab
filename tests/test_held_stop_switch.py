@@ -403,18 +403,19 @@ def test_fslr_episode_oct12_add_oct16_ratchet_restarts_at_the_add(early_trail):
 # ── review fixes ─────────────────────────────────────────────────────────────
 def test_exit_plan_for_a_held_sell_uses_the_held_stop_not_the_bundle_stop():
     tree = shared_tree(_APP_PATH)
-    hits = [n for n in ast.walk(tree) if isinstance(n, ast.Constant)
-            and isinstance(n.value, str) and "ATR downside level" in n.value]
-    assert len(hits) == 1
-    # find the innermost If chain that owns the "ATR downside level" caption
-    owners = [n for n in ast.walk(tree) if isinstance(n, ast.If)
-              and any(hits[0] is c for c in ast.walk(ast.Module(body=n.orelse, type_ignores=[])))]
-    assert owners, "the ATR caption must live in an else/elif branch"
-    held_if = [o for o in owners if ast.unparse(o.test) == "_sa_holding"]
-    assert held_if, "the ATR caption must sit in the orelse of `if _sa_holding:`"
-    body_src = "\n".join(ast.unparse(b) for b in held_if[-1].body)
-    assert "held_exit_stop_caption(_sa_holding, price, _now_et())" in body_src
+    # Option B C2 (B3): the not-held "ATR downside level" / "Sell signal triggered above
+    # ATR stop" captions were removed (a bare level beside the decision), so the Exit
+    # Plan's `if _sa_holding:` has no else branch and only the held stop is named.
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                and isinstance(n.value, str) and "ATR downside level" in n.value]
+    held_if = [n for n in ast.walk(tree) if isinstance(n, ast.If)
+               and ast.unparse(n.test) == "_sa_holding"
+               and "held_exit_stop_caption(_sa_holding, price, _now_et())"
+               in "\n".join(ast.unparse(b) for b in n.body)]
+    assert len(held_if) == 1
+    body_src = "\n".join(ast.unparse(b) for b in held_if[0].body)
     assert "basis_caption(_sa_holding)" in body_src
+    assert held_if[0].orelse == []
 
 
 def test_held_exit_stop_caption_messages():

@@ -63,6 +63,12 @@ Analysis keeps its local names (`_an_held_set = _bk["held_set"]`, …) so later 
 
 Facts under the banner (quick_research.py): Signal = label + score only (no rationale); one Price line `RSI 72 · +5.2% {today|on Fri} · +14.1% over 5 sessions · 1-month +9.8% · Uptrend`; Key Context facts without advice verbs; `_portfolio_bullet` → `_position_facts` (held: shares @ avg, P&L; not held: sector weight · beta); `_entry_timing` and the `entry` key removed; raw Act Today line removed (the banner carries the verified call); `sector_unpriced_note` caption kept. Box inputs: verified sells via `_verified_act_today_sells()`, reduce call via `util.get_or_offline` (never `or {}`). `_qr_result` → `_qr_ticker` + `_qr_resolved`; the box recomputes on each Home render through cached `load_all`. No new coordination cache.
 
+## C2 widened (owner 2026-12-20, from the AwarenessOnlyText sweep, docs/reviews/2026-12-20-awareness-only-sweep.md)
+
+- **#16 AnalysisHeldSellNotRelayed (H · money):** app.py ~31669-31673, HELD Sell / Strong Sell `_exit_action` ("Consider reducing or exiting. At minimum, raise your stop loss…" / "Exit full position…") → relay the published Act Today decision via `act_sell_mention` (three states, pure function, read with `util.get_or_offline`): sold → its line; checked, not sold → "No sell today — the held stop $X is the exit" (wording at build); None → "No sell decision — the sell check couldn't run". Held stock and held ETF; withheld branch unchanged. No new decider.
+- **#26:** app.py ~31566-31569 held add, earnings ≤ 21 days, "consider reduced add-on size or wait until after the report." → gone; `hold_add_box` decides, the earnings date stays as a fact.
+- **#27 (Q12):** app.py ~32022-32040 Investor Mirror lines on 📈 Analysis ("sizing opportunity — add shares…", "Consider trimming…", "Verify whether the original thesis still holds…") removed from Analysis; the 🎯 My Edge tab keeps the Mirror. Note HEAD reads `st.session_state.get("_mirror_orphans") or []` ~32003: if that read goes with the block, fine; if it stays, migrate to `get_or_offline`.
+
 ## C2 app.py edits
 
 | app.py | Change |

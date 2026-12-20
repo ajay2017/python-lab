@@ -183,6 +183,7 @@ from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): 
 from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
 from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy / add decision 📈 Analysis builds (and a second page reads)
+from stock_analyzer import session_dates   # Option B C1b / C2: the session a move belongs to; the re-check date a held Hold names (never a weekend or holiday)
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer.valuation_target import pt_label as _pt_label
 # Note markers imported from the module that DETECTS them, so a reworded
@@ -6038,6 +6039,34 @@ def _buy_check_run_ctx(need_ctx, pdf) -> dict:
     return {"run_ctx": _an_run_ctx, "tone_state": _an_tone_state,
             "home_state": _an_home_state, "trend_state": _an_trend_state,
             "sold": _an_sold}
+
+
+def _render_add_call_box(box, ticker):
+    """Render `sizing_path.add_call_box`'s dict (a held name's add: Grow Today's call) on
+    📈 Analysis. Option B C2: one markup for the held Buy's box and the held Hold's box
+    (`buy_decision.hold_add_box`), so the two can't drift. Render-only; every interpolated
+    value is escaped."""
+    _am_color = {"green": "#10b981", "amber": "#f59e0b"}.get(box["tone"], "#94a3b8")
+    if box["body"]:
+        st.markdown(
+            f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_am_color)}18;"
+            f"border-left:5px solid {_safe_html(_am_color)};margin-bottom:10px'>"
+            f"<b style='color:{_safe_html(_am_color)}'>{_safe_html(box['title'])}</b>"
+            f"<br><span style='color:#ccc;font-size:0.9em'>{_safe_html(box['body'])}</span></div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_am_color)}18;"
+            f"border-left:5px solid {_safe_html(_am_color)};margin-bottom:10px'>"
+            f"<b style='color:{_safe_html(_am_color)}'>{_safe_html(box['title'])}</b></div>",
+            unsafe_allow_html=True,
+        )
+    if box["source"]:
+        st.caption(box["source"].replace("$", chr(92) + "$"))
+    if box["show_home"] and st.button("🏠 Open Home", key=f"_an_addcall_home_{ticker}"):
+        st.session_state["_pending_page"] = "🏠 Home"
+        st.rerun()
 
 
 _TREND_RED = "#ef4444"
@@ -30728,20 +30757,28 @@ elif page == "📈 Analysis":
             # count beside it would be a buy-sized call without a verdict).
             ps = None
         if _sc_etf_ok:
+            _sc_label   = r["etf_rec"]["label"]
             _sc_is_sell = r["etf_rec"]["label"] in ("Sell", "Strong Sell")
             _sc_is_buy  = r["etf_rec"]["label"] in ("Buy", "Strong Buy")
         else:
+            _sc_label   = r["rec"]["label"]
             _sc_is_sell = r["rec"]["label"] in ("Sell", "Strong Sell")
             _sc_is_buy  = r["rec"]["label"] in ("Buy", "Strong Buy")
 
-        # "Position / Entry Zone" column — held: show holding; buy: show entry zone
+        # "Position / Entry Zone" column — held: show holding; a Buy the checks pass: the
+        # entry zone; anything else "—" (Option B C2: a zone is where the app would enter)
         if _sc_held:
             _avg_cost = _sc_held.get("Avg Cost", 0)
             _sc_position = f"{int(_sc_held.get('Shares', 0))} sh @ ${_avg_cost:.2f} avg"
         else:
-            # A withheld name gets no entry zone (no verdict, so no entry call).
+            # No entry zone unless the app would enter (`buy_decision.show_entry_zone`: a
+            # not-held Buy / Strong Buy whose checks pass; a withheld name, a Hold / Sell
+            # and a Buy the checks hold back read "—").
             _sc_position = (f"${r['entry_lo']:.2f}–${r['entry_hi']:.2f}"
-                            if (r["entry_lo"] and _sc_basis != "withheld") else "—")
+                            if (r["entry_lo"] and buy_decision.show_entry_zone(
+                                _sc_basis, _sc_label,
+                                _an_entry[ticker].get("held") is True,
+                                _an_entry[ticker].get("offer_size"))) else "—")
 
         # "Shares" column — held: actual shares; not held: suggested entry.
         # Prefix the suggested branch so a not-held row can't be mistaken for
@@ -31622,19 +31659,13 @@ elif page == "📈 Analysis":
                     # rather than showing a contradictory standalone warning below.
                     _earn_str = r.get("earnings", "")
                     _earn_note = ""
-                    # Add-on advice only when Grow Today is actually calling an add
-                    # (S-D C4 (00)): beside "No add call today" it contradicted the page.
-                    _earn_add_v = _da_entry.get("held_add")
-                    _earn_is_add = isinstance(_earn_add_v, dict) and _earn_add_v.get("state") == "add"
+                    # The earnings date is a fact; the add decision is the add box below
+                    # (Option B C2, #26: no add-on advice in this line).
                     try:
                         if _earn_str:
                             _earn_d = (datetime.strptime(str(_earn_str)[:10], "%Y-%m-%d").date() - _today_et()).days
                             if 0 <= _earn_d <= 21:
-                                _earn_note = (
-                                    f" Earnings in **{_earn_d} days** ({_earn_str})"
-                                    + (" — consider reduced add-on size or wait until after the report."
-                                       if _earn_is_add else ".")
-                                )
+                                _earn_note = f" Earnings in **{_earn_d} days** ({_earn_str})."
                                 _sa_earn_in_held_box["shown"] = True
                     except Exception:
                         pass
@@ -31715,43 +31746,53 @@ elif page == "📈 Analysis":
                     else:
                         _ec1, _ec2 = st.columns([1, 3])
                         _ec1.metric("Current Price", f"${price:.2f}" if price else "N/A")
-                        with _ec2:
-                            st.info(
-                                f"**{ticker}** is not in your portfolio — "
-                                "this is an informational Sell signal for awareness only."
-                            )
+                        # A holding Home couldn't price, or holdings that couldn't be read at
+                        # all, IS possibly held (S-D C4 (0)): never "not in your portfolio".
+                        # The decision is `buy_decision.unread_holding_line`.
+                        _sell_unread = buy_decision.unread_holding_line(
+                            ticker, _an_unpriced, _an_holdings_state)
+                        if _sell_unread is None:
+                            with _ec2:
+                                st.info(f"**{ticker}** is not in your portfolio.")
 
+                    # (No unverified-sell caption here: the Sell decision box below says the
+                    # check couldn't run, once.)
                     _an_note_s = act_sell_mention.analysis_plan_note(
                         ticker, "sell", _an_act_sells, held=bool(_sa_holding))
                     if _an_note_s["line"]:
                         st.warning(_an_note_s["line"])
-                    elif _an_note_s["caption"]:
-                        st.caption(_an_note_s["caption"])
 
-                    # Exit recommendation banner
-                    _exit_urgent = rec["label"] == "Strong Sell"
-                    _exit_color  = "#ef4444" if _exit_urgent else "#f59e0b"
-                    _exit_bg     = "#450a0a" if _exit_urgent else "#422006"
+                    # Decision box (Option B C2, AnalysisHeldSellNotRelayed): the app's own
+                    # call, never a second voice. HELD: Act Today's published sell decision,
+                    # relayed (`buy_decision.held_sell_line`: a name Act Today sells is already
+                    # named by the warning above, so no second box; checked and not sold says
+                    # "No sell today" with the held stop; an unverified check says so). NOT
+                    # held: the shared "Not a buy" line. Neutral colour: nothing here is an
+                    # alarm, Act Today's own sell warning above carries that.
+                    # A held stop breached NOW (the app's own rule, live price) steps the box
+                    # aside like a sold name: the "⛔ Your stop is breached" caption below carries
+                    # the call alone, so this box never says "No sell today" beside it.
                     if _sa_holding:
-                        _exit_action = (
-                            "Exit full position. Multiple bearish signals indicate elevated risk of continued decline."
-                            if _exit_urgent else
-                            "Consider reducing or exiting. At minimum, raise your stop loss to protect gains."
-                        )
+                        _exit_title = "🚪 Sell decision"
+                        _exit_action = buy_decision.held_sell_line(
+                            ticker, _an_act_sells,
+                            _pos_or_zero(_sa_holding.get("Stop")), price=price,
+                            gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)"))))["line"]
+                    elif _sell_unread is not None:
+                        _exit_title = "🚪 Sell decision"
+                        _exit_action = _sell_unread
                     else:
-                        _exit_action = (
-                            "Avoid opening a position — multiple bearish signals indicate elevated risk of continued decline."
-                            if _exit_urgent else
-                            "Not an entry — wait for these signals to improve before considering a position."
+                        _exit_title = "🚪 Entry decision"
+                        _exit_action = buy_decision.not_a_buy_line(rec["label"])
+                    if _exit_action:
+                        st.markdown(
+                            "<div style='background:#1f2937;border-left:4px solid #94a3b8;"
+                            "border-radius:8px;padding:12px 16px;margin:10px 0'>"
+                            f"<div style='color:#94a3b8;font-weight:700'>{_safe_html(_exit_title)}</div>"
+                            f"<div style='color:#d1d5db;font-size:0.88em;margin-top:4px'>{_safe_html(_exit_action)}</div>"
+                            "</div>",
+                            unsafe_allow_html=True,
                         )
-                    st.markdown(
-                        f"<div style='background:{_exit_bg};border-left:4px solid {_exit_color};"
-                        f"border-radius:8px;padding:12px 16px;margin:10px 0'>"
-                        f"<div style='color:{_exit_color};font-weight:700'>🚪 Recommended Action</div>"
-                        f"<div style='color:#d1d5db;font-size:0.88em;margin-top:4px'>{_exit_action}</div>"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
                     if _sa_holding:
                         # HELD: the held stop in force (never the bundle's fresh-entry stop).
                         _x_cap = _held_stop_view.held_exit_stop_caption(_sa_holding, price, _now_et())
@@ -31760,17 +31801,6 @@ elif page == "📈 Analysis":
                         _x_basis = _held_stop_view.basis_caption(_sa_holding)
                         if _x_basis:
                             st.caption(_x_basis)
-                    elif r["stop"] and price:
-                        if r["stop"] < price:
-                            st.caption(
-                                f"📉 ATR downside level: **${r['stop']:.2f}** — "
-                                "a break below this may accelerate the decline."
-                            )
-                        else:
-                            st.caption(
-                                f"⚠ Sell signal triggered above ATR stop (${r['stop']:.2f}) — "
-                                "momentum has reversed. Exit before stop is tested."
-                            )
 
                     # F-237 Phase 2 pointer — Exit Plan side. include_last_exit
                     # is False here: the count / net-realized facts are useful,
@@ -31851,7 +31881,7 @@ elif page == "📈 Analysis":
                         _hold_cap = _held_stop_view.basis_caption(_sa_holding)
                         if _hold_cap:
                             st.caption(_hold_cap)
-                        _recheck = (_today_et() + timedelta(days=7)).strftime("%b %d")
+                        _recheck = session_dates.recheck_date(_today_et()).strftime("%b %d")
                         # surface-proprioception F-260 finding: a bare
                         # `or {}` here would let an unverified _reduce_calls
                         # read as "not under reduce", silently letting the
@@ -31893,36 +31923,41 @@ elif page == "📈 Analysis":
                         # interpolated into the box, which the XSS ratchet rightly flags).
                         _hold_manual_txt = " (📌 manual)" if r.get("_stop_source") == "manual" else ""
                         if _hold_stop:
-                            _hold_add_txt = (
-                                f"Add to position if score ≥ {COMPOSITE_BUY:.0f} and price holds above stop. "
-                                if _an_note_h["show_add"] else ""
-                            )
                             st.markdown(
                                 "<div style='background:#172554;border-left:4px solid #3b82f6;"
                                 "border-radius:6px;padding:10px 14px;color:#dbeafe;font-size:0.92em'>"
                                 f"<b>Hold</b> {_safe_html(_hold_subj)} with stop at "
                                 f"<b>${_safe_html(f'{_hold_stop:.2f}')}</b>{_safe_html(_hold_manual_txt)}. "
                                 f"Mixed signals — re-check {_safe_html(_recheck)}. "
-                                f"{_safe_html(_hold_add_txt)}"
                                 f"Exit immediately if price closes below stop."
                                 "</div>",
                                 unsafe_allow_html=True,
                             )
                         else:
-                            _hold_add_txt = (
-                                f"Add to position only if score ≥ {COMPOSITE_BUY:.0f}."
-                                if _an_note_h["show_add"] else ""
-                            )
                             st.markdown(
                                 "<div style='background:#172554;border-left:4px solid #3b82f6;"
                                 "border-radius:6px;padding:10px 14px;color:#dbeafe;font-size:0.92em'>"
                                 f"<b>Hold</b> {_safe_html(_hold_subj)} — "
                                 "no stop could be built for this position, so set one at your broker. "
-                                f"Mixed signals — re-check {_safe_html(_recheck)}. "
-                                f"{_safe_html(_hold_add_txt)}"
+                                f"Mixed signals — re-check {_safe_html(_recheck)}."
                                 "</div>",
                                 unsafe_allow_html=True,
                             )
+                        # Option B C2 (AnalysisHoldAddRuleIgnoresGates): the add decision is
+                        # Grow Today's call, relayed as the same box a held Buy shows (single
+                        # add decider); there is no "add if score >= N" rule of this page's own.
+                        # None when the name is sold today or under a Reduce/Exit call.
+                        # A breached stop outranks an add: the same rule and inputs as
+                        # `_sa_held_protection` (held stop, live price, NaN gap = no breach).
+                        _hold_add_box = buy_decision.hold_add_box(
+                            _da_entry.get("held_add"), _an_note_h["show_add"],
+                            built_at=_an_built_at, ps=ps,
+                            same_size=_budget_view.GROW_TODAY_MIRROR_NOTE in (_ps_bud_note or ""),
+                            stop_breached=buy_decision.stop_breached(
+                                price, _hold_stop,
+                                gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)")))))
+                        if _hold_add_box is not None:
+                            _render_add_call_box(_hold_add_box, ticker)
                         if _hold_stop:  # skip when the engine reports "Stop Unavailable"
                             # _hold_reduce_verified / _hold_rc are read above the Hold box.
                             _render_stop_ladder(r, _sa_holding, price, under_reduce=bool(_hold_rc))
@@ -31934,14 +31969,14 @@ elif page == "📈 Analysis":
                                 )
                     else:
                         c3.metric("Entry Zone",
-                                  f"\\${r['entry_lo']:.2f}–\\${r['entry_hi']:.2f}" if r["entry_lo"] else "N/A",
+                                  (f"\\${r['entry_lo']:.2f}–\\${r['entry_hi']:.2f}" if r["entry_lo"] else "N/A")
+                                  if buy_decision.show_entry_zone(
+                                      _da_basis, rec["label"], _da_entry.get("held") is True,
+                                      _da_entry.get("offer_size")) else "—",
                                   help=_tip("Entry Zone"))
                         c4.metric("R:R", f"{fmt_ratio_vs(_rr_m['rr'], RR_ENTRY_MIN)}:1" if _rr_m["rr"] and _rr_m["rr"] > 0 else "N/A",
                                   help=_tip("R:R Ratio"))
-                        st.caption(
-                            "Mixed signals — not a high-conviction entry. "
-                            "Wait for clearer trend before initiating a new position."
-                        )
+                        st.caption(buy_decision.not_a_buy_line(rec["label"]))
 
                     if targets:
                         st.markdown("#### Price Scenarios")
@@ -32006,8 +32041,13 @@ elif page == "📈 Analysis":
                             st.caption(_da_banner["source"])
                     c1, c2, c3, c4 = st.columns(4)
                     c1.metric("Price", f"${price:.2f}" if price else "N/A")
+                    # Option B C2 (owner Q8-5): a Buy the checks hold back (and a held name)
+                    # shows no entry zone, like its greyed Grow Today card.
                     c2.metric("Entry Zone",
-                              f"\\${r['entry_lo']:.2f}–\\${r['entry_hi']:.2f}" if r["entry_lo"] else "N/A",
+                              (f"\\${r['entry_lo']:.2f}–\\${r['entry_hi']:.2f}" if r["entry_lo"] else "N/A")
+                              if buy_decision.show_entry_zone(
+                                  _da_basis, rec["label"], _da_entry.get("held") is True,
+                                  _da_entry.get("offer_size")) else "—",
                               help=_tip("Entry Zone"))
                     _bs_delta, _bs_color = _stop_distance_delta(price, r["stop"])
                     c3.metric("Stop Loss", f"${r['stop']:.2f}" if r["stop"] else "N/A",
@@ -32061,49 +32101,9 @@ elif page == "📈 Analysis":
                     if _sa_holding and ps and not _stop_breached and not _under_reduce:
                         _render_stop_ladder(r, _sa_holding, price, under_reduce=False, buy_add=True)
 
-                    # ── Investor Mirror cross-surface banner ──────────────────────
-                    # Show when this ticker is flagged by the Mirror tab (published
-                    # eagerly on My Edge page load; None when Mirror not yet visited).
-                    _sa_mi_match   = None
-                    _sa_mi_pattern = None
-                    for _mp in (st.session_state.get("_mirror_orphans") or []):
-                        if _mp.get("Ticker") == ticker:
-                            _sa_mi_match, _sa_mi_pattern = _mp, "orphan"
-                            break
-                    if _sa_mi_match is None:
-                        for _mp in (st.session_state.get("_mirror_overexp") or []):
-                            if _mp.get("Ticker") == ticker:
-                                _sa_mi_match, _sa_mi_pattern = _mp, "overexp"
-                                break
-                    if _sa_mi_match is None:
-                        for _mp in (st.session_state.get("_mirror_overhangs") or []):
-                            if _mp.get("Ticker") == ticker:
-                                _sa_mi_match, _sa_mi_pattern = _mp, "overhang"
-                                break
-                    if _sa_mi_match is not None:
-                        _sa_mi_score  = _sa_mi_match.get("Score", 0)
-                        _sa_mi_weight = _sa_mi_match.get("Weight (%)", 0)
-                        if _sa_mi_pattern == "orphan":
-                            st.info(
-                                f"🪞 **Investor Mirror — Orphan Conviction:** {ticker} scores "
-                                f"{_sa_mi_score:.0f} but is underweight at {_sa_mi_weight:.1f}%. "
-                                "If the gate checks below pass and timing is right, this is a "
-                                "sizing opportunity — add shares to align weight with your conviction."
-                            )
-                        elif _sa_mi_pattern == "overexp":
-                            st.warning(
-                                f"🪞 **Investor Mirror — Accidental Overexposure:** {ticker} "
-                                f"scores {_sa_mi_score:.0f} (weak conviction) but holds "
-                                f"{_sa_mi_weight:.1f}% weight. Consider trimming to bring "
-                                "allocation in line with your actual conviction."
-                            )
-                        elif _sa_mi_pattern == "overhang":
-                            st.error(
-                                f"🪞 **Investor Mirror — Legacy Overhang:** {ticker} is one of "
-                                f"your largest positions ({_sa_mi_weight:.1f}%) but conviction "
-                                f"has faded (score {_sa_mi_score:.0f}). Verify whether the "
-                                "original thesis still holds before this position grows further."
-                            )
+                    # Option B C2 (#27, owner Q12): the Investor Mirror's "sizing opportunity" /
+                    # "consider trimming" / "verify the thesis" lines are gone from this page (a
+                    # second add / trim voice); the 🎯 My Edge Investor Mirror tab keeps them.
 
                     # ── Gate checklist ────────────────────────────────────────────
                     # Pure display — reads portfolio DataFrame and bundle already in
@@ -32229,27 +32229,7 @@ elif page == "📈 Analysis":
                             size_text=((_am_size_res or {}).get("text") or _ps_bud_note),
                             same_size=_budget_view.GROW_TODAY_MIRROR_NOTE in (_ps_bud_note or ""),
                             built_at=_an_built_at)
-                        _am_color = {"green": "#10b981", "amber": "#f59e0b"}.get(_am_box["tone"], "#94a3b8")
-                        if _am_box["body"]:
-                            st.markdown(
-                                f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_am_color)}18;"
-                                f"border-left:5px solid {_safe_html(_am_color)};margin-bottom:10px'>"
-                                f"<b style='color:{_safe_html(_am_color)}'>{_safe_html(_am_box['title'])}</b>"
-                                f"<br><span style='color:#ccc;font-size:0.9em'>{_safe_html(_am_box['body'])}</span></div>",
-                                unsafe_allow_html=True,
-                            )
-                        else:
-                            st.markdown(
-                                f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_am_color)}18;"
-                                f"border-left:5px solid {_safe_html(_am_color)};margin-bottom:10px'>"
-                                f"<b style='color:{_safe_html(_am_color)}'>{_safe_html(_am_box['title'])}</b></div>",
-                                unsafe_allow_html=True,
-                            )
-                        if _am_box["source"]:
-                            st.caption(_am_box["source"].replace("$", chr(92) + "$"))
-                        if _am_box["show_home"] and st.button("🏠 Open Home", key=f"_an_addcall_home_{ticker}"):
-                            st.session_state["_pending_page"] = "🏠 Home"
-                            st.rerun()
+                        _render_add_call_box(_am_box, ticker)
 
                     # Entry-holds A2-3: a buy within 30 days of a loss sale defers that loss.
                     # Only where a buy size is offered (`offer_size`): a trend-held / paused / unsized
@@ -55161,8 +55141,9 @@ elif page == "🎯 My Edge":
     _me_flows  = _me_db.load_account_flows()
     _me_anchor = _me_acct.baseline_anchor(_me_flows)
 
-    # Publish Investor Mirror alignment to session_state so the Analysis page
-    # can show a cross-surface banner when the viewed ticker is flagged.
+    # Publish Investor Mirror alignment to session_state (no page reads it since
+    # Option B C2 removed 📈 Analysis's cross-surface banner; the keys stay registered
+    # in coord_freshness under producer `my_edge`).
     _mi_pub_port = st.session_state.get("_port_df_enriched")
     if _mi_pub_port is not None and not _mi_pub_port.empty:
         from stock_analyzer import investor_mirror as _im_pub
@@ -55174,9 +55155,9 @@ elif page == "🎯 My Edge":
             # an orphan (undersized, high conviction -> "size up") that's also
             # flagged to trim/exit is a direct contradiction (2026-07-30
             # coordination-gap fix, the BKNG incident). This filters the
-            # published cache so the Analysis page's own Mirror banner (which
-            # reads _mirror_orphans) can't ALSO contradict the "Under a Reduce/
-            # Exit call" banner it already shows for the same ticker.
+            # published cache so any reader of _mirror_orphans (the Analysis
+            # page's Mirror banner, removed in Option B C2, was one) can't
+            # contradict the "Under a Reduce/Exit call" banner for the same ticker.
             # surface-proprioception F-260 finding #8: an `or {}` collapse here
             # when _reduce_calls is offline (never checked this session) would
             # silently publish the UNFILTERED orphan list under a "filtered"

@@ -12,7 +12,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
-from stock_analyzer.session_dates import session_word
+from stock_analyzer import data
+from stock_analyzer.constants import HOLD_RECHECK_CALENDAR_DAYS
+from stock_analyzer.session_dates import recheck_date, session_word
 
 pytestmark = pytest.mark.fast
 
@@ -94,3 +96,46 @@ def test_an_unreadable_today_is_the_last_session():
 def test_the_word_for_a_rangeindex_frame_is_the_last_session():
     df = pd.DataFrame({"Close": [1.0, 2.0, 3.0]})
     assert session_word(df.index[-1], D(2026, 12, 20)) == FALLBACK
+
+
+# ─── Option B C2 (TradePlanRecheckWeekend): recheck_date ─────────────────────
+# A held Hold's "re-check {date}" is today + HOLD_RECHECK_CALENDAR_DAYS calendar days, then
+# forward to the next NYSE session, so it never names a weekend or a holiday. Every row is
+# checked against the app's own holiday calendar (`data.is_trading_day`).
+@pytest.mark.parametrize("today,want", [
+    (D(2026, 12, 18), D(2026, 12, 28)),   # Fri: +7 = Fri 12-25 (Christmas) -> Mon 12-28
+    (D(2026, 12, 19), D(2026, 12, 28)),   # Sat: +7 = Sat 12-26 -> Mon
+    (D(2026, 12, 20), D(2026, 12, 28)),   # Sun: +7 = Sun 12-27 -> Mon
+    (D(2026, 12, 21), D(2026, 12, 28)),   # Mon: +7 = Mon 12-28, already a session
+    (D(2026, 12, 24), D(2026, 12, 31)),   # Thu: +7 = Thu 12-31
+    (D(2026, 12, 25), D(2027, 1, 4)),     # Fri: +7 = Fri 2027-01-01 (New Year's Day) -> Mon
+    (D(2026, 11, 19), D(2026, 11, 27)),   # Thu: +7 = Thu 11-26 (Thanksgiving) -> Fri
+    (D(2026, 10, 31), D(2026, 11, 9)),    # Sat: +7 = Sat 11-07 -> Mon 11-09 (DST ended 11-01)
+    (D(2027, 3, 14), D(2027, 3, 22)),     # Sun (DST starts): +7 = Sun 03-21 -> Mon
+])
+def test_recheck_date_per_the_plan_table(today, want):
+    assert recheck_date(today) == want
+
+
+def test_the_recheck_date_is_always_a_trading_day_a_week_or_more_out():
+    d = D(2026, 1, 1)
+    while d < D(2027, 12, 31):
+        out = recheck_date(d)
+        assert data.is_trading_day(out), d
+        assert (out - d).days >= HOLD_RECHECK_CALENDAR_DAYS, d
+        # never skips past a session it could have used: the day before is a non-session
+        # (or the plain +N date itself)
+        plain = d + datetime.timedelta(days=HOLD_RECHECK_CALENDAR_DAYS)
+        assert out == plain or all(
+            not data.is_trading_day(plain + datetime.timedelta(days=k))
+            for k in range((out - plain).days)), d
+        d += datetime.timedelta(days=1)
+
+
+def test_a_plain_session_day_is_kept_as_is():
+    assert recheck_date(D(2026, 12, 22)) == D(2026, 12, 29)   # Tue -> Tue
+    assert HOLD_RECHECK_CALENDAR_DAYS == 7
+
+
+def test_recheck_date_formats_the_way_the_page_does():
+    assert recheck_date(D(2026, 12, 18)).strftime("%b %d") == "Dec 28"

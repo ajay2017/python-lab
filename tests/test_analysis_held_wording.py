@@ -2,7 +2,8 @@
 contradicted the page for a held name.
 
 (00) the "Already held" box advised "consider reduced add-on size" right above
-"➕ No add call today" -- the advice must depend on the held-add verdict.
+"➕ No add call today" -- first made conditional on the held-add verdict, then (Option B C2,
+#26) removed: the earnings date stays as a fact, the add decision is the add box.
 (0) a held name 🏠 Home couldn't price, on a Sell verdict, read "Not in your
 portfolio — nothing to sell" -- an unpriced holding IS held.
 """
@@ -23,22 +24,17 @@ def _names(node):
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
 
-def test_add_on_earnings_advice_only_on_an_add_call():
-    tree = shared_tree(_APP)
-    hits = [n for n in ast.walk(tree) if isinstance(n, ast.IfExp)
-            and any("consider reduced add-on size" in s for s in _str_consts(n.body))]
-    assert len(hits) == 1, "the add-on advice must sit in exactly one conditional"
-    assert isinstance(hits[0].test, ast.Name) and hits[0].test.id == "_earn_is_add"
-    assert not any("add-on" in s for s in _str_consts(hits[0].orelse))
-    # and the flag is the held-add verdict's state, not something else
-    flag = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "_earn_is_add" for t in n.targets)]
-    assert len(flag) == 1
-    cmp = [c for c in ast.walk(flag[0].value) if isinstance(c, ast.Compare)]
-    assert len(cmp) == 1 and isinstance(cmp[0].ops[0], ast.Eq)
-    assert "add" in _str_consts(cmp[0]) and "state" in _str_consts(cmp[0])
-    # no other unconditional copy of the advice anywhere in app.py
-    assert sum("consider reduced add-on size" in s for s in _str_consts(tree)) == 1
+def test_no_add_on_earnings_advice_remains():
+    # Option B C2 (#26): the held "Already held" box once advised "consider reduced add-on
+    # size" on an add call. The add decision is the add box (Grow Today's call); this line
+    # keeps the earnings date as a fact, with no advice verb and no add flag of its own.
+    src = _APP.read_text(encoding="utf-8")
+    page = src[src.index('elif page == "📈 Analysis":'):]
+    page = page[:page.index("\nelif page == ", 10)]    # the Analysis page, not the User Guide
+    assert "add-on size" not in page and "consider reduced add-on" not in page
+    assert "_earn_is_add" not in _names(shared_tree(_APP))
+    # the date itself is still printed on the held box
+    assert 'f" Earnings in **{_earn_d} days** ({_earn_str})."' in page
 
 
 def test_unpriced_holding_never_reads_nothing_to_sell():

@@ -42,8 +42,9 @@ def test_downside_if_you_hold_block_is_holder_only():
     i = s.index('st.markdown("#### Downside Risk — If You Hold")')
     guard = s[s.rindex("\n", 0, s.rindex("if targets", 0, i)) + 1:i]
     assert "if targets and _sa_holding:" in guard
-    # the ATR downside caption above it stays ungated by held status
-    assert "ATR downside level" in s[:i]
+    # Option B C2 (B3): the not-held ATR downside caption is gone (a bare price level
+    # beside the decision); the held stop caption is the only Exit Plan stop line
+    assert "ATR downside level" not in s
 
 
 def test_consider_smaller_entry_only_on_a_sized_buy():

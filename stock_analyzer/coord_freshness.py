@@ -174,15 +174,15 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     },
     "_mirror_orphans": {
         "producer": "my_edge", "tier": TIER_DECISION,
-        "why": "Investor-Mirror orphans; consumed by 📈 Analysis. NOT Home-produced — see the producer note",
+        "why": "Investor-Mirror orphans; published by 🎯 My Edge, no page reads it since Option B C2 removed 📈 Analysis's Mirror banner. NOT Home-produced — see the producer note",
     },
     "_mirror_overexp": {
         "producer": "my_edge", "tier": TIER_DECISION,
-        "why": "Investor-Mirror over-exposure; consumed by 📈 Analysis",
+        "why": "Investor-Mirror over-exposure; published by 🎯 My Edge, no page reads it since Option B C2 (📈 Analysis's banner removed)",
     },
     "_mirror_overhangs": {
         "producer": "my_edge", "tier": TIER_DECISION,
-        "why": "Investor-Mirror overhangs; consumed by 📈 Analysis",
+        "why": "Investor-Mirror overhangs; published by 🎯 My Edge, no page reads it since Option B C2 (📈 Analysis's banner removed)",
     },
     "_pi_factor_tilt_cache": {
         "producer": "intelligence", "tier": TIER_DECISION,
@@ -586,7 +586,7 @@ SURFACE_KEYS: dict[str, tuple] = {
     "ph":    ("_avg_corr_cache", "_div_score_cache", "_fragility_cache", "_highbeta_share",
               "_port_risk_cache", "_corr_coverage_cache", "_corr_unchecked_cache"),
     "macro": (),
-    "an":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
+    "an":    ("_port_risk_cache",
               "_reduce_calls", "_new_position_budget_cache", "_wl_budget_plan_cache",
               "_home_synth_cache"),
     # `_judgment_opinions_today` added with R3 RegistryGaps: The Judge reads the

@@ -197,7 +197,9 @@ def test_the_hold_branch_reads_the_note_and_the_et_date():
     assert '["show_add"]' in blk and '["hold_subject"]' in blk
     assert "st.warning(" in blk and "st.caption(" in blk
     assert "date.today()" not in blk
-    assert "_today_et() + timedelta(days=7)" in blk
+    # Option B C2 (TradePlanRecheckWeekend): the re-check date rolls to the next session
+    assert "session_dates.recheck_date(_today_et())" in blk
+    assert "timedelta(days=7)" not in blk
 
 
 def test_the_sell_branch_reads_the_note():

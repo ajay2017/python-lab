@@ -2529,3 +2529,10 @@ LOGIN_GLOBAL_LOCK_SEC = 900        # overall lock length (15 minutes)
 # funds could not be read, only the top (N - m) read funds are confirmed leaders, and
 # none are confirmed when m >= N (an unread fund could be anywhere in the ranking).
 LEADING_SECTORS_TOP_N = 3
+
+# ── Held Hold re-check date (session_dates.py; Option B C2, owner Q8-6 2026-12-20) ──
+# The 📈 Analysis Trade Plan box for a HELD Hold names a re-check date: today plus this
+# many calendar days, then rolled forward to the next NYSE session (a weekend or holiday
+# date is never named). This is the old `timedelta(days=7)` in app.py relocated here with
+# no value change. Wording only: it moves no stop, size or recommendation.
+HOLD_RECHECK_CALENDAR_DAYS = 7
