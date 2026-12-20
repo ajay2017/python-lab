@@ -58,7 +58,7 @@ _KEYS: tuple[str, ...] = (
     "_grow_today_sectors_cache", "_grow_composites", "_grow_composites_coverage",
     "_daily_brief_offline", "_acct_gate_cache", "_leverage_cache", "_reduce_calls",
     "_holdings_sig_at_home_build", "_day_shock_cache", "_structural_alert_cache",
-    "_dpnl_cache", "_leading_sectors_cache", "_market_tone_cache", "_mirror_orphans",
+    "_dpnl_cache", "_leading_sectors_cache", "_leading_funds_unread_cache", "_market_tone_cache", "_mirror_orphans",
     "_mirror_overexp", "_mirror_overhangs", "_pi_factor_tilt_cache",
     "_broker_drift_cache", "_home_synth_cache",
 )

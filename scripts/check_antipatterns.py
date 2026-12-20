@@ -207,7 +207,7 @@ _SENTINEL_KEYS = frozenset({
     "_corr_coverage_cache", "_corr_unchecked_cache", "_grow_today_sectors_cache", "_grow_composites",
     "_grow_composites_coverage", "_acct_gate_cache", "_leverage_cache",
     "_reduce_calls", "_day_shock_cache", "_structural_alert_cache", "_dpnl_cache",
-    "_leading_sectors_cache", "_market_tone_cache", "_mirror_orphans",
+    "_leading_sectors_cache", "_leading_funds_unread_cache", "_market_tone_cache", "_mirror_orphans",
     "_mirror_overexp", "_mirror_overhangs", "_pi_factor_tilt_cache",
     "_broker_drift_cache", "_journal_match_cache", "_home_synth_cache", "_new_position_budget_cache", "_wl_budget_plan_cache",
     "_wl_held_cache", "_news_feed_cache", "_brief_news_flags_cache", "_home_dock_digest",

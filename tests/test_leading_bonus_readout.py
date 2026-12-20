@@ -21,6 +21,7 @@ from stock_analyzer.constants import (
     GATE_LEDGER_FIRM_CALLS,
     GATE_LEDGER_HORIZON_TRADING_DAYS,
     GATE_LEDGER_MIN_TICKERS,
+    LEADING_SECTORS_TOP_N,
 )
 from stock_analyzer.data import is_trading_day, previous_trading_day
 from stock_analyzer.portfolio import SECTOR_ETF
@@ -138,6 +139,18 @@ def test_ties_keep_sector_etf_order():
     assert [x["etf"] for x in lbr.leading_funds(rets)] == ["AAA", "BBB", "CCC"]
 
 
+def test_live_ranking_on_a_complete_frame_matches_the_readout_reconstruction():
+    """The live rule (leading_sectors.decide: descending 1W, ties in SECTOR_ETF order) and the
+    readout's reconstruction (leading_funds) pick the same funds in the same order when
+    every fund is read -- replaces the old pin on app.py's sort_values / head text."""
+    from stock_analyzer import leading_sectors as ls
+    rets = {f: float(i % 7) - 2.5 for i, f in enumerate(FUNDS)}      # ties included
+    frame = pd.DataFrame({"ETF": list(rets), "1W": list(rets.values())})
+    live = ls.decide(frame)
+    assert live["state"] == ls.COMPLETE
+    assert [x["etf"] for x in live["leading"]] == [x["etf"] for x in lbr.leading_funds(rets)]
+
+
 # -- pins to the live source ----------------------------------------------------
 
 def test_live_expressions_are_pinned_to_the_source():
@@ -149,8 +162,11 @@ def test_live_expressions_are_pinned_to_the_source():
     assert "is_mover and day_change is not None" in briefing
     app = (_REPO / "app.py").read_text(encoding="utf-8")
     assert f'"1W": {lbr.LIVE_ONE_WEEK_BARS}' in app
-    assert f"_sect_sorted.head({lbr.LIVE_LEADING_TOP_N})" in app
-    assert 'sort_values("1W", ascending=False)' in app
+    # YfBatchDropsTicker C1: the top-N moved out of app.py into a constant; the readout's
+    # transcription must equal it, and app.py must no longer rank the frame by hand.
+    assert lbr.LIVE_LEADING_TOP_N == LEADING_SECTORS_TOP_N
+    assert "_sect_sorted.head(" not in app
+    assert "leading_sectors.decide(" in app
     assert lbr.LIVE_ONE_WEEK_BARS == mt._ONE_WEEK_SESSIONS
 
 

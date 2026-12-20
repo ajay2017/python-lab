@@ -1864,6 +1864,12 @@ _GATE_FILES = {
     # monthly check of the live decision-role models reads clean / finding / couldn't
     # run and what System Trust and the finding email say.
     "stock_analyzer/llm_eval_monitor.py",
+    # YfBatchDropsTicker C1 (2026-12-19, F-353): decides which sector funds are CONFIRMED
+    # leaders when some could not be read (the top N - m read funds; none when m >= N), which
+    # feeds the Brief's leading-sector rank bonus, the Home tone card's "Leading:" line,
+    # Grow Today's header and Catalyst Watch's flag. A wrong call gives the bonus to a fund
+    # that is not leading, or reads a failed read as "nothing leading".
+    "stock_analyzer/leading_sectors.py",
 }
 
 

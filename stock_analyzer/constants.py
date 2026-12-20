@@ -2533,3 +2533,11 @@ LOGIN_LOCK_SEC = 300               # per-client lock length (5 minutes)
 LOGIN_GLOBAL_LOCK_AFTER_FAILS = 30  # failed logins across ALL clients inside LOGIN_GLOBAL_WINDOW_SEC that lock the form for everyone
 LOGIN_GLOBAL_WINDOW_SEC = 900      # sliding window for the overall count (15 minutes)
 LOGIN_GLOBAL_LOCK_SEC = 900        # overall lock length (15 minutes)
+
+# ── Leading sectors (leading_sectors.py; YfBatchDropsTicker C1, owner D1 2026-12-19) ──
+# How many sector funds count as "leading" in the Brief (the Brief's leading-sector
+# rank bonus, the Home tone card's "Leading:" line, Catalyst Watch's 🔥 flag). This
+# is the old `.head(3)` in app.py relocated here with no value change. When m sector
+# funds could not be read, only the top (N - m) read funds are confirmed leaders, and
+# none are confirmed when m >= N (an unread fund could be anywhere in the ranking).
+LEADING_SECTORS_TOP_N = 3

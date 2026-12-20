@@ -310,6 +310,7 @@ _REFRESHED_BY_REPUBLISHER = {
 # not make them wrong.
 _NOT_PORTFOLIO_DERIVED = {
     "_leading_sectors_cache",   # leading sector names from Grow Today
+    "_leading_funds_unread_cache",   # the sector funds the leading read couldn't see (market-derived)
     "_market_tone_cache",       # market tone
 }
 

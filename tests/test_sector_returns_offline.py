@@ -109,14 +109,22 @@ def test_market_context_carries_leading_checked_on_every_dict():
     assert fallbacks == 2
 
 
-def test_home_checks_the_frame_is_not_none_before_reading_it():
+def test_home_reads_the_frame_through_the_pure_leading_decision():
+    """YfBatchDropsTicker C1: the None / no-"1W" frame guard moved into
+    `leading_sectors.decide` (unit-tested in tests/test_leading_sectors.py, which pins that a
+    None frame, an empty one and one without "1W" are UNREAD). Home must hand it the raw
+    `_fetch_sector_returns()` result and derive `_lead_checked` from its state."""
     assigns = [n for n in ast.walk(_TREE)
                if isinstance(n, ast.Assign)
                and any(isinstance(t, ast.Name) and t.id == "_lead_checked" for t in n.targets)]
     assert len(assigns) == 1
-    src = ast.unparse(assigns[0].value)
-    assert "_sect_df_ctx is not None" in src
-    assert "'1W' in _sect_df_ctx.columns" in src
+    assert "leading_sectors.UNREAD" in ast.unparse(assigns[0].value)
+    lead = [n for n in ast.walk(_TREE)
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "_lead" for t in n.targets)]
+    assert len(lead) == 1 and isinstance(lead[0].value, ast.Call)
+    assert ast.unparse(lead[0].value.func) == "leading_sectors.decide"
+    assert ast.unparse(lead[0].value.args[0]) == "_fetch_sector_returns()"
 
 
 def test_leading_sectors_cache_can_publish_none_on_the_success_path():
@@ -134,6 +142,8 @@ def test_leading_sectors_cache_can_publish_none_on_the_success_path():
 
 
 def test_market_card_reads_leading_checked_with_a_true_default():
+    """The cache publish still reads the flag in app.py with a True default; the card's read
+    moved to `leading_sectors.lead_text` (same default, pinned below on the pure function)."""
     srcs = []
     for n in ast.walk(_TREE):
         if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
@@ -143,10 +153,20 @@ def test_market_card_reads_leading_checked_with_a_true_default():
             assert len(n.args) == 2
             assert isinstance(n.args[1], ast.Constant) and n.args[1].value is True
             srcs.append(n)
-    assert len(srcs) >= 2, "the card and the cache publish must both read the flag"
-    strings = {n.value for n in ast.walk(_TREE) if isinstance(n, ast.Constant)
-               and isinstance(n.value, str)}
-    assert " · Leading sectors not checked (sector prices unavailable; the Brief's next refresh retries)" in strings
+    assert len(srcs) >= 1, "the cache publish must read the flag"
+    card = [n for n in ast.walk(_TREE)
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "_lead_str" for t in n.targets)]
+    assert len(card) == 1
+    assert ast.unparse(card[0].value) == "leading_sectors.lead_text(_market_context)"
+    from stock_analyzer import leading_sectors as ls
+    pinned = " · Leading sectors not checked (sector prices unavailable; the Brief's next refresh retries)"
+    assert ls.lead_text({"leading_checked": False}) == pinned
+    assert ls.lead_text({"leading_checked": False, "leading_sectors": []}) == pinned
+    # an older bundle (no leading_checked / leading_state) reads as checked
+    assert ls.lead_text({"leading_sectors": []}) == ""
+    assert ls.lead_text({"leading_sectors": [{"sector": "Energy", "return_1w": 2.04}]}) \
+        == " · Leading: Energy (+2.0% 1W)"
 
 
 # -- Performance Diagnostics --------------------------------------------------

@@ -152,6 +152,7 @@ from stock_analyzer.providers.yfinance_provider import INDEX_SHORTS as _INDEX_SH
 from stock_analyzer import home_dock_digest
 from stock_analyzer import home_currency   # R3 CostOnlySig: the Brief memo signature's holdings term carries Avg Cost + Asset Type
 from stock_analyzer import market_trend
+from stock_analyzer import leading_sectors   # YfBatchDropsTicker C1: leading status only for CONFIRMED leaders when sector funds are unread
 from stock_analyzer import playbook_trend_view
 from stock_analyzer import brief_chips
 from stock_analyzer import act_trim_fold   # BriefSkipSizeBlind: the journal-context gate for a folded min_trim
@@ -9171,6 +9172,8 @@ if page == "🏠 Home":
             st.session_state["_movers_checked"]       = _movers_checked
         st.session_state["_grow_today_sectors_cache"] = _b["_grow_today_sectors_cache"]
         st.session_state["_leading_sectors_cache"]    = _b["_leading_sectors_cache"]
+        # `.get()`: a bundle memoized before the schema bump lacks the key (None = not checked).
+        st.session_state["_leading_funds_unread_cache"] = _b.get("_leading_funds_unread_cache")
         st.session_state["_daily_brief_offline"]      = _b["_daily_brief_offline"]
 
         # Composite freshness check: if any Grow Today bundle is stale (older than
@@ -9491,36 +9494,14 @@ if page == "🏠 Home":
             from stock_analyzer.entry_eligibility import classify_tone as _classify_tone
             _mkt_tone    = _classify_tone(_sp_pct)
 
-            # Leading / lagging sectors from 1-week returns
-            _sect_df_ctx  = _fetch_sector_returns()
-            _lead_sectors: list[dict] = []
-            # None (failed read) or a frame without "1W" = leading sectors NOT
-            # checked: the Brief's _sector_bonus can't apply to any candidate, and
-            # the card / _leading_sectors_cache say so instead of "none leading".
-            _lead_checked = (
-                _sect_df_ctx is not None and not _sect_df_ctx.empty
-                and "1W" in _sect_df_ctx.columns
-            )
-            if _lead_checked:
-                _sect_sorted = _sect_df_ctx.sort_values("1W", ascending=False)
-                for _, _sr in _sect_sorted.head(3).iterrows():
-                    _etf = str(_sr["ETF"])
-                    # "sector" stays first-key-wins for narrative display (unchanged
-                    # text in the "Leading: X, Y" captions below) -- but "aliases"
-                    # carries EVERY SECTOR_UNIVERSE bucket sharing this ETF (e.g. IGV
-                    # -> AI & Cloud/AI & Data/Enterprise Tech), so _sector_bonus can
-                    # give the ranking bonus to all of them when this ETF leads,
-                    # not just whichever one happens to be first in SECTOR_ETF's
-                    # insertion order. Fixes a real under-ranking gap: AI & Data
-                    # Platforms / Enterprise Tech tickers could never get the bonus
-                    # even when IGV was genuinely the week's leading sector.
-                    _etf_aliases = [k for k, v in SECTOR_ETF.items() if v == _etf]
-                    _lead_sectors.append({
-                        "etf":       _etf,
-                        "sector":    _etf_aliases[0] if _etf_aliases else _etf,
-                        "aliases":   _etf_aliases,
-                        "return_1w": float(_sr["1W"]),
-                    })
+            # Leading sectors from 1-week returns: only CONFIRMED leaders (YfBatchDropsTicker
+            # C1, owner D1). With m sector funds unread, only the top (N - m) read funds lead;
+            # a failed or unreadable frame is UNREAD, so the Brief's _sector_bonus can't apply
+            # to any candidate and the card / _leading_sectors_cache say so instead of
+            # "none leading". Each entry carries every SECTOR_ETF alias of its fund.
+            _lead = leading_sectors.decide(_fetch_sector_returns())
+            _lead_sectors = _lead["leading"]
+            _lead_checked = _lead["state"] != leading_sectors.UNREAD
 
             _market_context = {
                 "tone":            _mkt_tone,
@@ -9530,6 +9511,10 @@ if page == "🏠 Home":
                 # False = the sector-fund read failed (additive; absent on old
                 # bundles, read with .get(..., True)).
                 "leading_checked": _lead_checked,
+                # complete / partial / unread, and the funds not read (additive; absent on
+                # old bundles, read with `leading_sectors.lead_text`'s derived default).
+                "leading_state":   _lead["state"],
+                "leading_unread_funds": _lead["unread_funds"],
                 # S&P row actually read (a missing row left _sp_pct at 0.0).
                 "tone_available":  _sp_row is not None,
                 # When this read happened (ET): the Watchlist's Protect banner
@@ -9537,7 +9522,7 @@ if page == "🏠 Home":
                 "tone_read_at":    _now_et(),
             }
         except Exception:
-            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "tone_available": False,
+            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
                                # ToneExceptNoReadAt: the read time of this FAILED read, so the
                                # tone_unread hold can merge the time clears; the failed
                                # tone_available still reads as unread everywhere.
@@ -9745,7 +9730,7 @@ if page == "🏠 Home":
             # caption false after a brief crash (shared-entry-check chunk-2
             # follow-up 5). Fall back only when it never became a dict.
             if not isinstance(_market_context, dict):
-                _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "tone_available": False,
+                _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
                                      "tone_read_at": _now_et()}   # ToneExceptNoReadAt (sibling)
 
         # Daily new-position budget post-pass — BEFORE the rec-log capture below,
@@ -9774,6 +9759,7 @@ if page == "🏠 Home":
             # leading-sector list in place, read by 🔔 Catalyst Watch as
             # current. None (not []) matches the sibling contract.
             st.session_state["_leading_sectors_cache"]    = None
+            st.session_state["_leading_funds_unread_cache"] = None
             st.session_state["_daily_brief_offline"]      = True
             # Provide a minimal empty dict so downstream code doesn't crash, but
             # session_state flag tells consumers to render the offline UI state.
@@ -9816,6 +9802,9 @@ if page == "🏠 Home":
                 })
                 if _market_context.get("leading_checked", True) else None
             )
+            # The funds the leading read could not see: None = leading set not checked (paired
+            # with the sibling's None), [] = every fund read, a list = funds not read (partial).
+            st.session_state["_leading_funds_unread_cache"] = leading_sectors.unread_cache_value(_market_context)
 
             # Publish held positions under an active Reduce/Exit call so OTHER
             # pages reconcile against the Brief (CLAUDE.md coordination: read,
@@ -10322,7 +10311,8 @@ if page == "🏠 Home":
                 "_grow_composites_coverage": st.session_state.get("_grow_composites_coverage", {}),
                 "_risk_high_alerts_cache":   st.session_state.get("_risk_high_alerts_cache"),
                 "_grow_today_sectors_cache": st.session_state.get("_grow_today_sectors_cache"),
-                "_leading_sectors_cache":    st.session_state.get("_leading_sectors_cache", []),
+                "_leading_sectors_cache":    st.session_state.get("_leading_sectors_cache"),
+                "_leading_funds_unread_cache": st.session_state.get("_leading_funds_unread_cache"),
                 "_daily_brief_offline":      st.session_state.get("_daily_brief_offline", False),
                 # G-25 — see the restore comment in the HIT branch above.
                 "_struct_new_clusters": _struct_new_clusters,
@@ -11809,16 +11799,10 @@ if page == "🏠 Home":
                    else "#f59e0b" if _tone_key == "unread" else "#4b5563")
     _sp_str     = _tone_view["sp_line"]
     _nq_str     = _tone_view["nq_line"]
-    _lead_str   = (
-        " · Leading: " + ", ".join(
-            f"{ls['sector']} ({ls['return_1w']:+.1f}% 1W)"
-            for ls in _market_context.get("leading_sectors", [])[:2]
-        ) if _market_context.get("leading_sectors") else ""
-    )
-    # The sector-fund read failed: say so rather than drop the line silently.
-    # `.get(..., True)` -- an older bundle without the key reads as checked.
-    if not _market_context.get("leading_checked", True):
-        _lead_str = " · Leading sectors not checked (sector prices unavailable; the Brief's next refresh retries)"
+    # Leading sectors (YfBatchDropsTicker C1): the pure view says which funds are CONFIRMED
+    # leaders, which were not read (partial) and that a failed read is "not checked", never
+    # "none leading"; an older bundle without `leading_state` reads as checked.
+    _lead_str   = leading_sectors.lead_text(_market_context)
     # The date label and the last completed session come from the same view.
     _db_date_str = _tone_view["date_text"]
 
@@ -11864,7 +11848,7 @@ if page == "🏠 Home":
             f"{_db_date_str}</span>"
             f"</div>"
             f"<div style='color:#d1d5db;font-size:0.82em;margin-top:6px'>"
-            f"{_sp_str}{' · ' + _nq_str if _nq_str else ''}{_lead_str}</div>"
+            f"{_sp_str}{' · ' + _nq_str if _nq_str else ''}{_safe_html(_lead_str)}</div>"
             + (f"<div style='color:#fbbf24;font-size:0.76em;margin-top:6px;"
                f"border-top:1px solid rgba(255,255,255,0.08);padding-top:5px'>"
                f"⚠️ {_tone_reconcile}</div>" if _tone_reconcile else "")
@@ -49829,7 +49813,8 @@ elif page == "🔔 Catalyst Watch":
         st.caption(
             f"Watching {len(_cw_tracked - _cw_held)} watchlist/universe names · "
             f"{len(_cw_rows)} reporting in the next {CATALYST_WATCH_WINDOW_DAYS} days · updated daily."
-            + ("" if _cw_lead_raw is not None else " · ⚪ 🔥 leading-sector flag unavailable this session")
+            + leading_sectors.catalyst_note(
+                _cw_lead_raw, _get_or_offline(st.session_state, "_leading_funds_unread_cache"))
         )
 
         if not _cw_rows:

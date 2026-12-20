@@ -154,7 +154,8 @@ def test_the_three_sets_are_disjoint():
 def test_the_documented_extras_are_present():
     for k in ("_port_df_enriched", "_last_port_df", "_last_held_data", "_last_held_tickers",
               "_holdings_sig_at_home_build", "_portfolio_value", "_manual_stops",
-              "_leading_sectors_cache", "_market_tone_cache", "_day_shock_cache",
+              "_leading_sectors_cache", "_leading_funds_unread_cache", "_market_tone_cache",
+              "_day_shock_cache",
               "_grow_composites_coverage", "_broker_drift_cache", "_journal_match_cache",
               "_news_feed_cache", "_xc_bad_prev_tickers", "_daily_brief_offline",
               "_signals_computed_at", "_home_data_outage_at", "_refresh_error",
