@@ -1896,6 +1896,10 @@ _GATE_FILES = {
     # and 🔗 Risk Analysis, always with "no trim for leverage"; a wrong call says sizes are not
     # held when they are, or the reverse. It must never compare against the limit itself.
     "stock_analyzer/leverage_decision_text.py",
+    # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
+    # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
+    # buys into a group over the cap or holds a buy the cap allows.
+    "stock_analyzer/group_cap.py",
 }
 
 

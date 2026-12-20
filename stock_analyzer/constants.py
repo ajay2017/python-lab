@@ -165,6 +165,8 @@ LEVERAGE_GIVEBACK_CONFIRM_DAYS = 2        # owner-accepted operational default. 
 SECTOR_CEILING    = 35.0         # hard sector cap (% of portfolio)
 SECTOR_ELEVATED   = 25.0         # soft warn above this
 SINGLE_NAME_CEILING = 15.0       # hard single-name cap — no add-to-winner above this. Binds on the WHOLE position after an add (existing holding value + new shares), owner decision D1 2026-10-19; the denominator stays the pre-trade gross book.
+GROUP_CEILING = 35.0             # hard cap on one correlated group of holdings, % of the pre-trade gross book (the SECTOR_CEILING basis). Owner 2026-12-20 (ClusterWeightUncapped Q2, docs/plans/cluster-weight-b-c.md): a group at or above it takes no adds and no new buy that joins it (G-39 / G-39g; buys only, no group trim). Re-checked at the S&P 500 trend-hold lift; set alongside LeverageLimits B Q1.
+GROUP_LINK_LOOKBACK_SESSIONS = 5 # owner 2026-12-20 (ClusterWeightUncapped Q4): a link at or above CORR_HIGH_PAIRS_THRESHOLD in ANY of the last N completed sessions' windows keeps two holdings in one group (joins at once, leaves N sessions after its last link).
 NET_CAPITAL_POSITION_CAP_PCT = 25.0  # SEPARATE capital-basis cap for every suggested
 # size (a new position or an add). Caps the WHOLE position after the trade (existing
 # holding value + new shares, owner decision D1 2026-10-19; denominator stays the
