@@ -285,6 +285,17 @@ TICKER_SECTORS = {
     "DECK": "Consumer Staples & Retail", "ONON": "Consumer Staples & Retail",
     # PM (Philip Morris International): classic consumer staple.
     "PM": "Consumer Staples & Retail",
+    # RosterRefreshDue Tier A (owner 2026-12-20): scan-roster coverage gaps, mapped
+    # before the App Settings roster save (reference_data requires an entry).
+    # TSM: the largest foundry, a direct Semiconductors peer of AVGO / NVDA.
+    "TSM": "Semiconductors",
+    # KO, PG, PEP, MO, MDLZ, CL: consumer staples (beverages, household goods,
+    # tobacco, snacks), same class as PM / COST / WMT.
+    "KO": "Consumer Staples & Retail", "PG": "Consumer Staples & Retail",
+    "PEP": "Consumer Staples & Retail", "MO": "Consumer Staples & Retail",
+    "MDLZ": "Consumer Staples & Retail", "CL": "Consumer Staples & Retail",
+    # ANET: networking hardware, classed with CSCO / HPE / DELL (owner 2026-12-20).
+    "ANET": "Enterprise Tech",
     # SK Hynix (Korea Exchange) -- direct memory-chip peer of MU.
     "000660.KS": "Semiconductors",
     # Paysafe: a payments processor, same class as PYPL/XYZ/COIN.
