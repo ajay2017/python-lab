@@ -164,7 +164,7 @@ def test_the_risk_off_label_survives_a_merge_only_while_every_countless_sell_is_
 def test_the_risk_off_unknown_note_says_why_and_a_genuine_unknown_keeps_its_text():
     ro = {"exit": False, "shares": None, "risk_off": True}
     t = asc.cover_note(asc.STATE_UNKNOWN, "aaa", "beta trim", entry=ro)
-    assert t.startswith("🏠 Today's Act Today de-risk trim on AAA (or a tighter stop instead) "
+    assert t.startswith("🏠 Today's Act Today de-risk trim on AAA "
                         "isn't counted against this beta trim. Do that first; ")
     assert "couldn't be compared" not in t
     plain = asc.cover_note(asc.STATE_UNKNOWN, "AAA", "row", entry={"exit": False, "shares": None})

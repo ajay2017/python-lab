@@ -136,7 +136,7 @@ def test_deterioration_trim_covers_its_structured_count():
 
 
 def test_risk_off_derisk_is_never_a_full_cover_even_with_a_count():
-    # owner Q2: its smallest sale is zero ("or tighten the stop")
+    # owner Q2: never a cover (the other card is re-sized from the new book after the risk-off sale)
     # W1 C2: the entry also carries a `risk_off` label (wording only); the state is unchanged
     assert asc.item_covers(_act("risk_off_derisk", trim_shares=50)) == {
         "AAA": {**cov(None), "risk_off": True}}

@@ -30,7 +30,8 @@ Never a sell (same membership as `held_trim_owner.brief_sell_names_ticker`): a c
 today's live price), a report-day MAYBE earnings trim (#25, `report_window.is_conditional_trim`: it
 applies only if the company hasn't reported yet), Act kind `risk` (its ticker is an attribution), `critical_news`, `premortem_triggered`, a macro
 Act item, a WATCH / HOLD / TIGHTEN_ONLY review item. `risk_off_derisk` is a sell of
-unknown size (owner Q2: never a full cover, since its smallest sale is zero). A
+unknown size (owner Q2 2026-11-26 / 11-27, kept in batch 1d: never a full cover, because the
+other card is re-sized from the new book after the risk-off sale). A
 `sell_signal` covers only up to its `min_trim` shares (owner Q1), else unknown. A
 `deterioration_trim` covers the larger of its own `trim_shares` and its `min_trim`
 shares (a bigger same-name Review trim folded onto it, `act_trim_fold`).
@@ -130,7 +131,8 @@ def item_covers(item) -> dict:
             counts = [n for n in (own, folded) if n is not None]
             return {t: {"exit": False, "shares": max(counts) if counts else None}}
         if kind == "risk_off_derisk":
-            # owner Q2: never a full cover. `risk_off` is a label for `cover_note` only.
+            # owner Q2: never a full cover (the other card is re-sized from the new book after the
+            # risk-off sale). `risk_off` is a label for `cover_note` only.
             return {t: {"exit": False, "shares": None, "risk_off": True}}
         return {}
     action = item.get("action")
@@ -255,8 +257,8 @@ def cover_note(state, ticker, noun, tail=None, entry=None) -> str | None:
     a ceiling, so it passes its own). `entry` = the name's cover entry
     (`cover_for(cover, ticker)`): an UNKNOWN state whose entry is a risk-off de-risk
     (`risk_off` True) says why it isn't counted instead of "couldn't be compared"
-    (W1 C2, RiskOffCoverUnknownWording; owner Q2: a risk-off trim may be met with a stop
-    instead of a sale, so it never covers another trim). None for any other state.
+    (W1 C2, RiskOffCoverUnknownWording; owner Q2: a risk-off trim never covers another trim,
+    because the other card is re-sized from the new book after the risk-off sale). None for any other state.
     No `$`, `**` or share count: the note is rendered unmasked, so it never carries the
     Act sale's count (🙈 Hide values masks shares)."""
     t = _norm(ticker) or "that name"
@@ -266,7 +268,7 @@ def cover_note(state, ticker, noun, tail=None, entry=None) -> str | None:
                 f"{noun}. Do that sale first (🏠 Home); {tail}")
     if state == STATE_UNKNOWN:
         if isinstance(entry, dict) and entry.get("risk_off") is True:
-            return (f"🏠 Today's Act Today de-risk trim on {t} (or a tighter stop instead) "
+            return (f"🏠 Today's Act Today de-risk trim on {t} "
                     f"isn't counted against this {noun}. Do that first; {tail}")
         return (f"🏠 Today's Act Today call also sells {t} (🏠 Home), and its size couldn't "
                 f"be compared with this {noun}. Do that sale first; {tail}")

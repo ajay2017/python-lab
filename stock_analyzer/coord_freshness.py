@@ -579,7 +579,9 @@ SURFACE_KEYS: dict[str, tuple] = {
               "_div_score_cache", "_fragility_cache", "_leverage_cache", "_pi_factor_tilt_cache",
               "_port_risk_cache", "_reduce_calls", "_risk_advisor_recs_cache",
               "_risk_pairs_cache", "_corr_unchecked_cache", "_concentration_recs_cache",
-              "_home_synth_cache"),
+              "_home_synth_cache",
+              # batch 1d: the 🔗 Risk Analysis leverage banner states the stopgap's decision from it
+              "_new_position_budget_cache"),
     "pi":    ("_corr_df_cache", "_pi_factor_tilt_cache"),
     "pa":    ("_acct_gate_cache", "_brief_news_flags_cache", "_div_recs_cache",
               "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache"),

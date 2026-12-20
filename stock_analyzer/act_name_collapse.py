@@ -12,7 +12,9 @@ all keep the risk-off item.
   collapse(active) -> {"active": [...], "collapsed": [...]}
 
 THE RULE: `cover` = `act_sell_cover.sell_cover_summary` of `active` minus its risk-off cards
-(a risk-off card is never a cover, owner Q2 2026-11-27). A risk-off card on T whose
+(a risk-off card is never a cover, owner Q2 2026-11-27: the other card is re-sized from the
+new book after the risk-off sale, so the risk-off card is folded into a same-name sale, never
+the reverse). A risk-off card on T whose
 `cover_state(cover_for(cover, T), its trim_shares)` is `covered` (an exit, a same-name sale
 of at least its shares, or a card that sizes no trade beside a same-name sale) is removed and
 the same-name item with the LARGEST own cover for T carries a `RIDER_KEY` line (an exit
@@ -42,8 +44,6 @@ RISK_OFF_NEWS_KEY = "risk_off_news_note"
 
 _RIDER_SALE = ("🛡️ Today's risk-off de-risk also names {t}; this sale sells at least as "
                "much, so it is one sale, not two.")
-_RIDER_ZERO = ("🛡️ Today's risk-off de-risk also names {t}; it sizes less than one share, so "
-               "this sale covers it: one sale, not two.")
 _RIDER_EXIT = ("🛡️ Today's risk-off de-risk also names {t}; this exit sells the whole "
                "position, so it is one sale, not two.")
 
@@ -80,14 +80,11 @@ def _host_index(items: list, ticker: str):
     return best
 
 
-def _rider(t: str, host_cov: dict, need) -> str:
+def _rider(t: str, host_cov: dict) -> str:
+    # A zero-share risk-off card no longer exists (batch 1d: `exit_advisor.split_subshare` takes
+    # it out of the Brief and says so), so there is no zero-share wording here.
     if host_cov.get("exit") is True:
         return _RIDER_EXIT.format(t=t)
-    if act_sell_cover.valid_need(need) == 0:
-        # trim_shares 0 means 25% of the held shares is under one share
-        # (exit_advisor.assess_risk_off_derisk floors it); a row whose share count can't be
-        # read has weight 0 and gets no risk-off card, so 0 is never "size unknown".
-        return _RIDER_ZERO.format(t=t)
     return _RIDER_SALE.format(t=t)
 
 
@@ -123,7 +120,7 @@ def collapse(active) -> dict:
             continue                               # no same-name sale to carry it: keep
         h_idx, h_cov = host
         drop.add(idx)
-        slot = hosts.setdefault(h_idx, {"rider": _rider(t, h_cov, it.get("trim_shares")),
+        slot = hosts.setdefault(h_idx, {"rider": _rider(t, h_cov),
                                         "news": ""})
         note = _news_note(it)
         h_item = active[h_idx]

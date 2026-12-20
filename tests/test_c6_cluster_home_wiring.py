@@ -155,7 +155,8 @@ def test_the_old_trim_sentence_is_gone_from_the_correlation_clusters_tab():
     _, src = _app()
     assert "trimming within your biggest cluster" not in src
     assert "To reduce clustered co-movement risk" not in src
-    assert "this is awareness only." in src
+    assert "No group decision: the app has no cap on correlated groups yet." in src
+    assert "this is awareness only." not in src
 
 
 def test_cluster_watch_is_imported_in_app_py():

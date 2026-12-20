@@ -103,6 +103,7 @@ from stock_analyzer import login_throttle   # N1 C3: login failures counted per 
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import cluster_watch   # N1 C6: the largest correlated group, read for the Home Notices line
+from stock_analyzer import leverage_decision_text   # batch 1d: the leverage stopgap's decision in words (Home caption, 🔗 Risk Analysis banner)
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
@@ -349,7 +350,7 @@ from stock_analyzer import entry_eligibility as _entry_elig
 from stock_analyzer import news_feed as _news_feed
 from stock_analyzer.sentiment_velocity import build_sentiment_dashboard
 from stock_analyzer.tax_advisor import (
-    build_tax_analysis, _build_open_lots, holding_period_status, wash_sale_risk,
+    build_tax_analysis, _build_open_lots, wash_sale_risk,
     harvest_outcomes_summary,
 )
 from stock_analyzer import tax_report as _tax_report
@@ -2700,38 +2701,6 @@ def _prior_trades_figure(hist: dict, px_df, series: list):
         _ann.font.size = 11
         _ann.font.color = "#9ca3af"
     return fig
-
-
-def _tax_exit_note_html(ticker: str | None) -> str:
-    """Concept F: amber holding-period note for an EXIT/TRIM card when the
-    position is within TAX_LONGTERM_WINDOW_DAYS of long-term-gains eligibility.
-
-    Awareness-only — this NEVER gates, suppresses, sizes, or reorders a
-    recommendation; the investment signal on the card is unchanged. Returns ""
-    when not applicable (no ticker, no open lots, already long-term, or beyond
-    the window) so a caller can concatenate it unconditionally. Reads only the
-    trade journal already in session state — no API calls.
-    """
-    if not ticker:
-        return ""
-    try:
-        from stock_analyzer.constants import TAX_RATE_SHORT_TERM as _TRS, TAX_RATE_LONG_TERM as _TRL
-        _hp = holding_period_status(ticker, st.session_state.get("trades_df"))
-        if not _hp or not _hp.get("near_ltcg"):
-            return ""
-        _n  = int(_hp["days_to_ltcg"])
-        _pp = int(round((_TRS - _TRL) * 100))
-        return (
-            f"<div style='color:#fbbf24;font-size:0.78em;margin-top:6px;"
-            f"border-left:2px solid #f59e0b;padding-left:8px'>"
-            f"🧾 <b>Tax note:</b> becomes long-term-gains eligible in "
-            f"{_n} day{'s' if _n != 1 else ''}. If you'd be selling at a gain, "
-            f"waiting until then can cut the tax rate on this position "
-            f"(≈{_pp}pp). Context only — the recommendation above is unchanged."
-            f"</div>"
-        )
-    except Exception:
-        return ""
 
 
 def _coord_cache_state(key: str) -> str:
@@ -9125,7 +9094,7 @@ if page == "🏠 Home":
     # memo signature below and passed to BOTH Brief builds (a trend flip, or a failed read
     # that later succeeds, rebuilds the Brief: Grow Today's entry hold depends on it).
     _brief_trend_state = _trend_state_now()
-    _SYNTH_SCHEMA_VER = 69  # bumped: ReportDayAhead: a Brief earnings card for a name reporting a session or more ahead carries report_window / report_phrase / report_state (OPEN on the last session before the report, MAYBE or CLOSED after it) and an OPEN / MAYBE one is medium priority, so a Brief memoised before it would keep the old "before the report" card text and priority (#25 Q3); was 68: #25: Brief earnings actions gained report_window / report_phrase / report_state / report_conditional; was 67: the macro cards' Affected text and the pre-event trim's cover sentences carry the pieces (_affected_dropped, _macro_why_base / _macro_skipped / _macro_beside / _macro_all_covered) the Act Today view re-reads when a stop breach recovers live, the beta card and its history row pick by weight x (beta - book beta) and drop a trim whose shown drop is 0.00, and the risk-off trim text states the percentage its share count delivers, so a Brief memoised before it would keep the old macro wording, the old beta pick and the old trim text (B2 C2, MacroAff leg 2, BetaTrimNearBookNoop, RiskOffTrimPctVsShares); was 66: the Brief's critical-news Act card states the stop in force (no tighter-stop advice) and carries the name's early-deterioration Watch (det_watch, in its trigger), a deterioration Watch carries a same-name negative headline as det_news_* instead of hiding it, and a name with a fired pre-mortem card is not told to hold, so a Brief memoised before it would keep the old card text and the hidden Watch (B2 C1, CriticalNewsHidesDetWatch, DetWatchSilencesNews, NewsWatchStopAdvice, PremortemNewsHoldWording); was 65: a watch-the-close stop no longer covers or nets another trim (risk-off, macro, sector-cap, Tune-up and Review earnings-week / weak-large trims are built on it), and a recovered conditional stop restores only the awareness cards it hid, so a Brief memoised before it would keep the old cover map and its breach alternates (B1 C3a, StopIntradayHidesExit); was 64: a watch-the-close stop (below the stop only on today's live price, the last close above it) folds into a same-name definite sell card (deterioration EXIT, Sell or deterioration TRIM), which carries stop_watch and the rider in its trigger, and the stop card is dropped, so a Brief memoised before it would keep the stop card owning the name (B1 C2, StopIntradayHidesExit); was 63: the Brief Review list may carry the at-risk Awareness WATCH (a name within the at-risk gap whose stop-tightening card is suppressed) and sell_inputs carries macro_unread (the macro-event calendar couldn't be read), so a Brief memoised before it would serve neither the item nor the sell-check notice (R7 C1, AtRiskBriefSilent, MacroTrimUnread); was 62: the Brief result carries exit_sighting_inputs (what the build saw of every held name, stamped with the build clock), so a Brief memoised before it would be served without the key and record no tier sightings until its next rebuild (R6 C2, ExitSignalFlicker); was 61: Brief Exit and Watch items carry rel_strength None when relative strength could not be measured (the benchmark was unreadable or the name has too few closes), so a Brief memoised before it would print "+0.0pp" (R6 C1, ExitSignalsDepthOnlyRs); was 60: a breached stop alert carries gap and stop, so the render-time retime (BreachTimingMemoAfterClose) can rebuild its line; an alert list memoised before it would keep its build-clock wording; was 59: stop-breach Act items carry breach_timing and stop alerts carry timing, and a breach's action / directive / trigger depend on the session phase and the cause (StopBreachNextOpenInSession), so a Brief or alert list memoised before it would keep "sell at the next open" text; was 58: a weak-large or earnings-week TRIM_TO_TARGET action carries landing_weight (where the floored whole-share trim actually lands), so a Brief memoised before it would print the target as the landing (R4 C8, WeakTrimTargetPct); was 57: a folded Act card carries earnings_rider (the dropped earnings-week card's Trigger and rating-change line) and a deterioration trim carries directive_folded (its directive without the size clause, used once a larger trim grows the card), and the Q7 floor's trim_dollars is None at a Price of 0, so a Brief memoised before it would lose the rider and keep two sizes on one card (R4 C7, EarnCardDroppedUnderCover, BriefSkipSizeBlindTidy); was 56: a Brief item that took a negative-news fold carries news_fold_note (decision_bucket.NEWS_FOLD_NOTE_KEY), so the Act Today view can carry the note onto a same-name sale when a risk-off card folds into it; a Brief memoised before it would lose the note (R4 C3, ActCountTwoCardsOneSale); was 55: the Brief result carries sell_inputs (the four sell inputs Home read: manual_stops_unread, stopless, unpriced, spy_6mo_stale) and premortem_unread, and the memo signature carries whether the manual stops were readable, the stopless holdings and the 6-month S&P 500 last bar, so a Brief memoised before a failed manual-stops read, a holding losing its stop or a stale S&P 500 bar is not served without its disclosure (sell-inputs notice, C3; (1b) SellInputsNotice); was 54: the Brief result carries benchmark_stale (the VIX / S&P 500 legs whose last bar was older than the previous trading session) and risk_off_armed (whether the de-risk check produced trims), and the memo signature carries the effective regime read plus that list, so a stale clear leg (dropped, read as unread) is not served over a fresh-data build (sell-check 3C C8, BenchmarkBarAge); was 53: the Brief result carries risk_off_unranked (the "not ranked for today's de-risk trim" caption text for held names whose beta is unmeasured while the de-risk check is armed, or None) (sell-check 3C C5, YoungUnprotected); was 52: the Brief result carries deterioration_basis ("full" / "depth_only") and the memo signature carries it, so a Brief built on a failed S&P 500 read is not served over a full-check build (sell-check 3C C4b, DetSpyFail-Home); was 51: the memo bundle carries _concentration_recs (the sector and single-name size-limit cards built without the risk metrics) and the Brief result carries tuneup_unchecked_note (sell-check 3C C2b, ConcTrimsRiskNone); was 50: Grow Today carries trend_held_pick_cards / trend_held_add_cards (the trend-held picks and adds minus sizing, for the greyed held cards; [] on every other path) (round (b) C3, TrendHeldCardsGreyed); was 49: Grow Today's entry_hold also holds from the session close on (a tone_not_today hold, phase after_close, the clears naming the next session), every tone_not_today / macro_unread / trades_unread hold carries a phase, an unread hold may merge a time hold's clears, the trend clause on an after-close day is the no-forecast variant, and the memo signature carries the session phase (round (b) C1, AfterCloseNoHold, HomeToneAfterClose); was 48: Grow Today may be held by the S&P 500 trend (entry_hold check trend / trend_unread, the would-be picks and adds move to trend_held_picks / trend_held_adds / trend_held_other, and trend_hold / trend_read are always present), an add is held as corr_unread when a correlation map the app built came back None, and the memo signature carries the trend state (entry-holds Batch A1: G-37g, CorrNoneProceeds); was 47: a deterioration EXIT outranks a composite Sell on one name (the EXIT card carries sell_also and the Sell reason), the Brief result carries split_withheld and its builds withhold the deterioration signals of a name Home's split detector flags, and the held bundles carry peak_basis so a card on a fallback peak says so (sell-cards Batch 3: DetExitUnderSell, SplitFlagApp, LadderPeakJournal); was 46: the sector Hard Cap card's trim is sized on a cash basis (trim_target_dollar / trim_target_pp are the amount that brings the sector to the warn level even if the proceeds stay as cash) and its flag carries sector_value and trim_basis (SectorTrimCashDenom); was 45: Grow Today carries earnings_unknown_picks and holds a pick or add whose next earnings date can't be confirmed (a Yahoo date that has passed with no FMP confirmation, a failed read, or a saved copy), and a held name with an unconfirmed date may carry an earnings_unconfirmed Review caption on the Brief (buy-check C3b, StaleEarningsDate); was 44: Grow Today entry_hold may be trades_unread (the trade journal couldn't be read) and the Brief reads the strict journal, whose readability joins the memo signature (buy-check C5-B, SoldTodayLeak); was 43: Grow Today carries fit_unpriced_picks and holds a pick or add whose sector a holding that couldn't be priced understates, and the memo signature carries the unpriced-holdings map (buy-check C5 A1 + A2, partial-book hold); was 42: the risk-off trim skips only full exits (risk_off_pool.full_exit_names), a kept risk-off card carries a same-name beside line and trim_shares, and a same-name non-news Watch carries covered_by (brief-consolidation C2, RiskOffTrimShift; H6 reversed); was 41: the macro pre-event trim skips a name only when its own Act Today sale covers the trim, its why names the skipped names / a smaller or unsized same-name sell, and the macro Affected list counts only real sales (brief-consolidation C3, MacroTrimDefer); was 40: a sector Hard Cap card is its own Act Today card beside a same-name stop breach / Sell / deterioration / critical-news card (never merged as risk_flags), and its flag carries sector / sector_members (brief-consolidation C1, SectorCapCardMerged; F-22a reversed by the owner); was 39: the synth signature carries the per-leg regime read, since the Brief's risk_off_unchecked (regime_unread / both_unread) depends on which of the SPY-trend and VIX legs were read (sell-check-unread C6, RegimeOneLegMeasured); was 38: Grow Today entry_hold may now be macro_unread (the macro calendar couldn't be read) and the bundle's _macro_events may be None (buy-check C4m, G-07 / G-34); was 37: Grow Today carries entry_hold (None, or the strings of a hold) and holds every pick, ETF pick and add when the market move can't be read or isn't today's session; a bear message names the session (buy-check C4b, G-34 / G-23); was 36: new Grow Today picks carry atr, the ATR their stop was built from (IntradayBelowStop, beta-gate C4); was 35: Grow Today carries scan_hold and sizes no pick off a saved scan that isn't today's post-open scan (ScanCacheAnyAge, beta-gate C3); was 34: Grow Today carries beta_blocked_picks / beta_unknown_picks / beta_blocked_adds and holds a high-beta buy on a high-beta book (G-06, beta-gate C2); was 33: the Tune-up beta card carries subject / trim_shares and beta / Sharpe cards are settled on Home against the Act Today view, not filtered at build (BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim (profit-lock, earnings-week, weak-large, the deterioration floor under a Sell) folds into the Act Today card's min_trim, which now carries reason_key (BriefSkipSizeBlind); was 31: the Brief result carries breach_alternates and act_today_view restores a recovered breach's suppressed per-name cards (BriefBreachRestore); was 30: single-name Tune-up cards carry subject / trim_shares, the Act deterioration trim carries trim_shares, and a Tune-up deferral to an Act Today sell is size-aware (DeferSizeBlind); was 29: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: the Brief result carries risk_off_unchecked (RiskOffUnchecked, RiskListwiseYoung C4); was 27: port_risk carries "coverage" and the book risk series leaves young holdings out (RiskListwiseYoung C2); was 26: a same-name DETERIORATION_WATCH beside a Brief Act trim carries covered_by (U6 sibling); was 25: the Brief Review list keeps one Act trim per name (U6: losers become covered_by Watch / stop-only cards, brief_trim_merge); was 24: the Brief result carries portfolio_tuneup_deferred and a single-name Tune-up card may carry earnings_note (EW C3); was 23: Signals trim actions carry floor_pct / earnings_note and in-window trims fire at any P&L (EW C2); was 22: the memo signature carries the cash and positions-snapshot stamps (U7 C3: the Brief's sizes depend on the lower of the journal and Robinhood net capital); was 21: held-position stop (finding #26 C3) replaces the old ATR / ratchet stop engine and the memo signature carries held_sig; was 20: Signals trim actions carry target_weight / basis / earnings_days (earnings-week trim unification); was 19: Grow Today carries room_blocked_adds and room-capped add sizing (S-D C1, G-31); was 18: Grow Today carries entry_held_adds / card_blocked_adds and per-add review_news_note / entry checks (shared-entry chunk 7); was 17: bundle also carries _brief_news_rescore_status (held-news coverage chunk 1) so the "news filter couldn't check N" caption describes the list the Brief actually used; was 16: Home's Grow Today now renders overflow_picks/flat_day_held/unevaluated_leads/adds_paused and no longer the retired buy_candidates list (grow-today-owns-buys P3); was 15: div_recs may now carry PAIR_RISK_WITHHELD recs (audit A-H2) in place of a PAIR_RISK on a thin sample; was 14: bundle also carries _rag_record_label (the RECORD-grade sibling the weekly thesis persists, distinct from the screen-only _rag_label)
+    _SYNTH_SCHEMA_VER = 70  # bumped: batch 1d: the risk-off card is the trim only and a name whose 25% trim is under one whole share gets no card but a `risk_off_subshare` caption, so a Brief memoised before it would keep a stop-alternative directive and a zero-share card; was 69: ReportDayAhead: a Brief earnings card for a name reporting a session or more ahead carries report_window / report_phrase / report_state (OPEN on the last session before the report, MAYBE or CLOSED after it) and an OPEN / MAYBE one is medium priority, so a Brief memoised before it would keep the old "before the report" card text and priority (#25 Q3); was 68: #25: Brief earnings actions gained report_window / report_phrase / report_state / report_conditional; was 67: the macro cards' Affected text and the pre-event trim's cover sentences carry the pieces (_affected_dropped, _macro_why_base / _macro_skipped / _macro_beside / _macro_all_covered) the Act Today view re-reads when a stop breach recovers live, the beta card and its history row pick by weight x (beta - book beta) and drop a trim whose shown drop is 0.00, and the risk-off trim text states the percentage its share count delivers, so a Brief memoised before it would keep the old macro wording, the old beta pick and the old trim text (B2 C2, MacroAff leg 2, BetaTrimNearBookNoop, RiskOffTrimPctVsShares); was 66: the Brief's critical-news Act card states the stop in force (no tighter-stop advice) and carries the name's early-deterioration Watch (det_watch, in its trigger), a deterioration Watch carries a same-name negative headline as det_news_* instead of hiding it, and a name with a fired pre-mortem card is not told to hold, so a Brief memoised before it would keep the old card text and the hidden Watch (B2 C1, CriticalNewsHidesDetWatch, DetWatchSilencesNews, NewsWatchStopAdvice, PremortemNewsHoldWording); was 65: a watch-the-close stop no longer covers or nets another trim (risk-off, macro, sector-cap, Tune-up and Review earnings-week / weak-large trims are built on it), and a recovered conditional stop restores only the awareness cards it hid, so a Brief memoised before it would keep the old cover map and its breach alternates (B1 C3a, StopIntradayHidesExit); was 64: a watch-the-close stop (below the stop only on today's live price, the last close above it) folds into a same-name definite sell card (deterioration EXIT, Sell or deterioration TRIM), which carries stop_watch and the rider in its trigger, and the stop card is dropped, so a Brief memoised before it would keep the stop card owning the name (B1 C2, StopIntradayHidesExit); was 63: the Brief Review list may carry the at-risk Awareness WATCH (a name within the at-risk gap whose stop-tightening card is suppressed) and sell_inputs carries macro_unread (the macro-event calendar couldn't be read), so a Brief memoised before it would serve neither the item nor the sell-check notice (R7 C1, AtRiskBriefSilent, MacroTrimUnread); was 62: the Brief result carries exit_sighting_inputs (what the build saw of every held name, stamped with the build clock), so a Brief memoised before it would be served without the key and record no tier sightings until its next rebuild (R6 C2, ExitSignalFlicker); was 61: Brief Exit and Watch items carry rel_strength None when relative strength could not be measured (the benchmark was unreadable or the name has too few closes), so a Brief memoised before it would print "+0.0pp" (R6 C1, ExitSignalsDepthOnlyRs); was 60: a breached stop alert carries gap and stop, so the render-time retime (BreachTimingMemoAfterClose) can rebuild its line; an alert list memoised before it would keep its build-clock wording; was 59: stop-breach Act items carry breach_timing and stop alerts carry timing, and a breach's action / directive / trigger depend on the session phase and the cause (StopBreachNextOpenInSession), so a Brief or alert list memoised before it would keep "sell at the next open" text; was 58: a weak-large or earnings-week TRIM_TO_TARGET action carries landing_weight (where the floored whole-share trim actually lands), so a Brief memoised before it would print the target as the landing (R4 C8, WeakTrimTargetPct); was 57: a folded Act card carries earnings_rider (the dropped earnings-week card's Trigger and rating-change line) and a deterioration trim carries directive_folded (its directive without the size clause, used once a larger trim grows the card), and the Q7 floor's trim_dollars is None at a Price of 0, so a Brief memoised before it would lose the rider and keep two sizes on one card (R4 C7, EarnCardDroppedUnderCover, BriefSkipSizeBlindTidy); was 56: a Brief item that took a negative-news fold carries news_fold_note (decision_bucket.NEWS_FOLD_NOTE_KEY), so the Act Today view can carry the note onto a same-name sale when a risk-off card folds into it; a Brief memoised before it would lose the note (R4 C3, ActCountTwoCardsOneSale); was 55: the Brief result carries sell_inputs (the four sell inputs Home read: manual_stops_unread, stopless, unpriced, spy_6mo_stale) and premortem_unread, and the memo signature carries whether the manual stops were readable, the stopless holdings and the 6-month S&P 500 last bar, so a Brief memoised before a failed manual-stops read, a holding losing its stop or a stale S&P 500 bar is not served without its disclosure (sell-inputs notice, C3; (1b) SellInputsNotice); was 54: the Brief result carries benchmark_stale (the VIX / S&P 500 legs whose last bar was older than the previous trading session) and risk_off_armed (whether the de-risk check produced trims), and the memo signature carries the effective regime read plus that list, so a stale clear leg (dropped, read as unread) is not served over a fresh-data build (sell-check 3C C8, BenchmarkBarAge); was 53: the Brief result carries risk_off_unranked (the "not ranked for today's de-risk trim" caption text for held names whose beta is unmeasured while the de-risk check is armed, or None) (sell-check 3C C5, YoungUnprotected); was 52: the Brief result carries deterioration_basis ("full" / "depth_only") and the memo signature carries it, so a Brief built on a failed S&P 500 read is not served over a full-check build (sell-check 3C C4b, DetSpyFail-Home); was 51: the memo bundle carries _concentration_recs (the sector and single-name size-limit cards built without the risk metrics) and the Brief result carries tuneup_unchecked_note (sell-check 3C C2b, ConcTrimsRiskNone); was 50: Grow Today carries trend_held_pick_cards / trend_held_add_cards (the trend-held picks and adds minus sizing, for the greyed held cards; [] on every other path) (round (b) C3, TrendHeldCardsGreyed); was 49: Grow Today's entry_hold also holds from the session close on (a tone_not_today hold, phase after_close, the clears naming the next session), every tone_not_today / macro_unread / trades_unread hold carries a phase, an unread hold may merge a time hold's clears, the trend clause on an after-close day is the no-forecast variant, and the memo signature carries the session phase (round (b) C1, AfterCloseNoHold, HomeToneAfterClose); was 48: Grow Today may be held by the S&P 500 trend (entry_hold check trend / trend_unread, the would-be picks and adds move to trend_held_picks / trend_held_adds / trend_held_other, and trend_hold / trend_read are always present), an add is held as corr_unread when a correlation map the app built came back None, and the memo signature carries the trend state (entry-holds Batch A1: G-37g, CorrNoneProceeds); was 47: a deterioration EXIT outranks a composite Sell on one name (the EXIT card carries sell_also and the Sell reason), the Brief result carries split_withheld and its builds withhold the deterioration signals of a name Home's split detector flags, and the held bundles carry peak_basis so a card on a fallback peak says so (sell-cards Batch 3: DetExitUnderSell, SplitFlagApp, LadderPeakJournal); was 46: the sector Hard Cap card's trim is sized on a cash basis (trim_target_dollar / trim_target_pp are the amount that brings the sector to the warn level even if the proceeds stay as cash) and its flag carries sector_value and trim_basis (SectorTrimCashDenom); was 45: Grow Today carries earnings_unknown_picks and holds a pick or add whose next earnings date can't be confirmed (a Yahoo date that has passed with no FMP confirmation, a failed read, or a saved copy), and a held name with an unconfirmed date may carry an earnings_unconfirmed Review caption on the Brief (buy-check C3b, StaleEarningsDate); was 44: Grow Today entry_hold may be trades_unread (the trade journal couldn't be read) and the Brief reads the strict journal, whose readability joins the memo signature (buy-check C5-B, SoldTodayLeak); was 43: Grow Today carries fit_unpriced_picks and holds a pick or add whose sector a holding that couldn't be priced understates, and the memo signature carries the unpriced-holdings map (buy-check C5 A1 + A2, partial-book hold); was 42: the risk-off trim skips only full exits (risk_off_pool.full_exit_names), a kept risk-off card carries a same-name beside line and trim_shares, and a same-name non-news Watch carries covered_by (brief-consolidation C2, RiskOffTrimShift; H6 reversed); was 41: the macro pre-event trim skips a name only when its own Act Today sale covers the trim, its why names the skipped names / a smaller or unsized same-name sell, and the macro Affected list counts only real sales (brief-consolidation C3, MacroTrimDefer); was 40: a sector Hard Cap card is its own Act Today card beside a same-name stop breach / Sell / deterioration / critical-news card (never merged as risk_flags), and its flag carries sector / sector_members (brief-consolidation C1, SectorCapCardMerged; F-22a reversed by the owner); was 39: the synth signature carries the per-leg regime read, since the Brief's risk_off_unchecked (regime_unread / both_unread) depends on which of the SPY-trend and VIX legs were read (sell-check-unread C6, RegimeOneLegMeasured); was 38: Grow Today entry_hold may now be macro_unread (the macro calendar couldn't be read) and the bundle's _macro_events may be None (buy-check C4m, G-07 / G-34); was 37: Grow Today carries entry_hold (None, or the strings of a hold) and holds every pick, ETF pick and add when the market move can't be read or isn't today's session; a bear message names the session (buy-check C4b, G-34 / G-23); was 36: new Grow Today picks carry atr, the ATR their stop was built from (IntradayBelowStop, beta-gate C4); was 35: Grow Today carries scan_hold and sizes no pick off a saved scan that isn't today's post-open scan (ScanCacheAnyAge, beta-gate C3); was 34: Grow Today carries beta_blocked_picks / beta_unknown_picks / beta_blocked_adds and holds a high-beta buy on a high-beta book (G-06, beta-gate C2); was 33: the Tune-up beta card carries subject / trim_shares and beta / Sharpe cards are settled on Home against the Act Today view, not filtered at build (BriefSkipSizeBlind B-C3); was 32: a larger same-name Review trim (profit-lock, earnings-week, weak-large, the deterioration floor under a Sell) folds into the Act Today card's min_trim, which now carries reason_key (BriefSkipSizeBlind); was 31: the Brief result carries breach_alternates and act_today_view restores a recovered breach's suppressed per-name cards (BriefBreachRestore); was 30: single-name Tune-up cards carry subject / trim_shares, the Act deterioration trim carries trim_shares, and a Tune-up deferral to an Act Today sell is size-aware (DeferSizeBlind); was 29: correlation coverage carries left_out / n_obs_max and the matrix leaves young holdings out (CorrYoung); was 28: the Brief result carries risk_off_unchecked (RiskOffUnchecked, RiskListwiseYoung C4); was 27: port_risk carries "coverage" and the book risk series leaves young holdings out (RiskListwiseYoung C2); was 26: a same-name DETERIORATION_WATCH beside a Brief Act trim carries covered_by (U6 sibling); was 25: the Brief Review list keeps one Act trim per name (U6: losers become covered_by Watch / stop-only cards, brief_trim_merge); was 24: the Brief result carries portfolio_tuneup_deferred and a single-name Tune-up card may carry earnings_note (EW C3); was 23: Signals trim actions carry floor_pct / earnings_note and in-window trims fire at any P&L (EW C2); was 22: the memo signature carries the cash and positions-snapshot stamps (U7 C3: the Brief's sizes depend on the lower of the journal and Robinhood net capital); was 21: held-position stop (finding #26 C3) replaces the old ATR / ratchet stop engine and the memo signature carries held_sig; was 20: Signals trim actions carry target_weight / basis / earnings_days (earnings-week trim unification); was 19: Grow Today carries room_blocked_adds and room-capped add sizing (S-D C1, G-31); was 18: Grow Today carries entry_held_adds / card_blocked_adds and per-add review_news_note / entry checks (shared-entry chunk 7); was 17: bundle also carries _brief_news_rescore_status (held-news coverage chunk 1) so the "news filter couldn't check N" caption describes the list the Brief actually used; was 16: Home's Grow Today now renders overflow_picks/flat_day_held/unevaluated_leads/adds_paused and no longer the retired buy_candidates list (grow-today-owns-buys P3); was 15: div_recs may now carry PAIR_RISK_WITHHELD recs (audit A-H2) in place of a PAIR_RISK on a thin sample; was 14: bundle also carries _rag_record_label (the RECORD-grade sibling the weekly thesis persists, distinct from the screen-only _rag_label)
     # C6 review (blocking): _cached_spy raises on a failed Yahoo read (st.cache_data
     # doesn't cache exceptions), so it is guarded here; a failed fetch reads as an
     # unread trend leg in the signature instead of crashing every Home run.
@@ -11053,9 +11022,10 @@ if page == "🏠 Home":
     _c8.metric(f"Worst: {worst_row['Ticker']}",
                _m(_signed_usd(worst_row['P&L ($)'], 0)), f"{worst_row['P&L (%)']:+.1f}%", delta_color="normal")
 
-    # Leverage caption — awareness only, never a gate (option (c) was parked
-    # 2026-08-25; this is surfacing only). Reads the cache published earlier this
-    # render; stale debit is worse than no claim, so suppress on stale too.
+    # Leverage caption (option (c) was parked 2026-08-25). Reads the cache published earlier
+    # this render; stale debit is worse than no claim, so suppress on stale too. Batch 1d: it
+    # also states the leverage stopgap's decision on new-position sizes today
+    # (`leverage_decision_text`, from the budget cache), never "awareness only".
     _lev_h = st.session_state.get("_leverage_cache")
     if _lev_h is not None and _lev_h.get("levered") and not _lev_h.get("stale"):
         _home_notice("leverage", "caption")
@@ -11069,10 +11039,15 @@ if page == "🏠 Home":
         # shipped without it, which is the sibling-regression class again.
         _lev_debit = _m(f"\\${_lev_h['margin_debit']:,.0f}")
         _lev_net   = _m(f"\\${_lev_h['net_capital']:,.0f}")
+        # The decision text carries no `$` (the module emits none); escaped anyway so a future
+        # edit can't turn it into a LaTeX run (st.caption renders `$...$`).
+        _lev_decision = leverage_decision_text.decision_text(
+            _get_or_offline(st.session_state, "_new_position_budget_cache"),
+            _today_et().isoformat()).replace("$", "\\$")
         with _alert_ph_leverage.container():
             st.caption(
                 f"📐 Leveraged {_lev_h['ratio']:.2f}× — {_lev_debit} of margin debit against "
-                f"{_lev_net} of capital. Awareness only; this never changes a recommendation."
+                f"{_lev_net} of capital. {_lev_decision}"
             )
 
     # N1 C6: the largest correlated group, one awareness line on EVERY Home render
@@ -15103,15 +15078,6 @@ if page == "🏠 Home":
                     f"{_safe_html(_home_unpriced_sell_note)}</div>"
                 )
 
-            # Concept F: tax holding-period note on exit-direction cards only
-            # (a sale is contemplated). Awareness-only, never gates.
-            _db_exit_dir = any(
-                _k in (str(_db_item.get("action", "")) + " " + str(_db_directive)).upper()
-                for _k in ("EXIT", "TRIM", "REDUCE")
-            )
-            if _db_ticker and _db_exit_dir:
-                _body += _tax_exit_note_html(_db_ticker)
-
             st.markdown(
                 f"<div style='background:{_db_bg};border-left:3px solid {_db_border};"
                 f"border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
@@ -15938,18 +15904,6 @@ if page == "🏠 Home":
                         + "</span>"
                     )
 
-            # Concept F subject: a PROTECTIVE_TRIM card carries ticker=None with
-            # its real subject (the weakest sector holding) in action.trim_ticker,
-            # so the tax note must resolve that, not the None headline ticker.
-            _tax_subject = _db_ticker
-            try:
-                if not _tax_subject and str(_action.get("type")) in (
-                    "TRIM_TO_TARGET", "TRIM_AND_TIGHTEN", "PROTECTIVE_TRIM"
-                ):
-                    _tax_subject = str(_action.get("trim_ticker") or "").upper() or None
-            except Exception:
-                _tax_subject = _db_ticker
-
             st.markdown(
                 f"<div style='background:{_db_bg};border-left:3px solid {_db_border};"
                 f"border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
@@ -15964,11 +15918,6 @@ if page == "🏠 Home":
                    f"<b>Why:</b> {_md_bold(_why)}</div>" if _why else "")
                 + (f"<div style='color:#a8a29e;font-size:0.78em;margin-top:2px'>"
                    f"<b>Trigger:</b> {_md_bold(_trigger)}</div>" if _trigger else "")
-                # Concept F: tax holding-period note (Review Before Close is an
-                # exit-direction card). Awareness-only, never gates. Resolve the
-                # subject via _tax_subject so PROTECTIVE_TRIM cards (ticker=None,
-                # real subject in action.trim_ticker) still get the note.
-                + _tax_exit_note_html(_tax_subject)
                 + f"</div>",
                 unsafe_allow_html=True,
             )
@@ -16236,6 +16185,12 @@ if page == "🏠 Home":
         _ro_unr = _get_or_offline(_daily_brief, "risk_off_unranked")
         if isinstance(_ro_unr, str) and _ro_unr:
             st.caption("🛡️ " + _ro_unr)
+        # Batch 1d (RiskOffEitherOr): the risk-off card is the trim only, so a top-beta name
+        # whose 25% is under one whole share gets no card. The Brief words why (exit_advisor);
+        # plain text, so st.caption. A caption, never a card: the Act count is unchanged.
+        _ro_sub = _get_or_offline(_daily_brief, "risk_off_subshare")
+        if isinstance(_ro_sub, str) and _ro_sub:
+            st.caption("🛡️ " + _ro_sub)
         # The offline branch MUST be checked before "not _active_act_bucket" —
         # act_today_view() returns an empty active list when offline (never a
         # fabricated one), so without this ordering a crashed Brief build would
@@ -21818,18 +21773,18 @@ elif page == "🔗 Risk Analysis":
 
     with _ra_tab_dash:
 
-        # ── Leverage / margin AWARENESS (text-only — NEVER gates) ──────────────
-        # Concentration gates are equity-basis (2026-07-09 policy); leverage risk
-        # lives HERE as monitoring, not a suppression, so a transient margin
-        # balance can't force a trim. Renders only when the seeded cash shows a
-        # real, fresh margin debit (see _leverage_cache). "$" escaped as "\$" —
-        # Streamlit renders a $…$ pair as LaTeX.
+        # ── Leverage / margin line (text only) ─────────────────────────────────
+        # Concentration gates are equity-basis (2026-07-09 policy), so a transient margin
+        # balance can't force a trim; the one leverage rule is the 3.0× new-position-size
+        # stopgap, and this banner states its decision (batch 1d, `leverage_decision_text`).
+        # Renders only when the seeded cash shows a real, fresh margin debit (see
+        # _leverage_cache). "$" escaped as "\$" — Streamlit renders a $…$ pair as LaTeX.
         _lev_c_raw = st.session_state.get("_leverage_cache")
         # book_safety() is the single tested classifier for "is this leverage
         # cache trustworthy" (None / stale / cash_seen=False all -> "unknown";
         # see memory project_leverage_cache_false_green) — reused here ONLY to
         # detect that unknown state, not for its drift/call-distance grading,
-        # which this awareness-only block doesn't need. broker_drift=None is
+        # which this block doesn't need. broker_drift=None is
         # deliberate: it keeps drift_state at "not_checked", so it can never
         # influence the level returned here.
         _lev_safety = summary_view.book_safety(
@@ -21881,13 +21836,20 @@ elif page == "🔗 Risk Analysis":
                             )
             except Exception:
                 _lv_line = ""
+            # Batch 1d: states the leverage stopgap's decision on new-position sizes (the Home
+            # budget cache, `leverage_decision_text`), read with get_or_offline; a missing or
+            # not-today cache reads "couldn't be checked" / "hasn't been built yet". `$` escaped:
+            # st.warning renders markdown.
+            _lv_decision = leverage_decision_text.decision_text(
+                _get_or_offline(st.session_state, "_new_position_budget_cache"),
+                _today_et().isoformat()).replace("$", "\\$")
             st.warning(
-                f"**Leverage — awareness only (not a gate).** You're carrying a "
+                f"**Leverage.** You're carrying a "
                 f"**{_m_dol(_lv_debit, md=True)} margin debit**: {_m_dol(_lv_eq, md=True)} of stock on "
                 f"**{_m_dol(_lv_nc, md=True)} of your own capital**"
                 + (f" (**{_lv_ratio:.1f}× leverage**)" if isinstance(_lv_ratio, (int, float)) else "")
-                + f".{_lv_line} Margin amplifies a drawdown against the capital you actually own — "
-                "worth monitoring. Concentration gates are judged on equity, so this never forces a trim.",
+                + f".{_lv_line} Margin amplifies a drawdown against the capital you actually own. "
+                f"{_lv_decision}",
                 icon="⚖️",
             )
         elif _lev_safety["level"] == "unknown":
@@ -24516,6 +24478,10 @@ elif page == "🔗 Risk Analysis":
             # ── Risk-off overlay ─────────────────────────────────────────────
             _fs_ro = _fs_out["risk_off"]
             _fs_ro_unknown = _fsim.risk_off_unknown_text(_fs_ro)
+            # Batch 1d: names the overlay would rank but whose trim sizes 0 whole shares (an older
+            # dict without the key reads as none). Said in BOTH the empty and the cards branch.
+            _fs_ro_sub = _fs_ro.get("subshare")
+            _fs_ro_sub_txt = exit_advisor.risk_off_subshare_text(_fs_ro_sub)
             if not _fs_ro["available"]:
                 st.caption(
                     "🛡️ Risk-off overlay: **unavailable** — no SPY history loaded this "
@@ -24540,13 +24506,23 @@ elif page == "🔗 Risk Analysis":
                     "and the overlay also gates on that, so whether it would arm "
                     "cannot be determined (not “it would not”)."
                 )
-            elif not _fs_ro["cards"]:
+            elif not _fs_ro["cards"] and not _fs_ro_sub:
                 st.caption(
                     "🛡️ Risk-off overlay: the regime leg trips ("
                     + "; ".join(_fs_ro["reasons"])
                     + ") but no additional name surfaces — either the book does not read "
                     "fragile, or every candidate already carries a flag above."
                 )
+            elif not _fs_ro["cards"]:
+                # Every candidate the overlay ranked sizes 0 whole shares: that, not a calm
+                # book or an earlier flag, is why nothing surfaces (the line below says which).
+                st.caption(
+                    "🛡️ Risk-off overlay: the regime leg trips ("
+                    + "; ".join(_fs_ro["reasons"])
+                    + ") but no name gets a trim card."
+                )
+                if _fs_ro_sub_txt:
+                    st.caption("🛡️ " + _fs_ro_sub_txt.replace("$", "\\$"))
             else:
                 st.markdown("##### 🛡️ Risk-off overlay would also surface")
                 st.caption(
@@ -24556,10 +24532,9 @@ elif page == "🔗 Risk Analysis":
                     "never double-counted."
                 )
                 # Deliberately NOT rendering the card's own `directive` string.
-                # It is written as a live imperative ("Trim ~25% (12 shares) of X
-                # — or tighten the stop to ~$118.40"), and its stop level is
-                # derived from the SHOCKED price, so printing it verbatim states
-                # an instruction with a dollar figure that is wrong for today.
+                # It is written as a live imperative ("Trim ≈25% (12 shares) of X."),
+                # and its share count is sized from the SHOCKED book, so printing
+                # it verbatim states an instruction with a count that is wrong for today.
                 # That is the line between diagnostic and directive, and this
                 # tab does not cross it. Facts only, past-conditional.
                 # Only fields the card actually carries — it has no `beta` key
@@ -24573,6 +24548,8 @@ elif page == "🔗 Risk Analysis":
                         + (f" ({_fs_w:.1f}% of the shocked book)"
                            if _fs_w is not None else "")
                     )
+                if _fs_ro_sub_txt:
+                    st.caption("🛡️ " + _fs_ro_sub_txt.replace("$", "\\$"))
 
             # ── Per-position detail ──────────────────────────────────────────
             with st.expander("Per-position replay", expanded=False):
@@ -24927,8 +24904,8 @@ elif page == "🧩 Intelligence":
 
                 st.caption(
                     "Holdings in the same cluster tend to move together, so the biggest "
-                    "cluster carries most of the shared swing. The app sets no limit on "
-                    "groups; this is awareness only."
+                    "cluster carries most of the shared swing. "
+                    "No group decision: the app has no cap on correlated groups yet."
                 )
                 for _pi_n in _pi_view["notes"]:
                     st.caption(_pi_n)   # partial: the left-out holding(s), named once
@@ -51059,11 +51036,11 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 
 **Where a low-score trim's cash can go (since 2026-11-30).** A trim of a large, low-scoring holding down to 8% may end with *"Reallocate to: …"*. It names only a 🏠 Grow Today pick or add that Grow Today actually sized today and whose entry R:R is at least 2:1 (the bar 📋 Watchlist and 📈 Analysis apply); any other Grow Today name is listed after *"Not listed:"* with the reason (no size today, R:R below 2:1, no upside to its target at today's price, or R:R couldn't be measured). When none qualifies the card says *"No reallocation target today: … Hold the cash."* (adding *"or see 📋 Watchlist"* when a name was left out for its R:R, since today's budget may still have room then; the Watchlist says itself if it can't size anything).
 
-**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief, 📡 Signals and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The 🔧 Tune-up, 🔗 Risk Analysis and the ⚖️ Rebalancer don't add a second sell on a name Act Today already sells when that sell is at least as big as their own; each says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), they keep their own trim and add a line: do the Act Today sale first; theirs is re-sized after it, not a second sale on top. The 🔧 Tune-up beta card ("Sell ≈N% of X", the sale that reaches the 1.3 beta target, at most 50%) and Sharpe card follow the same rule on 🏠 Home: a sell at least as large drops the beta card with a 🔧 line, a smaller one keeps it with a "do that sale first" note, and the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim, because it lets you tighten the stop instead of selling. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
+**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief, 📡 Signals and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The 🔧 Tune-up, 🔗 Risk Analysis and the ⚖️ Rebalancer don't add a second sell on a name Act Today already sells when that sell is at least as big as their own; each says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), they keep their own trim and add a line: do the Act Today sale first; theirs is re-sized after it, not a second sale on top. The 🔧 Tune-up beta card ("Sell ≈N% of X", the sale that reaches the 1.3 beta target, at most 50%) and Sharpe card follow the same rule on 🏠 Home: a sell at least as large drops the beta card with a 🔧 line, a smaller one keeps it with a "do that sale first" note, and the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
 
 **Position badges:** 🌱 Settling (recently opened — given room before routine nudges), 📈 Winning (meaningful unrealised gain), ⚠️ At Risk (close to its stop), ⛔ Exit (a stop card on a name Act Today already says to sell). A name gets one Act Today card: when an Act Today Sell or deterioration trim on a holding sells less than one of its Review trims (earnings week, a low score, a profit-lock) or, for a Sell, than the deterioration trim's 25% floor, the Act card carries the larger size as an "At minimum, …" line and says what it also covers; and when two Review trims would hit the same holding (earnings week, a low score, a profit-lock, a pre-event macro trim), the one that sells the most shares stays in Act Today, and the others move to Monitoring reading "covered by today's Act Today trim of X; no separate trade" (the Act card says what it also covers); an early-deterioration 👁️ Watch on that holding reads the same, keeping its Why and Trigger for the shares you keep. A raise-stop card shows only when the new stop is at least 1% of price above your current one. A **↔ Steady vs yesterday** chip means the signal is unchanged from yesterday — continuity, not a fresh call.
 
-**🧾 Tax note on exit cards:** when an Act Today **EXIT** or Review Before Close **TRIM** lands on a position that's within ~30 days of long-term-capital-gains eligibility, the card shows an amber note flagging how soon it turns long-term and that waiting can cut the tax rate *if* you'd be selling at a gain. It's **context only — the recommendation itself doesn't change**. Separately, logging a **SELL at a loss** within 30 days of a recent buy on the same ticker surfaces a **wash-sale** heads-up on the confirm step (the sale isn't blocked). The other way round, a **buy** of a name you sold at a loss in the last 30 days shows a **⚠️ Wash sale** caption on 🏠 Grow Today pick and add cards, 📋 Watchlist Ready to Enter cards, the 📈 Analysis buy plan (where a size is offered), the 🧾 Trade Journal BUY confirm and the pick emails: buying it moves that loss into the new shares' cost basis instead of counting it now, and the caption names the loss, the shares and the date the 30-day window runs through. A sale with no recorded price or cost is named as "result isn't recorded", never counted as a loss. It's **awareness only — the buy and its size don't change**; 🙈 Hide values drops the \\$ and share figures. For the full per-position picture, see the 💰 Tax Efficiency Advisor.
+Logging a **SELL at a loss** within 30 days of a recent buy on the same ticker surfaces a **wash-sale** heads-up on the confirm step (the sale isn't blocked). The other way round, a **buy** of a name you sold at a loss in the last 30 days shows a **⚠️ Wash sale** caption on 🏠 Grow Today pick and add cards, 📋 Watchlist Ready to Enter cards, the 📈 Analysis buy plan (where a size is offered), the 🧾 Trade Journal BUY confirm and the pick emails: buying it moves that loss into the new shares' cost basis instead of counting it now, and the caption names the loss, the shares and the date the 30-day window runs through. A sale with no recorded price or cost is named as "result isn't recorded", never counted as a loss. It's **awareness only — the buy and its size don't change**; 🙈 Hide values drops the \\$ and share figures. For the full per-position picture, see the 💰 Tax Efficiency Advisor.
 
 **Freshness:** the "📌 Built at HH:MM ET" chip auto-refreshes the Brief roughly every 30 minutes on its own during market hours — you don't need to click "Refresh Signals" just to keep it current. It re-checks whatever's already scanned rather than running a brand-new scan, so it won't pick up a stock that was never scanned in the first place (see *how the app finds candidates* below).
 """
@@ -51231,7 +51208,7 @@ It reads two things together: how far a name has fallen **from its highest point
 
 **If you averaged down:** when you add materially to a position, it re-measures the decline **from your add**, not from an old pre-add high — so doubling down won't trigger a false exit signal.
 
-**Two layers — idiosyncratic *and* market-wide:** the calls above flag a name weakening *on its own*. A second layer handles **broad market-wide down days** (when everything falls together): when the market is in a genuine **risk-off regime** — its long-term trend has broken (price below the 200-day line) *or* volatility has spiked (VIX ≥ 25) — **and** your book is fragile (carries outsized market exposure), it names the few highest-risk positions (your biggest beta drivers) and suggests a modest trim *or* a tighter stop. The trim is in whole shares and the card says what share of the position that really is (since 2026-12-14): 25% of 5 shares rounds down to 1 share, so it reads "Trim 1 share of X (≈20% of the position; a 25% trim rounds down to whole shares)", and a position too small for one whole share says "(under one whole share)". It deliberately waits for a *regime*, not a single red day, so it doesn't sell the dip. You can read this at a glance on the **🧭 Market-Risk Posture** dial (**🔗 Risk Analysis** page): it folds *how fragile your book is* together with *whether the market is risk-off* into one posture — ☀️ Steady → 🌥️ Watchful → ⚠️ Defensive → 🔴 Risk-off & fragile. It's a *posture read, not a forecast* (it never predicts a pullback's timing), and when both legs are elevated it simply points you back to the de-risk suggestions above. When the market reading is incomplete (VIX or the S&P 500 history missing, or older than the previous trading day while it reads calm) and neither reading shows risk-off, the dial shows **❔** on a grey gauge with a line saying what's missing: unknown, never calm.
+**Two layers — idiosyncratic *and* market-wide:** the calls above flag a name weakening *on its own*. A second layer handles **broad market-wide down days** (when everything falls together): when the market is in a genuine **risk-off regime** — its long-term trend has broken (price below the 200-day line) *or* volatility has spiked (VIX ≥ 25) — **and** your book is fragile (carries outsized market exposure), it names the few highest-risk positions (your biggest beta drivers) and gives each a modest trim, the trim only. The trim is in whole shares and the card says what share of the position that really is (since 2026-12-14): 25% of 5 shares rounds down to 1 share, so it reads "Trim 1 share of X (≈20% of the position; a 25% trim rounds down to whole shares)". A name where 25% of the position is under one whole share gets no card, and the next name does not take its place: a line under 🔴 Act Today says "Risk-off de-risk: no trim on X: 25% of the position is under one whole share." (an email that goes out for another reason carries the same line in its footer). It deliberately waits for a *regime*, not a single red day, so it doesn't sell the dip. You can read this at a glance on the **🧭 Market-Risk Posture** dial (**🔗 Risk Analysis** page): it folds *how fragile your book is* together with *whether the market is risk-off* into one posture — ☀️ Steady → 🌥️ Watchful → ⚠️ Defensive → 🔴 Risk-off & fragile. It's a *posture read, not a forecast* (it never predicts a pullback's timing), and when both legs are elevated it simply points you back to the de-risk suggestions above. When the market reading is incomplete (VIX or the S&P 500 history missing, or older than the previous trading day while it reads calm) and neither reading shows risk-off, the dial shows **❔** on a grey gauge with a line saying what's missing: unknown, never calm.
 
 **Every call is advisory — you decide and act; nothing is auto-sold.** If a name already has a hard stop breach or a full Sell signal, that takes precedence and you'll see *that* instead (one card per position, strongest call wins). Most risk is still managed at *entry* (position sizing + concentration caps), where it's cheapest to control.
 
@@ -51476,7 +51453,7 @@ Under the cash figures, a **🧪 Net capital check** line shows your net capital
 
 Once set, the page shows **Total Account Value** (equity + net cash), **Cash %**, and **true concentration** — each holding as a % of your *whole account*, not just your invested stocks (so a name looks as big as it really is relative to all your money).
 
-**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately as awareness (never a gate):** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner — pure awareness, never a gate; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension is something you **monitor**, not something that forces a trim. **Groups that move together aren't capped either:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the largest group of your holdings whose prices move closely together, their combined weight and the shortest price history among them. It is awareness only; when it can't measure, it says so rather than claiming no group exists.
+**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and above 3.0× account leverage it holds new-position sizes:** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner each say whether new-position sizes are held today: above 3.0× (the stopgap, measured on the budget's own basis, which the line names) every new-position size is held and the BUY call still shows without a size; at or under it they say sizes are not held; sizes are also held, and the line says so with the reason, when your net capital is at or below zero; if today's budget or the leverage couldn't be read, or the budget isn't built yet today (open 🏠 Home), they say that instead. There is no leverage trim rule yet, and both lines say so. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, the 3.0× new-position-size hold, and no leverage trim rule yet. **Groups that move together aren't capped yet:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the largest group of your holdings whose prices move closely together, their combined weight and the shortest price history among them. Until a group cap exists the line reads "No group decision: the app has no cap on correlated groups yet."; when it can't measure, it says so rather than claiming no group exists.
 
 **2. Set a baseline + log deposits/withdrawals (to see real growth).**
 Under **Growth & Contributions**, set a **baseline** (your contributed capital — default = today's total, which tracks growth from today; or enter your lifetime net deposits for all-time gain). Then log **deposits** and **withdrawals** as they happen. The app computes:

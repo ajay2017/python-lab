@@ -5577,6 +5577,11 @@ def build_daily_briefing(
         fragility=fragility, spy_trend_df=spy_trend_df, vix_level=vix_level,
         exclude_tickers=risk_off_pool.full_exit_names(act, deterioration),
     )
+    # Batch 1d (RiskOffEitherOr): the card is the trim only, so a name whose 25% is under one
+    # whole share has no sale to propose and gets no card (no surface proposes a 0-share trim,
+    # owner 2026-10-23). The drop is never silent: `risk_off_subshare` below names it. No
+    # backfill from the next contributor.
+    _risk_off, _ro_subshare = exit_advisor.split_subshare(_risk_off)
     # Reconcile each kept risk-off card with its name's other sells / Watch, before the
     # news folds below. Any failure keeps the unsettled lists (never drops a card).
     if _risk_off:
@@ -5742,6 +5747,10 @@ def build_daily_briefing(
                # Sell-check 3C C5 (YoungUnprotected): the "not ranked for today's de-risk
                # trim" caption text, or None (not armed / nobody unranked). Always present.
                "risk_off_unranked": _ro_unranked,
+               # Batch 1d (RiskOffEitherOr): why a top-beta name got no risk-off card (25% of it
+               # is under one whole share), or None when nobody was dropped. Always present;
+               # Home captions it beside `risk_off_unranked`. Never a card, never a gate.
+               "risk_off_subshare": exit_advisor.risk_off_subshare_text(_ro_subshare),
                # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the

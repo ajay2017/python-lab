@@ -245,7 +245,7 @@ TRIM/EXIT floors are **ATR-scaled** (a quiet name trips tight, a jumpy one gets 
 
 **Stops & profit-lock:** initial/trailing stop = price − `ATR_STOP_MULT` (2.0) × ATR; tightening uses 1.5× (`STOP_TIGHTEN_ATR_MULT`). A **profit-lock ratchet** (`STOP_RATCHET_LEVELS`) floors the stop as gains grow — protect 40% of a gain at +75%, 25% at +50%, 10% at +25%, breakeven guard at +10%.
 
-**Risk-off overlay (Phase 2):** in a genuine market-wide risk-off *regime* (SPY < 200-day MA `RISK_OFF_TREND_MA`, or VIX ≥ `RISK_OFF_VIX_LEVEL`=25) **and** a fragile book, promote awareness to a concrete per-holding TRIM on the top-`RISK_OFF_TRIM_TOP_N` (=3) high-beta contributors (β ≥ 1.2). Fires only in a regime, never on a single down day (that would sell the dip).
+**Risk-off overlay (Phase 2):** in a genuine market-wide risk-off *regime* (SPY < 200-day MA `RISK_OFF_TREND_MA`, or VIX ≥ `RISK_OFF_VIX_LEVEL`=25) **and** a fragile book, promote awareness to a concrete per-holding TRIM on the top-`RISK_OFF_TRIM_TOP_N` (=3) high-beta contributors (β ≥ 1.2). Fires only in a regime, never on a single down day (that would sell the dip). The card is the trim only (≈`RISK_OFF_TRIM_PCT` 25%); a named holding where 25% is under one whole share gets no card, and a line under Act Today says so (since 2026-12-20, F-355).
 
 ## II.5 Concentration, sizing & risk
 

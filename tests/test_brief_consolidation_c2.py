@@ -123,7 +123,7 @@ def test_assess_trim_shares_zero_when_the_trim_rounds_to_nothing():
     assert cards and all(c["trim_shares"] == 0 for c in cards)
     # B2 C2: a sub-share trim says so, and prints no share count
     assert all("(under one whole share)" in c["directive"] for c in cards)
-    assert all(not re.search(r"\d+ shares?", c["directive"].split("tighten")[0]) for c in cards)
+    assert all(not re.search(r"\d+ shares?", c["directive"]) for c in cards)
 
 
 def test_assess_excludes_only_what_the_caller_passes():

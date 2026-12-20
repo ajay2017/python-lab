@@ -1891,6 +1891,11 @@ _GATE_FILES = {
     # -> portfolio-fit holds) that 📈 Analysis and 🏠 Research a Stock both render; a wrong call
     # offers a size the checks hold back, or holds one they pass.
     "stock_analyzer/buy_decision.py",
+    # Batch 1d (2026-12-20, docs/plans/batch-1d-sell-card-text.md): states the leverage
+    # stopgap's decision on new-position sizes (held / not held / couldn't be decided) on 🏠 Home
+    # and 🔗 Risk Analysis, always with "no trim for leverage"; a wrong call says sizes are not
+    # held when they are, or the reverse. It must never compare against the limit itself.
+    "stock_analyzer/leverage_decision_text.py",
 }
 
 

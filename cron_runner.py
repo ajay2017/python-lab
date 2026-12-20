@@ -1233,6 +1233,13 @@ def _run_premarket(now_et, force: bool) -> int:
         _bm_drop_note = benchmark_age.note(_bm_dropped, icon=False)
         failures.append("risk_off_unchecked -- " + _ro_text
                         + (" " + _bm_drop_note if _bm_drop_note else ""))
+    # Batch 1d (RiskOffEitherOr): a top-beta name whose 25% trim is under one whole share got no
+    # risk-off alert; say so in the footer. Disclosure only: not a failure, no red lane, never a
+    # reason to send an email (an older payload without the key adds nothing).
+    _ro_subshare = payload.get("risk_off_subshare")
+    if isinstance(_ro_subshare, str) and _ro_subshare:
+        _log("RISK-OFF NO TRIM (under one share): " + _ro_subshare)
+        _footer_lines.append("🛡️ " + _ro_subshare)
     # The stale-bar note rides the footer only where it matters: a de-risk disclosure above, or
     # a risk-off trim in this run's alerts (a calm book with a stale bar says nothing).
     _bm_note = benchmark_age.note(_bm_dropped + _bm_kept)

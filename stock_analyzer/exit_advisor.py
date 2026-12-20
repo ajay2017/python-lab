@@ -60,7 +60,6 @@ from stock_analyzer.constants import (
     RISK_OFF_NAME_MIN_BETA,
     RISK_OFF_TRIM_TOP_N,
     RISK_OFF_TRIM_PCT,
-    STOP_TIGHTEN_ATR_MULT,
 )
 from stock_analyzer.trim_sizing import exact_shares
 
@@ -638,6 +637,9 @@ def risk_off_trim_clause(shares, trim_pct, trim_shares, ticker) -> str:
     always was; when it delivers less, the clause states what the count really is. Under one
     whole share (and a known share count) it is today's text plus "(under one whole share)";
     with an unknown share count (0 / None) it is today's text alone. The sizing is unchanged.
+    Since batch 1d neither of those two branches reaches a card: `split_subshare` takes every
+    0-share card out of the Brief, the email and the simulator (a row with 0 / unknown shares has
+    weight 0 and gets no card at all), so only the delivered-percentage texts are ever shown.
     Home and the 08:00 email both read this card's `directive`."""
     pct_txt = f"{trim_pct:.0f}"
     plural = "" if trim_shares == 1 else "s"
@@ -665,7 +667,6 @@ def assess_risk_off_derisk(
     name_min_beta: float = RISK_OFF_NAME_MIN_BETA,
     top_n: int = RISK_OFF_TRIM_TOP_N,
     trim_pct: float = RISK_OFF_TRIM_PCT,
-    stop_tighten_atr_mult: float = STOP_TIGHTEN_ATR_MULT,
 ) -> list[dict]:
     """Risk-off de-risk cards for the top beta contributors — or [] if not armed.
 
@@ -678,8 +679,11 @@ def assess_risk_off_derisk(
     in `exclude_tickers`. Callers pass only FULL exits (stop breach, deterioration
     EXIT: `risk_off_pool.full_exit_names`), the names whose whole position is already
     being sold; a name with a smaller sell or a Watch stays a candidate and the
-    Brief reconciles it afterwards (`risk_off_pool.settle_brief`). Each card suggests a modest trim OR a stop-tighten
-    ("don't sell into weakness" option) — directives only, the user decides.
+    Brief reconciles it afterwards (`risk_off_pool.settle_brief`). Each card is the trim only
+    (batch 1d, RiskOffEitherOr: the "or tighten the stop" alternative is gone, so the card is a
+    definite call). A name whose `trim_pct` floors to 0 whole shares still gets a card here
+    (`trim_shares` 0); the callers take it out through `split_subshare` and say so
+    (`risk_off_subshare_text`), because no surface proposes a trim that sizes 0 shares.
     """
     if port_df is None or getattr(port_df, "empty", True):
         return []
@@ -743,12 +747,6 @@ def assess_risk_off_derisk(
     for c in contribs[:top_n]:
         t = c["ticker"]
         trim_shares = int(c["shares"] * trim_pct / 100.0) if c["shares"] else 0
-        # Stop-tighten alternative: ATR-based level under the current price.
-        tighten_txt = ""
-        if c["atr"] and c["price"] > 0:
-            new_stop = c["price"] - stop_tighten_atr_mult * float(c["atr"])
-            if new_stop > 0:
-                tighten_txt = f" — or, if you'd rather not sell into weakness, tighten the stop to ≈${new_stop:.2f}"
         trim_clause = risk_off_trim_clause(c["shares"], trim_pct, trim_shares, t)
         cards.append({
             "priority": "high",
@@ -756,7 +754,7 @@ def assess_risk_off_derisk(
             "ticker": t,
             "kind": "risk_off_derisk",
             "action": "TRIM — Risk-Off",
-            "directive": f"{trim_clause}{tighten_txt}.",
+            "directive": f"{trim_clause}.",
             # Additive (brief-consolidation C2): the same int the directive prints, so
             # `risk_off_pool.settle_brief` compares the card against another same-name
             # Act sell without re-parsing text.
@@ -782,3 +780,42 @@ def assess_risk_off_derisk(
             "price": round(c["price"], 2) if c["price"] and c["price"] > 0 else None,
         })
     return cards
+
+
+def split_subshare(cards) -> tuple[list, list]:
+    """`(kept_cards, subshare_tickers)`: a risk-off card whose `trim_shares` is 0 moves out
+    (batch 1d, owner rule 2026-10-23, `trim_sizing`: no surface proposes a trim that sizes 0
+    shares). `assess_risk_off_derisk` only sizes 0 when `trim_pct` of a known holding is under
+    one whole share (a row whose count can't be read has weight 0 and gets no card), so 0 here
+    always means that. Order is preserved and nothing is backfilled from the next contributor
+    (top-N stays policy). A card with no readable int `trim_shares` stays. Never raises; inputs
+    are not mutated; a non-list reads as no cards."""
+    kept: list = []
+    sub: list = []
+    for c in (cards if isinstance(cards, list) else []):
+        n = c.get("trim_shares") if isinstance(c, dict) else None
+        if isinstance(n, int) and not isinstance(n, bool) and n == 0:
+            t = str(c.get("ticker") or "").strip().upper()
+            if t:
+                sub.append(t)
+            continue
+        kept.append(c)
+    return kept, sub
+
+
+def risk_off_subshare_text(tickers, trim_pct: float = RISK_OFF_TRIM_PCT) -> "str | None":
+    """The line that says why a name got no risk-off card (`split_subshare`): None for an
+    empty / unreadable list. Plain text (no `$`, no `**`). Never raises."""
+    try:
+        names = [str(t).strip().upper() for t in (tickers if isinstance(tickers, (list, tuple)) else [])
+                 if t is not None and str(t).strip()]
+        if not names:
+            return None
+        pct = f"{float(trim_pct):.0f}"
+        if len(names) == 1:
+            return (f"Risk-off de-risk: no trim on {names[0]}: {pct}% of the position is "
+                    f"under one whole share.")
+        return (f"Risk-off de-risk: no trim on {', '.join(names)}: {pct}% of each position is "
+                f"under one whole share.")
+    except Exception:   # noqa: BLE001 - a disclosure line never raises
+        return None

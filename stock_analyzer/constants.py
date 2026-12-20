@@ -738,7 +738,7 @@ RISK_OFF_TRIM_TOP_N     = 3      # act on the top-N beta contributors (β × wei
 # while the adjacent VIX delta badge already read the real constants).
 MACRO_LEGACY_TLT_RET_PCT = 3.0   # |TLT 3mo return| beyond this = rising/falling rates signal
 MACRO_LEGACY_SPY_RET_PCT = 5.0   # |SPY 3mo return| beyond this = bull/bear trend signal
-RISK_OFF_TRIM_PCT       = 25.0   # suggested modest reduction per named position (or tighten the stop instead).
+RISK_OFF_TRIM_PCT       = 25.0   # suggested modest reduction per named position (the risk-off card is the trim only).
 
 # ── Market and sector trend (docs/plans/market-sector-trend.md) ──
 # Labels the S&P 500, the Nasdaq and every sector fund Rising / Weakening /

@@ -574,6 +574,9 @@ def simulate(
         "available": shocked_spy is not None,
         "fragility_available": frag_ok,
         "armed": False, "reasons": [], "cards": [],
+        # Batch 1d: tickers whose risk-off trim sizes 0 whole shares (no card, but never silent:
+        # the Fragility Scan prints `exit_advisor.risk_off_subshare_text` of this list).
+        "subshare": [],
         "regime_unread": list(_regime["unread"]),
         "regime_unread_why": _regime["trend_unread_why"],
     }
@@ -602,11 +605,14 @@ def simulate(
                 if p.get(col) == exit_advisor.EXIT
             ]
             already = risk_off_pool.full_exit_names(_stop_items, _exit_tiers)
-            risk_off["cards"] = exit_advisor.assess_risk_off_derisk(
-                shock_port_df(port_df, moves), held_data,
-                fragility=fragility, spy_trend_df=shocked_spy,
-                vix_level=vix_level, exclude_tickers=already,
-            )
+            # Batch 1d: the same drop Home and the email make (a name whose 25% is under one
+            # whole share gets no card), so this "would surface" list matches the live one.
+            risk_off["cards"], risk_off["subshare"] = exit_advisor.split_subshare(
+                exit_advisor.assess_risk_off_derisk(
+                    shock_port_df(port_df, moves), held_data,
+                    fragility=fragility, spy_trend_df=shocked_spy,
+                    vix_level=vix_level, exclude_tickers=already,
+                ))
 
     stop_outs = [p["ticker"] for p in positions if p.get("stop_breached") is True]
     stop_missing = [p["ticker"] for p in positions if not p.get("stop_available")]

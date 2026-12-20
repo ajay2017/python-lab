@@ -332,6 +332,8 @@ _GATE_MODULES = [
     "stock_analyzer.entry_day_view",
     # entry-holds Batch A2 (2026-12-01): the 3.0x leverage stopgap (decision-bearing, pure)
     "stock_analyzer.leverage_stopgap",
+    # batch 1d (2026-12-20): the stopgap's decision stated in words (decision-bearing, pure)
+    "stock_analyzer.leverage_decision_text",
 ]
 
 

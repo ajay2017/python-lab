@@ -449,7 +449,8 @@ def test_35_clause_only_in_cluster_state_and_from_constant(name):
     if read["state"] == "cluster":
         assert clause in txt
         assert "sector-cap level" in txt
-        assert "Awareness only" in txt
+        assert "No group decision: the app has no cap on correlated groups yet." in txt
+        assert "Awareness only" not in txt
     else:
         assert clause not in txt
 
@@ -461,7 +462,8 @@ def test_cluster_text_matches_spec_shape():
     assert "% of holdings value" in txt
     assert f"linked by pairs at {HI:.2f} or more" in txt
     assert "strongest CRWD–OKTA 0.84" in txt
-    assert "Awareness only; the app sets no limit on groups." in txt
+    assert ("No group decision: the app has no cap on correlated groups yet. "
+            f"Your own override rule uses the {SECTOR_CEILING:g}% sector-cap level.") in txt
 
 
 def test_other_group_is_mentioned():

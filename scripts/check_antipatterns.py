@@ -156,6 +156,22 @@ Rules (each an AST signature, low false-positive by design):
       string whose leading fragment is an interpolation or an inline tag but
       later opens a block tag is missed.
 
+  DISCLAIMER_TEXT            — a string literal (or an f-string's constant parts), outside
+      docstrings, containing a disclaiming phrase from `_DISCLAIMER_PHRASES` (case-insensitive:
+      "awareness only", "informational only", "context only", "not a gate", "never changes a
+      recommendation", "your call"). The app decides, it does not inform (CLAUDE.md "Operating
+      posture", owner 2026-12-20): text beside a decision that disclaims it ("awareness only;
+      this never changes a recommendation") is a second voice, and was false once a gate
+      existed (the leverage stopgap). Batch 1d added this rule; the ~100 sites that existed
+      then are baselined and burn down with their batches (docs/reviews/2026-12-20-awareness-only-sweep.md).
+      Docstrings (the first statement of a module / class / function) are excluded and comments
+      are never seen by the AST. The key is the matched phrase with ~50 characters of the
+      literal's own text on each side (not the whole literal, so the baseline stays small and a
+      long User Guide paragraph isn't copied into it), each occurrence counted. LIMIT, stated
+      honestly: a literal that reaches the screen through a runtime value (a string built from
+      pieces, a text read from a file) is not seen, and an LLM prompt string carrying a listed
+      phrase is flagged although it is never displayed (baseline it).
+
 Baseline: like check_constants_documented.py, a snapshot of the existing tail is
 recorded (scripts/antipattern_baseline.json) so CI is green on day one and only
 NEW instances fail. The baseline is keyed on the *normalized source segment*
@@ -223,6 +239,14 @@ _SENTINEL_KEYS = frozenset({
 # Comparing a threshold inside stock_analyzer/ is correct and NOT flagged; that
 # is where decisions belong and where they are tested.
 _RENDER_LAYER = {"app.py", "cron_runner.py"}
+
+# DISCLAIMER_TEXT: the phrases that mark text which disclaims a decision instead of stating one.
+# Matched case-insensitively against a literal's whitespace-normalised text.
+_DISCLAIMER_PHRASES = (
+    "awareness only", "informational only", "context only", "not a gate",
+    "never changes a recommendation", "your call",
+)
+_DISCLAIMER_WINDOW = 50   # characters of the literal kept on each side of a match, for the key
 
 # Files in scope: the two runtimes + the pure-logic package. Tests and scripts
 # are intentionally out of scope (a test may deliberately construct a bad case).
@@ -567,6 +591,8 @@ class _Visitor(ast.NodeVisitor):
         # assignment index, for the depth-1 Name trace in the two render rules.
         self._scopes: list[ast.AST] = []
         self._scope_idx: dict[int, dict] = {}
+        # id() of the docstring Constant nodes (DISCLAIMER_TEXT skips them); filled by visit_Module.
+        self._docstrings: set[int] = set()
 
     def _lookup(self, name: str) -> list:
         if not self._scopes:
@@ -578,9 +604,46 @@ class _Visitor(ast.NodeVisitor):
         return idx.get(name, [])
 
     def visit_Module(self, node: ast.Module) -> None:
+        # DISCLAIMER_TEXT excludes docstrings: the first statement of the module and of every
+        # class / function (found once, up front, so the check needs no traversal order).
+        for scope in ast.walk(node):
+            if isinstance(scope, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                first = scope.body[0] if scope.body else None
+                if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                        and isinstance(first.value.value, str)):
+                    self._docstrings.add(id(first.value))
         self._scopes.append(node)
         self.generic_visit(node)
         self._scopes.pop()
+
+    def _disclaimer_hits(self, text: str) -> None:
+        """DISCLAIMER_TEXT: one hit per occurrence of a listed phrase in `text`."""
+        norm = " ".join(text.split())
+        low = norm.lower()
+        for phrase in _DISCLAIMER_PHRASES:
+            start = 0
+            while True:
+                i = low.find(phrase, start)
+                if i < 0:
+                    break
+                a = max(0, i - _DISCLAIMER_WINDOW)
+                b = min(len(norm), i + len(phrase) + _DISCLAIMER_WINDOW)
+                self.hits.append(("DISCLAIMER_TEXT", f"{phrase} | {norm[a:b]}"))
+                start = i + len(phrase)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if isinstance(node.value, str) and id(node) not in self._docstrings:
+            self._disclaimer_hits(node.value)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        # The constant parts joined, each interpolation a "{}" placeholder, so a phrase that
+        # an interpolation splits is not matched and one that doesn't is matched once.
+        text = "".join(p.value if isinstance(p, ast.Constant) and isinstance(p.value, str) else "{}"
+                       for p in node.values)
+        self._disclaimer_hits(text)
+        for p in node.values:                       # an interpolation may hold its own literals
+            if isinstance(p, ast.FormattedValue):
+                self.visit(p)
 
     def visit_FunctionDef(self, node: "ast.FunctionDef | ast.AsyncFunctionDef") -> None:
         self._scopes.append(node)
@@ -1076,6 +1139,10 @@ def main() -> int:
             "  PCT_CHANGE_FILL_DEFAULT   → pass fill_method=None to pct_change(): pandas 2.x (prod/CI) "
             "forward-fills a NaN close into a fake 0.0 return, pandas 3 (dev laptop) does not. "
             "This rule baselines at ZERO; do NOT --init past it.\n"
+            "  DISCLAIMER_TEXT           → text that disclaims a decision (awareness only, informational only, "
+            "context only, not a gate, never changes a recommendation, your call). The app decides, it does "
+            "not inform: state the decision (or \"no decision\" and why). Existing sites are baselined and "
+            "burn down with their batches; never --init to silence a new one.\n"
             "If an instance is genuinely acceptable, regenerate the baseline "
             "deliberately: python scripts/check_antipatterns.py --init\n"
         )

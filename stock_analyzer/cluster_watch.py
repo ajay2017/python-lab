@@ -2,8 +2,9 @@
 
 One question, answered with a state the caller can render without deciding
 anything: "which holdings move together, and how much of the book is that?"
-It is awareness only: nothing here gates, resizes or reorders a recommendation,
-and the app sets no limit on a correlated group.
+Nothing here gates, resizes or reorders a recommendation. The app has no cap on a correlated
+group yet, and the cluster text says so as a decision ("No group decision: ...", batch 1d,
+AwarenessOnlyText), not as a disclaimer; the cap itself is ClusterWeightUncapped B / C.
 
 Why a new module instead of the 🕸 tab's own call: that tab reads
 `portfolio_intelligence.correlation_clusters`, which returns `[]` on ANY
@@ -336,7 +337,7 @@ def _cluster_text(read: dict) -> str:
         text += " " + ". ".join(notes) + "."
 
     text += (
-        " Awareness only; the app sets no limit on groups."
+        " No group decision: the app has no cap on correlated groups yet."
         f" Your own override rule uses the {SECTOR_CEILING:g}% sector-cap level."
     )
     return text

@@ -929,3 +929,70 @@ class TestDollarPairWriteReceiver:
         assert hits('f.write("$1 $2")') == []
         assert hits('sys.stdout.write("$1 $2")') == []
         assert len(hits('f.caption("$1 $2")')) == 1   # other attrs keep any receiver
+
+
+class TestDisclaimerText:
+    """Batch 1d (AwarenessOnlyText): a string literal that disclaims instead of deciding
+    ("awareness only", "informational only", "context only", "not a gate", "never changes a
+    recommendation", "your call"). Baseline-gated: existing sites stay until their batches;
+    docstrings are excluded and comments are never seen by the AST."""
+
+    @staticmethod
+    def _hits(code: str):
+        v = ca._Visitor(code)
+        v.visit(ast.parse(code))
+        return [seg for rule, seg in v.hits if rule == "DISCLAIMER_TEXT"]
+
+    @pytest.mark.parametrize("code", [
+        'st.caption("Awareness only; this never changes a recommendation.")',
+        'x = "informational only"',
+        'x = "For CONTEXT ONLY, not advice"',
+        'x = "this is not a gate"',
+        'x = "which never changes a recommendation"',
+        'x = "that is your call"',
+        'x = f"{n} names. Awareness only: {why}"',                   # f-string constant part
+        'x = ("awareness "\n     "only")',                            # implicit concatenation
+        'x = f"{\'awareness only\' if a else \'\'}"',                 # inside an interpolation
+    ])
+    def test_flags_a_disclaimer_literal(self, code):
+        assert self._hits(code), code
+
+    @pytest.mark.parametrize("code", [
+        '"""This module is awareness only."""\nx = 1',                   # module docstring
+        'def f():\n    """Awareness only: a docstring."""\n    return 1',
+        'class C:\n    """Not a gate: a docstring."""\n    x = 1',
+        'async def f():\n    """Your call."""\n    return 1',
+        '# awareness only (a comment)\nx = 1',                          # comments are never seen
+        'x = "No group decision: the app has no cap on correlated groups yet."',
+        'x = "Trim 25% of ANT."',
+    ])
+    def test_ignores_docstrings_comments_and_deciding_text(self, code):
+        assert self._hits(code) == [], code
+
+    def test_a_string_in_the_body_after_a_docstring_is_still_flagged(self):
+        code = 'def f():\n    """Doc."""\n    return "awareness only"'
+        assert len(self._hits(code)) == 1
+
+    def test_the_key_is_stable_and_counts_each_occurrence(self):
+        one = self._hits('x = "a. Awareness only. b"')
+        two = self._hits('x = "a. Awareness only. b"\ny = "a. Awareness only. b"')
+        assert one and two == one + one                 # same key twice -> count 2 in the Counter
+        # a different surrounding text is a different key
+        assert self._hits('x = "c. Awareness only. d"') != one
+
+    @_REAL_REPO_GROUP
+    def test_a_new_instance_fails_against_the_committed_baseline(self):
+        scanned = _real_scan()
+        baseline = ca._load_baseline()
+        # the committed baseline covers every current instance ...
+        for rel, ctr in scanned.items():
+            base = baseline.get(rel, Counter())
+            for key, n in ctr.items():
+                if key[0] == "DISCLAIMER_TEXT":
+                    assert n <= base.get(key, 0), (rel, key)
+        # ... and one more of an already-baselined key would be flagged.
+        some = next(((rel, key, n) for rel, ctr in scanned.items()
+                     for key, n in ctr.items() if key[0] == "DISCLAIMER_TEXT"), None)
+        assert some is not None
+        rel, key, n = some
+        assert n + 1 > baseline[rel][key]

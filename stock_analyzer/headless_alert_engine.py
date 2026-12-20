@@ -852,6 +852,9 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         risk_off = []
         risk_off_error = str(e)
         errors.append(f"assess_risk_off_derisk failed: {e}")
+    # Batch 1d (RiskOffEitherOr): the same drop Home makes: a name whose 25% is under one whole
+    # share gets no card; the payload carries the disclosure line (`risk_off_subshare`).
+    risk_off, _ro_subshare = exit_advisor.split_subshare(risk_off)
     for c in risk_off:
         c["composite_score"] = composite_map.get(str(c.get("ticker", "")).upper())
         alerts.append({
@@ -964,6 +967,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
     return {
         "alerts": alerts, "built_at": built_at, "errors": errors,
         "risk_off_unchecked": risk_off_unchecked,
+        # Additive (batch 1d, RiskOffEitherOr): why a top-beta name got no risk-off alert (25%
+        # of it is under one whole share), or None. The premarket footer prints it; disclosure
+        # only: never an alert, a failure or a fingerprint item.
+        "risk_off_subshare": exit_advisor.risk_off_subshare_text(_ro_subshare),
         # Additive (R6 C2): see `exit_sighting_inputs` above; None = not captured this run.
         "exit_sighting_inputs": exit_sighting_inputs,
         # Additive (sell-cards Batch 3): Robinhood-only positions ([] = checked, none;

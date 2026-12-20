@@ -857,5 +857,6 @@ def test_the_brief_priority_reads_ahead_pre_report():
 def test_synth_schema_version_is_bumped_for_report_day_ahead():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ([^:]+): ", src)
-    assert m and int(m.group(1)) == 69 and m.group(2) == "ReportDayAhead"
+    assert m and int(m.group(1)) == 70 and m.group(2) == "batch 1d"
+    assert "was 69: ReportDayAhead: a Brief earnings card" in src
     assert "was 68: #25: Brief earnings actions gained report_window" in src

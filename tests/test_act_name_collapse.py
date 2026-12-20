@@ -79,13 +79,16 @@ def test_unknown_unsized_sell_keeps_both_cards():
     assert len(out["active"]) == 2 and out["collapsed"] == []
 
 
-def test_zero_need_collapses_beside_a_same_name_sale():
+def test_a_zero_need_card_has_no_zero_share_rider_any_more():
+    # Batch 1d: `exit_advisor.split_subshare` takes a 0-share risk-off card out of the Brief
+    # and says so, so the "sizes less than one share" rider is gone. A hand-built 0-need card
+    # still folds into a same-name sale (act_sell_cover reads need 0 as covered), with the
+    # plain sale wording.
     out = anc.collapse([_ro("SNOW", 0), _rev("TRIM_TO_TARGET", "SNOW", 1)])
     assert _ids(out["active"]) == [(None, "SNOW")]
     assert len(out["collapsed"]) == 1
-    assert out["active"][0][anc.RIDER_KEY] == (
-        "🛡️ Today's risk-off de-risk also names SNOW; it sizes less than one share, so "
-        "this sale covers it: one sale, not two.")
+    assert "sizes less than one share" not in out["active"][0][anc.RIDER_KEY]
+    assert "sells at least as much" in out["active"][0][anc.RIDER_KEY]
 
 
 def test_zero_need_beside_an_exit_uses_the_exit_wording():
