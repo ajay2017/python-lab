@@ -129,7 +129,7 @@ python-lab/
     ├── evening_debrief.py          Evening Debrief: PM companion to Today's Brief (plan-vs-reality, today's trades, tomorrow's setup)
     ├── premarket.py                Pre-market intelligence (futures, global markets, movers)
     ├── premarket_stance.py         Pre-Market Stance: AI narrative + Defensive/Neutral/Constructive verdict for the open (cached per day)
-    ├── quick_research.py           Ad-hoc ticker research with entry timing + portfolio-fit verdict
+    ├── quick_research.py           Ad-hoc ticker research: price / context / position facts under the buy_decision banner (F-354)
     ├── news_intelligence.py        News aggregation and attention flagging
     ├── sentiment_velocity.py       Sentiment trend tracking over time
     ├── macro.py                    Macro indicator fetching
@@ -820,7 +820,7 @@ Features publish to `st.session_state` when they own a piece of decision state; 
 | News Intelligence alert → Rebalancer ADD | Attach news_warning; critical drops urgency | Banner inside the add card; critical labelled "Defer Add" |
 | Brief Reduce/Exit call → Overview Opportunity Signals | Drop the name from the "add on a pullback" lane (reads the published `_reduce_calls`, built by `reduce_call_items` — same `_is_reduce`/`_ticker` canon as the Act-bucket reconciler) | Amber "⚠️ NOT SHOWN AS ADDS" note lists the names; full headline stays under "All News for Your Holdings" |
 | Brief Reduce/Exit call → Analysis Trade Plan (held name) | Suppress the add-on Position Sizing block (`reduce_call_items` → `_reduce_calls`; sibling to the stop-breach suppression) | Amber "⚠️ Under a Reduce/Exit call — not a place to add" banner; composite Buy score kept (rates the stock; the exit protects the position) |
-| Brief Reduce/Exit call → My Edge Orphan Conviction | Exclude the ticker from the "size up" sizing-opportunity list (`decision_bucket.suppress_orphans_under_reduce_call`, reads `_reduce_calls`); filtered before publishing `_mirror_orphans`, so Analysis's 🪞 Investor Mirror banner (which reads that cache) can't ALSO contradict its own "Under a Reduce/Exit call" banner for the same ticker | Amber "⛔ excluded" note on the My Edge Conviction Alignment card naming the active reduce call (2026-07-30 — the BKNG incident: buying on this cue pushed weight over the earnings-overweight-trim threshold the same week) |
+| Brief Reduce/Exit call → My Edge Orphan Conviction | Exclude the ticker from the "size up" sizing-opportunity list (`decision_bucket.suppress_orphans_under_reduce_call`, reads `_reduce_calls`); filtered before publishing `_mirror_orphans` (until 2026-12-20 Analysis's 🪞 Investor Mirror banner read that cache; Option B C2 removed the banner, F-354, and no page reads it now: MirrorPublishNoReader) | Amber "⛔ excluded" note on the My Edge Conviction Alignment card naming the active reduce call (2026-07-30 — the BKNG incident: buying on this cue pushed weight over the earnings-overweight-trim threshold the same week) |
 | Brief Act/Review (any card) → Grow Today add-to-winner (`add_positions`) | Exclude the ticker from an add-on-existing-position pick (`decision_bucket.all_flagged_tickers(act_today, review_list)`, broader than `_reduce_calls` by design — a WATCH card also blocks, per the 2026-07-29 audit H6 precedent) | No card surfaced for that ticker; previously only `act_today` was checked, so a review-origin trim (earnings-overweight, weak-large) never suppressed this pick |
 | Brief Act/Review (any card) → Buy Candidates add-to-winner (`add_winner`) | **[Retired 2026-10-15, F-305 — `_buy_candidates` no longer exists; kept as history.]** Same `all_flagged_tickers` exclusion, independently applied — `_buy_candidates()` has its own separate add-to-winner block from `_grow_today`'s, with its own previously act_today-only `_act_blocked` set | No card surfaced for that ticker (2026-07-30 fix, found while closing the Orphan Conviction gap above — same root cause, a third instance) |
 | Rebalancer drift-trim → Grow Today add-to-winner | Suppress add on drift-overweight ticker | Concentration-blocked banner |
@@ -1014,31 +1014,30 @@ Layer 5: Revisions  ← analyst upgrades minus downgrades 90d (held positions on
 
 ### 4.5 Quick Research Flow
 
-```
-User enters ticker → load_all(ticker) [cached 30 min]
-        │
-        ▼
-quick_research.research_ticker(ticker, data, portfolio_ctx)
-        │
-        ├── move_1d, move_5d, move_1m from Close series
-        ├── RSI from df["RSI"] column
-        ├── entry timing verdict (_entry_timing)
-        ├── 4 bullets: signal, momentum, entry timing, key context
-        └── 5th bullet (when portfolio_ctx supplied): portfolio fit
-              ├── Act Today flag on THIS ticker      (highest priority)
-              ├── Act Today flags on OTHER tickers   (sector under stress)
-              │   in the same sector
-              ├── Already held position context
-              └── New position fit: sector concentration + beta envelope
+**Since 2026-12-20 (Option B, F-354) the box states the app's decision; the RSI entry-timing labels and their 7 `QUICK_RESEARCH_*` constants are retired (F-29).**
 
-Entry Timing Verdict (boundaries inclusive — Phase 1 H6 aligned):
-  RSI ≥ 80 or 1D ≥ 15% or 5D ≥ 25%  →  High Risk — Avoid Chasing
-  RSI ≥ 68 or 1D ≥ 5%  or 5D ≥ 12%  →  Wait for Pullback
-  RSI ≤ 35                            →  Oversold — Potential Entry
-  else                                →  Normal Entry Conditions
+```
+User enters ticker → _qr_ticker (+ _qr_resolved from ticker_resolver)
+        │
+        ▼  (every Home render; load_all is cached)
+load_all(ticker)
+        │
+        ├── buy_decision.ticker_inputs(...)          sector context + news
+        ├── buy_decision.decide(...)                 the SAME stack 📈 Analysis runs:
+        │                                            entry check → holdings unknown / unpriced
+        │                                            → held add → sold today → fit holds
+        ├── buy_decision.research_view(...)          ONE banner: Buy today / Not an entry today /
+        │                                            Not a buy / Not a buy today (budget) /
+        │                                            Add today · Add paused · No add today ·
+        │                                            Not an add today (held) / No decision
+        └── quick_research.research_ticker(...)      facts only, no advice verbs:
+              ├── Signal: label + score (or "Verdict withheld")
+              ├── Price: RSI · last-session move (session_dates.session_word) · 5-session · 1-month · trend
+              ├── Key Context: earnings, analyst revisions / target, short interest
+              └── Your position (_position_facts) + "Same sector: 🏠 Act Today sells …" fact
 ```
 
-`portfolio_ctx` includes `sector_of_ticker`, `sector_weight_pct`, `portfolio_beta`, `ticker_beta`, `act_today_flags`, `sector_act_today`, and the user's holding data — populated at the Daily Briefing call site from the portfolio page state.
+`portfolio_ctx` includes `sector_of_ticker`, `sector_weight_pct`, `portfolio_beta`, `ticker_beta`, `act_today_flags`, `sector_act_today`, and the user's holding data — populated at the Daily Briefing call site from the portfolio page state. The banner's inputs: today's verified Act Today sells (`_verified_act_today_sells()`), the Reduce/Exit calls via `util.get_or_offline`, and Home's `_new_position_budget_cache` (`buy_decision._budget_gate`). No new coordination cache.
 
 ---
 
@@ -4414,7 +4413,7 @@ st.session_state["_nav_origin"]     # saved when navigating TO Stock Analysis
 | `scanner_results` | Market Scanner, **or hydrated once/session from the `scanner_cache` Supabase table** (written by the cron `scan` mode ~9:45 ET, or a manual full-universe Home scan; re-read while the session's scan isn't fresh, beta-gate C3) | Today's Brief buy candidates + Grow Today new picks — now populated on a cold load without a manual scan (`_scanner_results_meta` carries the freshness stamp; hydrate bumps `_scanner_ver`) |
 | `_sidebar_news` | 🏠 Home only (held news; `[]` = no holdings; absent = not loaded this session, read with `get_or_offline`; M2 C2) | Sidebar news slot on every page, 🥧 Portfolio Overview News Intelligence, Ask context, premarket stance inputs |
 | `_analysis_news` | 📈 Analysis (the analysed ticker(s)' news; M2 C2, so it no longer overwrites `_sidebar_news`) | None today (write-only; Analysis's sidebar slot renders its local list) |
-| `_qr_result` | Today's Brief quick research | Today's Brief (persists result) |
+| `_qr_ticker` / `_qr_resolved` | 🏠 Home's 🔍 Research a Stock box (the ticker, and the company-name match it resolved to; replaced `_qr_result` 2026-12-20, F-354: the box recomputes its decision on each Home render) | The same box |
 | `_tj_last_submit_sig` / `_tj_last_submit_ts` | Trade Journal (on submit) | Trade Journal double-submit dedupe (next submit) |
 
 **Decision-coordination caches (see §4.0.2 for the gates that consume each):**
@@ -4656,7 +4655,7 @@ separate cookie secret and no logout/revoke UI.
 | Macro gate same-day lift | when `_days_until == 0`, `_grow_today` checks if the HIGH event has resolved (ET clock ≥ `ev["time_et"]` OR FRED `released` flag) before suppressing. FOMC is never lifted same-day. Any exception keeps the gate on. | (`daily_briefing._grow_today`, commit `a691c57`) |
 | Daily Briefing offline state | When `build_daily_briefing()` raises, the Portfolio page sets `_grow_today_sectors_cache = None` and `_daily_brief_offline = True`. The Watchlist page detects this and shows an explicit warning: "Daily Briefing offline — sector-overlap and active-risk-alert gates cannot run." | Phase 2. Silent gate disable on producer failure was a real risk. |
 | Stock Analysis without Portfolio context | The Trade Plan beta-envelope warning depends on `_port_risk_cache`. When the cache is empty (user landed on Stock Analysis without first visiting Portfolio), a prominent "Portfolio context unavailable" info note renders above the Trade Plan. | Phase 2. Don't pretend the gate is active when it isn't. |
-| Entry-timing thresholds | `quick_research.py` boundaries use `>=` for upper bounds and `<=` for lower bounds (e.g. `move_1d >= 15` triggers "Avoid Chasing"). Previously strict `>` produced unintuitive cliffs where exactly-15% one-day moves slipped past the gate. | Phase 1 H6. Standard TA convention. |
+| Entry-timing thresholds | **Retired 2026-12-20 with the labels (F-354, F-29).** `quick_research.py` boundaries used `>=` for upper bounds and `<=` for lower bounds (e.g. `move_1d >= 15` triggered "Avoid Chasing"). Previously strict `>` produced unintuitive cliffs where exactly-15% one-day moves slipped past the gate. | Phase 1 H6. Standard TA convention. |
 | Decision constants | All threshold values used to gate, suppress, or downgrade a recommendation live in `stock_analyzer/constants.py`. Features import from this module rather than hardcoding values. | Phase 2. Single source of truth; changes here are policy decisions, not code tuning. |
 | SELL integrity guard reads the replay source | The Trade Journal SELL guard validates `shares_val` against `db.recalculate_from_trades()` — the same trade-replay the drift detector uses — NOT the `holdings_df` cache. A SELL exceeding accountable shares is blocked unless overridden. | A guard that read a different source than the detector silently disagreed: after a rebaseline, `holdings_df` had enough COIN shares so two 5-share SELLs both passed, while the replay had only one covering BUY → unmatched SELL → drift. An input guard must read the same book as the detector that flags the violation. (Commit e95ab2d.) |
 | Double-submit dedupe (price-excluded signature) | An identical `(ticker, action, shares)` submit within 15 s is rejected. Price is deliberately excluded from the signature. | On a slow page a double-click recorded two trades; the live-prefilled price ticked between reruns, disguising the dup as two "different" trades. Excluding price catches the genuine double-click. (Commit e95ab2d.) |
