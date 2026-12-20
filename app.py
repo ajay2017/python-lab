@@ -5803,9 +5803,10 @@ def _sector_returns_ok() -> pd.DataFrame:
     for the hour (SectorRetsEmptyCached). A single bad fund is skipped."""
     import yfinance as yf
     from stock_analyzer.data import _retry
+    from stock_analyzer import yf_watch
     unique_etfs = list(dict.fromkeys(SECTOR_ETF.values()))
     raw = _retry(
-        yf.download, unique_etfs,
+        yf_watch.watched("sector_returns", yf.download), unique_etfs,
         period="6mo", auto_adjust=True, progress=False, threads=True,
     )
     if raw is None or raw.empty:
@@ -6134,9 +6135,10 @@ def _fetch_factor_etf_returns_ok() -> dict:
     `close.iloc[:, 0]` fallback)."""
     import yfinance as yf
     from stock_analyzer.data import _retry
+    from stock_analyzer import yf_watch
     tickers = list(FACTOR_ETF_TICKERS.values())
     raw = _retry(
-        yf.download, tickers,
+        yf_watch.watched("factor_etfs", yf.download), tickers,
         period="9mo", auto_adjust=True, progress=False, threads=True,
     )
     if raw is None or raw.empty:
@@ -53521,7 +53523,8 @@ elif page == "🧠 AI Insights":
                 (2026-08-06 perf investigation)."""
                 try:
                     import yfinance as _sc_yf
-                    _raw = _sc_yf.download(
+                    from stock_analyzer import yf_watch
+                    _raw = yf_watch.watched("scorecard_ohlc", _sc_yf.download)(
                         ticker,
                         start=start_iso,
                         end=str(date.fromisoformat(end_iso) + timedelta(days=1)),

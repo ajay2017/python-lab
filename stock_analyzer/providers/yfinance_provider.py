@@ -24,6 +24,7 @@ from stock_analyzer.constants import (
     DATA_YF_REQUEST_TIMEOUT_SEC, NYSE_HOLIDAYS, NEWS_SEARCH_FETCH_COUNT,
 )
 from stock_analyzer import news_feed as _nf
+from stock_analyzer import yf_watch
 from stock_analyzer import earnings_date as _earnings_date
 from stock_analyzer.providers._util import classify_error
 from stock_analyzer.providers.base import (
@@ -178,7 +179,7 @@ class YFinanceProvider(DataProvider):
         article_date. Never raises for "no data found"; only a genuine
         transport failure propagates (caught by the failover orchestrator)."""
         def _fetch():
-            df = yf.download(
+            df = yf_watch.watched("historical_close", yf.download)(
                 ticker, start=str(start), end=str(end),
                 auto_adjust=True, progress=False, multi_level_index=False,
             )
@@ -403,7 +404,7 @@ class YFinanceProvider(DataProvider):
         try:
             tickers = [t for t, _, _ in _INDICES]
             raw = _retry(
-                yf.download, tickers,
+                yf_watch.watched("market_indices", yf.download), tickers,
                 period="2d", auto_adjust=True, progress=False, threads=True,
             )
             close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
@@ -451,7 +452,7 @@ class YFinanceProvider(DataProvider):
             return results
         try:
             raw = _retry(
-                yf.download, tickers,
+                yf_watch.watched("live_prices", yf.download), tickers,
                 period="2d", auto_adjust=True, progress=False, threads=True,
             )
             close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]

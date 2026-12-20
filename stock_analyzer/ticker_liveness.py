@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from stock_analyzer import yf_watch
 from stock_analyzer.constants import TICKER_LIVENESS_MIN_BATCH_HEALTH_PCT
 
 # Wall-clock cap (seconds) on the whole batch screen. OPERATIONAL knob, kept
@@ -139,7 +140,7 @@ def sweep(
         import yfinance as yf
 
         def fetch_batch(tickers: list[str]) -> pd.DataFrame:
-            return yf.download(
+            return yf_watch.watched("ticker_liveness", yf.download)(
                 tickers,
                 period="5d",
                 auto_adjust=True,

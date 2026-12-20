@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from stock_analyzer import yf_watch
+
 from stock_analyzer.constants import (
     CROSS_ASSET_HYG_TREND_DAYS,
     CROSS_ASSET_COPPER_TREND_DAYS,
@@ -58,7 +60,7 @@ def fetch_cross_asset_data() -> dict[str, pd.DataFrame]:
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
             _fut = _ex.submit(
-                yf.download,
+                yf_watch.watched("cross_asset", yf.download),
                 _TICKERS,
                 period="45d",
                 auto_adjust=True,

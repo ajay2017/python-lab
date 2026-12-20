@@ -1415,7 +1415,8 @@ def detect_macro_regime(fred_key: str | None = None) -> dict:
     # ── Signals 6 & 7: SPY 20-day return + VIX ────────────────────────────────
     try:
         import yfinance as _yf
-        _mkt = _yf.download(["SPY", "^VIX"], period="25d", progress=False, auto_adjust=True)
+        from stock_analyzer import yf_watch
+        _mkt = yf_watch.watched("macro_regime", _yf.download)(["SPY", "^VIX"], period="25d", progress=False, auto_adjust=True)
         # Handle both MultiIndex and flat column structures
         if isinstance(_mkt.columns, _pd.MultiIndex):
             _spy_close = _mkt["Close"]["SPY"].dropna()

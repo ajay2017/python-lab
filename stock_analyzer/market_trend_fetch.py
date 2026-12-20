@@ -27,8 +27,9 @@ def fetch(as_of: date) -> dict:
     `as_of` is a date (the last completed NYSE session)."""
     import yfinance as yf
     from stock_analyzer.data import _retry
+    from stock_analyzer import yf_watch
     raw = _retry(
-        yf.download, market_trend.trend_symbols(),
+        yf_watch.watched("market_trend", yf.download), market_trend.trend_symbols(),
         start=market_trend.history_start(as_of).isoformat(),
         end=(as_of + timedelta(days=1)).isoformat(),  # end is exclusive: no partial bar for today
         auto_adjust=True, progress=False, threads=True,

@@ -1,5 +1,6 @@
 import yfinance as yf
 import pandas as pd
+from stock_analyzer import yf_watch
 from stock_analyzer.indicators import sma, rsi as calc_rsi
 from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT
 
@@ -200,7 +201,7 @@ def scan_sectors(
         return pd.DataFrame()
 
     try:
-        raw = yf.download(
+        raw = yf_watch.watched("scanner_sectors", yf.download)(
             all_tickers, period=period,
             auto_adjust=True, progress=False, threads=True,
         )
@@ -279,7 +280,7 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
         return pd.DataFrame()
 
     try:
-        raw = yf.download(
+        raw = yf_watch.watched("scanner_movers", yf.download)(
             tickers, period=period,
             auto_adjust=True, progress=False, threads=True,
         )

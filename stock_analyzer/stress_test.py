@@ -10,6 +10,8 @@ from datetime import date
 
 import pandas as pd
 
+from stock_analyzer import yf_watch
+
 
 def _f(val, default=0.0):
     if val is None:
@@ -446,7 +448,7 @@ def fetch_historical_drawdowns(
     results: dict[str, float | None] = {}
     for ticker in tickers:
         try:
-            df = _yf.download(
+            df = yf_watch.watched("stress_drawdowns", _yf.download)(
                 ticker, start=start, end=end,
                 auto_adjust=True, progress=False, multi_level_index=False,
             )
@@ -507,7 +509,7 @@ def fetch_stress_window_returns(
     closes: dict[str, pd.Series] = {}
     for ticker in tickers:
         try:
-            df = _yf.download(
+            df = yf_watch.watched("stress_window", _yf.download)(
                 ticker, start=start, end=end,
                 auto_adjust=True, progress=False, multi_level_index=False,
             )

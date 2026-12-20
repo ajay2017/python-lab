@@ -89,6 +89,7 @@ from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer import healthcheck_ping
 from stock_analyzer import snaptrade_client
 from stock_analyzer import trade_time
+from stock_analyzer import yf_watch
 from stock_analyzer.account import compute_account_snapshot
 from stock_analyzer.constants import (
     ALERT_EMAIL_HOUR_ET, ALERT_EOD_HOUR_ET, SNAPTRADE_SYNC_MAX_TXN_LOOKBACK_DAYS,
@@ -4656,7 +4657,7 @@ def _run_monthly_report(now_et, force: bool) -> int:
     spy_by_date: dict = {}
     try:
         import yfinance as yf
-        spy = yf.download("SPY", start=str(period_start - _dt.timedelta(days=5)),
+        spy = yf_watch.watched("monthly_spy", yf.download)("SPY", start=str(period_start - _dt.timedelta(days=5)),
                           end=str(as_of + _dt.timedelta(days=1)),
                           progress=False, auto_adjust=True)
         if spy is not None and not spy.empty and "Close" in spy.columns:
@@ -5904,6 +5905,12 @@ def main() -> int:
         # killed by SIGTERM / os._exit loses its counts (accepted, plan §18.2).
         try:
             _flush_llm_health(_lane, now_et)
+        except Exception:  # noqa: BLE001 - nothing here may touch the lane's outcome
+            pass
+        # YfBatchDropsTicker measurement (F-353): save the held hour of yfinance batch
+        # counts synchronously (a cron process's exit would lose it). Measurement only.
+        try:
+            yf_watch.flush()
         except Exception:  # noqa: BLE001 - nothing here may touch the lane's outcome
             pass
         _disarm_sigterm(_prev_sigterm)

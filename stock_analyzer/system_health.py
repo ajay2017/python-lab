@@ -227,6 +227,15 @@ _INVENTORY: tuple[_Store, ...] = (
     # (docs/sql/llm-role-health.sql), so existence-only is what makes an un-applied table
     # visible. Premarket is the lane that calls a model first.
     _Store("llm_role_health",            "Cron LLM health per role",                  "premarket", "daily", False),
+    # yf_watch_hourly (YfBatchDropsTicker step 2, F-353, 2026-12-19): hourly counts of Yahoo
+    # batch drops per call site, written by ANY cron lane at an hour rollover / at its exit
+    # (cron_runner.main's finally -> yf_watch.flush) and by the app at an hour rollover.
+    # Measurement only (read by scripts/yf_drop_readout.py, nothing else). Conditional: a run
+    # with no yfinance call writes nothing; DDL applied by hand (docs/sql/yf-watch-hourly.sql),
+    # so existence-only is what makes an un-applied table visible. Lane "premarket" like
+    # llm_role_health / exit_tier_sightings, the other multi-writer stores: the lane that
+    # downloads from Yahoo first.
+    _Store("yf_watch_hourly",            "Yahoo batch-drop measurement",              "premarket", "daily", False),
     # llm_role_monitor_runs (LLM-1 Part B item 1, F-352): one row per decision role per monthly
     # check, written by the Saturday maintenance lane (cron_runner._run_llm_monitor_subjob).
     # Conditional: a not-due check writes nothing, so absence is legitimate (the card itself

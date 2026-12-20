@@ -1882,6 +1882,10 @@ _GATE_FILES = {
     # the LLM evidence line (`util.factor_tilt_evidence_line`); a wrong call tells the model a
     # partial lean is a full one.
     "stock_analyzer/factor_tilt_view.py",
+    # YfBatchDropsTicker C3 (2026-12-19, F-353): yf_watch.py sits inside every decision-feeding
+    # yf.download call (the closure returns the same frame or re-raises the same exception); an
+    # edit that mutates the frame or swallows an exception would change decisions.
+    "stock_analyzer/yf_watch.py",
 }
 
 

@@ -26,7 +26,8 @@ def fetch_benchmark_prices(ticker: str, start: _date, end: _date) -> dict[str, f
     """
     try:
         import yfinance as yf
-        raw = yf.download(
+        from stock_analyzer import yf_watch
+        raw = yf_watch.watched("benchmark_mirror", yf.download)(
             ticker,
             start=str(start),
             end=str(end + _td(days=1)),   # yfinance end is exclusive

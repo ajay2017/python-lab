@@ -7340,6 +7340,76 @@ def load_llm_role_health_or_none(since_date: str) -> "list[dict] | None":
         return None
 
 
+# ── yf_watch_hourly (YfBatchDropsTicker step 2, F-353) ──────────────────────
+# Optional table -- DDL in docs/sql/yf-watch-hourly.sql (applied by hand). One row per
+# (service, yfinance call site, ET hour, process) written by `yf_watch` when an hour
+# rolls over and at a cron process's exit. MEASUREMENT ONLY: nothing but
+# scripts/yf_drop_readout.py (via docs/sql/yf-watch-export.sql) reads it. Until the table
+# exists the save returns False (and records the error); it never fails a lane or a page.
+
+_YF_WATCH_HOURLY_INTS = ("calls", "raised", "batch_empty", "tickers_req", "absent",
+                         "all_nan", "stale", "drop_calls", "isolated_calls",
+                         "outage_calls", "inflight_max", "eligible_calls")
+_YF_WATCH_HOURLY_MAPS = ("dropped_tickers", "isolated_sets")
+_YF_WATCH_HOURLY_TEXT = ("hour_label", "service", "site")
+_YF_WATCH_HOURLY_TIMES = ("hour_start", "proc_started_at")
+
+
+def save_yf_watch_hourly(rows: "list[dict]") -> bool:
+    """Persist yf_watch_hourly rows (UPSERT ONLY). True iff the upsert executed.
+
+    - is_readonly() / no DB / no rows -> False (nothing is written).
+    - on_conflict="service,site,hour_label,proc_started_at", ignore_duplicates=True (first
+      writer wins, so a replayed flush adds nothing). NO plain insert.
+    - Drops rows missing hour_label / hour_start / service / proc_started_at / site.
+      Counts are coerced to non-negative ints (the table CHECKs >= 0);
+      dropped_tickers and isolated_sets must be dicts (str keys, non-negative int
+      values; anything else is dropped), else {}.
+    - Never raises: any failure returns False after recording the error."""
+    if is_readonly():
+        return False
+    if not rows or not has_db():
+        return False
+
+    def _iso(v):
+        if v is None:
+            return None
+        return v.isoformat() if hasattr(v, "isoformat") else (str(v) or None)
+
+    def _int(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+    payload: list[dict] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        text = {k: str(r.get(k) or "").strip() for k in _YF_WATCH_HOURLY_TEXT}
+        times = {k: _iso(r.get(k)) for k in _YF_WATCH_HOURLY_TIMES}
+        if not all(text.values()) or not all(times.values()):
+            continue
+        rec = {**text, **times}
+        for k in _YF_WATCH_HOURLY_INTS:
+            rec[k] = _int(r.get(k))
+        for k in _YF_WATCH_HOURLY_MAPS:
+            m = r.get(k)
+            rec[k] = ({str(mk): mv for mk, mv in m.items()
+                       if isinstance(mv, int) and not isinstance(mv, bool) and mv >= 0}
+                      if isinstance(m, dict) else {})
+        payload.append(rec)
+    if not payload:
+        return False
+    try:
+        _client().table("yf_watch_hourly").upsert(
+            payload,
+            on_conflict="service,site,hour_label,proc_started_at",
+            ignore_duplicates=True,
+        ).execute()
+        return True
+    except Exception as exc:
+        _record_db_error(f"yf_watch_hourly_write: {str(exc)[:100]}")
+        return False
+
+
 # ── llm_role_monitor_runs (LLM-1 Part B item 1, F-352) ──────────────────────
 # Optional table -- DDL in docs/sql/llm-role-monitor-runs.sql (applied by hand). One row per
 # decision role per monthly check run (`llm_eval_monitor.row_for`), written by the Saturday
