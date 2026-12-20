@@ -55,6 +55,8 @@
   .q { max-width:1100px; margin:0 auto 40px; }
   .q li { margin:6px 0; }
   .hidden { display:none; }
+  .chtag { display:inline-block; font-size:10.5px; padding:0 6px; border-radius:4px; background:#fb923c22; border:1px solid #fb923c; color:#fb923c; margin-left:6px; font-weight:600; vertical-align:middle; }
+  .removed { border:1px dashed #fb923c88; color:#fdba74; border-radius:8px; padding:8px 12px; margin-top:10px; font-size:13px; }
   .chartbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
   .rng button { background:#1c212c; color:#cbd5e1; border:1px solid #2a3040; padding:3px 10px; border-radius:5px; cursor:pointer; font-size:12px; margin-right:3px; }
   .rng button.later { opacity:.45; cursor:not-allowed; border-style:dashed; }
@@ -68,7 +70,17 @@
 <body>
 
 <div class="note">
-  <b style="color:#22c55e">APPROVED by the owner 2026-12-20, all questions as recommended</b> (answers in docs/plans/research-report-pack.md).<br>
+  <b style="color:#fb923c">REVISION 2 (2026-12-20, after the Opus planner): the planner's P1–P8 applied as recommended. APPROVED by the owner 2026-12-20, all as recommended.</b>
+  Every change carries an orange <span class="chtag">changed</span> tag. Revision 1 (owner-approved, all 11 questions as recommended) is in git at d810bb2f.
+  <ul style="margin:6px 0 6px 18px;padding:0">
+    <li>Checks: budget and leverage read <b>not reached</b> under the trend hold (revision 1's ✓ was a fake pass); R:R and group cap are real rows (they ship before the report).</li>
+    <li>What would change the call: the hold's clears-when plus the Buy line at 65 only (P2).</li>
+    <li>Score parts: the engine's own scoring lines with "N of M points" (P3).</li>
+    <li>Exit plan: ladder worded as floors; dollar loss "of your book".</li>
+    <li>Correlated holdings: only the holdings the group cap links (P7). Fundamentals: fetched fields only (P6).</li>
+    <li>Override record removed from the report (P1). Next step: wording the morning email really honours (Q11), plus a fifth state, a not-held Sell (P4).</li>
+    <li>Tables and chart on completed sessions; live price only in the header (P5).</li>
+  </ul>
   <b>Mockup: ResearchReportPack</b> (register row, owner idea 2026-12-20). <b>Static, illustrative numbers.</b> Ticker AMD is an example of a name heard in the news; the
   holdings named (OKTA, CRWD, NVDA, SNOW, ANT) are only there to make the "against your book" section concrete, and every figure is made up.
   <br><b>Placement (decided 2026-12-20):</b> a <code>📄 Full report ↗</code> button on 🏠 🔍 Research a Stock opens this as a large popup,
@@ -79,6 +91,7 @@
     <button data-s="buy">Buy today</button>
     <button data-s="held">Held name (add check)</button>
     <button data-s="none">No decision (a check couldn't run)</button>
+    <button data-s="sell">Not a buy (Sell verdict, not held) <span class="chtag">new</span></button>
   </div>
 </div>
 
@@ -109,7 +122,7 @@
       <span class="chip" id="badge" style="color:var(--amber);border-color:var(--amber);background:#f59e0b22">Not an entry today</span>
       <span class="chip" style="color:var(--green);border-color:var(--green);background:#22c55e22">🟢 Buy 68/100</span>
     </div>
-    <div class="asof">Built Sun Dec 20, 3:42 PM ET · prices as of the Fri Dec 18 close · market closed</div>
+    <div class="asof">Built Sun Dec 20, 3:42 PM ET · price $142.30 at the Fri Dec 18 close · tables and chart on completed sessions through Fri Dec 18 · market closed <span class="chtag">changed</span></div>
 
     <!-- DECISION -->
     <div id="dec-hold" class="banner" style="background:#f59e0b18;border-color:var(--amber)">
@@ -125,6 +138,9 @@
       <b style="color:var(--amber)">Not an add today — S&amp;P 500 trend is Weakening (as of Fri Dec 18 close)</b>
       <div class="body">The verdict stands on its own numbers; no add size is offered today. Clears when: on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
     </div>
+    <div id="dec-sell" class="banner hidden" style="background:#9ca3af18;border-color:var(--grey)">
+      <b style="color:var(--grey)">Not a buy — the verdict is Sell; the app enters only on a Buy or Strong Buy.</b>
+    </div>
     <div id="dec-none" class="banner hidden" style="background:#9ca3af18;border-color:var(--grey)">
       <b style="color:var(--grey)">No decision — your holdings couldn't be checked this session</b>
       <div class="body">A name you hold would read as new, so no buy or add call is made. The evidence below is facts only.</div>
@@ -132,7 +148,7 @@
     <div class="src">Same decision as the 🔍 Research a Stock box and 📈 Analysis (one function, <code>buy_decision.decide</code>).</div>
 
     <!-- CHART -->
-    <h3>Price chart <span class="sub">facts only: no buy zone is shaded unless the decision is Buy today</span></h3>
+    <h3>Price chart <span class="sub">No buy zone is shaded unless the decision is Buy today</span> <span class="chtag">changed</span></h3>
     <div class="chartbar">
       <div class="rng">
         <button data-r="1D" disabled class="later" title="Second step: needs a new intraday fetch">1D · later</button><button data-r="1W">1W</button><button data-r="1M">1M</button>
@@ -154,13 +170,13 @@
     <div class="grid2">
       <div class="card"><h4>Stock or market? <span class="tag">new</span></h4>
         <table>
-          <tr><th></th><th>Fri</th><th>1 week</th><th>1 month</th></tr>
+          <tr><th></th><th>Fri Dec 18</th><th>5 sessions</th><th>21 sessions</th></tr>
           <tr><td>AMD</td><td style="color:var(--green)">+4.1%</td><td style="color:var(--green)">+7.8%</td><td style="color:var(--green)">+12.4%</td></tr>
           <tr><td class="muted">Semiconductors fund (SMH)</td><td style="color:var(--green)">+1.2%</td><td style="color:var(--green)">+2.0%</td><td style="color:var(--green)">+3.1%</td></tr>
           <tr><td class="muted">S&amp;P 500</td><td style="color:var(--red)">−0.3%</td><td style="color:var(--red)">−0.9%</td><td style="color:var(--green)">+0.4%</td></tr>
         </table>
         <div style="margin-top:6px">Volume Fri: <b>2.6×</b> its 50-day average (118M vs 45M shares).</div>
-        <div class="src">Fund = the sector's fund the app already reads for leading sectors. A row that couldn't be read says "not read", never a blank.</div></div>
+        <div class="src">All rows end on the same completed session, Fri Dec 18 <span class="chtag">changed</span>. A row with no close for that day says "not read: no close for Fri Dec 18" and is never shifted to an earlier day. A sector with no fund ("Other") says so.</div></div>
       <div class="card"><h4>How stretched is the price <span class="tag">new</span></h4>
         <ul class="facts">
           <li>9.0% above the 20-day average ($130.55)</li>
@@ -168,8 +184,9 @@
           <li>RSI (14): 61</li>
           <li>Fri opened 2.3% above Thu's close (gap up)</li>
         </ul>
-        <div class="src" style="color:#f59e0b">Facts only. The buy decision doesn't check how stretched a price is yet
-          (register row EntryCheckNoExtension); the fix belongs in the decision, not in this report.</div></div>
+        <div class="src">From the Fri Dec 18 bar, the bar the Technical score used <span class="chtag">changed</span>. On a weekday before the close it reads "today so far, loaded 11:05 AM".</div>
+        <div class="src" style="color:#f59e0b">The buy decision doesn't check how stretched a price is yet
+          (register row EntryCheckNoExtension, M); this line goes when that row ships.</div></div>
     </div>
 
     <!-- HELD NAME ONLY: YOUR POSITION (owner Q2) -->
@@ -192,31 +209,41 @@
       <tr><td>Macro calendar</td><td class="ok">✓</td><td>No high-impact event for Semiconductors in the next 2 sessions</td><td class="muted">—</td></tr>
       <tr><td>News</td><td class="ok">✓</td><td>No negative critical headline in the last 3 days</td><td class="muted">—</td></tr>
       <tr><td>Data fresh</td><td class="ok">✓</td><td>Last bar Fri Dec 18 (the latest session)</td><td class="muted">—</td></tr>
-      <tr><td>Reward : risk ≥ 2×</td><td class="ok">✓</td><td>2.4× (stop $128.10, base target $176.40)</td><td class="muted">—</td></tr>
+      <tr><td>Reward : risk ≥ 2× <span class="chtag">changed</span></td><td class="ok">✓</td><td>2.4× (stop $128.10, base target $176.40) · a real check once batch 1e ships</td><td class="muted">—</td></tr>
       <tr><td>Earnings window</td><td class="ok">✓</td><td>Next report Tue Feb 3 (31 sessions away)</td><td class="muted">—</td></tr>
-      <tr><td>Sector cap (35%)</td><td class="ok">✓</td><td>Semiconductors 18.2% of the book now</td><td class="muted">—</td></tr>
-      <tr><td>Correlated group cap (35%)</td><td class="na">—</td><td>Links to NVDA (0.71); that group would be 9.8% + a starter, under 35%. <span class="tag">shown once group cap C2 ships</span></td><td class="muted">—</td></tr>
-      <tr><td>New-position budget</td><td class="ok">✓</td><td>Room for a starter today ($1,850 left)</td><td class="muted">—</td></tr>
-      <tr><td>Leverage stopgap (3.0×)</td><td class="ok">✓</td><td>2.02× on 🏠 Home</td><td class="muted">—</td></tr>
+      <tr><td>Sector cap (35%)</td><td class="ok">✓</td><td>Semiconductors 18.2% of the book (🏠 Home, built 3:30 PM)</td><td class="muted">—</td></tr>
+      <tr><td>Correlated group cap (35%) <span class="chtag">changed</span></td><td class="ok">✓</td><td>Links to NVDA (0.71): that group is 9.8% of the book, under 35%</td><td class="muted">—</td></tr>
+      <tr><td>New-position budget <span class="chtag">changed</span></td><td class="na">— not reached</td><td>An earlier check holds the name. For reference: $1,850 left today (🏠 Home, built 3:30 PM)</td><td class="muted">—</td></tr>
+      <tr><td>Leverage stopgap (3.0×) <span class="chtag">changed</span></td><td class="na">— not reached</td><td>An earlier check holds the name. For reference: 2.02× (🏠 Home, built 3:30 PM)</td><td class="muted">—</td></tr>
     </table>
-    <div class="src">A check that couldn't run shows <span class="na">—</span> with the reason ("couldn't read the macro calendar"), never a green tick.</div>
+    <div class="src">A ✓ appears only for a check that ran and passed <span class="chtag">changed</span>. A check that couldn't run shows <span class="na">—</span> with the reason ("couldn't read the macro calendar"); a check the decision never reached says "not reached". For a held name, a Hold or Sell verdict, or a failed holdings read, every row reads "not run" with the reason.</div>
 
     <!-- WHAT WOULD CHANGE -->
-    <h3>What would change the call</h3>
+    <h3>What would change the call <span class="chtag">changed</span></h3>
     <div class="grid2">
-      <div class="card"><h4>⬆ To reach Strong Buy (80)</h4>12 points. The smallest lift: <b>Valuation</b> (now 41/100; it carries 25% of the score).</div>
-      <div class="card"><h4>⬇ To drop to Hold (below 65)</h4>3 points of buffer. The biggest weight: <b>Technical</b> (now 74/100); a close below the 50-day ($134.80) would cost about 6 points.</div>
+      <div class="card"><h4>What clears today's hold</h4>The first day after an S&amp;P 500 close that reads Steady or Rising. Then the checks above run again.</div>
+      <div class="card"><h4>The Buy line (65)</h4>The score is 68, 3 points above it. Below 65 the verdict becomes Hold and the app doesn't buy AMD. The part of the score carrying the most weight: <b>Technical</b> (74/100).</div>
     </div>
+    <div class="src">Strong Buy isn't shown: the app makes the same call on a Buy and a Strong Buy.</div>
 
     <!-- SCORE MADE OF -->
-    <h3>What the score is made of <span class="sub">the four pillars, each with the facts that moved it</span></h3>
+    <h3>What the score is made of <span class="sub">each line is the engine's own scoring line and the points it gave</span> <span class="chtag">changed</span></h3>
     <table>
-      <tr><th style="width:18%">Pillar</th><th style="width:16%">Score</th><th>Lifts it</th><th>Weighs on it</th></tr>
-      <tr><td>Technical</td><td>74<div class="bar"><i style="width:74%"></i></div></td><td>Above the 50- and 200-day; RSI 61; 3-month return +18%</td><td>Up 4.1% on Fri, 9% above the 20-day</td></tr>
-      <tr><td>Business Quality</td><td>78<div class="bar"><i style="width:78%"></i></div></td><td>Revenue +24% y/y; gross margin 53%; net cash</td><td>Operating margin 11%, below peers</td></tr>
-      <tr><td>Valuation</td><td>41<div class="bar"><i style="width:41%"></i></div></td><td>PEG 1.1</td><td>Forward P/E 34 vs sector 26; EV/Sales 8.9</td></tr>
-      <tr><td>Sentiment</td><td>69<div class="bar"><i style="width:69%"></i></div></td><td>14 of 18 recent headlines positive</td><td>Insider selling $42M in 90 days</td></tr>
+      <tr><th style="width:16%">Pillar</th><th style="width:12%">Score</th><th>Lifts it (more than half its points)</th><th>Weighs on it (less than half)</th></tr>
+      <tr><td>Technical</td><td>74<div class="bar"><i style="width:74%"></i></div></td>
+        <td>Price above SMA 20 and SMA 50 · 22 of 25<br>Volume above its average · 18 of 20<br>MACD above its signal line · 16 of 20<br>RSI 61 · 12 of 20</td>
+        <td>Near the upper Bollinger band · 6 of 15</td></tr>
+      <tr><td>Business Quality</td><td>78<div class="bar"><i style="width:78%"></i></div></td>
+        <td>Revenue growth +24% · 20 of 20<br>Earnings growth +31% · 18 of 20<br>Return on equity 14% · 12 of 15<br>Debt / equity 0.04 · 12 of 15<br>Current ratio 2.6 · 8 of 10</td>
+        <td>Profit margin 9% · 8 of 20</td></tr>
+      <tr><td>Valuation</td><td>41<div class="bar"><i style="width:41%"></i></div></td>
+        <td>Analyst target +20% · 15 of 25<br>FCF yield 2.1% · 12 of 15</td>
+        <td>Forward P/E 34 · 6 of 30<br>Trailing P/E 52 · 8 of 30</td></tr>
+      <tr><td>Sentiment</td><td>69<div class="bar"><i style="width:69%"></i></div></td>
+        <td>14 of 18 recent headlines positive</td>
+        <td>2 of 18 recent headlines negative</td></tr>
     </table>
+    <div class="src">Lines and point splits are illustrative; the real ones come from the engine once each scoring function reports its points (chunk C1b). A line at exactly half its points sits in neither column.</div>
 
     <!-- PRICE -->
     <h3>Price levels <span class="sub">facts; the entry zone shows only on a Buy today (Option B rule)</span></h3>
@@ -229,16 +256,16 @@
     <!-- NEW: EXIT PLAN -->
     <h3>If you buy: the exit plan the app will run <span class="sub">new · the app's own rules from the day you buy</span></h3>
     <div class="grid2">
-      <div class="card"><h4>Stop and the stop-raise ladder <span class="tag">new</span></h4>
+      <div class="card"><h4>Stop and the stop floors <span class="chtag">changed</span></h4>
+        <div class="small" style="margin-bottom:4px">Entry stop at a $142.30 buy: <b>$128.10</b> (−10.0%, ATR stop)</div>
         <table>
-          <tr><th>When the price reaches</th><th>The stop moves to</th><th>Rule</th></tr>
-          <tr><td>Buy at $142.30</td><td>$128.10 (−10.0%)</td><td class="muted">ATR stop</td></tr>
-          <tr><td>+10% · $156.53</td><td>$145.15 (+2%)</td><td class="muted">Breakeven guard</td></tr>
-          <tr><td>+25% · $177.88</td><td>$156.53 (+10%)</td><td class="muted">Protect 10% gain</td></tr>
-          <tr><td>+50% · $213.45</td><td>$177.88 (+25%)</td><td class="muted">Protect 25% gain</td></tr>
-          <tr><td>+75% · $249.03</td><td>$199.22 (+40%)</td><td class="muted">Protect 40% gain</td></tr>
+          <tr><th>When a close reaches</th><th>The stop can't go below</th><th>Rule</th></tr>
+          <tr><td>+10% · $156.53</td><td>$145.15 (cost +2%)</td><td class="muted">Breakeven guard</td></tr>
+          <tr><td>+25% · $177.88</td><td>$156.53 (cost +10%)</td><td class="muted">Protect 10% gain</td></tr>
+          <tr><td>+50% · $213.45</td><td>$177.88 (cost +25%)</td><td class="muted">Protect 25% gain</td></tr>
+          <tr><td>+75% · $249.03</td><td>$199.22 (cost +40%)</td><td class="muted">Protect 40% gain</td></tr>
         </table>
-        <div class="src">Ladder from <code>STOP_RATCHET_LEVELS</code>; the held stop only moves up. Prices worked from today's price; the real ladder starts from your fill.</div></div>
+        <div class="src">Your held stop is the highest of the entry stop, the trailing stop and this floor, and it only moves up. Floors from <code>STOP_RATCHET_LEVELS</code>, keyed to the highest completed close; worked from today's price, the real ladder starts from your fill.</div></div>
       <div class="card"><h4>What else applies once you hold it <span class="tag">new</span></h4>
         <ul class="facts">
           <li>Base target $176.40 (+24%), the R:R check's target</li>
@@ -246,8 +273,9 @@
           <li>A thesis is drafted when you log the buy, and the weekly thesis lane reviews it</li>
         </ul>
         <div id="risk-hold" style="margin-top:8px"><b>Dollar loss at the stop:</b> <span class="muted">no size today (the trend hold), so no dollar figure.</span></div>
-        <div id="risk-buy" class="hidden" style="margin-top:8px"><b>Dollar loss at the stop:</b> 12 shares × $14.20 = <b>$170</b> (0.4% of the account), for the size ▶ Analyze offers.</div>
-        <div id="risk-held" class="hidden" style="margin-top:8px"><b>Dollar loss at your held stop:</b> 6 shares × $9.80 = $59 (0.1% of the account).</div>
+        <div id="risk-buy" class="hidden" style="margin-top:8px"><b>Dollar loss at the stop:</b> 12 shares × $14.20 = <b>$170</b> (0.4% of your book), for the size ▶ Analyze offers. <span class="chtag">changed</span></div>
+        <div id="risk-held" class="hidden" style="margin-top:8px"><b>Dollar loss at your held stop:</b> 6 shares × $9.80 = $59 (0.1% of your book). <span class="chtag">changed</span></div>
+        <div id="risk-sell" class="hidden" style="margin-top:8px"><b>Dollar loss at the stop:</b> <span class="muted">not a buy, so no size and no dollar figure.</span></div>
         <div id="risk-none" class="hidden" style="margin-top:8px"><b>Dollar loss at the stop:</b> <span class="muted">no decision, so no size and no dollar figure.</span></div>
       </div>
     </div>
@@ -258,17 +286,16 @@
       <div class="card"><h4>Where it would sit</h4>
         <ul class="facts">
           <li>Semiconductors: 18.2% now (NVDA, SNDK)</li>
-          <li>Beta 1.86 vs your book's 1.42</li>
+          <li>Beta 1.86 vs your book's 1.42 (the book beta the fit check read) <span class="chtag">changed</span></li>
           <li>Leverage 2.02× (🏠 Home)</li>
           <li>You don't hold AMD</li>
         </ul></div>
-      <div class="card"><h4>Most correlated holdings (last 60 sessions) <span class="tag">shown once group cap C2 ships</span></h4>
+      <div class="card"><h4>Holdings that move with AMD <span class="chtag">changed</span></h4>
         <table><tr><th>Holding</th><th>Correlation</th><th>Weight</th></tr>
           <tr><td>NVDA</td><td>0.71</td><td>9.8%</td></tr>
-          <tr><td>SNOW</td><td>0.52</td><td>6.1%</td></tr>
-          <tr><td>CRWD</td><td>0.44</td><td>11.0%</td></tr>
         </table>
-        <div class="src">Largest held group today: ANT / CRWD / OKTA 31.8% (🏠 Home).</div></div>
+        <div style="margin-top:6px">Group if bought: NVDA + AMD, 9.8% + the starter, cap 35%.</div>
+        <div class="src">Only the holdings the group cap links (correlation 0.65 or more), read from the same group-cap decision as the check row above. With none: "No holding moves with AMD at 0.65 or more." Largest held group today: ANT / CRWD / OKTA 31.8% (🏠 Home).</div></div>
     </div>
 
     <!-- NEWS -->
@@ -281,11 +308,12 @@
     <div class="src">Sentiment pillar 69/100 · critical-news check: no negative critical headline (the News check above).</div>
 
     <!-- FUNDAMENTALS -->
-    <h3>Fundamentals and valuation</h3>
+    <h3>Fundamentals and valuation <span class="chtag">changed</span></h3>
     <table>
-      <tr><th>Revenue growth y/y</th><th>Earnings growth y/y</th><th>Gross margin</th><th>Operating margin</th><th>Forward P/E</th><th>PEG</th><th>EV/Sales</th><th>Net debt</th></tr>
-      <tr><td>+24%</td><td>+31%</td><td>53%</td><td>11%</td><td>34</td><td>1.1</td><td>8.9</td><td>Net cash</td></tr>
+      <tr><th>Revenue growth</th><th>Earnings growth</th><th>Profit margin</th><th>Return on equity</th><th>Debt / equity</th><th>Current ratio</th><th>P/E</th><th>Forward P/E</th><th>FCF yield</th></tr>
+      <tr><td>+24%</td><td>+31%</td><td>9%</td><td>14%</td><td>0.04</td><td>2.6</td><td>52</td><td>34</td><td>2.1%</td></tr>
     </table>
+    <div class="src">Only the fields the app fetches; a field the provider didn't return reads "not reported".</div>
     <div class="small" style="margin-top:6px">Short interest 2.9% of float · insiders hold 0.5% <span class="tag">new</span></div>
 
     <!-- ANALYSTS -->
@@ -301,18 +329,21 @@
       <div class="src">What you wrote at the time (Jul): "AI accelerator ramp; buying the dip after earnings."</div></div>
 
     <!-- NEW: OVERRIDE RECORD -->
-    <div class="card" style="margin-top:10px"><h4>Your record when you buy names the app held back <span class="tag">new</span></h4>
-      <b>Bought while held — avg alpha vs SPY:</b> building
-      <div class="small muted">Building — need ≥8 matured buys of names a gate held (have 5).</div>
-      <div class="src">Same figure as 🎯 My Edge → 🧭 Self vs Engine. An observed pattern in your own decisions, not a verdict on it. Once there are 8 matured buys it shows the average, e.g. "+2.1pp".</div></div>
+    <div class="removed"><b>Removed (P1):</b> "Your record when you buy names the app held back". It stays on 🎯 My Edge → 🧭 Self vs Engine. An alpha figure beside the decision was rejected on 2026-08-06, and it would bias the "Bought while held" record OverrideStarterSize is waiting on.</div>
 
     <!-- NEW: NEXT STEP -->
-    <h3>Next step <span class="sub">new · follows from the decision at the top</span></h3>
+    <h3>Next step <span class="sub">follows from the decision at the top</span> <span class="chtag">changed</span></h3>
     <div id="next-hold" class="banner" style="background:#f59e0b12;border-color:var(--amber)">
-      <b style="color:var(--amber)">Add AMD to your 📋 Watchlist</b>
-      <div class="body">The morning email's Watchlist part re-runs this same check every trading day and names AMD on the day it becomes an entry.
-        Today it clears on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
+      <b style="color:var(--amber)">📋 Add AMD to your Watchlist</b>
+      <div class="body">The morning scan checks your Watchlist every trading day. The morning email names AMD on the first morning it reads Ready to Enter:
+        a Buy score, the same market, news, earnings and portfolio-fit checks as above, the price inside or within 3% of its entry zone,
+        and reward : risk of at least 2:1. If the scan also picks AMD, it is named as a pick instead. If a Watchlist check can't be read that morning,
+        the email or a failure notice says so. Today's hold clears when: on the first day after an S&amp;P 500 close that reads Steady or Rising.</div>
       <div style="margin-top:8px"><span class="btn">📋 Add AMD to Watchlist</span></div>
+      <div class="src" style="margin-top:6px">Already on your Watchlist: "AMD is on your 📋 Watchlist" plus the same sentence, no button. The entry-zone part is a rule the Research box doesn't use yet (P8 register row). A budget-held Buy and a not-held Hold get this step too.</div>
+    </div>
+    <div id="next-sell" class="banner hidden" style="background:#9ca3af12;border-color:var(--grey)">
+      <b style="color:var(--grey)">No step: the app doesn't buy on a Sell</b>
     </div>
     <div id="next-buy" class="banner hidden" style="background:#22c55e12;border-color:var(--green)">
       <b style="color:var(--green)">Open ▶ Analyze AMD for the share count</b>
@@ -323,8 +354,9 @@
       <div class="body">Your held stop $132.50 stays in place. The add check runs again each day on 📈 Grow Today.</div>
     </div>
     <div id="next-none" class="banner hidden" style="background:#9ca3af12;border-color:var(--grey)">
-      <b style="color:var(--grey)">Open 💰 Account to reload your holdings</b>
-      <div class="body">The decision returns once the holdings can be checked. Until then the app makes no buy or add call.</div>
+      <b style="color:var(--grey)">No step until your holdings can be read</b>
+      <div class="body">The decision returns once the holdings can be checked. Until then the app makes no buy or add call. <span class="chtag">changed</span></div>
+      <div class="src" style="margin-top:6px">The exact place that reloads them (💰 Account or a 🏠 Home rebuild) is checked in the code before this line names it. A withheld verdict or a crashed check gets "No step: reload the report later".</div>
     </div>
 
     <div class="btns">
@@ -335,19 +367,16 @@
 </div>
 
 <div class="note q">
-  <b>For the owner to decide on this mockup</b> (the lead's recommendation is in brackets):
+  <b>Revision 2: the planner's questions P1–P8, all applied above as recommended — owner approved 2026-12-20</b> (revision 1's Q1–Q11 stay answered):
   <ol>
-    <li><b>Sections and order</b>: decision → price chart → the move in context → checks → what would change it → score pillars → price levels → exit plan → book → news → fundamentals → analysts → your history + override record → next step. Anything to drop, add or reorder? [keep this order; the decision and its checks stay at the top]</li>
-    <li><b>Held name</b>: the same report, with the add or sell decision in the banner and a "Your position" card (shares, cost, P&amp;L, held stop) above the checks. [yes]</li>
-    <li><b>Download format</b>: Markdown (like today's "⬇️ Download Brief") or HTML that prints cleanly to PDF. [HTML, so it can be saved as PDF]</li>
-    <li><b>No AI summary in v1</b>: no LLM-written paragraph, so the report never carries a second voice and loads with no AI model running. [no LLM]</li>
-    <li><b>📈 Analysis "📋 Analysis Summary"</b>: point it at the same report builder in a later chunk, fixing its "Moderate Risk" label and hedging "Rationale" line then. [later chunk, same plan]</li>
-    <li><b>Price chart ranges</b>: 1W / 1M / 3M / 6M come with no extra fetch; 1Y and the 200-day line use one 2-year history call when the report opens (the 52-week range already comes with the data load). <b>1D</b> needs a new intraday fetch the app doesn't have, and on a weekend or holiday it shows the last session with its date. Default range? [ship 1W–1Y with 3M as the default; add 1D as a second step]</li>
-    <li><b>Chart overlays</b>: the "vs S&amp;P 500" line (useful while the trend hold binds), the 50 / 200-day averages, the stop and support / resistance lines, and your past buys and sells as dots. Keep all four? [yes; the stop line is the one the app would use, and no entry zone is shaded unless the decision is Buy today]</li>
-    <li><b>Chart in the download</b>: an HTML download can carry the same interactive chart (plotly writes it into the file, no new package); a still picture would need a new image package on Railway. [interactive chart inside the HTML file]</li>
-    <li><b>"How stretched is the price"</b>: the report shows the facts, but the buy decision ignores them today. Promote EntryCheckNoExtension (L) so the decision itself checks extension, planner first? [yes, promote to M and place it with 1e or 1b; until it ships the report shows the facts plus the amber note]</li>
-    <li><b>Next step box</b>: the planner must confirm the morning email's Watchlist part names a watched name on the day it becomes an entry, before the box promises that. [check before building]</li>
-    <li><b>"If you buy anyway" size</b>: not in the report. That belongs to OverrideStarterSize, decided after the first "Bought while held" result. [leave out]</li>
+    <li><b>P1 override record:</b> removed from the report; it stays on 🎯 My Edge.</li>
+    <li><b>P2 what would change the call:</b> the hold's clears-when plus the Buy line at 65 only; no Strong Buy card, no invented points.</li>
+    <li><b>P3 score parts:</b> the engine's own scoring lines with "N of M points", after a reviewed scoring refactor (C1b) that changes no score; if any score would change, the lines show unsorted instead.</li>
+    <li><b>P4 extra states:</b> not-held Hold and budget-held Buy → the Watchlist step; not-held Sell → no step; withheld or crash → reload later; the holdings-unread fix checked before it is named.</li>
+    <li><b>P5 dates:</b> tables and chart on completed sessions (after 4 PM still the prior session); the live price only in the header, with its time.</li>
+    <li><b>P6 fundamentals:</b> only the fields the app fetches.</li>
+    <li><b>P7 correlated holdings:</b> only the holdings the group cap links (0.65 or more).</li>
+    <li><b>P8 entry-zone rule:</b> a register row for the Research-vs-Watchlist zone difference (buy kind, you place it); the Next step text states it until fixed.</li>
   </ol>
 </div>
 
@@ -446,10 +475,10 @@
 </script>
 <script>
   const badge = document.getElementById('badge');
-  const looks = { hold:['Not an entry today','amber'], buy:['Buy today','green'], held:['Not an add today','amber'], none:['No decision','grey'] };
+  const looks = { hold:['Not an entry today','amber'], buy:['Buy today','green'], held:['Not an add today','amber'], none:['No decision','grey'], sell:['Not a buy','grey'] };
   document.querySelectorAll('.states button').forEach(b => b.onclick = () => {
     document.querySelectorAll('.states button').forEach(x => x.classList.remove('on')); b.classList.add('on');
-    ['hold','buy','held','none'].forEach(s => ['dec-','risk-','next-'].forEach(p =>
+    ['hold','buy','held','none','sell'].forEach(s => ['dec-','risk-','next-'].forEach(p =>
       document.getElementById(p+s).classList.toggle('hidden', s !== b.dataset.s)));
     document.getElementById('pos-held').classList.toggle('hidden', b.dataset.s !== 'held');
     const [t,c] = looks[b.dataset.s]; badge.textContent = t;
