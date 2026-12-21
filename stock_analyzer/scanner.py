@@ -2,7 +2,7 @@ import yfinance as yf
 import pandas as pd
 from stock_analyzer import yf_watch
 from stock_analyzer.indicators import sma, rsi as calc_rsi
-from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT
+from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT, ROSTER_STALE_MAX_SESSIONS
 
 # App Settings (docs/plans/app-settings.md) Commit 3, 2026-09-01 — the
 # module-level SECTOR_UNIVERSE dict that used to live here was deleted; the
@@ -158,6 +158,8 @@ def scan_sectors(
     universe: "dict[str, list[str]]",
     period: str = "6mo",
     extra_tickers: list[str] | None = None,
+    *,
+    now_et=None,
 ) -> pd.DataFrame:
     """
     Scan the requested sectors plus any extra tickers (e.g. user's watchlist).
@@ -206,7 +208,28 @@ def scan_sectors(
     The `if not all_tickers` empty carries requested 0 / unread []. Ranking,
     columns and Rank numbering are unchanged; attrs are set on the final frame
     after `insert`, and survive a pickle round-trip (st.cache_data).
+
+    Batch 2 C2a adds two more attrs, on EVERY return path:
+      * `requested_tickers` - the de-duplicated request list, in request order
+                              (`requested` is its length);
+      * `unscored`          - tickers whose frame was read but `_quick_score`
+                              returned None (too little history, or unusable data). [] on the
+                              download-failed and empty paths.
+    Batch 2 C2b adds `stale` (every path; [] when none): the sector-scan
+    STALE-BAR RULE. Reference date = `_batch_reference_date` (newest Close-valid
+    last bar across the names read, capped at the current price session, the
+    same as `scan_movers_checked`). A name whose last bar is earlier than the
+    reference by MORE than `constants.ROSTER_STALE_MAX_SESSIONS` NYSE sessions
+    is stale: it is NOT scored into the ranking (a delisted or long-halted name
+    has no momentum call) and is listed as `{"ticker", "last_bar": ISO date}`
+    in request order. A name 1..N sessions behind keeps its ranking (Yahoo lag
+    at the open must not drop a buy). Stale names count as read, so
+    requested = ranked + unread + unscored + stale. `now_et` defaults to
+    `market_time.now_et()`; tests pass it.
     """
+    from stock_analyzer import market_time
+    if now_et is None:
+        now_et = market_time.now_et()
     all_tickers, ticker_sector = [], {}
     for sector in selected_sectors:
         for t in universe.get(sector, []):
@@ -223,7 +246,9 @@ def scan_sectors(
             ticker_sector[t] = "Watchlist"
 
     if not all_tickers:
-        return _with_read_attrs(pd.DataFrame(), requested=0, unread=[])
+        return _with_read_attrs(
+            pd.DataFrame(), requested=0, requested_tickers=[], unread=[],
+            unscored=[], stale=[])
 
     try:
         raw = yf_watch.watched("scanner_sectors", yf.download)(
@@ -232,37 +257,74 @@ def scan_sectors(
         )
     except Exception:
         return _with_read_attrs(
-            pd.DataFrame(), requested=len(all_tickers), unread=list(all_tickers),
-            download_failed=True,
+            pd.DataFrame(), requested=len(all_tickers),
+            requested_tickers=list(all_tickers), unread=list(all_tickers),
+            unscored=[], stale=[], download_failed=True,
         )
 
-    results = []
-    unread: list[str] = []
+    # Pass 1: slice every ticker's frame; name the ones that could not be read.
+    frames: dict[str, pd.DataFrame] = {}
+    last_dates: dict = {}
+    unread_set: set[str] = set()
     for ticker in all_tickers:
         try:
             # MultiIndex first: yfinance 1.x keeps (Price, Ticker) columns for a
             # one-element list too (same parse as scan_movers_checked).
             if isinstance(raw.columns, pd.MultiIndex):
-                df = raw.xs(ticker, axis=1, level=1).dropna()
+                sliced = raw.xs(ticker, axis=1, level=1)
+                df = sliced.dropna()
             elif len(all_tickers) == 1:
-                df = raw
+                sliced = df = raw
             else:
-                unread.append(ticker)
+                unread_set.add(ticker)
                 continue
             if df.empty:
-                unread.append(ticker)
+                unread_set.add(ticker)
                 continue
-            result = _quick_score(ticker, df)
+            frames[ticker] = df
+            # Last-bar date from the Close column's valid rows (not the
+            # all-column dropna the scorer uses), as the movers rule does, so a
+            # NaN Volume on the last row cannot make a current name look behind.
+            try:
+                last_dates[ticker] = _last_bar_date(sliced[sliced["Close"].notna()])
+            except Exception:
+                last_dates[ticker] = None
+        except Exception:
+            unread_set.add(ticker)
+            continue
+
+    # Stale = more than ROSTER_STALE_MAX_SESSIONS sessions behind the batch
+    # reference (newest bar, capped at the current price session).
+    ref = _batch_reference_date(last_dates.values(), now_et)
+    stale = [{"ticker": t, "last_bar": last_dates[t].isoformat()}
+             for t in all_tickers
+             if t in frames
+             and _sessions_behind_exceeds_roster_limit(last_dates.get(t), ref)]
+    stale_set = {row["ticker"] for row in stale}
+
+    # Pass 2: score the names that have a current-enough bar.
+    results = []
+    unscored: list[str] = []
+    for ticker in all_tickers:
+        if ticker not in frames or ticker in stale_set:
+            continue
+        try:
+            result = _quick_score(ticker, frames[ticker])
             if result:
                 result["Sector"] = ticker_sector[ticker]
                 results.append(result)
+            else:
+                unscored.append(ticker)
         except Exception:
-            unread.append(ticker)
+            unread_set.add(ticker)
             continue
 
+    unread = [t for t in all_tickers if t in unread_set]
+    attrs = dict(requested=len(all_tickers), requested_tickers=list(all_tickers),
+                 unread=unread, unscored=unscored, stale=stale)
+
     if not results:
-        return _with_read_attrs(
-            pd.DataFrame(), requested=len(all_tickers), unread=unread)
+        return _with_read_attrs(pd.DataFrame(), **attrs)
 
     out = (
         pd.DataFrame(results)
@@ -270,7 +332,7 @@ def scan_sectors(
         .reset_index(drop=True)
     )
     out.insert(0, "Rank", range(1, len(out) + 1))
-    return _with_read_attrs(out, requested=len(all_tickers), unread=unread)
+    return _with_read_attrs(out, **attrs)
 
 
 def _day_change_pct(close: pd.Series) -> float | None:
@@ -294,6 +356,36 @@ def _last_bar_date(df: pd.DataFrame):
         return pd.Timestamp(df.index[-1]).date()
     except Exception:
         return None
+
+
+def _batch_reference_date(last_dates, now_et):
+    """The session a batch's last bars are compared with: the newest last-bar
+    date across the names that returned a frame, CAPPED at the current price
+    session (`session_label.price_move_session(now_et)[1]`: today once the
+    session has opened, else the last trading day before today). The cap stops
+    one later-dated name (a KRX next-day bar, a pre-open phantom row) from
+    making every other name look behind. None when no date is known. Shared by
+    `scan_sectors` and `scan_movers_checked` so the two stale rules agree."""
+    from stock_analyzer import session_label
+    known = [d for d in last_dates if d is not None]
+    if not known:
+        return None
+    cap = session_label.price_move_session(now_et)[1]
+    if cap is None:
+        return max(known)
+    return min(max(known), cap)
+
+
+def _sessions_behind_exceeds_roster_limit(last_bar, ref) -> bool:
+    """True when `last_bar` is earlier than `ref` by MORE than
+    `ROSTER_STALE_MAX_SESSIONS` NYSE sessions. `data.trading_sessions_between`
+    counts the half-open span (last_bar, ref], so exactly N sessions behind
+    gives N and is kept; N + 1 is stale. A later-or-equal or unknown date is
+    never stale."""
+    from stock_analyzer import data
+    if last_bar is None or ref is None or last_bar >= ref:
+        return False
+    return data.trading_sessions_between(last_bar, ref) > ROSTER_STALE_MAX_SESSIONS
 
 
 def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_DAY_GAIN_PCT,
@@ -350,7 +442,7 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
     it. Last-bar dates come from the Close column's valid rows, so a NaN Volume
     on the last row does not make a current mover read as stale.
     """
-    from stock_analyzer import market_time, session_label
+    from stock_analyzer import market_time
     if now_et is None:
         now_et = market_time.now_et()
     # Order-preserving de-dup: a repeated ticker must not repeat in stale /
@@ -401,12 +493,7 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
     # Stale = last bar earlier than the batch-newest last bar, capped at the
     # current session so one later-dated name cannot make the rest stale.
     last_dates = {t: _last_bar_date(df) for t, df in frames.items()}
-    known = [d for d in last_dates.values() if d is not None]
-    cap = session_label.price_move_session(now_et)[1]
-    if known and cap is not None:
-        latest = min(max(known), cap)
-    else:
-        latest = max(known) if known else None
+    latest = _batch_reference_date(last_dates.values(), now_et)
     stale = [t for t in tickers
              if t in frames and latest is not None
              and last_dates[t] is not None and last_dates[t] < latest]

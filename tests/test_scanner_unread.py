@@ -11,6 +11,7 @@ tests/test_scanner.py.
 """
 import pickle
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -90,12 +91,17 @@ def test_scan_sectors_all_read_has_empty_unread(monkeypatch):
 
 
 def test_scan_sectors_read_but_unscored_is_not_unread(monkeypatch):
-    # BBB has only 5 rows: a frame was read, but _quick_score returns None.
-    raw = _batch(["AAA", "BBB", "CCC"], lengths={"BBB": 5})
+    # BBB has only its last 5 rows (a short history that ends on the current bar, so
+    # it is not stale): a frame was read, but _quick_score returns None.
+    raw = _batch(["AAA", "BBB", "CCC"])
+    raw.loc[raw.index[:-5], [("Close", "BBB"), ("Volume", "BBB")]] = float("nan")
     monkeypatch.setattr(scanner, "yf", _FakeYF(raw))
-    out = scanner.scan_sectors(["S"], universe=_UNI)
+    out = scanner.scan_sectors(["S"], universe=_UNI,
+                               now_et=datetime(2026, 12, 18, 16, 30, tzinfo=ZoneInfo("America/New_York")))
     assert "BBB" not in set(out["Ticker"])
     assert out.attrs["unread"] == []
+    assert out.attrs["unscored"] == ["BBB"]
+    assert out.attrs["stale"] == []
 
 
 def test_scan_sectors_unread_keeps_request_order(monkeypatch):

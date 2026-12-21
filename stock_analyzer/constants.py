@@ -1607,6 +1607,20 @@ REFERENCE_TABLE_LARGE_DROP_CONFIRM_PCT = 30.0
 # real rate-limit event drops whole chunks of the batch well under it.
 TICKER_LIVENESS_MIN_BATCH_HEALTH_PCT = 90.0
 
+# Trading sessions a roster name's last price may lag before it counts as no
+# longer trading (batch 2, owner Q1/Q2 2026-12-20; docs/plans/batch-2-buys-surface.md).
+# One value shared by two checks that answer the same question:
+#   - scanner.scan_sectors: a name whose last bar is MORE than this many sessions
+#     behind the batch reference (newest bar, capped at the current price session)
+#     leaves the momentum ranking and is listed "not trading since <date>".
+#   - ticker_liveness.sweep: a suspect whose returned price is dated MORE than this
+#     many sessions behind the current price session is dead, not alive.
+# Strict: exactly N sessions behind is kept. Deliberately lenient: a name one
+# session behind at 09:45 must keep its ranking (rule 1, never lose a buy); 5
+# matches the sweep's period="5d" batch window. A halt longer than N sessions
+# reads as stale / dead (cost: one curation email; nothing is removed automatically).
+ROSTER_STALE_MAX_SESSIONS = 5
+
 # Minimum seconds between automatic retries of the initial Supabase load after
 # it has failed (`db.should_attempt_db_reload`, consumed by app.py's startup
 # load block). OPERATIONAL knob, NOT an investment threshold — it gates how

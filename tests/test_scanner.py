@@ -20,11 +20,21 @@ baseline with a single-day "blip" at the exact lookback index the formula
 reads (`close.iloc[-21]` / `close.iloc[-63]`), which lands on an exact
 percentage by construction.
 """
+from datetime import datetime
+
 import numpy as np
 import pandas as pd
 import pytest
+import pytz
 
 from stock_analyzer import scanner
+
+# Fixed clock for scan_movers_checked (MoversTestsRealClock, batch 2 C2a): Fri
+# 2026-12-18 16:30 ET. The fixtures' bars are all from 2024, so every name shares
+# one last-bar date and none is stale at any clock; the injected clock just keeps
+# these tests off the wall clock.
+_FIXED_NOW_ET = pytz.timezone("America/New_York").localize(
+    datetime(2026, 12, 18, 16, 30))
 
 pytestmark = pytest.mark.fast
 
@@ -475,27 +485,27 @@ def test_scan_movers_checked_download_raises_runtime_error(monkeypatch):
     fake = _RaisingYF()
     monkeypatch.setattr(scanner, "yf", fake)
     with pytest.raises(RuntimeError, match="download failed"):
-        scanner.scan_movers_checked(["AAA", "BBB"])
+        scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
     assert fake.calls == 1
 
 
 def test_scan_movers_checked_empty_download_raises(monkeypatch):
     monkeypatch.setattr(scanner, "yf", _FakeYF(pd.DataFrame()))
     with pytest.raises(RuntimeError, match="no data"):
-        scanner.scan_movers_checked(["AAA", "BBB"])
+        scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
 
 
 def test_scan_movers_checked_none_download_raises(monkeypatch):
     monkeypatch.setattr(scanner, "yf", _FakeYF(None))
     with pytest.raises(RuntimeError):
-        scanner.scan_movers_checked(["AAA", "BBB"])
+        scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
 
 
 def test_scan_movers_checked_every_requested_ticker_missing_raises(monkeypatch):
     # Data came back, but for other tickers only: nothing requested was read.
     monkeypatch.setattr(scanner, "yf", _FakeYF(_fake_multi_download(["ZZZ1", "ZZZ2"])))
     with pytest.raises(RuntimeError, match="no price frame"):
-        scanner.scan_movers_checked(["AAA", "BBB"])
+        scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
 
 
 def test_scan_movers_checked_every_ticker_frame_empty_raises(monkeypatch):
@@ -504,13 +514,13 @@ def test_scan_movers_checked_every_ticker_frame_empty_raises(monkeypatch):
     df[:] = float("nan")
     monkeypatch.setattr(scanner, "yf", _FakeYF(df))
     with pytest.raises(RuntimeError, match="no price frame"):
-        scanner.scan_movers_checked(["AAA", "BBB"])
+        scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
 
 
 def test_scan_movers_checked_quiet_day_returns_empty_without_raising(monkeypatch):
     # Prices read, no ticker clears the gain bar: checked, none found.
     monkeypatch.setattr(scanner, "yf", _FakeYF(_fake_multi_download(["AAA", "BBB"])))
-    result = scanner.scan_movers_checked(["AAA", "BBB"])
+    result = scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
     assert isinstance(result, pd.DataFrame)
     assert result.empty
 
@@ -519,7 +529,7 @@ def test_scan_movers_checked_returns_the_gainer(monkeypatch):
     df = _fake_multi_download(["AAA", "BBB"], n=70)
     df.loc[df.index[-1], ("Close", "AAA")] = df[("Close", "AAA")].iloc[-2] * 1.10
     monkeypatch.setattr(scanner, "yf", _FakeYF(df))
-    result = scanner.scan_movers_checked(["AAA", "BBB"])
+    result = scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
     assert list(result["Ticker"]) == ["AAA"]
     assert result.loc[0, "Day Change %"] == pytest.approx(10.0)
 
@@ -527,7 +537,7 @@ def test_scan_movers_checked_returns_the_gainer(monkeypatch):
 def test_scan_movers_checked_empty_ticker_list_is_empty_no_network_call(monkeypatch):
     fake = _FakeYF(pd.DataFrame())
     monkeypatch.setattr(scanner, "yf", fake)
-    result = scanner.scan_movers_checked([])
+    result = scanner.scan_movers_checked([], now_et=_FIXED_NOW_ET)
     assert result.empty
     assert fake.calls == 0
 
@@ -720,7 +730,7 @@ def test_scan_movers_checked_single_ticker_multiindex_is_parsed(monkeypatch):
     df = _fake_multi_download(["AAA"], n=70)
     df.loc[df.index[-1], ("Close", "AAA")] = df[("Close", "AAA")].iloc[-2] * 1.10
     monkeypatch.setattr(scanner, "yf", _FakeYF(df))
-    result = scanner.scan_movers_checked(["AAA"])
+    result = scanner.scan_movers_checked(["AAA"], now_et=_FIXED_NOW_ET)
     assert list(result["Ticker"]) == ["AAA"]
     assert result.loc[0, "Day Change %"] == pytest.approx(10.0)
 
@@ -730,5 +740,5 @@ def test_scan_movers_checked_single_ticker_flat_columns_still_parsed(monkeypatch
     df.loc[df.index[-1], ("Close", "AAA")] = df[("Close", "AAA")].iloc[-2] * 1.10
     flat = df.xs("AAA", axis=1, level=1)
     monkeypatch.setattr(scanner, "yf", _FakeYF(flat))
-    result = scanner.scan_movers_checked(["AAA"])
+    result = scanner.scan_movers_checked(["AAA"], now_et=_FIXED_NOW_ET)
     assert list(result["Ticker"]) == ["AAA"]
