@@ -10,7 +10,8 @@ page shows for one ticker is the whole stack, in this order:
   3. a held name's add (``sizing_path.held_add_verdict`` + ``analysis_offer_held_add``:
      Grow Today's call, never decided here),
   4. a not-held Buy the owner sold today (``journal_read.analysis_sold_today``),
-  5. the portfolio-fit holds (``analysis_fit_hold.apply``: G-05 sector, G-06 beta).
+  5. the portfolio-fit holds (``analysis_fit_hold.apply``: G-05 sector, G-06 beta),
+  6. the correlated-group cap, last (``analysis_fit_hold.apply_group``: G-39; C2b).
 
 Only the full stack is the decision. Keeping it in ONE pure function means two pages
 cannot drift apart (no test imports app.py). Pure: no streamlit import, no I/O. The caller
@@ -143,6 +144,14 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
                 out = analysis_fit_hold.apply(
                     out, ticker=ticker, bundle=bundle, sctx=sctx,
                     beta_fit=book["beta_fit"], holdings_state=holdings_state)
+                # ClusterWeightUncapped C2b: the correlated-group cap, LAST (a no-op unless a
+                # size is still on offer). A held name's add stays Grow Today's call, which
+                # already relays group_held_adds through sizing_path. `group_read` absent from
+                # the book = not wired = no-op; `group_bundle` is a longer-history bundle for
+                # the candidate's correlation when the page loaded a short one.
+                out = analysis_fit_hold.apply_group(
+                    out, ticker=ticker, candidate=book.get("group_bundle") or bundle,
+                    group_read=book.get("group_read"))
         out = dict(out)
         out.update(basis=basis, label=label, held=held, unpriced=unpriced, sctx=sctx)
         return out

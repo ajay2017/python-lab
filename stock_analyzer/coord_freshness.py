@@ -588,7 +588,10 @@ SURFACE_KEYS: dict[str, tuple] = {
     # SUPPRESS" warning there would be false (Opus review 2026-11-25).
     "aa":    ("_actions_cache", "_alert_list_cache", "_concentration_recs_cache",
               "_div_recs_cache", "_grow_composites",
-              "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache"),
+              "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache",
+              # ClusterWeightUncapped C2b: the Diversification ADD list's redeploy headline runs the
+              # buy check, whose group leg reads Home's group read directly
+              "_group_cap_cache"),
     "ra":    ("_avg_corr_cache", "_corr_coverage_cache", "_corr_df_cache", "_div_label_cache",
               "_div_score_cache", "_fragility_cache", "_leverage_cache", "_pi_factor_tilt_cache",
               "_port_risk_cache", "_reduce_calls", "_risk_advisor_recs_cache",
@@ -605,7 +608,7 @@ SURFACE_KEYS: dict[str, tuple] = {
     "an":    ("_port_risk_cache",
               "_reduce_calls", "_new_position_budget_cache", "_wl_budget_plan_cache",
               "_home_synth_cache",
-              # ClusterWeightUncapped C2a: the group read Analysis will hold a buy from (C2b)
+              # ClusterWeightUncapped C2b: the group read Analysis holds a not-held buy from
               "_group_cap_cache"),
     # `_judgment_opinions_today` added with R3 RegistryGaps: The Judge reads the
     # list Home's witnesses built (app.py ~15942) and synthesizes / audits it.
@@ -624,7 +627,7 @@ SURFACE_KEYS: dict[str, tuple] = {
               "_reduce_calls"),
     "wl":    ("_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
               "_new_position_budget_cache", "_home_synth_cache",
-              # ClusterWeightUncapped C2a: the group read the Watchlist will downgrade from (C2b)
+              # ClusterWeightUncapped C2b: the group read the Watchlist downgrades an Enter Now from
               "_group_cap_cache"),
     # The bottom dock's Notices line on every page but Home (C1b). The dock carries
     # its own staleness wording (home_dock_digest.digest_line), not the stale banner,

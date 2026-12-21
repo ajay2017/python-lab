@@ -633,7 +633,7 @@ def test_evening_debrief_counts_the_three_group_buckets():
     labels = dict(evening_debrief._HELD_BACK_OTHER)
     assert labels["group_held_picks"] == "correlated-group cap (would-be picks)"
     assert labels["group_held_adds"] == "correlated-group cap (would-be adds)"
-    assert labels["group_held_other"] == "correlated-group cap (also cleared)"
+    assert labels["group_held_other"] == "correlated-group cap (cleared every other check)"
     grow = {"group_held_picks": [{"ticker": "A"}], "group_held_adds": [{"ticker": "B"}],
             "group_held_other": [{"ticker": "C"}]}
     got = dict(evening_debrief._held_buckets(grow))
@@ -665,11 +665,12 @@ def test_group_cap_cache_is_registered_as_a_home_gate_cache():
     ent = coord_freshness.PORTFOLIO_DEPENDENT_KEYS["_group_cap_cache"]
     assert ent["producer"] == "home" and ent["tier"] == coord_freshness.TIER_GATE
     assert coord_freshness._DIMENSION_LABELS["_group_cap_cache"] == "correlated-group cap"
-    # the surfaces that will read it (C2b): Watchlist and Analysis. Signals / Summary read the
-    # Brief through the memo, not this cache, so a banner there would claim a scope they lack.
-    for suffix in ("wl", "an"):
+    # the surfaces that read it (C2b): Watchlist, Analysis and Signals (its redeploy headline runs
+    # the buy check's group leg). Summary / Trade Journal read the Brief through the memo, not
+    # this cache, so a banner there would claim a scope they lack.
+    for suffix in ("wl", "an", "aa"):
         assert "_group_cap_cache" in coord_freshness.SURFACE_KEYS[suffix], suffix
-    for suffix in ("aa", "sm", "tj"):
+    for suffix in ("sm", "tj"):
         assert "_group_cap_cache" not in coord_freshness.SURFACE_KEYS[suffix], suffix
 
 
@@ -710,12 +711,24 @@ def test_both_home_brief_builds_pass_group_read():
 
 
 def test_home_group_read_uses_the_holdings_list_and_strict_weights_never_gate_wt():
-    i = _APP.index("_gc_read = ")
-    seg = _APP[i - 1500:i + 2500]
-    assert "group_cap.read(" in seg and "group_cap_surfaces.strict_weights(port_df)" in seg
-    assert "held_data" in seg and "holdings" in seg
-    assert "_gate_wt" not in seg
-    assert "{\"state\": \"unread\"" in seg or "'state': 'unread'" in seg
+    """AST pin on the `group_cap.read(` call that assigns `_gc_read`: its held tickers come from
+    the HOLDINGS list (a holding whose prices didn't load has no held_data entry, which is what
+    makes the read unread), its weights from `strict_weights(port_df)`, never `_gate_wt`."""
+    assigns = [n for n in ast.walk(_TREE) if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_gc_read" for t in n.targets)
+               and isinstance(n.value, ast.Call)
+               and ast.unparse(n.value.func) == "group_cap.read"]
+    assert len(assigns) == 1
+    args = assigns[0].value.args
+    assert len(args) == 4
+    assert ast.unparse(args[0]) == "held_data"
+    assert isinstance(args[1], ast.ListComp) and ast.unparse(args[1].generators[0].iter) == "holdings"
+    assert ast.unparse(args[2]) == "group_cap_surfaces.strict_weights(port_df)"
+    assert "_gate_wt" not in ast.unparse(assigns[0])
+    # a failed read is the unread read, never a clear
+    handler = next(n for n in ast.walk(_TREE) if isinstance(n, ast.Try)
+                   and assigns[0] in n.body)
+    assert "unread" in ast.unparse(handler.handlers[0])
 
 
 def test_group_cap_cache_is_published_and_only_read_through_get_or_offline():

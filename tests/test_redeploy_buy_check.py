@@ -480,6 +480,9 @@ _BUCKET_ITEMS = {
                          "gate_id": "G-39g"},
     "group_held_adds": {"ticker": T, "reason": "Not an add today: grp", "clears_when": "c7",
                         "gate_id": "G-39g"},
+    # C2b: an overflow name the cap held (never ledgered, so no gate id)
+    "group_held_other": {"ticker": T, "reason": "Not buying today: grp", "clears_when": "c8",
+                         "gate_id": None},
 }
 
 

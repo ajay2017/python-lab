@@ -12,7 +12,8 @@ Never raises to a caller. A failure reads as the unread decision (every pick and
 as a clear. Pure: pandas / sibling pure modules. No streamlit, no db, no clock (the caller passes
 `today`).
 
-Next (C2b): the Watchlist / Analysis adapters. Not here.
+C2b adds the read Home publishes for the pages (`read_for_publish`), the Watchlist caution label
+and the Grow Today pick-hold groups the Home caption names.
 """
 from __future__ import annotations
 
@@ -118,6 +119,14 @@ def read_from_cache(cache, today, epoch) -> dict:
         pass
     from stock_analyzer import budget_view            # lazy: budget_view imports a wide set
     return {"state": "unread", "reason": budget_view.HOME_NOT_LOADED_WHY}
+
+
+def read_for_publish(bundle_read, fresh_read):
+    """The read Home publishes in `_group_cap_cache`: the one the DISPLAYED Brief was built with
+    (the memo bundle's `_group_read`) when it is a dict, else this run's fresh read (a bundle
+    memoised before the key, or a fresh build), so 📋 Watchlist / 📈 Analysis / 🏠 Research never
+    decide from a different read than the memoised Grow Today."""
+    return bundle_read if isinstance(bundle_read, dict) else fresh_read
 
 
 # ── decisions ─────────────────────────────────────────────────────────────────
@@ -280,6 +289,38 @@ def pick_hold_items(grow) -> list:
     if not isinstance(grow, dict):
         return []
     return _lst(grow.get("group_held_picks")) + _lst(grow.get("group_held_other"))
+
+
+_FIRM_PICKS_LABEL = "⛔ correlated-group cap"
+_NODEC_PICKS_LABEL = "⏸ no group decision"
+
+
+def pick_hold_groups(grow) -> list:
+    """[(label, items)] for the Home caption that names the picks the group cap held: the firm
+    holds (check "group") under "⛔ correlated-group cap", every no-decision item (a weight or a
+    pair that can't be measured, or the check could not run) under "⏸ no group decision". Both
+    labels are always present (an empty list when nothing is in it); the items are
+    `pick_hold_items`, list-safe."""
+    firm, nodec = [], []
+    for it in pick_hold_items(grow):
+        (firm if isinstance(it, dict) and it.get("check") == group_cap.CHECK_GROUP
+         else nodec).append(it)
+    return [(_FIRM_PICKS_LABEL, firm), (_NODEC_PICKS_LABEL, nodec)]
+
+
+# ── the Watchlist card ────────────────────────────────────────────────────────
+_WATCHLIST_LABELS = {
+    group_cap.CHECK_GROUP: "⛔ Correlated-group cap",
+    group_cap.CHECK_GROUP_UNMEASURED: "⏸ No group decision",
+    group_cap.CHECK_GROUP_UNREAD: "⏸ No group decision",
+}
+
+
+def watchlist_caution_label(kind) -> "str | None":
+    """The heading of the caution box on a Watchlist card the group cap held: "⛔ Correlated-group
+    cap" for a firm hold, "⏸ No group decision" for the two no-decision kinds, None for any other
+    suppression kind (the page keeps its portfolio-fit labels)."""
+    return _WATCHLIST_LABELS.get(kind) if isinstance(kind, str) else None
 
 
 def _md(text) -> str:

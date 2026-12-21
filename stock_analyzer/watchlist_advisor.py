@@ -48,6 +48,8 @@ from stock_analyzer import asset_type as _asset_type_mod
 from stock_analyzer import entry_eligibility as _entry_elig
 from stock_analyzer import buy_check_state as _buy_check_state
 from stock_analyzer import beta_fit_gate as _beta_fit_gate
+from stock_analyzer import group_cap as _group_cap
+from stock_analyzer import group_cap_surfaces as _group_cap_surfaces
 from stock_analyzer import sector_unpriced as _sector_unpriced
 from stock_analyzer.pillar_availability import (
     technical_clause, technical_history_short, verdict_basis, withheld_split,
@@ -444,9 +446,17 @@ def _build_watchlist_recommendation(
     portfolio_ctx: dict | None = None,
     spy_df=None,
     entry_ctx: dict | None = None,
+    group_read: dict | None = None,
 ) -> dict:
     """
     Returns a recommendation dict for a single watchlist candidate.
+
+    group_read (optional, ClusterWeightUncapped C2b): the correlated-group read of the book
+    (`group_cap.read`, or Home's published one). None = not wired: byte-identical output (the cron
+    passes nothing until C3). A dict runs `group_cap_surfaces.decide_for` as the LAST step of the
+    ENTER_NOW branch, after the portfolio-fit gate and the shared entry check, so a name an
+    earlier gate held never reaches it: a hold or a no-decision becomes a NEAR_ENTRY card with
+    suppression_kind "group" (G-39) / "group_unmeasured" / "group_unread" (no ledger row).
 
     entry_ctx (optional, shared-entry-check chunk 3): None is the legacy path
     (byte-identical output). A dict {"tone_state", "macro_map", "news",
@@ -920,6 +930,16 @@ def _build_watchlist_recommendation(
             if _held_card is not None:
                 return _held_card
 
+        # ClusterWeightUncapped C2b: the correlated-group cap is the LAST step, so a name an
+        # earlier gate held (fit, trend, tone, macro, news, earnings) never reaches it and its
+        # card and ledger row are unchanged. None = not wired.
+        if group_read is not None:
+            _group_card = _group_held_card(
+                ticker, data, group_read, score, rec_label, price, entry_lo, entry_hi,
+                stop, rr, earn_days, in_zone)
+            if _group_card is not None:
+                return _group_card
+
         # Buy-check C3b: when the earnings check passed WITH a note (no date announced,
         # or it just reported), the card says so instead of "No imminent earnings risk".
         _earn_pass = next((p.get("detail") for p in (_entry_passed or [])
@@ -1378,6 +1398,79 @@ def _hold_suppression_kind(kind, holds) -> "str | None":
     if kind == "trend" and not all(h.get("check") == "trend" for h in holds):
         return None
     return sk
+
+
+_GROUP_CARD_COPY = {
+    _group_cap.CHECK_GROUP: {
+        "title":   "Setup Ready, But the Correlated-Group Cap Holds It",
+        "missing": "Correlated-group cap",
+        "lens": (
+            "A stock can be a perfect entry in isolation and still move with holdings that "
+            "already fill your group cap, so buying it would add to the same bet. The app "
+            "holds the entry until the group is under the cap."
+        ),
+    },
+    _group_cap.CHECK_GROUP_UNMEASURED: {
+        "title":   "Setup Ready, No Group Decision",
+        "missing": "No group decision",
+        "lens": (
+            "A group check that can't measure every holding the name could join is not a pass. "
+            "The app holds the entry until it can."
+        ),
+    },
+    _group_cap.CHECK_GROUP_UNREAD: {
+        "title":   "Setup Ready, No Group Decision",
+        "missing": "No group decision",
+        "lens": (
+            "A group check that can't run is not a pass. The app holds the entry until it can."
+        ),
+    },
+}
+
+
+def _group_held_card(ticker, data, group_read, score, rec_label, price, entry_lo, entry_hi,
+                     stop, rr, earn_days, in_zone):
+    """The NEAR_ENTRY card when the correlated-group cap holds a would-be ENTER_NOW, else None
+    (CLEAR). `group_read` is a non-None group read; `data` is this ticker's bundle (read for its
+    close frame). Fail CLOSED: a decision that raises reads as the unread decision, a hold. The
+    card states the call and what clears it; only a firm hold (G-39) carries a gate value and
+    threshold, the two no-decision kinds write no ledger row."""
+    try:
+        d = _group_cap_surfaces.decide_for(group_read, ticker, data)
+    except Exception:
+        d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
+    if not isinstance(d, dict) or d.get("decision") == _group_cap.CLEAR:
+        return None
+    kind = d.get("check") or _group_cap.CHECK_GROUP_UNREAD
+    copy_ = _GROUP_CARD_COPY.get(kind) or _GROUP_CARD_COPY[_group_cap.CHECK_GROUP_UNREAD]
+    firm = d.get("decision") == _group_cap.HELD
+    reason = str(d.get("reason") or "").strip()
+    clears = str(d.get("clears_when") or "").strip().rstrip(".")
+    caution = reason + (f" Clears when {clears}." if clears else "")
+    clause = _group_cap_surfaces.clause(d) or reason
+    cap = group_read.get("cap") if isinstance(group_read, dict) else None
+    return _card(
+        ticker, "NEAR_ENTRY", score, rec_label, price, entry_lo, entry_hi,
+        stop, rr, earn_days,
+        title=f"{ticker} — {copy_['title']}",
+        summary=(
+            f"Score {_score_txt(score)}/100 and price in entry zone — the stock-level setup is a go. "
+            f"{reason}"
+        ),
+        detail=caution,
+        conditions_met=[
+            f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
+            f"Signal: {rec_label}",
+            f"Price {zone_word(price, entry_lo, in_zone)} entry zone (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo else "Entry zone aligned",
+            f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "Risk/reward acceptable",
+        ],
+        conditions_missing=[f"{copy_['missing']}: {clause}"],
+        institutional_lens=copy_["lens"],
+        portfolio_caution=caution,
+        suppression_kind=kind,
+        gate_value=d.get("lo") if firm else None,
+        gate_threshold=cap if firm else None,
+    )
 
 
 def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,

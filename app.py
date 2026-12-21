@@ -3080,7 +3080,11 @@ def _redeploy_buy_check(ticker, bundle, *, lane, held_rows, port_df, port_risk,
         beta_fit=redeploy_buy_check.beta_fit_inputs(
             port_risk, held_rows, port_df, cost_rows=st.session_state.get("holdings_df")),
         news_items=_news, today=_today, grow_item=grow_item, lane=lane,
-        trend_state=_trend_state_now())
+        trend_state=_trend_state_now(),
+        # ClusterWeightUncapped C2b: Home's published group read (a stale or absent one reads
+        # unread, which holds the name as "no decision", never a pass)
+        group_read=group_cap_surfaces.read_from_cache(
+            _get_or_offline(st.session_state, "_group_cap_cache"), _today, _coord_epoch()))
 
 
 def _budget_strict_allocations():
@@ -5920,7 +5924,11 @@ def _buy_book_inputs() -> dict:
     return {"pdf": _an_pdf, "held_set": _an_held_set, "last_held": _an_last_held,
             "holdings_state": _an_holdings_state, "unpriced": _an_unpriced,
             "memo": _an_memo, "grow": _an_grow, "built_at": _an_built_at,
-            "beta_fit": _an_beta_fit}
+            "beta_fit": _an_beta_fit,
+            # ClusterWeightUncapped C2b: Home's published group read (today's, this book's epoch;
+            # otherwise the unread read, so a not-held Buy is held, never cleared)
+            "group_read": group_cap_surfaces.read_from_cache(
+                _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())}
 
 
 def _buy_check_run_ctx(need_ctx, pdf) -> dict:
@@ -9174,15 +9182,18 @@ if page == "🏠 Home":
     # held_data's keys: a holding whose prices didn't load has no held_data entry, which is exactly
     # what makes the read "unread" (every buy held). The weights are strict (an unknown weight is
     # None, never 0). A failure reads as unread and publishes None: it never clears a buy.
+    # The PUBLISH happens after the hit / miss decision below (C2b): it carries the read the
+    # DISPLAYED Brief was built with, so 📋 Watchlist / 📈 Analysis / 🏠 Research never decide
+    # from a different read than the memoised Grow Today. The memo signature keeps the fresh read.
+    _gc_pub_ok = True
     try:
         _gc_read = group_cap.read(
             held_data, [_h.get("Ticker") for _h in holdings],
             group_cap_surfaces.strict_weights(port_df), _sig_now.date())
-        st.session_state["_group_cap_cache"] = group_cap_surfaces.cache_entry(
-            _gc_read, day=_sig_now.date(), epoch=_coord_epoch(), built_at=_now_et().isoformat())
     except Exception:
         _gc_read = {"state": "unread", "reason": "the group check didn't complete"}
-        st.session_state["_group_cap_cache"] = None
+        _gc_pub_ok = False
+    _gc_pub_read = _gc_read
     _synth_sig = (
         # Ticker, shares, Avg Cost to the cent and Asset Type: a cost-basis-only correction
         # (rebuild / statement import / rebaseline) rebuilds the Brief (R3 CostOnlySig).
@@ -9279,6 +9290,9 @@ if page == "🏠 Home":
         # "unknown" until then, not a stale "add".
         _synth_cache["epoch"] = _coord_epoch()
         _b = _synth_cache["bundle"]
+        # C2b: the read this memoised Brief was built with (`.get()`: a bundle memoised before the
+        # key falls back to this run's fresh read).
+        _gc_pub_read = group_cap_surfaces.read_for_publish(_b.get("_group_read"), _gc_read)
         alert_list         = _b["alert_list"]
         n_danger           = _b["n_danger"]
         n_warning          = _b["n_warning"]
@@ -9455,6 +9469,9 @@ if page == "🏠 Home":
                 # Update snapshot so next HIT reads fresh fetched_at values
                 st.session_state["_home_synth_cache"]["bundle"]["_grow_composites"] = _grow_composites
                 st.session_state["_home_synth_cache"]["bundle"]["_daily_brief"] = _daily_brief
+                # The rebuilt Brief used THIS run's group read: the bundle and the publish say so.
+                st.session_state["_home_synth_cache"]["bundle"]["_group_read"] = _gc_read
+                _gc_pub_read = _gc_read
                 # The rebuild used THIS render's held-news list, so the
                 # caption status must be this render's too, not the memoized one.
                 st.session_state["_brief_news_rescore_status"] = _rs_status_live
@@ -10526,8 +10543,23 @@ if page == "🏠 Home":
                 "_corr_unchecked":      _corr_unchecked,
                 # Held-news rescore status for THIS build -- see the HIT restore.
                 "_brief_news_rescore_status": st.session_state.get("_brief_news_rescore_status"),
+                # ClusterWeightUncapped C2b: the group read this Brief was built with (the HIT
+                # path publishes it, so the pages and the memoised Grow Today agree).
+                "_group_read": _gc_read,
             },
         }
+    # ClusterWeightUncapped C2b: publish the group read the DISPLAYED Brief used (a MISS and a
+    # stale-composite rebuild: this run's; a plain HIT: the memo bundle's). A failed read
+    # publishes None, never a clear.
+    if _gc_pub_ok:
+        try:
+            st.session_state["_group_cap_cache"] = group_cap_surfaces.cache_entry(
+                _gc_pub_read, day=_sig_now.date(), epoch=_coord_epoch(),
+                built_at=_now_et().isoformat())
+        except Exception:
+            st.session_state["_group_cap_cache"] = None
+    else:
+        st.session_state["_group_cap_cache"] = None
     # Overlay covers the full synthesis (data load + brief build). Clear here
     # so content appears in one shot rather than progressively after load_all.
     _load_slot.empty()
@@ -13943,7 +13975,7 @@ if page == "🏠 Home":
                     ("⏸ beta couldn't be checked", grow.get("beta_unknown_picks", [])),
                     ("⏸ sector weight incomplete", grow.get("fit_unpriced_picks", [])),
                     ("⏸ earnings date unconfirmed", grow.get("earnings_unknown_picks", [])),
-                    ("⛔ correlated-group cap", group_cap_surfaces.pick_hold_items(grow)),
+                    *group_cap_surfaces.pick_hold_groups(grow),
                     ("sector couldn't be classified", sector_unknown),
                 )
                 _news_skip_n = sum(len(n) for _w, n in _held_out_groups if isinstance(n, list))
@@ -30584,9 +30616,20 @@ elif page == "📈 Analysis":
     _an_epoch = _coord_epoch()
     for _t, _r in results.items():
         _an_in = buy_decision.ticker_inputs(_t, _r, _an_pdf)
+        # ClusterWeightUncapped C2b: a 3-month page bundle gives ~62 daily returns, half what the
+        # group check reads elsewhere, so it gets the 6-month bundle for its correlation
+        # (`group_bundle`); a failed load falls back to the page bundle inside `decide`.
+        _an_book = _an_bk
+        if period == "3mo":
+            try:
+                _an_gb = load_all(_t, "6mo")
+            except Exception:
+                _an_gb = None
+            if _an_gb is not None:
+                _an_book = {**_an_bk, "group_bundle": _an_gb}
         _an_entry[_t] = buy_decision.decide(
             ticker=_t, bundle=_r, sctx=_an_in["sctx"], news_items=_an_in["news_items"],
-            book=_an_bk, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch)
+            book=_an_book, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch)
     # Single-ticker page: the hold also sits DIRECTLY under the verdict strip
     # above, so the first line is never an unqualified "Strong Buy" for a name
     # the entry check is holding back (mockup scene 4).
@@ -34150,6 +34193,11 @@ elif page == "📋 Watchlist":
         home_stale=_portfolio_snapshot_stale(),
     )
     _wl_port_df = pd.DataFrame()
+    # ClusterWeightUncapped C2b: the correlated-group read the Enter Now cards meet as their LAST
+    # step (`build_watchlist_recommendation(group_read=)`). Home's published read when this page
+    # uses Home's frame, its own read of the bundles it just built on the self path, "not
+    # applicable" on an empty book; the default is the unread read, which holds every Enter Now.
+    _wl_group_read = {"state": "unread", "reason": "the group check didn't complete"}
     # R7 C3: the risk dict the beta is read from (Home's cache, this page's self-built one,
     # or None), so ONE `unpriced_share.beta_fit` call below derives the beta AND the fit
     # state; an unpriced share over the unmeasured cap reads the beta as unmeasured.
@@ -34158,6 +34206,8 @@ elif page == "📋 Watchlist":
     if _wl_fit_source == watchlist_fit_source.SOURCE_HOME:
         _wl_port_df = _wl_home_df
         _wl_port_risk = st.session_state.get("_port_risk_cache")
+        _wl_group_read = group_cap_surfaces.read_from_cache(
+            _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())
     elif _wl_fit_source == watchlist_fit_source.SOURCE_SELF:
         try:
             _wl_fit_held = sorted({
@@ -34175,6 +34225,12 @@ elif page == "📋 Watchlist":
                            else pd.DataFrame())
             _wl_fit_built_at = _now_et().strftime("%I:%M %p ET").lstrip("0")
             try:
+                _wl_group_read = group_cap.read(
+                    _wl_fit_bundles, _wl_fit_held,
+                    group_cap_surfaces.strict_weights(_wl_port_df), _today_et())
+            except Exception:
+                _wl_group_read = {"state": "unread", "reason": "the group check didn't complete"}
+            try:
                 _wl_port_risk = compute_portfolio_risk_metrics(
                     _wl_port_df, _wl_fit_bundles, _cached_spy("6mo"), _get_rfr())
             except Exception:
@@ -34182,6 +34238,8 @@ elif page == "📋 Watchlist":
         except Exception:
             _wl_port_df = pd.DataFrame()   # no frame -> fit "unknown" -> names held
             _wl_port_risk = None
+    else:
+        _wl_group_read = {"state": "not_applicable"}   # SOURCE_FLAT: an empty book, no group
     _wl_beta_fit = unpriced_share.beta_fit(
         _wl_port_risk, _wl_hold_rows,
         _wl_port_df if _wl_fit_source != watchlist_fit_source.SOURCE_FLAT else None)
@@ -34399,7 +34457,8 @@ elif page == "📋 Watchlist":
                 _wl_run_ctx, sector=_wl_ctx["sector"],
                 classified=_wl_ctx["classified"], news_items=_wl_news_items)
             _wl_recs.append(build_watchlist_recommendation(
-                _wt, _wd, portfolio_ctx=_wl_pctx, entry_ctx=_wl_entry_ctx))
+                _wt, _wd, portfolio_ctx=_wl_pctx, entry_ctx=_wl_entry_ctx,
+                group_read=_wl_group_read))
         except Exception:
             _wl_skipped.append(str(_wt))
 
@@ -35052,9 +35111,16 @@ elif page == "📋 Watchlist":
                 # Breach card only (its title says "Portfolio Fit Blocks Entry"); other
                 # NEAR_ENTRY kinds such as "rr" can carry a soft caution and must stay amber.
                 _is_hard = _action == "NEAR_ENTRY" and "Portfolio Fit" in _wr.get("title", "")
+                # ClusterWeightUncapped C2b: a group-cap hold has its own heading (the pure helper
+                # returns None for every other kind) and, like a hard limit, the red box.
+                _grp_lbl = (group_cap_surfaces.watchlist_caution_label(_sup_kind)
+                            if _action == "NEAR_ENTRY" else None)
+                _is_unknown = _is_unknown or _grp_lbl is not None
                 _pc_bg   = "#3f1d1d" if (_is_hard or _is_unknown) else "#3b2a0a"
                 _pc_brd  = "#ef4444" if (_is_hard or _is_unknown) else "#f59e0b"
                 _pc_lbl  = (
+                    _grp_lbl
+                    if _grp_lbl is not None else
                     "🧭 Portfolio Fit — Sector Check Couldn't Run"
                     if _is_unknown else
                     "🚫 Portfolio Fit — Hard Limit Breached"

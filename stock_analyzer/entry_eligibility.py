@@ -792,9 +792,12 @@ def held_budget_footer(em_line, allocs) -> str:
 
 # NEAR_ENTRY card `suppression_kind`s that are a portfolio-fit hold (Batch 4,
 # JournalNoteFitHolds): G-05 sector, G-06 beta, and the fit / beta / sector
-# abstentions. G-13 "rr" is excluded (a missing R:R, not a hold on the name).
+# abstentions. G-13 "rr" is excluded (a missing R:R, not a hold on the name). The correlated-group
+# cap's three kinds (ClusterWeightUncapped C2b: a firm hold and the two no-decision holds) ride the
+# same cache, so the Trade Journal note names the hold.
 _FIT_HELD_KINDS = frozenset({"sector", "beta", "sector_unknown", "fit_unknown",
-                             "beta_unknown", "fit_unpriced"})
+                             "beta_unknown", "fit_unpriced",
+                             "group", "group_unmeasured", "group_unread"})
 
 
 def watchlist_held_cache(recs, day_iso) -> "dict | None":
@@ -916,6 +919,11 @@ HELD_KIND_LABELS = {
     # or the trend couldn't be read
     "trend": "market trend",
     "trend_unread": "market trend couldn't be read",
+    # ClusterWeightUncapped C2b: the correlated-group cap (a firm hold) and its two no-decision
+    # holds, read by the Analysis Shares column
+    "group": "correlated-group cap",
+    "group_unmeasured": "group can't be measured",
+    "group_unread": "group check couldn't run",
 }
 
 

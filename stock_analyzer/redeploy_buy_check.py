@@ -20,7 +20,8 @@ CLOSED on a missing / mismatched one.
 LEG ORDER (the order of `holds`): bundle_missing, grow_held, already_held,
 sold_today, the shared `entry_eligibility.entry_check` legs (stale, macro, news,
 earnings, journal, then the S&P 500 trend when `trend_state` is passed: entry-holds
-Batch A1), the G-06 beta read, the unpriced-sector hold. `binding` is the
+Batch A1), the correlated-group cap when `group_read` is passed (ClusterWeightUncapped C2b),
+the G-06 beta read, the unpriced-sector hold. `binding` is the
 first hold that is NOT an abstention (a check that couldn't run), else the first hold,
 so a real policy hold is never hidden behind "couldn't check". The unpriced-sector
 hold and the "couldn't check" kinds are abstentions: no gate id, no ledger row.
@@ -35,6 +36,7 @@ from __future__ import annotations
 from stock_analyzer import buy_check_state, entry_eligibility, journal_read, macro_read
 from stock_analyzer import macro_sector_gate, sector_fit, sector_unpriced
 from stock_analyzer import beta_fit_gate
+from stock_analyzer import group_cap, group_cap_surfaces
 from stock_analyzer import unpriced_share
 from stock_analyzer import trend_hold
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
@@ -72,6 +74,9 @@ _GROW_PICK_HOLD_BUCKETS = (
     # clears_when; gate id G-39g for a firm hold)
     "group_held_picks",
     "group_held_adds",
+    # an overflow name the cap held (C2b: the relay the C2a reviewer asked for; the direct leg
+    # below covers a name Grow Today never carried)
+    "group_held_other",
 )
 
 # What a bucket's hold clears on when the item carries no `clears_when` of its own.
@@ -89,6 +94,8 @@ _GROW_FALLBACK_CLEARS = "when 🏠 Grow Today no longer holds it"
 _ABSTENTIONS = frozenset(entry_eligibility._ABSTENTION_CHECKS | {
     CHECK_BUNDLE_MISSING, "beta_unknown", "fit_unknown", sector_unpriced.CHECK,
     CHECK_FAILED,
+    # the correlated-group cap's two no-decision kinds (a firm "group" hold is a policy hold)
+    group_cap.CHECK_GROUP_UNMEASURED, group_cap.CHECK_GROUP_UNREAD,
 })
 
 _NO_BETA_PARTS = "neither the book's beta nor {t}'s could be read"
@@ -342,7 +349,7 @@ def _entry_leg(tk, hold, sector, news_ctx, macro_map, is_etf) -> dict:
 
 def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
            beta_fit, news_items, today, grow_item=None, lane="pick",
-           trend_state=None) -> dict:
+           trend_state=None, group_read=None) -> dict:
     """The one buy check for a redeploy headline's candidate.
 
     ``ticker`` the candidate; ``bundle`` its data bundle (None = not loaded: a
@@ -358,7 +365,10 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
     ``lane`` "pick" (Home) or "watchlist" (Signals), which only words the unpriced
     sector's clear condition; ``trend_state`` `trend_hold.state_from`'s result (entry-
     holds Batch A1): a hold holds the name (`trend`), an unknown one holds it as the
-    abstention `trend_unread`, a clear one and None (not wired) hold nothing.
+    abstention `trend_unread`, a clear one and None (not wired) hold nothing; ``group_read``
+    the correlated-group read (`group_cap.read`, or Home's published one; ClusterWeightUncapped
+    C2b): a firm hold holds the name (`group`, a policy hold), a no-decision holds it as the
+    abstention `group_unmeasured` / `group_unread`, a clear one and None (not wired) hold nothing.
 
     Returns ``{"ticker", "state": "pass"|"held", "binding", "holds", "unchecked",
     "sentence", "clears_when"}``. Each hold / `binding` is ``{"check", "reason",
@@ -434,6 +444,14 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
         for h in res["holds"]:
             _add(_entry_leg(tk, h, sector, news_ctx, macro_map, is_etf))
         unchecked = [dict(u) for u in res["unchecked"]]
+
+        # The correlated-group cap, after the trend leg (C2b): the same decision Grow Today and
+        # the Watchlist read, on this name's own bundle. Not wired (None) holds nothing.
+        if group_read is not None:
+            gd = group_cap_surfaces.decide_for(group_read, tk, bundle if b_ok else None)
+            if gd["decision"] != group_cap.CLEAR:
+                _add(_leg(gd["check"], gd["reason"], gd["clears_when"],
+                          gate_value=gd["lo"] if gd["decision"] == group_cap.HELD else None))
 
         bd = beta_fit_gate.decide(
             port_beta=beta_fit.get("portfolio_beta") if isinstance(beta_fit, dict) else None,

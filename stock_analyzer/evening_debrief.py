@@ -469,7 +469,7 @@ _HELD_BACK_OTHER_GROUP = (
     # ClusterWeightUncapped C2a: the correlated-group cap's holds (docs/plans/cluster-weight-b-c.md).
     ("group_held_picks",      "correlated-group cap (would-be picks)"),
     ("group_held_adds",       "correlated-group cap (would-be adds)"),
-    ("group_held_other",      "correlated-group cap (also cleared)"),
+    ("group_held_other",      "correlated-group cap (cleared every other check)"),
 )
 _HELD_BACK_OTHER = _HELD_BACK_OTHER_TREND + _HELD_BACK_OTHER_GROUP + (
     ("news_skipped",          "❌ signal-check skip"),

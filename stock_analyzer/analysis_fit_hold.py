@@ -12,6 +12,7 @@ by construction) to an Analysis decision:
   portfolio_ctx(sctx, beta_fit)   the Watchlist-shaped fit context for one ticker
   hold(gate, ...)                 a hard gate result -> the plain-text Analysis hold
   apply(decision, ...)            the decision with a fit hold applied (a NEW dict)
+  apply_group(decision, ...)      the same for the correlated-group cap (ClusterWeightUncapped C2b)
 
 Only a HARD gate result holds (soft concerns change nothing). Only a not-held name's
 decision (`entry_checked` True) on a readable book (`holdings_state` "ready" / "flat")
@@ -26,6 +27,7 @@ marker (`analysis_hold_banner` interpolates them into raw HTML through `safe_htm
 from __future__ import annotations
 
 from stock_analyzer import beta_fit_gate, buy_check_state, redeploy_buy_check, sector_unpriced
+from stock_analyzer import group_cap, group_cap_surfaces
 from stock_analyzer import watchlist_advisor
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import (
@@ -239,4 +241,46 @@ def apply(decision, *, ticker, bundle, sctx, beta_fit, holdings_state) -> dict:
         out["reason_if_no_size"] = fit["reason"]
     else:
         out["holds"] = prior + [fit]
+    return out
+
+
+# The banner's "same check" line for a group hold: a stock meets it on 📋 Watchlist and in
+# 🏠 Grow Today; a fund only in Grow Today (a fund never reaches the Watchlist's Enter Now step).
+_GROUP_SAME_CHECK = "📋 Watchlist and 🏠 Grow Today apply the same check."
+
+
+def apply_group(decision, *, ticker, candidate, group_read) -> dict:
+    """The decision with the correlated-group cap applied as the LAST step (a NEW dict).
+
+    A no-op (the decision as given) unless a size is on offer (``offer_size`` True: an earlier
+    hold stands untouched, the group step never runs behind it) and a read is wired
+    (`group_read` not None). `candidate` is the ticker's held_data-shaped bundle (its close
+    frame decides which holdings it moves with; a longer history than the page's gives more
+    daily returns). A CLEAR decision changes nothing. Otherwise a copy with `offer_size` False
+    and a hold shaped like the fit holds ({"check", "reason", "clears_when", "gate_value"}):
+    `check` is "group" (a firm hold, gate_value = the group's weight) or "group_unmeasured" /
+    "group_unread" (no decision); `reason` is the decision's text without its lead, so the
+    banner reads "Not an entry today — held: {reason}" and "Clears when: {clears_when}.".
+    Any exception withholds with `fit_check_failed`. Never raises."""
+    if not isinstance(decision, dict) or group_read is None or decision.get("offer_size") is not True:
+        return decision
+    etf = _is_etf(candidate)
+    try:
+        d = group_cap_surfaces.decide_for(group_read, ticker, candidate)
+        if d["decision"] == group_cap.CLEAR:
+            return decision
+        hold_ = {"check": d["check"], "reason": _no_stop(group_cap_surfaces.clause(d)),
+                 "clears_when": _plain(d["clears_when"]), "gate_value": d.get("lo")}
+    except Exception:
+        hold_ = _failed()
+    hold_["same_check"] = _ETF_SAME_CHECK if etf else _GROUP_SAME_CHECK
+    out = dict(decision)
+    for _k in ("holds", "unchecked", "passed"):
+        v = out.get(_k)
+        if isinstance(v, list):
+            out[_k] = list(v)
+    out["offer_size"] = False
+    out["hold"] = hold_
+    out["holds"] = [hold_]
+    out["reason_if_no_size"] = hold_["reason"]
     return out

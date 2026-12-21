@@ -6,7 +6,7 @@ Two guards:
    and asserts every GATE_IDS entry appears as a row id. Fails intentionally when
    a gate id is added without a documentation row.
 
-2. Literal id check — scans daily_briefing.py and gate_ledger.py for gate id
+2. Literal id check — scans daily_briefing.py, gate_ledger.py and group_cap.py for gate id
    string literals and asserts every one is registered in GATE_IDS. A typo'd
    "G-99" at a site would persist an unregistered id; this test catches it.
 """
@@ -71,6 +71,7 @@ _REPO = Path(__file__).parent.parent
 _PRODUCER_IDS = (
     _gate_id_literals_in_file(_REPO / "stock_analyzer" / "daily_briefing.py")
     | _gate_id_literals_in_file(_REPO / "stock_analyzer" / "gate_ledger.py")
+    | _gate_id_literals_in_file(_REPO / "stock_analyzer" / "group_cap.py")
 )
 
 
