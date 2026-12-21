@@ -29,6 +29,7 @@ from stock_analyzer import act_sell_mention as _act_sell_mention
 from stock_analyzer import act_today_precedence as _act_today_precedence
 from stock_analyzer import analysis_fit_hold
 from stock_analyzer import budget_view as _budget_view
+from stock_analyzer import buy_size
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import entry_eligibility as _entry_elig
 from stock_analyzer import entry_rr_hold
@@ -378,7 +379,7 @@ def _budget_gate(budget, held, t) -> "dict | None":
 
 def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                   tone_state, home_state, trend_state, built_at, budget,
-                  stop_breached) -> dict:
+                  stop_breached, size) -> dict:
     """``{badge, tone, title, body, source, caption}`` for the banner on top of the
     🏠 Research a Stock box: the app's buy call (not held) or add call (held) for the
     ticker, from ``decide``'s dict. ``tone`` is green / amber / grey / red. ``act_note`` is
@@ -388,21 +389,25 @@ def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
     ``_new_position_budget_cache`` as published (None = couldn't be checked) and
     ``stop_breached`` whether the held name's stop is breached (the app's own
     ``act_today_precedence.is_stop_breached``, read by the caller). Both gate only the
-    calls that would otherwise read "Buy today" / "Add today". Never raises: any failure
-    is the "No decision — the buy check couldn't run" view."""
+    calls that would otherwise read "Buy today" / "Add today": ``budget`` a held add,
+    ``size`` a not-held Buy. ``size`` is Research's own sizing for a not-held Buy
+    (batch 1e C2, ``buy_size``: ``{"ask", "plan", "portfolio_value", "net_capital"}``, the
+    ask and plan 📈 Analysis runs; None when the caller didn't size it, which reads "couldn't
+    be checked"). It is REQUIRED, so a caller that forgets it fails loudly. Never raises: any
+    failure is the "No decision — the buy check couldn't run" view."""
     try:
         return _research_view(
             decision, ticker=ticker, act_note=act_note, sells_checked=sells_checked,
             reduce_call=reduce_call, tone_state=tone_state, home_state=home_state,
             trend_state=trend_state, built_at=built_at, budget=budget,
-            stop_breached=stop_breached)
+            stop_breached=stop_breached, size=size)
     except Exception:
         return _crash_view()
 
 
 def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                    tone_state, home_state, trend_state, built_at, budget,
-                   stop_breached) -> dict:
+                   stop_breached, size) -> dict:
     d = decision
     if not isinstance(d, dict) or d.get("decide_crashed") is True:
         return _crash_view()
@@ -457,7 +462,9 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
     if not _entry_elig.analysis_needs_check(d.get("basis"), label, False):
         return _view("Not a buy", "grey", not_a_buy_line(label))
     if d.get("offer_size") is True:
-        gate = _budget_gate(budget, False, t)
+        # Batch 1e C2 (owner Q5 = B): a not-held Buy is "Buy today" only when 📈 Analysis's own
+        # plan gives it at least one share (buy_size.research_gate), not on a spent-budget check.
+        gate = buy_size.research_gate(size, t)
         if gate is not None:
             return gate
         raw = d.get("unchecked")

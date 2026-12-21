@@ -597,6 +597,16 @@ def _banned_in(text):
     return [b for b in _BANNED if b.lower() in low]
 
 
+# Batch 1e C2: a not-held Buy reads Research's own `size` (buy_size), not the budget cache. This
+# one stands for "Buy today": a sized F-255 ask and a plan row with a whole share. The rooms and
+# causes behind a "Not a buy today" are tested against the REAL plan in tests/test_buy_size.py.
+SIZE_OK = {"ask": {"held": False, "ps": {"shares": 5}, "size_res": None, "no_size_reason": None,
+                   "ask": {"ticker": "NEWT", "composite": 77.0, "price": 100.0,
+                           "ps": {"shares": 5}}},
+           "plan": {"state": "ok", "reason": None, "summary": {"left": 1000.0},
+                    "results": {"NEWT": {"status": "passthrough", "ps": {"shares": 5},
+                                         "note": None}}},
+           "portfolio_value": 14000.0, "net_capital": 10000.0}
 ROOM = {"state": "ok", "reason": None, "called_by": None}
 CALLED = {"state": "called", "reason": "net capital is at or below zero", "called_by": None}
 LEVERAGE = {"state": "called", "reason": "account leverage is above the limit",
@@ -612,7 +622,8 @@ def _rv(d, sells=frozenset(), reduce=False, **kw):
                                   surface="research")
     args = dict(ticker=TICKER, act_note=note, sells_checked=sells is not None,
                 reduce_call=reduce, tone_state=FLAT, home_state=ee.HOME_NOT_TODAY,
-                trend_state=CLEAR_S, built_at="10:00", budget=ROOM, stop_breached=False)
+                trend_state=CLEAR_S, built_at="10:00", budget=ROOM, stop_breached=False,
+                size=SIZE_OK)
     args.update(kw)
     return bd.research_view(d, **args)
 
@@ -645,7 +656,7 @@ def test_view_a_non_dict_decision_is_the_crash_view(bad):
     v = _keys(bd.research_view(bad, ticker=TICKER, act_note={}, sells_checked=True,
                                reduce_call=False, tone_state=None, home_state=None,
                                trend_state=None, built_at=None, budget=ROOM,
-                               stop_breached=False))
+                               stop_breached=False, size=None))
     assert v["title"] == "No decision — the buy check couldn't run"
 
 
@@ -855,11 +866,13 @@ def test_budget_room_left_changes_nothing():
     assert a["title"] == "➕ Add — Grow Today's call today"
 
 
-def test_budget_called_not_held_is_not_a_buy_today():
-    v = _keys(_rv(_decide(), budget=CALLED))
-    assert (v["badge"], v["tone"]) == ("Not a buy today", "amber")
-    assert v["title"] == "Not a buy today — net capital is at or below zero"
-    assert v["body"] == "" and "Buy today —" not in v["title"]
+def test_a_not_held_buy_reads_its_own_size_not_the_budget_cache():
+    # Batch 1e C2 (owner Q5 = B): the budget cache gates a held ADD only. A not-held Buy is
+    # "Buy today" iff Research's own sizing (buy_size.research_gate over Analysis's plan) says
+    # so; the called / leverage / spent wordings for it are tested in tests/test_buy_size.py.
+    for bud in (None, CALLED, LEVERAGE, ROOM, _bud(_PLAIN), _bud(None, left=0.0)):
+        v = _keys(_rv(_decide(), budget=bud))
+        assert (v["badge"], v["tone"]) == ("Buy today", "green")
 
 
 def test_budget_called_held_is_no_add_today():
@@ -872,14 +885,11 @@ def test_budget_called_held_is_no_add_today():
 def test_budget_called_without_a_reason_reads_the_budgets_own_called_reason():
     from stock_analyzer import daily_budget as db_
     bare = {"state": "called", "called_by": None}
-    assert _rv(_decide(), budget=bare)["title"] == f"Not a buy today — {db_.CALLED_REASON}"
+    assert _rv(_decide(book=_held_book()), budget=bare)["title"] == (
+        f"No add today — {db_.CALLED_REASON}")
 
 
 def test_budget_leverage_stopgap_reads_the_leverage_text_not_net_capital():
-    v = _keys(_rv(_decide(), budget=LEVERAGE))
-    assert (v["badge"], v["tone"]) == ("Not a buy today", "amber")
-    assert v["title"] == f"Not a buy today — {LEVERAGE_WHY}"
-    assert "net capital" not in v["title"]
     h = _keys(_rv(_decide(book=_held_book()), budget=LEVERAGE))
     assert (h["badge"], h["tone"]) == ("No add today", "amber")
     assert h["title"] == f"No add today — {LEVERAGE_WHY}"
@@ -888,12 +898,39 @@ def test_budget_leverage_stopgap_reads_the_leverage_text_not_net_capital():
 @pytest.mark.parametrize("bad", [None, "x", 5, [], {}, {"state": "unknown"},
                                  {"state": None}])
 def test_budget_unreadable_is_no_decision_not_a_buy(bad):
-    v = _keys(_rv(_decide(), budget=bad))
-    assert (v["badge"], v["tone"]) == ("No decision", "grey")
-    assert v["title"] == "No decision — today's new-position budget couldn't be checked"
     h = _keys(_rv(_decide(book=_held_book()), budget=bad))
     assert (h["badge"], h["tone"]) == ("No add decision", "grey")
     assert h["title"] == "No decision — today's new-position budget couldn't be checked"
+
+
+def test_a_not_held_buy_with_no_size_is_no_decision_never_buy_today():
+    v = _keys(_rv(_decide(), size=None))
+    assert (v["badge"], v["tone"]) == ("No decision", "grey")
+    assert v["title"] == "No decision — today's new-position budget couldn't be checked"
+    assert v["body"] == "" and "Buy today" not in v["title"]
+
+
+def test_a_held_add_ignores_size_and_still_reads_the_budget():
+    # the held leg is unchanged: a missing / garbage `size` changes nothing, the budget gates it
+    for size in (None, "x", SIZE_OK):
+        assert _rv(_decide(book=_held_book()), budget=ROOM, size=size)["badge"] == "Add today"
+        h = _rv(_decide(book=_held_book()), budget=CALLED, size=size)
+        assert (h["badge"], h["title"]) == ("No add today",
+                                            "No add today — net capital is at or below zero")
+
+
+def test_the_not_held_view_is_the_research_gates_view(monkeypatch):
+    seen = {}
+    gate = {"badge": "Not a buy today", "tone": "amber", "title": "T", "body": "B",
+            "source": None, "caption": None}
+
+    def fake(size, t):
+        seen["args"] = (size, t)
+        return gate
+    monkeypatch.setattr(bd.buy_size, "research_gate", fake)
+    sz = {"marker": 1}
+    assert _rv(_decide(), size=sz, ticker=f" {TICKER.lower()} ") is gate
+    assert seen["args"] == (sz, TICKER)
 
 
 def test_budget_gates_only_the_buy_and_add_calls():
@@ -964,11 +1001,8 @@ def _cases():
 
 
 @pytest.mark.parametrize("name", ["plain", "released", "floor"])
-def test_own_exhausted_entry_is_no_buy_and_no_add(name):
+def test_own_exhausted_entry_is_no_add(name):
     ent, why = {n: (e, w) for n, e, w in _cases()}[name]
-    nv = _keys(_rv(_decide(), budget=_bud(ent)))
-    assert (nv["badge"], nv["tone"]) == ("Not a buy today", "amber")
-    assert nv["title"] == f"Not a buy today — {why}" and nv["body"] == ""
     hv = _keys(_rv(_decide(book=_held_book()), budget=_bud(ent)))
     assert (hv["badge"], hv["tone"]) == ("No add today", "amber")
     assert hv["title"] == f"No add today — {why}"
@@ -981,31 +1015,30 @@ def test_the_own_entry_wording_is_the_grow_today_cards_own_reason():
 
 
 def test_own_exhausted_entry_beats_room_left_and_the_whole_budget_check():
-    assert _rv(_decide(), budget=_bud(_PLAIN, left=9999.0))["badge"] == "Not a buy today"
-    assert _rv(_decide(), budget=_bud(_PLAIN, left=None))["badge"] == "Not a buy today"
+    held = _decide(book=_held_book())
+    assert _rv(held, budget=_bud(_PLAIN, left=9999.0))["badge"] == "No add today"
+    assert _rv(held, budget=_bud(_PLAIN, left=None))["badge"] == "No add today"
 
 
 def test_the_entry_reason_is_used_when_it_is_present():
     ent = _ent(_db.BUDGET_EXHAUSTED, reason="a stated reason")
-    assert _rv(_decide(), budget=_bud(ent))["title"] == "Not a buy today — a stated reason"
+    assert _rv(_decide(book=_held_book()),
+               budget=_bud(ent))["title"] == "No add today — a stated reason"
 
 
 @pytest.mark.parametrize("key", [TICKER, TICKER.lower()])
 def test_the_entry_is_read_by_the_upper_case_ticker(key):
-    d = _decide()
+    d = _decide(book=_held_book())
     v = _rv(d, budget=_bud(_PLAIN, key=key), ticker=f" {TICKER.lower()} ")
     # per_ticker is keyed upper-case by allocate; a lower-case key is simply not that entry
-    assert v["badge"] == ("Not a buy today" if key == TICKER else "Buy today")
+    assert v["badge"] == ("No add today" if key == TICKER else "Add today")
 
 
 def test_own_unknown_entry_is_no_decision():
     ent = _ent(_db.BUDGET_UNKNOWN, reason="no usable price")
-    v = _keys(_rv(_decide(), budget=_bud(ent)))
-    assert (v["badge"], v["tone"]) == ("No decision", "grey")
-    assert v["title"] == "No decision — no usable price"
     h = _keys(_rv(_decide(book=_held_book()), budget=_bud(ent)))
     assert (h["badge"], h["tone"]) == ("No add decision", "grey")
-    bare = _rv(_decide(), budget=_bud(_ent(_db.BUDGET_UNKNOWN)))
+    bare = _rv(_decide(book=_held_book()), budget=_bud(_ent(_db.BUDGET_UNKNOWN)))
     assert bare["title"] == "No decision — today's new-position budget couldn't be checked"
 
 
@@ -1018,17 +1051,15 @@ def test_own_sized_entry_keeps_buy_and_add_even_when_the_budget_is_spent(status)
 
 
 def test_passthrough_entry_or_no_entry_falls_through_to_the_whole_budget():
+    held = _decide(book=_held_book())
     for bud in (_bud(_ent(_db.PASSTHROUGH)), _bud(None)):
-        assert _rv(_decide(), budget={**bud, "left": 100.0})["badge"] == "Buy today"
-        spent = _rv(_decide(), budget={**bud, "left": 0.0})
-        assert spent["title"] == f"Not a buy today — {_USED_UP}"
+        assert _rv(held, budget={**bud, "left": 100.0})["badge"] == "Add today"
+        spent = _rv(held, budget={**bud, "left": 0.0})
+        assert spent["title"] == f"No add today — {_USED_UP}"
 
 
 @pytest.mark.parametrize("left", [0.0, -1.0])
 def test_a_spent_whole_budget_is_used_up(left):
-    v = _keys(_rv(_decide(), budget=_bud(None, left=left)))
-    assert (v["badge"], v["tone"]) == ("Not a buy today", "amber")
-    assert v["title"] == f"Not a buy today — {_USED_UP}"
     h = _keys(_rv(_decide(book=_held_book()), budget=_bud(None, left=left)))
     assert (h["badge"], h["tone"], h["title"]) == ("No add today", "amber",
                                                    f"No add today — {_USED_UP}")
@@ -1043,9 +1074,10 @@ def test_an_unreadable_or_positive_left_is_no_gate(left):
 def test_called_and_unreadable_still_beat_the_per_ticker_entry():
     sized = _ent(_db.SIZED)
     c = {**_bud(sized), "state": "called", "reason": "net capital is at or below zero"}
-    assert _rv(_decide(), budget=c)["title"] == "Not a buy today — net capital is at or below zero"
-    assert _rv(_decide(), budget=_bud(sized, state="unknown"))["badge"] == "No decision"
-    assert _rv(_decide(), budget=None)["badge"] == "No decision"
+    held = _decide(book=_held_book())
+    assert _rv(held, budget=c)["title"] == "No add today — net capital is at or below zero"
+    assert _rv(held, budget=_bud(sized, state="unknown"))["badge"] == "No add decision"
+    assert _rv(held, budget=None)["badge"] == "No add decision"
 
 
 def test_per_ticker_gate_reads_only_the_buy_and_add_branches():
@@ -1074,21 +1106,22 @@ def test_real_allocate_output_gates_the_box():
     """The shapes `daily_budget.allocate` really writes, end to end."""
     cand = {"ticker": TICKER, "sizing": {"shares": 10}, "price": 50.0, "composite": 80}
     ok = {"state": "ok", "basis": 100.0}
+    held = _decide(book=_held_book())
     tiny = _db.allocate(ok, {}, {}, [cand])            # a share doesn't fit the budget
-    assert _rv(_decide(), budget=tiny)["title"] == f"Not a buy today — {_USED_UP}"
+    assert _rv(held, budget=tiny)["title"] == f"No add today — {_USED_UP}"
     rel = _db.allocate({"state": "ok", "basis": 1000.0}, {},
                        {TICKER: {"dollars": 100, "released_at": "2026-12-18T15:00:00+00:00"}},
                        [cand])
-    assert _rv(_decide(book=_held_book()), budget=rel)["title"].endswith(
+    assert _rv(held, budget=rel)["title"].endswith(
         "you marked it Not buying today")
     flo = _db.allocate({"state": "ok", "basis": 1000.0}, {"ZZZ": 300.0}, {}, [cand])
     assert flo["per_ticker"][TICKER]["exhausted_by"] == _db.EXHAUSTED_BY_FLOOR
-    assert _rv(_decide(), budget=flo)["title"].startswith("Not a buy today — what's left")
+    assert _rv(held, budget=flo)["title"].startswith("No add today — what's left")
     c2 = [dict(cand, ticker="BBB", composite=70), dict(cand, composite=80)]
     two = _db.allocate({"state": "ok", "basis": 1000.0}, {}, {}, c2)
     assert two["left"] == 0.0 and two["per_ticker"][TICKER]["status"] == _db.BUDGET_PARTIAL
-    assert _rv(_decide(), budget=two)["badge"] == "Buy today"
-    assert _rv(_decide(), budget=two, ticker="BBB")["badge"] == "Not a buy today"
+    assert _rv(held, budget=two)["badge"] == "Add today"
+    assert _rv(held, budget=two, ticker="BBB")["badge"] == "No add today"
 
 
 def test_no_room_left_helper():
@@ -1167,7 +1200,7 @@ def test_the_fallback_line_in_the_view_is_the_research_wording():
     v = bd.research_view(d, ticker=TICKER, act_note={"act_sell": True, "line": None},
                          sells_checked=True, reduce_call=False, tone_state=FLAT,
                          home_state=ee.HOME_NOT_TODAY, trend_state=CLEAR_S, built_at="10:00",
-                         budget=ROOM, stop_breached=False)
+                         budget=ROOM, stop_breached=False, size=None)
     assert v["title"] == asm.RESEARCH_SELL_LINE.format(t=TICKER)
 
 
@@ -1190,6 +1223,7 @@ def _every_view():
     for bud in (None, CALLED, LEVERAGE):
         out.append(_rv(_decide(), budget=bud))
         out.append(_rv(_decide(book=_held_book()), budget=bud))
+    out.append(_rv(_decide(), size=None))
     out.append(_rv(_decide(book=_held_book()), stop_breached=True))
     out.append(_rv(None))
     return out

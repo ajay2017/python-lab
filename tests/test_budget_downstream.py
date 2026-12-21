@@ -324,7 +324,9 @@ def test_exported_size_equals_on_screen_size_one_source():
     exported brief cannot differ from the screen. Pinned structurally."""
     src = _app_src()
     seg = _segment(src, 'elif page == "📈 Analysis":', 'elif page == "📋 Watchlist":')
-    assert seg.count("position_sizing(") == 1         # the pre-pass only
+    # Batch 1e C2: the pre-pass ask moved to buy_size.ask_for (one call; Research shares it).
+    assert seg.count("position_sizing(") == 0
+    assert seg.count("buy_size.ask_for(") == 1        # the pre-pass only
     assert seg.count("_an_sizing(ticker)") == 3       # scorecard, detailed, export
     export = seg[seg.index("📋 Analysis Summary"):]
     assert "ps = _an_sizing(ticker)[0]" in export

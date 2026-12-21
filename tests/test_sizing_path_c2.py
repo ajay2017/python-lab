@@ -268,8 +268,11 @@ def test_analysis_reads_the_verdict_and_applies_it():
             assert _kw(v, k) is not None, k
 
 
+_BS = _ROOT / "stock_analyzer" / "buy_size.py"   # batch 1e C2: the Analysis ask block moved here
+
+
 def test_held_sizing_goes_through_size_position_with_held_value():
-    tree = shared_tree(_APP)
+    tree = shared_tree(_BS)
     sp_calls = _calls(tree, "size_position", "_sizing_path")
     assert len(sp_calls) == 1
     ev = _kw(sp_calls[0], "existing_value")
@@ -277,11 +280,13 @@ def test_held_sizing_goes_through_size_position_with_held_value():
 
 
 def test_not_held_sizing_call_is_unchanged():
-    src = _APP.read_text(encoding="utf-8")
-    old = ("position_sizing(\n"
-           "                    portfolio_value, MODERATE_RISK_PCT, _ap, _ar[\"stop\"], SINGLE_NAME_CEILING,\n"
-           "                    net_capital=_f255_net_cap, max_capital_pct=NET_CAPITAL_POSITION_CAP_PCT,\n"
-           "                )")
+    # Same call, moved to buy_size.ask_for (MODERATE_RISK_PCT is app.py's alias of
+    # RISK_PCT_PER_TRADE).
+    src = _BS.read_text(encoding="utf-8")
+    old = ("_risk.position_sizing(\n"
+           "                portfolio_value, RISK_PCT_PER_TRADE, price, stop, SINGLE_NAME_CEILING,\n"
+           "                net_capital=net_capital, max_capital_pct=NET_CAPITAL_POSITION_CAP_PCT,\n"
+           "            )")
     assert old in src
 
 
@@ -393,7 +398,8 @@ def test_app_wires_the_unpriced_holdings_and_escapes_the_export_line():
     src = _APP.read_text(encoding="utf-8")
     tree = shared_tree(_APP)
     assert _calls(tree, "unpriced_holdings", "_sizing_path")
-    assert src.count("held_tickers=_an_last_held") == 2          # sizing + concentration tile
+    assert src.count("held_tickers=_an_last_held") == 1          # the concentration tile
+    assert "held_tickers=last_held" in _BS.read_text(encoding="utf-8")   # sizing (buy_size.ask_for)
     bd = _BD.read_text(encoding="utf-8")
     assert "unpriced=True" in bd and "ticker=tk" in bd and "tk = str(ticker).strip().upper()" in bd
     seg = src.split("**Trade**: no add size today")[1][:200]

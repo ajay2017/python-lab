@@ -29,10 +29,12 @@ _ALLOWED_CALLS = {
     "stock_analyzer/sizing_path.py": 1,
     # Grow Today's adapter (_position_size_for_render), budgeted downstream.
     "stock_analyzer/daily_briefing.py": 1,
-    # 📈 Analysis not-held Buy (then the daily budget); 📋 Watchlist budget
-    # asks (lambda into budget_view.watchlist_asks); 📋 Watchlist ENTER_NOW
-    # panel (behind sizing_path.may_show_size via _wl_may_size).
-    "app.py": 3,
+    # 📋 Watchlist budget asks (lambda into budget_view.watchlist_asks);
+    # 📋 Watchlist ENTER_NOW panel (behind sizing_path.may_show_size via _wl_may_size).
+    "app.py": 2,
+    # 📈 Analysis / 🏠 Research not-held Buy (then the daily budget): the Analysis
+    # call moved verbatim into buy_size.ask_for (batch 1e C2, Opus-reviewed 2026-12-21).
+    "stock_analyzer/buy_size.py": 1,
 }
 # Files allowed `from stock_analyzer.risk import position_sizing` (no alias).
 _IMPORT_ALLOWED = {"app.py", "stock_analyzer/daily_briefing.py"}

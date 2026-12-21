@@ -306,14 +306,23 @@ def _analysis_src():
 
 
 def test_asks_skip_names_the_decision_does_not_size():
+    # Batch 1e C2: the ask block moved to buy_size.ask_for; the intent is unchanged: a name the
+    # decision doesn't size makes no ask (it can neither consume nor be counted in the budget).
     src = _analysis_src()
     loop = src[src.index("for _at, _ar in results.items():"):]
     loop = loop[:loop.index("_an_bplan = _budget_downstream_plan(")]
-    assert 'if not _an_entry[_at]["offer_size"]:' in loop
-    assert loop.index('_an_entry[_at]["offer_size"]') < loop.index("_an_asks.append(")
-    # the skip leaves the loop body before the ask is built
-    skip = loop[loop.index('if not _an_entry[_at]["offer_size"]:'):loop.index("_ap = _ar[")]
-    assert "continue" in skip
+    assert "_an_out = buy_size.ask_for(_at, _ar, _an_entry[_at]" in " ".join(loop.split()).replace("( ", "(")
+    # an ask is appended only when ask_for built one
+    assert 'if _an_out["ask"] is not None:' in loop
+    assert loop.index("buy_size.ask_for(") < loop.index('if _an_out["ask"] is not None:') \
+        < loop.index("_an_asks.append(")
+    # and ask_for returns no ask, before any sizing, when no size is on offer
+    bs = (_ROOT / "stock_analyzer" / "buy_size.py").read_text(encoding="utf-8")
+    fn = bs[bs.index("def ask_for("):bs.index("def _sized(")]
+    assert 'if not decision["offer_size"]:' in fn
+    skip = fn[fn.index('if not decision["offer_size"]:'):fn.index('price = result["current_price"]')]
+    assert "return out" in skip and 'out["ask"]' not in skip
+    assert fn.index('if not decision["offer_size"]:') < fn.index('out["ask"] = {"ticker"')
 
 
 def test_sizing_and_budget_gate_read_the_same_decision():

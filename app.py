@@ -184,6 +184,7 @@ from stock_analyzer import corr_add_unread      # entry-holds Batch A1: wording 
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
 from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
+from stock_analyzer import buy_size   # Batch 1e C2: the one buy ask 📈 Analysis and 🏠 Research a Stock both size, and Research's one-share gate
 from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy / add decision 📈 Analysis builds (and a second page reads)
 from stock_analyzer import session_dates   # Option B C1b / C2: the session a move belongs to; the re-check date a held Hold names (never a weekend or holiday)
 from stock_analyzer import effective_capital as _effective_capital
@@ -12393,6 +12394,33 @@ if page == "🏠 Home":
                     ticker=_qr_t, bundle=_qr_raw, sctx=_qr_in["sctx"],
                     news_items=_qr_in["news_items"], book=_qr_bk, run=_qr_rcx,
                     today=_today_et(), now_et=_now_et(), epoch=_coord_epoch())
+                # Batch 1e C2 (owner Q5 = B): a not-held Buy is sized the way 📈 Analysis sizes
+                # it (the same ask, the same budget plan), so "Buy today" here means at least
+                # one share there. Reads only (no cache, no write); a held name's add is Grow
+                # Today's call and needs no ask.
+                _qr_size = None
+                if _qr_dec.get("held") is not True and _qr_dec.get("offer_size") is True:
+                    try:
+                        _qr_ask = buy_size.ask_for(
+                            _qr_t, _qr_raw, _qr_dec, held_set=_qr_bk["held_set"],
+                            portfolio_value=portfolio_value, net_capital=_f255_net_cap,
+                            pdf=_qr_bk["pdf"], holdings_state=_qr_bk["holdings_state"],
+                            last_held=_qr_bk["last_held"])
+                        _qr_plan = (
+                            _budget_downstream_plan(
+                                _f255_nc, [_qr_ask["ask"]],
+                                mirror_gt=True, independent=True, need_wl=True)
+                            if _qr_ask["ask"] is not None else None)
+                        _qr_size = {"ask": _qr_ask, "plan": _qr_plan,
+                                    "portfolio_value": portfolio_value,
+                                    "net_capital": _f255_net_cap}
+                    except Exception:
+                        # Fail closed (the view says "couldn't be checked", never "Buy today"),
+                        # but never silently: a broken input here would grey every Research Buy.
+                        import logging as _qr_szlog
+                        _qr_szlog.getLogger(__name__).warning(
+                            "Research sizing failed for %s", _qr_t, exc_info=True)
+                        _qr_size = None
                 # Today's verified Act Today sells (None = couldn't check) and the verified
                 # Reduce/Exit call for this name, read the way 📈 Analysis reads them.
                 _qr_sells = _verified_act_today_sells()
@@ -12426,9 +12454,10 @@ if page == "🏠 Home":
                     tone_state=_qr_rcx["tone_state"], home_state=_qr_rcx["home_state"],
                     trend_state=_qr_rcx["trend_state"], built_at=_qr_bk["built_at"],
                     # Today's new-position budget as Home published it (None = couldn't
-                    # be checked), the cache Grow Today's cards are sized from.
+                    # be checked), the cache Grow Today's cards are sized from: it gates a
+                    # held add. A not-held Buy reads `size` (Analysis's own plan) instead.
                     budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-                    stop_breached=_qr_stop_breached)
+                    stop_breached=_qr_stop_breached, size=_qr_size)
                 # sector_gate_context (sector_gate_spec.md, 2026-09-30, Hole 1
                 # fix) — same helper Watchlist/cron use, so a curated-mapped
                 # ticker's weight is summed against its real bucket, not
@@ -30690,40 +30719,18 @@ elif page == "📈 Analysis":
     _an_size_res = {}
     _an_asks = []
     for _at, _ar in results.items():
-        if not _an_entry[_at]["offer_size"]:
-            # Held back / non-Buy / withheld: no size, so no ask -- it can
-            # neither consume nor be counted in today's budget plan.
-            _an_ps_f255[_at] = None
-            continue
-        _ap = _ar["current_price"]
-        if str(_at).strip().upper() in _an_held_set:
-            # S-D: a held add is sized on the WHOLE position (what is already
-            # held counts toward both caps) through the one shared sizing path.
-            _ares = (
-                _sizing_path.size_position(
-                    entry=_ap, stop=_ar["stop"], gross_book=portfolio_value,
-                    net_capital=_f255_net_cap,
-                    existing_value=_sizing_path.held_value(
-                        _at, _an_pdf, _an_holdings_state, held_tickers=_an_last_held))
-                if _ap and _ar["stop"] and _ap > _ar["stop"] else None
-            )
-            _an_size_res[_at] = _ares
-            _aps = (
-                dict(_ares["ps"], portfolio_value=round(portfolio_value, 2),
-                     net_capital=(round(_f255_net_cap, 2) if _f255_net_cap is not None else None))
-                if _ares is not None and _ares["state"] == "sized" else None
-            )
-        else:
-            _aps = (
-                position_sizing(
-                    portfolio_value, MODERATE_RISK_PCT, _ap, _ar["stop"], SINGLE_NAME_CEILING,
-                    net_capital=_f255_net_cap, max_capital_pct=NET_CAPITAL_POSITION_CAP_PCT,
-                )
-                if _ap and _ar["stop"] and _ap > _ar["stop"] else None
-            )
-        _an_ps_f255[_at] = _aps
-        _an_asks.append({"ticker": _at, "composite": _ar.get("total"),
-                         "price": _ap, "ps": _aps})
+        # Batch 1e C2: the ask block moved to buy_size.ask_for, which 🏠 Research a Stock calls
+        # too, so the two pages cannot size the same ticker differently. No size on offer: no
+        # ask (it can neither consume nor be counted in today's budget plan), no F-255 size.
+        _an_out = buy_size.ask_for(
+            _at, _ar, _an_entry[_at], held_set=_an_held_set,
+            portfolio_value=portfolio_value, net_capital=_f255_net_cap,
+            pdf=_an_pdf, holdings_state=_an_holdings_state, last_held=_an_last_held)
+        _an_ps_f255[_at] = _an_out["ps"]
+        if _an_out["held"]:
+            _an_size_res[_at] = _an_out["size_res"]   # only a held add has a size result
+        if _an_out["ask"] is not None:
+            _an_asks.append(_an_out["ask"])
     _an_bplan = _budget_downstream_plan(
         _f255_nc, _an_asks,
         mirror_gt=True, independent=True, need_wl=True,
