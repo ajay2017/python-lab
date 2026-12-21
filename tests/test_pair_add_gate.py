@@ -195,7 +195,7 @@ def test_max_corr_across_multiple_partners():
 def test_describe_reason_named():
     entry = {"partners": [{"partner": "BBB", "corr": 0.9, "trim_call": "named", "weaker": "AAA"}]}
     text = describe_reason(entry)
-    assert "the pair's trim call is on 📡 Signals & Advice" in text
+    assert "no trim on this pair (see 📡 Signals & Advice)" in text
     assert text.endswith("This pause adds no recommendation of its own.")
     assert len(text) <= 300
 

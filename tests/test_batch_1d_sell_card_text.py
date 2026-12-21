@@ -302,9 +302,11 @@ def test_the_two_leverage_lines_state_the_decision_and_no_longer_disclaim():
     assert _APP.count('.replace("$", "\\\\$")') >= 2
 
 
-def test_the_correlation_clusters_caption_states_no_group_decision():
-    assert "No group decision: the app has no cap on correlated groups yet." in _APP
+def test_the_correlation_clusters_caption_relays_the_group_cap_decision():
+    # C4a: the interim "No group decision" sentence is replaced by the group cap's own line
+    assert "No group decision: the app has no cap on correlated groups yet." not in _APP
     assert "The app sets no limit on" not in _APP
+    assert _APP.count("cluster_watch.group_line(") == 2
 
 
 def test_the_user_guide_matches_the_new_behaviour():
@@ -318,7 +320,9 @@ def test_the_user_guide_matches_the_new_behaviour():
     assert "awareness (never a gate)" not in g and "pure awareness, never a gate" not in g
     assert "above 3.0× account leverage it holds new-position sizes" in g
     assert "There is no leverage trim rule yet" in g
-    assert "No group decision: the app has no cap on correlated groups yet." in g
+    assert "No group decision: the app has no cap on correlated groups yet." not in g
+    assert "**Groups that move together are capped at 35% for buys:**" in g
+    assert "There is no group trim." in g
     assert "It is awareness only; when it can't measure" not in g
 
 

@@ -373,10 +373,17 @@ def _enclosed_by_type_if(tree, targets, literal):
     return all(id(t) in ok for t in targets)
 
 
-def test_t17_consider_trimming_only_inside_a_pair_risk_branch():
-    targets = _consider_trimming_fstrings(_app())
-    assert len(targets) == 1, "the PAIR_RISK trim sentence must exist exactly once"
-    assert _enclosed_by_type_if(_app(), targets, "PAIR_RISK")
+def test_t17_no_trim_sentence_exists_and_the_pair_card_states_no_trim():
+    # C4a retired the PAIR_RISK "Consider trimming ..." sentence: no trim sentence naming a weaker
+    # side exists in app.py at all (so none can reach a withheld rec), and the PAIR_RISK card's
+    # call comes from cluster_watch.pair_line("danger"), only inside a PAIR_RISK branch.
+    assert _consider_trimming_fstrings(_app()) == []
+    calls = [n for n in ast.walk(_app())
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "pair_line" and n.args
+             and isinstance(n.args[0], ast.Constant) and n.args[0].value == "danger"]
+    assert len(calls) == 1, "the PAIR_RISK card's pair_line call must exist exactly once"
+    assert _enclosed_by_type_if(_app(), calls, "PAIR_RISK")
 
 
 def test_t17_detector_rejects_an_unguarded_trim_sentence():

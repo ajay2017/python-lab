@@ -4,11 +4,12 @@ Pure logic only -- no Streamlit, no DB, no network. Pauses Grow Today's
 "add-to-winner" suggestion for the two HELD tickers at
 the endpoints of a STANDING danger-tier correlation pair (`"level" ==
 "danger"`, i.e. >= CORR_DANGER_PAIRS_THRESHOLD) -- regardless of whether a
-PAIR_RISK trim call actually exists for that pair. portfolio.py's own
-PAIR_RISK builder skips a pair when either member lacks "Score Available"
-(a fund/ETF, or a stock mid-data-outage), so a MISSING trim card must never
-be read as "the pair is safe" -- the correlation itself is the trigger here,
-independent of whether a trim card could be built for it.
+PAIR_RISK pair card actually exists for that pair (C4a: that card states
+"No trim on this pair"). portfolio.py's own PAIR_RISK builder skips a pair
+when either member lacks "Score Available" (a fund/ETF, or a stock
+mid-data-outage), so a MISSING pair card must never be read as "the pair is
+safe" -- the correlation itself is the trigger here, independent of whether a
+pair card could be built for it.
 
 Purely a suppression -- never a trim/sell recommendation. The hard
 concentration ceilings (SINGLE_NAME_CEILING, SECTOR_CEILING) are completely
@@ -41,7 +42,7 @@ comparison, computed from the unrounded value.
 
 Owner decisions ratified 2026-10-08 (design doc: docs/plans/pair-add-gate.md;
 requirements: F-289 + the 2A.3 G-26 row): trigger = the pair itself, not the
-emitted trim call;
+emitted PAIR_RISK card;
 no acknowledge/override; checked before G-25; no new constants.py value
 (reuses CORR_DANGER_PAIRS_THRESHOLD).
 """
@@ -88,7 +89,9 @@ def add_block_map(corr_df, risk_pairs, div_recs, held_tickers, corr_coverage=Non
 
     div_recs is diversification_recommendations()'s output (or None when
     that stage itself failed) -- used ONLY to classify each partner's
-    trim_call as "named" / "withheld" / "not_named" / "unknown". "withheld"
+    trim_call as "named" / "withheld" / "not_named" / "unknown" ("named" = a
+    PAIR_RISK card exists for the pair; since C4a that card states "No trim on
+    this pair", and the key name is kept). "withheld"
     = a PAIR_RISK_WITHHELD rec exists (the pair's sample is thin/unknown, so
     no trim is recommended; audit A-H2). A None div_recs does
     NOT disable the gate -- the correlation pairing itself (risk_pairs) is
@@ -265,7 +268,7 @@ def describe_reason(entry: "dict | None") -> str:
     for p in partners:
         _trim = p.get("trim_call") if isinstance(p, dict) else None
         if _trim == "named":
-            clauses.append("the pair's trim call is on 📡 Signals & Advice")
+            clauses.append("no trim on this pair (see 📡 Signals & Advice)")
         elif _trim == "withheld":
             # Kept short: three partners must fit under _MAX_REASON_LEN.
             # Neutral on WHY (thin vs unconfirmed): this text is persisted

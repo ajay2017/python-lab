@@ -11121,20 +11121,16 @@ if page == "🏠 Home":
                 f"{_lev_net} of capital. {_lev_decision}"
             )
 
-    # N1 C6: the largest correlated group, one awareness line on EVERY Home render
-    # (a measured group, "none", "not applicable" or "couldn't be measured": the
-    # state is never collapsed into "no group"). It reads the SAME matrix / coverage
-    # / unchecked list the hit and miss memo paths both converged on above, and the
-    # weights from this render's port_df. Plain caption: no HTML, no colour, and no
-    # comparison against a constant here (the pure module decides the wording).
-    try:
-        _cl_weights = dict(zip(port_df["Ticker"], port_df["Weight (%)"]))   # same as the G-25 read above
-    except Exception:
-        _cl_weights = None   # unknown weights: the read says the combined weight couldn't be read
-    _cl_read = cluster_watch.largest_cluster_read(corr_df, _cl_weights, _corr_cov, _corr_unchecked)
-    _cl_text = cluster_watch.cluster_read_text(_cl_read)
+    # ClusterWeightUncapped C4a: the correlated-group cap's decision on EVERY Home render (a
+    # firm group at or above / under the cap, no group, "no buy or add decision today" or the
+    # check couldn't run: never collapsed into "no group"). It states the call from the read the
+    # DISPLAYED Brief used, published to `_group_cap_cache` earlier in this same Home run (the
+    # synthesis block above), the one 📋 Watchlist / 📈 Analysis decide from. Plain caption: no
+    # HTML, no colour, and no comparison against a constant here (the pure module words it).
+    _cl_text = cluster_watch.group_line(group_cap_surfaces.read_from_cache(
+        _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch()))
     with _alert_ph_cluster.container():
-        st.caption(_cl_text)
+        st.caption(_cl_text.replace("$", "\\$"))   # the text carries no `$`; escaped defensively
         # Same nav pattern as the other Home "→ Intelligence" buttons: _pending_page,
         # never nav_page directly.
         if st.button("→ 🧩 Intelligence · 🕸️ Correlation Clusters", key="_cluster_watch_nav_btn",
@@ -13182,8 +13178,8 @@ if page == "🏠 Home":
         # already at danger tier only ever appears in THIS block, never above.
         if pair_blocked:
             # Name the PARTNER and its correlation, same as G-25's _cb_rows
-            # above. Without this the row reads "NVDA — the pair's trim call
-            # is on 📡 Signals & Advice" and never says which pair, leaving
+            # above. Without this the row reads "NVDA — no trim on this pair
+            # (see 📡 Signals & Advice)" and never says which pair, leaving
             # the owner no way to act on it (the add_block_map `partners`
             # field was computed but unrendered — see memory
             # feedback_computed_field_unrendered for this exact class).
@@ -13212,7 +13208,7 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
-            # Only offer the jump when a PAIR_RISK trim card actually exists
+            # Only offer the jump when a PAIR_RISK pair card actually exists
             # on that page for one of these pairs. With every partner
             # "not_named"/"unknown" the destination has nothing to show, and
             # the button would send the owner somewhere to find a card the
@@ -20278,11 +20274,11 @@ elif page == "📡 Signals & Advice":
         st.info("👆 Click the **🧩 Diversification** tab below to see sector-gap candidates.")
     # G-26 one-shot hint — same st.tabs() limitation as _sg_jump_hint above,
     # a separate key so the two copy don't collide (this one points at the
-    # standing correlated-pair trim call, not sector gaps).
+    # standing correlated pair (no trim on it), not sector gaps).
     if st.session_state.pop("_pair_jump_hint", False):
         st.info(
             "👆 Click the **🧩 Diversification** tab below to see the standing "
-            "correlated-pair trim call."
+            "correlated pair (no trim on it)."
         )
 
     port_df    = _aa_pdf
@@ -21385,23 +21381,12 @@ elif page == "📡 Signals & Advice":
                                 f"— {rec['corr']:.2f} correlation"
                             )
                             st.caption(rec["reason"])
-                            st.markdown(
-                                f"Consider trimming **{rec['weaker']}** "
-                                f"(score {rec['weaker_score']:.0f}/100 · "
-                                f"{rec['weaker_weight']:.1f}% weight · "
-                                f"P&L {rec['weaker_pnl']:+.1f}%) "
-                                f"and keeping **{rec['stronger']}**."
-                            )
-                            # G-26 (owner decisions 2026-10-08) — every
-                            # PAIR_RISK rec is already danger-tier by
-                            # construction (portfolio.py only emits it for
-                            # rp["level"] == "danger"), so this gate is
-                            # necessarily active for both names here.
-                            st.caption(
-                                f"🔗 While this pair stays at or above "
-                                f"{CORR_DANGER_PAIRS_THRESHOLD:.2f}, the Daily Brief pauses "
-                                "add-to-winner suggestions on both names."
-                            )
+                            # C4a: the app's call on the pair is "no trim" (the cap works on
+                            # the group, not the pair). Every PAIR_RISK rec is danger-tier by
+                            # construction (portfolio.py only emits it for rp["level"] ==
+                            # "danger"), so G-26's add pause on both names is active here and
+                            # the one line states both.
+                            st.markdown(cluster_watch.pair_line("danger"))
 
             if withheld_recs:
                 st.subheader("Correlated pairs — trim withheld")
@@ -22467,7 +22452,7 @@ elif page == "🔗 Risk Analysis":
                 st.markdown("**Correlated pairs — reduce diversification benefit:**")
                 for rp in risk_pairs:
                     msg = (f"**{rp['t1']} × {rp['t2']}** — {rp['corr']:.2f} correlation. "
-                           "These positions move together.")
+                           "These positions move together. " + cluster_watch.pair_line(rp["level"]))
                     if rp["level"] == "danger":
                         st.error(f"🔴 {msg}")
                     else:
@@ -24943,6 +24928,13 @@ elif page == "🧩 Intelligence":
         # pair): only the notes, no clusters. partial = a young holding is left
         # out and named; the clusters are the counted holdings'.
         _pi_view = corr_window.view_state(_pi_corr_df, _pi_cov, _pi_unchecked)
+        # ClusterWeightUncapped C4a: the group cap's decision first (verdict first, owner sweep
+        # Q13), the same line 🏠 Home shows, on every render of this tab, including when this
+        # tab's own matrix didn't load (the group check has its own read). If Home hasn't run
+        # today the read says so (not loaded).
+        _pi_group_read = group_cap_surfaces.read_from_cache(
+            _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())
+        st.caption(cluster_watch.group_line(_pi_group_read).replace("$", "\\$"))
         if _pi_corr_df is None or (hasattr(_pi_corr_df, "empty") and _pi_corr_df.empty):
             if _pi_view["state"] == "withheld":
                 st.warning(_pi_view["notes"][0])
@@ -24963,7 +24955,15 @@ elif page == "🧩 Intelligence":
                 for _pi_n in _pi_view["notes"][1:]:
                     st.caption(_pi_n)
             elif not _pi_clusters:
-                if _pi_corr_ok:
+                # The cap keeps links from the last few sessions, this tab reads today's matrix:
+                # on a verified empty matrix while the cap above names a group, the note says why
+                # they differ instead of the green claim. The green claim stays directly under the
+                # bare verified flag (tests/test_corr_record_screens.py C6 invariant).
+                _pi_no_cluster = (cluster_watch.tab_no_cluster_text(_pi_group_read)
+                                  if _pi_corr_ok else None)
+                if _pi_no_cluster is not None:
+                    st.info(_pi_no_cluster)
+                elif _pi_corr_ok:
                     st.success("No correlated clusters detected — your positions move fairly independently of each other.")
                 else:
                     # `_pi_corr_ok` is decided on the raw list; the wording in the
@@ -24995,8 +24995,7 @@ elif page == "🧩 Intelligence":
 
                 st.caption(
                     "Holdings in the same cluster tend to move together, so the biggest "
-                    "cluster carries most of the shared swing. "
-                    "No group decision: the app has no cap on correlated groups yet."
+                    "cluster carries most of the shared swing."
                 )
                 for _pi_n in _pi_view["notes"]:
                     st.caption(_pi_n)   # partial: the left-out holding(s), named once
@@ -51578,7 +51577,7 @@ Under the cash figures, a **🧪 Net capital check** line shows your net capital
 
 Once set, the page shows **Total Account Value** (equity + net cash), **Cash %**, and **true concentration** — each holding as a % of your *whole account*, not just your invested stocks (so a name looks as big as it really is relative to all your money).
 
-**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and above 3.0× account leverage it holds new-position sizes:** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner each say whether new-position sizes are held today: above 3.0× (the stopgap, measured on the budget's own basis, which the line names) every new-position size is held and the BUY call still shows without a size; at or under it they say sizes are not held; sizes are also held, and the line says so with the reason, when your net capital is at or below zero; if today's budget or the leverage couldn't be read, or the budget isn't built yet today (open 🏠 Home), they say that instead. There is no leverage trim rule yet, and both lines say so. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, the 3.0× new-position-size hold, and no leverage trim rule yet. **Groups that move together aren't capped yet:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the largest group of your holdings whose prices move closely together, their combined weight and the shortest price history among them. Until a group cap exists the line reads "No group decision: the app has no cap on correlated groups yet."; when it can't measure, it says so rather than claiming no group exists.
+**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and above 3.0× account leverage it holds new-position sizes:** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner each say whether new-position sizes are held today: above 3.0× (the stopgap, measured on the budget's own basis, which the line names) every new-position size is held and the BUY call still shows without a size; at or under it they say sizes are not held; sizes are also held, and the line says so with the reason, when your net capital is at or below zero; if today's budget or the leverage couldn't be read, or the budget isn't built yet today (open 🏠 Home), they say that instead. There is no leverage trim rule yet, and both lines say so. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, the 3.0× new-position-size hold, and no leverage trim rule yet. **Groups that move together are capped at 35% for buys:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the group cap's decision for the largest group of your holdings whose prices move closely together (linked by a correlation of 0.65 or more in any correlation window ending on one of the last 5 completed sessions): its members, their combined weight and whether it is at or above your 35% group cap. At or above the cap, the app holds every add to the group and every new buy that moves with it; under it, adds aren't held for group weight, and a new buy is held only when the holdings it moves with together reach 35% or its links can't be measured. There is no group trim. While a holding can't be measured yet, or the check can't run, the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk Analysis state "No trim on this pair" on each correlated pair.
 
 **2. Set a baseline + log deposits/withdrawals (to see real growth).**
 Under **Growth & Contributions**, set a **baseline** (your contributed capital — default = today's total, which tracks growth from today; or enter your lifetime net deposits for all-time gain). Then log **deposits** and **withdrawals** as they happen. The app computes:
@@ -51654,7 +51653,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🎯 My Edge** — six retrospective-only tabs, no recommendations or gates: **📐 Benchmark Mirror** (money-weighted return vs. a shadow SPY/QQQ portfolio using your real cash flows), **🔬 Workflow ROI**, **📅 Decision Quality**, **🧬 Behavioral Fingerprint** (sample-gated Buy-side and Exit Signal Response patterns), **🪞 Investor Mirror** (conviction alignment, disposition-effect checks, Sizing Alpha, and Premature-Exit Cost), and **🧭 Self vs Engine** (Buy-side and Sell-side alpha comparing your own calls to the engine's). Answers "am I beating passive," "does prep pay off," "am I improving" — never scores anything that feeds a recommendation elsewhere. The Benchmark Mirror's figures are live (current prices); the close-based answer to "am I ahead of SPY" is on 🧾 Summary.
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the exact dollar figure needed to trim your top contributor back to target (not a rough percentage), discloses whether that trim also improves or worsens your margin/leverage exposure (a margin-funded ADD can make the beta *number* look better while your actual exposure against your equity gets *worse* — the app now says so explicitly), and — inside a **"📊 Rank Defensive-Beta Candidates"** expander — ranks real defensive-sector candidates by how much beta relief they'd actually provide, disclosing (never hiding) when a candidate is below the app's normal Buy gate or structurally can't reach target at all. It never issues a buy call below that gate — ranking and disclosure only, the decision stays yours.
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
-- **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a trim card for a danger-tier correlated pair you hold, when both names are scored). If the correlation sample behind a pair is too thin or couldn't be confirmed, no trim is recommended — the pair appears under **Correlated pairs — trim withheld** instead, and the Daily Brief keeps add-to-winner suggestions on both names paused. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
+- **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a card for each danger-tier correlated pair you hold (when both names are scored) stating no trim on the pair and the add pause on both names). If the correlation sample behind a pair is too thin or couldn't be confirmed, no trim is recommended — the pair appears under **Correlated pairs — trim withheld** instead, and the Daily Brief keeps add-to-winner suggestions on both names paused. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
 - **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
 - **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a facts line (your app-followed, deviated and discretionary buy counts, net P&L and, with 3+ closed trades, how many beat SPY), concrete findings, and one next move. It gives no coloured verdict (in a small sample one trade flips the rate, and stop-out sells count as losses), its tiles stay grey until 3 trades are judged, and a next move never tells you to pause entries: that is 📈 Grow Today's call. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail). When the S&P 500 trend hold held names back during the chosen range, a note says how many (there was no buy call on those days), so a quiet stretch isn't read as the app having no view.
