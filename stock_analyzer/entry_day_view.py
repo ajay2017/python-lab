@@ -47,7 +47,6 @@ SURFACES = (
 
 _CLEARED = "Cleared all 5 portfolio checks — vetted for entry."
 _CLEARED_NONE = "Cleared all 5 portfolio checks, but none has a size today"
-_RR_CLAUSE = " Entry R:R isn't one of these checks yet; see each card."
 _BANNER_BASE = ("Composite score, sector diversity, concentration limits, macro event "
                 "check, and act-today conflicts all cleared.")
 _BANNER_READY = " The app considers these ready to enter within your sizing rules."
@@ -157,21 +156,12 @@ def _text(v) -> "str | None":
 
 # ── statements ───────────────────────────────────────────────────────────────
 
-def _rr_clause(grow) -> str:
-    for k in ("new_picks", "add_positions"):
-        if any(isinstance(it, dict) and grow_rr_note.card_note(it.get("entry_rr")) is not None
-               for it in _items(grow, k)):
-            return _RR_CLAUSE
-    return ""
-
-
 def _header(grow, n, n_sized, reason) -> str:
-    rr = _rr_clause(grow)
     if n_sized == 0:
-        return f"{_CLEARED_NONE} ({reason})." + rr if reason else f"{_CLEARED_NONE}." + rr
+        return f"{_CLEARED_NONE} ({reason})." if reason else f"{_CLEARED_NONE}."
     if n_sized == n:
-        return _CLEARED + rr
-    return f"{_CLEARED}{rr} {n - n_sized} of {n} not sized today."
+        return _CLEARED
+    return f"{_CLEARED} {n - n_sized} of {n} not sized today."
 
 
 def _held_hero_line(grow, out) -> "str | None":

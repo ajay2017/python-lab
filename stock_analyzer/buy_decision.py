@@ -11,7 +11,9 @@ page shows for one ticker is the whole stack, in this order:
      Grow Today's call, never decided here),
   4. a not-held Buy the owner sold today (``journal_read.analysis_sold_today``),
   5. the portfolio-fit holds (``analysis_fit_hold.apply``: G-05 sector, G-06 beta),
-  6. the correlated-group cap, last (``analysis_fit_hold.apply_group``: G-39; C2b).
+  6. the entry R:R bar (``entry_rr_hold.apply``: batch 1e C1; Grow Today's own names are
+     exempt, an unknown lane applies it),
+  7. the correlated-group cap, last (``analysis_fit_hold.apply_group``: G-39; C2b).
 
 Only the full stack is the decision. Keeping it in ONE pure function means two pages
 cannot drift apart (no test imports app.py). Pure: no streamlit import, no I/O. The caller
@@ -29,6 +31,7 @@ from stock_analyzer import analysis_fit_hold
 from stock_analyzer import budget_view as _budget_view
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import entry_eligibility as _entry_elig
+from stock_analyzer import entry_rr_hold
 from stock_analyzer import hold_reasons as _hold_reasons
 from stock_analyzer import leverage_stopgap as _leverage_stopgap
 from stock_analyzer import journal_read
@@ -144,6 +147,14 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
                 out = analysis_fit_hold.apply(
                     out, ticker=ticker, bundle=bundle, sctx=sctx,
                     beta_fit=book["beta_fit"], holdings_state=holdings_state)
+                # Batch 1e C1 (AnalysisEntryNoRrBar): the entry R:R bar, the same hold 📋 Watchlist
+                # applies (G-13). Grow Today decides its own names (today's list / non-released
+                # emailed picks); a lane the page couldn't read for today is unknown, and the
+                # leg then applies. Before the group step: an R:R-held name has no size on offer.
+                out = entry_rr_hold.apply(
+                    out, ticker=ticker, bundle=bundle,
+                    lane=entry_rr_hold.in_lane(
+                        tk, book.get("budget"), book.get("allocs"), today))
                 # ClusterWeightUncapped C2b: the correlated-group cap, LAST (a no-op unless a
                 # size is still on offer). A held name's add stays Grow Today's call, which
                 # already relays group_held_adds through sizing_path. `group_read` absent from

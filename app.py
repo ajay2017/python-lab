@@ -421,6 +421,7 @@ from stock_analyzer.score_label import score_phrase
 from stock_analyzer.rr_readout import fmt_ratio_vs, rank_add_candidates, rr_quality, redeploy_headline
 from stock_analyzer import entry_posture as _entry_posture
 from stock_analyzer import entry_rr as _entry_rr
+from stock_analyzer import entry_rr_hold   # Batch 1e C1: the entry R:R leg's R/R tile state on 📈 Analysis
 from stock_analyzer.signal_driver import driver_diagnosis, DRIVER_TEXT, bq_weak, show_driver_box
 from stock_analyzer.beta_repair import (
     aligned_beta, leverage_side_effect, rank_defensive_candidates,
@@ -5881,7 +5882,7 @@ def _buy_book_inputs() -> dict:
     """The book / Grow Today inputs the shared per-ticker buy decision reads
     (Option B C1a: moved verbatim from the 📈 Analysis page; the decision itself is
     `stock_analyzer/buy_decision.py`). Render-only I/O: `{pdf, held_set, last_held,
-    holdings_state, unpriced, memo, grow, built_at, beta_fit}`."""
+    holdings_state, unpriced, memo, grow, built_at, beta_fit, group_read, budget, allocs}`."""
     _an_pdf = st.session_state.get("_port_df_enriched", pd.DataFrame())
     _an_held_set = set()
     if _an_pdf is not None and not _an_pdf.empty and "Ticker" in _an_pdf.columns:
@@ -5933,7 +5934,12 @@ def _buy_book_inputs() -> dict:
             # ClusterWeightUncapped C2b: Home's published group read (today's, this book's epoch;
             # otherwise the unread read, so a not-held Buy is held, never cleared)
             "group_read": group_cap_surfaces.read_from_cache(
-                _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())}
+                _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch()),
+            # Batch 1e C1: Grow Today's lane (today's list / today's emailed picks), read once,
+            # for the entry R:R leg; a cache from another day or an unreadable read is unknown
+            # and the leg then applies (entry_rr_hold.in_lane)
+            "budget": _get_or_offline(st.session_state, "_new_position_budget_cache"),
+            "allocs": _budget_strict_allocations()}
 
 
 def _buy_check_run_ctx(need_ctx, pdf) -> dict:
@@ -14421,14 +14427,11 @@ if page == "🏠 Home":
             _bud_note = _budget_view.card_note(_sz, "pick", called=_bud_called)
             if _bud_note is not None:
                 st.caption("📐 " + _bud_note)
-            # GrowRrUndisclosed (b): until G-32 is enforced the card says when its entry
-            # R:R is below the 2:1 bar (display only).
+            # GrowRrUndisclosed (b) / GrowRrNoteDisclaimer: the card states its measured
+            # entry R:R as a number (Grow Today's own lane decides this name; G-32 rules later).
             _rr_note = grow_rr_note.card_note(_gp.get("entry_rr"))
             if _rr_note is not None:
-                if _rr_note["kind"] == "warning":
-                    st.warning(_rr_note["text"])
-                else:
-                    st.caption(_rr_note["text"])
+                st.caption(_rr_note["text"])
             # Entry-holds A2-3: a re-buy within 30 days of a loss sale defers that loss.
             _wash_note_caption(_gp.get("ticker"))
             _ac_cov = _ac_cov_map.get(str(_gp["ticker"]).upper())
@@ -14784,14 +14787,11 @@ if page == "🏠 Home":
             _bud_note = _budget_view.card_note(_sz, "add", called=_bud_called)
             if _bud_note is not None:
                 st.caption("📐 " + _bud_note)
-            # GrowRrUndisclosed (b): until G-32 is enforced the card says when its entry
-            # R:R is below the 2:1 bar (display only).
+            # GrowRrUndisclosed (b) / GrowRrNoteDisclaimer: the card states its measured
+            # entry R:R as a number (Grow Today's own lane decides this name; G-32 rules later).
             _rr_note_a = grow_rr_note.card_note(_ga.get("entry_rr"))
             if _rr_note_a is not None:
-                if _rr_note_a["kind"] == "warning":
-                    st.warning(_rr_note_a["text"])
-                else:
-                    st.caption(_rr_note_a["text"])
+                st.caption(_rr_note_a["text"])
             # Entry-holds A2-3: an add within 30 days of a loss sale also defers that loss.
             _wash_note_caption(_ga.get("ticker"))
             if _ga.get("sector_elevated_warning"):
@@ -31793,8 +31793,8 @@ elif page == "📈 Analysis":
 
             # ── Trade Plan / Exit Plan ─────────────────────────────────────
             with plan_tab:
-                # G-32 C4: the unrounded measure drives the gate tile, the F-43b
-                # caveat and every R:R shown on this tab, so a 1.97 never reads 2.0.
+                # G-32 C4: the unrounded measure drives the gate tile and every R:R shown on
+                # this tab, so a 1.97 never reads 2.0.
                 _rr_m = _entry_rr.measure(price, r["stop"], (targets or {}).get("base"))
 
                 if _da_withheld:
@@ -32156,34 +32156,18 @@ elif page == "📈 Analysis":
                     c3.metric("Stop Loss", f"${r['stop']:.2f}" if r["stop"] else "N/A",
                               delta=_bs_delta,
                               delta_color=_bs_color, help=_tip("ATR Stop"))
-                    c4.metric("R:R", f"{fmt_ratio_vs(_rr_m['rr'], RR_ENTRY_MIN)}:1" if _rr_m["rr"] and _rr_m["rr"] > 0 else "N/A",
-                              help=_tip("R:R Ratio"))
+                    # Batch 1e C1: the tile's help (held by the R:R bar / a fact for a held or
+                    # Grow Today-lane name / clears) is entry_rr_hold.tile's; the lane is the one
+                    # `buy_decision.decide` used (the decision's `rr_lane` stamp, read once).
+                    _rr_tile = entry_rr_hold.tile(
+                        _da_entry, _rr_m, held=_da_entry.get("held") is True)
+                    c4.metric("R:R", _rr_tile["text"],
+                              help=" ".join(x for x in (_tip("R:R Ratio"), _rr_tile["help"]) if x))
 
-                    # Entry-timing caveat — the composite says this is a good STOCK
-                    # (Buy/Strong Buy), but R:R says whether NOW is a good ENTRY. A
-                    # great name at a poor entry (target near, stop far) is a KEEP,
-                    # not a fresh buy here. We DON'T downgrade the verdict (that would
-                    # lose the quality signal) — the Analysis page is a research
-                    # surface, so we flag the tension clearly and leave the call to
-                    # the user. Hard R:R gating lives on Watchlist ENTER_NOW (G-13).
-                    if _entry_rr.classify(_rr_m) == "below" and price and r["stop"] and targets:
-                        _risk_ps   = price - r["stop"]
-                        _reward_ps = targets["base"] - price
-                        _lo = r.get("entry_lo")
-                        st.warning(
-                            ("⚖️ **Strong fund, weak entry here.** " if _da_etf_ok
-                             else "⚖️ **Strong stock, weak entry here.** ")
-                            + f"{rec['label']} reflects "
-                            f"quality (composite {_da_display_total:.0f}), but the **entry R:R is "
-                            f"{fmt_ratio_vs(_rr_m['rr'], RR_ENTRY_MIN)}:1** — below the {RR_ENTRY_MIN:.0f}:1 target. At "
-                            f"\\${price:.2f} you'd risk **\\${_risk_ps:.2f}/sh** (to the \\${r['stop']:.2f} "
-                            f"stop) to make **\\${_reward_ps:.2f}/sh** (to the \\${targets['base']:.2f} "
-                            f"base target) — unfavourable asymmetry. "
-                            + (f"Consider waiting for a pullback toward the lower entry zone "
-                               f"(~\\${_lo:.2f}) to improve it. " if _lo else "")
-                            + "If you already hold it, this is a **KEEP, not an add here** — "
-                            "your judgment call."
-                        )
+                    # Batch 1e C1 (AnalysisEntryNoRrBar): the entry R:R bar is a hold in the
+                    # shared decision (entry_rr_hold, in buy_decision.decide): a not-held Buy
+                    # below it shows no size and the banner above states why. The old
+                    # entry-timing caveat caption is gone: the decision is stated once.
 
                     # ── F-237 Phase 2: your own history in this name, at the
                     # decision moment. Facts only (count, net $, last exit vs
@@ -32250,6 +32234,16 @@ elif page == "📈 Analysis":
                         and r.get("val_available", True)
                     )
                     _gate_rr_ok     = _entry_rr.gate_state(_rr_m)
+                    # Batch 1e C1: a held name (its add is Grow Today's call) and a name in Grow
+                    # Today's lane (Grow Today decides its buy) get no pass / fail mark from this
+                    # row: it shows the R/R as a fact, never a second voice beside the decision.
+                    _gate_rr_fact = (
+                        "a fact; a held name's add is Grow Today's call"
+                        if _da_entry.get("held") is True
+                        else "a fact; Grow Today decides this name's buy"
+                        if _da_entry.get("rr_lane") is True else None)
+                    if _gate_rr_fact:
+                        _gate_rr_ok = None
                     # S-D: the concentration tile reads the one shared function
                     # (whole position after the add, book AND net-capital basis),
                     # for held and not-held names alike.
@@ -32278,7 +32272,9 @@ elif page == "📈 Analysis":
                         ("Data Quality",  _gate_bq_ok,
                          "Expense ratio available" if _da_etf_ok else "BQ + Valuation metrics available"),
                         (f"R/R ≥ {RR_ENTRY_MIN:.0f}×", _gate_rr_ok,
-                         f"R/R = {fmt_ratio_vs(_rr_m['rr'], RR_ENTRY_MIN)}×" if _rr_m["rr"] is not None else "R/R unavailable"),
+                         (f"R/R = {fmt_ratio_vs(_rr_m['rr'], RR_ENTRY_MIN)}×"
+                          + (f" ({_gate_rr_fact})" if _gate_rr_fact else ""))
+                         if _rr_m["rr"] is not None else "R/R unavailable"),
                         ("Concentration", _gate_conc_ok, _gc_ct["detail"]),
                         ("Sector cap",    _gate_sector_ok, _gate_sector_detail),
                         ("Earnings",      _gate_earn_ok,
@@ -51243,7 +51239,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **When the trade journal can't be read (since 2026-11-28).** Grow Today never suggests buying back a name you sold today, and it learns which names those are from your trade journal. If the journal itself couldn't be read, it can't tell, so it holds **every** new pick, ETF pick and add for the day (the header reads *(held)* and the banner says the journal couldn't be read) rather than assume you sold nothing. 🏠 Home re-reads the journal each time it reloads, so the picks return on the first reload that can read it. A bear day keeps its own protection message, and the 9:45 and 11:30 emails send no pick on such a run and report it as failed (red status plus a failure email).
 
-**Entry R:R on a Grow Today card (since 2026-11-30).** Grow Today doesn't hold a pick or add for a poor reward-to-risk yet: its 2:1 R:R rule is still being measured before it is enforced. Until then a card says so when its entry R:R (price, stop and base target, the same read 📈 Analysis uses, as of this Grow Today build; Analysis re-reads the price, so a name near 2:1 can differ there later in the day) is below 2:1 — an amber *"⚠️ Entry R:R 0.6:1 is below the 2:1 bar 📋 Watchlist and 📈 Analysis apply …"* — or has no upside to its target; a grey line says when it couldn't be measured. When any card shows such a line, the header's *"Cleared all 5 portfolio checks"* adds *"Entry R:R isn't one of these checks yet; see each card."* On a day with no picks or adds that header line doesn't show at all.
+**Entry R:R on a Grow Today card (since 2026-11-30; reworded 2026-12-21).** A Grow Today card states its measured entry R:R (price, stop and base target, the same read 📈 Analysis uses, as of this Grow Today build; Analysis re-reads the price, so a name near 2:1 can differ there later in the day) as a number when it is below 2:1 (*"Entry R:R 0.6:1."*), has no upside to its target, or couldn't be measured. Grow Today decides its own names, so the card carries no hold for it. 📈 Analysis and 🔍 Research a Stock hold a name you don't own whose entry R:R is below 2:1, has no upside to its target, or can't be measured, unless it is in today's Grow Today list or is a buy the app emailed you today that you haven't marked Not buying today: the Analysis banner says why and gives no share count, and the Research box reads *"Not an entry today"* with the same reason. Before 🏠 Home has built today's Grow Today list (and before the 9:45 email), a Grow Today name is also held on 📈 Analysis and 🔍 Research until that list can be read. A name you already hold keeps Grow Today's call, and 📋 Watchlist already holds below 2:1.
 
 **A pick with no size today (since 2026-12-01).** A pick can clear every check and still get no share count, for example when today's new-position budget is already used. Grow Today then says so instead of calling it ready: the header says the picks cleared the checks but none has a size today, with the reason; the 🆕 New Positions banner turns grey and says the list is for reference, not an entry today; the → verdict line on each card turns amber and says it isn't sized today and, when the app knows, why; Today's Actions reads *"2 Grow Today (none sized)"*; and the Shares cell of 📈 Analysis's Summary Scorecard reads *"— (no size today: budget used)"* instead of a bare dash. When only some picks are sized, the header and banner count the others (*"2 of 3 not sized today"*), and Today's Actions reads *"3 Grow Today (1 sized)"*. On a day no pick has a size, the "each size is at most that idea's own maximum" note doesn't show. Nothing about which names are picked, held or sized changes; this only stops the page from calling an unsized pick ready.
 
@@ -51421,7 +51417,7 @@ It's **educational only — it explains the stop, it never changes a recommendat
         with st.expander("⚙️ Gate checks on the Trade Plan", expanded=False):
             st.markdown(
                 """
-Before you size a position, the **Gate checks** row — shown just above the position-sizing section of the Trade Plan — gives you a five-gate snapshot: **Data Quality** (are fundamentals available?), **Reward:Risk** (is the entry R:R ≥ 2×?), **Concentration** (does this fit your portfolio caps?), **Sector cap** (is the sector below 35%?), and **Earnings window** (stepping into an imminent earnings print?). Each gate shows as green ✓ (clear), red ✗ (failed), or grey — (not applicable or not yet known): a name you don't hold has no concentration to check, an R:R the app can't compute reads *unavailable*, and portfolio or earnings data that hasn't loaded yet points you to the 💰 Account or 🔔 Catalyst Watch page (each gate's caption tells you which). When a holding in the name's sector (or any sector, when that holding's own sector isn't known) couldn't be priced, **Sector cap** reads grey — with "Weight incomplete" and the holding's ticker, because that sector's weight is understated — unless the sector is already over the cap, which stays ✗; the share size is unchanged. The checks are **awareness only** — they don't block you from entering, but they surface which data gaps or risks to consider before you commit.
+Before you size a position, the **Gate checks** row — shown just above the position-sizing section of the Trade Plan — gives you a five-gate snapshot: **Data Quality** (are fundamentals available?), **Reward:Risk** (is the entry R:R ≥ 2×?), **Concentration** (does this fit your portfolio caps?), **Sector cap** (is the sector below 35%?), and **Earnings window** (stepping into an imminent earnings print?). Each gate shows as green ✓ (clear), red ✗ (failed), or grey — (not applicable or not yet known): a name you don't hold has no concentration to check, an R:R the app can't compute reads *unavailable*, and portfolio or earnings data that hasn't loaded yet points you to the 💰 Account or 🔔 Catalyst Watch page (each gate's caption tells you which). When a holding in the name's sector (or any sector, when that holding's own sector isn't known) couldn't be priced, **Sector cap** reads grey — with "Weight incomplete" and the holding's ticker, because that sector's weight is understated — unless the sector is already over the cap, which stays ✗; the share size is unchanged. The row shows each measurement; the decision banner above the Trade Plan states whether the app gives a size and, if not, which hold applies. A name you hold, or one in today's Grow Today list, shows its R/R as a fact (grey), because Grow Today decides that name's buy or add.
 """
             )
 

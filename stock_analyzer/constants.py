@@ -418,8 +418,9 @@ PERF_ALPHA_BAND_PCT = 5.0
 # score answers "is this a good STOCK to own?"; R:R answers "is THIS price a
 # good ENTRY?" — independent questions, so a Strong-Buy stock can have poor
 # entry R:R (target near, stop far). Watchlist ENTER_NOW hard-gates on this
-# (G-13); the Analysis Trade Plan surfaces a caveat below it (not a hard block —
-# the Analysis page is a research/judgement surface, so the user decides).
+# (G-13); batch 1e C1 (2026-12): 📈 Analysis and 🔍 Research a Stock also hold a
+# not-held Buy below it (no size, a banner) outside 🏠 Grow Today's own lane
+# (`entry_rr_hold`, called from `buy_decision.decide`).
 RR_ENTRY_MIN = 2.0
 
 # R:R DISPLAY bands only (not a gate): the Analysis Trade Plan's

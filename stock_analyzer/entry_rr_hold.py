@@ -1,0 +1,230 @@
+"""📈 Analysis / 🏠 Research a Stock withhold the size on a poor entry R:R (batch 1e C1,
+AnalysisEntryNoRrBar; docs/plans/rr-leg-and-room.md, owner Q1-Q8 2026-12-20).
+
+The shared per-ticker buy decision (`buy_decision.decide`) ran every 📋 Watchlist hold
+except the entry R:R bar: a not-held Buy printed a size beside a 1.2:1 entry, where the
+Watchlist (G-13) holds the same name below `RR_ENTRY_MIN`. This module is that leg, applied to
+a NOT-HELD Buy's decision after the portfolio-fit holds (`analysis_fit_hold.apply`) and before
+the correlated-group cap:
+
+  in_lane(ticker, budget, allocs, today)  True / False / None: is the name 🏠 Grow Today's
+                                          own call today (its list, or today's emailed picks)
+  hold(bundle)                            the entry R:R as a hold dict, or None on a pass
+  apply(decision, ...)                    the decision with the R:R hold applied (a NEW dict);
+                                          stamps the lane it used as ``rr_lane``
+  tile(decision, m, ...)                  the R:R metric's text and help for 📈 Analysis
+
+Grow Today decides its own names (owner Q1 = C): the leg applies to a not-held Buy outside
+today's Grow Today list and outside today's emailed, non-released allocations. A lane that
+can't be read for today (a cache from another ET day, None, offline) is None, and the leg
+then APPLIES (fail closed). A held name's add stays Grow Today's call (Q3): no R:R leg. ETFs
+meet the same leg (Q2). The R:R is `entry_rr.from_bundle` (unrounded) classified by
+`entry_rr.classify` against `RR_ENTRY_MIN`; the unreadable cases ("unknown") are a hold of
+their own, never a pass. No ledger row, no G-ID (Q4).
+
+Pure: no clock, no streamlit, no I/O; inputs are never mutated. `in_lane`, `apply` and `tile`
+never raise (`apply` withholds with `rr_failed` on any error); `hold` raises only on a
+malformed bundle and its one caller catches that. Every threshold is `constants.RR_ENTRY_MIN`.
+No text contains a dollar sign or a bold marker (`analysis_hold_banner` interpolates them
+into raw HTML through `safe_html`); a clear condition is a bare condition because the banner
+reads "Clears when: {clears_when}.".
+"""
+from __future__ import annotations
+
+from stock_analyzer import analysis_fit_hold as _fit_hold
+from stock_analyzer import budget_view as _budget_view
+from stock_analyzer import entry_rr as _entry_rr
+from stock_analyzer import rr_pullback as _rr_pullback
+from stock_analyzer.constants import RR_ENTRY_MIN
+from stock_analyzer.rr_readout import fmt_ratio_vs
+
+CHECK_RR = "rr"
+CHECK_RR_UNREAD = "rr_unread"
+CHECK_RR_FAILED = "rr_failed"
+
+_BAR = f"{RR_ENTRY_MIN:g}:1"
+
+_WHY = {
+    "missing_input": "a price, target or stop was missing",
+    "stop_not_below_entry": "the stop isn't below today's price",
+    "no_bundle": "no price data",
+}
+_WHY_DEFAULT = "an input was missing"
+
+_CLEARS_UNREAD = "a price, a stop below it and a target can be read"
+_CLEARS_FAILED = "the page reloads"
+
+# The R/R metric's help line per state (a fact, or the leg's own hold).
+_TILE_HELP_HELD_NAME = "A fact: a held name's add is Grow Today's call."
+_TILE_HELP_LANE = "A fact: Grow Today decides this name's buy."
+_TILE_HELP_HOLD = f"Held: the entry R:R is below the {_BAR} entry bar."
+_TILE_HELP_HOLD_UNREAD = "Held: the entry R:R couldn't be measured."
+_TILE_HELP_HOLD_FAILED = "Held: the entry R:R check couldn't run."
+_TILE_HELP_PASS = f"Clears the {_BAR} entry bar."
+
+
+def _plain(text) -> str:
+    """No dollar sign and no bold marker survives into a text."""
+    return str(text if text is not None else "").replace("**", "").replace("$", "").strip()
+
+
+def in_lane(ticker, budget, allocs, today) -> "bool | None":
+    """Is `ticker` 🏠 Grow Today's own call today?
+
+    True: it is in today's Grow Today list (`budget` is Home's budget cache describing
+    `today` and carries `grow_tickers`, `budget_view.grow_list_known`) or it holds an
+    emailed allocation for today that the owner has not released (`allocs`: a dict keyed by
+    ticker, the shape `budget_room.released` reads; a released one is NOT in lane).
+    False: both sources were read for today and the ticker is in neither.
+    None: a source couldn't be read for today (a cache from another ET day, None, offline,
+    malformed) and the other didn't place it in lane. The caller applies the leg on both
+    False and None. Never raises."""
+    try:
+        tk = str(ticker).strip().upper()
+        grow_known = _budget_view.grow_list_known(budget, today)
+        if grow_known:
+            grow = {str(t).strip().upper() for t in budget["grow_tickers"]}
+            if tk in grow:
+                return True
+        allocs_known = isinstance(allocs, dict)
+        if allocs_known:
+            for k, a in allocs.items():
+                if str(k).strip().upper() != tk:
+                    continue
+                if not isinstance(a, dict):
+                    return None                     # an unreadable allocation row
+                if not a.get("released_at"):
+                    return True
+        if grow_known and allocs_known:
+            return False
+        return None
+    except Exception:
+        return None
+
+
+def hold(bundle) -> "dict | None":
+    """The entry R:R as a hold ``{"check", "reason", "clears_when", "gate_value"}`` (plain
+    text), or None when it clears `RR_ENTRY_MIN`. Measured on the bundle triple
+    (current_price, stop, targets.base) with `entry_rr.from_bundle`, classified unrounded.
+
+    "below" -> `rr`, "no_upside" -> `rr`, "unknown" -> `rr_unread` (never a pass). The
+    reason's ratio is `fmt_ratio_vs`, so 1.995 never reads 2.0. May raise on a malformed
+    bundle: `apply` catches that and withholds."""
+    m = _entry_rr.from_bundle(bundle)
+    cls = _entry_rr.classify(m)
+    if cls == "pass":
+        return None
+    if cls == "below":
+        rr = m["rr"]
+        t = bundle.get("targets") if isinstance(bundle, dict) else None
+        t = t if isinstance(t, dict) else {}
+        pb = _rr_pullback.pullback_to_rr(
+            bundle.get("current_price"), bundle.get("stop"), t.get("base"), m.get("base_source"))
+        if pb.get("state") == "ok":
+            clears = (f"the price is near {pb['price']:.2f} or lower ({pb['pct']:+.1f}%), "
+                      f"where the entry R:R reaches {_BAR}")
+        else:
+            clears = f"the entry R:R reaches {_BAR}"
+        return {"check": CHECK_RR,
+                "reason": _plain(f"the entry R:R is {fmt_ratio_vs(rr, RR_ENTRY_MIN)}:1, "
+                                 f"below the {_BAR} entry bar"),
+                "clears_when": _plain(clears), "gate_value": rr}
+    if cls == "no_upside":
+        return {"check": CHECK_RR,
+                "reason": (f"there is no upside to the base target at today's price, so the "
+                           f"entry fails the {_BAR} R:R bar"),
+                "clears_when": f"the entry R:R reaches {_BAR}", "gate_value": None}
+    why = _WHY.get(m.get("why"), _WHY_DEFAULT)
+    return {"check": CHECK_RR_UNREAD,
+            "reason": f"the entry R:R couldn't be measured ({why})",
+            "clears_when": _CLEARS_UNREAD, "gate_value": None}
+
+
+def _failed() -> dict:
+    return {"check": CHECK_RR_FAILED, "reason": "the entry R:R check couldn't run",
+            "clears_when": _CLEARS_FAILED, "gate_value": None}
+
+
+def _fund_hold(h, bundle) -> "dict | None":
+    """A fund's R:R hold carries ``same_check`` None: the banner then states no "applies the
+    same check" sentence, because no other surface applies this bar to a fund (📋 Watchlist
+    has no fund branch; 🏠 Grow Today's R:R rule, G-32, is still in shadow). A stock's hold
+    carries no key (the banner's default line is true: Watchlist G-13 holds the same name)."""
+    if isinstance(h, dict) and _fit_hold._is_etf(bundle):
+        h["same_check"] = None
+    return h
+
+
+def apply(decision, *, ticker, bundle, lane) -> dict:
+    """The decision with the entry R:R hold applied (a NEW dict).
+
+    Acts only when ``decision["entry_checked"]`` is True (a not-held Buy); anything else, and
+    a name in Grow Today's lane (`lane` is True), comes back unchanged (a copy). On an R:R
+    hold:
+      * the decision was offering a size -> `offer_size` False, `hold` = the R:R hold,
+        `holds` = [the R:R hold], `reason_if_no_size` = its reason;
+      * it was already held (trend, tone, a fit hold) -> the R:R hold joins `holds` (the
+        banner lists it under "Also:"); the binding hold is unchanged.
+    A measure that raises withholds with `rr_failed`, never a pass. Whenever the entry was
+    checked the returned decision carries ``rr_lane`` (True / False / None) so the page reads
+    the lane this decision used and never re-derives it. A fund's hold carries
+    ``same_check`` None (see `_fund_hold`). Never raises."""
+    if not isinstance(decision, dict):
+        return decision
+    out = dict(decision)
+    for _k in ("holds", "unchecked", "passed"):
+        v = out.get(_k)
+        if isinstance(v, list):
+            out[_k] = list(v)
+    if out.get("entry_checked") is True:
+        out["rr_lane"] = lane if isinstance(lane, bool) else None   # the lane this read used
+    try:
+        if out.get("entry_checked") is not True or lane is True:
+            return out
+        h = _fund_hold(hold(bundle), bundle)
+    except Exception:
+        h = _fund_hold(_failed(), bundle)
+    if h is None:
+        return out
+    prior = out.get("holds")
+    prior = list(prior) if isinstance(prior, (list, tuple)) else []
+    if out.get("offer_size") is True:
+        out["offer_size"] = False
+        out["hold"] = h
+        out["holds"] = [h]
+        out["reason_if_no_size"] = h["reason"]
+    else:
+        out["holds"] = prior + [h]
+    return out
+
+
+def tile(decision, m, *, held) -> dict:
+    """The R/R metric's text and help for 📈 Analysis: ``{"text", "help"}``.
+
+    `text` is the ratio ("2.5:1") or "N/A" (`m` is an `entry_rr.measure` result). `help`
+    names the state in one sentence: a fact for a held name or a name in Grow Today's lane
+    (read from the decision's ``rr_lane`` stamp, never re-derived), the leg's own hold, or
+    "clears the bar"; "" when the leg never ran on the decision. Never raises."""
+    try:
+        rr = m.get("rr") if isinstance(m, dict) else None
+        ok = (isinstance(rr, (int, float)) and not isinstance(rr, bool)
+              and rr == rr and rr > 0)
+        text = f"{fmt_ratio_vs(rr, RR_ENTRY_MIN)}:1" if ok else "N/A"
+        if held is True:
+            return {"text": text, "help": _TILE_HELP_HELD_NAME}
+        if isinstance(decision, dict) and decision.get("rr_lane") is True:
+            return {"text": text, "help": _TILE_HELP_LANE}
+        holds = decision.get("holds") if isinstance(decision, dict) else None
+        checks = {h.get("check") for h in holds if isinstance(h, dict)} \
+            if isinstance(holds, (list, tuple)) else set()
+        if CHECK_RR_FAILED in checks:
+            return {"text": text, "help": _TILE_HELP_HOLD_FAILED}
+        if CHECK_RR_UNREAD in checks:
+            return {"text": text, "help": _TILE_HELP_HOLD_UNREAD}
+        if CHECK_RR in checks:
+            return {"text": text, "help": _TILE_HELP_HOLD}
+        if isinstance(m, dict) and _entry_rr.classify(m) == "pass":
+            return {"text": text, "help": _TILE_HELP_PASS}
+        return {"text": text, "help": ""}
+    except Exception:
+        return {"text": "N/A", "help": ""}

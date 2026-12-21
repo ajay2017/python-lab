@@ -29,6 +29,7 @@ from stock_analyzer import act_sell_mention as asm
 from stock_analyzer import analysis_fit_hold as afh
 from stock_analyzer import buy_decision as bd
 from stock_analyzer import entry_eligibility as ee
+from stock_analyzer import entry_rr_hold as erh
 from stock_analyzer import journal_read
 from stock_analyzer import macro_read
 from stock_analyzer import pillar_availability as pa
@@ -72,9 +73,16 @@ READY = {"state": "ready", "unpriced_sectors": set(), "unpriced": {}}
 
 
 # ───────────────────────────── fixtures ─────────────────────────────────────────────
+# Batch 1e C1: every not-held Buy now meets the entry R:R leg, so a fixture bundle carries a
+# readable triple that clears the bar (price 100, stop 95, base target 112.5: R:R 2.5:1).
+_RR_OK = {"current_price": 100.0, "stop": 95.0,
+          "targets": {"base": 112.5, "base_source": "analyst"}}
+
+
 def _bundle(label="Buy", beta=1.0, earnings=None, **over):
     b = {"rec": {"label": label}, "sector": "Technology", "earnings": earnings,
-         "risk_metrics": {"beta": beta}}
+         "risk_metrics": {"beta": beta}, **{k: dict(v) if isinstance(v, dict) else v
+                                            for k, v in _RR_OK.items()}}
     b.update(over)
     return b
 
@@ -82,7 +90,9 @@ def _bundle(label="Buy", beta=1.0, earnings=None, **over):
 def _etf_bundle(label="Buy", beta=1.0):
     return {"asset_type": ASSET_TYPE_ETF, "sector": "", "fundamentals_available": False,
             "etf_available": True, "etf_total": 70.0, "etf_rec": {"label": label},
-            "earnings": None, "risk_metrics": {"beta": beta}}
+            "earnings": None, "risk_metrics": {"beta": beta},
+            "current_price": 100.0, "stop": 95.0,
+            "targets": {"base": 112.5, "base_source": "analyst"}}
 
 
 def _sctx(weight=0.0, **over):
@@ -162,6 +172,9 @@ def _compose(bundle, sctx, news, book, run, ticker=TICKER, epoch=EPOCH):
         if not (held or tk in book["unpriced"]):
             d = afh.apply(d, ticker=ticker, bundle=bundle, sctx=sctx,
                           beta_fit=book["beta_fit"], holdings_state=book["holdings_state"])
+            # Batch 1e C1: the entry R:R leg sits between the fit holds and the group cap.
+            d = erh.apply(d, ticker=ticker, bundle=bundle,
+                          lane=erh.in_lane(tk, book.get("budget"), book.get("allocs"), TODAY))
     return d
 
 

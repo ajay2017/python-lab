@@ -34,6 +34,7 @@ from stock_analyzer.constants import (
     MARKET_TONE_BEAR_PCT,
     MARKET_TONE_BULL_PCT,
     NEWS_SENTIMENT_NEGATIVE,
+    RR_ENTRY_MIN,
     TONE_HOME_READ_MAX_AGE_MINUTES,
 )
 
@@ -1217,12 +1218,18 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None,
                 and ts.get("source") == "home")
             else "📋 Watchlist and 🏠 Grow Today apply the same check."
             if binding.get("check") == _th.CHECK_TREND
-            else (binding.get("same_check") or "📋 Watchlist applies the same check."))
+            # A hold that carries the key says exactly that (None / "" = no same-check
+            # sentence, e.g. a fund's R:R hold, which no other surface applies); a hold
+            # without the key reads the default line.
+            else (binding["same_check"] if "same_check" in binding
+                  else "📋 Watchlist applies the same check."))
     all_holds = decision.get("holds")
     all_holds = [] if all_holds is None else all_holds
     others = [str(h.get("reason")) for h in all_holds
               if isinstance(h, dict) and h is not binding and h.get("reason")]
-    body = ("The verdict stands on its own numbers; no size is offered today. " + same)
+    body = "The verdict stands on its own numbers; no size is offered today."
+    if same:
+        body += " " + same
     if others:
         body += " Also: " + "; ".join(others) + "."
     clears = binding.get("clears_when")
@@ -1253,6 +1260,10 @@ def analysis_notes(tone_state, macro_map, home_state=None) -> "list[str]":
 _ANALYSIS_SHARES_EXTRA = {
     "sold_today": "sold today",
     "fit_check_failed": "portfolio fit couldn't be checked",
+    # Batch 1e C1: the entry R:R leg (`entry_rr_hold`); the bar is `RR_ENTRY_MIN`.
+    "rr": f"entry R:R below the {RR_ENTRY_MIN:g}:1 bar",
+    "rr_unread": "entry R:R couldn't be measured",
+    "rr_failed": "entry R:R check couldn't run",
 }
 
 

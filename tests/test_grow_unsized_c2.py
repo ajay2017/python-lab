@@ -40,7 +40,7 @@ _BASE = ("Composite score, sector diversity, concentration limits, macro event c
          "act-today conflicts all cleared.")
 _READY = " The app considers these ready to enter within your sizing rules."
 _CLEARED = "Cleared all 5 portfolio checks — vetted for entry."
-_RR_SUFFIX = " Entry R:R isn't one of these checks yet; see each card."
+_RR_CLAUSE_GONE = "isn't one of these checks"   # batch 1e C1: no R:R clause on the header
 
 
 def _sized(shares=10):
@@ -234,28 +234,35 @@ def test_header_counts_picks_and_adds_together():
     assert edv.day_state(g, tone="bull")["header"] == _CLEARED + " 1 of 2 not sized today."
 
 
-def test_header_rr_clause_kept_in_every_state():
+def test_header_carries_no_rr_clause_in_every_state():
     bad = {"rr": 0.6, "state": "ok", "why": "ok"}
     why = budget_view.unsized_reason(_exhausted())
     cases = [
-        (_grow([_pick("A", _sized(), rr=bad)]), _CLEARED + _RR_SUFFIX),
+        (_grow([_pick("A", _sized(), rr=bad)]), _CLEARED),
         (_grow([_pick("A", _exhausted(), rr=bad)]),
-         f"Cleared all 5 portfolio checks, but none has a size today ({why})." + _RR_SUFFIX),
+         f"Cleared all 5 portfolio checks, but none has a size today ({why})."),
         (_grow([_pick("A", _sized(), rr=bad), _pick("B", _exhausted())]),
-         _CLEARED + _RR_SUFFIX + " 1 of 2 not sized today."),
+         _CLEARED + " 1 of 2 not sized today."),
         (_grow([_pick("A", _sized())], [dict(_add("M", _sized()), entry_rr=bad)]),
-         _CLEARED + _RR_SUFFIX),
+         _CLEARED),
     ]
     for g, want in cases:
-        assert edv.day_state(g, tone="bull")["header"] == want
+        h = edv.day_state(g, tone="bull")["header"]
+        assert h == want and _RR_CLAUSE_GONE not in h and "R:R" not in h
 
 
 @pytest.mark.parametrize("bad", [{"rr": 0.6, "state": "ok"}, {"rr": -1, "state": "no_upside"},
                                  {"rr": None, "state": "unknown", "why": "missing_input"}])
-def test_header_rr_clause_for_each_note_kind(bad):
+def test_header_has_no_rr_clause_for_each_note_kind(bad):
     for g in (_grow([_pick("A", _sized()), _pick("B", _sized(), rr=bad)]),
               _grow([_pick("A", _sized())], [dict(_add("M", _sized()), entry_rr=bad)])):
-        assert edv.day_state(g, tone="bull")["header"] == _CLEARED + _RR_SUFFIX
+        assert edv.day_state(g, tone="bull")["header"] == _CLEARED
+
+
+def test_the_rr_clause_text_is_nowhere_in_the_app_or_the_modules():
+    files = [ROOT / "app.py", *sorted((ROOT / "stock_analyzer").glob("*.py"))]
+    for f in files:
+        assert _RR_CLAUSE_GONE not in f.read_text(encoding="utf-8"), f.name
 
 
 @pytest.mark.parametrize("g", [None, {}, _grow(), {"new_picks": [], "add_positions": []}])

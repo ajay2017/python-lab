@@ -515,7 +515,7 @@ def test_held_card_view_one_liner_go_tail_swap_append_and_empty():
 
 def test_held_card_view_rr_text_comes_from_the_card_note():
     v = edv.held_card_view(_pick(entry_rr=_BAD_RR), "pick", HOLD_F)
-    assert v["rr_text"].startswith("⚠️ Entry R:R")
+    assert v["rr_text"] == "Entry R:R 0.6:1."      # batch 1e C1: a number, no warning tail
     assert edv.held_card_view(_pick(entry_rr=None), "pick", HOLD_F)["rr_text"].startswith(
         "Entry R:R couldn't be measured")
 

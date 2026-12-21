@@ -1,5 +1,6 @@
 """GrowRrUndisclosed option (b) + GrowClearedNoPicks (docs/plans/2026-11-30-fix-specs.md §8;
-docs/bug-register.md).
+docs/bug-register.md). Batch 1e C1 (GrowRrNoteDisclaimer, owner Q7 2026-12-20): the card now
+states the measured R:R as a number only (a caption, no comparison words, no disclaimer tail).
 
 2026-11-30 (owner, CSGP): 🏠 Grow Today showed "Cleared all 5 portfolio checks — vetted
 for entry" and "Go — All Signals Agree" on a pick 📈 Analysis rated R:R 0.6:1 ✗. G-32
@@ -29,27 +30,29 @@ pytestmark = pytest.mark.fast
 ROOT = Path(__file__).resolve().parent.parent
 APP = (ROOT / "app.py").read_text(encoding="utf-8")
 
-TAIL = ("Grow Today doesn't enforce the 2:1 entry bar yet (its R:R rule is still being "
-        "measured).")
-
-
 def _plain(text):
     assert "$" not in text and "**" not in text and "<" not in text and ">" not in text
 
 
 # ═══ card_note ═══════════════════════════════════════════════════════════════
 
-def test_csgp_0_6_is_a_warning_naming_the_ratio():
+def test_csgp_0_6_is_a_caption_stating_the_ratio():
     n = grn.card_note({"rr": 0.6, "state": "ok", "why": "ok"})
-    assert n == {"kind": "warning",
-                 "text": ("⚠️ Entry R:R 0.6:1 is below the 2:1 bar 📋 Watchlist and "
-                          "📈 Analysis apply. " + TAIL)}
+    assert n == {"kind": "caption", "text": "Entry R:R 0.6:1."}
     _plain(n["text"])
 
 
 def test_just_below_the_bar_never_prints_the_bar():
     n = grn.card_note({"rr": 1.999, "state": "ok", "why": "ok"})
-    assert "1.99:1" in n["text"] and "2.0:1" not in n["text"]
+    assert n["text"] == "Entry R:R 1.99:1." and "2.0:1" not in n["text"]
+
+
+def test_a_card_note_carries_no_disclaimer_or_comparison_words():
+    for m in ({"rr": 0.6, "state": "ok"}, {"rr": -1, "state": "no_upside"},
+              {"rr": None, "state": "unknown", "why": "missing_input"}, None):
+        text = grn.card_note(m)["text"]
+        for gone in ("enforce", "still being measured", "bar", "Watchlist", "Analysis", "⚠️"):
+            assert gone not in text, (m, gone)
 
 
 @pytest.mark.parametrize("rr", [C.RR_ENTRY_MIN, 2.0001, 3.4, 10.0])
@@ -57,12 +60,11 @@ def test_at_or_above_the_bar_says_nothing(rr):
     assert grn.card_note({"rr": rr, "state": "ok", "why": "ok"}) is None
 
 
-def test_no_upside_is_a_warning():
+def test_no_upside_is_a_caption():
     n = grn.card_note({"rr": -0.3, "state": "no_upside", "why": "no_upside"})
-    assert n == {"kind": "warning",
-                 "text": ("⚠️ Entry R:R: no upside to the base target at today's price, "
-                          "so it fails the 2:1 bar 📋 Watchlist and 📈 Analysis apply. "
-                          + TAIL)}
+    assert n == {"kind": "caption",
+                 "text": "Entry R:R: no upside to the base target at today's price."}
+    _plain(n["text"])
 
 
 @pytest.mark.parametrize("m, why", [
@@ -81,8 +83,7 @@ def test_no_upside_is_a_warning():
 ])
 def test_unmeasured_is_a_caption_with_the_reason(m, why):
     n = grn.card_note(m)
-    assert n == {"kind": "caption",
-                 "text": f"Entry R:R couldn't be measured ({why}). " + TAIL}
+    assert n == {"kind": "caption", "text": f"Entry R:R couldn't be measured ({why})."}
     _plain(n["text"])
 
 
@@ -98,7 +99,7 @@ def test_card_note_never_mutates_its_input():
 #     "vetted" one: the none-sized / partial wordings are tests/test_grow_unsized_c2.py) ═══
 
 _CLEARED = "Cleared all 5 portfolio checks — vetted for entry."
-_SUFFIX = " Entry R:R isn't one of these checks yet; see each card."
+_GONE_CLAUSE = "isn't one of these checks"   # batch 1e C1: the header carries no R:R clause
 
 
 def _item(rr):
@@ -121,11 +122,11 @@ def test_cleared_line_with_clean_setups_has_no_suffix():
 
 @pytest.mark.parametrize("bad", [{"rr": 0.6, "state": "ok"}, {"rr": -1, "state": "no_upside"},
                                  {"rr": None, "state": "unknown", "why": "missing_input"}])
-def test_cleared_line_says_rr_isnt_checked_when_a_card_has_a_note(bad):
+def test_cleared_line_has_no_rr_clause_when_a_card_has_a_note(bad):
     ok = {"rr": 2.5, "state": "ok", "why": "ok"}
     for g in ({"new_picks": [_item(ok), _item(bad)]},
               {"new_picks": [_item(ok)], "add_positions": [_item(bad)]}):
-        assert _header(g, "bull") == _CLEARED + _SUFFIX
+        assert _header(g, "bull") == _CLEARED
 
 
 @pytest.mark.parametrize("tone", ["flat", "bear", None])
@@ -143,7 +144,7 @@ def test_non_dict_items_count_but_carry_no_note():
     # a non-dict item is a setup (it counts) but carries no R:R note and no size
     h = _header({"new_picks": [1], "add_positions": []}, "bull")
     assert h == "Cleared all 5 portfolio checks, but none has a size today."
-    assert _SUFFIX not in h
+    assert _GONE_CLAUSE not in h and "R:R" not in h
 
 
 # ═══ display only: the G-32 shadow population is unchanged ═══════════════════
@@ -171,13 +172,13 @@ def _after(marker, n=900):
 def test_the_pick_card_renders_the_note():
     blk = _after('_bud_note = _budget_view.card_note(_sz, "pick", called=_bud_called)')
     assert 'grow_rr_note.card_note(_gp.get("entry_rr"))' in blk
-    assert "st.warning(" in blk and "st.caption(" in blk
+    assert "st.caption(" in blk
 
 
 def test_the_add_card_renders_the_note():
     blk = _after('_bud_note = _budget_view.card_note(_sz, "add", called=_bud_called)')
     assert 'grow_rr_note.card_note(_ga.get("entry_rr"))' in blk
-    assert "st.warning(" in blk and "st.caption(" in blk
+    assert "st.caption(" in blk
 
 
 def test_the_header_renders_the_cleared_text_escaped():

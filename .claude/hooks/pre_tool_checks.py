@@ -1909,6 +1909,10 @@ _GATE_FILES = {
     # reach funnel screened (what was read, never what was asked for); decides which Grow
     # days show those lines. A wrong call reads a name that was never checked as screened.
     "stock_analyzer/scan_coverage.py",
+    # Batch 1e C1 (2026-12-21, docs/plans/rr-leg-and-room.md, owner Q1-Q8): the entry R:R bar
+    # in the shared Analysis / Research buy decision, and whether a name is Grow Today's own
+    # call; a wrong call prints a size beside a poor entry or holds a Grow Today pick.
+    "stock_analyzer/entry_rr_hold.py",
 }
 
 
