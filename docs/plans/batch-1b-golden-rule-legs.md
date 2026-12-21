@@ -1,6 +1,6 @@
 # Batch 1b: holds that hedge, and Scanner buy words (kickoff brief)
 
-**Status:** KICKOFF APPROVED 2026-12-20 (owner: Q1–Q10 all as recommended, which also answers AwarenessOnlyText sweep Q11 = relay `buy_decision.decide` on 🔔 Catalyst Entry Candidates / Radar and sweep Q13 = the blanket verdict-first rule for measurement pages). **C3 planner DONE 2026-12-20** (Opus `claude-opus-5-5`, PROCEED WITH CHANGES, read-only at `4c7e8f99`; section "C3 planner pass 2026-12-20" below; lead spot-checked the key claims). **Owner 2026-12-20: OQ1–OQ3 all as recommended** (OQ1 A: a Home bundle older than the 30-minute refresh reads "No decision — ▶ Analyze"; OQ2 A: Radar rows state the shared earnings hold; OQ3 A: the eight other Scanner voices are fixed in C3c). Lead risk check before recording: OQ1 can hide a Scanner "Buy today" more than 30 minutes after 🏠 Home, but 📈 Grow Today and ▶ Analyze still give the call, so no buy is lost (owner rule 1); OQ2 relays `check_earnings`, so a changed window can't make a row claim a hold it doesn't have (tested with the window at 10); OQ3 widens C3c, so split it at build if the review grows. C1 and C2 need no planner beyond C2's planner-light read-path check. Earlier: KICKOFF BRIEF 2026-12-20. Written read-only by the lead (claude-opus-5-5), sites checked at HEAD `842e3ab3`. **Build waits** for group cap C2b–C4 and batch 1e (owner order 2026-12-20). Group cap C2b is editing `buy_decision.py`, `analysis_fit_hold.py`, `entry_eligibility.py` and `watchlist_advisor.py` now, and C3 edits `cron_runner.py` and `notify.py`. Every line number below must be re-checked at build time.
+**Status:** 2026-12-21: **C1 BUILD SPEC WRITTEN** (lead, read-only at `d9f39f72`; section "C1 build spec" below; split into C1a / C1b / C1c, three reviewed `fix(` commits; build starts after batch 1e commits). Earlier: KICKOFF APPROVED 2026-12-20 (owner: Q1–Q10 all as recommended, which also answers AwarenessOnlyText sweep Q11 = relay `buy_decision.decide` on 🔔 Catalyst Entry Candidates / Radar and sweep Q13 = the blanket verdict-first rule for measurement pages). **C3 planner DONE 2026-12-20** (Opus `claude-opus-5-5`, PROCEED WITH CHANGES, read-only at `4c7e8f99`; section "C3 planner pass 2026-12-20" below; lead spot-checked the key claims). **Owner 2026-12-20: OQ1–OQ3 all as recommended** (OQ1 A: a Home bundle older than the 30-minute refresh reads "No decision — ▶ Analyze"; OQ2 A: Radar rows state the shared earnings hold; OQ3 A: the eight other Scanner voices are fixed in C3c). Lead risk check before recording: OQ1 can hide a Scanner "Buy today" more than 30 minutes after 🏠 Home, but 📈 Grow Today and ▶ Analyze still give the call, so no buy is lost (owner rule 1); OQ2 relays `check_earnings`, so a changed window can't make a row claim a hold it doesn't have (tested with the window at 10); OQ3 widens C3c, so split it at build if the review grows. C1 and C2 need no planner beyond C2's planner-light read-path check. Earlier: KICKOFF BRIEF 2026-12-20. Written read-only by the lead (claude-opus-5-5), sites checked at HEAD `842e3ab3`. **Build waits** for group cap C2b–C4 and batch 1e (owner order 2026-12-20). Group cap C2b is editing `buy_decision.py`, `analysis_fit_hold.py`, `entry_eligibility.py` and `watchlist_advisor.py` now, and C3 edits `cron_runner.py` and `notify.py`. Every line number below must be re-checked at build time.
 
 Source rows (`docs/bug-register.md`): HoldRationaleHedge (L), DeRiskUnreadYourself (M, added 2026-12-20 from the owner's Home screenshot; `risk_off_check.py:40` + `benchmark_age.py:155`, both gate files), WatchlistActionableAgain (L, added 2026-12-20; `app.py:34684`), the Sell rationale leg of AnalysisSellExposureNotHeld (L), DebriefWatchNoDecision (M), AnalysisOffTickerNotice (L), AnalysisTrimButtonOnHold (M · history), ScannerGoBadge (M · buy, H at tripwire (i)) with its `lookup_composite` withheld leg, InformOnlyLabels leg (b) (M · buy, H at tripwire (i)), and AwarenessOnlyText sweep #30 (M · buy). Added 2026-12-21 (owner, from the morning's screenshots): ReEvaluateBeforeTrim (M · money), AnalystUpsideBesideVerdict (L · wording) and ToneLabelGrowthOnHeldDay (M · wording), all in C1; OwnHoldDropsTrendClause (L, same file as the tone label) may ride along. Sweep #31 joins if the owner answers sweep Q11 = relay (Q9 here). Rule: the app decides, it does not inform (CLAUDE.md "Operating posture").
 
@@ -74,6 +74,119 @@ Source rows (`docs/bug-register.md`): HoldRationaleHedge (L), DeRiskUnreadYourse
 - C2: section 4 is deterministic for: an open WATCH, TRIM or EXIT tier at week end; no open tier ("No decision needed this week."); an unread protective read ("No decision — the protective signals couldn't be read"); a name sold during the week. The prompt no longer asks for section 4 (golden request fixture regenerated). Past rows render as stored.
 - C3: the Scanner row call for Buy today / held / withheld / not analysed. Withheld never in `agreed`. No "Buy" in a Scanner momentum label. `grow_today_golden.json` unchanged (Grow Today keeps the Go badge). The earnings caption at days 0, 7, 8 and 14, and with no date.
 - All: the `DISCLAIMER_TEXT` antipattern class stays green, and no new comparison against a `constants.py` value in `app.py`.
+
+## C1 build spec (lead, 2026-12-21, read-only at `d9f39f72`)
+
+Written by the lead (claude-opus-5-5) while batch 1e is in build in the same tree. **Build starts only after 1e commits** (both edit `app.py`; C1a also relays `buy_decision.research_view`, which 1e's ResearchRoomUnderOneShare changes). Line numbers are at `d9f39f72` and will move once 1e lands: re-grep every anchor by the function or string named here. Design = lead (each leg relays an existing decision: Option B's `research_view` / `held_sell_line`, Act Today's verified sell cover, Grow Today's `held_add_verdict`, `entry_day_view.day_state`; no new policy, no constant). Build = implementer. Review = Opus `reviewer` on each commit.
+
+**Split (lead call, within the plan's "split if the review grows"):** three `fix(` commits, in this order, each with its own review, never in parallel (all three edit `app.py`):
+
+- **C1a, Analysis says one decision:** Q1 / Q1b / Q2 / AnalystUpsideBesideVerdict. Gate file `scoring.py`.
+- **C1b, journal buttons follow Act Today and Grow Today:** Q3 plus ReEvaluateBeforeTrim. History leg: the journal `trigger` / `followed` values.
+- **C1c, tone headline on a held day:** ToneLabelGrowthOnHeldDay. Gate file `tone_freshness.py`. OwnHoldDropsTrendClause may ride along if it touches only these lines.
+
+### C1a: 📈 Analysis states one decision under the verdict
+
+1. **Rationale strings become descriptions** (`scoring.py:37-70` `recommendation`, owner Q1 = B):
+   - Strong Buy stays "Strong technical momentum, solid fundamentals, and positive sentiment all align."
+   - Buy becomes "Positive signals across most dimensions."
+   - Hold becomes "Mixed signals across the pillars."
+   - Sell becomes "Weakening technicals or fundamentals."
+   - Strong Sell stays unchanged.
+   - In `etf_scoring.py:43-49` `_ETF_RATIONALE`, only Buy changes: "Favorable technical trend and a reasonable expense ratio." Drop "for the position", which implies a holding. The other four already describe without deciding.
+   - Consumers checked at HEAD:
+     - `daily_briefing.py:2596` and `:2659` read the ETF rationale. Grow Today ETF picks clear Strong Buy only, so the Strong Buy string is kept and no golden file or history text moves.
+     - The stock rationale has no consumer outside `app.py` and no DB write.
+2. **New pure module `stock_analyzer/analysis_verdict_line.py`** with `decision_line(decision, *, view, held_sell, breach_caption) -> dict | None`, returning `{"text", "tone"}` (tone green / amber / grey / red, as `research_view`). Never raises; any failure returns the `buy_decision._crash_view` title, grey.
+   - `decision` withheld (`basis == "withheld"`) → None. The 🚫 Verdict withheld banner is the page's statement there.
+   - Held, with label Sell / Strong Sell, uses `held_sell` (`buy_decision.held_sell_line(...)`):
+     - "sold" → `view["title"]` (Act Today's own sell line, red).
+     - "breached" → `breach_caption` (`held_stop_view.held_exit_stop_caption(row, price, now_et)`), red; when that is None, "Your held stop is breached — exit per Act Today's stop rule." Reviewer to confirm the wording.
+     - "not_sold" / "unknown" → `held_sell["line"]`, grey.
+   - Everything else → `view["title"]` with `view["tone"]`. That covers held Hold / Buy (Grow Today's add call relayed) and not-held (the 🚪 entry decision). The view is `buy_decision.research_view(...)`, the same call 🏠 Research a Stock makes, so the two pages can't disagree on a ticker.
+3. **App wiring (render only).**
+   - **Extract Research's input block into one helper.** Research gathers its `research_view` inputs at `app.py:12395-12420`: `_verified_act_today_sells()`, the verified `_reduce_calls` read, `act_sell_mention.analysis_plan_note(..., surface="research")`, the held row and `act_today_precedence.is_stop_breached` on the row's Price / Stop / Gap. Move this into one helper, `_decision_view_inputs(ticker, decision)`. It returns the kwargs plus the held row and the sells set. Research and Analysis both call it, and Research's behaviour stays byte-identical (pin it).
+   - **Compute every line once.** Right after `_an_entry` is built (`app.py:30654-30657`), set `_an_dline[t]` for every ticker. `surface` stays "research" only for Research; Analysis passes the Analysis surface the page already uses for `analysis_plan_note`.
+   - **Single-ticker page.** Replace the `analysis_hold_banner` strip (`app.py:30661-30675`) with ONE box drawn from `_an_dline[t]`, coloured by tone. Where `research_view` returns the hold banner (the "Not an entry today" case), keep its body and source. The page never shows both a hold banner and a decision box.
+   - **Multi-ticker tab header** (`app.py:31189` ETF, `31206` stock): add one line under the rationale, `🚪 {text}`, only when `len(results) > 1`. On a single page, the box above already shows it.
+   - **Summary export** (`app.py:34043`): after `**Rationale**`, add `**Decision**: {text}`, escaping `$` the way the export's existing lines do. A withheld row keeps its own lines (owner Q1b).
+4. **AnalystUpsideBesideVerdict:** delete the `📍 {upside}` line from the single card (`app.py:30599-30601`) and from the tab header (`31207-31211`). The 🏦 Analyst Coverage tab and the 🔍 Scanner "Signal Evidence" Upside column (`29965`) stay; per the register row, those are evidence panels, not this class.
+5. **Q2 withheld notice:**
+   - Add a pure function `util.withheld_notice_text(rows, key_suffix)`: None for `key_suffix == "an"`, else `score_withheld_banner_text(rows)`. `_render_portfolio_stale_banner` (`app.py:2876-2879`) calls it. Home's own draw (`app.py:8088`) is unchanged.
+   - Drop the clause "here too, matching the Analysis page" at both sites in `util.py` (`:333` and `:442`), so each reads "… a guess rather than a measurement — it's withheld." on every page.
+   - Update `tests/test_pillar_availability.py:333`.
+6. **Tests (each failing first):**
+   - `decision_line` cases:
+     - held × (sold / breached / not_sold / unknown) on Sell and Strong Sell;
+     - held Hold and Buy × the add states add / paused / not_called / unknown;
+     - not held × (Buy today / held by a gate / no decision / Not a buy);
+     - withheld → None;
+     - a stock and an ETF;
+     - a raising input → the crash title.
+   - No rationale contains "may wait", "Consider", "entry" or "maintain".
+   - An AST pin that the Analysis strip draws `_an_dline` and no longer calls `analysis_hold_banner` directly.
+   - An AST pin that Research and Analysis both call `_decision_view_inputs`.
+   - The `📍` upside f-string is gone from both renders.
+   - `withheld_notice_text(..., "an")` is None.
+   - Run the `DISCLAIMER_TEXT` and `POLICY_DECISION_IN_RENDER` antipattern classes.
+
+### C1b: journal buttons say only the app's call
+
+7. **New pure functions** in `analysis_verdict_line.py`, or a sibling module if it reads cleaner:
+   - `sell_button(ticker, cover)` takes `_verified_act_today_sell_cover()` (None = couldn't check) and returns `{"show", "shares", "caption"}`:
+     - the ticker is in cover → show, with shares = `cover[T]["shares"]`;
+     - cover is a dict without the ticker → no button, caption "No sell today — Act Today doesn't sell {T}.";
+     - cover is None → no button, caption "No sell decision — the sell check couldn't run.".
+   - `add_button(held_add_verdict, act_sold)` → show only when the verdict state is "add" and the name isn't sold today. Otherwise it returns the reason caption, using the existing "📒 Add button hidden — …" wording where one exists.
+8. **📈 Analysis buttons** (`app.py:32595-32750`):
+   - Every holder sell button goes through `sell_button`: the held Sell branch `32636-32652`, the held Hold "📒 Trim" `32654-32668` and the held Buy "📒 Sell" `32729-32743`.
+   - The label becomes "📒 Sell per Act Today". It uses `trigger="RECOMMENDATION"`, `followed_intent="yes"` and the cover's shares. `signal_context` comes from `sell_trigger_prefill.default_for_sell(...)`, falling back to `BRIEF_TRIM_LABEL`. This is the value Act Today's own button writes (`app.py:15256-15268`).
+   - Remove `_ap_followed_sell`; `_ap_followed_buy` stays for the not-held Buy.
+   - A live stop breach that Act Today's memoised cover hasn't caught gets no button (owner Q3: only when Act Today sells). The ⛔ caption carries the exit, and the new caption adds "Log the sale from 📒 Trade Journal."
+   - Update `tests/test_analysis_holder_only.py:27-35` to the new rule. Holder-only stays pinned.
+9. **🥧 Portfolio Overview → Position Drill-Down** (`app.py:26214-26256`, finding 2):
+   - "📒 Sell {sel}" goes through `sell_button` (same label, trigger, followed and context as step 8).
+   - "📒 Add to {sel}" goes through `add_button`. The verdict comes from `sizing_path.held_add_verdict(sel, book["grow"], ...)`, with the same arguments `buy_decision.decide` passes (`buy_decision.py:121-131`), from `_buy_book_inputs()`. A shown Add uses `trigger="RECOMMENDATION"`, `followed_intent="yes"`, and the add size only if the verdict carries one.
+   - The `_trc3` caption keeps the signal and score facts and drops "pre-fills … so you don't re-type it" only if that reads as advice. Lead: keep it; it describes the button.
+   - `_ps_is_sell_signal` goes.
+10. **ReEvaluateBeforeTrim** (`app.py:14978-15019` `_render_journal_context`):
+    - Delete the closing line "Re-evaluate this large position against your original reasoning before trimming."
+    - Fix-the-class sibling in the same function's else branch: "Log your entry thesis next time so weak-position reviews can be grounded in original reasoning." becomes just "📒 No Trade Journal entry found for {T}." It is a fact, with no review framing under an ACT trim.
+    - Reword the comments at `14979-14980`, `15203-15205` and `16076-16078` ("lets the user re-evaluate" becomes "shows the owner's own entry thesis and lessons beside the call").
+    - While there, escape the lesson text (`_l_clip`, `14998-15003`) with `_safe_html`, as the thesis already is.
+    - Both edited `unsafe_allow_html` sites re-key in `scripts/antipattern_baseline.json` (memory baseline_rekey_on_rename). Remove the old keys; never add new ones.
+11. **Tests:**
+    - `sell_button` for in cover / dict without the ticker / None / a raising input.
+    - `add_button` for each verdict state × sold.
+    - An AST pin that every `suggested_action="SELL"` holder button in the Analysis plan block and the drill-down sits under a `sell_button(...)["show"]` test and passes `trigger="RECOMMENDATION"` / `followed_intent="yes"`. Pin both ends: the producer key and the consumer.
+    - An absence pin for the "Re-evaluate" and "Log your entry thesis next time" strings.
+
+### C1c: the Home tone headline states the hold
+
+12. **`tone_freshness.tone_card_view(market_context, now_et, *, day_state=None)`** (`:448`). The new keyword is the `entry_day_view.day_state` dict Home already builds at `app.py:12030`.
+    - Read tone that is not bear, with `day_state["state"] == "held"` → label "⏸ New Entries Held" and a new key `card_tone = "held"`. The S&P / Nasdaq lines are unchanged, and the hero line under the card already gives the reason.
+    - Read tone that is not bear, with `day_state["state"] == "offline"` → "⚪ No Buy Decision — Today's Brief Didn't Build", `card_tone = "held"`.
+    - Bear keeps "🛡️ Protect Mode — Markets Down", which already says no buying.
+    - Unread keeps its label.
+    - Otherwise the label is unchanged, and "📈 Growth Mode — Markets Up" appears only when Grow Today can pick.
+    - `day_state=None`, as from an old caller, keeps today's behaviour.
+    - `tone_key` is unchanged; it is still the raw tone. `card_tone` defaults to `tone_key`.
+13. **App** (`app.py:12047-12053`): pass `day_state=_grow_day` and take the colours from `card_tone`. "held" gets the amber pair the unread card uses (`#451a03` / `#f59e0b`).
+14. **Sibling checked, kept:** "📊 Hold Steady — Mixed Market" on a flat day. Flat days do pause adds and raise the pick bar to 78, so the label matches the rule; held flat days take the held label from step 12. Also named, outside C1: the 📋 Watchlist card text `watchlist_advisor.py:1266` "Mixed signals suggest waiting for a clearer setup" (pinned by `tests/fixtures/watchlist_advisor_legacy_golden.json`). It goes into the 1b docs pass as a sweep row for its batch.
+15. **Tests:**
+    - Every `day_state` state × bull / flat / bear / unread.
+    - The pre-open held day (the owner's 12-21 screenshot: bull tone, pre-open hold with the trend also holding) → "⏸ New Entries Held".
+    - `day_state=None` gives the old labels (update the `tests/test_entry_hold_c4b.py:208-216` expectations only where `day_state` is passed).
+    - An AST pin that Home passes `day_state=_grow_day`.
+
+### Docs for C1 (lead, with each commit)
+
+- `docs/requirements.md`: a new F-row, and amend F-328 (owner 2026-12-21 overturns the keep-the-label call).
+- User Guide: `app.py:51262` (the tone label), the Analysis verdict paragraph and the journal button sentences.
+- `docs/user-manual.md`.
+- Register closes: HoldRationaleHedge, the Sell leg of AnalysisSellExposureNotHeld, AnalysisOffTickerNotice, AnalysisTrimButtonOnHold, ReEvaluateBeforeTrim, AnalystUpsideBesideVerdict, ToneLabelGrowthOnHeldDay.
+- Live checks.
+- Before each commit, grep the tests for every changed string (memory grep_tests_after_text_edit).
 
 ## C3 planner pass 2026-12-20 (Scanner + Catalyst)
 
