@@ -772,11 +772,15 @@ def test_the_republisher_writes_and_stamps_the_cache_on_every_path():
     assert seg.count("_stamp_coord([") >= 3 and "_group_cap_cache" in seg
 
 
-def test_the_cron_does_not_pass_group_read_until_c3():
-    for path in ("stock_analyzer/headless_alert_engine.py", "cron_runner.py"):
-        tree = shared_tree(ROOT / path)
-        for c in _calls(tree, "build_daily_briefing"):
-            assert "group_read" not in {k.arg for k in c.keywords}, path
+def test_the_cron_passes_group_read():
+    # C3 (ClusterWeightUncapped): the cron's one build_daily_briefing call passes its own read
+    # (was: "does not pass group_read until C3"); cron_runner.py calls none.
+    tree = shared_tree(ROOT / "stock_analyzer/headless_alert_engine.py")
+    calls = _calls(tree, "build_daily_briefing")
+    assert calls
+    for c in calls:
+        assert "group_read" in {k.arg for k in c.keywords}
+    assert not _calls(shared_tree(ROOT / "cron_runner.py"), "build_daily_briefing")
 
 
 def test_render_sites_count_the_group_buckets_like_the_trend_buckets():

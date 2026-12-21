@@ -109,7 +109,7 @@ def _watchlist_run(ctx):
     watchlist name with beta 1.9."""
     seen = {}
 
-    def _rec(ticker, data, portfolio_ctx=None, entry_ctx=None):
+    def _rec(ticker, data, portfolio_ctx=None, entry_ctx=None, group_read=None):   # C3: accepts group_read
         seen["ctx"] = portfolio_ctx
         gate = _portfolio_risk_gate(1.9, portfolio_ctx)
         held = gate is not None and gate.get("severity") == "hard"

@@ -5450,8 +5450,8 @@ def build_daily_briefing(
                      `group_held_picks` / `group_held_adds` (gate id G-39g only for a firm
                      hold), and an overflow name it holds moves to `group_held_other`. A
                      day already held (entry_hold set, trend hold included, or a bear tone)
-                     moves nothing. None (the default: not wired, the cron until C3, tests)
-                     changes nothing and adds no group key: the output is byte-identical.
+                     moves nothing. None (the default: not wired, tests; the cron passes its
+                     own read since C3) changes nothing and adds no group key: the output is byte-identical.
     corr_gate_wired: optional (entry-holds Batch A1, CorrNoneProceeds) passed straight
                      through to _grow_today (see its docstring): True arms the hold on an
                      add whose G-26 / G-25 correlation map is None. The default False

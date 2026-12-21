@@ -13,7 +13,8 @@ as a clear. Pure: pandas / sibling pure modules. No streamlit, no db, no clock (
 `today`).
 
 C2b adds the read Home publishes for the pages (`read_for_publish`), the Watchlist caution label
-and the Grow Today pick-hold groups the Home caption names.
+and the Grow Today pick-hold groups the Home caption names. C3 adds the cron's side: the read from
+the headless context (`read_for_ctx`), the held counts, and the log and failure lines.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from collections.abc import Mapping
 import pandas as pd
 
 from stock_analyzer import group_cap
+from stock_analyzer.constants import GROUP_CEILING
 
 GROUP_BUCKETS = ("group_held_picks", "group_held_adds", "group_held_other")
 GROUP_CARD_BUCKETS = ("group_held_pick_cards", "group_held_add_cards")
@@ -306,6 +308,154 @@ def pick_hold_groups(grow) -> list:
         (firm if isinstance(it, dict) and it.get("check") == group_cap.CHECK_GROUP
          else nodec).append(it)
     return [(_FIRM_PICKS_LABEL, firm), (_NODEC_PICKS_LABEL, nodec)]
+
+
+# ── the cron (ClusterWeightUncapped C3) ───────────────────────────────────────
+def read_for_ctx(ctx, today) -> dict:
+    """The cron's group read from a `headless_alert_engine._build_context` result: the SAME read
+    the app builds on Home (`group_cap.read` over the raw holdings list, the held bundles and the
+    holdings frame's strict weights, at ET `today`). A ctx that is not a dict is unread; a not-ok
+    ctx with reason "no_holdings" (the book was read and is empty) is not_applicable, as the
+    app's flat book is; any other not-ok ctx is unread. The held tickers are `ctx["held_tickers"]`
+    (the raw list, built before any bundle load can drop a name), never the keys of `held_data`,
+    so a holding whose bundle failed makes the read unread. Never raises."""
+    try:
+        if not isinstance(ctx, dict):
+            return {"state": "unread", "reason": "the holdings couldn't be read"}
+        if not ctx.get("ok"):
+            if ctx.get("reason") == "no_holdings":
+                return {"state": "not_applicable"}
+            return {"state": "unread", "reason": "the holdings couldn't be loaded"}
+        return group_cap.read(ctx.get("held_data"), ctx.get("held_tickers"),
+                              strict_weights(ctx.get("port_df")), today)
+    except Exception:
+        return _unread_read()
+
+
+def _bucket_counts(items) -> tuple:
+    """(firm, no_decision) over a held bucket: a "group" check is a firm hold, any other item is
+    a no-decision (as `held_blocks` files them)."""
+    firm = nodec = 0
+    for it in _lst(items):
+        if not isinstance(it, dict):
+            continue
+        if it.get("check") == group_cap.CHECK_GROUP:
+            firm += 1
+        else:
+            nodec += 1
+    return firm, nodec
+
+
+def held_counts(grow) -> dict:
+    """{"held": n, "nodecision": m} over the three group buckets (`GROUP_BUCKETS`; the card
+    buckets are copies of the pick / add records and are not counted twice). Never raises."""
+    firm = nodec = 0
+    try:
+        if isinstance(grow, dict):
+            for key in GROUP_BUCKETS:
+                f, n = _bucket_counts(grow.get(key))
+                firm, nodec = firm + f, nodec + n
+    except Exception:
+        return {"held": 0, "nodecision": 0}
+    return {"held": firm, "nodecision": nodec}
+
+
+def _ph(n: int) -> str:
+    return f"{n} return" + ("" if n == 1 else "s")
+
+
+def log_line(read) -> str:
+    """The cron's one log line for a run's group read. ok: "entry group cap: state=ok
+    as_of=2026-12-18 cap=35% groups=A+B+C 37.0% at_cap; E+F 12.5% under_cap; G+H weight_unknown
+    unmeasured=N (short_history, 12 returns)" (a group is at_cap when its firm weight is at or
+    above the read's cap; "weight_unknown" when a member's weight is unknown; "groups=none" and
+    "unmeasured=none" when empty); unread: "entry group cap: state=unread reason=..."; not
+    applicable: "entry group cap: state=not_applicable". No markup; never raises."""
+    try:
+        if not isinstance(read, dict):
+            return f"entry group cap: state=unread reason={_DIDNT_COMPLETE}"
+        st = read.get("state")
+        if st == "not_applicable":
+            return "entry group cap: state=not_applicable"
+        if st != "ok":
+            why = read.get("reason")
+            why = why if isinstance(why, str) and why else _DIDNT_COMPLETE
+            return f"entry group cap: state=unread reason={why}"
+        cap = read.get("cap")
+        cap = cap if group_cap._real(cap) else GROUP_CEILING
+        comps = _lst(read.get("components"))
+        parts = []
+        for i in _lst(read.get("groups")):
+            if not (isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(comps)):
+                continue
+            c = comps[i]
+            names = "+".join(str(t) for t in _lst(c.get("tickers")))
+            lo = c.get("lo")
+            if not group_cap._real(lo):
+                parts.append(f"{names} weight_unknown")
+            else:
+                parts.append(f"{names} {lo:.1f}% " + ("at_cap" if lo >= cap else "under_cap"))
+        um = []
+        for u in _lst(read.get("unmeasured")):
+            if isinstance(u, dict):
+                n = u.get("n_returns")
+                n = int(n) if group_cap._real(n) else 0
+                um.append(f"{u.get('ticker')} ({u.get('reason')}, {_ph(n)})")
+        return (f"entry group cap: state=ok as_of={read.get('as_of') or 'n/a'} cap={cap:g}% "
+                f"groups={'; '.join(parts) or 'none'} unmeasured={', '.join(um) or 'none'}")
+    except Exception:
+        return f"entry group cap: state=unread reason={_DIDNT_COMPLETE}"
+
+
+def held_line(grow) -> "str | None":
+    """The cron's held-names line, only when a group bucket has a name: "entry group cap held:
+    picks 2 (group), 1 (no decision); adds 1 (group); overflow 1 (group)". Parts with nothing in
+    them are left out. None otherwise; never raises."""
+    try:
+        if not isinstance(grow, dict):
+            return None
+        parts = []
+        for label, key in (("picks", "group_held_picks"), ("adds", "group_held_adds"),
+                           ("overflow", "group_held_other")):
+            firm, nodec = _bucket_counts(grow.get(key))
+            bits = ([f"{firm} (group)"] if firm else []) + ([f"{nodec} (no decision)"] if nodec else [])
+            if bits:
+                parts.append(f"{label} {', '.join(bits)}")
+        return f"entry group cap held: {'; '.join(parts)}" if parts else None
+    except Exception:
+        return None
+
+
+def _unread_why(read) -> "str | None":
+    """The reason of an unread read, None when the read is not unread (or is not a dict)."""
+    if isinstance(read, dict) and read.get("state") == "unread":
+        why = read.get("reason")
+        return why if isinstance(why, str) and why else _DIDNT_COMPLETE
+    return None
+
+
+def failure_line(payload, wle_payload) -> "str | None":
+    """The lane-failure line when the run's group read was unread: Grow Today's own read
+    (`payload["diag"]["group_cap"]`, else `payload["entry_context"]["group_read"]`, which a run
+    whose brief build failed still carries; the macro precedent) or the Watchlist run's
+    (`wle_payload["group_cap"]`; None for the intraday lane, which has none). None otherwise; a
+    missing or malformed side is not unread, and a no-decision (unmeasured) is not a failure.
+    Never raises."""
+    try:
+        diag = payload.get("diag") if isinstance(payload, dict) else None
+        why = _unread_why(diag.get("group_cap") if isinstance(diag, dict) else None)
+        if why is None:
+            ec = payload.get("entry_context") if isinstance(payload, dict) else None
+            why = _unread_why(ec.get("group_read") if isinstance(ec, dict) else None)
+        if why is None:
+            why = _unread_why(wle_payload.get("group_cap") if isinstance(wle_payload, dict)
+                              else None)
+        if why is None:
+            return None
+        return (f"group_unread: the correlated-group check couldn't run ({why}) — no buy-list, "
+                "intraday pick or Watchlist Enter Now this run")
+    except Exception:
+        return None
 
 
 # ── the Watchlist card ────────────────────────────────────────────────────────

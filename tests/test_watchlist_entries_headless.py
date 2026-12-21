@@ -105,7 +105,7 @@ def _run_watchlist_entries(
     # emailed entries (sold-today exclusion, 2026-10-11 audit follow-up).
     trades_df = pd.DataFrame() if trades_df is _UNSET else trades_df
 
-    def _fake_build_rec(ticker, data, portfolio_ctx=None, entry_ctx=None):
+    def _fake_build_rec(ticker, data, portfolio_ctx=None, entry_ctx=None, group_read=None):   # C3: accepts group_read
         # entry_ctx is the chunk-5 kwarg; recorded so tests can assert on it.
         if ctx_log is not None:
             ctx_log.append((ticker, entry_ctx))

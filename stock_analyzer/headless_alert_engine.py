@@ -55,6 +55,8 @@ from stock_analyzer import macro_read
 from stock_analyzer import market_trend
 from stock_analyzer import market_trend_fetch
 from stock_analyzer import trend_hold
+from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the correlated-group cap on the cron
+from stock_analyzer import group_cap_surfaces
 from stock_analyzer import buy_check_state as _buy_check_state
 from stock_analyzer import unpriced_share as _unpriced_share
 from stock_analyzer import margin as _margin_mod
@@ -1212,6 +1214,16 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     # it too) and `diag["trend_hold"]` (the cron's failure line and log line).
     trend_state = _read_trend_state()
 
+    # ClusterWeightUncapped C3: the correlated-group read, built ONCE per run from the SAME
+    # holdings the app reads (raw `ctx["held_tickers"]`, strict weights, ET today). The SAME
+    # read feeds build_daily_briefing, `entry_context` (so the Watchlist email of a scan run
+    # decides from it too) and `diag["group_cap"]` (the cron's log and failure line). An unread
+    # read holds every buy (never a pass); an empty book is not_applicable.
+    try:
+        group_read = group_cap_surfaces.read_for_ctx(ctx, today)
+    except Exception:
+        group_read = group_cap_surfaces._unread_read()
+
     # U7 C4: Robinhood's own positions snapshot and the price map the book was
     # valued at, read ONCE here (hoisted from the drift block below) so the
     # net-capital check and the drift verdict see the same snapshot. Each read
@@ -1344,6 +1356,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             trades_unread=(ctx.get("trades_read") is False),
             beta_fit=_beta_fit,
             trend_state=trend_state,
+            # ClusterWeightUncapped C3: the run's group read (the app passes Home's).
+            group_read=group_read,
             # R5 C4 (HeadlessBriefSplit): the same split set the protective email
             # withholds on, so this Brief's deterioration read can't block an add on a
             # name whose cost basis is unreliable. A ctx without the set passes None.
@@ -1357,7 +1371,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
                 # still shares them (one tone read per run).
                 "entry_context": {"market_context": market_context,
                                   "macro_events": macro_events,
-                                  "trend_state": trend_state}}
+                                  "trend_state": trend_state,
+                                  "group_read": group_read}}
 
     # build_daily_briefing's tone/new_picks/etc. live nested under "grow_today"
     # (app.py always reads it that way) -- NOT at the top level of `brief`.
@@ -1440,6 +1455,13 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         # Buy-check C3b: picks held because the next earnings date couldn't be
         # confirmed (no gate id, no ledger row).
         "earnings_unknown": len(grow.get("earnings_unknown_picks", [])),
+        # ClusterWeightUncapped C3: the run's group read ({"state", "reason", "as_of"}; an
+        # unread state reddens the lane via `group_cap_surfaces.failure_line`) and how many
+        # names the cap held (firm) or could not decide, for the zero-pick explainer.
+        "group_cap": {"state": group_read.get("state"), "reason": group_read.get("reason"),
+                      "as_of": group_read.get("as_of")},
+        "group_held": group_cap_surfaces.held_counts(grow)["held"],
+        "group_nodecision": group_cap_surfaces.held_counts(grow)["nodecision"],
     }
     # Macro calendar coverage — passes through from _grow_today's LATE-built
     # "macro_coverage_expired" key so the email renderers can show the
@@ -1470,7 +1492,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             # built (unread: a HOLD), [] = checked, none. Additive.
             "entry_context": {"market_context": market_context,
                               "macro_events": macro_events,
-                              "trend_state": trend_state},
+                              "trend_state": trend_state,
+                              "group_read": group_read},
             # Buy-check C5 (chunk A), additive: the fit state this run's Grow Today
             # was built with ({"state", "unpriced_sectors", "unpriced"}), so the pick
             # email can say a partly priced book held names in the unpriced sector.
@@ -1561,7 +1584,9 @@ def compute_watchlist_entries(
     "beta_read": bool, "fit_state": {"state", "unpriced_sectors", "unpriced"},
     "checks_held": {"fit_unknown": [...], "beta_unknown": [...], "fit_unpriced": [...],
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
-    "earnings_unknown": [...], "trend_unread": [...]},
+    "earnings_unknown": [...], "trend_unread": [...], "group_unread": [...],
+    "group_unmeasured": [...]},
+    "group_cap": {"state", "reason", "source"}, "group_held": [...],
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
     "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
     "enter_now_capture_error": str | None}.
@@ -1573,8 +1598,13 @@ def compute_watchlist_entries(
     protective call or sold today where those reads worked); `enter_now_capture_error` = why today's Enter Now baseline did not save.
     The cron fails the lane on them (`watchlist_lane_checks.lane_failures`).
 
+    `group_cap` / `group_held` (ClusterWeightUncapped C3): the correlated-group read this run
+    decided from ("source" "shared" = `entry_context["group_read"]`, "own" = built here from
+    `ctx`) and the not-held names the cap held as a firm "group" hold (G-39). An unread read
+    holds every name (`checks_held["group_unread"]`) and the cron fails the lane.
+
     `entry_context` (shared-entry-check chunk 5): compute_morning_picks'
-    `entry_context` -- {"market_context", "macro_events", "trend_state"} -- so both
+    `entry_context` -- {"market_context", "macro_events", "trend_state", "group_read"} -- so both
     emails of a scan run use ONE tone read and ONE trend read (entry-holds Batch A1; a
     supplied context without a "trend_state" key is not wired: no trend hold). None (any other caller) does NOT skip the
     check: `_live_entry_context` makes its own live read with the same sentinel
@@ -1757,6 +1787,17 @@ def compute_watchlist_entries(
     fit_read = _fit_state["state"] in (_buy_check_state.FIT_READY, _buy_check_state.FIT_FLAT)
     gate_degraded = (not fit_read) or (not beta_read)
 
+    # ClusterWeightUncapped C3: the correlated-group read, resolved ONCE for the run: the scan
+    # lane's shared read (`entry_context["group_read"]`, the one Grow Today decided from) when
+    # it is a dict, else this run's own (`read_for_ctx` over the same ctx). An `entry_context`
+    # that has no group read NEVER means "not wired" (unlike the trend state): the Watchlist
+    # builds its own, so an unread / absent read holds the name instead of passing it.
+    _shared_gr = entry_context.get("group_read") if isinstance(entry_context, dict) else None
+    if isinstance(_shared_gr, dict):
+        _group_read, _group_source = _shared_gr, "shared"
+    else:
+        _group_read, _group_source = group_cap_surfaces.read_for_ctx(ctx, today), "own"
+
     try:
         rfr = fetch_risk_free_rate()
     except Exception:
@@ -1937,7 +1978,7 @@ def compute_watchlist_entries(
                 _entry_run_ctx, sector=_sctx["sector"],
                 classified=_sctx["classified"], news_items=_news_items)
             card = build_watchlist_recommendation(
-                t, data, portfolio_ctx=pctx, entry_ctx=_entry_ctx)
+                t, data, portfolio_ctx=pctx, entry_ctx=_entry_ctx, group_read=_group_read)
         except Exception as e:
             errors.append(f"{t}: recommendation build failed ({e})")
             continue
@@ -2202,17 +2243,26 @@ def compute_watchlist_entries(
     # read (`trades_unread`).
     # buy-check C3b: plus the names held because their next earnings date couldn't be
     # confirmed (`earnings_unknown`, ENTRY_HELD like the unread checks). Log only (Q8).
+    # ClusterWeightUncapped C3: plus the names the correlated-group check held as "no group
+    # decision" (NEAR_ENTRY cards, suppression_kind group_unread / group_unmeasured, like
+    # fit_unknown); the firm holds (kind "group", G-39) are listed in `_group_held` instead.
     _checks_held = {"fit_unknown": [], "beta_unknown": [], "fit_unpriced": [],
                     "tone_unread": [], "macro_unread": [], "trades_unread": [],
-                    "earnings_unknown": [], "trend_unread": []}
+                    "earnings_unknown": [], "trend_unread": [],
+                    group_cap.CHECK_GROUP_UNREAD: [], group_cap.CHECK_GROUP_UNMEASURED: []}
+    _group_held: list = []
     try:
         for _c in all_cards:
             _k = _c.get("suppression_kind")
             _tk = str(_c.get("ticker", "")).strip().upper()
-            if (_k in ("fit_unknown", "beta_unknown", "fit_unpriced")
+            if (_k in ("fit_unknown", "beta_unknown", "fit_unpriced",
+                       group_cap.CHECK_GROUP_UNREAD, group_cap.CHECK_GROUP_UNMEASURED)
                     and _c.get("action") == "NEAR_ENTRY"
                     and _tk and _tk not in held_set):
                 _checks_held[_k].append(_tk)
+            elif (_k == group_cap.CHECK_GROUP and _c.get("action") == "NEAR_ENTRY"
+                    and _tk and _tk not in held_set and _tk not in _group_held):
+                _group_held.append(_tk)
             elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "tone_unread"
                     and _tk and _tk not in held_set):
                 _checks_held["tone_unread"].append(_tk)
@@ -2284,6 +2334,12 @@ def compute_watchlist_entries(
         "still_ready": _still_ready,
         "fit_read": fit_read, "beta_read": beta_read,
         "fit_state": _fit_state, "checks_held": _checks_held,
+        # ClusterWeightUncapped C3, additive: the run's group read ({"state", "reason",
+        # "source": "shared" | "own"}; unread reddens the lane via
+        # `group_cap_surfaces.failure_line`) and the not-held names the cap held (firm, G-39).
+        "group_cap": {"state": _group_read.get("state"), "reason": _group_read.get("reason"),
+                      "source": _group_source},
+        "group_held": _group_held,
         "entry_run": _entry_run, "gate_ledger_rows": gate_ledger_rows,
         # Additive -- news_feed.feed_state over the watchlist bundles loaded.
         "news_feed": news_feed.feed_state(_news_status_map),

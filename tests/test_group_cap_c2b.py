@@ -582,12 +582,17 @@ def test_app_watchlist_caution_label_comes_from_the_pure_helper():
     assert "group_cap_surfaces.watchlist_caution_label(" in _APP
 
 
-def test_the_cron_still_passes_no_group_read_until_c3():
-    for path in ("stock_analyzer/headless_alert_engine.py", "cron_runner.py"):
-        tree = shared_tree(ROOT / path)
-        for name in ("build_watchlist_recommendation", "build_daily_briefing"):
-            for c in _calls(tree, name):
-                assert "group_read" not in {k.arg for k in c.keywords}, (path, name)
+def test_the_cron_passes_group_read_since_c3():
+    # C3 (ClusterWeightUncapped): the engine's two calls pass the run's read (was: "still passes
+    # no group_read until C3"); cron_runner.py makes neither call.
+    tree = shared_tree(ROOT / "stock_analyzer/headless_alert_engine.py")
+    for name in ("build_watchlist_recommendation", "build_daily_briefing"):
+        calls = _calls(tree, name)
+        assert calls, name
+        for c in calls:
+            assert "group_read" in {k.arg for k in c.keywords}, name
+    for name in ("build_watchlist_recommendation", "build_daily_briefing"):
+        assert not _calls(shared_tree(ROOT / "cron_runner.py"), name), name
 
 
 # ═════════════ 6. wording of every new string ══════════════════════════════════════════

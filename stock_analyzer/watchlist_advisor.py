@@ -453,7 +453,7 @@ def _build_watchlist_recommendation(
 
     group_read (optional, ClusterWeightUncapped C2b): the correlated-group read of the book
     (`group_cap.read`, or Home's published one). None = not wired: byte-identical output (the cron
-    passes nothing until C3). A dict runs `group_cap_surfaces.decide_for` as the LAST step of the
+    passes its own read since C3). A dict runs `group_cap_surfaces.decide_for` as the LAST step of the
     ENTER_NOW branch, after the portfolio-fit gate and the shared entry check, so a name an
     earlier gate held never reaches it: a hold or a no-decision becomes a NEAR_ENTRY card with
     suppression_kind "group" (G-39) / "group_unmeasured" / "group_unread" (no ledger row).
@@ -1439,11 +1439,18 @@ def _group_held_card(ticker, data, group_read, score, rec_label, price, entry_lo
         d = _group_cap_surfaces.decide_for(group_read, ticker, data)
     except Exception:
         d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
-    if not isinstance(d, dict) or d.get("decision") == _group_cap.CLEAR:
+    # Fail CLOSED (C3): only an explicit CLEAR returns None; a non-dict or malformed decision is
+    # the unread hold, never a pass.
+    if isinstance(d, dict) and d.get("decision") == _group_cap.CLEAR:
         return None
-    kind = d.get("check") or _group_cap.CHECK_GROUP_UNREAD
-    copy_ = _GROUP_CARD_COPY.get(kind) or _GROUP_CARD_COPY[_group_cap.CHECK_GROUP_UNREAD]
-    firm = d.get("decision") == _group_cap.HELD
+    if not isinstance(d, dict):
+        d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
+    kind = d.get("check")
+    if kind not in _GROUP_CARD_COPY:   # an unknown check is the unread hold (and counted as one)
+        kind = _group_cap.CHECK_GROUP_UNREAD
+    copy_ = _GROUP_CARD_COPY[kind]
+    # Only a HELD decision with its own check is a firm (ledgered) hold.
+    firm = d.get("decision") == _group_cap.HELD and kind == _group_cap.CHECK_GROUP
     reason = str(d.get("reason") or "").strip()
     clears = str(d.get("clears_when") or "").strip().rstrip(".")
     caution = reason + (f" Clears when {clears}." if clears else "")

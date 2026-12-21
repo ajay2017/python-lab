@@ -47,6 +47,14 @@ TODAY = date(2026, 7, 27)
 
 
 @pytest.fixture(autouse=True)
+def _no_group_read(monkeypatch):
+    # C3: this module's fake ctx has no held prices (or no held_tickers), so the real group read
+    # would be unread and hold every buy; the group read is tested in test_group_cap_c3.py.
+    monkeypatch.setattr(hae.group_cap_surfaces, "read_for_ctx",
+                        lambda ctx, today: {"state": "not_applicable"})
+
+
+@pytest.fixture(autouse=True)
 def _no_live_entry_context(monkeypatch):
     """compute_watchlist_entries makes its own live tone/macro read when no
     entry_context is passed (shared-entry-check chunk 5). Tests here must not
@@ -1092,11 +1100,8 @@ _APP_ONLY_BRIEF_KWARGS = {
     # only words the Act Today stop-breach card; the cron emails only new_picks, so it
     # cannot change the email.
     "now_et",
-    # ClusterWeightUncapped C2a (2026-12-20): the correlated-group read. NOT "cannot change the
-    # email": it can (a pick the app holds for its group would still be emailed). The cron is
-    # wired in C3 (docs/plans/cluster-weight-b-c.md), which removes this entry; until then the
-    # cron call must NOT pass it (pinned in tests/test_group_cap_c2a.py).
-    "group_read",
+    # (ClusterWeightUncapped C3 removed "group_read" from this set: the cron passes its own
+    # correlated-group read, pinned in tests/test_group_cap_c2a.py and test_group_cap_c3.py.)
     # F-226 personalized-discovery badge (personalized_match); display only.
     "winner_profile",
     # Disclosure-only (news-feed-restore 3b): adds a `news_feed_disclosure` key

@@ -31,6 +31,14 @@ from tests.test_entry_hold_c4b import _run_intraday, _run_scan
 
 pytestmark = pytest.mark.fast
 
+
+@pytest.fixture(autouse=True)
+def _no_group_read(monkeypatch):
+    # C3: this module's fake ctx has no held prices (or no held_tickers), so the real group read
+    # would be unread and hold every buy; the group read is tested in test_group_cap_c3.py.
+    monkeypatch.setattr(hae.group_cap_surfaces, "read_for_ctx",
+                        lambda ctx, today: {"state": "not_applicable"})
+
 ET = ZoneInfo("America/New_York")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 _APP = (ROOT / "app.py").read_text(encoding="utf-8")

@@ -62,6 +62,14 @@ from tests.test_watchlist_entry_cron import (
 
 pytestmark = pytest.mark.fast
 
+
+@pytest.fixture(autouse=True)
+def _no_group_read(monkeypatch):
+    # C3: this module's fake ctx has no held prices (or no held_tickers), so the real group read
+    # would be unread and hold every buy; the group read is tested in test_group_cap_c3.py.
+    monkeypatch.setattr(hae.group_cap_surfaces, "read_for_ctx",
+                        lambda ctx, today: {"state": "not_applicable"})
+
 ROOT = Path(__file__).resolve().parent.parent
 ALL = bcs.UNPRICED_ALL
 HIGH_BOOK = PORTFOLIO_BETA_CEILING + 0.2

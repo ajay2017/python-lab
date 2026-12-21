@@ -121,6 +121,8 @@ from stock_analyzer import budget_room
 from stock_analyzer import macro_read
 from stock_analyzer import morning_email
 from stock_analyzer import trend_hold
+from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the check names the Watchlist log line reads
+from stock_analyzer import group_cap_surfaces
 from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import exit_signal_capture
@@ -630,9 +632,9 @@ def _watchlist_checks_held_line(payload) -> "str | None":
     """The scan-log line for names the Watchlist HELD because a buy check couldn't
     run (entry-fail-closed C2a): "watchlist: N held, a check couldn't run
     (fit_unknown: X, Y; beta_unknown: Z; fit_unpriced: U; tone_unread: W; macro_unread: V;
-    trades_unread: T; earnings_unknown: E; trend_unread: R)", or None when there is nothing to say (no
-    `checks_held` in the payload, or none held). Pure; never raises (a malformed
-    payload reads as None)."""
+    trades_unread: T; earnings_unknown: E; trend_unread: R; group_unread: G; group_unmeasured: M)",
+    or None when there is nothing to say (no `checks_held` in the payload, or none held). Pure;
+    never raises (a malformed payload reads as None)."""
     try:
         ch = payload.get("checks_held") if isinstance(payload, dict) else None
         if not isinstance(ch, dict):
@@ -640,7 +642,8 @@ def _watchlist_checks_held_line(payload) -> "str | None":
         parts, n = [], 0
         for kind in ("fit_unknown", "beta_unknown", sector_unpriced.CHECK,
                      "tone_unread", macro_read.CHECK_UNREAD, journal_read.CHECK_UNREAD,
-                     "earnings_unknown", trend_hold.CHECK_UNREAD):
+                     "earnings_unknown", trend_hold.CHECK_UNREAD,
+                     group_cap.CHECK_GROUP_UNREAD, group_cap.CHECK_GROUP_UNMEASURED):
             raw = ch.get(kind)
             tickers = [str(t) for t in raw] if isinstance(raw, (list, tuple)) else []
             if tickers:
@@ -663,6 +666,63 @@ def _log_watchlist_checks_held(payload) -> None:
     except Exception as exc:  # noqa: BLE001
         try:
             _log(f"watchlist held-checks line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
+def _watchlist_group_lines(payload) -> list:
+    """The scan-log lines for the Watchlist's correlated-group cap (ClusterWeightUncapped C3):
+    "watchlist: N held by the correlated-group cap (X, Y)" when the cap firmly held not-held
+    names (`payload["group_held"]`), and "watchlist group cap: source=own state=ok reason=n/a"
+    when the Watchlist built its own read (`payload["group_cap"]["source"] == "own"`, the run
+    had no shared one). [] otherwise. Pure; never raises."""
+    try:
+        if not isinstance(payload, dict):
+            return []
+        lines = []
+        held = payload.get("group_held")
+        names = [str(t) for t in held] if isinstance(held, (list, tuple)) else []
+        if names:
+            lines.append(f"watchlist: {len(names)} held by the correlated-group cap "
+                         f"({', '.join(names)})")
+        g = payload.get("group_cap")
+        if isinstance(g, dict) and g.get("source") == "own":
+            lines.append(f"watchlist group cap: source=own state={g.get('state') or 'n/a'} "
+                         f"reason={g.get('reason') or 'n/a'}")
+        return lines
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _log_watchlist_group(payload) -> None:
+    """Log `_watchlist_group_lines`. Additive and exception-safe: it never touches the lane's
+    failures or exit code."""
+    try:
+        for line in _watchlist_group_lines(payload):
+            _log(line)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"watchlist group-cap line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
+def _entry_group_log(payload) -> None:
+    """Log the run's correlated-group read ("entry group cap: ...", every run that has one) and,
+    when a group bucket holds a name, the held-names line (ClusterWeightUncapped C3). The read is
+    `payload["entry_context"]["group_read"]`; a payload without one logs nothing. Additive and
+    exception-safe."""
+    try:
+        ec = payload.get("entry_context") if isinstance(payload, dict) else None
+        read = ec.get("group_read") if isinstance(ec, dict) else None
+        if isinstance(read, dict):
+            _log(group_cap_surfaces.log_line(read))
+        held = group_cap_surfaces.held_line(payload.get("grow") if isinstance(payload, dict) else None)
+        if held:
+            _log(held)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"entry group-cap line FAILED - {str(exc)[:120]} - continuing.")
         except Exception:  # noqa: BLE001
             pass       # a broken logger must never change the lane's outcome
 
@@ -3147,6 +3207,7 @@ def _run_scan(now_et, force: bool) -> int:
                 _log(f"watchlist-entries engine note: {e}")
             _log_watchlist_earnings_read(_wle_payload)
             _log_watchlist_checks_held(_wle_payload)
+            _log_watchlist_group(_wle_payload)
             # Explicit `is None` rather than `or []` so a genuine offline
             # sentinel can never be silently collapsed into "checked, nothing new".
             _wle_entries = _wle_payload.get("entries")
@@ -3382,6 +3443,9 @@ def _run_scan(now_et, force: bool) -> int:
             if d.get("fit_unpriced"):      _drop.append(f"{d['fit_unpriced']} sector weight incomplete")
             # Buy-check C3b: the pick's next earnings date couldn't be confirmed.
             if d.get("earnings_unknown"):  _drop.append(f"{d['earnings_unknown']} earnings date unconfirmed")
+            # ClusterWeightUncapped C3: held by the correlated-group cap / no group decision.
+            if d.get("group_held"):        _drop.append(f"{d['group_held']} correlated-group cap")
+            if d.get("group_nodecision"):  _drop.append(f"{d['group_nodecision']} no group decision")
             if _drop:
                 _why += " · dropped: " + ", ".join(_drop)
         else:
@@ -3664,6 +3728,15 @@ def _run_scan(now_et, force: bool) -> int:
     if _trend_fail:
         _log(f"TREND UNREAD — {_trend_fail}")
         failures.append(_trend_fail)
+    # ClusterWeightUncapped C3: the run's correlated-group read (one log line every run, plus
+    # the held names) and, when it couldn't run, a failed lane too (the tone / macro / journal /
+    # trend precedent), on a trend-held day as well. Grow Today's own read or the Watchlist's
+    # counts. A firm hold or a no-decision is not a failure.
+    _entry_group_log(payload)
+    _group_fail = group_cap_surfaces.failure_line(payload, _wle_payload)
+    if _group_fail:
+        _log(f"GROUP UNREAD — {_group_fail}")
+        failures.append(_group_fail)
 
     # ── Watchlist DB outage ────────────────────────────────────────────────────
     # The Watchlist's own ENTER_NOW email is retired (1c: its names ride the one morning
@@ -3785,6 +3858,13 @@ def _run_intraday(now_et, force: bool) -> int:
     if _id_trend_fail:
         _log(f"TREND UNREAD — {_id_trend_fail}")
         _id_failures.append(_id_trend_fail)
+    # ClusterWeightUncapped C3: the run's correlated-group read (log) and an unread one is a
+    # failed lane (the intraday lane has no Watchlist payload).
+    _entry_group_log(payload)
+    _id_group_fail = group_cap_surfaces.failure_line(payload, None)
+    if _id_group_fail:
+        _log(f"GROUP UNREAD — {_id_group_fail}")
+        _id_failures.append(_id_group_fail)
     picks = payload.get("picks", [])
     go_picks = [
         p for p in picks
