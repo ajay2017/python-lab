@@ -31,7 +31,7 @@ Canonical return shapes (every provider must conform so consumers above
                                      "not configured")
     bundle(ticker, period) -> {"history": DataFrame, "info": dict, "news": list,
                                "earnings": str|None, "revisions": dict}
-    market_indices() -> [{"short","full","price","change","change_pct","fetched_at"}, ...]
+    market_indices() -> [{"short","full","price","change","change_pct","fetched_at","bar_session"}, ...]
     risk_free_rate() -> float   (annualised decimal, e.g. 0.045)
 """
 

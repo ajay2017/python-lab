@@ -400,6 +400,10 @@ class YFinanceProvider(DataProvider):
 
     # ── Market indices ────────────────────────────────────────────────────────
     def market_indices(self) -> list[dict]:
+        try:                                    # lazy: measurement only (IndexBarLag);
+            from stock_analyzer import index_bar  # an import failure never breaks the read
+        except Exception:
+            index_bar = None
         results = []
         try:
             tickers = [t for t, _, _ in _INDICES]
@@ -427,6 +431,8 @@ class YFinanceProvider(DataProvider):
                     prev   = float(col.iloc[-2])
                     change = price - prev
                     change_pct = change / prev * 100 if prev else 0.0
+                    _bar = index_bar.bar_session(col.index[-1]) if index_bar else None
+                    _bar_iso = _bar.isoformat() if _bar is not None else None
                     results.append({
                         "short":      short,
                         "full":       full,
@@ -434,11 +440,20 @@ class YFinanceProvider(DataProvider):
                         "change":     change,
                         "change_pct": round(change_pct, 2),
                         "fetched_at": datetime.now(_ET).strftime("%H:%M ET"),
+                        # ET session date of the last bar (IndexBarLag, measurement only)
+                        "bar_session": _bar_iso,
                     })
                 except Exception:
                     continue
         except Exception as _e:
             _ah.record("yahoo_finance", "error", msg=str(_e)[:80])
+        if results and index_bar is not None:
+            try:
+                _lag = index_bar.lag_line(results, datetime.now(_ET))
+                if _lag is not None:
+                    print(_lag)
+            except Exception:
+                pass
         if results:
             _ah.record("yahoo_finance", "success")
         else:
