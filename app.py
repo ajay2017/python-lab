@@ -32165,7 +32165,7 @@ elif page == "📈 Analysis":
                               delta_color=_bs_color, help=_tip("ATR Stop"))
                     # Batch 1e C1: the tile's help (held by the R:R bar / a fact for a held or
                     # Grow Today-lane name / clears) is entry_rr_hold.tile's; the lane is the one
-                    # `buy_decision.decide` used (the decision's `rr_lane` stamp, read once).
+                    # `buy_decision.decide` used (the decision's `rr_in_lane` stamp, read once).
                     _rr_tile = entry_rr_hold.tile(
                         _da_entry, _rr_m, held=_da_entry.get("held") is True)
                     c4.metric("R:R", _rr_tile["text"],
@@ -32248,7 +32248,7 @@ elif page == "📈 Analysis":
                         "a fact; a held name's add is Grow Today's call"
                         if _da_entry.get("held") is True
                         else "a fact; Grow Today decides this name's buy"
-                        if _da_entry.get("rr_lane") is True else None)
+                        if _da_entry.get("rr_in_lane") is True else None)
                     if _gate_rr_fact:
                         _gate_rr_ok = None
                     # S-D: the concentration tile reads the one shared function

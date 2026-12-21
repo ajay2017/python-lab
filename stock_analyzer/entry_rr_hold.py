@@ -11,7 +11,7 @@ the correlated-group cap:
                                           own call today (its list, or today's emailed picks)
   hold(bundle)                            the entry R:R as a hold dict, or None on a pass
   apply(decision, ...)                    the decision with the R:R hold applied (a NEW dict);
-                                          stamps the lane it used as ``rr_lane``
+                                          stamps the lane it used as ``rr_in_lane``
   tile(decision, m, ...)                  the R:R metric's text and help for 📈 Analysis
 
 Grow Today decides its own names (owner Q1 = C): the leg applies to a not-held Buy outside
@@ -166,7 +166,7 @@ def apply(decision, *, ticker, bundle, lane) -> dict:
       * it was already held (trend, tone, a fit hold) -> the R:R hold joins `holds` (the
         banner lists it under "Also:"); the binding hold is unchanged.
     A measure that raises withholds with `rr_failed`, never a pass. Whenever the entry was
-    checked the returned decision carries ``rr_lane`` (True / False / None) so the page reads
+    checked the returned decision carries ``rr_in_lane`` (True / False / None) so the page reads
     the lane this decision used and never re-derives it. A fund's hold carries
     ``same_check`` None (see `_fund_hold`). Never raises."""
     if not isinstance(decision, dict):
@@ -177,7 +177,7 @@ def apply(decision, *, ticker, bundle, lane) -> dict:
         if isinstance(v, list):
             out[_k] = list(v)
     if out.get("entry_checked") is True:
-        out["rr_lane"] = lane if isinstance(lane, bool) else None   # the lane this read used
+        out["rr_in_lane"] = lane if isinstance(lane, bool) else None   # the lane this read used
     try:
         if out.get("entry_checked") is not True or lane is True:
             return out
@@ -203,7 +203,7 @@ def tile(decision, m, *, held) -> dict:
 
     `text` is the ratio ("2.5:1") or "N/A" (`m` is an `entry_rr.measure` result). `help`
     names the state in one sentence: a fact for a held name or a name in Grow Today's lane
-    (read from the decision's ``rr_lane`` stamp, never re-derived), the leg's own hold, or
+    (read from the decision's ``rr_in_lane`` stamp, never re-derived), the leg's own hold, or
     "clears the bar"; "" when the leg never ran on the decision. Never raises."""
     try:
         rr = m.get("rr") if isinstance(m, dict) else None
@@ -212,7 +212,7 @@ def tile(decision, m, *, held) -> dict:
         text = f"{fmt_ratio_vs(rr, RR_ENTRY_MIN)}:1" if ok else "N/A"
         if held is True:
             return {"text": text, "help": _TILE_HELP_HELD_NAME}
-        if isinstance(decision, dict) and decision.get("rr_lane") is True:
+        if isinstance(decision, dict) and decision.get("rr_in_lane") is True:
             return {"text": text, "help": _TILE_HELP_LANE}
         holds = decision.get("holds") if isinstance(decision, dict) else None
         checks = {h.get("check") for h in holds if isinstance(h, dict)} \

@@ -313,15 +313,15 @@ def test_apply_is_a_noop_unless_the_entry_was_checked():
 def test_apply_with_lane_true_returns_a_copy_changed_only_by_the_lane_stamp():
     dec = _checked()
     out = erh.apply(dec, ticker=TICKER, bundle=_bad(), lane=True)
-    assert out is not dec and out.pop("rr_lane") is True and out == dec
+    assert out is not dec and out.pop("rr_in_lane") is True and out == dec
 
 
 @pytest.mark.parametrize("lane", [True, False, None])
 def test_apply_stamps_the_lane_it_used(lane):
     out = erh.apply(_checked(), ticker=TICKER, bundle=_rr_bundle(2.5), lane=lane)
-    assert "rr_lane" in out and out["rr_lane"] is lane
+    assert "rr_in_lane" in out and out["rr_in_lane"] is lane
     # not stamped when the entry wasn't checked
-    assert "rr_lane" not in erh.apply(_checked(entry_checked=False), ticker=TICKER,
+    assert "rr_in_lane" not in erh.apply(_checked(entry_checked=False), ticker=TICKER,
                                       bundle=_bad(), lane=lane)
 
 
@@ -333,8 +333,8 @@ def test_apply_stamps_the_lane_it_used(lane):
 ])
 def test_decide_stamps_the_lane_on_the_decision(budget, allocs, want):
     d = _decide(bundle=_bad(), book=_book(budget=budget, allocs=allocs))
-    assert d["rr_lane"] is want
-    assert "rr_lane" not in _decide(bundle=_bad(), book=_book(held_set={TICKER}))
+    assert d["rr_in_lane"] is want
+    assert "rr_in_lane" not in _decide(bundle=_bad(), book=_book(held_set={TICKER}))
 
 
 def test_apply_never_mutates_its_input():
@@ -539,7 +539,7 @@ def test_fit_hold_banners_are_unchanged():
 def test_app_reads_the_lane_stamp_and_never_re_derives_it():
     src = _APP.read_text(encoding="utf-8")
     assert "entry_rr_hold.in_lane(" not in src
-    assert '_da_entry.get("rr_lane") is True' in src
+    assert '_da_entry.get("rr_in_lane") is True' in src
 
 
 def test_the_gate_row_shows_the_rr_as_a_fact_for_a_held_or_lane_name():
