@@ -132,7 +132,7 @@ since 2026-09-11 (owner SQL).
 - **U5** a slot freed by G-32 goes to the next fully qualifying candidate (recommended) vs left empty.
 - **U6** apply to the ETF lane, unledgered (recommended).
 - **U7** ratify moving G-13 / the headline / the Analysis tile to unrounded R:R ([1.995, 2.0) and [1.95, 2.0) then fail).
-- **U8** Analysis not-held Buy: keep the F-43b caveat (recommended) vs withhold the size below 2:1.
+- **U8** Analysis not-held Buy: keep the F-43b caveat (recommended) vs withhold the size below 2:1. **ANSWERED 2026-12-21: withhold** (golden rule; batch 1e C1 `a65c8937`, F-357; outside Grow Today's lane only, so G-32 still rules Grow Today's own names).
 - **U9** dry-run window (recommend 30 trading days); whether to wait for ≥ 5 bull days of shadow (C2) first.
 - **U10** G-32 pre-registered review rule (recommend G-31's wording).
 - **U11** optional `rec_rr` / `rec_target` columns (recommend defer).

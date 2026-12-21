@@ -51152,7 +51152,7 @@ About 10 minutes, once a week:
         with st.expander("🟢 The first buying day after a hold lifts", expanded=False):
             st.markdown(
                 """
-Check leverage before and after. If the email and Home disagree on an add or a size, follow Home. A Scanner "Go" isn't a sized buy. 🔍 Research a Stock's "Buy today" is the app's buy call; the share count is on ▶ Analyze.
+Check leverage before and after. If the email and Home disagree on an add or a size, follow Home. A Scanner "Go" isn't a sized buy. 🔍 Research a Stock's "Buy today" is the app's buy call (only when 📈 Analysis's own budget plan gives at least one share); the share count is on ▶ Analyze.
 """
             )
 
@@ -51370,7 +51370,7 @@ It reads two things together: how far a name has fallen **from its highest point
 
 **The Trade Plan states the app's call, never a score rule (since 2026-12-20).** On a **Hold you own**, the add box is 🏠 Grow Today's own add call for that name (Add today, Add paused or No add today, or a grey "Add call not available" box when it couldn't be checked; the size is on its Grow Today card), and *"No add today — the stop is breached"* when your held stop is breached. On a **Sell you own**, when Act Today doesn't sell it the plan says *"No sell today — Act Today doesn't sell X; the held stop \\$Y is the exit."*; when today's sell check couldn't run it says *"No sell decision"*; on a breached stop the ⛔ caption is the call. On a name you **don't own** whose verdict isn't Buy or Strong Buy it says *"Not a buy — the verdict is …"*, with no entry zone or stop sizing, and a Sell reads *"X is not in your portfolio."* (or *"No sell decision"* when your holdings couldn't be read or that holding couldn't be priced). An entry zone shows only on a Buy the entry checks would size. The 🪞 Investor Mirror lines are on 🎯 My Edge only.
 
-**🔍 Research a Stock (🏠 Home) gives the same decision (since 2026-12-20).** It runs the same buy check as 📈 Analysis and shows one banner: **Buy today** (the share count is on ▶ Analyze), **Not an entry today** (with the check that held it back), **Not a buy**, **Not a buy today** (today's new-position budget leaves no room), for a name you own **Add today / Add paused / No add today / Not an add today** (the S&P 500 trend hold), or **No decision** when a check couldn't run. The lines under it are facts only: the verdict and score, one price line (RSI and moves; a weekend or holiday says "on Fri" rather than "today"), key context and your position.
+**🔍 Research a Stock (🏠 Home) gives the same decision (since 2026-12-20).** It runs the same buy check as 📈 Analysis and shows one banner: **Buy today** (only when 📈 Analysis's own budget plan gives it at least one share; the share count is on ▶ Analyze), **Not an entry today** (with the check that held it back), **Not a buy**, **Not a buy today** (today's room left is less than one share, the budget is used up, you marked it Not buying today, the leverage hold applies, or one share is above a position cap), for a name you own **Add today / Add paused / No add today / Not an add today** (the S&P 500 trend hold), or **No decision** when a check couldn't run. The lines under it are facts only: the verdict and score, one price line (RSI and moves; a weekend or holiday says "on Fri" rather than "today"), key context and your position.
 """
             )
 
