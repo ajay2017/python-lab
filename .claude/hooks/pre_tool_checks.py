@@ -1903,6 +1903,12 @@ _GATE_FILES = {
     # ClusterWeightUncapped C2a (2026-12-20): adapts the group cap to Grow Today / Watchlist /
     # Analysis / Home; a wrong adapter fails a hold open or holds a clear buy.
     "stock_analyzer/group_cap_surfaces.py",
+    # Batch 2 C2c (2026-12-20, docs/plans/batch-2-buys-surface.md, owner Q8): decides which
+    # names the sector scan and the movers scan did NOT read, why, and the Scanner / Grow Today
+    # lines that say "no momentum call" / "no buy decision" on them; counts the names the
+    # reach funnel screened (what was read, never what was asked for); decides which Grow
+    # days show those lines. A wrong call reads a name that was never checked as screened.
+    "stock_analyzer/scan_coverage.py",
 }
 
 
