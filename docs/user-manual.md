@@ -226,7 +226,7 @@ Grow Today recommends **at most** `GROW_MAX_PICKS_BULL` (=3) new positions on bu
 1. **Composite ≥ 65** (`COMPOSITE_BUY`) on every day new picks run. On flat days the **scanner momentum** bar rises from 65 to **78** (`COMPOSITE_BUY_FLAT_DAY`) and a curated name's verdict must also reconcile (confirmed / unverified); the composite bar stays 65, and adds to held names pause.
 2. **Data freshness** — fundamentals no older than `GROW_TODAY_MAX_FUND_AGE_DAYS` (=2 days), stricter than held-position display (F-180).
 3. **Macro-sector suppression** — a HIGH-impact macro event ≤ `MACRO_IMMINENT_DAYS` (=3) in the candidate's sector hard-suppresses it (F-39a).
-4. **Concentration** — suppressed at/above the sector cap (F-39e); add-to-winner blocked above the single-name ceiling (see II.5).
+4. **Concentration** — suppressed at/above the sector cap (F-39e); add-to-winner blocked above the single-name ceiling (see II.5); a pick or add into a correlated group at or above the group cap is held (G-39g, F-356; see II.5).
 5. **Entry reward:risk** — the Watchlist ENTER_NOW path hard-gates on R:R ≥ `RR_ENTRY_MIN` (=2.0); Analysis surfaces it as a caveat, not a block.
 
 Movers (breakouts outside the tracked universe, ≥ `MOVER_MIN_DAY_GAIN_PCT`=5% one-day) get their own small allowance (`MOVER_MAX_PICKS`=3) and are exempt from the flat-day high-conviction suppression but still respect the macro/composite/bear gates.
@@ -249,7 +249,7 @@ TRIM/EXIT floors are **ATR-scaled** (a quiet name trips tight, a jumpy one gets 
 
 ## II.5 Concentration, sizing & risk
 
-**Concentration caps** (`concentration.py`): single-name ceiling **15%** (`SINGLE_NAME_CEILING` — no add-to-winner above), sector ceiling **35%** (`SECTOR_CEILING`), soft warns at 25%. A position that grew past the ceiling on price appreciation triggers a soft trim at 18% (`SINGLE_NAME_TRIM_TRIGGER`). Gates use a **"tighter-of-both" basis**: margin (net cash < 0) tightens the caps to a net-capital denominator; cash never loosens them. A cash figure older than `ACCOUNT_CASH_STALE_DAYS` (=7) degrades to equity-basis. The "Other" bucket (`UNCLASSIFIED_SECTOR`) is a grab-bag, not a real sector — gates exclude it.
+**Concentration caps** (`concentration.py`): single-name ceiling **15%** (`SINGLE_NAME_CEILING` — no add-to-winner above), sector ceiling **35%** (`SECTOR_CEILING`), soft warns at 25%. A position that grew past the ceiling on price appreciation triggers a soft trim at 18% (`SINGLE_NAME_TRIM_TRIGGER`). Gates use a **"tighter-of-both" basis**: margin (net cash < 0) tightens the caps to a net-capital denominator; cash never loosens them. A cash figure older than `ACCOUNT_CASH_STALE_DAYS` (=7) degrades to equity-basis. The "Other" bucket (`UNCLASSIFIED_SECTOR`) is a grab-bag, not a real sector — gates exclude it. **Correlated-group cap** (`group_cap.py`, F-356): holdings linked by daily-return correlation ≥ **0.65** (`CORR_HIGH_PAIRS_THRESHOLD`) in any window ending on the last **5** completed sessions (`GROUP_LINK_LOOKBACK_SESSIONS`) form one group; at or above **35%** of the pre-trade gross book (`GROUP_CEILING`) the app holds every add to the group and every new buy that moves with it (G-39 / G-39g), in the app and the cron alike. Buys only: no group trim. A group read that can't run holds every buy; while a holding can't be measured yet, buys and adds are "no decision". 🏠 Home's ⚠️ Notices line and 🕸 Correlation Clusters state the decision; pair lines on 🔗 Risk Analysis and 📡 Signals state "No trim on this pair" and today's add pause.
 
 **Position sizing:** `RISK_PCT_PER_TRADE` = **1.5%** of portfolio risked per trade (Moderate). Add-to-winner requires the position sit ≥ `ADD_WINNER_MIN_GAP_PCT` (8%) above its stop, and a 10-day cooldown after an add (`ADD_WINNER_COOLDOWN_DAYS`) to avoid re-nudging a buy you just made.
 
@@ -356,6 +356,7 @@ The decision-critical constants, transcribed from [`constants.py`](../stock_anal
 | `DAILY_NEW_POSITION_BUDGET_PCT` | 40% | Sum of one day's new-position sizing, % of net capital (F-306) |
 | `SINGLE_NAME_TRIM_TRIGGER` | 18% | Soft trim trigger |
 | `SECTOR_CEILING` / `SECTOR_ELEVATED` | 35% / 25% | Sector cap / soft warn |
+| `GROUP_CEILING` / `GROUP_LINK_LOOKBACK_SESSIONS` | 35% / 5 sessions | Correlated-group cap for buys (no group trim) / how many completed sessions a link keeps two holdings in one group |
 | `PORTFOLIO_BETA_TARGET/_ELEVATED/_CEILING` | 1.0 / 1.3 / 1.4 | Portfolio beta bands |
 | `RISK_PCT_PER_TRADE` | 1.5% | Risk per trade (sizing) |
 | `RR_ENTRY_MIN` | 2.0 | Min entry reward:risk (ENTER_NOW gate; also the redeploy/diversification headline's "genuine entry" bar, which since 2026-10-29 is only called on a readable bull day — otherwise the headline defers to Grow Today) |
