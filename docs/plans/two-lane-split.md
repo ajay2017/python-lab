@@ -1,0 +1,75 @@
+# Two-lane split: two Claude sessions working the queue at once
+
+**Status:** PROPOSED 2026-12-21 (lead, claude-opus-5-5; owner asked the lead to make the calls). Replaces nothing in the agreed order: it splits the order of 2026-12-19 / 2026-12-20 (CLAUDE.md "What's queued", docs/bug-register.md "Order agreed 2026-12-19" and its order changes) into two lanes that never edit the same file at the same time.
+
+## Why two lanes, and why this cut
+
+Both sessions share ONE working tree on `main` (no worktrees: single-branch repo). So the only safe split is by file: if two sessions edit the same file, staging "by name" sweeps in the other session's half-finished hunks. Almost every display fix edits `app.py`, so:
+
+- **Lane A** owns `app.py` and the display work that rides with it.
+- **Lane B** owns the cron and engine side (`cron_runner.py`, `headless_alert_engine.py`, `daily_briefing.py`, `exit_advisor.py`, `notify.py`, `watchlist_advisor.py`), the planner passes, and the entry-timing batch.
+
+Expected gain: less than 2×. Opus reviews, owner answers and the ~14-minute commit hook stay the slow steps. The real gain is that cron and planner work stop waiting behind the app.py queue.
+
+## Lane A (app.py lane)
+
+| Step | Work | Files | Gate |
+|---|---|---|---|
+| A1 | Batch 1e C2 (🔍 Research sizes first, ResearchRoomUnderOneShare; `rr_lane` → `rr_in_lane`), then 1e C3 docs | new `buy_size.py`, `buy_decision.py`, `budget_view.py`, `app.py`, docs | Opus review (gate files) |
+| A2 | **Next ready of:** TuneupSellNotDecided (once B1's planner pass is answered) or 1b C1a | see below | — |
+| A3 | Batch 1b C1a → C1b → C1c (C1c keeps the "Market not risk-off" tile at `entry_eligibility.py:~1132`, same bug as the tone label) | `app.py`, `scoring.py`, new `analysis_verdict_line.py`, `tone_freshness.py`, `entry_eligibility.py` (C1c only) | Opus review |
+| A4 | TuneupSellNotDecided, if not done at A2 | `risk_advisor.py`, `act_sell_cover.py`, `app.py` | planner (B1) + Opus |
+| A5 | Batch 1b C2 (DebriefWatchNoDecision) and C3 (Scanner leg) | `debrief_advisor.py`, `notify.py`, **`cron_runner.py`**, `scanner.py`, `signal_reconciliation.py`, **`daily_briefing.py`**, `ranking.py`, `app.py` | claims the two bold files from lane B (see "File claims") |
+| A6 | StaleAfterTradeShowsDecisions | `coord_freshness.py`, `app.py` | planner (B1) + Opus |
+| A7 | Batch 2 app legs: GrowHeldListResiduals, MoversPartial, the ScanDropUnnamed Grow leg, the CronNoAddCooldown app leg | `app.py`, `scanner.py` | Opus where a gate file is touched |
+| A8 | ResearchReportPack R1 → C1 → C2 + C3 → C4 | `app.py`, `quick_research.py`, `buy_decision.py` | after B3 commits (its final entry wording) |
+
+Rides along in lane A when its file is open: RrTooltipSecondBar, PullbackNavPathStale (Home), RrLaneMissesHeldGrowPicks (`budget_view.py` / `entry_rr_hold.py`, so A1).
+
+## Lane B (cron / engine / planner lane)
+
+| Step | Work | Files | Gate |
+|---|---|---|---|
+| B1 | Planner passes, read-only, start at once: TuneupSellNotDecided, StaleAfterTradeShowsDecisions, the entry-timing batch (EntryRuleZoneSplit + EntryCheckNoExtension). Each returns owner questions WITH a recommended answer. | none | `planner` (claude-opus-5-5) |
+| B2 | Batch 3, cron vs app parity, cron-side legs: CronScanUnreadUnnamed, CronNoMovers, the CronNoAddCooldown cron leg, CandidateDetDepthOnly, the ScanDropUnnamed cron leg, IndexBarLag (check its files first; an app.py leg goes to A7), CronLeadingSectorsEmpty (disclose only until the ~01-15 re-run) | `cron_runner.py`, `headless_alert_engine.py`, `daily_briefing.py`, `exit_advisor.py`, `watchlist_advisor.py` | Opus review (gate files). **Must commit before A5 starts**; if it can't, A5 waits (file claims). |
+| B3 | Entry-timing batch build | `buy_decision.py`, `entry_eligibility.py`, `watchlist_advisor.py` | starts only after **A1 and 1b C1c** have committed; planner answers + owner values first |
+| B4 | EmailRrBelowBarUnflagged | `cron_runner.py`, `headless_alert_engine.py`, `notify.py`, `entry_day_view.py`, `watchlist_advisor.py` | after A1 commits; not while A5 holds `cron_runner.py` |
+| B5 | Sizing basis: CashAsOfFrozenConnection, LeverageLimits B core (+ CumulativeExposureCap, LeverageTripwireReadout's engine part) | `daily_budget.py`, `cron_runner.py`, `constants.py`, new modules | planner (LeverageLimits B pass already started) + owner values (Q1) + Opus |
+
+## File claims (the one rule that prevents damage)
+
+- A lane **claims** a file when its build starts editing it and **releases** it when that commit lands. The claim is written in the table below, edited only by the lane making the change, and checked before any build starts.
+- Known crossings, decided here:
+  1. `buy_decision.py`: A1 → B3 → A8, in that order.
+  2. `entry_eligibility.py`: 1b C1c (A3) → B3.
+  3. `cron_runner.py` / `daily_briefing.py`: B2 → A5 → B4 / B5.
+  4. `watchlist_advisor.py`: B2 → B3 → B4 (all lane B, in order).
+- Shared every-commit files: `tests/test_pillar_ceiling.py` (the `_GATE_FILES` count), `scripts/antipattern_baseline.json`, CLAUDE.md, `docs/bug-register.md`, `docs/live-checks.md`, `docs/shipped-log.md`, `docs/review-policy.md`. Edit them **right before** the commit, re-read them first (the other lane may have bumped a count), commit at once, never leave them dirty.
+
+| File | Claimed by | Since |
+|---|---|---|
+| (none yet) | | |
+
+## Commit, push and session rules (both lanes)
+
+1. **One commit hook at a time.** The hook runs the full suite on ~¾ of the cores; two at once froze VS Code before (memory `feedback_parallel_pytest_freezes_vscode`). Before `git commit`, check that no other pytest is running; implementers run targeted tests only.
+2. `git status` before staging; stage **by explicit path**; never `git add -A`; never stage `.claude/settings.local.json`.
+3. **Pushes:** one lane at a time, outside 07:00–11:45 ET and ~16:00–17:00 ET unless the owner says otherwise, after `git log origin/main..main` shows only finished commits. Lane B changes cron code, so its first push of a cron change also names which lane run will exercise it and the owner checks that log.
+4. A commit touching `docs/requirements.md` / `docs/architecture.md` makes pre-push run the full suite on the **working tree**, including the other lane's unfinished files: push it only when the other lane's tree is clean or green.
+5. Owner questions come with a recommended answer every time (owner 2026-12-21: "help me … give the recommendations considering all scenarios and risk"), so "as recommended" is always a valid reply.
+6. Memory: lane A keeps `project_next_session_plan_2026_11_16.md`; lane B writes `project_lane_b_plan.md`. Neither edits the other's file; both may append to `project_owner_owes.md`.
+
+## Scenarios and what changes
+
+| If | Then |
+|---|---|
+| Tripwire (i) fires (an S&P 500 close reads Steady or Rising) | Lane B stops after its in-flight commit and moves to B5 (LeverageLimits B). Lane A carries on. The owner's LeverageLimits B Q1 value is needed by then. |
+| A new C-severity row | The lane that owns its files stops after its in-flight commit and takes it; Opus second opinion on the C rating first. |
+| B2 is not committed when lane A reaches A5 | Lane A does A6 (StaleAfterTrade) or A7 first; A5 waits for the release. |
+| A planner answer is late | The lane takes its next ready step; no lane idles waiting for one answer. |
+| Usage meter near 100% | Lane B pauses first (lane A is the critical path to the report and the 1b golden-rule work). |
+| Live checks pile up | Each lane adds its legs to `docs/live-checks.md`; the owner does one pass a day, not one per commit. |
+
+## Hand-off for the lane B session (paste this)
+
+> You are **lane B** of a two-session split. Read `CLAUDE.md`, then `docs/plans/two-lane-split.md` in full, and obey its file claims and commit rules. Lane A (the other session) owns `app.py`. Start with **B1**: three `planner` passes (TuneupSellNotDecided, StaleAfterTradeShowsDecisions, the entry-timing batch EntryRuleZoneSplit + EntryCheckNoExtension), each from its row in `docs/bug-register.md` (the report pack's P8 / Q10 for the entry-timing pair: `docs/plans/research-report-pack.md`). Give me each pass's questions with a recommended answer. Then plan B2 (batch 3 cron legs) and claim its files in the plan's table before editing. Ask me before every commit and push. Keep your notes in memory file `project_lane_b_plan.md`.
