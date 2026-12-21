@@ -1507,9 +1507,10 @@ def pair_trim_withheld_note(rec) -> "str | None":
     None for anything else (a PAIR_RISK rec, a non-dict, a malformed rec).
 
     Pure and plain-text: no `$` (Streamlit renders `$...$` as LaTeX) and no
-    markdown bold. States plainly that NO trim is recommended and that the
-    Daily Brief's add pause on both names stays in force (G-26 keys on the
-    pair's own danger-tier correlation, not on a trim card).
+    markdown bold. States the call: "No trim on this pair" (the app never
+    trims a correlated pair) and that Grow Today's add pause on both names
+    stays in force (G-26 keys on the pair's own danger-tier correlation, not
+    on a trim card).
     """
     if not isinstance(rec, dict) or rec.get("type") != "PAIR_RISK_WITHHELD":
         return None
@@ -1526,9 +1527,8 @@ def pair_trim_withheld_note(rec) -> "str | None":
         why = "the size of the correlation sample couldn't be confirmed"
     return (
         f"{t1} and {t2} look highly correlated, but {why}. "
-        "No trim is recommended from a reading this noisy; the Daily Brief "
-        "keeps add-to-winner suggestions on both names paused while the pair "
-        "is flagged."
+        "No trim on this pair: Grow Today pauses adds on both names while "
+        "the pair is flagged."
     )
 
 

@@ -394,7 +394,9 @@ def _add_score_line(item) -> "str | None":
 def held_card_view(item, kind, trend_state) -> dict:
     """What a greyed held card prints, raw (callers escape at the HTML sink): ``ticker``,
     ``chip``, ``score_line``, ``sector``, ``verdict_label``, ``conviction_text``,
-    ``mover_pct``, ``one_liner``, ``thesis``, ``rr_text``.
+    ``mover_pct``, ``one_liner``, ``thesis``, ``rr_text``, ``group_line`` (the group cap's
+    "Also held when the trend lifts: ..." line from ``group_cap_surfaces.annotate_trend_held``,
+    None when the card has none).
 
     ``kind`` is ``"pick"`` (the pick card's score line, verdict, conviction, mover badge
     and its one-liner with the "Cleared to act" tail swapped for the hold sentence) or
@@ -431,6 +433,7 @@ def held_card_view(item, kind, trend_state) -> dict:
             "thesis": _plain(item.get("thesis")),
             "rr_text": note["text"] if isinstance(note, dict)
                        and isinstance(note.get("text"), str) else None,
+            "group_line": _plain(item.get("group_also_held")),
         }
     except Exception:
         try:
@@ -440,7 +443,7 @@ def held_card_view(item, kind, trend_state) -> dict:
             tk = None
         return {"ticker": tk, "chip": chip, "score_line": None, "sector": None,
                 "verdict_label": None, "conviction_text": None, "mover_pct": None,
-                "one_liner": sentence, "thesis": None, "rr_text": None}
+                "one_liner": sentence, "thesis": None, "rr_text": None, "group_line": None}
 
 
 def display_grow_for_disclosures(grow):

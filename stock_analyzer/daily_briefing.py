@@ -5712,11 +5712,14 @@ def build_daily_briefing(
     grow = trend_hold.apply_to_grow(grow, trend_state, add_prices=_held_prices)
     # ClusterWeightUncapped C2a: the correlated-group cap, a final pass AFTER the trend pass so
     # it adds nothing on a trend-held day (the G-37 / G-37g populations stay unchanged). None =
-    # not wired: byte-identical output. Never unfiltered: see `apply_grow_safely`.
+    # not wired: byte-identical output. Never unfiltered: see `apply_grow_safely`. C4b: the greyed
+    # trend-held cards carry the group cap's would-be hold as a display-only line (the ledgered
+    # trend records and every group_held_* list stay untouched).
     if group_read is not None:
         _group_cands = group_cap_surfaces.candidate_bundles(grow_composites, etf_candidates)
         grow = group_cap_surfaces.apply_grow_safely(grow, group_read, _group_cands, _held_prices)
         grow = group_cap_surfaces.hold_overflow(grow, group_read, _group_cands)
+        grow = group_cap_surfaces.annotate_trend_held(grow, group_read, _group_cands)
     # EW C3: a single-name card on a name the Brief SELLS defers to that sell (with a
     # visible caption via `portfolio_tuneup_deferred`); never raw reduce_call keys.
     # DeferSizeBlind: only to a sell that COVERS the card's own trim (sell_cover).

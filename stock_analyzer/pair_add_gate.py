@@ -274,8 +274,7 @@ def describe_reason(entry: "dict | None") -> str:
             # Neutral on WHY (thin vs unconfirmed): this text is persisted
             # into gate-ledger rows, so it must be true for both states.
             clauses.append(
-                "the trim call is withheld (sample too thin or "
-                "unconfirmed for a sale)"
+                "no trim on this pair (sample too thin or unconfirmed)"
             )
         elif _trim == "not_named":
             _partner_raw = p.get("partner", "")

@@ -248,8 +248,8 @@ def test_not_applicable():
 def test_pair_line_exact_strings():
     d = CORR_DANGER_PAIRS_THRESHOLD
     assert cw.pair_line("danger") == (
-        f"No trim on this pair: Grow Today pauses adds on both names while they stay at or above {d:.2f}, "
-        "and sells on stops, Sell calls and caps, not on correlation alone. Buys into their group "
+        f"No trim on this pair: Grow Today pauses adds on both names while they stay at or above {d:.2f}; "
+        "the app sells on stops, Sell calls and caps, not on correlation alone. Buys into their group "
         "follow the group cap on 🏠 Home.")
     for lvl in ("warning", "other", None):
         assert cw.pair_line(lvl) == (
@@ -260,7 +260,7 @@ def test_pair_line_exact_strings():
 
 def test_pair_line_threshold_comes_from_the_constant(monkeypatch):
     monkeypatch.setattr(cw, "CORR_DANGER_PAIRS_THRESHOLD", 0.85)
-    assert "at or above 0.85," in cw.pair_line("danger")
+    assert "at or above 0.85;" in cw.pair_line("danger")
     assert "Below 0.85 the pair itself" in cw.pair_line("warning")
 
 

@@ -205,7 +205,7 @@ def pair_line(level) -> str:
     d = CORR_DANGER_PAIRS_THRESHOLD
     if level == "danger":
         return (f"No trim on this pair: Grow Today pauses adds on both names while they stay at or above "
-                f"{d:.2f}, and sells on stops, Sell calls and caps, not on correlation alone. Buys "
+                f"{d:.2f}; the app sells on stops, Sell calls and caps, not on correlation alone. Buys "
                 "into their group follow the group cap on 🏠 Home.")
     return (f"No trim on this pair. Below {d:.2f} the pair itself pauses no add; while it is a new link "
             "since your last 🧬 Structural Scan, adds on both names are paused until you review it "

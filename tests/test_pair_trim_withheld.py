@@ -259,11 +259,12 @@ def test_t14_trim_call_four_states(div_recs, expected, weaker):
 def test_t15_describe_reason_withheld_vs_not_named():
     wh = describe_reason({"partners": [{"partner": "BBB", "trim_call": "withheld"}]})
     nn = describe_reason({"partners": [{"partner": "BBB", "trim_call": "not_named"}]})
-    assert "withheld" in wh and "a fund, or a data outage" not in wh
-    assert "a fund, or a data outage" in nn and "withheld" not in nn
+    assert "no trim on this pair (sample too thin or unconfirmed)" in wh
+    assert "a fund, or a data outage" not in wh
+    assert "a fund, or a data outage" in nn and "no trim on this pair" not in nn
     three = describe_reason({"partners": [
         {"partner": p, "trim_call": "withheld"} for p in ("BBB", "CCC", "DDD")]})
-    assert three.count("withheld") == 3
+    assert three.count("no trim on this pair") == 3
     assert len(three) < 300, len(three)
 
 
@@ -280,7 +281,7 @@ def test_t18_note_thin_names_tickers_and_counts():
     note = pair_trim_withheld_note(_wh())
     assert "AAA" in note and "BBB" in note and "7" in note and "20" in note
     assert "only 7 shared daily returns, needs 20" in note
-    assert "No trim is recommended" in note and "paused" in note
+    assert "No trim on this pair" in note and "pauses adds" in note
     assert "$" not in note
 
 
@@ -501,7 +502,7 @@ def test_note_claims_only_the_add_to_winner_pause():
     rec = {"type": "PAIR_RISK_WITHHELD", "t1": "AAA", "t2": "BBB", "corr": 0.9,
            "withheld_reason": "thin_sample", "n_obs": 7, "min_obs": 20}
     note = pair_trim_withheld_note(rec)
-    assert "add-to-winner suggestions on both names paused" in note
+    assert "Grow Today pauses adds on both names while the pair is flagged" in note
     assert "adds to both names" not in note
 
 
@@ -511,5 +512,5 @@ def test_withheld_reason_clause_is_true_for_thin_and_unknown_alike():
     entry = {"partners": [{"partner": "BBB", "corr": 0.9, "trim_call": "withheld", "weaker": None}],
              "max_corr": 0.9}
     text = describe_reason(entry)
-    assert "withheld" in text and "too thin or unconfirmed" in text
+    assert "no trim on this pair" in text and "too thin or unconfirmed" in text
     assert "too few shared trading days" not in text

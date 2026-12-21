@@ -107,10 +107,11 @@ def cache_entry(read, *, day, epoch, built_at) -> dict:
     return {"day": d, "epoch": epoch, "built_at": built_at, "read": read}
 
 
-def read_from_cache(cache, today, epoch) -> dict:
+def read_from_cache(cache, today, epoch, *, missing_why=None) -> dict:
     """Home's read from `_group_cap_cache`, only when it describes `today` (ET) and the current
-    portfolio epoch; otherwise the unread read with Home's "not loaded" reason, so a consumer
-    holds with the reason and never decides from a stale or absent read."""
+    portfolio epoch; otherwise the unread read with Home's "not loaded" reason (or `missing_why`
+    when given: Home's own line can't tell the owner to open Home), so a consumer holds with the
+    reason and never decides from a stale or absent read."""
     try:
         if (isinstance(cache, dict) and isinstance(cache.get("read"), dict)
                 and epoch is not None
@@ -119,6 +120,8 @@ def read_from_cache(cache, today, epoch) -> dict:
             return cache["read"]
     except Exception:
         pass
+    if isinstance(missing_why, str) and missing_why:
+        return {"state": "unread", "reason": missing_why}
     from stock_analyzer import budget_view            # lazy: budget_view imports a wide set
     return {"state": "unread", "reason": budget_view.HOME_NOT_LOADED_WHY}
 
@@ -217,6 +220,59 @@ def hold_overflow(grow, read, candidates):
             "reason": d["reason"], "clears_when": d["clears_when"]})
     if "overflow_picks" in grow:
         out["overflow_picks"] = keep
+    return out
+
+
+_ALSO_HELD = "Also held when the trend lifts: "
+_ALSO_HELD_UNREAD = _ALSO_HELD + _DIDNT_COMPLETE + "."
+
+
+def _also_held_card(card, read, cands: dict, held: bool):
+    """One greyed card: a copy, with `group_also_held` when the group cap would not clear it. A
+    clear card is copied unchanged; a non-dict is kept as is; any failure reads as held."""
+    if not isinstance(card, dict):
+        return card
+    out = dict(card)
+    try:
+        t = card.get("ticker")
+        d = (group_cap.decide(read, t, held=True) if held
+             else decide_for(read, t, cands.get(group_cap._norm(t))))
+        if d.get("decision") == group_cap.CLEAR:
+            return out
+        c = clause(d)
+        out["group_also_held"] = _ALSO_HELD + c if c else _ALSO_HELD_UNREAD
+    except Exception:
+        out["group_also_held"] = _ALSO_HELD_UNREAD
+    return out
+
+
+def annotate_trend_held(grow, read, candidates):
+    """Display only: the group cap's would-be hold on each greyed trend-held card, as
+    "Also held when the trend lifts: ..." in `group_also_held` (a pick card is decided as a new
+    buy with its candidate bundle, an add card as an add). A NEW dict; `grow` and its cards are
+    never mutated. It touches only `trend_held_pick_cards` / `trend_held_add_cards`: the
+    ledgered records (`trend_held_picks` / `trend_held_adds` / `trend_held_other`), `entry_hold`,
+    `new_picks`, `add_positions` and every `group_held_*` list are left alone and no gate id is
+    written, so the G-37 / G-37g measurement populations stay unchanged on a trend-held day
+    (plan test 12). A `read` of None (the group check not wired) returns `grow` as given; a
+    grow that is not a dict is returned as given. Never raises: a failure marks the card (or,
+    for the whole pass, every card) held with "the group check didn't complete", never silent."""
+    if not isinstance(grow, dict) or read is None:
+        return grow
+    keys = (("trend_held_pick_cards", False), ("trend_held_add_cards", True))
+    out = dict(grow)
+    try:
+        cands = _norm_map(candidates)
+        for key, held in keys:
+            cards = grow.get(key)
+            if isinstance(cards, list):
+                out[key] = [_also_held_card(c, read, cands, held) for c in cards]
+    except Exception:
+        for key, _held in keys:
+            cards = grow.get(key)
+            if isinstance(cards, list):
+                out[key] = [({**c, "group_also_held": _ALSO_HELD_UNREAD} if isinstance(c, dict) else c)
+                            for c in cards]
     return out
 
 

@@ -57,7 +57,7 @@ _OK_RR = {"rr": 2.5, "state": "ok", "why": "ok"}
 _BAD_RR = {"rr": 0.6, "state": "ok", "why": "ok"}
 _SENT_F = "Not a buy today: the S&P 500 trend is Falling (as of Mon Nov 30 close)."
 _CARD_KEYS = ("ticker", "chip", "score_line", "sector", "verdict_label", "conviction_text",
-              "mover_pct", "one_liner", "thesis", "rr_text")
+              "mover_pct", "one_liner", "thesis", "rr_text", "group_line")
 
 
 def _pick(tk="TER", **kw):
@@ -568,7 +568,8 @@ def test_held_card_view_exception_fallback_keeps_identity_chip_and_sentence():
     v = edv.held_card_view({"ticker": "X", "score": "abc"}, "pick", HOLD_F)
     assert v == {"ticker": "X", "chip": "📉 Held — market trend", "score_line": None,
                  "sector": None, "verdict_label": None, "conviction_text": None,
-                 "mover_pct": None, "one_liner": _SENT_F, "thesis": None, "rr_text": None}
+                 "mover_pct": None, "one_liner": _SENT_F, "thesis": None, "rr_text": None,
+                 "group_line": None}
     g = edv.held_card_view(None, "pick", HOLD_F)
     assert g["ticker"] is None and g["one_liner"] == _SENT_F and g["chip"] is not None
 
@@ -763,7 +764,7 @@ def test_pin_unsized_card_go_colour_and_banner_none_green():
 
 
 def test_pin_schema_version_is_50_and_names_the_card_keys():
-    m = re.search(r"^\s*_SYNTH_SCHEMA_VER = 71  # bumped: (.*)$", APP, re.M)
+    m = re.search(r"^\s*_SYNTH_SCHEMA_VER = 72  # bumped: (.*)$", APP, re.M)
     assert m
     line = m.group(1)
     assert "trend_held_pick_cards / trend_held_add_cards" in line
