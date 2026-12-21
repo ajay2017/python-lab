@@ -455,8 +455,9 @@ def test_the_post_trade_republisher_recounts_and_stamps_the_budget():
     body = _func_src("_refresh_portfolio_cache_after_trade")
     assert "_publish_new_position_budget(" in body
     # + "_group_cap_cache" by ClusterWeightUncapped C2a (the group read is republished beside it)
-    assert ('_stamp_coord(["_acct_gate_cache", "_new_position_budget_cache", "_group_cap_cache"])'
-            in body)
+    # + "_corr_add_blocks_cache" by ClusterWeightUncapped C4c (cleared to None here, never recomputed)
+    assert ('_stamp_coord(["_acct_gate_cache", "_new_position_budget_cache", "_group_cap_cache", '
+            '"_corr_add_blocks_cache"])' in body)
     assert 'pop("_budget_trades_cache"' in body
     # republisher budget failure publishes None, not a stale dict
     assert 'st.session_state["_new_position_budget_cache"] = None' in body
@@ -491,11 +492,15 @@ def test_republisher_outage_and_crash_publish_none_and_clear_the_stamp():
     assert 'st.session_state["_new_position_budget_cache"] = None' in outage
     # + "_group_cap_cache" by ClusterWeightUncapped C2a: same rule for the group read
     assert 'st.session_state["_group_cap_cache"] = None' in outage
-    assert '_stamp_coord(["_new_position_budget_cache", "_group_cap_cache"])' in outage
+    assert 'st.session_state["_corr_add_blocks_cache"] = None' in outage      # C4c: the pair-line maps
+    assert ('_stamp_coord(["_new_position_budget_cache", "_group_cap_cache", "_corr_add_blocks_cache"])'
+            in outage)
     crash = body[body.index("except Exception as _exc:"):]
     assert 'st.session_state["_new_position_budget_cache"] = None' in crash
     assert 'st.session_state["_group_cap_cache"] = None' in crash
-    assert '_stamp_coord(["_new_position_budget_cache", "_group_cap_cache"])' in crash
+    assert 'st.session_state["_corr_add_blocks_cache"] = None' in crash
+    assert ('_stamp_coord(["_new_position_budget_cache", "_group_cap_cache", "_corr_add_blocks_cache"])'
+            in crash)
 
 
 def test_republisher_budgets_only_a_todays_memo_brief():

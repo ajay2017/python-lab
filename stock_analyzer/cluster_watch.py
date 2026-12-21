@@ -4,9 +4,10 @@ ClusterWeightUncapped C4a (docs/plans/cluster-weight-b-c.md section 9 strings, s
 `group_line` renders the dict `group_cap.read` returns (as published in `_group_cap_cache` and
 returned by `group_cap_surfaces.read_from_cache`) as one plain line that STATES the call: which
 group is at or above the cap and what that holds, that no add is held for group weight (and when a
-new buy still is), or that no buy or add decision is made today and why. `pair_line` states "no trim on this pair" for the Signals and
-Risk Analysis pair cards. The golden rule: the text decides, it never informs: no disclaimer, no
-second voice beside the decision.
+new buy still is), or that no buy or add decision is made today and why. `pair_line` states "no trim on this pair"
+and, per name, today's add pause for the Signals and Risk Analysis pair cards (C4c: from the
+`_corr_add_blocks_cache` maps). The golden rule: the text decides, it never informs: no disclaimer,
+no second voice beside the decision.
 
 This module holds no group logic. Membership, weights and the cap come from the read; the wording's
 numbers come from `constants` (the read's own `cap` / `need` first). It replaces the N1 C6
@@ -29,7 +30,7 @@ from stock_analyzer.constants import (
     GROUP_CEILING,
     GROUP_LINK_LOOKBACK_SESSIONS,
 )
-from stock_analyzer.group_cap import _clause
+from stock_analyzer.group_cap import _clause, _today_date
 
 _HEAD = "🕸 Correlated-group cap:"
 _DIDNT_COMPLETE = "the group check didn't complete"
@@ -197,16 +198,160 @@ def tab_no_cluster_text(read) -> str | None:
     return None
 
 
-def pair_line(level) -> str:
-    """Plain text for a correlated pair card: the app's call on the pair. A danger-tier pair pauses
-    adds on both names and takes no trim; any other pair takes no trim and pauses no add of its
-    own (a pair that is a new link since the last Structural Scan pauses adds until reviewed there).
+_PAIR_HEAD = "No trim on this pair: the app sells on stops, Sell calls and caps, not on correlation alone."
+_PAIR_TAIL = "Buys into their group follow the group cap on 🏠 Home."
+_NOT_PAUSED = "not paused by correlation today"
+_HELD_UNREAD = "held until the correlation check can run"
+
+
+def add_blocks_cache_entry(cluster_map, pair_map, *, day, epoch) -> dict:
+    """The `_corr_add_blocks_cache` value: the G-25 (cluster) and G-26 (pair) add-pause maps Grow
+    Today checked, with the ET day and portfolio epoch they describe. Each map keeps its own
+    three-state meaning (None = couldn't check, {} = checked and clean, populated = firing).
     Never raises."""
-    d = CORR_DANGER_PAIRS_THRESHOLD
-    if level == "danger":
-        return (f"No trim on this pair: Grow Today pauses adds on both names while they stay at or above "
-                f"{d:.2f}; the app sells on stops, Sell calls and caps, not on correlation alone. Buys "
-                "into their group follow the group cap on 🏠 Home.")
-    return (f"No trim on this pair. Below {d:.2f} the pair itself pauses no add; while it is a new link "
-            "since your last 🧬 Structural Scan, adds on both names are paused until you review it "
-            "there. Buys into their group follow the group cap on 🏠 Home.")
+    try:
+        d = _today_date(day).isoformat()
+    except Exception:
+        d = None
+    return {"day": d, "epoch": epoch, "cluster": cluster_map, "pair": pair_map}
+
+
+def add_blocks_from_cache(cache, today, epoch) -> dict:
+    """The maps in `_corr_add_blocks_cache`, only when the entry describes `today` (ET) and the
+    current portfolio epoch: {"state": "ok", "cluster": map|None, "pair": map|None}. Anything else
+    reads as {"state": "unread", "reason": <Home's not-loaded reason>}, so a consumer states that no
+    add decision is made rather than decide from a stale or absent read. Never raises."""
+    try:
+        if (isinstance(cache, dict) and epoch is not None and cache.get("epoch") == epoch
+                and cache.get("day") == _today_date(today).isoformat()
+                and "cluster" in cache and "pair" in cache):
+            return {"state": "ok", "cluster": cache["cluster"], "pair": cache["pair"]}
+    except Exception:
+        pass
+    from stock_analyzer import budget_view            # lazy: budget_view imports a wide set
+    return {"state": "unread", "reason": budget_view.HOME_NOT_LOADED_WHY}
+
+
+def _is_thin(entry) -> bool:
+    return isinstance(entry, dict) and entry.get("sample") == "thin"
+
+
+def _entry_of(block_map, ticker):
+    """The map's entry for `ticker`, None when the map has none. A map that isn't a dict, or an
+    entry that isn't one, raises (the caller words that as the check not completing)."""
+    if not isinstance(block_map, dict):
+        raise TypeError("add-pause map unreadable")
+    if ticker not in block_map:
+        return None
+    entry = block_map[ticker]
+    if not isinstance(entry, dict):
+        raise TypeError("add-pause entry unreadable")
+    return entry
+
+
+def _partner_names(entry) -> list:
+    """Upper-cased partner tickers of a G-25 (tuples) or G-26 (dicts) entry."""
+    out = []
+    for p in entry.get("partners", []):
+        name = p.get("partner") if isinstance(p, dict) else (p[0] if isinstance(p, (list, tuple)) and p else p)
+        if isinstance(name, str) and name.strip():
+            out.append(name.strip().upper())
+    return out
+
+
+def _partners_of(entry, ticker, other) -> list:
+    """The entry's partners other than `ticker`, sorted. An entry that names none (empty or
+    missing `partners`) is about the card's other name, so that name is the partner."""
+    names = sorted({p for p in _partner_names(entry) if p != ticker})
+    return names or [other]
+
+
+def _join_or(parts: list) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " or " + parts[-1]
+
+
+def _count_clause(entry) -> str:
+    n = entry.get("n_obs")
+    if isinstance(n, int) and not isinstance(n, bool):
+        return (f" ({n} shared daily return{'' if n == 1 else 's'}, "
+                f"{CORR_MIN_OBS_TRUSTED} needed)")
+    return ""
+
+
+def _clause_for(ticker, other, view) -> str:
+    """What the correlation gates do to adds on `ticker` today, first match wins (the order
+    daily_briefing gates in: the firm G-26 pair pause, the firm G-25 new-link pause, then a thin
+    entry measured too young to bind, then the unread hold)."""
+    pair, cluster = view["pair"], view["cluster"]
+    pe = _entry_of(pair, ticker) if pair is not None else None
+    ce = _entry_of(cluster, ticker) if cluster is not None else None
+    for entry, kind in ((pe, "pair"), (ce, "cluster")):
+        if entry is not None and not _is_thin(entry):
+            partners = _partners_of(entry, ticker, other)
+            names = sorted({ticker, *partners})
+            if kind == "pair":
+                thr = f"at or above {CORR_DANGER_PAIRS_THRESHOLD:.2f}"
+                if partners == [other]:
+                    return f"paused while the pair stays {thr} and you hold both"
+                if len(partners) == 1:
+                    return f"paused while {_join(names)} stay {thr} and you hold both"
+                # Several partners: the pause lasts while ANY one pair stays correlated.
+                return (f"paused while {ticker} stays {thr} with {_join_or(partners)} "
+                        f"and you hold both names of that pair")
+            link = (f"the new link between {_join(names)}" if len(names) == 2
+                    else f"the new links among {_join(names)}")
+            return f"paused until you review {link} in 🧬 Structural Scan"
+    for entry, kind in ((pe, "pair"), (ce, "cluster")):
+        if entry is not None:
+            partners = _partners_of(entry, ticker, other)
+            names = _join(sorted({ticker, *partners}))
+            what = (f"the correlation between {names}" if kind == "pair"
+                    else f"the new link between {names}" if len(partners) == 1
+                    else f"the new links among {names}")
+            return f"paused until {what} can be measured{_count_clause(entry)}"
+    if pair is None or cluster is None:
+        return _HELD_UNREAD
+    return _NOT_PAUSED
+
+
+def _adds_sentence(subject: str, clause: str) -> str:
+    if clause == _NOT_PAUSED:
+        return f"Adds on {subject} aren't {clause[len('not '):]}."
+    return f"Adds on {subject} are {clause}."
+
+
+def _pair_line_impl(t1, t2, view) -> str:
+    if not (isinstance(t1, str) and isinstance(t2, str) and t1.strip() and t2.strip()):
+        raise ValueError("pair names unreadable")
+    a, b = t1.strip().upper(), t2.strip().upper()
+    if not isinstance(view, dict):
+        raise TypeError("add-pause view unreadable")
+    if view.get("state") == "unread":
+        why = view.get("reason")
+        why = why.strip() if isinstance(why, str) and why.strip() else "the correlation pause check didn't complete"
+        if why.endswith("."):
+            why = why[:-1]
+        add = f"No add decision for {a} or {b} today: {why}."
+    elif view.get("state") == "ok" and "pair" in view and "cluster" in view:
+        ca, cb = _clause_for(a, b, view), _clause_for(b, a, view)
+        add = (_adds_sentence(f"{a} and {b}", ca) if ca == cb
+               else f"{_adds_sentence(a, ca)} {_adds_sentence(b, cb)}")
+    else:
+        raise ValueError("add-pause view unreadable")
+    return f"{_PAIR_HEAD} {add} {_PAIR_TAIL}"
+
+
+def pair_line(t1, t2, view) -> str:
+    """Plain text for a correlated pair card (📡 Signals, 🔗 Risk Analysis): the app's call on the
+    pair (no trim: it sells on stops, Sell calls and caps, not on correlation) and, per name, whether
+    Grow Today pauses adds on it today, from the G-26 / G-25 maps Home published (`view` is
+    `add_blocks_from_cache`'s result). An unread view says no add decision is made and why. Never
+    raises."""
+    try:
+        return _pair_line_impl(t1, t2, view)
+    except Exception:
+        names = (f"{t1.strip().upper()} or {t2.strip().upper()}"
+                 if isinstance(t1, str) and isinstance(t2, str) and t1.strip() and t2.strip()
+                 else "either name")
+        return (f"No trim on this pair. No add decision for {names} today: the correlation pause "
+                f"check didn't complete. {_PAIR_TAIL}")

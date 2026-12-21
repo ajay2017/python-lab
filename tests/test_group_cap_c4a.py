@@ -246,22 +246,28 @@ def test_not_applicable():
 
 # -- pair_line -----------------------------------------------------------------------------------
 def test_pair_line_exact_strings():
+    # C4c replaced the rule text with the per-name add decision (tests/test_group_cap_c4c.py has the
+    # full matrix); the verdict sentence and the group tail stay
     d = CORR_DANGER_PAIRS_THRESHOLD
-    assert cw.pair_line("danger") == (
-        f"No trim on this pair: Grow Today pauses adds on both names while they stay at or above {d:.2f}; "
-        "the app sells on stops, Sell calls and caps, not on correlation alone. Buys into their group "
-        "follow the group cap on 🏠 Home.")
-    for lvl in ("warning", "other", None):
-        assert cw.pair_line(lvl) == (
-            f"No trim on this pair. Below {d:.2f} the pair itself pauses no add; while it is a new link "
-            "since your last 🧬 Structural Scan, adds on both names are paused until you review it "
-            "there. Buys into their group follow the group cap on 🏠 Home.")
+    view = {"state": "ok", "cluster": {}, "pair": {
+        "AAA": {"partners": [{"partner": "BBB", "corr": 0.9}], "sample": "trusted"},
+        "BBB": {"partners": [{"partner": "AAA", "corr": 0.9}], "sample": "trusted"}}}
+    assert cw.pair_line("AAA", "BBB", view) == (
+        "No trim on this pair: the app sells on stops, Sell calls and caps, not on correlation alone. "
+        f"Adds on AAA and BBB are paused while the pair stays at or above {d:.2f} and you hold both. "
+        "Buys into their group follow the group cap on 🏠 Home.")
+    clean = {"state": "ok", "cluster": {}, "pair": {}}
+    assert cw.pair_line("AAA", "BBB", clean) == (
+        "No trim on this pair: the app sells on stops, Sell calls and caps, not on correlation alone. "
+        "Adds on AAA and BBB aren't paused by correlation today. "
+        "Buys into their group follow the group cap on 🏠 Home.")
 
 
 def test_pair_line_threshold_comes_from_the_constant(monkeypatch):
     monkeypatch.setattr(cw, "CORR_DANGER_PAIRS_THRESHOLD", 0.85)
-    assert "at or above 0.85;" in cw.pair_line("danger")
-    assert "Below 0.85 the pair itself" in cw.pair_line("warning")
+    view = {"state": "ok", "cluster": {}, "pair": {
+        "AAA": {"partners": [{"partner": "BBB", "corr": 0.9}], "sample": "trusted"}}}
+    assert "at or above 0.85 " in cw.pair_line("AAA", "BBB", view)
 
 
 # -- golden rule scan (plan test 14) -------------------------------------------------------------
@@ -319,7 +325,8 @@ def test_tab_no_cluster_text_only_when_the_cap_names_a_group():
 
 
 def test_pair_lines_are_golden_rule_clean():
-    for text in (cw.pair_line("danger"), cw.pair_line("warning")):
+    for text in (cw.pair_line("AAA", "BBB", {"state": "ok", "cluster": {}, "pair": {}}),
+                 cw.pair_line("AAA", "BBB", {"state": "unread", "reason": "x"})):
         low = text.lower()
         for word in _BANNED:
             assert word not in low, (word, text)
@@ -333,7 +340,7 @@ def test_the_module_never_raises_on_garbage():
                 {"state": "ok", "components": [], "groups": [], "unmeasured": [{"ticker": None}],
                  "cap": "x", "need": "y"}):
         assert isinstance(cw.group_line(bad), str)
-    assert isinstance(cw.pair_line(object()), str)
+    assert isinstance(cw.pair_line(object(), object(), object()), str)
 
 
 # -- retired -------------------------------------------------------------------------------------
@@ -394,12 +401,13 @@ def test_pair_line_is_used_on_the_signals_pair_card_and_the_risk_pairs():
     tree, src = _app()
     calls = _attr_calls(tree, "cluster_watch", "pair_line")
     assert len(calls) == 2
-    assert sorted(ast.unparse(c.args[0]) for c in calls) == ["'danger'", "rp['level']"]
-    # the Signals card: the PAIR_RISK branch holds the "danger" call, no trim sentence
+    # C4c: (t1, t2, view) at both callers
+    assert sorted(ast.unparse(c.args[0]) for c in calls) == ["rec['t1']", "rp['t1']"]
+    # the Signals card: the PAIR_RISK branch holds the call, no trim sentence
     start = src.index("elif rec[\"type\"] == \"PAIR_RISK\":")
     end = src.index("if withheld_recs:", start)
     branch = src[start:end]
-    assert 'cluster_watch.pair_line("danger")' in branch
+    assert 'cluster_watch.pair_line(rec["t1"], rec["t2"], _sg_add_view)' in branch
     assert "Consider trimming" not in branch and "While this pair stays" not in branch
 
 

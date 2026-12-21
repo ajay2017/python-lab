@@ -3001,7 +3001,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                         "reason":    (
                             f"New correlation pairing with {_cab_partners_str} since your last "
                             f"Structural Scan ({_cab.get('baseline_scan_date')}) — add paused "
-                            "until you review the cluster. No trim is being recommended."
+                            "until you review the cluster. No trim on this cluster."
                         ),
                         "gate_id":        "G-25",
                         "counterfactual": True,

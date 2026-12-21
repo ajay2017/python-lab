@@ -221,6 +221,17 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
         "why": "Home's correlated-group read; holds a buy or add into a group at or above the "
                "group cap, so a stale read can clear a buy the cap holds",
     },
+    # Added with ClusterWeightUncapped C4c (2026-12-21): the G-25 / G-26 add-pause maps Home built
+    # for Grow Today (the SAME objects: MISS computed, HIT restored), with the ET day and portfolio
+    # epoch they describe. GATE tier: 🔗 Risk Analysis and 📡 Signals state from it whether adds on
+    # a pair's two names are paused today; a stale read would say an add is clear that Grow Today
+    # holds (or the reverse). Consumers read it through get_or_offline and decide only when its day
+    # is today and its epoch current. None = Home's read failed or a trade cleared it (never {}).
+    "_corr_add_blocks_cache": {
+        "producer": "home", "tier": TIER_GATE,
+        "why": "the G-25 / G-26 add-pause maps Grow Today checked; 🔗 Risk Analysis and "
+               "📡 Signals pair lines state today's pause from it",
+    },
     # Added with the dock's other-page Notices line (C1b): what 🏠 Home's last
     # finished build said about Act Today and the Needs-a-look line, read by the
     # bottom dock on every other page. DECISION tier: it tells the owner whether
@@ -506,6 +517,7 @@ _DIMENSION_LABELS = {
     "_pi_factor_tilt_cache": "factor exposure",
     "_new_position_budget_cache": "today's new-position budget",
     "_group_cap_cache": "correlated-group cap",
+    "_corr_add_blocks_cache": "correlation add pauses",
     "_wl_budget_plan_cache": "Watchlist share counts",
     "_wl_held_cache": "Watchlist held-today list",
     "_home_dock_digest": "Home's Act Today line",
@@ -591,14 +603,18 @@ SURFACE_KEYS: dict[str, tuple] = {
               "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache",
               # ClusterWeightUncapped C2b: the Diversification ADD list's redeploy headline runs the
               # buy check, whose group leg reads Home's group read directly
-              "_group_cap_cache"),
+              "_group_cap_cache",
+              # C4c: the Diversification pair card states today's add pause from Home's maps
+              "_corr_add_blocks_cache"),
     "ra":    ("_avg_corr_cache", "_corr_coverage_cache", "_corr_df_cache", "_div_label_cache",
               "_div_score_cache", "_fragility_cache", "_leverage_cache", "_pi_factor_tilt_cache",
               "_port_risk_cache", "_reduce_calls", "_risk_advisor_recs_cache",
               "_risk_pairs_cache", "_corr_unchecked_cache", "_concentration_recs_cache",
               "_home_synth_cache",
               # batch 1d: the 🔗 Risk Analysis leverage banner states the stopgap's decision from it
-              "_new_position_budget_cache"),
+              "_new_position_budget_cache",
+              # C4c: each correlated-pair line states today's add pause from Home's maps
+              "_corr_add_blocks_cache"),
     "pi":    ("_corr_df_cache", "_pi_factor_tilt_cache"),
     "pa":    ("_acct_gate_cache", "_brief_news_flags_cache", "_div_recs_cache",
               "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache"),

@@ -316,7 +316,8 @@ def test_synth_schema_version_is_72_with_the_c4b_note():
 # ═════════════════ 2a. the trim-withheld framing ════════════════════════════════════════
 def test_signals_subheader_says_sample_too_thin():
     _, src = _app()
-    assert 'st.subheader("Correlated pairs — sample too thin")' in src
+    # C4c: widened to the unconfirmed sample (sample_unknown), matching pair_add_gate's clause
+    assert 'st.subheader("Correlated pairs — sample too thin or unconfirmed")' in src
     assert "Correlated pairs — trim withheld" not in src
 
 
@@ -351,17 +352,22 @@ def test_home_g26_banner_text():
     assert "Correlated pairs — trim withheld" not in src
     assert "No trim is being recommended by this gate." not in src
     assert "trimming the weaker name does not lift it on its own" not in src
-    assert 'f"Adds stay paused while the pair stays at or above {CORR_DANGER_PAIRS_THRESHOLD:.2f} "' in src
-    assert '"and you hold both names. No trim on this pair."' in src
+    # C4c round 2: the banner lists several pairs, so the call is plural
+    assert 'f"Adds stay paused while each pair stays at or above {CORR_DANGER_PAIRS_THRESHOLD:.2f} "' in src
+    assert '"and you hold both of its names. No trim on these pairs."' in src
 
 
 # ═════════════════ 2b. the danger pair line grammar ═════════════════════════════════════
 def test_danger_pair_line_exact():
+    # C4c: the line states today's add decision per name (full matrix in test_group_cap_c4c.py)
     d = CORR_DANGER_PAIRS_THRESHOLD
-    assert cluster_watch.pair_line("danger") == (
-        f"No trim on this pair: Grow Today pauses adds on both names while they stay at or above "
-        f"{d:.2f}; the app sells on stops, Sell calls and caps, not on correlation alone. Buys into "
-        "their group follow the group cap on 🏠 Home.")
+    view = {"state": "ok", "cluster": {}, "pair": {
+        "AAA": {"partners": [{"partner": "BBB", "corr": 0.9}], "sample": "trusted"},
+        "BBB": {"partners": [{"partner": "AAA", "corr": 0.9}], "sample": "trusted"}}}
+    assert cluster_watch.pair_line("AAA", "BBB", view) == (
+        "No trim on this pair: the app sells on stops, Sell calls and caps, not on correlation alone. "
+        f"Adds on AAA and BBB are paused while the pair stays at or above {d:.2f} and you hold both. "
+        "Buys into their group follow the group cap on 🏠 Home.")
 
 
 # ═════════════════ 2c. Home's own unread wording ════════════════════════════════════════
