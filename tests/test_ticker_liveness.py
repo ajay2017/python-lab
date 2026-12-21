@@ -7,10 +7,10 @@ Contracts being locked:
   2. Provider degradation (rate-limit) → inconclusive, never a dead verdict.
   3. Multi-source rescue: a ticker missing from the batch but returned by the
      live-price layer is NOT reported dead.
-  3b. Batched escalation: suspects are escalated via ONE fetch_live(suspects)
+  3b. Escalation: suspects are escalated via ONE fetch_dated(suspects)
       call (not N sequential single-ticker calls), bounded by
       _SWEEP_ESCALATION_CAP_SEC. `None` (offline/timeout) → no dead ticker
-      for the whole batch; `{}` (genuinely all unconfirmed) → all dead. A
+      for the whole batch; `{}` (no provider returned anything for any suspect) → all dead. A
       malformed per-suspect payload doesn't abort the others.
   4. Confirmed dead path: email sent, `failures` empty, rc == 0.
   5. Ordering guarantee: sweep runs before DB sub-jobs, survives a DB early return.
@@ -72,6 +72,13 @@ def _make_rosters(*, tickers: list[str]) -> dict:
         "sector_candidates":  {"B": p} if p else {},
         "discovery_universe": {"C": d} if d else {},
     }
+
+
+def _fresh(price=42.0):
+    """A fetch_dated entry whose last price is dated today (ET): alive under any
+    clock the sweep reads (as_of >= the current price session)."""
+    from stock_analyzer import market_time
+    return {"price": price, "as_of": market_time.today_et(), "source": "yahoo"}
 
 
 def _clean_sweep():
@@ -198,7 +205,7 @@ def test_health_at_threshold_is_conclusive(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=[suspect]),
-        fetch_live=lambda ts: {},   # dead ticker confirmed by all providers
+        fetch_dated=lambda ts: {},   # dead ticker confirmed by all providers
     )
     assert result is not None
     assert result["status"] != "inconclusive", (
@@ -225,7 +232,7 @@ def test_health_below_threshold_is_inconclusive(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=lambda ts: {},
+        fetch_dated=lambda ts: {},
     )
     assert result is not None
     assert result["status"] == "inconclusive"
@@ -260,7 +267,7 @@ def test_rate_limit_50pct_missing_is_inconclusive_not_dead(monkeypatch):
 # ── 3. Multi-source rescue ────────────────────────────────────────────────────
 
 def test_multi_source_rescue_not_dead(monkeypatch):
-    """A ticker absent from the batch but returned by fetch_live is NOT dead."""
+    """A ticker absent from the batch but returned (recently dated) by fetch_dated is NOT dead."""
     tickers = [f"T{i}" for i in range(1, 11)]
     rosters = _make_rosters(tickers=tickers)
     suspect = tickers[-1]
@@ -268,26 +275,25 @@ def test_multi_source_rescue_not_dead(monkeypatch):
 
     def _live(ts):
         # Multi-source layer has a price for the suspect
-        return {ts[0]: {"price": 42.0, "prev_close": None, "change_pct": None,
-                        "fetched_at": "2026-08-16T10:00:00"}}
+        return {ts[0]: _fresh(42.0)}
 
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=[suspect]),
-        fetch_live=_live,
+        fetch_dated=_live,
     )
     assert result is not None
     assert result["status"] == "ok"
     dead_tickers = [d["ticker"] for d in result["dead"]]
     assert suspect not in dead_tickers, (
-        f"{suspect} was rescued by fetch_live and must not be reported dead")
+        f"{suspect} was rescued by fetch_dated and must not be reported dead")
 
 
-# ── 3b. Batched escalation — ONE fetch_live(suspects) call, not N ────────────
+# ── 3b. Batched escalation — ONE fetch_dated(suspects) call, not N ────────────
 #
 # All tests below use zero-padded ticker names (T01..T30) so lexical sort
 # order matches numeric order — `roster = sorted(membership)` inside sweep()
-# determines the exact suspects list/order handed to fetch_live, and these
+# determines the exact suspects list/order handed to fetch_dated, and these
 # tests need to predict it exactly.
 
 def _escalation_fixture(n_suspects: int = 3, n_total: int = 30):
@@ -302,7 +308,7 @@ def _escalation_fixture(n_suspects: int = 3, n_total: int = 30):
 
 
 def test_escalation_is_one_batched_call_not_n(monkeypatch):
-    """3 suspects → fetch_live called exactly ONCE with the full length-3
+    """3 suspects → fetch_dated called exactly ONCE with the full length-3
     list, not 3 times with a length-1 list each."""
     _tickers, suspects, alive, rosters = _escalation_fixture()
 
@@ -310,24 +316,24 @@ def test_escalation_is_one_batched_call_not_n(monkeypatch):
 
     def _live(ts):
         calls.append(list(ts))
-        return {t: {"price": 1.0} for t in ts}  # rescue all
+        return {t: _fresh(1.0) for t in ts}  # rescue all
 
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=_live,
+        fetch_dated=_live,
     )
     assert result is not None
     assert result["status"] == "ok"
     assert len(calls) == 1, (
-        f"fetch_live must be called exactly once for the whole batch, "
+        f"fetch_dated must be called exactly once for the whole batch, "
         f"was called {len(calls)}x")
     assert calls[0] == suspects, "the single call must carry the FULL suspects list"
     assert result["dead"] == []
 
 
 def test_escalation_empty_dict_means_all_dead(monkeypatch):
-    """fetch_live returning `{}` means EVERY suspect was unconfirmed → all dead.
+    """fetch_dated returning `{}` means no provider returned anything for any suspect → all dead.
 
     This is the regression test for a truthiness-check bug: `{}` is falsy, so
     `if prices:` would wrongly skip the whole batch and produce dead=[]
@@ -340,13 +346,13 @@ def test_escalation_empty_dict_means_all_dead(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=lambda ts: {},
+        fetch_dated=lambda ts: {},
     )
     assert result is not None
     assert result["status"] == "ok"
     dead_tickers = {d["ticker"] for d in result["dead"]}
     assert dead_tickers == set(suspects), (
-        "an empty-dict fetch_live result must mark EVERY suspect dead — "
+        "an empty-dict fetch_dated result must mark EVERY suspect dead — "
         "a truthiness-check regression would instead leave dead == []")
 
 
@@ -358,7 +364,7 @@ def test_escalation_mixed_rescue(monkeypatch):
 
     def _live(ts):
         return {
-            rescued: {"price": 42.0},
+            rescued: _fresh(42.0),
             nulled: {"price": None},
             # `missing` intentionally absent from the payload entirely
         }
@@ -366,7 +372,7 @@ def test_escalation_mixed_rescue(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=_live,
+        fetch_dated=_live,
     )
     assert result is not None
     dead_tickers = {d["ticker"] for d in result["dead"]}
@@ -375,7 +381,7 @@ def test_escalation_mixed_rescue(monkeypatch):
 
 
 def test_escalation_timeout_breach_is_bounded_and_fails_safe(monkeypatch):
-    """A fetch_live that hangs past `_SWEEP_ESCALATION_CAP_SEC` must not hang
+    """A fetch_dated that hangs past `_SWEEP_ESCALATION_CAP_SEC` must not hang
     sweep() itself — the wall-clock cap breaches, sweep() returns promptly,
     and the breach fails toward NO dead ticker (uncertain, not confirmed-dead).
 
@@ -398,7 +404,7 @@ def test_escalation_timeout_breach_is_bounded_and_fails_safe(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=_slow_live,
+        fetch_dated=_slow_live,
     )
     _elapsed = time.monotonic() - _t0
     assert _elapsed < 0.4, (
@@ -412,7 +418,7 @@ def test_escalation_timeout_breach_is_bounded_and_fails_safe(monkeypatch):
 
 
 def test_escalation_layer_offline_returns_none_no_false_dead(monkeypatch):
-    """fetch_live returning None (whole layer offline) → dead == [], and the
+    """fetch_dated returning None (whole layer offline) → dead == [] (all unconfirmed), and the
     top-level sweep() result stays the normal 'ok' dict — NOT the None
     offline sentinel, which is reserved for a BATCH-DOWNLOAD failure only."""
     _tickers, suspects, alive, rosters = _escalation_fixture()
@@ -420,7 +426,7 @@ def test_escalation_layer_offline_returns_none_no_false_dead(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=lambda ts: None,
+        fetch_dated=lambda ts: None,
     )
     assert result is not None, (
         "an escalation-phase None must not be promoted to the top-level "
@@ -430,8 +436,8 @@ def test_escalation_layer_offline_returns_none_no_false_dead(monkeypatch):
     assert result["dead"] == []
 
 
-def test_escalation_fetch_live_raises_is_contained(monkeypatch):
-    """fetch_live raising an exception is contained — dead == [], and the
+def test_escalation_fetch_dated_raises_is_contained(monkeypatch):
+    """fetch_dated raising an exception is contained — dead == [], and the
     overall sweep() result is still the normal 'ok' dict shape, not None."""
     _tickers, suspects, alive, rosters = _escalation_fixture()
 
@@ -441,7 +447,7 @@ def test_escalation_fetch_live_raises_is_contained(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=_boom,
+        fetch_dated=_boom,
     )
     assert result is not None
     assert isinstance(result, dict)
@@ -456,12 +462,12 @@ def test_escalation_malformed_payload_does_not_abort_others(monkeypatch):
     t1, t2, t3 = suspects  # t1: malformed, t2: explicit-None price, t3: real price
 
     def _live(ts):
-        return {t1: "not-a-dict", t2: {"price": None}, t3: {"price": 123.45}}
+        return {t1: "not-a-dict", t2: {"price": None}, t3: _fresh(123.45)}
 
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=alive, dead=suspects),
-        fetch_live=_live,
+        fetch_dated=_live,
     )
     assert result is not None
     dead_tickers = {d["ticker"] for d in result["dead"]}
@@ -471,7 +477,7 @@ def test_escalation_malformed_payload_does_not_abort_others(monkeypatch):
 
 
 def test_escalation_skipped_when_no_suspects(monkeypatch):
-    """0 suspects (all names have price history) → fetch_live is never called
+    """0 suspects (all names have price history) → fetch_dated is never called
     at all, and dead == []."""
     tickers = [f"T{i:02d}" for i in range(1, 31)]
     rosters = _make_rosters(tickers=tickers)
@@ -485,12 +491,12 @@ def test_escalation_skipped_when_no_suspects(monkeypatch):
     result = sweep(
         **rosters,
         fetch_batch=lambda _ts: _make_df(alive=tickers, dead=[]),
-        fetch_live=_live,
+        fetch_dated=_live,
     )
     assert result is not None
     assert result["status"] == "ok"
     assert result["dead"] == []
-    assert called == [], "fetch_live must not be called when there are 0 suspects"
+    assert called == [], "fetch_dated must not be called when there are 0 suspects"
 
 
 # ── 3c. sweep() roster params — App Settings ─────────────────────────────
@@ -505,7 +511,7 @@ def test_sweep_uses_explicit_roster_params(monkeypatch):
 
     result = sweep(
         fetch_batch=lambda _ts: _make_df(alive=["ZZZ1", "ZZZ2", "ZZZ3"], dead=[]),
-        fetch_live=lambda ts: {},
+        fetch_dated=lambda ts: {},
         sector_universe=fake_su,
         discovery_universe=fake_du,
         sector_candidates=fake_sc,
@@ -520,7 +526,7 @@ def test_sweep_empty_roster_params_sweep_nothing_no_fallback(monkeypatch):
     module-level dict left to fall back to."""
     result = sweep(
         fetch_batch=lambda _ts: pd.DataFrame(),
-        fetch_live=lambda ts: {},
+        fetch_dated=lambda ts: {},
         sector_universe={}, discovery_universe={}, sector_candidates={},
     )
     assert result is not None
@@ -570,7 +576,7 @@ def test_maintenance_lane_threads_resolved_rosters_into_sweep(monkeypatch):
 
     captured: dict = {}
 
-    def _spy_sweep(fetch_batch=None, fetch_live=None, sector_universe=None,
+    def _spy_sweep(fetch_batch=None, fetch_dated=None, sector_universe=None,
                    discovery_universe=None, sector_candidates=None):
         captured["sector_universe"] = sector_universe
         captured["discovery_universe"] = discovery_universe
@@ -603,7 +609,7 @@ def test_maintenance_lane_unavailable_roster_degrades_to_empty_dict_not_fallback
 
     captured: dict = {}
 
-    def _spy_sweep(fetch_batch=None, fetch_live=None, sector_universe=None,
+    def _spy_sweep(fetch_batch=None, fetch_dated=None, sector_universe=None,
                    discovery_universe=None, sector_candidates=None):
         captured["sector_universe"] = sector_universe
         captured["discovery_universe"] = discovery_universe

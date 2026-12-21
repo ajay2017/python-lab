@@ -5033,6 +5033,8 @@ def _run_maintenance(now_et, force: bool) -> int:
                 and _sweep.get("status") == "inconclusive")    # provider degraded
             or (_sweep is not None
                 and bool(_sweep.get("dead")))                  # confirmed dead name(s)
+            or (_sweep is not None
+                and bool(_sweep.get("unconfirmed")))           # kept, no dead call (couldn't date / check)
             or bool(_shelf_down)                               # expired table
         )
 
@@ -5050,6 +5052,7 @@ def _run_maintenance(now_et, force: bool) -> int:
                 f"maintenance: liveness email sent — "
                 f"sweep={'None' if _sweep is None else _sweep.get('status')} "
                 f"dead={len(_sweep.get('dead', [])) if _sweep else '?'} "
+                f"unconfirmed={len(_sweep.get('unconfirmed', [])) if _sweep else '?'} "
                 f"shelf_down={len(_shelf_down)}"
             )
         else:

@@ -2345,8 +2345,10 @@ def render_liveness_email(
     """Email (subject, html) for the weekly ticker-liveness and shelf-life check.
 
     Called from the Saturday maintenance cron lane when: a dead ticker was
-    confirmed, the batch was inconclusive, the sweep raised (None), or a
-    reference table has expired (severity == "down").
+    confirmed, a name was kept with no dead call (`sweep["unconfirmed"]`: a
+    price with no date, or the check couldn't run), the batch was
+    inconclusive, the sweep raised (None), or a reference table has expired
+    (severity == "down").
 
     Chore/awareness only — never gates a recommendation, never suppresses a pick.
 
@@ -2358,11 +2360,22 @@ def render_liveness_email(
     Pure string building: no DB, no Streamlit, no network.
     """
     from stock_analyzer.util import safe_html as _sh
-    from stock_analyzer.constants import TICKER_LIVENESS_MIN_BATCH_HEALTH_PCT
+    from stock_analyzer.constants import (
+        ROSTER_STALE_MAX_SESSIONS,
+        TICKER_LIVENESS_MIN_BATCH_HEALTH_PCT,
+    )
 
     _dead_list = sweep.get("dead") if sweep is not None else None
     n_dead = len(_dead_list) if _dead_list is not None else 0
+    _unc_list = sweep.get("unconfirmed") if sweep is not None else None
+    n_unc = len(_unc_list) if _unc_list is not None else 0
     n_shelf_down = len(shelf_down)
+    # Every unconfirmed name is a "couldn't check" (the layer failed, nothing
+    # was read): the subject says "no verdict", not "kept, no dead call".
+    _unc_all_unchecked = bool(_unc_list) and all(
+        isinstance(u, dict) and u.get("reason") == "couldn't check"
+        for u in _unc_list
+    )
 
     # ── Subject ───────────────────────────────────────────────────────────────
     if sweep is None:
@@ -2380,6 +2393,30 @@ def render_liveness_email(
             f"DRISHTA · Maintenance: {n_dead} dead ticker{'s' if n_dead != 1 else ''}"
             f" found in rosters — curation needed"
         )
+    elif n_unc and n_shelf_down:
+        if _unc_all_unchecked:
+            subject = (
+                f"DRISHTA · Maintenance: roster liveness: no verdict this week"
+                f" (the check couldn't run for {n_unc} name{'s' if n_unc != 1 else ''})"
+                f" + {n_shelf_down} expired table{'s' if n_shelf_down != 1 else ''}"
+            )
+        else:
+            subject = (
+                f"DRISHTA · Maintenance: {n_unc} roster name{'s' if n_unc != 1 else ''}"
+                f" kept, no dead call this week + {n_shelf_down} expired"
+                f" table{'s' if n_shelf_down != 1 else ''}"
+            )
+    elif n_unc:
+        if _unc_all_unchecked:
+            subject = (
+                f"DRISHTA · Maintenance: roster liveness: no verdict this week"
+                f" (the check couldn't run for {n_unc} name{'s' if n_unc != 1 else ''})"
+            )
+        else:
+            subject = (
+                f"DRISHTA · Maintenance: {n_unc} roster name{'s' if n_unc != 1 else ''}"
+                f" kept, no dead call this week"
+            )
     elif n_shelf_down:
         subject = (
             f"DRISHTA · Maintenance: {n_shelf_down} reference"
@@ -2428,20 +2465,25 @@ def render_liveness_email(
             indistinguishable from a clean run — this email states there is no verdict.
           </div>
         </div>"""
-    elif sweep.get("dead"):
-        rows = ""
-        for d in sweep["dead"]:
-            tk = _sh(str(d.get("ticker") or ""))
-            _rosters = d.get("rosters")
-            rosters = _sh(", ".join(sorted(_rosters if _rosters is not None else [])))
-            rows += f"""
+    else:
+        sweep_html = ""
+        if n_dead:
+            rows = ""
+            for d in sweep["dead"]:
+                tk = _sh(str(d.get("ticker") or ""))
+                _rosters = d.get("rosters")
+                rosters = _sh(", ".join(sorted(_rosters if _rosters is not None else [])))
+                _lpd = d.get("last_price_date")
+                why = (f"last price {_sh(str(_lpd))}" if _lpd
+                       else "no price from any source")
+                rows += f"""
             <div style="border-bottom:1px solid #fecaca;padding:6px 0">
               <span style="font-family:monospace;color:#b91c1c;font-weight:700">{tk}</span>
               <span style="color:#3f3f46;font-size:12px;margin-left:8px">
-                appears in: {rosters}
+                {why} · appears in: {rosters}
               </span>
             </div>"""
-        sweep_html = f"""
+            sweep_html += f"""
         <div style="margin:0 0 14px 0">
           <div style="color:#b91c1c;font-weight:700;font-size:13px;margin-bottom:6px">
             {n_dead} dead ticker{'s' if n_dead != 1 else ''} confirmed
@@ -2451,15 +2493,40 @@ def render_liveness_email(
             {rows}
           </div>
           <div style="color:#52525b;font-size:12px;margin-top:8px">
-            Each ticker returned no price from any provider (Finnhub, yfinance,
-            FMP).  Remove it from the roster(s) listed above and update the
-            shelf-registry date in reference_shelf.py.
+            Dead means no provider (Finnhub, yfinance) returned a price, or the
+            last price is more than {_sh(str(ROSTER_STALE_MAX_SESSIONS))} trading
+            sessions old.  Remove each from the roster(s) listed above and update
+            the shelf-registry date in reference_shelf.py.
           </div>
         </div>"""
-    else:
-        hp = sweep.get("health_pct", 0.0)
-        roster_n = sweep.get("roster_n", 0)
-        sweep_html = f"""
+        if n_unc:
+            rows = ""
+            for u in sweep["unconfirmed"]:
+                tk = _sh(str(u.get("ticker") or ""))
+                reason = _sh(str(u.get("reason") or "couldn't check"))
+                rows += f"""
+            <div style="border-bottom:1px solid #fde68a;padding:6px 0">
+              <span style="color:#78350f;font-size:12px">
+                Kept in the roster, no dead call:
+                <span style="font-family:monospace;font-weight:700">{tk}</span>
+                ({reason})
+              </span>
+            </div>"""
+            sweep_html += f"""
+        <div style="margin:0 0 14px 0">
+          <div style="background:#fffbeb;border:1px solid #fde68a;
+                      border-radius:4px;padding:10px 14px">
+            {rows}
+          </div>
+          <div style="color:#52525b;font-size:12px;margin-top:8px">
+            These names stay in the roster this week; the check re-runs next
+            Saturday.
+          </div>
+        </div>"""
+        if not n_dead and not n_unc:
+            hp = sweep.get("health_pct", 0.0)
+            roster_n = sweep.get("roster_n", 0)
+            sweep_html = f"""
         <div style="border-left:3px solid #16a34a;background:#f0fdf4;
                     border-radius:0 4px 4px 0;padding:10px 14px;margin:0 0 14px 0">
           <div style="color:#15803d;font-weight:700;font-size:13px">
