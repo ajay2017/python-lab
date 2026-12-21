@@ -169,6 +169,7 @@ The 2.5× and 2.0× figures above are placeholders, not proposed values (Q1 / Q4
 - C reads `over_dollars` and B's live basis, so buy and sell share one leverage figure.
 - C's trigger is its own constant at or above B's limit (buying stops at L, selling starts above it; tripwire (ii) 2.5× is the natural candidate).
 - C reuses `equity_drawdown.read` and dedupes by dimension with beta trim, sector trims, Tune-up and `_reduce_calls`.
+- (Added 2026-12-21, owner, TuneupSellNotDecided T1: `docs/plans/lane-b-design-risk-check.md` §1.) The Tune-up beta card no longer sells: Act Today's risk-off trim is the app's only beta sale until C ships. C's planner considers beta-adjusted leverage (β × L) as the trigger, and once C ships the beta card's decision line relays C's sale. The "called" case (net capital ≤ 0, register row MarginCalledOnlyCaption) routes here.
 - LeverageTripwireReadout retires with C.
 
 **Seam for tripwire (iv) / ClusterWeightUncapped:**

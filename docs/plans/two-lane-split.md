@@ -1,6 +1,6 @@
 # Two-lane split: two Claude sessions working the queue at once
 
-**Status:** PROPOSED 2026-12-21 (lead, claude-opus-5-5; owner asked the lead to make the calls). Replaces nothing in the agreed order: it splits the order of 2026-12-19 / 2026-12-20 (CLAUDE.md "What's queued", docs/bug-register.md "Order agreed 2026-12-19" and its order changes) into two lanes that never edit the same file at the same time.
+**Status:** ACTIVE 2026-12-21 (both lanes open). PROPOSED 2026-12-21 (lead, claude-opus-5-5; owner asked the lead to make the calls). Replaces nothing in the agreed order: it splits the order of 2026-12-19 / 2026-12-20 (CLAUDE.md "What's queued", docs/bug-register.md "Order agreed 2026-12-19" and its order changes) into two lanes that never edit the same file at the same time.
 
 ## Why two lanes, and why this cut
 
@@ -21,7 +21,7 @@ Expected gain: less than 2×. Opus reviews, owner answers and the ~14-minute com
 | A4 | TuneupSellNotDecided, if not done at A2 | `risk_advisor.py`, `act_sell_cover.py`, `app.py` | planner (B1) + Opus |
 | A5 | Batch 1b C2 (DebriefWatchNoDecision) and C3 (Scanner leg) | `debrief_advisor.py`, `notify.py`, **`cron_runner.py`**, `scanner.py`, `signal_reconciliation.py`, **`daily_briefing.py`**, `ranking.py`, `app.py` | claims the two bold files from lane B (see "File claims") |
 | A6 | StaleAfterTradeShowsDecisions | `coord_freshness.py`, `app.py` | planner (B1) + Opus |
-| A7 | Batch 2 app legs: GrowHeldListResiduals, MoversPartial, the ScanDropUnnamed Grow leg, the CronNoAddCooldown app leg | `app.py`, `scanner.py` | Opus where a gate file is touched |
+| A7 | Batch 2 app legs: GrowHeldListResiduals, MoversPartial, the ScanDropUnnamed Grow leg (the CronNoAddCooldown app leg dropped 2026-12-21: the app already sets `days_since_last_buy`, app.py:7653) | `app.py`, `scanner.py` | Opus where a gate file is touched |
 | A8 | ResearchReportPack R1 → C1 → C2 + C3 → C4 | `app.py`, `quick_research.py`, `buy_decision.py` | after B3 commits (its final entry wording) |
 
 Rides along in lane A when its file is open: RrTooltipSecondBar, PullbackNavPathStale (Home), RrLaneMissesHeldGrowPicks (`budget_view.py` / `entry_rr_hold.py`, so A1).
@@ -44,11 +44,12 @@ Rides along in lane A when its file is open: RrTooltipSecondBar, PullbackNavPath
   2. `entry_eligibility.py`: 1b C1c (A3) → B3.
   3. `cron_runner.py` / `daily_briefing.py`: B2 → A5 → B4 / B5.
   4. `watchlist_advisor.py`: B2 → B3 → B4 (all lane B, in order).
+  5. `notify.py`: B2 → A5 → B4 (added 2026-12-21, B2 planner; both lanes agreed).
 - Shared every-commit files: `tests/test_pillar_ceiling.py` (the `_GATE_FILES` count), `scripts/antipattern_baseline.json`, CLAUDE.md, `docs/bug-register.md`, `docs/live-checks.md`, `docs/shipped-log.md`, `docs/review-policy.md`. Edit them **right before** the commit, re-read them first (the other lane may have bumped a count), commit at once, never leave them dirty.
 
 | File | Claimed by | Since |
 |---|---|---|
-| (none yet) | | |
+| `docs/requirements.md`, `docs/architecture.md`, `docs/user-manual.md`, `docs/plans/rr-leg-and-room.md`, `app.py` (User Guide text); then `CLAUDE.md`, `docs/bug-register.md`, `docs/shipped-log.md`, `docs/live-checks.md` once lane B's docs commit lands | lane A (A1: 1e C3 docs; 1e C2 released at `f94fa00b`, the rename at `13532cef`) | 2026-12-21 |
 
 ## Commit, push and session rules (both lanes)
 
