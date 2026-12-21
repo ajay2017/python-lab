@@ -128,6 +128,8 @@ app.py 50943, 51011, 51020 (tax note), 51153, 51178, 51205 ("Redeploying is your
 
 ## Owner questions (planner recommendation)
 
+**Owner answers 2026-12-21 (evening): Q5–Q10, Q14 and Q15 as recommended** (Q1–Q4, Q11–Q13 were answered 2026-12-20). Q5 keep the 20% sector card with "No trim" and no size; Q6 delete the BuySoftWarnings hedges, with no size multiplier for elevated sector / high beta / above-consensus (revisit at the ~2027-02-15 strategic review); Q7 debates move to 🤖 AI Insights; Q8 retire Regime Fit (its beta / cash decision is LeverageLimits B's); Q9 retire Cross-Asset Pulse; Q10 the Pullback email states a decision line; Q14 "No trim: the 15% cap counts direct holdings only"; Q15 keep the ReentryWashSale "no hold" ruling, reworded as the decision. Each leg is built with the batch that owns its file.
+
 1. RiskOffEitherOr: **trim** (sized, `RISK_OFF_TRIM_PCT`), or tighten.
 2. Tax note on EXIT / TRIM: **delete the wait clause** (owner 12-03 growth over tax), or design a TRIM-only deferral rule.
 3. Leverage interim lines **now** (stopgap decision + "no leverage trim rule yet"), or wait for B / C.

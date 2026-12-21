@@ -1,6 +1,6 @@
 # LeverageLimits buy leg B: one leverage room inside the day budget
 
-**Status:** 2026-12-20: DESIGNED, owner answers pending (Q1–Q14 below). Opus planner (claude-opus-5-5) verdict **PROCEED WITH CHANGES**, read-only at HEAD `989793de`. The owner moved the pass forward on 2026-12-20 (register "Order change 2026-12-20 (b)"). The build stays in batch 4 unless tripwire (i) fires first. B-core shares `app.py`, `constants.py` and `buy_decision.py` with the uncommitted Option B work, so it waits until Option B is committed. C1 (U7-Split) can ride any time.
+**Status:** **Owner answers 2026-12-21 (evening, after a pros / cons pass by the lead):** **Q1 `LEVERAGE_LIMIT_X` = 2.25×** and **Q4 `LEVERAGE_LIMIT_DRAWDOWN_X` = 1.75×**; Q2 = S2, Q3, Q5–Q14 as recommended. Why 2.25 and not 2.5 (the lead's first lean): sell leg C's trigger must sit at or above B's limit, and tripwire (ii) 2.5× is its natural value; B at 2.5 would leave no buffer (app buys up to 2.5×, a small dip triggers a sale) or push C to 2.75× (about 2% from a call at a 35% maintenance rate). 2.25 / 2.5 gives a 0.25× gap: buying stops before the sell line. 2.0 was safest but sizes nothing at today's ~2.0× when the trend hold lifts (rank rule 1). Q4 1.75: a −10% drawdown at ~2.0× already reads ~2.25×, so in practice no app-sized buys while in drawdown; owner override buys stay open. Owner intent, for C's planner (not decided here): C's trigger at 2.5×. Build unchanged: B-core when tripwire (i) fires or in batch 4; the stopgap stays 3.0× until then. Earlier: 2026-12-20: DESIGNED, owner answers pending (Q1–Q14 below). Opus planner (claude-opus-5-5) verdict **PROCEED WITH CHANGES**, read-only at HEAD `989793de`. The owner moved the pass forward on 2026-12-20 (register "Order change 2026-12-20 (b)"). The build stays in batch 4 unless tripwire (i) fires first. B-core shares `app.py`, `constants.py` and `buy_decision.py` with the uncommitted Option B work, so it waits until Option B is committed. C1 (U7-Split) can ride any time.
 
 **Lead verification (2026-12-20, against HEAD):**
 - Confirmed in code:
@@ -247,6 +247,8 @@ The 2.5× and 2.0× figures above are placeholders, not proposed values (Q1 / Q4
 | Overrides and market falls still raise leverage (B governs only app sizes) | Sell leg C plus tripwire (ii); B's Home line gives the owner's override rule a room figure |
 
 ## 8. Owner questions (recommendation first where the planner gave one)
+
+**ANSWERED 2026-12-21:** Q1 = 2.25×, Q4 = 1.75×, every other question as recommended (see Status).
 
 - **Q1 Normal limit value (V1).** Owner policy, no recommendation. Picking 2.0 or 2.5 reuses a number already on screen; any other value adds a third leverage number until C ships.
 - **Q2 Shape.** Recommend **S2** (one limit plus a drawdown step-down): the drawdown leg is the only condition no existing hold covers, and it is the account's measured loss pattern.
