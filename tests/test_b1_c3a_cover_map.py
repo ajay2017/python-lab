@@ -691,7 +691,7 @@ def test_synth_schema_version_is_65_with_the_b1_c3a_clause_first():
     src = (_ROOT / "app.py").read_text(encoding="utf-8")
     line = next(ln for ln in src.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 77  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 78  # bumped: ")
     head = line.split("was 64:", 1)[0]
     assert "watch-the-close stop" in head and "B1 C3a" in head and "StopIntradayHidesExit" in head
     assert re.search(r"was 64: a watch-the-close stop \(below the stop only on today's live price",

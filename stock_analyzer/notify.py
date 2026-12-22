@@ -1020,6 +1020,7 @@ def render_daily_action_email(
     owner_sectors_line: "str | None" = None,
     scan_reach_line: "str | None" = None,
     movers_line: "str | None" = None,
+    exit_note: "str | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -1097,6 +1098,10 @@ def render_daily_action_email(
     (decision statements, not warning boxes): how many sector-scan names weren't ranked this
     run, and where the breakout movers are decided. Plain text, escaped here; never part of
     the subject or the preview. Both None / blank (the default) render exactly as before.
+    `exit_note` (FixedPctTrimRepeatsAfterLog C2): one plain-text line printed once inside the
+    exits box, after its items, escaped here (the app's statement that a trim was already
+    followed or is held). With no exit items the note prints once as a neutral muted line (never
+    the red box). None / blank (the default) renders exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -1137,6 +1142,10 @@ def render_daily_action_email(
         for a in exit_alerts:
             t    = _html.escape(str(a.get("ticker") or ""))
             tier = _html.escape(str(a.get("signal_type") or ""))
+            # FixedPctTrimRepeatsAfterLog C2: a part-followed trim says how many shares are left
+            _tr = a.get("trim_rest")
+            if tier == "TRIM" and isinstance(_tr, int) and not isinstance(_tr, bool) and _tr >= 1:
+                tier = f"TRIM {_tr} more"
             pnl  = a.get("pnl_pct")
             dd   = a.get("dd_from_peak_pct")
             # `x == x` is False for NaN: a NULL read back from the DB can arrive as NaN
@@ -1159,6 +1168,11 @@ def render_daily_action_email(
                 "<div style='margin:8px 0 0 0;color:#fbbf24;font-size:12px'>"
                 + _html.escape(_EXITS_PARTIAL_LINE) + "</div>"
             )
+        if isinstance(exit_note, str) and exit_note.strip():
+            rows.append(
+                "<div style='margin:8px 0 0 0;color:#9ca3af;font-size:12px'>"
+                + _html.escape(exit_note.strip()) + "</div>"
+            )
         exit_html = f"""
         <div style="border-left:4px solid #ef4444;background:#1c0a0a;border-radius:0 6px 6px 0;
                     padding:12px 16px;margin:0 0 16px 0;font-family:Arial,Helvetica,sans-serif">
@@ -1175,6 +1189,12 @@ def render_daily_action_email(
         # deploy new capital, so its absence must never be read as "no exits
         # to handle."
         exit_html = _exit_check_unavailable_banner()
+    if not exit_alerts and isinstance(exit_note, str) and exit_note.strip():
+        # no items to hang the note on: the app's statement that a trim was already followed or
+        # is held is one neutral muted line, never the red exits box (nothing is being flagged)
+        exit_html += (
+            '<div style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px 0;'
+            f'color:#9ca3af;font-size:12px">{_html.escape(exit_note.strip())}</div>')
 
     # ── Section 1b: book-vs-broker drift disclosure (if any) ─────────────────
     drift_html = _book_drift_banner(book_drift)

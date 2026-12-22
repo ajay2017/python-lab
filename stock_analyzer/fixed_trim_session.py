@@ -23,6 +23,23 @@ netted where they are computed, so this module is the decision and `daily_briefi
       Same arithmetic as `risk_off_session.settle` (a parity test pins it).
   Wording helpers, `hold_items` / `done_tickers`, `keep_riders`: see each docstring.
 
+C2 (row FixedPctTrimRepeatsAfterLog; owner 2026-12-22): `fixed_trim_pace.net` widens the window
+from today to every net sale of the name since its last high (the deterioration peak session or the
+profit-lock high close). This module supplies the pieces it shares:
+  Ctx.pace          the journal's per-session flows (`fixed_trim_pace.read`), None = C1 only
+  Ctx.win_first     the first session of today's sale window (set by `read`; the unread rider
+                    needs it when the journal gave no `pace`)
+  settle_count(held, sold, pct) -> (state, k, target)
+                    the REST / DONE arithmetic, shared by `net` and `fixed_trim_pace.net`
+  Ctx.record(..., when=, payload=)   a done entry may carry its own window phrase ("since its
+                    Mon Dec 14 peak") and the deterioration payload; the wording helpers read the
+                    entry's own `when`, so a held line names its window
+  HELD_ACTION       the hold entry's action for a since-variant ("TRIM — rest held"); C1's stays
+                    HOLD_ACTION. A since-variant sentence ends with what resets the trim (a new high
+                    or a material add; the profit-lock: a new high close or a buy)
+  tier_rows(done)   one row per deterioration done / held name with a payload: the tier is the
+                    record (option (c)), so a covered name still gets its exit_signals row
+
 Owner 2026-12-22 (Q1 as recommended): the risk-off same-day rules carry over. Every SELL counts
 whatever its reason, in whole shares; a non-trading day counts the session before it; an unread
 journal keeps the card with a rider. No journal and no unread flag = the old behaviour.
@@ -36,10 +53,12 @@ import math
 
 from stock_analyzer import risk_off_session
 from stock_analyzer import sold_today as _sold_today_mod
+from stock_analyzer.constants import MATERIAL_ADD_RESET_THRESHOLD
 from stock_analyzer.trim_sizing import fmt_shares
 
 HOLD_KIND = risk_off_session.FIXED_TRIM_HOLD_KIND
 HOLD_ACTION = "TRIM — done today"
+HELD_ACTION = "TRIM — rest held"      # a C2 entry: the sale was in an earlier session
 RIDER_KEY = "fixed_trim_rider"        # the UNREAD rider text, on the card, so a fold can't lose it
 
 FRESH = "fresh"
@@ -76,20 +95,34 @@ class Ctx:
     """One build's view of today's sales. `done` collects the names the netting finished
     (`record`); `fork()` is a copy with its own empty list (the breach-alternate pass, which
     re-runs the card builders and must not record twice)."""
-    __slots__ = ("sold", "unread", "when", "wired", "done")
+    __slots__ = ("sold", "unread", "when", "wired", "done", "pace", "win_first", "rest")
 
-    def __init__(self, sold=None, unread=False, when=risk_off_session.TODAY, wired=False):
+    def __init__(self, sold=None, unread=False, when=risk_off_session.TODAY, wired=False,
+                 pace=None, win_first=None):
         self.sold = sold
         self.unread = bool(unread)
         self.when = when
         self.wired = bool(wired)
+        self.pace = pace          # `fixed_trim_pace.Pace` (C2), None = C1 only
+        self.win_first = win_first   # first session of today's sale window (C2's unread rider)
         self.done: list = []
+        self.rest: dict = {}      # {TICKER: k}: the cards sized to "k more" this build (the email box)
 
     def fork(self) -> "Ctx":
-        return Ctx(self.sold, self.unread, self.when, self.wired)
+        return Ctx(self.sold, self.unread, self.when, self.wired, self.pace, self.win_first)
 
-    def record(self, kind: str, ticker, sold, pct) -> None:
-        self.done.append({"kind": kind, "ticker": _norm(ticker), "sold": sold, "pct": pct})
+    def record(self, kind: str, ticker, sold, pct, when=None, payload=None) -> None:
+        self.done.append({"kind": kind, "ticker": _norm(ticker), "sold": sold, "pct": pct,
+                          "when": when, "payload": payload})
+
+    def record_rest(self, ticker, k, kind) -> None:
+        """A card sized to the REST of a trim ("k more shares"): the Brief's `fixed_trim_rest`
+        carries it so the 09:45 email box can say how many are left. The box carries saved
+        deterioration TRIM rows only, so a profit-lock remainder is ignored here (it would print
+        the profit-lock's count on the deterioration row). A fork's rest stays on the fork (the
+        breach-alternate pass), like its `done`."""
+        if kind == KIND_DETERIORATION:
+            self.rest[_norm(ticker)] = k
 
 
 def read(trades_df, trades_unread, today) -> Ctx:
@@ -101,13 +134,25 @@ def read(trades_df, trades_unread, today) -> Ctx:
                 trades_df, *risk_off_session.sale_window(today))
         unread = bool(trades_unread) or (trades_df is not None and sold is None)
         return Ctx(sold=sold, unread=unread, when=risk_off_session.when_word(today),
-                   wired=(trades_df is not None or bool(trades_unread)))
+                   wired=(trades_df is not None or bool(trades_unread)),
+                   win_first=risk_off_session.sale_window(today)[0])
     except Exception:  # noqa: BLE001 - fail toward the old behaviour
         return Ctx()
 
 
 def _state(state, trim_shares=None, target=None, sold=None) -> dict:
     return {"state": state, "trim_shares": trim_shares, "target": target, "sold": sold}
+
+
+def settle_count(held, sold, pct) -> tuple:
+    """`(state, k, target)` for a fixed-percent trim of `held` shares after `sold` shares went:
+    base = held + sold, target = floor(base x pct / 100), k = floor(target - sold). k >= 1 is
+    REST (k whole shares left), else DONE (k 0). Callers guarantee sold >= 1, held > 0, pct > 0."""
+    target = math.floor((held + sold) * pct / 100.0)
+    k = int(math.floor(target - sold + _EPS))
+    if k >= 1:
+        return REST, k, target
+    return DONE, 0, target
 
 
 def net(ctx, ticker, held, pct) -> dict:
@@ -129,11 +174,8 @@ def net(ctx, ticker, held, pct) -> dict:
         h, p = _num(held), _num(pct)
         if s is None or s < 1 or h is None or h <= 0 or p is None or p <= 0:
             return _state(FRESH)      # nothing readable to net against / a sub-share sale
-        target = math.floor((h + s) * p / 100.0)
-        k = int(math.floor(target - s + _EPS))
-        if k >= 1:
-            return _state(REST, k, target, s)
-        return _state(DONE, 0, target, s)
+        state, k, target = settle_count(h, s, p)
+        return _state(state, k, target, s)
     except Exception:  # noqa: BLE001
         return _state(FRESH)
 
@@ -174,18 +216,55 @@ def lock_rest_text(t: str, k: int, s, pct: float, when: str) -> str:
 
 def lock_done_text(t: str, s, pct: float, when: str) -> str:
     """The sentence ending the profit-lock card's why when the sale covers the trim."""
+    since = _since(when)   # a C2 window phrase ends with what resets the trim
     if s is None:
         # the count is unread: the decision stands (the stop leg only), and the card says why
         # instead of claiming a confirmed cover
         now = " today" if when == risk_off_session.TODAY else ""
-        return (f"You sold {t} {when} (the share count couldn't be read): no further "
+        text = (f"You sold {t} {when} (the share count couldn't be read): no further "
                 f"profit-lock trim{now}; raise the stop on the rest.")
-    return (f"The {_sh(s)} of {t} you sold {when} {_plural(s, 'covers', 'cover')} "
+        return f"{text} {_COUNT_ASK} {_reset(t, KIND_PROFIT_LOCK)}" if since else text
+    text = (f"The {_sh(s)} of {t} you sold {when} {_plural(s, 'covers', 'cover')} "
             f"{_own(when)} {pct:.0f}% profit-lock trim: raise the stop on the rest.")
+    return f"{text} {_reset(t, KIND_PROFIT_LOCK)}" if since else text
 
 
-def _sentence(t: str, s, pct: float, when: str) -> str:
-    """One name's "no further trim" sentence, without the kind label."""
+# what ends a since-variant hold: a deterioration trim re-arms on a new high or a material add
+# (`exit_advisor` moves the peak anchor on the add); the profit-lock high-water restarts at any buy
+_RESET_DET = (f"A new high, or an add of {MATERIAL_ADD_RESET_THRESHOLD:.0f}% or more of the "
+              "position, resets this trim.")
+_RESET_LOCK = "A new high close or a buy of {t} resets this trim."
+# a logged trade's share count can't be edited in place, only deleted (📒 Trade Journal → 📋 Trade
+# History, app.py "🗑️ Delete selected trade(s)") and logged again
+_COUNT_ASK = ("Delete that sale under 📒 Trade Journal → 📋 Trade History and log it again with its "
+              "share count, and the app sizes the rest.")
+
+
+def _reset(t: str, kind) -> str:
+    return _RESET_LOCK.format(t=t) if kind == KIND_PROFIT_LOCK else _RESET_DET
+
+
+def _since(when) -> bool:
+    """A C2 window phrase ("since its Mon Dec 14 peak", "on Wed Dec 16"), not C1's today wording."""
+    return (isinstance(when, str)
+            and when not in (risk_off_session.TODAY, risk_off_session.SINCE_LAST_SESSION))
+
+
+def _sentence(t: str, s, pct: float, when: str, own=None, kind=None) -> str:
+    """One name's "no further trim" sentence, without the kind label. `own` is the entry's own
+    window phrase (C2); it wins over `when` (C1's per-build word) when set. `kind` picks the
+    since-variant's reset sentence."""
+    if own is not None:
+        when = own
+    if _since(when):
+        if s is None:
+            return (f"no further trim on {t}: you sold {t} {when} "
+                    f"(the share count couldn't be read). {_HOLD_TAIL} {_COUNT_ASK} "
+                    f"{_reset(t, kind)}")
+        return (f"no further trim on {t}: the {fmt_shares(s)} "
+                f"{_plural(s, 'share you sold', 'shares you sold')} {when} "
+                f"{_plural(s, 'covers', 'cover')} the {pct:.0f}% trim. {_HOLD_TAIL} "
+                f"{_reset(t, kind)}")
     if when != risk_off_session.TODAY:
         if s is None:
             return (f"no further trim on {t}: you sold {t} {when} "
@@ -227,7 +306,8 @@ def done_text(done, when: str = risk_off_session.TODAY, other_sale=()) -> "str |
             if t in seen:
                 continue
             seen.add(t)
-            sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when)
+            sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when, d.get("when"),
+                            d.get("kind"))
             sen = _stands(sen, t) if t in other else sen
             # each sentence after the first starts a new sentence, so it is capitalised
             parts.append(sen if not parts else sen[:1].upper() + sen[1:])
@@ -248,11 +328,38 @@ def hold_items(done, when: str = risk_off_session.TODAY, other_sale=()) -> list:
             if t in seen:
                 continue
             seen.add(t)
-            sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when)
+            sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when, d.get("when"),
+                            d.get("kind"))
             if t in other:
                 sen = _stands(sen, t)
-            out.append({"ticker": t, "kind": HOLD_KIND, "action": HOLD_ACTION,
+            held = _since(d.get("when"))
+            out.append({"ticker": t, "kind": HOLD_KIND,
+                        "action": HELD_ACTION if held else HOLD_ACTION,
                         "directive": f"{_LABEL.get(d.get('kind'), 'Trim')}: {sen}"})
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
+_TIER_KEYS = ("price", "dd_from_peak_pct", "pnl_pct", "below_ma_count", "rel_strength")
+
+
+def tier_rows(done) -> list:
+    """One row per DETERIORATION done / held name that carries a dict payload (`record(...,
+    payload=)`), first entry wins per ticker: {ticker, price, dd_from_peak_pct, pnl_pct,
+    below_ma_count, rel_strength}. The tier is the record (option (c)): a name whose trim is
+    covered or held still gets its exit_signals row. Profit-lock entries and entries without a
+    payload are skipped. Never raises ([] on error)."""
+    out: list = []
+    try:
+        seen = set()
+        for d in _valid(done, KIND_DETERIORATION):
+            p = d.get("payload")
+            t = d["ticker"]
+            if not isinstance(p, dict) or t in seen:
+                continue
+            seen.add(t)
+            out.append({"ticker": t, **{k: p.get(k) for k in _TIER_KEYS}})
     except Exception:  # noqa: BLE001
         return []
     return out

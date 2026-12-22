@@ -287,6 +287,27 @@ def _peak_close(close, window, peak_since):
     return float(close.tail(_peak_window_bars(window)).max())
 
 
+def _peak_session(close, window, peak_since):
+    """ISO date of the FIRST bar equal to `_peak_close`'s high-water mark (the session the peak was
+    first reached: an equal later close is not a new high, as `held_stop`'s idxmax), or None when
+    `_peak_close` is None or the index isn't datetime-like. Same bar selection as `_peak_close`
+    (FixedPctTrimRepeatsAfterLog C2 anchors its sale count here). Never raises."""
+    try:
+        if not isinstance(close.index, pd.DatetimeIndex):
+            return None
+        if peak_since is not None:
+            keep = [bool(pd.Timestamp(ix).date() >= peak_since) for ix in close.index]
+            sub = close[keep]
+        else:
+            sub = close.tail(_peak_window_bars(window))
+        if sub.empty:
+            return None
+        top = sub.max()
+        return pd.Timestamp(sub[sub == top].index[0]).date().isoformat()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _pct_return(close, lookback: int):
     """Simple return over `lookback` bars, or None if not enough history."""
     if close is None or len(close) <= lookback:
@@ -410,6 +431,7 @@ def assess_holding(
         "tier": tier,
         "dd_from_peak_pct": round(dd_from_peak_pct, 1),
         "peak": round(peak, 2),
+        "peak_session": _peak_session(close, window, peak_since),
         "price": round(float(price), 2),
         "atr_pct": round(atr_pct, 1),
         # None = relative strength couldn't be measured (benchmark unreadable, or the

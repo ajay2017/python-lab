@@ -259,6 +259,33 @@ def _watch_row(ticker, src) -> dict:
     }
 
 
+def covered_trim_payloads(brief) -> "list | None":
+    """The deterioration tier payloads of names whose fixed-percent trim is covered or held
+    (`Brief["fixed_trim_tier_rows"]`, FixedPctTrimRepeatsAfterLog C2 option (c): the tier is the
+    record, so a name with no TRIM card still gets its `exit_signals` row). The same six keys as
+    `watch_payloads`, ticker upper-cased, first wins per ticker, non-dict items skipped.
+    None = the key is missing or None (couldn't check); [] = checked, none. Never raises."""
+    try:
+        if not isinstance(brief, dict):
+            return None
+        rows = brief.get("fixed_trim_tier_rows")
+        if not isinstance(rows, list):
+            return None
+        out: list = []
+        seen: set = set()
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            key = _tk(r.get("ticker"))
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            out.append(_watch_row(key, r))
+        return out
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def watch_payloads(brief) -> list:
     """The deterioration WATCH payloads in a Brief, one per ticker, for the app's two WATCH
     capture loops (the `exit_signals` WATCH row and the judgment opinion).

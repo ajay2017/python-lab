@@ -121,6 +121,7 @@ from stock_analyzer import risk_off_pace
 from stock_analyzer import risk_off_pool
 from stock_analyzer import risk_off_session
 from stock_analyzer import fixed_trim_session   # FixedPctTrimRepeatsAfterLog C1: fixed-percent trims net against logged sales
+from stock_analyzer import fixed_trim_pace   # FixedPctTrimRepeatsAfterLog C2: the same trims count every sale since the name's last high
 from stock_analyzer import sold_today as sold_today_mod
 from stock_analyzer import sell_card_owner
 from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
@@ -920,7 +921,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 macro_unread: bool = False,
                 trades_unread: bool = False,
                 corr_gate_wired: bool = False,
-                risk_off_held: set | None = None) -> dict:
+                risk_off_held: set | None = None,
+                trim_held: "set | frozenset | None" = None) -> dict:
     """
     Build growth-oriented action list calibrated to today's market tone.
 
@@ -951,6 +953,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                          add either (`_act_blocked`, and an add's CARD pause labelled
                          `decision_bucket.RISK_OFF_HOLD_LABEL`). They do NOT join `sold_today`.
                          None (the default, not wired) changes nothing.
+    trim_held: FixedPctTrimRepeatsAfterLog C2. Tickers whose deterioration / profit-lock trim is
+                         held because sales since the name's last high cover it: no card today, but
+                         no new pick or add either (`_act_blocked`, and an add's CARD pause labelled
+                         `decision_bucket.TRIM_HOLD_LABEL`). They do NOT join `sold_today`. None /
+                         empty (the default) changes nothing.
     corr_gate_wired: entry-holds Batch A1 (CorrNoneProceeds, owner Q5 2026-11-29). True =
                          the caller built the G-26 / G-25 correlation maps (🏠 Home): a
                          ``pair_add_blocks`` or ``cluster_add_blocks`` of None then means
@@ -1121,6 +1128,10 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # or an add either. None (not wired, every caller before C2) changes nothing.
     if risk_off_held:
         _act_blocked |= {str(_h).upper() for _h in risk_off_held}
+    # FixedPctTrimRepeatsAfterLog C2: the same for a fixed-percent trim held by an earlier session's
+    # sale (no card today, no buy of the name either).
+    if trim_held:
+        _act_blocked |= {str(_h).upper() for _h in trim_held}
     _act_risk_flags: list[str] = []
     for _ai in (act_today or []):
         _action = str(_ai.get("action", ""))
@@ -1200,7 +1211,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # WATCH, or a sale today. A Review news WATCH is an ENTRY decision (below),
     # not a card block; the add card carries a note instead.
     _add_cards: dict = decision_bucket.add_blocking_cards(
-        act_today, review_list, sold_today, held=risk_off_held)
+        act_today, review_list, sold_today, held=risk_off_held, trim_held=trim_held)
     _review_news_watch: dict = decision_bucket.review_news_watch_by_ticker(review_list)
 
     _entry_memo: dict = {}
@@ -3672,13 +3683,21 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
         _det_n = _trim_sizing.fraction_trim_shares(d["shares"], DETERIORATION_TRIM_SUGGESTED_PCT)
         # FixedPctTrimRepeatsAfterLog C1: net the 25% against today's logged sales. DONE = no card
         # (a done entry on the Ctx), REST = the shares still left, UNREAD = as built + a rider.
-        _ft_net = (fixed_trim_session.net(fixed_trim, d["ticker"], d["shares"],
-                                          DETERIORATION_TRIM_SUGGESTED_PCT)
+        # C2: the same netting over every net sale since the name's last high (`peak_session`);
+        # with no pace wired it is C1 byte for byte.
+        _ft_net = (fixed_trim_pace.net(fixed_trim, d["ticker"], d["shares"],
+                                       DETERIORATION_TRIM_SUGGESTED_PCT, d.get("peak_session"),
+                                       fixed_trim_session.KIND_DETERIORATION)
                    if (fixed_trim is not None and not _is_exit) else None)
         _ft_state = _ft_net["state"] if _ft_net is not None else fixed_trim_session.FRESH
         if _ft_state in (fixed_trim_session.DONE, fixed_trim_session.DONE_UNKNOWN):
+            # `when` only when it isn't the build's C1 word, `payload` always (the tier is the
+            # record: a covered name still gets its exit_signals row and judgment opinion)
             fixed_trim.record(fixed_trim_session.KIND_DETERIORATION, d["ticker"],
-                              _ft_net["sold"], DETERIORATION_TRIM_SUGGESTED_PCT)
+                              _ft_net["sold"], DETERIORATION_TRIM_SUGGESTED_PCT,
+                              when=(_ft_net["when"] if _ft_net["when"] != fixed_trim.when
+                                    else None),
+                              payload=d)
             continue
         if _ft_state == fixed_trim_session.REST:
             _det_n = _ft_net["trim_shares"]
@@ -3775,16 +3794,26 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             **({"sell_also": _rider} if _rider is not None else {}),
         }
         if _ft_state == fixed_trim_session.REST:
-            # the rest of today's 25%: the same tail as the built directive, a new head
+            # the rest of the 25% (today's, or the window's since its last high): the same tail as
+            # the built directive, a new head
             _det_card["directive"] = fixed_trim_session.det_rest_directive(
                 str(d["ticker"]).upper(), _det_n, _ft_net["sold"], DETERIORATION_TRIM_SUGGESTED_PCT,
-                fixed_trim.when,
+                _ft_net["when"],
                 f"Down {d['dd_from_peak_pct']:.1f}% from its ${d['peak']:.2f} peak, below the "
                 f"{d['trend_ma']}-day trend, and lagging the market.")
+            fixed_trim.record_rest(d["ticker"], _det_n, fixed_trim_session.KIND_DETERIORATION)
         elif (_ft_state == fixed_trim_session.UNREAD and d["shares"] > 0 and _det_n >= 1):
-            _ft_rider = fixed_trim_session.unread_rider(str(d["ticker"]).upper(), fixed_trim.when)
+            _ft_rider = (_ft_net.get("rider")
+                         or fixed_trim_session.unread_rider(str(d["ticker"]).upper(),
+                                                            fixed_trim.when))
             _det_card["directive"] = f"{_det_card['directive']} {_ft_rider}"
             _det_card[fixed_trim_session.RIDER_KEY] = _ft_rider
+        if (_ft_net is not None and _ft_state in (fixed_trim_session.FRESH,
+                                                  fixed_trim_session.REST)
+                and _ft_net.get("rider")):
+            # a split that dropped earlier sales: the rider stays on the card (a fold keeps it)
+            _det_card["directive"] = f"{_det_card['directive']} {_ft_net['rider']}"
+            _det_card[fixed_trim_session.RIDER_KEY] = _ft_net["rider"]
         items.append(_det_card)
 
     # 2.55 — B1 fold: a conditional ("watch the close") stop whose name has a definite
@@ -4466,18 +4495,24 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             # FixedPctTrimRepeatsAfterLog C1: net the 25% against today's logged sales. DONE = the
             # stop leg only (the sale covers the trim), REST = the shares still left, UNREAD = as
             # built + a conditional rider.
-            _lk = (fixed_trim_session.net(fixed_trim, ticker, shares, STOP_PROFIT_LOCK_TRIM_PCT)
+            # C2: the same netting over every net sale since the high close ("Stop HW Session"),
+            # C1 byte for byte when no pace is wired.
+            _lk = (fixed_trim_pace.net(fixed_trim, ticker, shares, STOP_PROFIT_LOCK_TRIM_PCT,
+                                       row.get("Stop HW Session"),
+                                       fixed_trim_session.KIND_PROFIT_LOCK)
                    if fixed_trim is not None else None)
             _lk_state = _lk["state"] if _lk is not None else fixed_trim_session.FRESH
             _lk_t = ticker.upper()
             if _lk_state in (fixed_trim_session.DONE, fixed_trim_session.DONE_UNKNOWN):
+                # no payload: the profit-lock is not a deterioration tier
                 fixed_trim.record(fixed_trim_session.KIND_PROFIT_LOCK, ticker, _lk["sold"],
-                                  STOP_PROFIT_LOCK_TRIM_PCT)
+                                  STOP_PROFIT_LOCK_TRIM_PCT,
+                                  when=(_lk["when"] if _lk["when"] != fixed_trim.when else None))
                 action = {"type": "TIGHTEN_ONLY", "new_stop": new_stop}
                 why = (
                     f"Gap critical ({gap:.1f}%, within {POSITION_AT_RISK_GAP_PCT:g}%) and P&L "
                     f"+{pnl_pct:.1f}%. " + fixed_trim_session.lock_done_text(
-                        _lk_t, _lk["sold"], STOP_PROFIT_LOCK_TRIM_PCT, fixed_trim.when)
+                        _lk_t, _lk["sold"], STOP_PROFIT_LOCK_TRIM_PCT, _lk["when"])
                 )
             elif _lk_state == fixed_trim_session.REST:
                 _lk_k = _lk["trim_shares"]
@@ -4489,12 +4524,19 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                     "new_stop":     new_stop,
                 }
                 why = why + " " + fixed_trim_session.lock_rest_text(
-                    _lk_t, _lk_k, _lk["sold"], STOP_PROFIT_LOCK_TRIM_PCT, fixed_trim.when)
-                _ft_extra = {"_u6_lock_rest": _lk["sold"], "_u6_lock_rest_when": fixed_trim.when}
+                    _lk_t, _lk_k, _lk["sold"], STOP_PROFIT_LOCK_TRIM_PCT, _lk["when"])
+                _ft_extra = {"_u6_lock_rest": _lk["sold"], "_u6_lock_rest_when": _lk["when"]}
+                fixed_trim.record_rest(ticker, _lk_k, fixed_trim_session.KIND_PROFIT_LOCK)
             elif _lk_state == fixed_trim_session.UNREAD:
-                _lk_rider = fixed_trim_session.unread_rider(_lk_t, fixed_trim.when)
+                _lk_rider = (_lk.get("rider")
+                             or fixed_trim_session.unread_rider(_lk_t, fixed_trim.when))
                 why = f"{why} {_lk_rider}"
                 _ft_extra = {fixed_trim_session.RIDER_KEY: _lk_rider}
+            if (_lk is not None and _lk_state in (fixed_trim_session.FRESH,
+                                                  fixed_trim_session.REST) and _lk.get("rider")):
+                # a split that dropped earlier sales: the rider stays on the card (a fold keeps it)
+                why = f"{why} {_lk['rider']}"
+                _ft_extra = {**_ft_extra, fixed_trim_session.RIDER_KEY: _lk["rider"]}
         elif is_critical and lock_profits:
             # A profit-lock trim that floors to 0 shares (2026-10-23 rule: no
             # sub-share trim calls): tighten only, and say why without the
@@ -4924,8 +4966,11 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             # FixedPctTrimRepeatsAfterLog C1: the floor is the same 25%, netted against today's
             # logged sales. DONE drops it (the Sell card stands alone), REST sizes the shares
             # still left and carries the sale count so the fold text names the rest.
-            _fd_net = (fixed_trim_session.net(fixed_trim, _ft, _fd_sh,
-                                              DETERIORATION_TRIM_SUGGESTED_PCT)
+            # C2: counted since the name's last high (`peak_session`), C1 when no pace is wired.
+            _fd_net = (fixed_trim_pace.net(fixed_trim, _ft, _fd_sh,
+                                           DETERIORATION_TRIM_SUGGESTED_PCT,
+                                           _fd.get("peak_session"),
+                                           fixed_trim_session.KIND_DETERIORATION)
                        if fixed_trim is not None else None)
             _fd_state = _fd_net["state"] if _fd_net is not None else fixed_trim_session.FRESH
             if _fd_state in (fixed_trim_session.DONE, fixed_trim_session.DONE_UNKNOWN):
@@ -4946,7 +4991,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "from_weight": _fd.get("weight_pct"),
                 "target_weight": None,
                 "_fold_dd": _fd.get("dd_from_peak_pct"),
-                **({"_fold_rest_sold": _fd_net["sold"], "_fold_rest_when": fixed_trim.when}
+                **({"_fold_rest_sold": _fd_net["sold"], "_fold_rest_when": _fd_net["when"]}
                    if _fd_state == fixed_trim_session.REST else {}),
             }]
         items, _fold_payloads, _fold_riders = act_trim_fold.fold_with_riders(
@@ -5688,6 +5733,12 @@ def build_daily_briefing(
     # before the cards are built. A Ctx with no journal and no unread flag is not wired: the cards
     # come out exactly as before. Any failure while netting falls back to the unnetted cards.
     _ft = fixed_trim_session.read(trades_df, _trades_unread, today)
+    # C2: the journal's per-session flows (every sale since a name's last high count toward its
+    # fixed-percent trim). None = C1 only; with an earlier anchor that reads UNREAD plus the rider.
+    try:
+        _ft.pace = fixed_trim_pace.read(trades_df, today)
+    except Exception:   # noqa: BLE001
+        _ft.pace = None
     # One call site per builder (a loop of up to three attempts): the second attempt runs on the
     # fallback Ctx set below (a readable journal reads as unread: the cards carry the conditional
     # rider; the risk-off settle below still nets against the real sold map and computes its own
@@ -5721,7 +5772,8 @@ def build_daily_briefing(
             # fixed-percent cards come back unnetted WITH the conditional rider and no done names
             # (`unread`): a failed netting never reads as "nothing was sold". An unwired ctx
             # (`read` itself failed, or no journal at all) falls back to the unwired behaviour.
-            _ft = (fixed_trim_session.Ctx(sold=_ft.sold, unread=True, when=_ft.when, wired=True)
+            _ft = (fixed_trim_session.Ctx(sold=_ft.sold, unread=True, when=_ft.when, wired=True,
+                                          win_first=_ft.win_first)
                    if _ft_attempt == 1 and _ft.wired else fixed_trim_session.Ctx())
     # B2 C1 (NewsWatchStopAdvice): a news card beside the name's own 📍 stop card points at it.
     news_card_text.point_to_stop_card(act, review)
@@ -5796,9 +5848,13 @@ def build_daily_briefing(
     # session before (a weekend / holiday visit): union the done names into the sold set.
     if _ro_done:
         _sold_today = _sold_today | {str(d["ticker"]).upper() for d in _ro_done}
-    # The same for a fixed-percent trim today's sales cover (deterioration / profit-lock).
+    # The same for a fixed-percent trim today's sales cover (deterioration / profit-lock). A C2 entry
+    # (its own `when`: the sale was in an earlier session) does NOT join: it is held below instead
+    # (`_ft_held`, no add / pick, the "trim hold" label), never a "sold today".
     if _ft.done:
-        _sold_today = _sold_today | {str(d["ticker"]).upper() for d in _ft.done}
+        _sold_today = _sold_today | {str(d["ticker"]).upper() for d in _ft.done
+                                     if not d.get("when")}
+    _ft_held = sorted({str(d["ticker"]).upper() for d in _ft.done if d.get("when")})
     # Batch 1d (RiskOffEitherOr): the card is the trim only, so a name whose 25% is under one
     # whole share has no sale to propose and gets no card (no surface proposes a 0-share trim,
     # owner 2026-10-23). The drop is never silent: `risk_off_subshare` below names it. No
@@ -5912,7 +5968,8 @@ def build_daily_briefing(
                          scan_state=scan_state,
                          corr_gate_wired=corr_gate_wired,
                          risk_off_held=({str(_h["ticker"]).upper() for _h in _ro_held}
-                                        if _ro_held else None))
+                                        if _ro_held else None),
+                         trim_held=(frozenset(_ft_held) if _ft_held else None))
     # Entry-holds Batch A1: the S&P 500 trend hold, a final pass over the fully
     # evaluated Grow Today (never an early return, so there is something to ledger).
     # An add card has no price of its own: a held add takes its held row's Price, as the
@@ -5989,10 +6046,16 @@ def build_daily_briefing(
         _ft_text = fixed_trim_session.done_text(_ft_done, _ft.when, _ft_other)
         _ft_hold = fixed_trim_session.hold_items(_ft_done, _ft.when, _ft_other)
         _ft_tickers = fixed_trim_session.done_tickers(_ft, _ft_done)
+        # C2: the names held by an earlier session's sale, the deterioration tier rows of every
+        # done / held name (option (c): the tier is the record), and the cards sized to "k more"
+        _ft_held_out = sorted({d["ticker"] for d in _ft_done if d.get("when")})
+        _ft_tier_rows = fixed_trim_session.tier_rows(_ft_done)
+        _ft_rest = dict(_ft.rest)
     except Exception as _ft_l_e:   # noqa: BLE001
         _log.warning("fixed-percent trim done lines failed: %s: %s",
                      type(_ft_l_e).__name__, _ft_l_e)
         _ft_text, _ft_hold, _ft_tickers = None, [], None
+        _ft_held_out, _ft_tier_rows, _ft_rest = None, None, None
     _result = {"act_today": act, "review_list": review,
                "breach_alternates": _breach_alts,
                "grow_today": grow, "portfolio_tuneup": tuneup,
@@ -6030,6 +6093,19 @@ def build_daily_briefing(
                "fixed_trim_done": _ft_text,
                "fixed_trim_hold_items": _ft_hold,
                "fixed_trim_done_tickers": _ft_tickers,
+               # FixedPctTrimRepeatsAfterLog C2: the names whose trim an EARLIER session's sale
+               # holds (sorted; [] = none; None = the done lines above failed). They stay add- /
+               # pick-paused (`Act Today · trim hold`). Always present.
+               "fixed_trim_held_tickers": _ft_held_out,
+               # C2 option (c): one row per deterioration done / held name (price, dd_from_peak_pct,
+               # pnl_pct, below_ma_count, rel_strength), so a covered name still gets its
+               # exit_signals TRIM row and judgment opinion (`exit_signal_capture.
+               # covered_trim_payloads`). None = the done lines failed. Always present.
+               "fixed_trim_tier_rows": _ft_tier_rows,
+               # C2: {TICKER: k} for every deterioration / profit-lock card sized to "k more
+               # shares" this build, so the 09:45 email box can say how many are left. None = the
+               # done lines failed. Always present.
+               "fixed_trim_rest": _ft_rest,
                # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the

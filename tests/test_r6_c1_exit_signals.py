@@ -371,12 +371,14 @@ def test_app_exit_signals_capture_scrubs_both_loops_with_the_stale_as_of_set():
     cached_def = src[src.index("_es_cached = {"):][:300]
     assert 'get("stale_as_of") is not None' in cached_def
     calls = [m.start() for m in re.finditer(r"_exit_signal_capture\.scrub_for_saved_copy\(", src)]
-    assert len(calls) == 2
+    assert len(calls) == 3      # + FixedPct C2's covered-TRIM loop, between the two
     for pos in calls:
         seg = src[pos:pos + 900]
         assert "in _es_cached" in seg
-    # one for the Act-Today loop (signal_type from the item kind), one for WATCH
+    # one for the Act-Today loop (signal_type from the item kind), one for a covered / held TRIM
+    # (FixedPct C2 option (c)), one for WATCH
     assert '"signal_type":     _sig_type' in src[calls[0]:calls[0] + 400]
-    assert '"signal_type":     "WATCH"' in src[calls[1]:calls[1] + 400]
+    assert '"signal_type":     "TRIM"' in src[calls[1]:calls[1] + 400]
+    assert '"signal_type":     "WATCH"' in src[calls[2]:calls[2] + 400]
     # and both feed the one batch that is saved
-    assert src.count("_exit_signals_to_save.append(_exit_signal_capture.scrub_for_saved_copy(") == 2
+    assert src.count("_exit_signals_to_save.append(_exit_signal_capture.scrub_for_saved_copy(") == 3

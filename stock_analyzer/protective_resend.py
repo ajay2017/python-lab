@@ -426,7 +426,8 @@ def box_rechecked(payload) -> bool:
 def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
                    margin_pct: float = STOP_RECOVERY_MARGIN_PCT,
                    breached_today=None, gaps=None,
-                   timings=None) -> tuple[list[dict], bool]:
+                   timings=None, trim_settled=None,
+                   trim_rest=None) -> tuple[list[dict], bool]:
     """(items, check_unavailable) for the 09:45 "handle exits first" box.
 
     The box is (a) today's hard protective alerts at THIS run's prices, a stop breach
@@ -457,15 +458,34 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
     LEG no longer discards the stop breaches that computed fine (ProtectiveEmailTidy 2):
     they stay, and the saved rows fill in the rest. Only a total engine failure falls
     back to the saved EXIT / TRIM rows alone (what the box listed before). `exit_rows`
-    are `exit_signals` records (any tier)."""
+    are `exit_signals` records (any tier).
+
+    `trim_settled` (FixedPctTrimRepeatsAfterLog C2): the tickers whose fixed-percent deterioration
+    trim is already covered or held (a set / frozenset / list). A saved `exit_rows` item whose
+    `signal_type` is "TRIM" and whose upper-cased ticker is in it is dropped, so the box doesn't
+    list a trim the Brief has settled. EXIT rows, stop-breach items and RISK-OFF TRIM items are
+    never dropped. None (or anything else) leaves the box exactly as before.
+
+    `trim_rest` (C2): {TICKER: k} for the names whose trim the Brief sized to "k more shares" (a
+    part-followed trim). A saved TRIM item for such a name carries `trim_rest` = k, which the email
+    renders as "TRIM k more"; its `signal_type` stays "TRIM" (the fingerprint and the subject read
+    it). None (or anything else) adds no field."""
+    _settled = (frozenset(str(x).strip().upper() for x in trim_settled if x is not None)
+                if isinstance(trim_settled, (set, frozenset, list, tuple)) else frozenset())
     engine_down = (not isinstance(protective_payload, dict)
                    or protective_payload.get("reason") in _UNREAD_REASONS)
     leg_failed = (not engine_down) and bool(
         protective_payload.get("deterioration_error") or protective_payload.get("risk_off_error"))
     partial_book = (not engine_down) and _coverage_incomplete(protective_payload)
+    _rest = ({str(k).strip().upper(): v for k, v in trim_rest.items()
+              if isinstance(v, int) and not isinstance(v, bool) and v >= 1}
+             if isinstance(trim_rest, dict) else {})
     rows = []
     for r in (exit_rows or []):
         if isinstance(r, dict) and r.get("ticker"):
+            if (_settled and r.get("signal_type") == _TRIM_LABEL
+                    and str(r.get("ticker")).strip().upper() in _settled):
+                continue
             rows.append(r)
     items: list[dict] = []
     seen: set[str] = set()
@@ -518,7 +538,9 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
             if st in ("EXIT", _TRIM_LABEL) and t not in seen:
                 items.append({"ticker": t, "kind": str(st).lower(), "signal_type": st,
                               "pnl_pct": r.get("pnl_pct"),
-                              "dd_from_peak_pct": r.get("dd_from_peak_pct")})
+                              "dd_from_peak_pct": r.get("dd_from_peak_pct"),
+                              **({"trim_rest": _rest[t]}
+                                 if st == _TRIM_LABEL and t in _rest else {})})
                 seen.add(t)
     else:
         for r in rows:
@@ -527,5 +549,7 @@ def exit_box_items(protective_payload, exit_rows, exit_rows_failed: bool, *,
                 items.append({"ticker": t, "kind": str(r.get("signal_type")).lower(),
                               "signal_type": r.get("signal_type"),
                               "pnl_pct": r.get("pnl_pct"),
-                              "dd_from_peak_pct": r.get("dd_from_peak_pct")})
+                              "dd_from_peak_pct": r.get("dd_from_peak_pct"),
+                              **({"trim_rest": _rest[t]}
+                                 if r.get("signal_type") == _TRIM_LABEL and t in _rest else {})})
     return items, bool(engine_down or leg_failed or partial_book or exit_rows_failed)

@@ -52,10 +52,12 @@ def test_act_today_captions_the_fixed_trim_done_line_beside_the_risk_off_one():
     assert _APP_SRC.count('_get_or_offline(_daily_brief, "risk_off_done")') == 1
 
 
-def test_schema_version_is_77_and_keeps_this_row_as_was_76():
-    # A4 C3b-1 bumped 76 -> 77 and put its own reason first; this row's is now the "was 76:" link.
+def test_schema_version_is_78_and_keeps_this_row_as_was_76():
+    # FixedPct C2 bumped 77 -> 78 and put its own reason first (A4 C3b-1 is the "was 77:" link);
+    # this row's is the "was 76:" link.
     line = _schema_line()
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 77  # bumped: A4 C3b-1: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 78  # bumped: FixedPct C2, fixed trims count sales since the last high")
+    assert "; was 77: A4 C3b-1: " in line
     assert "; was 76: FixedPctTrimRepeatsAfterLog C1: " in line
     reason = line.split("; was 76: ")[1].split("; was 75:")[0]
     assert ";" not in reason                                      # one reason, no inner semicolon
@@ -77,8 +79,11 @@ def test_user_guide_states_the_fixed_trim_netting_and_quotes_the_real_line():
             "(since 2026-12-22): after you log a sale, each shows only what is left of "
             "today's trim; once today's sales cover it, the deterioration card goes and a "
             "\"✂️ Deterioration trim: no further trim on X today: …\" line says why, and the "
-            "profit-lock card keeps only its stop raise (on a later session each sizes a fresh "
-            "trim of what you then hold).") in _APP_SRC
+            "profit-lock card keeps only its stop raise (on a later session each counts the "
+            "sales you logged since the name's last high, since 2026-12-22: ") in _APP_SRC
+    # FixedPct C2: the sentence names the re-arm size from the constant, never a literal
+    assert "a buy of {MATERIAL_ADD_RESET_THRESHOLD}% or more of the position re-arms it" in _APP_SRC
+    assert "on a later session each sizes a fresh trim of what you then hold" not in _APP_SRC
     # Opus C1b round: holding a trim across sessions is risk-off only (C2) until FixedPct C2, so
     # the cross-session sentence after this one must name the risk-off trim.
     assert "On later sessions (since 2026-12-22) a risk-off trim you finished" in _APP_SRC

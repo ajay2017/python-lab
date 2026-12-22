@@ -1152,9 +1152,13 @@ def test_app_memo_signature_ends_with_the_pace_term():
     j = _APP_SRC.index('_synth_cache = st.session_state.get("_home_synth_cache")', i)
     seg = _APP_SRC[i:j]
     assert "risk_off_pace.pace_memo_term(_brief_trades, _ro_signals, _regime_eff[\"spy\"]" in seg
-    # the pace term is the tuple's last element: its call closes, then the tuple closes
+    # the risk-off pace term's call closes with `,` (FixedPct C2 appended its own term after it)
     assert re.search(r"pace_memo_term\(_brief_trades, _ro_signals, _regime_eff\[\"spy\"\],\s*"
-                     r"_sig_now\.date\(\)\),\s*\)\s*\n", seg)
+                     r"_sig_now\.date\(\)\),\s*", seg)
+    # FixedPct C2: the fixed-trim pace term follows it and is the tuple's last element
+    assert "fixed_trim_pace.memo_term(" in seg
+    assert seg.index("risk_off_pace.pace_memo_term(") < seg.index("fixed_trim_pace.memo_term(")
+    assert re.search(r"fixed_trim_pace\.memo_term\(.*?_sig_now\.date\(\)\),\s*\)\s*\n", seg, re.S)
     assert "risk_off_session.memo_term(" in seg and seg.index("risk_off_session.memo_term(") < seg.index(
         "risk_off_pace.pace_memo_term(")
 

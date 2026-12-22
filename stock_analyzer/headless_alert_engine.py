@@ -1554,9 +1554,28 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     # (never F-255's reconciled net: a post-sync logged BUY would be subtracted
     # twice) plus the Robinhood frame.
     budget_inputs = _f255_eff["budget_inputs"]
+    # FixedPctTrimRepeatsAfterLog C2 (the 09:45 email box): what this Brief's fixed-percent trims
+    # settled, so the box drops a TRIM row for a name whose trim is covered or held, says how many
+    # shares are left on a part-followed one, and prints the done / held line. None = couldn't read
+    # (the box stays as saved: never drops a row on a failed read).
+    fixed_trim = None
+    try:
+        _ft_rows = brief.get("fixed_trim_tier_rows")
+        _ft_rest = brief.get("fixed_trim_rest")
+        _ft_text = brief.get("fixed_trim_done")
+        if isinstance(_ft_rows, list):
+            fixed_trim = {
+                "settled": sorted({str(r.get("ticker")).upper() for r in _ft_rows
+                                   if isinstance(r, dict) and r.get("ticker")}),
+                "rest": dict(_ft_rest) if isinstance(_ft_rest, dict) else None,
+                "text": _ft_text if isinstance(_ft_text, str) and _ft_text else None,
+            }
+    except Exception:
+        fixed_trim = None
     return {"picks": grow.get("new_picks", []) or [], "built_at": built_at,
             "errors": errors, "diag": diag, "book_drift": book_drift,
             "macro_coverage": macro_coverage,
+            "fixed_trim": fixed_trim,
             # Daily new-position budget basis inputs (see run_daily_budget).
             "budget_inputs": budget_inputs,
             # One log line for the net-capital check (the cron logs it).

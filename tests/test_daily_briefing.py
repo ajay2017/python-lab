@@ -538,6 +538,9 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "exit_sighting_inputs",   # R6 C2: None here (no now_et passed)
         "fixed_trim_done", "fixed_trim_hold_items",   # FixedPctTrimRepeatsAfterLog C1: None / []
         "fixed_trim_done_tickers",   # FixedPctTrimRepeatsAfterLog C1: None = not wired / unread
+        "fixed_trim_held_tickers",   # FixedPctTrimRepeatsAfterLog C2: [] = none held by an earlier sale
+        "fixed_trim_tier_rows",      # C2 option (c): [] = no deterioration name done / held
+        "fixed_trim_rest",           # C2: {} = no card sized to "k more shares"
     }
     assert brief["risk_off_unranked"] is None         # not armed, nobody unranked (3C C5)
     assert brief["risk_off_subshare"] is None         # nobody dropped for a sub-share trim (batch 1d)

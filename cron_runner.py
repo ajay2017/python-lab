@@ -3534,9 +3534,18 @@ def _run_scan(now_et, force: bool) -> int:
         # book row, so a watch-the-close stop is labelled as one, not "STOP BREACHED".
         _bx_timings = _protective_resend.book_timings(
             _scan_ctx.get("port_df") if isinstance(_scan_ctx, dict) else None, now_et)
+        # FixedPctTrimRepeatsAfterLog C2: what this run's Brief settled for the fixed-percent trims.
+        # A saved TRIM row for a covered / held name leaves the box (never EXIT, stop or RISK-OFF
+        # items), a part-followed trim says how many shares are left, and the Brief's own line
+        # prints once under the box. None (the Brief couldn't be read) leaves the box as saved.
+        _bx_ft = payload.get("fixed_trim") if isinstance(payload, dict) else None
+        _bx_ft = _bx_ft if isinstance(_bx_ft, dict) else {}
+        _bx_settled = _bx_ft.get("settled")
         exit_alerts, exit_check_unavailable = _protective_resend.exit_box_items(
             _box_payload, exit_alerts, exit_check_unavailable,
-            breached_today=_bx_breached, gaps=_bx_gaps, timings=_bx_timings)
+            breached_today=_bx_breached, gaps=_bx_gaps, timings=_bx_timings,
+            trim_settled=(set(_bx_settled) if isinstance(_bx_settled, (list, tuple, set)) else None),
+            trim_rest=(_bx_ft.get("rest") if isinstance(_bx_ft.get("rest"), dict) else None))
         if _bx_state is None:
             _log("exit box: today's open-breach row (alert_state 10) could not be read — "
                  "an 08:00 breach inside the recovery band may be missing; disclosing it.")
@@ -3589,6 +3598,10 @@ def _run_scan(now_et, force: bool) -> int:
                 _unpriced_kw["book_unpriced_line"] = _book_unpriced
             if _box_rechecked:
                 _unpriced_kw["exits_rechecked"] = True
+            # C2: the Brief's "no further trim" line (a followed / held fixed-percent trim);
+            # forwarded ONLY when there is one, so every other run renders exactly as before.
+            if isinstance(_bx_ft.get("text"), str) and _bx_ft.get("text"):
+                _unpriced_kw["exit_note"] = _bx_ft["text"]
             # A box that lists exits but couldn't vouch for the whole check says so.
             if exit_alerts and exit_check_unavailable:
                 _unpriced_kw["exits_partial"] = True

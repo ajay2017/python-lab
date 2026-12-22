@@ -1967,6 +1967,10 @@ _GATE_FILES = {
     # decision"; fails closed when a trim is due but Act Today has none). A wrong call says "no
     # trim" about a name the size rule trims, or hides a due trim.
     "stock_analyzer/single_name_decision.py",
+    # FixedPctTrimRepeatsAfterLog C2 (2026-12-22): nets the deterioration and stop profit-lock trims
+    # against the shares sold since the name's last high (earlier buys floor the count, an unreadable
+    # count holds with a line). A wrong count proposes a trim already followed, or hides one still owed.
+    "stock_analyzer/fixed_trim_pace.py",
 }
 
 

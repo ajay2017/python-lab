@@ -731,6 +731,11 @@ def build_portfolio_df(
         _ls = _hs.get("last_session") if _auto is not None else None
         _last_session = (_ls.isoformat() if hasattr(_ls, "isoformat")
                          else (None if _ls is None else str(_ls)))
+        # FixedPctTrimRepeatsAfterLog C2: the session of the held stop's high-water close (the
+        # profit-lock trim's anchor), ISO like "Stop Last Session"; None when there is none.
+        _hws = _hs.get("hw_session")
+        _hw_session = (_hws.isoformat() if hasattr(_hws, "isoformat")
+                       else (None if _hws is None else str(_hws)))
 
         rows.append({
             "Ticker": ticker,
@@ -778,6 +783,7 @@ def build_portfolio_df(
             "Stop Ratchet": _hc.get("ratchet"),
             "Stop ATR": _hs.get("atr_last"),
             "Stop HW Close": _hs.get("hw_close"),
+            "Stop HW Session": _hw_session,
             "Manual Stop Set At": (_ms or {}).get("set_at") if _ms else None,
             "Gap to Stop (%)": gap_to_stop,
             "Signal": _signal,

@@ -862,7 +862,10 @@ def test_synth_schema_version_is_bumped_for_report_day_ahead():
     # 71 -> 72 by ClusterWeightUncapped C4b, 72 -> 73 by RiskOffRepeatsAfterLog C1, 73 -> 74 by RiskOffCompoundsAcrossSessions C2, 74 -> 75 by A4 C2, 75 -> 76 by FixedPctTrimRepeatsAfterLog C1; C4b's entry
     # is now "was 72:", C2a's "was 71:", batch 1d's "was 70:"
     # 76 -> 77 by A4 C3b-1; FixedPctTrimRepeatsAfterLog C1's entry is now "was 76:"
-    assert m and int(m.group(1)) == 77 and m.group(2) == "A4 C3b-1"
+    # 77 -> 78 by FixedPct C2; A4 C3b-1's entry is now "was 77:"
+    assert m and int(m.group(1)) == 78
+    assert m.group(2) == "FixedPct C2, fixed trims count sales since the last high"
+    assert "was 77: A4 C3b-1: " in src
     assert "was 76: FixedPctTrimRepeatsAfterLog C1: " in src
     assert "was 75: A4 C2: " in src
     assert "was 74: RiskOffCompoundsAcrossSessions C2: " in src

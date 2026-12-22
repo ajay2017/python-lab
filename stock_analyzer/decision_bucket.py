@@ -443,6 +443,7 @@ def _probe_item(item: dict, source: str) -> dict:
 
 
 RISK_OFF_HOLD_LABEL = "Act Today · risk-off hold"   # a name whose next risk-off trim is held (C2)
+TRIM_HOLD_LABEL = "Act Today · trim hold"           # a name whose fixed-percent trim is held (FixedPct C2)
 
 
 def add_blocking_cards(
@@ -450,6 +451,7 @@ def add_blocking_cards(
     review_list: list | None,
     sold_today: set | None = None,
     held: "set | list | tuple | None" = None,
+    trim_held: "set | list | tuple | None" = None,
 ) -> dict[str, str]:
     """`{TICKER: label}` for every held name whose add-to-winner is paused by a
     card in today's Brief (or a sale today) -- the CARD half of the add gate.
@@ -461,8 +463,11 @@ def add_blocking_cards(
     First card per ticker wins (Act Today before Review); a sold-today ticker
     with no card gets "sold today". `held` (RiskOffCompoundsAcrossSessions C2): names whose next
     risk-off trim is held across sessions (no card, but the name stays add-paused); one with no
-    card and no sale today gets `RISK_OFF_HOLD_LABEL`. None (the default) changes nothing.
-    Pure; safe on None/empty.
+    card and no sale today gets `RISK_OFF_HOLD_LABEL`. `trim_held` (FixedPctTrimRepeatsAfterLog C2):
+    names whose deterioration / profit-lock trim is held because sales since the name's last high
+    already cover it (no card, the name stays add-paused); one with no card, no sale today and no
+    risk-off hold gets `TRIM_HOLD_LABEL`. None (the default) changes nothing. Pure; safe on
+    None/empty.
     """
     out: dict[str, str] = {}
     # A critical-news card never outranks a reduce card for the label: Home
@@ -492,6 +497,10 @@ def add_blocking_cards(
         t = str(h).upper()
         if t and t not in out:
             out[t] = RISK_OFF_HOLD_LABEL
+    for h in (trim_held or ()):
+        t = str(h).upper()
+        if t and t not in out:
+            out[t] = TRIM_HOLD_LABEL
     return out
 
 
