@@ -1939,6 +1939,11 @@ _GATE_FILES = {
     # act_sells_subject / no_trim) and the margin-call line; a wrong call proposes a beta sale
     # beside Act Today, or reads a failed check as "no trim".
     "stock_analyzer/tuneup_decision.py",
+    # RiskOffCompoundsAcrossSessions C2 (2026-12-22, docs/plans/risk-off-repeats.md): paces the
+    # risk-off trim across sessions (a covered trim is held until SPY is 5% below the close of the
+    # day it began, a part-followed trim carries its remainder); a wrong call re-proposes a trim
+    # already sold, or holds a trim still owed.
+    "stock_analyzer/risk_off_pace.py",
 }
 
 

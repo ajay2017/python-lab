@@ -287,7 +287,7 @@ def test_home_captions_the_subshare_line_beside_the_unranked_one_and_the_schema_
     line = next(ln for ln in _APP.splitlines() if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
     # 70 -> 71 by ClusterWeightUncapped C2a, 71 -> 72 by C4b, 72 -> 73 by RiskOffRepeatsAfterLog C1:
     # batch 1d's entry is now the "was 70" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 73  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 74  # bumped: ")
     assert "; was 70: batch 1d: " in line
     assert "risk_off_subshare" in line.split("; was 70:")[1].split("; was 69:")[0]
     assert "; was 69: ReportDayAhead" in line

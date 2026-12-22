@@ -308,7 +308,7 @@ def test_synth_schema_version_is_73_and_keeps_the_c4b_note_as_was_72():
     # 72 -> 73 by RiskOffRepeatsAfterLog C1: the C4b note is now the "was 72" link.
     _, src = _app()
     line = next(ln for ln in src.splitlines() if ln.lstrip().startswith("_SYNTH_SCHEMA_VER = "))
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 73  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 74  # bumped: ")
     assert ("; was 72: ClusterWeightUncapped C4b: trend-held Grow Today cards "
             "carry group_also_held") in line
     assert "; was 71: ClusterWeightUncapped C2a: " in line

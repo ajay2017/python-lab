@@ -98,3 +98,53 @@ def shares_sold_between(trades_df, first: date, last: date) -> "dict[str, float 
         return out
     except Exception:
         return None
+
+
+def net_shares_sold_between(trades_df, first: date, last: date) -> "dict[str, float | None] | None":
+    """Net shares SOLD per ticker on the ET trading days `first`..`last` inclusive: the SELLs
+    `shares_sold_between` counts, less the BUYs of the same ticker in the same window (RiskOffRepeats
+    carry-the-rest, owner 2026-12-22: sell 5 / buy 2 = sold 3; a same-day buy-back is no sale).
+
+    Same three states as `shares_sold_between`. Per ticker with a SELL in the window:
+      None   an unknown SELL count (it wins, as there);
+      0.0    a BUY count that can't be read (a buy of unknown size might offset the whole sale:
+             nothing is counted as sold), or BUYs that cover the SELLs (never negative);
+      n > 0  SELLs less BUYs.
+    A ticker with BUYs only is absent."""
+    sold = shares_sold_between(trades_df, first, last)
+    if not sold:
+        return sold
+    try:
+        _, traded_date = _et_trade_dates(trades_df)
+        mask = ((trades_df["action"].astype(str).str.upper() == "BUY")
+                & (traded_date >= first) & (traded_date <= last))
+        rows = trades_df.loc[mask]
+        shares = (pd.to_numeric(rows["shares"], errors="coerce")
+                  if "shares" in rows.columns else None)
+        bought: "dict[str, float | None]" = {}
+        for i, t in enumerate(rows["ticker"]):
+            if pd.isna(t) or not str(t).strip():
+                continue
+            key = str(t).strip().upper()
+            n = None
+            if shares is not None:
+                v = shares.iloc[i]
+                if pd.notna(v) and float(v) > 0:
+                    n = float(v)
+            if n is None:
+                bought[key] = None
+            elif key not in bought:
+                bought[key] = n
+            elif bought[key] is not None:
+                bought[key] = bought[key] + n
+        out: "dict[str, float | None]" = {}
+        for key, s in sold.items():
+            if s is None:
+                out[key] = None
+            elif key in bought:
+                out[key] = 0.0 if bought[key] is None else max(0.0, s - bought[key])
+            else:
+                out[key] = s
+        return out
+    except Exception:
+        return None

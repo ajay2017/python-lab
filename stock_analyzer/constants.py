@@ -742,6 +742,12 @@ RISK_OFF_TRIM_TOP_N     = 3      # act on the top-N beta contributors (β × wei
 MACRO_LEGACY_TLT_RET_PCT = 3.0   # |TLT 3mo return| beyond this = rising/falling rates signal
 MACRO_LEGACY_SPY_RET_PCT = 5.0   # |SPY 3mo return| beyond this = bull/bear trend signal
 RISK_OFF_TRIM_PCT       = 25.0   # suggested modest reduction per named position (the risk-off card is the trim only).
+# RiskOffCompoundsAcrossSessions (C2, docs/plans/risk-off-repeats.md; owner 2026-12-22 Q2 = b): after
+# a name's risk-off trim is sold on session S, the next risk-off trim of that name is proposed only
+# when SPY's latest close is at or below S's close x (100 - this) / 100, or more than
+# RISK_OFF_RETRIM_MAX_SESSIONS sessions after S. A 200-day reclaim never ends the hold (E3).
+RISK_OFF_RETRIM_SPY_DROP_PCT = 5.0    # S&P 500 (SPY) further fall, in % below the sale session's close, that re-opens the risk-off trim of a name already trimmed
+RISK_OFF_RETRIM_MAX_SESSIONS = 40     # NYSE sessions after the sale session after which the hold on a name's next risk-off trim ends whatever the S&P 500 did
 
 # ── Market and sector trend (docs/plans/market-sector-trend.md) ──
 # Labels the S&P 500, the Nasdaq and every sector fund Rising / Weakening /

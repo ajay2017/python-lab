@@ -1301,11 +1301,12 @@ def _run_premarket(now_et, force: bool) -> int:
     if isinstance(_ro_subshare, str) and _ro_subshare:
         _log("RISK-OFF NO TRIM (under one share): " + _ro_subshare)
         _footer_lines.append("🛡️ " + _ro_subshare)
-    # RiskOffRepeatsAfterLog C1: a name whose risk-off trim today's logged sales already cover.
-    # Disclosure only, like the line above: never a failure, never a reason to send.
+    # RiskOffRepeatsAfterLog C1 / C2: a name whose risk-off trim today's logged sales already cover,
+    # or whose next trim is held across sessions (`risk_off_pace`). Disclosure only, like the line
+    # above: never a failure, never a reason to send.
     _ro_done = payload.get("risk_off_done")
     if isinstance(_ro_done, str) and _ro_done:
-        _log("RISK-OFF NO FURTHER TRIM (sold today): " + _ro_done)
+        _log("RISK-OFF NO FURTHER TRIM: " + _ro_done)
         _footer_lines.append("🛡️ " + _ro_done)
     # The stale-bar note rides the footer only where it matters: a de-risk disclosure above, or
     # a risk-off trim in this run's alerts (a calm book with a stale bar says nothing).

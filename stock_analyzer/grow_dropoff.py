@@ -248,9 +248,10 @@ def derive_dropoffs(
         if reduce_calls is not None and _t in reduce_calls:
             _reason_code   = "reduce_call"
             # RiskOffRepeatsAfterLog C1b: a name whose risk-off trim today's sales already cover
-            # still pauses the add, but no sell call is active on it.
+            # still pauses the add, but no sell call is active on it (C2: or its next trim is held
+            # across sessions: the same hold entry kind, one text true for both).
             _reason_text   = (
-                f"today's risk-off trim on {_t} is done, so there is no add today"
+                f"the risk-off trim on {_t} is done and the rest is held, so there is no add today"
                 if risk_off_session.is_hold_item(reduce_calls.get(_t))
                 else f"a Reduce/Exit call is now active on {_t}")
             _has_confident = True

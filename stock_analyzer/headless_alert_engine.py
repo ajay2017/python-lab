@@ -32,6 +32,7 @@ from stock_analyzer import exit_advisor
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import risk_off_check as _risk_off_check
 from stock_analyzer import risk_off_pool as _risk_off_pool
+from stock_analyzer import risk_off_pace as _risk_off_pace
 from stock_analyzer import risk_off_session as _risk_off_session
 from stock_analyzer import sold_today as _sold_today_mod
 from stock_analyzer import protective_coverage
@@ -496,9 +497,20 @@ def _build_context(today: date) -> dict:
     except Exception:
         fragility = None
 
+    # RiskOffCompoundsAcrossSessions C2: the exit_signals RISK_OFF rows `risk_off_pace` anchors a
+    # name's earlier trim on. None = couldn't read (the paced cards then keep a rider, the Brief
+    # builds in "unread" mode); a frame, empty or not, = read. Read once per context.
+    try:
+        risk_off_signals = db.load_exit_signals_or_none(
+            days_back=_risk_off_pace.signals_lookback_days(today))
+    except Exception:
+        risk_off_signals = None
+
     return {"ok": True, "errors": errors, "port_df": port_df, "held_data": held_data,
             "fragility": fragility, "spy_6mo": spy_6mo, "spy_1y": spy_1y, "vix": vix,
             "benchmark_stale": benchmark_stale,
+            "risk_off_signals": risk_off_signals,
+            "risk_off_signals_read": risk_off_signals is not None,
             # Additive (R5 C4): tickers with an unaccounted split, decided once here and
             # read by compute_protective_alerts AND compute_morning_picks.
             "split_flagged": split_flagged,
@@ -856,13 +868,35 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         risk_off = []
         risk_off_error = str(e)
         errors.append(f"assess_risk_off_derisk failed: {e}")
+    # RiskOffCompoundsAcrossSessions C2: the same pace Home makes, BEFORE C1's netting: a name whose
+    # risk-off trim was sold on an earlier session gets no card until SPY is 5% below that
+    # session's close (or 40 sessions pass). Runs only when the ctx carries the exit_signals read
+    # (`_build_context` sets it; a ctx built by hand without it keeps the old behaviour). A held
+    # name writes no RISK_OFF row (it is not in `risk_off`). Failure keeps every card.
+    _ro_held: list = []
+    _ro_held_tickers = None   # None = not wired, or an input couldn't be read
+    if "risk_off_signals" in ctx:
+        try:
+            _ro_sig = ctx.get("risk_off_signals")
+            risk_off, _ro_held, _ro_checked = _risk_off_pace.pace(
+                risk_off, trades_df=ctx.get("trades_df"),
+                journal_unread=(ctx.get("trades_read") is False),
+                signals_df=_ro_sig,
+                signals_unread=(ctx.get("risk_off_signals_read") is False or _ro_sig is None),
+                spy_df=spy_1y, today=today)
+            if _ro_checked:
+                _ro_held_tickers = sorted(h["ticker"] for h in _ro_held)
+        except Exception as _ro_pace_e:   # noqa: BLE001 - fail-safe: keep every card
+            _ro_held = []
+            _ro_held_tickers = None
+            errors.append(f"risk-off pace failed: {type(_ro_pace_e).__name__}")
     # RiskOffRepeatsAfterLog C1: the same netting Home makes, before the sub-share drop: a trim
     # already followed (a logged SELL in today's sale window) is not proposed again. A ctx with no
     # journal key and no `trades_read` flag keeps the old behaviour. Failure keeps every card.
     _ro_done: list = []
     try:
         _ro_first, _ro_last = _risk_off_session.sale_window(today)
-        _ro_sold = _sold_today_mod.shares_sold_between(ctx.get("trades_df"), _ro_first, _ro_last)
+        _ro_sold = _sold_today_mod.net_shares_sold_between(ctx.get("trades_df"), _ro_first, _ro_last)
         # A journal that was passed but can't be parsed (`_ro_sold` None) is unread too.
         _ro_unread = (ctx.get("trades_read") is False
                       or (ctx.get("trades_df") is not None and _ro_sold is None))
@@ -870,6 +904,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             risk_off, _ro_sold, unread=_ro_unread, when=_risk_off_session.when_word(today))
         if _ro_settled != risk_off:   # nothing to net: keep the caller's own list and dicts
             risk_off = _ro_settled
+        # C2: re-append a pace rider that settle's remainder clause replaced (see keep_riders)
+        _ro_kept = _risk_off_pace.keep_riders(risk_off)
+        if _ro_kept != risk_off:      # a rider was re-appended: otherwise keep the caller's list
+            risk_off = _ro_kept
     except Exception as _ro_sess_e:   # noqa: BLE001 - fail-safe: keep every card
         _ro_done = []
         errors.append(f"risk-off session settle failed: {type(_ro_sess_e).__name__}")
@@ -985,6 +1023,14 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
             exit_sighting_inputs = None
             errors.append(f"exit sighting inputs failed: {type(_es_e).__name__}")
 
+    # One voice per name (see `risk_off_pace.settle_lines`): a done / held name with another sale
+    # among this email's alerts says that sale stands, not "Hold the rest".
+    _ro_done_text, _ = _risk_off_pace.settle_lines(
+        _ro_done, _ro_held,
+        _risk_off_pace.names_with_other_sale(
+            alerts, [], [d["ticker"] for d in _ro_done] + [h["ticker"] for h in _ro_held]),
+        when=_risk_off_session.when_word(today))
+
     return {
         "alerts": alerts, "built_at": built_at, "errors": errors,
         "risk_off_unchecked": risk_off_unchecked,
@@ -995,8 +1041,11 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         # Additive (RiskOffRepeatsAfterLog C1): the "no further trim today" line for names
         # today's logged sales already cover, or None. Always present; the premarket footer
         # prints it, disclosure only.
-        "risk_off_done": _risk_off_session.done_text(
-            _ro_done, when=_risk_off_session.when_word(today)),
+        "risk_off_done": _ro_done_text,
+        # Additive (RiskOffCompoundsAcrossSessions C2): the names whose next risk-off trim is held
+        # across sessions (sorted; [] = checked, none; None = not wired / couldn't be read). The
+        # held line rides `risk_off_done` above; a held name writes no RISK_OFF row.
+        "risk_off_held_tickers": _ro_held_tickers,
         # Additive (R6 C2): see `exit_sighting_inputs` above; None = not captured this run.
         "exit_sighting_inputs": exit_sighting_inputs,
         # Additive (sell-cards Batch 3): Robinhood-only positions ([] = checked, none;
@@ -1380,6 +1429,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             # key (tests, older callers) is not flagged.
             trades_df=ctx.get("trades_df"),
             trades_unread=(ctx.get("trades_read") is False),
+            # RiskOffCompoundsAcrossSessions C2: the same pace the protective email and Home
+            # make, so a name held across sessions is not emailed as a new pick or an add. A ctx
+            # without the keys (tests, older callers) is not wired.
+            risk_off_signals=ctx.get("risk_off_signals"),
+            risk_off_signals_unread=(ctx.get("risk_off_signals_read") is False),
             beta_fit=_beta_fit,
             trend_state=trend_state,
             # ClusterWeightUncapped C3: the run's group read (the app passes Home's).

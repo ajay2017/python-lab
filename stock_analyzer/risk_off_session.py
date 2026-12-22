@@ -46,6 +46,10 @@ from stock_analyzer.trim_sizing import fmt_shares
 
 HOLD_KIND = "risk_off_done"
 HOLD_ACTION = "TRIM — Risk-Off (done today)"
+# C2 carry-the-rest: a card `risk_off_pace` carried over from an earlier session's part-followed trim
+# holds {"anchor": the session the trim began, "target": its whole-share size, "sold_before":
+# shares sold on earlier sessions}; `settle` nets today's sale against what is left of it.
+CARRY_KEY = "risk_off_carry"
 
 _EPS = 1e-9   # float noise guard on the remaining-shares floor; not a policy value
 
@@ -58,15 +62,43 @@ def _plural(n, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+TODAY = "today"
+SINCE_LAST_SESSION = "since the last session"
+
+
+def _fmt_date(d) -> str:
+    return f"{d:%a %b} {d.day}"
+
+
+def carry_clause(ticker: str, remaining: int, anchor, target, sold_total, *,
+                 trim_pct: float = RISK_OFF_TRIM_PCT, today_sold=None, when: str = TODAY) -> str:
+    """The directive of a carried trim: what is left of an earlier session's risk-off trim.
+    `today_sold` (C1's same-session sale) adds ", {n} today" after the total sold so far."""
+    t = int(target)
+    tail = (f", {fmt_shares(today_sold)} {when}" if today_sold is not None else "")
+    return (f"Trim {remaining} more {_plural(remaining, 'share', 'shares')} of {ticker}: the rest "
+            f"of the {trim_pct:.0f}% risk-off trim of {_fmt_date(anchor)} "
+            f"({t} {_plural(t, 'share', 'shares')}; you have sold {fmt_shares(sold_total)} of "
+            f"them{tail}).")
+
+
+def _carry_of(c):
+    """The valid CARRY_KEY dict of a card (anchor a date, target >= 1, sold_before a number), or
+    None."""
+    cr = c.get(CARRY_KEY) if isinstance(c, dict) else None
+    if not isinstance(cr, dict):
+        return None
+    tgt, sb = _num(cr.get("target")), _num(cr.get("sold_before"))
+    if not isinstance(cr.get("anchor"), date) or tgt is None or tgt < 1 or sb is None or sb < 0:
+        return None
+    return {"anchor": cr["anchor"], "target": int(tgt), "sold_before": sb}
+
+
 def sale_window(today: date) -> tuple:
     """(first, last) ET dates whose SELLs count as today's. See module doc."""
     if data.is_trading_day(today):
         return today, today
     return data.previous_trading_day(today), today
-
-
-TODAY = "today"
-SINCE_LAST_SESSION = "since the last session"
 
 
 def when_word(today=None) -> str:
@@ -130,6 +162,27 @@ def settle(cards, sold, *, unread: bool = False, trim_pct: float = RISK_OFF_TRIM
             out.append(new)
             continue
         s = sold[t]
+        carry = _carry_of(c)
+        if carry is not None:
+            # C2: the card is what is left of an earlier session's trim; net today's sale against it
+            ref = {"anchor": carry["anchor"], "target": carry["target"]}
+            if s is None:
+                done.append({"ticker": t, "sold": None, "carry": ref})
+                continue
+            s = _num(s)
+            if s is None or s <= 0 or s < 1:
+                out.append(new)
+                continue
+            k = int(math.floor(carry["target"] - carry["sold_before"] - s + _EPS))
+            if k >= 1:
+                new["trim_shares"] = k
+                new["directive"] = carry_clause(
+                    t, k, carry["anchor"], carry["target"], carry["sold_before"] + s,
+                    trim_pct=trim_pct, today_sold=s, when=when)
+                out.append(new)
+            else:
+                done.append({"ticker": t, "sold": s, "carry": ref})
+            continue
         if s is None:
             done.append({"ticker": t, "sold": None})
             continue
@@ -154,7 +207,22 @@ def settle(cards, sold, *, unread: bool = False, trim_pct: float = RISK_OFF_TRIM
     return out, done
 
 
-def _one_name_line(t: str, s, trim_pct: float, when: str = TODAY) -> str:
+def _carried_done_line(t: str, s, carry, trim_pct: float, when: str) -> str:
+    """Done line for a carried trim the sale `s` finished."""
+    when_txt = f"{_fmt_date(carry['anchor'])}"
+    if when != TODAY:
+        return (f"Risk-off de-risk: no further trim on {t}: the {fmt_shares(s)} "
+                f"{_plural(s, 'share', 'shares')} you sold {when} "
+                f"{_plural(s, 'finishes', 'finish')} the {trim_pct:.0f}% risk-off trim of "
+                f"{when_txt}. Hold the rest.")
+    return (f"Risk-off de-risk: no further trim on {t} today: the {fmt_shares(s)} "
+            f"{_plural(s, 'share you sold today finishes', 'shares you sold today finish')} "
+            f"the {trim_pct:.0f}% risk-off trim of {when_txt}. Hold the rest.")
+
+
+def _one_name_line(t: str, s, trim_pct: float, when: str = TODAY, carry=None) -> str:
+    if carry is not None and s is not None and _num(s) is not None:
+        return _carried_done_line(t, _num(s), carry, trim_pct, when)
     if when != TODAY:
         if s is None:
             return (f"Risk-off de-risk: no further trim on {t}: you sold {t} {when} "
@@ -175,8 +243,18 @@ def done_text(done, trim_pct: float = RISK_OFF_TRIM_PCT, when: str = TODAY):
     items = [d for d in (done or []) if isinstance(d, dict) and d.get("ticker")]
     if not items:
         return None
+    carried = [d for d in items if isinstance(d.get("carry"), dict)
+               and _num(d.get("sold")) is not None]
+    if carried and len(items) > 1:
+        # a carried name keeps its own sentence (it names the trim it finished); the rest join
+        plain = [d for d in items if d not in carried]
+        parts = [done_text(plain, trim_pct, when)] if plain else []
+        parts += [_one_name_line(d["ticker"], d.get("sold"), trim_pct, when, d["carry"])
+                  for d in carried]
+        return " ".join(p for p in parts if p)
     if len(items) == 1:
-        return _one_name_line(items[0]["ticker"], items[0].get("sold"), trim_pct, when)
+        return _one_name_line(items[0]["ticker"], items[0].get("sold"), trim_pct, when,
+                              items[0].get("carry"))
     names = ", ".join(str(d["ticker"]) for d in items)
     if when != TODAY:
         return (f"Risk-off de-risk: no further trim on {names}: the sales {when} cover "
@@ -193,7 +271,8 @@ def hold_items(done, trim_pct: float = RISK_OFF_TRIM_PCT, when: str = TODAY) -> 
         if isinstance(d, dict) and d.get("ticker"):
             t = d["ticker"]
             out.append({"ticker": t, "kind": HOLD_KIND, "action": HOLD_ACTION,
-                        "directive": _one_name_line(t, d.get("sold"), trim_pct, when)})
+                        "directive": _one_name_line(t, d.get("sold"), trim_pct, when,
+                                                    d.get("carry"))})
     return out
 
 
@@ -214,7 +293,7 @@ def memo_term(trades_df, today) -> tuple:
     """The sold-share memo-key part for Home's synth signature: `signature` of the shares sold
     in today's sale window. Never raises: any failure is the fixed ("err",) sentinel."""
     try:
-        return signature(_sold_today_mod.shares_sold_between(trades_df, *sale_window(today)))
+        return signature(_sold_today_mod.net_shares_sold_between(trades_df, *sale_window(today)))
     except Exception:
         return ("err",)
 
@@ -257,13 +336,11 @@ def split_names(names, reduce_calls) -> tuple:
 
 
 def add_pause_text(tickers, today=None) -> str:
-    """The neutral line for names whose add is paused because the risk-off trim is done.
-    `today` (an ET date) words a weekend / holiday as "since the last session"."""
+    """The neutral line for names whose add is paused because the risk-off trim is done or held
+    (a C1 done name, or a C2 name held across sessions): one text true for both, on any day.
+    `today` is kept for the callers' signature and is unused."""
     names = ", ".join(str(t) for t in tickers)
-    if when_word(today) != TODAY:
-        return (f"No add on {names} today: your sale {SINCE_LAST_SESSION} covers the "
-                "risk-off trim, and the rest is held.")
-    return f"No add on {names} today: today's risk-off trim is done and the rest is held."
+    return f"No add on {names} today: the risk-off trim is done and the rest is held."
 
 
 def done_directive(item):

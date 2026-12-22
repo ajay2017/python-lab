@@ -533,6 +533,7 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "risk_off_done",   # RiskOffRepeatsAfterLog C1: None when no trim is covered
         "risk_off_hold_items",       # RiskOffRepeatsAfterLog C1b: [] when none is done
         "risk_off_done_tickers",     # RiskOffRepeatsAfterLog C1b: None = sold count unread
+        "risk_off_held_tickers",     # RiskOffCompoundsAcrossSessions C2: None = not wired / unread
         "benchmark_stale", "risk_off_armed", "sell_inputs", "premortem_unread",
         "exit_sighting_inputs",   # R6 C2: None here (no now_et passed)
     }

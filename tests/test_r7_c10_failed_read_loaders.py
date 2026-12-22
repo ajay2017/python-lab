@@ -138,7 +138,8 @@ def test_both_exit_signal_caches_use_the_day_helper_and_strict_loader():
     assert 'if "_exit_signals_cache" not in st.session_state' not in _SRC
     hits = [c for c in _calls(_TREE, "_day_cached_or_none")
             if "_exit_signals_cache" in ast.unparse(c)]
-    assert len(hits) == 2
+    # 2 (R7 C10) + Home's risk-off pace read (RiskOffCompoundsAcrossSessions C2, 2026-12-22)
+    assert len(hits) == 3
     for c in hits:
         assert "db.load_exit_signals_or_none" in ast.unparse(c)
         assert "_today_et()" in ast.unparse(c)

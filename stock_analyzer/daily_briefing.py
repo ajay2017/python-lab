@@ -116,6 +116,7 @@ from stock_analyzer.analyst_intel import trustworthy_composite
 from stock_analyzer import held_news_check
 from stock_analyzer import news_card_text   # B2 C1: the news / watch card sentences (stop fact, det Watch line, pointer)
 from stock_analyzer import act_sell_cover
+from stock_analyzer import risk_off_pace
 from stock_analyzer import risk_off_pool
 from stock_analyzer import risk_off_session
 from stock_analyzer import sold_today as sold_today_mod
@@ -915,7 +916,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 scan_state: dict | None = None,
                 macro_unread: bool = False,
                 trades_unread: bool = False,
-                corr_gate_wired: bool = False) -> dict:
+                corr_gate_wired: bool = False,
+                risk_off_held: set | None = None) -> dict:
     """
     Build growth-oriented action list calibrated to today's market tone.
 
@@ -941,6 +943,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                          macro hold and before the not-today hold. The default
                          False changes nothing; `build_daily_briefing` is the one
                          production caller.
+    risk_off_held: RiskOffCompoundsAcrossSessions C2. Tickers whose next risk-off trim is held
+                         across sessions (`risk_off_pace.pace`): no card today, but no new pick or
+                         add either (`_act_blocked`, and an add's CARD pause labelled
+                         `decision_bucket.RISK_OFF_HOLD_LABEL`). They do NOT join `sold_today`.
+                         None (the default, not wired) changes nothing.
     corr_gate_wired: entry-holds Batch A1 (CorrNoneProceeds, owner Q5 2026-11-29). True =
                          the caller built the G-26 / G-25 correlation maps (🏠 Home): a
                          ``pair_add_blocks`` or ``cluster_add_blocks`` of None then means
@@ -1106,6 +1113,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # Tickers sold this session must never immediately re-appear as buys.
     if sold_today:
         _act_blocked |= sold_today
+    # RiskOffCompoundsAcrossSessions C2: a name whose next risk-off trim is held (sold on an
+    # earlier session, SPY not 5% lower) has no card today but must not come back as a new pick
+    # or an add either. None (not wired, every caller before C2) changes nothing.
+    if risk_off_held:
+        _act_blocked |= {str(_h).upper() for _h in risk_off_held}
     _act_risk_flags: list[str] = []
     for _ai in (act_today or []):
         _action = str(_ai.get("action", ""))
@@ -1184,7 +1196,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # any Act Today card (incl. critical news), any Review card EXCEPT a news
     # WATCH, or a sale today. A Review news WATCH is an ENTRY decision (below),
     # not a card block; the add card carries a note instead.
-    _add_cards: dict = decision_bucket.add_blocking_cards(act_today, review_list, sold_today)
+    _add_cards: dict = decision_bucket.add_blocking_cards(
+        act_today, review_list, sold_today, held=risk_off_held)
     _review_news_watch: dict = decision_bucket.review_news_watch_by_ticker(review_list)
 
     _entry_memo: dict = {}
@@ -5349,6 +5362,8 @@ def build_daily_briefing(
     sell_inputs: dict | None = None,
     now_et=None,
     group_read: dict | None = None,
+    risk_off_signals: object | None = None,
+    risk_off_signals_unread: bool = False,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5458,6 +5473,15 @@ def build_daily_briefing(
                      through to _grow_today (see its docstring): True arms the hold on an
                      add whose G-26 / G-25 correlation map is None. The default False
                      (the cron, tests) leaves every output byte-identical.
+    risk_off_signals / risk_off_signals_unread: optional (RiskOffCompoundsAcrossSessions C2,
+                     `risk_off_pace`) the exit_signals frame (`db.load_exit_signals_or_none`) the
+                     risk-off pace reads its anchor rows from, and True when that read failed.
+                     Wired = a frame, or the unread flag. Each risk-off card is then paced against
+                     the name's SELLs on EARLIER sessions (a name trimmed earlier and SPY not 5%
+                     lower is held: no card, a line in `risk_off_done`, a hold entry in
+                     `risk_off_hold_items`, a name in `risk_off_held_tickers`, and add-paused). None
+                     + False (the default: not wired, the tests) leaves every output byte-identical
+                     except `risk_off_held_tickers` = None.
 
     concentration_recs: optional (sell-check 3C, C2a) `concentration_recs.build` / `.filter_full`
                      output (the sector Hard Cap / Elevated, single-name ceiling and
@@ -5591,6 +5615,25 @@ def build_daily_briefing(
         fragility=fragility, spy_trend_df=spy_trend_df, vix_level=vix_level,
         exclude_tickers=risk_off_pool.full_exit_names(act, deterioration),
     )
+    # RiskOffCompoundsAcrossSessions C2: a name whose risk-off trim was sold on an EARLIER session
+    # is proposed again only when SPY is 5% below that session's close (or 40 sessions later); until
+    # then it gets no card and a visible line. Runs BEFORE C1's settle (which owns today's window),
+    # on the assess output, so nothing is promoted from the next contributor. Not wired (no signals
+    # frame and no unread flag) keeps every card as built. Any failure keeps every card.
+    _ro_held: list = []
+    _ro_held_tickers = None   # None = not wired, or the pace inputs couldn't all be read
+    if risk_off_signals is not None or risk_off_signals_unread:
+        try:
+            _risk_off, _ro_held, _ro_checked = risk_off_pace.pace(
+                _risk_off, trades_df=trades_df, journal_unread=_trades_unread,
+                signals_df=risk_off_signals, signals_unread=bool(risk_off_signals_unread),
+                spy_df=spy_trend_df, today=today)
+            if _ro_checked:
+                _ro_held_tickers = sorted(h["ticker"] for h in _ro_held)
+        except Exception as _ro_pace_e:   # noqa: BLE001 - fail-safe: keep every card
+            _ro_held = []
+            _ro_held_tickers = None
+            _log.warning("risk-off pace failed, keeping unpaced cards: %s", _ro_pace_e)
     # RiskOffRepeatsAfterLog C1: net each card against the name's logged SELLs in today's sale
     # window (a followed trim is not proposed again; a part-sale leaves the rest of the 25%; an
     # unread journal keeps the card with a conditional rider). Runs BEFORE `split_subshare` and
@@ -5600,12 +5643,15 @@ def build_daily_briefing(
     _ro_when = risk_off_session.when_word(today)
     try:
         _ro_first, _ro_last = risk_off_session.sale_window(today)
-        _ro_sold = sold_today_mod.shares_sold_between(trades_df, _ro_first, _ro_last)
+        _ro_sold = sold_today_mod.net_shares_sold_between(trades_df, _ro_first, _ro_last)
         # A journal that was passed but can't be parsed (`_ro_sold` None) is unread too: the
         # cards keep, with the conditional rider, never a silent unchanged card.
         _ro_unread = _trades_unread or (trades_df is not None and _ro_sold is None)
         _risk_off, _ro_done = risk_off_session.settle(
             _risk_off, _ro_sold, unread=_ro_unread, when=_ro_when)
+        # C2: settle's remainder clause replaces the directive; a pace rider (a check that
+        # couldn't run) is re-appended so the remainder never reads as an unconditional trim.
+        _risk_off = risk_off_pace.keep_riders(_risk_off)
         if not _ro_unread and _ro_sold is not None:
             _ro_done_tickers = sorted(d["ticker"] for d in _ro_done)
     except Exception as _ro_sess_e:   # noqa: BLE001 - fail-safe: keep every card
@@ -5727,7 +5773,9 @@ def build_daily_briefing(
                          corr_coverage=corr_coverage,
                          beta_fit=beta_fit,
                          scan_state=scan_state,
-                         corr_gate_wired=corr_gate_wired)
+                         corr_gate_wired=corr_gate_wired,
+                         risk_off_held=({str(_h["ticker"]).upper() for _h in _ro_held}
+                                        if _ro_held else None))
     # Entry-holds Batch A1: the S&P 500 trend hold, a final pass over the fully
     # evaluated Grow Today (never an early return, so there is something to ledger).
     # An add card has no price of its own: a held add takes its held row's Price, as the
@@ -5788,6 +5836,13 @@ def build_daily_briefing(
     except Exception as _es_e:   # noqa: BLE001 - additive capture input, never a Brief fault
         _log.warning("exit sighting inputs failed, key left None: %s", _es_e)
         _exit_sighting_inputs = None
+    # One voice per name: a done (C1) or held (C2) name that also carries another Act Today sell
+    # card (a deterioration trim, which isn't a full exit) says that sale stands, not "Hold the
+    # rest". Decided on the FINAL act / review lists, with the same sale canon `settle_brief` reads.
+    _ro_other_sale = risk_off_pace.names_with_other_sale(
+        act, review, [d["ticker"] for d in _ro_done] + [h["ticker"] for h in _ro_held])
+    _ro_done_text, _ro_hold_items = risk_off_pace.settle_lines(
+        _ro_done, _ro_held, _ro_other_sale, when=_ro_when)
     _result = {"act_today": act, "review_list": review,
                "breach_alternates": _breach_alts,
                "grow_today": grow, "portfolio_tuneup": tuneup,
@@ -5802,7 +5857,9 @@ def build_daily_briefing(
                "risk_off_subshare": exit_advisor.risk_off_subshare_text(_ro_subshare),
                # RiskOffRepeatsAfterLog C1: the "no further trim today" line for names whose
                # trim today's logged sales already cover (None = none). Always present.
-               "risk_off_done": risk_off_session.done_text(_ro_done, when=_ro_when),
+               # C2: the held names' line rides here too ("no further trim on T yet", from a trim
+               # sold on an earlier session), joined after the done line.
+               "risk_off_done": _ro_done_text,
                # The done tickers, sorted: [] = the sold read worked and nothing is done, None =
                # the sold-today count couldn't be read (unread / unparseable journal, or no
                # journal passed). Always present.
@@ -5810,7 +5867,11 @@ def build_daily_briefing(
                # The same names as hold entries Home merges into `_reduce_calls` (C1b), so an
                # off-Brief add gate keeps pausing a name whose trim today's sales cover. Always
                # present; [] when none.
-               "risk_off_hold_items": risk_off_session.hold_items(_ro_done, when=_ro_when),
+               "risk_off_hold_items": _ro_hold_items,
+               # RiskOffCompoundsAcrossSessions C2: the names whose next trim is held across
+               # sessions, sorted ([] = checked, none; None = not wired, or the journal / the
+               # record of risk-off trims couldn't be read). Always present.
+               "risk_off_held_tickers": _ro_held_tickers,
                # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the

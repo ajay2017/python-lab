@@ -28,6 +28,10 @@ _MON_NIGHT = datetime(2026, 12, 21, 21, 37, tzinfo=_ET)   # the live repro's bui
 
 _DONE_AAA = ("Risk-off de-risk: no further trim on AAA today: the 1 share you sold today "
              "covers today's 25% trim. Hold the rest.")
+# The tiny-port fixture's weights are far over the ceiling, so every name also carries a rebalance
+# trim card (TRIM_TO_TARGET). The done line then says that sale stands (C2 review fix, one voice).
+_DONE_AAA_BESIDE_TRIM = _DONE_AAA.replace(
+    "Hold the rest.", "The other sale of AAA on today's Brief stands.")
 
 
 def _sells(*rows):
@@ -55,7 +59,7 @@ def test_a_followed_trim_is_not_proposed_again_the_same_session():
     res = _brief(_tiny_port({"AAA": 5.0}),
                  trades_df=_sells(("AAA", 1.0, "2026-12-21T19:05:00+00:00")))
     assert [c["ticker"] for c in _ro(res)] == ["BBB", "CCC"]      # no AAA, no DDD backfill
-    assert res["risk_off_done"] == _DONE_AAA
+    assert res["risk_off_done"] == _DONE_AAA_BESIDE_TRIM
 
 
 def test_a_smaller_earlier_sale_leaves_the_rest_of_todays_trim():
@@ -374,7 +378,11 @@ def test_risk_off_armed_is_false_when_every_top_name_is_done():
         ("AAA", 1.0, "2026-12-21T15:00:00+00:00"), ("BBB", 1.0, "2026-12-21T15:00:00+00:00"),
         ("CCC", 1.0, "2026-12-21T15:00:00+00:00")))
     assert _ro(res) == [] and res["risk_off_armed"] is False
-    assert res["risk_off_done"].startswith("Risk-off de-risk: no further trim on AAA, BBB, CCC")
+    # each name has a rebalance trim beside it: split out of the joined line, one sentence each
+    for t in ("AAA", "BBB", "CCC"):
+        assert f"no further trim on {t} today" in res["risk_off_done"]
+        assert f"The other sale of {t} on today's Brief stands." in res["risk_off_done"]
+    assert "Hold the rest." not in res["risk_off_done"]
 
 
 def test_the_key_is_always_present_and_exit_advisor_cards_carry_position_shares():
@@ -443,8 +451,10 @@ def test_the_brief_carries_the_hold_items_always_and_they_match_the_done_names()
     assert none["risk_off_hold_items"] == []
     res = _brief(_tiny_port({"AAA": 5.0}),
                  trades_df=_sells(("AAA", 1.0, "2026-12-21T19:05:00+00:00")))
-    assert res["risk_off_hold_items"] == ros.hold_items([{"ticker": "AAA", "sold": 1.0}])
-    assert res["risk_off_hold_items"][0]["directive"] == res["risk_off_done"] == _DONE_AAA
+    plain = ros.hold_items([{"ticker": "AAA", "sold": 1.0}])
+    assert [{k: v for k, v in h.items() if k != "directive"} for h in res["risk_off_hold_items"]] == [
+        {k: v for k, v in h.items() if k != "directive"} for h in plain]
+    assert res["risk_off_hold_items"][0]["directive"] == res["risk_off_done"] == _DONE_AAA_BESIDE_TRIM
 
 
 def test_is_hold_item_split_calls_and_split_names():
@@ -463,7 +473,7 @@ def test_is_hold_item_split_calls_and_split_names():
 
 def test_add_pause_text_and_done_directive_are_plain_neutral_text():
     t = ros.add_pause_text(["AAA", "BBB"])
-    assert t == ("No add on AAA, BBB today: today's risk-off trim is done and the rest "
+    assert t == ("No add on AAA, BBB today: the risk-off trim is done and the rest "
                  "is held.")
     assert "$" not in t and "**" not in t and "sell" not in t.lower()
     hold = ros.hold_items([{"ticker": "AAA", "sold": 1.0}])[0]
@@ -488,7 +498,8 @@ def test_grow_dropoff_words_a_done_name_as_no_add_not_as_a_reduce_call():
                                    ros.hold_items([{"ticker": "AAA", "sold": 1.0}]))
     out = {d["ticker"]: d for d in grow_dropoff.derive_dropoffs(surfaced, set(), {}, calls, set())}
     assert out["AAA"]["reason_code"] == "reduce_call"
-    assert out["AAA"]["reason_text"] == "today's risk-off trim on AAA is done, so there is no add today"
+    assert out["AAA"]["reason_text"] == ("the risk-off trim on AAA is done and the rest is held, "
+                                         "so there is no add today")
     assert out["BBB"]["reason_text"] == "a Reduce/Exit call is now active on BBB"
 
 
@@ -561,12 +572,17 @@ def _fn_src(name):
     return source_segment(_APP_SRC, fn)
 
 
-def test_app_schema_version_is_73_with_this_rows_note():
+def test_app_schema_version_is_74_with_this_rows_note_and_keeps_the_c1_reason():
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 73  # bumped: RiskOffRepeatsAfterLog C1: ")
-    assert ("risk_off_done / risk_off_hold_items / risk_off_done_tickers"
-            in line.split("; was 72:")[0])
+    assert line.strip().startswith(
+        "_SYNTH_SCHEMA_VER = 74  # bumped: RiskOffCompoundsAcrossSessions C2: ")
+    c2_reason = line.split("; was 73:")[0].split("C2: ", 1)[1]
+    assert ";" not in c2_reason                                   # one reason, no inner semicolon
+    assert "was 73: RiskOffRepeatsAfterLog C1:" in line
+    c1_reason = line.split("was 73: RiskOffRepeatsAfterLog C1: ", 1)[1].split("; was 72:")[0]
+    assert ";" not in c1_reason
+    assert ("risk_off_done / risk_off_hold_items / risk_off_done_tickers" in c1_reason)
     assert "; was 72: ClusterWeightUncapped C4b: " in line
 
 
@@ -698,12 +714,15 @@ def test_non_trading_day_wording_never_says_you_sold_today():
         ros.unread_rider("AAA", w),
         ros.remainder_clause("AAA", 2, 1.0, when=w),
         ros.hold_items([{"ticker": "AAA", "sold": 1.0}], when=w)[0]["directive"],
-        ros.add_pause_text(["AAA"], _SAT),
     ]
     for t in texts:
         assert "sold today" not in t and "today's" not in t.replace("No add on AAA today", "")
         assert "since the last session" in t
         assert "$" not in t and "**" not in t
+    # C2: the add pause is one text true for a done AND a held name, so it carries no day word
+    pause = ros.add_pause_text(["AAA"], _SAT)
+    assert pause == "No add on AAA today: the risk-off trim is done and the rest is held."
+    assert "sold today" not in pause and "$" not in pause and "**" not in pause
     assert texts[0] == ("Risk-off de-risk: no further trim on AAA: the 1 share you sold since "
                         "the last session covers the 25% trim. Hold the rest.")
     assert texts[1].startswith("Risk-off de-risk: no further trim on AAA: the 2 shares you sold "
@@ -727,7 +746,7 @@ def test_saturday_brief_counts_thursday_and_words_it_since_the_last_session():
     assert [c["ticker"] for c in _ro(res)] == ["BBB", "CCC"]
     assert res["risk_off_done"] == (
         "Risk-off de-risk: no further trim on AAA: the 1 share you sold since the last session "
-        "covers the 25% trim. Hold the rest.")
+        "covers the 25% trim. The other sale of AAA on today's Brief stands.")
     assert res["risk_off_hold_items"][0]["directive"] == res["risk_off_done"]
     assert res["risk_off_done_tickers"] == ["AAA"]
 
@@ -890,11 +909,13 @@ def test_the_judge_audit_reads_only_the_active_calls_and_the_posture_call_passes
     assert "epoch=_coord_epoch()" in seg
 
 
-def test_the_summary_banner_is_a_plain_warning_and_the_73_reason_has_no_semicolon():
+def test_the_summary_banner_is_a_plain_warning_and_the_73_and_74_reasons_have_no_semicolon():
     i = _APP_SRC.index("_sm_active, _sm_done = risk_off_session.split_calls(_sm_reduce)")
     seg = _APP_SRC[i:i + 900]
     assert "st.warning(" in seg and "unsafe_allow_html" not in seg
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    reason = line.split("# bumped: ")[1].split("; was 72:")[0]
-    assert ";" not in reason
+    c2_reason = line.split("# bumped: ")[1].split("; was 73:")[0]
+    assert ";" not in c2_reason                                   # the 74 reason (C2)
+    reason = line.split("; was 73: ")[1].split("; was 72:")[0]
+    assert ";" not in reason                                      # the 73 reason (C1)

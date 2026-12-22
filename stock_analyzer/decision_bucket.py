@@ -442,10 +442,14 @@ def _probe_item(item: dict, source: str) -> dict:
     return probe
 
 
+RISK_OFF_HOLD_LABEL = "Act Today · risk-off hold"   # a name whose next risk-off trim is held (C2)
+
+
 def add_blocking_cards(
     act_today: list | None,
     review_list: list | None,
     sold_today: set | None = None,
+    held: "set | list | tuple | None" = None,
 ) -> dict[str, str]:
     """`{TICKER: label}` for every held name whose add-to-winner is paused by a
     card in today's Brief (or a sale today) -- the CARD half of the add gate.
@@ -455,7 +459,10 @@ def add_blocking_cards(
     an add: news is an ENTRY decision (`entry_eligibility.check_news`), and the
     add card carries a note instead (owner decision N-A Option 2, 2026-10-18).
     First card per ticker wins (Act Today before Review); a sold-today ticker
-    with no card gets "sold today". Pure; safe on None/empty.
+    with no card gets "sold today". `held` (RiskOffCompoundsAcrossSessions C2): names whose next
+    risk-off trim is held across sessions (no card, but the name stays add-paused); one with no
+    card and no sale today gets `RISK_OFF_HOLD_LABEL`. None (the default) changes nothing.
+    Pure; safe on None/empty.
     """
     out: dict[str, str] = {}
     # A critical-news card never outranks a reduce card for the label: Home
@@ -481,6 +488,10 @@ def add_blocking_cards(
         t = str(s).upper()
         if t and t not in out:
             out[t] = "sold today"
+    for h in (held or ()):
+        t = str(h).upper()
+        if t and t not in out:
+            out[t] = RISK_OFF_HOLD_LABEL
     return out
 
 
