@@ -1,6 +1,6 @@
 # FixedPctTrimRepeatsAfterLog: net fixed-percent trims against logged sales
 
-**Status:** 2026-12-22. Design = planner (claude-opus-5-5): PROCEED (narrowed). Owner 2026-12-22: Q1 and Q2 as recommended. C1 build started (lane B); C2 after C1.
+**Status:** 2026-12-22. Design = planner (claude-opus-5-5): PROCEED (narrowed). Owner 2026-12-22: Q1 and Q2 as recommended. **C1 SHIPPED 2026-12-22 (`b81b8fcd`, F-365):** C1a engine + C1b app.py in one commit; Opus FIX-FIRST (3) then SHIP on C1a, FIX-FIRST (1) then SHIP on C1b, a comment-only shortening re-confirmed. Next: C2 (owner Q2), after FixedTrimFollowedNoHistoryRow is decided.
 
 Register row: FixedPctTrimRepeatsAfterLog (Sev M · money), docs/bug-register.md. Same class as RiskOffRepeatsAfterLog ([risk-off-repeats.md](risk-off-repeats.md), C1 `5ed4da68` F-362, C2 `ac7454c9` F-362b).
 
