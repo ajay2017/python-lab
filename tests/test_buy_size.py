@@ -539,7 +539,7 @@ def test_the_research_view_call_passes_size():
     src = _app_src()
     i = src.index("buy_decision.research_view(")
     call = src[i:src.index("size=_qr_size)", i) + len("size=_qr_size)")]
-    assert "stop_breached=_qr_stop_breached, size=_qr_size)" in call
+    assert 'stop_breached=_qr_vi["stop_breached"], size=_qr_size)' in call
 
 
 def test_the_analysis_loop_calls_ask_for_and_keeps_the_size_res_key_presence():

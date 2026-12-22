@@ -452,12 +452,16 @@ def test_one_normalized_held_test_in_app():
 
 
 def test_strip_level_banner_exists_before_the_scorecard():
+    # Batch 1b C1a: the strip under the verdict is the ONE decision line (`_an_dline`, relayed
+    # from `research_view`); the hold banner's title / body / source reach it through that view,
+    # so the page never shows a hold banner beside a decision box.
     src = _analysis_src()
     i = src.index("if len(results) == 1:" + chr(10) + "        _an_strip_t")
-    assert "_entry_elig.analysis_hold_banner(" in src[i:i + 400]
-    assert "_safe_html(_an_strip_b['title'])" in src[i:i + 1200]
+    assert "_an_dline.get(_an_strip_t)" in src[i:i + 400]
+    assert "_safe_text(_an_strip_l['text'])" in src[i:i + 1600]
+    assert "analysis_hold_banner" not in src[i:i + 1600]
     # the render condition itself (review: `if False and …` used to pass this pin)
-    assert ("if _an_strip_b is not None:" + chr(10) + "            st.markdown(") in src[i:i + 1200]
+    assert ("if _an_strip_l is not None:" + chr(10) + "            _an_strip_c") in src[i:i + 1200]
     assert i < src.index('st.subheader("Summary Scorecard")')
     # and after the single-ticker verdict strip
     assert i > src.index("_sv_ticker, _sv_r = next(iter(results.items()))")

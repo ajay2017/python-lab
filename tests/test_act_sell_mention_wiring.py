@@ -204,10 +204,11 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     def_at = src.index("def _verified_act_today_sells():")
     # Signals + Catalyst (they only NAME a sell) + 📈 Analysis (AnalysisHoldVsActTrim, 2026-11-30:
     # a conditional read, `_an_act_sells = _verified_act_today_sells() if _sa_holding else None`)
-    # + the 🏠 Research a Stock box (Option B C1b: `_qr_sells`, the same call 📈 Analysis makes)
+    # + `_decision_view_inputs` (batch 1b C1a: `_vi_sells`, the one read 🏠 Research a Stock and
+    # the 📈 Analysis decision line share; it was Research's own `_qr_sells` before)
     assert src.count("= _verified_act_today_sells()") == 4
     assert all(src.index(f"{v} = _verified_act_today_sells()") > def_at
-               for v in ("_sa_sells", "_pb_sells", "_an_act_sells", "_qr_sells"))
+               for v in ("_sa_sells", "_pb_sells", "_an_act_sells", "_vi_sells"))
 
 
 def test_the_four_surfaces_call_the_shared_helper():

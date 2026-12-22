@@ -42,7 +42,7 @@ from stock_analyzer.scoring import recommendation
 # references cost + technical trend instead.
 _ETF_RATIONALE = {
     "Strong Buy": "Strong technical trend and a cost-efficient expense ratio both support this fund.",
-    "Buy":        "Favorable technical trend and a reasonable expense ratio for the position.",
+    "Buy":        "Favorable technical trend and a reasonable expense ratio.",
     "Hold":       "Mixed signal — either the technical trend is unclear, or a relatively high expense ratio offsets an otherwise favorable trend.",
     "Sell":       "Weakening technical trend, or a high expense ratio eroding the fund's return over time.",
     "Strong Sell": "Weak technical trend combined with a high-cost expense ratio.",

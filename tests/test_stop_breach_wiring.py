@@ -427,7 +427,9 @@ def test_app_home_calls_pass_the_memo_signature_clock():
         kw = next(k for k in c.keywords if k.arg == "now_et")
         assert isinstance(kw.value, ast.Name) and kw.value.id == "_sig_now", ast.unparse(c)[:80]
     caps = _calls_named(tree, "held_exit_stop_caption")
-    assert len(caps) == 1 and len(caps[0].args) == 3
+    # Two calls since batch 1b C1a: the Exit Plan tab and 📈 Analysis's decision line (its
+    # breach caption); both pass the clock as the third argument.
+    assert len(caps) == 2 and all(len(c.args) == 3 for c in caps)
 
 
 def test_daily_briefing_threads_the_clock_into_both_act_today_calls():

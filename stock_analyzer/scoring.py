@@ -46,21 +46,21 @@ def recommendation(score: float) -> dict:
             "label": "Buy",
             "color": "#00b300",
             "icon": "⬆",
-            "rationale": "Positive signals across most dimensions. Favorable risk/reward entry.",
+            "rationale": "Positive signals across most dimensions.",
         }
     elif score >= COMPOSITE_HOLD:
         return {
             "label": "Hold",
             "color": "#ffbb33",
             "icon": "➡",
-            "rationale": "Mixed signals. Current holders should maintain position; new entries may wait for clearer trend.",
+            "rationale": "Mixed signals across the pillars.",
         }
     elif score >= COMPOSITE_SELL:
         return {
             "label": "Sell",
             "color": "#ff4444",
             "icon": "⬇",
-            "rationale": "Weakening technicals or fundamentals. Consider reducing exposure.",
+            "rationale": "Weakening technicals or fundamentals.",
         }
     else:
         return {

@@ -1309,24 +1309,42 @@ def _research_block():
     return src[a:b]
 
 
+def _view_inputs_helper():
+    """`_decision_view_inputs` (batch 1b C1a): the act note, the verified sells, the Reduce/Exit
+    read and the stop-breach test, moved out of the Research block so 📈 Analysis reads them the
+    same way."""
+    src = _APP.read_text(encoding="utf-8")
+    a = src.index("def _decision_view_inputs(")
+    return src[a:src.index("\ndef ", a + 10)]
+
+
 def test_research_block_reads_the_decision_not_the_raw_act_today_cards():
     blk = _research_block()
     assert '_daily_brief.get("act_today"' not in blk
     assert "act_today_flags" not in blk
     for needle in ("buy_decision.ticker_inputs(", "buy_decision.decide(",
-                   "buy_decision.research_view(", "buy_decision.plan_kind(",
+                   "buy_decision.research_view(",
                    "buy_decision.needs_run_ctx(", "_buy_book_inputs()", "_buy_check_run_ctx(",
-                   "_verified_act_today_sells()", "act_sell_mention.analysis_plan_note("):
+                   "_decision_view_inputs("):
         assert needle in blk, needle
+    helper = _view_inputs_helper()
+    for needle in ("buy_decision.plan_kind(", "_verified_act_today_sells()",
+                   "act_sell_mention.analysis_plan_note("):
+        assert needle in helper, needle
 
 
 def test_research_block_passes_the_budget_cache_and_the_stop_breach_and_the_surface():
     blk = _research_block()
     assert '_get_or_offline(st.session_state, "_new_position_budget_cache")' in blk
     assert 'session_state.get("_new_position_budget_cache")' not in blk
-    assert "act_today_precedence.is_stop_breached(" in blk
-    assert 'gap_missing=bool(pd.isna(_qr_hrow.get("Gap to Stop (%)")))' in blk
-    assert "stop_breached=_qr_stop_breached" in blk and "budget=" in blk
+    # batch 1b C1a: the stop-breach test moved into the shared helper (same test, same inputs);
+    # Research still passes Home's own book frame and its own wording surface.
+    helper = _view_inputs_helper()
+    assert "act_today_precedence.is_stop_breached(" in helper
+    assert 'gap_missing=bool(pd.isna(_vi_hrow.get("Gap to Stop (%)")))' in helper
+    assert '_pos_or_zero(_vi_hrow.get("Stop")) or None' in helper
+    assert 'stop_breached=_qr_vi["stop_breached"]' in blk and "budget=" in blk
+    assert '_decision_view_inputs(_qr_t, _qr_dec, port_df, surface="research")' in blk
     assert 'surface="research"' in blk
     # the escaped ticker in the header strip
     assert "{_safe_html(_qr_res['ticker'])}" in blk
@@ -1340,7 +1358,7 @@ def test_research_block_stores_the_ticker_not_a_result_and_clear_removes_it():
 
 
 def test_research_block_reads_reduce_calls_without_collapsing_offline():
-    blk = _research_block()
+    blk = _view_inputs_helper()
     assert '_get_or_offline(st.session_state, "_reduce_calls")' in blk
     assert 'get("_reduce_calls") or' not in blk and "or {}" not in blk.split("_reduce_calls")[1][:400]
 
@@ -1561,7 +1579,8 @@ def test_app_calls_the_c2_helpers():
     tree = shared_tree(_APP)
     assert len(_attr_calls(tree, "show_entry_zone", base="buy_decision")) == 3
     assert len(_attr_calls(tree, "hold_add_box", base="buy_decision")) == 1
-    assert len(_attr_calls(tree, "held_sell_line", base="buy_decision")) == 1
+    # the Exit Plan's Sell decision box + the 📈 Analysis decision line's pre-pass (batch 1b C1a)
+    assert len(_attr_calls(tree, "held_sell_line", base="buy_decision")) == 2
     assert len(_attr_calls(tree, "recheck_date", base="session_dates")) == 1
 
 
@@ -1576,7 +1595,7 @@ def test_the_held_buy_and_hold_boxes_share_one_render_helper():
 
 def test_the_held_sell_box_relays_act_today_and_the_not_held_box_says_not_a_buy():
     page = _analysis_page()
-    i = page.index("buy_decision.held_sell_line(")
+    i = page.rindex("buy_decision.held_sell_line(")       # the Exit Plan's box (the pre-pass call is earlier)
     seg = page[i - 900:i + 1700]
     assert "_an_act_sells" in seg and '_pos_or_zero(_sa_holding.get("Stop"))' in seg
     assert "buy_decision.not_a_buy_line(rec[\"label\"])" in seg
@@ -1684,7 +1703,7 @@ def test_the_not_held_sell_captions_are_gone(gone):
 
 def test_the_sell_branch_feeds_the_live_breach_inputs_and_the_unread_guard():
     page = _analysis_page()
-    i = page.index("buy_decision.held_sell_line(")
+    i = page.rindex("buy_decision.held_sell_line(")       # the Exit Plan's box (the pre-pass call is earlier)
     seg = page[i:i + 400]
     assert "price=price" in seg and 'gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)")))' in seg
     assert "buy_decision.unread_holding_line(" in page

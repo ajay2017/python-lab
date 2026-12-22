@@ -1917,6 +1917,11 @@ _GATE_FILES = {
     # 📈 Analysis and 🏠 Research a Stock both size, and Research's "Buy today" only on a
     # whole share; a wrong call says "Buy today" where Analysis gives no shares.
     "stock_analyzer/buy_size.py",
+    # Batch 1b C1a (2026-12-21, docs/plans/batch-1b-golden-rule-legs.md, owner Q1 = B): the one
+    # decision line 📈 Analysis states under a ticker's verdict (a new user-facing decision
+    # surface); it relays the entry / add call or Act Today's sell state, so a wrong branch
+    # tells the owner a held Sell is sold when it is not, or a held name's add when it is not.
+    "stock_analyzer/analysis_verdict_line.py",
 }
 
 

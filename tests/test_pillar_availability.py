@@ -330,8 +330,7 @@ def test_banner_bq_only_and_legacy_keep_original_sentence_exactly():
         "ℹ️ 1 holding shown without a composite score: AAA. Company fundamentals "
         "aren't available for these from any provider (e.g. funds/ETFs), so a "
         "composite score would be a guess rather than a measurement — it's "
-        "withheld here too, matching the Analysis page. Price, weight, stops and "
-        "risk metrics still apply."
+        "withheld. Price, weight, stops and risk metrics still apply."
     )
     assert score_withheld_banner_text([{"ticker": "AAA", "missing": ["Business Quality"]}]) == orig
     assert score_withheld_banner_text([{"ticker": "AAA"}]) == orig

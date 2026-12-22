@@ -330,7 +330,7 @@ def score_withheld_banner_text(withheld: list[dict] | None) -> str | None:
                 f"{', '.join(str(r['ticker']) for r in other_rows)}: company "
                 "fundamentals aren't available from any provider (e.g. "
                 "funds/ETFs), so a composite score would be a guess rather than "
-                "a measurement — it's withheld here too, matching the Analysis page."
+                "a measurement — it's withheld."
             )
         if short_rows:
             # Group by stop state so each sentence is true for every ticker it
@@ -439,9 +439,21 @@ def score_withheld_banner_text(withheld: list[dict] | None) -> str | None:
         f"ℹ️ {n} holding{'s' if n != 1 else ''} shown without a composite score: "
         f"{', '.join(tickers)}. Company fundamentals aren't available for these "
         "from any provider (e.g. funds/ETFs), so a composite score would be a "
-        "guess rather than a measurement — it's withheld here too, matching the "
-        "Analysis page. " + applies
+        "guess rather than a measurement — it's withheld. " + applies
     )
+
+
+def withheld_notice_text(withheld: list[dict] | None, key_suffix: str) -> str | None:
+    """The portfolio-wide withheld-score notice (``score_withheld_banner_text``) for the page
+    whose banner key suffix is ``key_suffix``, or None when that page doesn't draw it.
+
+    📈 Analysis (``key_suffix == "an"``) doesn't: its per-ticker "🚫 Verdict withheld" banner
+    already covers the analysed name, and a notice about OTHER holdings above it reads as a
+    statement about the ticker being analysed (batch 1b C1a, owner Q2 = A). Every other page
+    gets the notice unchanged."""
+    if key_suffix == "an":
+        return None
+    return score_withheld_banner_text(withheld)
 
 
 def holdings_write_failed_message(ticker: str) -> str:

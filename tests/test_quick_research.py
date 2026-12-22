@@ -292,7 +292,7 @@ def _etf_data(close_values, etf_available=True, etf_aum_thin=False):
         data["etf_total"] = 86.0
         data["etf_rec"] = {
             "icon": "✅", "label": "Buy", "color": "#22c55e",
-            "rationale": "Favorable technical trend and a reasonable expense ratio for the position.",
+            "rationale": "Favorable technical trend and a reasonable expense ratio.",
         }
     return data
 

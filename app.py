@@ -186,6 +186,7 @@ from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on 
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
 from stock_analyzer import buy_size   # Batch 1e C2: the one buy ask 📈 Analysis and 🏠 Research a Stock both size, and Research's one-share gate
 from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy / add decision 📈 Analysis builds (and a second page reads)
+from stock_analyzer import analysis_verdict_line   # Batch 1b C1a: the one decision line 📈 Analysis states under a ticker's verdict (relayed, never decided here)
 from stock_analyzer import session_dates   # Option B C1b / C2: the session a move belongs to; the re-check date a held Hold names (never a weekend or holiday)
 from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer.valuation_target import pt_label as _pt_label
@@ -540,6 +541,7 @@ from stock_analyzer.journal_rebuild import (
 )
 from stock_analyzer.util import dropped_holdings_banner_text as _dropped_holdings_banner_text
 from stock_analyzer.util import score_withheld_banner_text as _score_withheld_banner_text
+from stock_analyzer.util import withheld_notice_text as _withheld_notice_text
 # 2026-09-24 app review, A2/A3/A4 — nav-badge / mini-card tri-state
 # classification, extracted so a failed check can no longer render
 # indistinguishably from a genuine "checked, clean" result.
@@ -2876,7 +2878,10 @@ def _render_portfolio_stale_banner(key_suffix: str = "") -> None:
         st.warning(_pd_dropped_text)
 
     _pd_withheld = getattr(st.session_state.get("_last_port_df"), "attrs", {}).get("score_withheld") or []
-    _pd_withheld_text = _score_withheld_banner_text(_pd_withheld)
+    # Batch 1b C1a (Q2): 📈 Analysis (key_suffix "an") doesn't draw this portfolio-wide notice;
+    # its per-ticker "🚫 Verdict withheld" banner covers the analysed name. The decision is
+    # `util.withheld_notice_text`.
+    _pd_withheld_text = _withheld_notice_text(_pd_withheld, key_suffix)
     if _pd_withheld_text:
         st.info(_pd_withheld_text)
 
@@ -6848,6 +6853,47 @@ def _verified_act_today_sells():
     an empty set."""
     _vs_cover = _verified_act_today_sell_cover()
     return None if _vs_cover is None else set(_vs_cover)
+
+
+def _decision_view_inputs(ticker, decision, pdf, *, price=None, surface="analysis") -> dict:
+    """The facts `buy_decision.research_view` reads besides the decision, today's budget and the
+    size (batch 1b C1a: moved out of 🏠 Research a Stock so 📈 Analysis reads them the same
+    way, and the two pages cannot disagree on a ticker). Render-only I/O over caches; the
+    decisions are `act_sell_mention.analysis_plan_note` and `act_today_precedence`.
+
+    `decision` is `buy_decision.decide`'s dict; `pdf` the book frame the held row is read from
+    (Research: Home's `port_df`; Analysis: the enriched book, the frame its Exit Plan reads);
+    `price` the live price the stop-breach test uses (None = the held row's own Price, as
+    Research always read it; Analysis passes the bundle's live-merged price, the one its Exit
+    Plan tests); `surface` the wording `analysis_plan_note` uses ("research" on Home).
+    Returns `{act_note, sells_checked, reduce_call, stop_breached}` (the `research_view`
+    kwargs) plus `held_row` (the held name's book row as a dict, None when not held; the one
+    `held_stop_view.held_row` builder) and `sells` (today's verified Act Today sells, None =
+    couldn't check)."""
+    _vi_sells = _verified_act_today_sells()
+    # The verified Reduce/Exit call for this name, read the way 📈 Analysis reads it.
+    _vi_red_ok = (
+        _coord_cache_state("_reduce_calls") == "ready"
+        and not st.session_state.get("_daily_brief_offline", False))
+    _vi_red_map = (_get_or_offline(st.session_state, "_reduce_calls")
+                   if _vi_red_ok else None)
+    _vi_reduce = bool(_get_or_offline(_vi_red_map, str(ticker).upper()))
+    _vi_note = act_sell_mention.analysis_plan_note(
+        ticker, buy_decision.plan_kind(decision), _vi_sells,
+        held=decision.get("held") is True, reduce_call=_vi_reduce, surface=surface)
+    # Stop breached on a held name: the SAME test 📈 Analysis runs (`_sa_held_protection`):
+    # live price vs the held (ratcheted / manual) Stop, skipped when the row's Gap to Stop (%)
+    # is missing.
+    _vi_hrow = _held_stop_view.held_row(pdf, ticker)
+    _vi_breached = False
+    if _vi_hrow is not None:
+        _vi_breached = act_today_precedence.is_stop_breached(
+            _pos_or_zero(price if price is not None else _vi_hrow.get("Price")) or None,
+            _pos_or_zero(_vi_hrow.get("Stop")) or None,
+            gap_missing=bool(pd.isna(_vi_hrow.get("Gap to Stop (%)"))))
+    return {"act_note": _vi_note, "sells_checked": _vi_sells is not None,
+            "reduce_call": _vi_reduce, "stop_breached": _vi_breached,
+            "held_row": _vi_hrow, "sells": _vi_sells}
 
 
 def _brief_card_earnings_lines(ticker, earnings_trim, brief, on_card) -> list:
@@ -12421,43 +12467,23 @@ if page == "🏠 Home":
                         _qr_szlog.getLogger(__name__).warning(
                             "Research sizing failed for %s", _qr_t, exc_info=True)
                         _qr_size = None
-                # Today's verified Act Today sells (None = couldn't check) and the verified
-                # Reduce/Exit call for this name, read the way 📈 Analysis reads them.
-                _qr_sells = _verified_act_today_sells()
-                _qr_red_ok = (
-                    _coord_cache_state("_reduce_calls") == "ready"
-                    and not st.session_state.get("_daily_brief_offline", False))
-                _qr_red_map = (_get_or_offline(st.session_state, "_reduce_calls")
-                               if _qr_red_ok else None)
-                _qr_reduce = bool(_get_or_offline(_qr_red_map, str(_qr_t).upper()))
-                _qr_note = act_sell_mention.analysis_plan_note(
-                    _qr_t, buy_decision.plan_kind(_qr_dec), _qr_sells,
-                    held=_qr_dec.get("held") is True, reduce_call=_qr_reduce,
-                    surface="research")
+                # Today's verified Act Today sells, the verified Reduce/Exit call, the act note and
+                # the stop-breach test: one helper, shared with 📈 Analysis (batch 1b C1a).
+                _qr_vi = _decision_view_inputs(_qr_t, _qr_dec, port_df, surface="research")
+                _qr_sells = _qr_vi["sells"]
                 # The held row (also the position-facts context below).
                 _qr_held_row = port_df[port_df["Ticker"] == _qr_t]
                 _qr_is_held  = not _qr_held_row.empty
-                # Stop breached on a held name: the SAME test 📈 Analysis runs
-                # (`_sa_held_protection`): live price vs the held (ratcheted / manual) Stop,
-                # skipped when the row's Gap to Stop (%) is missing. Home's port_df price
-                # is the live-merged one.
-                _qr_stop_breached = False
-                if _qr_is_held:
-                    _qr_hrow = _qr_held_row.iloc[0]
-                    _qr_stop_breached = act_today_precedence.is_stop_breached(
-                        _pos_or_zero(_qr_hrow.get("Price")) or None,
-                        _pos_or_zero(_qr_hrow.get("Stop")) or None,
-                        gap_missing=bool(pd.isna(_qr_hrow.get("Gap to Stop (%)"))))
                 _qr_view = buy_decision.research_view(
-                    _qr_dec, ticker=_qr_t, act_note=_qr_note,
-                    sells_checked=_qr_sells is not None, reduce_call=_qr_reduce,
+                    _qr_dec, ticker=_qr_t, act_note=_qr_vi["act_note"],
+                    sells_checked=_qr_vi["sells_checked"], reduce_call=_qr_vi["reduce_call"],
                     tone_state=_qr_rcx["tone_state"], home_state=_qr_rcx["home_state"],
                     trend_state=_qr_rcx["trend_state"], built_at=_qr_bk["built_at"],
                     # Today's new-position budget as Home published it (None = couldn't
                     # be checked), the cache Grow Today's cards are sized from: it gates a
                     # held add. A not-held Buy reads `size` (Analysis's own plan) instead.
                     budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-                    stop_breached=_qr_stop_breached, size=_qr_size)
+                    stop_breached=_qr_vi["stop_breached"], size=_qr_size)
                 # sector_gate_context (sector_gate_spec.md, 2026-09-30, Hole 1
                 # fix) — same helper Watchlist/cron use, so a curated-mapped
                 # ticker's weight is summed against its real bucket, not
@@ -30620,15 +30646,13 @@ elif page == "📈 Analysis":
         else:
             st.markdown(
                 f"<div style='padding:12px;border-radius:8px;"
-                f"background:{_sv_rec['color']}18;"
-                f"border-left:5px solid {_sv_rec['color']};margin-bottom:10px'>"
-                f"<b style='font-size:1.2em;color:{_sv_rec['color']}'>"
-                f"{_sv_rec['icon']} {_sv_rec['label']} · {_sv_r['total']}/100</b>"
-                f"<br><span style='color:#ccc;font-size:0.9em'>{_sv_rec['rationale']}</span>"
-                + (f"<br><small style='color:#888'>📍 {_safe_html(_sv_r['upside'])}</small>"
-                   if _sv_r.get('upside') and _sv_rec['label'] not in ("Sell", "Strong Sell")
-                   and "upside" in (_sv_r.get('upside') or "").lower() else "")
-                + "</div>",
+                f"background:{_safe_html(_sv_rec['color'])}18;"
+                f"border-left:5px solid {_safe_html(_sv_rec['color'])};margin-bottom:10px'>"
+                f"<b style='font-size:1.2em;color:{_safe_html(_sv_rec['color'])}'>"
+                f"{_safe_html(_sv_rec['icon'])} {_safe_html(_sv_rec['label'])} · "
+                f"{_safe_html(_sv_r['total'])}/100</b>"
+                f"<br><span style='color:#ccc;font-size:0.9em'>{_safe_html(_sv_rec['rationale'])}</span>"
+                "</div>",
                 unsafe_allow_html=True,
             )
 
@@ -30683,25 +30707,100 @@ elif page == "📈 Analysis":
         _an_entry[_t] = buy_decision.decide(
             ticker=_t, bundle=_r, sctx=_an_in["sctx"], news_items=_an_in["news_items"],
             book=_an_book, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch)
-    # Single-ticker page: the hold also sits DIRECTLY under the verdict strip
-    # above, so the first line is never an unqualified "Strong Buy" for a name
-    # the entry check is holding back (mockup scene 4).
+    # The budget asks and the ONE downstream plan, built before anything is drawn
+    # (batch 1b C1a): the decision line below states the same call 🏠 Research a Stock does, and
+    # Research's "Buy today" reads this page's own plan. Draws nothing; the sizes, budget
+    # captions and buttons further down read these names where they always did.
+    _an_ps_f255 = {}
+    _an_size_res = {}
+    _an_asks = []
+    _an_ask_out = {}      # every ticker's ask_for output (non-offer names too): the decision line's size
+    for _at, _ar in results.items():
+        # Batch 1e C2: the ask block moved to buy_size.ask_for, which 🏠 Research a Stock calls
+        # too, so the two pages cannot size the same ticker differently. No size on offer: no
+        # ask (it can neither consume nor be counted in today's budget plan), no F-255 size.
+        _an_out = buy_size.ask_for(
+            _at, _ar, _an_entry[_at], held_set=_an_held_set,
+            portfolio_value=portfolio_value, net_capital=_f255_net_cap,
+            pdf=_an_pdf, holdings_state=_an_holdings_state, last_held=_an_last_held)
+        _an_ask_out[_at] = _an_out
+        _an_ps_f255[_at] = _an_out["ps"]
+        if _an_out["held"]:
+            _an_size_res[_at] = _an_out["size_res"]   # only a held add has a size result
+        if _an_out["ask"] is not None:
+            _an_asks.append(_an_out["ask"])
+    _an_bplan = _budget_downstream_plan(
+        _f255_nc, _an_asks,
+        mirror_gt=True, independent=True, need_wl=True,
+    )
+
+    # Batch 1b C1a (owner Q1 = B): ONE decision line per ticker, relayed (`analysis_verdict_line`):
+    # the 🚪 entry decision (not held) or Grow Today's add call (held Hold / Buy), the SAME
+    # `research_view` 🏠 Research a Stock reads, with this page's own plan as its size; a held
+    # Sell / Strong Sell reads Act Today's sell state, from the held row and the stop caption
+    # the Exit Plan tab reads. The rationale under the score only describes.
+    _an_dline = {}
+    for _t, _r in results.items():
+        _adl_d = _an_entry[_t]
+        try:
+            _adl_ao = _an_ask_out[_t]
+            _adl_sz = ({"ask": _adl_ao, "plan": _an_bplan if _adl_ao["ask"] is not None else None,
+                    "portfolio_value": portfolio_value, "net_capital": _f255_net_cap}
+                   if _adl_d.get("held") is not True and _adl_d.get("offer_size") is True else None)
+            _adl_vi = _decision_view_inputs(_t, _adl_d, _an_pdf, price=_r["current_price"])
+            _adl_row = _adl_vi["held_row"]
+            _adl_vw = buy_decision.research_view(
+                _adl_d, ticker=_t, act_note=_adl_vi["act_note"], sells_checked=_adl_vi["sells_checked"],
+                reduce_call=_adl_vi["reduce_call"], tone_state=_an_tone_state,
+                home_state=_an_home_state, trend_state=_an_trend_state,
+                built_at=_an_built_at,
+                budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
+                stop_breached=_adl_vi["stop_breached"], size=_adl_sz)
+            _an_dline[_t] = analysis_verdict_line.decision_line(
+                _adl_d, view=_adl_vw,
+                held_sell=(buy_decision.held_sell_line(
+                    _t, _adl_vi["sells"], _pos_or_zero(_adl_row.get("Stop")),
+                    price=_r["current_price"],
+                    gap_missing=bool(pd.isna(_adl_row.get("Gap to Stop (%)"))))
+                    if _adl_row is not None else None),
+                breach_caption=(_held_stop_view.held_exit_stop_caption(
+                    _adl_row, _r["current_price"], _an_now_et) if _adl_row is not None else None))
+        except Exception:
+            import logging as _an_dlog
+            _an_dlog.getLogger(__name__).warning(
+                "Analysis decision line failed for %s", _t, exc_info=True)
+            # Never silent: the line says the check couldn't run (a withheld verdict has none).
+            _an_dline[_t] = analysis_verdict_line.decision_line(
+                _adl_d, view=None, held_sell=None, breach_caption=None)
+    # Single-ticker page: the decision line sits DIRECTLY under the verdict strip above, so the
+    # first line is never an unqualified "Strong Buy" for a name the app is holding back (mockup
+    # scene 4). ONE box: the page never shows a hold banner beside a decision box. A withheld
+    # verdict has no line (the "🚫 Verdict withheld" banner above is its statement).
     if len(results) == 1:
         _an_strip_t = next(iter(results))
-        _an_strip_b = _entry_elig.analysis_hold_banner(
-            _an_entry[_an_strip_t], _an_tone_state, _an_home_state,
-            trend_state=_an_trend_state)
-        if _an_strip_b is not None:
-            st.markdown(
-                "<div style='padding:12px;border-radius:8px;background:#f59e0b18;"
-                "border-left:5px solid #f59e0b;margin-bottom:10px'>"
-                f"<b style='color:#f59e0b'>⏸ {_safe_html(_an_strip_b['title'])}</b>"
-                f"<br><span style='color:#ccc;font-size:0.9em'>"
-                f"{_safe_html(_an_strip_b['body'])}</span></div>",
-                unsafe_allow_html=True,
-            )
-            if _an_strip_b.get("source"):
-                st.caption(_an_strip_b["source"])
+        _an_strip_l = _an_dline.get(_an_strip_t)
+        if _an_strip_l is not None:
+            _an_strip_c = {"green": "#22c55e", "amber": "#f59e0b", "red": "#ef4444"}.get(
+                _an_strip_l["tone"], "#9ca3af")
+            if _an_strip_l["body"]:
+                st.markdown(
+                    f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_an_strip_c)}18;"
+                    f"border-left:5px solid {_safe_html(_an_strip_c)};margin-bottom:10px'>"
+                    f"<b style='color:{_safe_html(_an_strip_c)}'>{_safe_text(_an_strip_l['text'])}</b>"
+                    f"<br><span style='color:#ccc;font-size:0.9em'>"
+                    f"{_safe_text(_an_strip_l['body'])}</span></div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    f"<div style='padding:12px;border-radius:8px;background:{_safe_html(_an_strip_c)}18;"
+                    f"border-left:5px solid {_safe_html(_an_strip_c)};margin-bottom:10px'>"
+                    f"<b style='color:{_safe_html(_an_strip_c)}'>{_safe_text(_an_strip_l['text'])}</b>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+            if _an_strip_l["source"]:
+                st.caption(_an_strip_l["source"].replace("$", chr(92) + "$"))
     if _an_need_ctx:
         # Fail-open disclosures, worded for Analysis sizes.
         for _an_note in _entry_elig.analysis_notes(
@@ -30715,27 +30814,7 @@ elif page == "📈 Analysis":
     # the exported size can never differ. Each ticker is evaluated ALONE against
     # the same leftover -- looking at a name consumes nothing and never writes.
     # A ticker that is a Grow Today pick (or emailed) shows that same size.
-    _an_ps_f255 = {}
-    _an_size_res = {}
-    _an_asks = []
-    for _at, _ar in results.items():
-        # Batch 1e C2: the ask block moved to buy_size.ask_for, which 🏠 Research a Stock calls
-        # too, so the two pages cannot size the same ticker differently. No size on offer: no
-        # ask (it can neither consume nor be counted in today's budget plan), no F-255 size.
-        _an_out = buy_size.ask_for(
-            _at, _ar, _an_entry[_at], held_set=_an_held_set,
-            portfolio_value=portfolio_value, net_capital=_f255_net_cap,
-            pdf=_an_pdf, holdings_state=_an_holdings_state, last_held=_an_last_held)
-        _an_ps_f255[_at] = _an_out["ps"]
-        if _an_out["held"]:
-            _an_size_res[_at] = _an_out["size_res"]   # only a held add has a size result
-        if _an_out["ask"] is not None:
-            _an_asks.append(_an_out["ask"])
-    _an_bplan = _budget_downstream_plan(
-        _f255_nc, _an_asks,
-        mirror_gt=True, independent=True, need_wl=True,
-    )
-
+    # (The asks and the one plan are built above, before anything is drawn: batch 1b C1a.)
     def _an_sizing(_t):
         """(budget-adjusted ps, F-255 ps, budget note) for one analysed ticker.
         The note carries the "doesn't yet count 📋 Watchlist" caveat too."""
@@ -31196,28 +31275,40 @@ elif page == "📈 Analysis":
                     f"</span><br>{_md_bold(_da_etf_rec['rationale'])}"
                     "</div>", unsafe_allow_html=True,
                 )
+                # Batch 1b C1a: the decision line, only on a multi-ticker page (a single page
+                # draws it once, in the box under the verdict strip).
+                if len(results) > 1 and _an_dline.get(ticker) is not None:
+                    st.caption("🚪 " + _an_dline[ticker]["text"].replace("$", chr(92) + "$"))
             else:
+                # Every interpolation below is escaped (batch 1b C1a: the 📍 upside line left this
+                # header, so the site is fixed at the source instead of re-keyed in the baseline).
+                _da_t0 = f"{r['t_score']:.0f}"
+                _da_bq0 = f"{r.get('bq_score', r['f_score']):.0f}"
+                _da_val0 = f"{r.get('val_score', 50):.0f}"
+                _da_s0 = f"{r['s_score']:.0f}"
+                _da_rsi_tip = _tip('RSI').split(chr(10))[0]
+                _da_fcf_tip = _tip('FCF Yield').split(chr(10))[0]
                 st.markdown(
-                    f"<div style='padding:10px;border-radius:8px;background:{rec['color']}18;"
-                    f"border-left:5px solid {rec['color']};margin-bottom:10px'>"
-                    f"<b style='font-size:1.1em;color:{rec['color']}'>{rec['icon']} {rec['label']} "
-                    f"· {r['total']}/100</b>"
+                    f"<div style='padding:10px;border-radius:8px;background:{_safe_html(rec['color'])}18;"
+                    f"border-left:5px solid {_safe_html(rec['color'])};margin-bottom:10px'>"
+                    f"<b style='font-size:1.1em;color:{_safe_html(rec['color'])}'>"
+                    f"{_safe_html(rec['icon'])} {_safe_html(rec['label'])} "
+                    f"· {_safe_html(r['total'])}/100</b>"
                     f"<span style='color:#888;font-size:0.85em'> "
-                    f"(<abbr title='{_tip('RSI').split(chr(10))[0]}' style='cursor:help'>Technical</abbr> "
-                    f"{r['t_score']:.0f} × 25% + "
+                    f"(<abbr title='{_safe_html(_da_rsi_tip)}' style='cursor:help'>Technical</abbr> "
+                    f"{_safe_html(_da_t0)} × 25% + "
                     f"<abbr title='Revenue &amp; earnings growth · margins · debt/equity' style='cursor:help'>Business Quality</abbr> "
-                    f"{r.get('bq_score', r['f_score']):.0f} × 35% + "
-                    f"<abbr title='{_tip('FCF Yield').split(chr(10))[0]}' style='cursor:help'>Valuation</abbr> "
-                    f"{r.get('val_score', 50):.0f} × 30% + "
-                    f"Sentiment {r['s_score']:.0f} × 10%)"
-                    f"</span><br>{rec['rationale']}"
-                    + (f"<br><small>📍 {_safe_html(r['upside'])}</small>"
-                       if r["upside"]
-                       and rec["label"] not in ("Sell", "Strong Sell")
-                       and "upside" in r["upside"].lower()
-                       else "")
-                    + "</div>", unsafe_allow_html=True,
+                    f"{_safe_html(_da_bq0)} × 35% + "
+                    f"<abbr title='{_safe_html(_da_fcf_tip)}' style='cursor:help'>Valuation</abbr> "
+                    f"{_safe_html(_da_val0)} × 30% + "
+                    f"Sentiment {_safe_html(_da_s0)} × 10%)"
+                    f"</span><br>{_safe_html(rec['rationale'])}"
+                    "</div>", unsafe_allow_html=True,
                 )
+                # Batch 1b C1a: the decision line, only on a multi-ticker page (a single page
+                # draws it once, in the box under the verdict strip).
+                if len(results) > 1 and _an_dline.get(ticker) is not None:
+                    st.caption("🚪 " + _an_dline[ticker]["text"].replace("$", chr(92) + "$"))
 
                 # Last-known-good fallback transparency — when the live fundamental
                 # leg was sparse this run, we served the cached copy (real data,
@@ -34043,7 +34134,10 @@ elif page == "📈 Analysis":
                  f"Max DD {rm['max_drawdown']:.1f}% · Beta {rm['beta']:.2f}"
                  if rm.get("beta") else
                  f"**Risk**: Sharpe {rm['sharpe']:.2f} · Max DD {rm['max_drawdown']:.1f}%"),
-                f"**Rationale**: {_ap_display_rec['rationale']}", "",
+                f"**Rationale**: {_ap_display_rec['rationale']}",
+                # Batch 1b C1a (owner Q1b): the same decision line the page states.
+                (f"**Decision**: {_an_dline[ticker]['text'].replace('$', chr(92) + '$')}"
+                 if _an_dline.get(ticker) is not None else ""), "",
             ]
         brief = "\n".join(lines)
         # 🙈 Hide values masks the portfolio-value figure on screen only. The
