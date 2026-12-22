@@ -742,7 +742,13 @@ def test_single_name_overweight_withheld_never_double_surfaces_with_weak_large()
     assert find_rec(recs, "single_name_concentration") is not None
 
     items = _review_list(port_df, [], [], {}, date(2026, 7, 27), portfolio_value=100_000.0)
-    assert find_item(items, "AAA") is None
+    # The weak-large flag (a 🔍 Watch or a reason_key weak_large trim) stays off AAA. A4 C3b-1: the
+    # Brief's own single-name trim (reason_key concentration; AAA is 20%, above the 18% trigger) is
+    # a different rule on the same name, so it is the one AAA item; the Tune-up card defers to it.
+    aaa = [i for i in items if i.get("ticker") == "AAA"]
+    assert not [i for i in aaa if i.get("icon") == "🔍"
+                or (i.get("action") or {}).get("reason_key") == "weak_large"]
+    assert [(i.get("action") or {}).get("reason_key") for i in aaa] == ["concentration"]
 
 
 # ── beta_repair Phase 1 — characterization test (written BEFORE the refactor) ──

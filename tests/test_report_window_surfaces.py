@@ -530,8 +530,9 @@ def test_production_calls_pass_the_clock():
     brief = _tree("stock_analyzer/daily_briefing.py")
     rl = _calls(brief, "_review_list")
     assert len(rl) == 2 and all("now_et" in _kw(c) for c in rl)
-    (ed,) = _calls(brief, "earnings_days_by_ticker")
-    assert "now_et" in _kw(ed)
+    # the _portfolio_tuneup kwarg and (A4 C3b-1) the concentration trim's window read in _review_list
+    eds = _calls(brief, "earnings_days_by_ticker")
+    assert len(eds) == 2 and all("now_et" in _kw(c) for c in eds)
 
 
 def test_every_builder_actually_uses_the_clock():
@@ -794,7 +795,8 @@ def test_the_buy_gates_never_read_the_report_window():
         for name in ("report_window", "day0_report_state", "earnings_days_by_ticker"):
             assert name not in src, (rel, name)
     brief = _tree("stock_analyzer/daily_briefing.py")
-    assert len(_calls(brief, "earnings_days_by_ticker")) == 1       # the _portfolio_tuneup kwarg
+    # the _portfolio_tuneup kwarg + (A4 C3b-1) the concentration trim's window read in _review_list
+    assert len(_calls(brief, "earnings_days_by_ticker")) == 2
 
 
 # --- MLK Friday: days 4 is the last session ----------------------------------------------------------------------
@@ -859,7 +861,9 @@ def test_synth_schema_version_is_bumped_for_report_day_ahead():
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ([^:]+): ", src)
     # 71 -> 72 by ClusterWeightUncapped C4b, 72 -> 73 by RiskOffRepeatsAfterLog C1, 73 -> 74 by RiskOffCompoundsAcrossSessions C2, 74 -> 75 by A4 C2, 75 -> 76 by FixedPctTrimRepeatsAfterLog C1; C4b's entry
     # is now "was 72:", C2a's "was 71:", batch 1d's "was 70:"
-    assert m and int(m.group(1)) == 76 and m.group(2) == "FixedPctTrimRepeatsAfterLog C1"
+    # 76 -> 77 by A4 C3b-1; FixedPctTrimRepeatsAfterLog C1's entry is now "was 76:"
+    assert m and int(m.group(1)) == 77 and m.group(2) == "A4 C3b-1"
+    assert "was 76: FixedPctTrimRepeatsAfterLog C1: " in src
     assert "was 75: A4 C2: " in src
     assert "was 74: RiskOffCompoundsAcrossSessions C2: " in src
     assert "was 73: RiskOffRepeatsAfterLog C1: " in src

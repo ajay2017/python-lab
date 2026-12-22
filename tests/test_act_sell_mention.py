@@ -19,7 +19,11 @@ from stock_analyzer import coord_freshness as cf
 from stock_analyzer import earnings_advisor as ea
 from stock_analyzer import held_trim_owner as hto
 from stock_analyzer import signals_headline as sh
-from stock_analyzer.constants import EARNINGS_OVERWEIGHT_TRIM_TO_PCT, STOP_RECOVERY_MARGIN_PCT
+from stock_analyzer.constants import (
+    EARNINGS_OVERWEIGHT_TRIM_TO_PCT,
+    SINGLE_NAME_TRIM_TRIGGER,
+    STOP_RECOVERY_MARGIN_PCT,
+)
 from stock_analyzer.portfolio import rebalance_actions
 
 pytestmark = pytest.mark.fast
@@ -366,8 +370,10 @@ def _row(t, w, *, score=70.0, pnl=0.0, gap=10.0, shares=100, sector="Tech"):
 
 
 def _book(w, *, score=50.0, pnl=0.0, gap=10.0, days=None, n=8, shares=100):
-    """AAA (the subject) + BBB (Tech 20%) + Energy fillers = n positions."""
-    rows = [_row("AAA", w, score=score, pnl=pnl, gap=gap, shares=shares), _row("BBB", 20.0)]
+    """AAA (the subject) + BBB (Tech, held at the single-name trim trigger: A4 C3b-1 trims a name
+    above it, and BBB is a filler here, not the subject) + Energy fillers = n positions."""
+    rows = [_row("AAA", w, score=score, pnl=pnl, gap=gap, shares=shares),
+            _row("BBB", SINGLE_NAME_TRIM_TRIGGER)]
     rows += [_row(f"F{i}", 5.0, sector="Energy") for i in range(n - 2)]
     df = pd.DataFrame(rows)
     pv = shares * _PRICE / (w / 100.0)

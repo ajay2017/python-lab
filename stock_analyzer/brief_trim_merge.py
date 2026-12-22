@@ -48,6 +48,7 @@ from numbers import Integral
 from stock_analyzer.constants import (
     LARGE_POSITION_WEIGHT_PCT,
     MACRO_AFFECTED_TRIM_THRESHOLD_PCT,
+    SINGLE_NAME_TRIM_TRIGGER,
     STOP_PROFIT_LOCK_TRIM_PCT,
     WEAK_CONVICTION_SCORE,
 )
@@ -60,9 +61,10 @@ from stock_analyzer.text_fmt import share_word
 _CARRIER_PREFIX = "_u6_"
 
 # Tie-break order when two trims sell the same number of shares: the profit-lock
-# card also carries the stop raise, then the low-score trim, the earnings trim,
-# then macro (plan §2.1). Also the order the winner's "also covers" parts read in.
-_RANK = {"lock": 0, "weak_large": 1, "earnings": 2, "macro": 3}
+# card also carries the stop raise, then the low-score trim, the earnings trim, the
+# single-name concentration trim (A4 C3b-1), then macro (plan §2.1). Also the order the
+# winner's "also covers" parts read in.
+_RANK = {"lock": 0, "weak_large": 1, "earnings": 2, "concentration": 3, "macro": 4}
 
 
 def _finite(x) -> bool:
@@ -87,7 +89,7 @@ def _action(item) -> dict | None:
 
 
 def _kind(item) -> str | None:
-    """lock | weak_large | earnings | macro for an Act-type review item, else None."""
+    """lock | weak_large | earnings | concentration | macro for an Act-type review item, else None."""
     a = _action(item)
     if a is None or a.get("type") not in _ACT_REVIEW_TYPES:
         return None
@@ -97,7 +99,7 @@ def _kind(item) -> str | None:
     if t == "PROTECTIVE_TRIM":
         return "macro"
     rk = a.get("reason_key")
-    return rk if rk in ("weak_large", "earnings") else None
+    return rk if rk in ("weak_large", "earnings", "concentration") else None
 
 
 def _display_ticker(item) -> str:
@@ -209,6 +211,17 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
                     f"trim to {float(a['target_weight']):.1f}% would sell, so no separate trim.")
                 new["trigger"] = f"Covered by today's Act Today trim of {t}."
                 text = f"the low-score trim to {float(a['target_weight']):.1f}% ({_sh(n)})"
+            elif k == "concentration":
+                w = it.get("weight")
+                if not _finite(w) or not _finite(a.get("target_weight")):
+                    return None
+                new["action"] = {"type": "WATCH", "covered_by": t}
+                new["why"] = (
+                    f"Weight {float(w):.1f}% is over the {SINGLE_NAME_TRIM_TRIGGER:.0f}% "
+                    f"single-name trim trigger. {sell}, no fewer than the {_sh(n)} a trim to "
+                    f"{float(a['target_weight']):.1f}% would sell, so no separate trim.")
+                new["trigger"] = f"Covered by today's Act Today trim of {t}."
+                text = f"the single-name trim to {float(a['target_weight']):.1f}% ({_sh(n)})"
             elif k == "earnings":
                 trig = _carrier_str(
                     it, "_u6_trigger_trimmed_no_reentry" if weak_present
@@ -244,6 +257,15 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
             new["action"] = {"type": "WATCH", "covered_by": t}
             new["why"] = f"{sell}; the earnings-week rule sizes no trade of its own."
             new["trigger"] = trig
+        elif it.get("_u6_kind") == "concentration" and a.get("type") == "WATCH":
+            w = it.get("weight")
+            if not _finite(w):
+                return None
+            new["action"] = {"type": "WATCH", "covered_by": t}
+            new["why"] = (
+                f"Weight {float(w):.1f}% is over the {SINGLE_NAME_TRIM_TRIGGER:.0f}% "
+                f"single-name trim trigger. {sell}; this check sizes no trade of its own.")
+            new["trigger"] = f"Covered by today's Act Today trim of {t}."
         elif it.get("_u6_kind") == "weak_large" and a.get("type") == "WATCH":
             sc, w = _score_text(it), it.get("weight")
             if sc is None or not _finite(w):

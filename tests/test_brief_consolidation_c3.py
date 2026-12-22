@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import act_sell_cover
+from stock_analyzer import concentration_trim
 from stock_analyzer import daily_briefing as db
 from stock_analyzer import decision_bucket
 from stock_analyzer import macro_trim_target as mtt
@@ -24,6 +25,7 @@ from stock_analyzer.constants import (
     MACRO_AFFECTED_TRIM_REDUCTION_PP,
     MACRO_AFFECTED_TRIM_THRESHOLD_PCT,
     MACRO_BROAD_EXPOSURE_PCT,
+    SINGLE_NAME_TRIM_TRIGGER,
 )
 from stock_analyzer.macro_calendar import HIGH as MC_HIGH
 from tests.conftest import make_port_df
@@ -63,6 +65,10 @@ def _ev(days=1):
 
 def _macro(monkeypatch, act=(), df=None, exclude=None, pv=_PV):
     monkeypatch.setattr("stock_analyzer.macro_calendar.affected_sectors", lambda _c: ["Tech"])
+    # A4 C3b-1: this book's 60% / 25% names would also draw a single-name concentration trim, whose
+    # merge with a macro trim is pinned in test_concentration_trim_brief; these tests pin the macro
+    # card's own selection and text, so the concentration section stays out of the build.
+    monkeypatch.setattr(concentration_trim, "review_items", lambda *a, **k: [])
     items = db._review_list(df if df is not None else _book(), [], [_ev()], {}, _TODAY,
                             portfolio_value=pv, act_today=list(act), macro_exclude=exclude)
     (item,) = [i for i in items if i.get("icon") == "🌐"]
@@ -336,7 +342,9 @@ def test_beside_note_sentences_are_the_spec_words():
 
 def test_affected_list_keeps_a_name_whose_only_act_card_is_the_sector_attribution():
     port_df = make_port_df([
-        {"ticker": "AAA", "weight": 20.0, "sector": "Tech", "score": 70.0},
+        # AAA sits at the single-name trim trigger: above it (A4 C3b-1) it would carry its own
+        # concentration sale, and this test is about a name whose ONLY Act card is the attribution.
+        {"ticker": "AAA", "weight": SINGLE_NAME_TRIM_TRIGGER, "sector": "Tech", "score": 70.0},
         {"ticker": "BBB", "weight": 10.0, "sector": "Tech", "score": 70.0},
     ])
     ev = {"date": "2026-11-29", "impact": MC_HIGH, "category": "Inflation", "event": "CPI",

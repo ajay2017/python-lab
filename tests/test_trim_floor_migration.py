@@ -130,6 +130,10 @@ def test_new_weak_large_watch_items_classify_aware():
 
 def _macro(monkeypatch, price, shares=10.0, pv=10_000.0):
     monkeypatch.setattr("stock_analyzer.macro_calendar.affected_sectors", lambda _cat: ["Tech"])
+    # A4 C3b-1: AAA's 40% would also draw a single-name concentration trim (6 shares), which beats
+    # the one-share macro trim these tests pin; the merge is pinned in test_concentration_trim_brief,
+    # so the concentration section stays out of these builds (also the direct builds that follow).
+    monkeypatch.setattr("stock_analyzer.concentration_trim.review_items", lambda *a, **k: [])
     ev = {"date": (_TODAY + datetime.timedelta(days=1)).isoformat(),
           "impact": MC_HIGH, "category": "Inflation", "event": "CPI"}
     df = pd.DataFrame([

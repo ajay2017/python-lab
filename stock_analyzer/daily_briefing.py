@@ -87,6 +87,7 @@ from stock_analyzer.constants import (
     CORR_HIGH_PAIRS_THRESHOLD,
     CORR_DANGER_PAIRS_THRESHOLD,
     CORR_MIN_OBS_TRUSTED,
+    TOLERANCE_WATCH,
 )
 from stock_analyzer.risk import position_sizing, sizing_unavailable_reason
 from stock_analyzer.targets import entry_zone
@@ -128,6 +129,7 @@ from stock_analyzer import macro_affected   # B2 C2: the macro "Affected" wordin
 from stock_analyzer import held_trim_owner
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import act_trim_fold
+from stock_analyzer import concentration_trim   # A4 C3b-1: the >18% Act Today single-name trim (Review section 2b)
 from stock_analyzer import breach_recovery
 from stock_analyzer import concentration_recs as concentration_recs_mod
 from stock_analyzer import risk_advisor as _risk_advisor
@@ -1138,7 +1140,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         _n_pos = len(port_df)
         if _n_pos > 0:
             _eq_target = 100.0 / _n_pos
-            _trim_floor = _eq_target + 5.0   # TOLERANCE_WATCH from rebalancer.py
+            _trim_floor = _eq_target + TOLERANCE_WATCH   # the Rebalancer's action band
             for _, _row in port_df.iterrows():
                 if _f(_row.get("Weight (%)"), 0) > _trim_floor:
                     _drift_trim_set.add(str(_row["Ticker"]).upper())
@@ -2930,9 +2932,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                         "pnl_pct":   _f(row.get("P&L (%)")),
                         "gap":       gap,
                         "reason":    (
-                            f"Position already at {_cur_wt:.1f}% of portfolio "
-                            f"(≥ {SINGLE_NAME_CEILING:.0f}% single-name ceiling). "
-                            "Trim to target before adding."
+                            f"Adds held: position at {_cur_wt:.1f}% of portfolio "
+                            f"(≥ {SINGLE_NAME_CEILING:.0f}% single-name ceiling)."
                         ),
                         "gate_id":        "G-04",
                         "counterfactual": True,
@@ -2953,9 +2954,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                         "pnl_pct":   _f(row.get("P&L (%)")),
                         "gap":       gap,
                         "reason":    (
-                            f"Position at {_cur_wt:.1f}% — overweight vs equal-weight target "
-                            f"(would be flagged for drift-trim by Rebalancer). "
-                            "Don't add to a position you'd trim."
+                            f"Adds held: position at {_cur_wt:.1f}% is more than "
+                            f"{TOLERANCE_WATCH:.0f}pp over its equal weight."
                         ),
                         "gate_id":        "G-09",
                         "counterfactual": True,
@@ -4701,6 +4701,22 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             **({act_trim_fold.FOLD_KEY: str(ticker).upper(), "_fold_label": label}
                if str(ticker).upper() in _fold_tickers else {}),
         })
+
+    # 2b — Single-name concentration (A4 C3b-1; owner T2 2026-12-21, Q1 2026-12-22): a held name
+    # strictly above SINGLE_NAME_TRIM_TRIGGER is trimmed back to SINGLE_NAME_CEILING outside
+    # earnings week (the earnings section above owns the name inside it), whatever its gain or
+    # score. `concentration_trim` decides and sizes it from current holdings (so it nets a logged
+    # sale itself); the same-name merges (`act_trim_fold`, `brief_trim_merge`) settle it with the
+    # other trims. A failure leaves no card and never raises into the caller's retry loop.
+    try:
+        items += concentration_trim.review_items(
+            port_df,
+            _trim_sizing.earnings_days_by_ticker(held_data, today, now_et=now_et),
+            full_exit=_full_exit_tickers, fold_tickers=_fold_tickers,
+            now_et=now_et or _market_time.now_et())
+    except Exception as _conc_e:   # noqa: BLE001 - no card, never a Brief fault
+        _log.warning("single-name concentration trim failed, no card: %s: %s",
+                     type(_conc_e).__name__, _conc_e)
 
     # 3 — Weak large positions (weight ≥ LARGE_POSITION_WEIGHT_PCT, Score < WEAK_CONVICTION_SCORE)
     # Action: trim to WEAK_LARGE_TRIM_TO_PCT (below re-flag threshold).

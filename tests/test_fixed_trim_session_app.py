@@ -52,11 +52,12 @@ def test_act_today_captions_the_fixed_trim_done_line_beside_the_risk_off_one():
     assert _APP_SRC.count('_get_or_offline(_daily_brief, "risk_off_done")') == 1
 
 
-def test_schema_version_is_76_and_names_this_row_first():
+def test_schema_version_is_77_and_keeps_this_row_as_was_76():
+    # A4 C3b-1 bumped 76 -> 77 and put its own reason first; this row's is now the "was 76:" link.
     line = _schema_line()
-    assert line.strip().startswith(
-        "_SYNTH_SCHEMA_VER = 76  # bumped: FixedPctTrimRepeatsAfterLog C1: ")
-    reason = line.split("# bumped: ")[1].split("; was 75:")[0]
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 77  # bumped: A4 C3b-1: ")
+    assert "; was 76: FixedPctTrimRepeatsAfterLog C1: " in line
+    reason = line.split("; was 76: ")[1].split("; was 75:")[0]
     assert ";" not in reason                                      # one reason, no inner semicolon
     assert "fixed_trim_done / fixed_trim_hold_items / fixed_trim_done_tickers" in reason
     assert "; was 75: A4 C2: " in line                            # the old text is kept after it

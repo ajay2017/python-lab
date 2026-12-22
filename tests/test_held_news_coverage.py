@@ -175,7 +175,10 @@ def test_review_news_watch_excluded_for_act_card_and_actioned_tickers():
     assert find_item(rev2, "BBB") is None           # an Act-listed ticker is excluded
 
 
-def test_macro_trim_final_pass_still_removes_the_news_watch():
+def test_macro_trim_final_pass_still_removes_the_news_watch(monkeypatch):
+    # A4 C3b-1: AAA's 35% would also draw a concentration trim, which removes the news WATCH on its
+    # own; this test pins the MACRO trim's final pass, so the concentration section stays out.
+    monkeypatch.setattr("stock_analyzer.concentration_trim.review_items", lambda *a, **k: [])
     pdf = make_port_df([
         {"ticker": "AAA", "weight": 35.0, "sector": "Semiconductors", "score": 60.0},
         {"ticker": "BBB", "weight": 20.0, "sector": "Healthcare"},

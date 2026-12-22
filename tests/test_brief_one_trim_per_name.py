@@ -22,6 +22,7 @@ from stock_analyzer import trim_sizing as ts
 from stock_analyzer.constants import (
     EARNINGS_IMMINENT_DAYS,
     LARGE_POSITION_WEIGHT_PCT,
+    SINGLE_NAME_TRIM_TRIGGER,
     STOP_RECOVERY_MARGIN_PCT,
     WEAK_CONVICTION_SCORE,
 )
@@ -45,9 +46,10 @@ def _row(t, w, *, score=70.0, pnl=0.0, gap=10.0, shares=100, sector="Tech", avai
 
 def _scn(w=17.4, *, score=50.0, pnl=0.0, gap=10.0, days=None, macro_days=None, shares=100,
          n=8, avail=True):
-    """A book whose AAA row is the subject: AAA + BBB (Tech 20%) + fillers in Energy."""
+    """A book whose AAA row is the subject: AAA + BBB (Tech, held at the single-name trim trigger:
+    A4 C3b-1 would trim a filler above it) + fillers in Energy."""
     rows = [_row("AAA", w, score=score, pnl=pnl, gap=gap, shares=shares, avail=avail),
-            _row("BBB", 20.0)]
+            _row("BBB", SINGLE_NAME_TRIM_TRIGGER)]
     rows += [_row(f"F{i}", 5.0, sector="Energy") for i in range(n - 2)]
     df = pd.DataFrame(rows)
     pv = shares * _PRICE / (w / 100.0)

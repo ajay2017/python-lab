@@ -14,6 +14,7 @@ crossing in `daily_briefing._review_list` for a held row whose provider label wa
 translated by sector_vocab to the curated name the macro block set is keyed on.
 """
 import datetime
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -201,8 +202,11 @@ def _macro_item(port_df):
     ev = {"date": (_TODAY + datetime.timedelta(days=1)).isoformat(),
           "impact": MC_HIGH, "category": "Inflation", "event": "CPI",
           "affected_tickers": []}
-    items = db._review_list(port_df, [], [ev], {}, _TODAY,
-                            portfolio_value=10_000.0, act_today=[], macro_exclude=None)
+    # A4 C3b-1: ZZFIN's 40% would also draw a single-name concentration trim that outsells the
+    # macro trim these tests pin (the merge is pinned in test_concentration_trim_brief).
+    with patch("stock_analyzer.concentration_trim.review_items", return_value=[]):
+        items = db._review_list(port_df, [], [ev], {}, _TODAY,
+                                portfolio_value=10_000.0, act_today=[], macro_exclude=None)
     return [i for i in items if i.get("icon") == "🌐"]
 
 

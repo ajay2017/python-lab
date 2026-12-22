@@ -1954,6 +1954,10 @@ _GATE_FILES = {
     # deterioration trim (and its fold floor) and the stop profit-lock trim against today's logged
     # sales; a wrong call proposes a second 25% sale of a trim already followed, or hides one still owed.
     "stock_analyzer/fixed_trim_session.py",
+    # A4 C3b-1 (2026-12-22, docs/plans/tuneup-sell.md "C3 build spec"): the >18% Act Today
+    # single-name trim; decides and sizes a sale. A wrong call sells too much or too little of the
+    # biggest holding, or trims a name the earnings rule owns.
+    "stock_analyzer/concentration_trim.py",
 }
 
 

@@ -69,6 +69,8 @@ from stock_analyzer import fixed_trim_session
 from stock_analyzer.constants import (
     DETERIORATION_TRIM_SUGGESTED_PCT,
     LARGE_POSITION_WEIGHT_PCT,
+    SINGLE_NAME_CEILING,
+    SINGLE_NAME_TRIM_TRIGGER,
     STOP_PROFIT_LOCK_TRIM_PCT,
     WEAK_CONVICTION_SCORE,
     WEAK_LARGE_TRIM_TO_PCT,
@@ -82,8 +84,9 @@ from stock_analyzer.text_fmt import share_word
 FOLD_KEY = "_fold_subject"          # set by _review_list on a tagged card (value = upper ticker)
 _FOLD_PREFIX = "_fold_"             # every fold carrier key starts with this; fold() strips them all
 PARTIAL_REDUCE_KINDS = frozenset({"deterioration_trim", "sell_signal"})
-# Tie order: U6's order, with the deterioration floor last.
-_RANK = {"lock": 0, "weak_large": 1, "earnings": 2, "deterioration_floor": 3}
+# Tie order: U6's order (A4 C3b-1: the single-name concentration trim after earnings), with the
+# deterioration floor last.
+_RANK = {"lock": 0, "weak_large": 1, "earnings": 2, "concentration": 3, "deterioration_floor": 4}
 
 _PAYLOAD_KEYS = ("trim_shares", "trim_dollars", "from_weight", "target_weight", "reason_key")
 
@@ -180,7 +183,7 @@ def _candidate_from_item(item) -> dict | None:
             # (shares already sold, and the window word); absent = the trim as built.
             "_rest": item.get("_u6_lock_rest"), "_rest_when": item.get("_u6_lock_rest_when"),
         }
-    if t == "TRIM_TO_TARGET" and a.get("reason_key") in ("earnings", "weak_large"):
+    if t == "TRIM_TO_TARGET" and a.get("reason_key") in ("earnings", "weak_large", "concentration"):
         return {
             "reason_key": a["reason_key"], "trim_shares": a.get("trim_shares"),
             "trim_dollars": a.get("trim_dollars"),
@@ -250,6 +253,9 @@ def _directive_tail(c: dict) -> str:
     if rk == "weak_large":
         mv = _move_text(c.get("from_weight"), WEAK_LARGE_TRIM_TO_PCT, c.get("landing_weight"))
         return f" At minimum, trim {mv} ({_sh(n)})."
+    if rk == "concentration":
+        mv = _move_text(c.get("from_weight"), c.get("target_weight"), c.get("landing_weight"))
+        return f" At minimum, trim {mv} ({_sh(n)})."
     if rk == "lock":
         return (f" At minimum, sell {STOP_PROFIT_LOCK_TRIM_PCT:.0f}% of the position "
                 f"({_sh(n)}) to lock part of the gain.")
@@ -279,6 +285,11 @@ def _first_sentence(c: dict) -> str:
                     f"trims {_mv} before the report.")
         _dl = report_window.deadline_text({"state": c.get("_report")})
         return f" Earnings {label}: the earnings-week rule trims {_mv} {_dl}."
+    if rk == "concentration":
+        if not _finite(c.get("from_weight")):
+            return ""
+        return (f" Also over the {SINGLE_NAME_TRIM_TRIGGER:.0f}% single-name trim trigger at "
+                f"{float(c['from_weight']):.1f}%.")
     if rk == "lock":
         if not _finite(c.get("_gap")) or not _finite(c.get("_pnl")):
             return ""
@@ -305,6 +316,10 @@ def _cover_text(c: dict) -> str:
         tg = c.get("target_weight")
         tg = tg if _finite(tg) else WEAK_LARGE_TRIM_TO_PCT
         return f"the low-score trim to {float(tg):.1f}% ({n})"
+    if rk == "concentration":
+        tg = c.get("target_weight")
+        tg = tg if _finite(tg) else SINGLE_NAME_CEILING
+        return f"the single-name trim to {float(tg):.1f}% ({n})"
     if rk == "earnings":
         tg = c.get("target_weight")
         _cond = (", which applies only if it hasn't reported yet"

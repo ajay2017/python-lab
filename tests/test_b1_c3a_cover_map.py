@@ -44,6 +44,7 @@ from stock_analyzer.constants import (
     NEWS_CRITICAL_MIN_HEADLINES,
     NEWS_SENTIMENT_CRITICAL,
     NEWS_SENTIMENT_WARN,
+    SINGLE_NAME_TRIM_TRIGGER,
     STOP_RECOVERY_MARGIN_PCT,
 )
 from stock_analyzer.macro_calendar import HIGH as MC_HIGH
@@ -395,10 +396,14 @@ def _held():
     return {t: {"risk_metrics": {"beta": b}} for t, _w, b in _RO_ROWS}
 
 
-def _ro_port(last_close, *, signal="Hold", score=60.0):
+def _ro_port(last_close, *, signal="Hold", score=60.0, aaa_weight=None):
+    # `aaa_weight` (A4 C3b-1): AAA's 20% is above the single-name trim trigger, so a real build also
+    # carries a concentration trim on it, which the view folds the risk-off card into (one sale).
+    # The restored-Watch tests below pin the risk-off / conditional-stop mechanics, so they hold AAA
+    # at the trigger (no trim); the concentration interplay is pinned in test_concentration_trim_brief.
     rows = []
     for i, (t, w, _b) in enumerate(_RO_ROWS):
-        rows.append({"Ticker": t, "Weight (%)": w, "Price": 100.0, "Shares": 10.0 + i * 7,
+        rows.append({"Ticker": t, "Weight (%)": aaa_weight if (t == "AAA" and aaa_weight is not None) else w, "Price": 100.0, "Shares": 10.0 + i * 7,
                      "P&L (%)": 5.0, "Gap to Stop (%)": -2.0 if t == "AAA" else 10.0,
                      "Stop": 100.0 if t == "AAA" else 90.0, "Stop Type": "Trailing",
                      "Score": score if t == "AAA" else 60.0,
@@ -686,7 +691,7 @@ def test_synth_schema_version_is_65_with_the_b1_c3a_clause_first():
     src = (_ROOT / "app.py").read_text(encoding="utf-8")
     line = next(ln for ln in src.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 76  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 77  # bumped: ")
     head = line.split("was 64:", 1)[0]
     assert "watch-the-close stop" in head and "B1 C3a" in head and "StopIntradayHidesExit" in head
     assert re.search(r"was 64: a watch-the-close stop \(below the stop only on today's live price",
@@ -826,7 +831,8 @@ _WATCH_CASES = [("deterioration WATCH", [_det("WATCH")], False, ("DETERIORATION_
 @pytest.mark.parametrize("label,det,news,want", _WATCH_CASES, ids=[c[0] for c in _WATCH_CASES])
 def test_real_build_risk_off_trim_on_a_conditional_name_covers_its_restored_watch(
         label, det, news, want):
-    brief = _home_ro(_ro_port(105.0), det, _watch_news() if news else [])
+    brief = _home_ro(_ro_port(105.0, aaa_weight=SINGLE_NAME_TRIM_TRIGGER), det,
+                     _watch_news() if news else [])
     assert _ro_tickers(brief)[0] == "AAA"                              # risk-off lands on the stop's name
     assert [i["kind"] for i in _of(brief["act_today"])] == ["stop_breach", "risk_off_derisk"]
     assert not _watches(brief["review_list"])                          # the WATCH is hidden behind the stop
@@ -849,7 +855,7 @@ def test_real_build_critical_news_beside_a_risk_off_trim_on_a_conditional_name_f
     crit = [{"ticker": "AAA", "compound": NEWS_SENTIMENT_CRITICAL - 0.1,
              "tier": NEWS_CRITICAL_MAX_TIER, "ts": start + 3600 + i, "title": f"AAA headline {i}"}
             for i in range(NEWS_CRITICAL_MIN_HEADLINES)]
-    brief = _home_ro(_ro_port(105.0), [], crit)
+    brief = _home_ro(_ro_port(105.0, aaa_weight=SINGLE_NAME_TRIM_TRIGGER), [], crit)
     assert _ro_tickers(brief)[0] == "AAA"
     v = _recovered(brief)
     mine = _of(list(v["active"]) + list(v["aware"]))
@@ -900,7 +906,8 @@ def test_real_build_conditional_name_with_no_trim_keeps_its_plain_restored_watch
 
 
 def test_real_build_definite_stop_alternates_carry_no_covered_by():
-    brief = _home_ro(_ro_port(95.0), [_det("WATCH")], _watch_news())
+    brief = _home_ro(_ro_port(95.0, aaa_weight=SINGLE_NAME_TRIM_TRIGGER), [_det("WATCH")],
+                     _watch_news())
     alt = brief["breach_alternates"]["AAA"]
     assert alt["review"] or alt["act"]
     assert not [r for r in alt["review"] if r["action"].get("covered_by")]

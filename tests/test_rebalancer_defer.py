@@ -13,6 +13,7 @@ from stock_analyzer.constants import (
     COMPOSITE_HOLD,
     EARNINGS_IMMINENT_DAYS,
     SINGLE_NAME_CEILING,
+    SINGLE_NAME_TRIM_TRIGGER,
     STOP_RECOVERY_MARGIN_PCT,
     TOLERANCE_OK,
     TOLERANCE_WATCH,
@@ -206,7 +207,9 @@ def test_a_recovered_stop_breach_is_not_deferred():
     from stock_analyzer import act_sell_cover
     from tests.test_earnings_week_consistency import _breach_book, _breach_brief, _live_view
 
-    brief = _breach_brief()
+    # at the single-name trim trigger (A4 C3b-1: above it, the restored Brief still sells the name
+    # down to the ceiling, so a recovered breach would leave a sale; see test_earnings_week_consistency)
+    brief = _breach_brief(SINGLE_NAME_TRIM_TRIGGER)
     active = act_sell_cover.view_sell_cover(_live_view(brief, -11.0))
     assert set(active) == {"AAA"}
     assert [d["ticker"] for d in _book_plan(_breach_book(), active)["deferred_trims"]] == ["AAA"]

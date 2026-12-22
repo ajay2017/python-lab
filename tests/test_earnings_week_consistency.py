@@ -415,7 +415,7 @@ def _brief_sells_aaa(brief):
 
 @pytest.mark.parametrize("n", range(5, 13))
 def test_s2_single_name_card_defers_exactly_when_the_brief_sells_the_name(n):
-    from stock_analyzer.constants import WEAK_CONVICTION_SCORE
+    from stock_analyzer.constants import SINGLE_NAME_TRIM_TRIGGER, WEAK_CONVICTION_SCORE
     assert 70.0 >= WEAK_CONVICTION_SCORE            # the book's AAA is not a weak-large holding
     for w in _weights(n):
         if w < SINGLE_NAME_CEILING:
@@ -425,6 +425,11 @@ def test_s2_single_name_card_defers_exactly_when_the_brief_sells_the_name(n):
             brief = _brief(w, n, days)
             dec = ts.earnings_week_decision(w, n, _SHARES) if ts.in_earnings_window(days) else None
             sold = dec is not None and dec["trim_shares"] >= 1
+            if not ts.in_earnings_window(days):
+                # A4 C3b-1: outside earnings week a name above the trim trigger is sold down to
+                # the ceiling (`concentration_trim`), and the Tune-up card defers to that sale.
+                sold = (w > SINGLE_NAME_TRIM_TRIGGER
+                        and ts.shares_to_trim(_SHARES, w, SINGLE_NAME_CEILING) >= 1)
             cards = [c for c in brief["portfolio_tuneup"] if c["type"] == "single_name_concentration"]
             assert isinstance(brief["portfolio_tuneup_deferred"], dict), where
             if sold:
@@ -564,8 +569,10 @@ def test_r3_b1_active_breach_keeps_the_deferral_and_risk_analysis_says_follow_th
 
 def test_r3_b1_recovered_breach_restores_the_card_with_no_caption_and_no_follow_the_call():
     from stock_analyzer import held_trim_owner as hto
-    from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
-    brief = _breach_brief()
+    from stock_analyzer.constants import SINGLE_NAME_TRIM_TRIGGER, STOP_RECOVERY_MARGIN_PCT
+    # at the trim trigger, not above it: a name above it (A4 C3b-1) keeps its concentration sale
+    # after the breach recovers (the next test), so "no sale remains" needs a name at / under it
+    brief = _breach_brief(SINGLE_NAME_TRIM_TRIGGER)
     view = _live_view(brief, STOP_RECOVERY_MARGIN_PCT + 5.0)
     assert [i["ticker"] for i in view["resolved"]] == ["AAA"] and view["active"] == []
     sells = act_sell_cover.view_sell_cover(view)
@@ -578,6 +585,19 @@ def test_r3_b1_recovered_breach_restores_the_card_with_no_caption_and_no_follow_
     line = hto.risk_analysis_single_name_line(
         "AAA", sells, {}, inp["weight_pct"], inp["n_positions"], inp["shares"], 5)
     assert line["state"] != "brief_owns"
+
+
+def test_a4_c3b1_recovered_breach_above_the_trigger_keeps_the_concentration_sale_and_the_deferral():
+    # AAA at 19% (above the 18% trim trigger), earnings far off: once the breach recovers the
+    # restored Brief still sells it down to the ceiling, so the Tune-up card keeps deferring.
+    from stock_analyzer import held_trim_owner as hto
+    from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
+    brief = _breach_brief()
+    view = _live_view(brief, STOP_RECOVERY_MARGIN_PCT + 5.0)
+    sells = act_sell_cover.view_sell_cover(view)
+    assert set(sells) == {"AAA"} and sells["AAA"]["exit"] is False
+    rec = hto.reconcile_tuneup(brief["portfolio_tuneup"], brief["portfolio_tuneup_deferred"], sells)
+    assert rec["cards"] == [] and list(rec["deferred_texts"]) == ["AAA"]
 
 
 def test_r3_b1_offline_view_restores_the_card_and_risk_analysis_says_unverified():
