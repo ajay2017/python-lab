@@ -27,4 +27,6 @@ FINNHUB_API_KEY = "${FINNHUB_API_KEY}"
 FMP_API_KEY = "${FMP_API_KEY}"
 TOMLEOF
 
-exec streamlit run app.py --server.port "$PORT" --server.address 0.0.0.0 --server.headless true
+# 2>&1: Streamlit writes tracebacks ("Uncaught app execution") to stderr, which
+# never reached the Railway log on 2026-12-22 (PageCrashNotInRailwayLog).
+exec streamlit run app.py --server.port "$PORT" --server.address 0.0.0.0 --server.headless true 2>&1
