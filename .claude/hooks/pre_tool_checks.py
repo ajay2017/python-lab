@@ -1922,6 +1922,11 @@ _GATE_FILES = {
     # surface); it relays the entry / add call or Act Today's sell state, so a wrong branch
     # tells the owner a held Sell is sold when it is not, or a held name's add when it is not.
     "stock_analyzer/analysis_verdict_line.py",
+    # B2-lite C2 (2026-12-21, docs/plans/lane-b-design-risk-check.md §3, owner B6): decides
+    # whether the 09:45 cron scan lane goes red (more than SCAN_UNREAD_OUTAGE_FRAC of the
+    # requested sector-scan names unread) and writes the morning email's reach line; a wrong
+    # call reads a mostly-unread scan as clean, or tells the owner a name was ranked when it wasn't.
+    "stock_analyzer/cron_reach_lines.py",
 }
 
 

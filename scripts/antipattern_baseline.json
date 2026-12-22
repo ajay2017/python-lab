@@ -583,7 +583,6 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fgrow.get(\"new_picks\") or []": 1
     },
     "stock_analyzer/exit_advisor.py": {
-      "DISCLAIMER_TEXT\u001fawareness only | l rates it {}. Shown so you enter with eyes open. Awareness only \u2014 doesn't change this recommendation.": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001f((held_data or {}).get(t) or {}).get(\"risk_metrics\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001f(held_data or {}).get(t) or {}": 2
     },

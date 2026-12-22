@@ -1622,6 +1622,8 @@ TICKER_LIVENESS_MIN_BATCH_HEALTH_PCT = 90.0
 # reads as stale / dead (cost: one curation email; nothing is removed automatically).
 ROSTER_STALE_MAX_SESSIONS = 5
 
+SCAN_UNREAD_OUTAGE_FRAC = 0.50  # cron scan: MORE than this share of the requested sector-scan names unread = an outage that reds the scan lane (owner 2026-12-21, B2-lite B6; a smaller partial read is logged and named in the email, never red)
+
 # Minimum seconds between automatic retries of the initial Supabase load after
 # it has failed (`db.should_attempt_db_reload`, consumed by app.py's startup
 # load block). OPERATIONAL knob, NOT an investment threshold — it gates how

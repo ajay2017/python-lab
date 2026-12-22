@@ -2831,9 +2831,7 @@ def test_grow_today_deterioration_warning_byte_identical_to_pre_refactor_string(
         f"down {flag['dd_from_peak_pct']:.1f}% from its ~3-month "
         f"high and recently below its {flag['trend_ma']}-day trend "
         "line. This describes the stock's chart, not a position (you "
-        "don't own it yet); the composite still rates it a buy. Shown "
-        "so you enter with eyes open. Awareness only — doesn't change "
-        "this recommendation."
+        "don't own it yet); the composite still rates it a buy."
     )
     assert pick["deterioration_warning"] == expected
 

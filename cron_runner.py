@@ -136,6 +136,7 @@ from stock_analyzer import benchmark_age
 from stock_analyzer import risk_window
 from stock_analyzer import scan_freshness as _scan_freshness
 from stock_analyzer import owner_sectors
+from stock_analyzer import cron_reach_lines
 from stock_analyzer import sector_coverage
 from stock_analyzer import sector_unpriced
 from stock_analyzer import tone_freshness as _tone_freshness
@@ -3142,6 +3143,20 @@ def _run_scan(now_et, force: bool) -> int:
     # (e.g. the separate `intraday` lane), so this is additive, not a behavior
     # change to either function's contract.
     _scan_ctx = _build_context(now_et.date())
+    # B2-lite C2: which sector-scan names weren't ranked (scan_coverage decides; held names
+    # left out). A mostly-unread scan reds the lane; a smaller partial read is logged and named
+    # in the email. Never aborts the lane or blocks the email.
+    try:
+        _reach = cron_reach_lines.scan_reach(
+            results_df, universe_all=cron_reach_lines.universe_tickers(_su_payload),
+            held=(_scan_ctx.get("held_tickers") if isinstance(_scan_ctx, dict) else None))
+        if _reach["outage"]:   # before the logs: a log failure must never drop an outage
+            failures.append(_reach["failure_detail"])
+        _log(_reach["log_line"])
+        _log(cron_reach_lines.LEADING_LIFT_LOG)
+    except Exception as _reach_err:
+        _log(f"scan reach: FAILED — {str(_reach_err)[:120]}")
+        _reach = None
     payload = compute_morning_picks(today=now_et.date(), scanner_results=results_df, ctx=_scan_ctx)
     # A DB outage returns an empty picks list — the tone-gate explainer below would
     # attribute that to market conditions, which is confidently wrong under an outage.
@@ -3589,6 +3604,14 @@ def _run_scan(now_et, force: bool) -> int:
                 candidates=([top_pick] if top_pick else []) + list(other_picks) + list(_wle_entries))
             if _os_line:
                 _unpriced_kw["owner_sectors_line"] = _os_line
+            # B2-lite C2: the scan names that weren't ranked, and where the breakout movers are
+            # decided; each forwarded ONLY when there is something to say. Neither enters the
+            # subject, the preview or the fingerprint (the DST re-send class).
+            _reach_line = cron_reach_lines.email_line(_reach, watchlist_ok=(_wl_state == "ok"))
+            if _reach_line is not None:
+                _unpriced_kw["scan_reach_line"] = _reach_line
+            if top_pick is not None:
+                _unpriced_kw["movers_line"] = cron_reach_lines.MOVERS_LINE
             # CronSectorClaim: forward which fit leg ran ONLY when the Watchlist payload
             # carries it; a payload without the keys renders as before.
             _wl_kw = {}
@@ -3643,6 +3666,11 @@ def _run_scan(now_et, force: bool) -> int:
                 if top_pick:
                     _sent_names = morning_email.buy_names(top_pick, [])
                     _wl_in_email = 0
+                    # The Watchlist part isn't shown here, so the reach line drops its clause.
+                    _reach_fallback_kw = {}
+                    _reach_fb_line = cron_reach_lines.email_line(_reach, watchlist_ok=False)
+                    if _reach_fb_line is not None:
+                        _reach_fallback_kw["scan_reach_line"] = _reach_fb_line
                     subject = morning_email.subject(
                         _sells, _sent_names, sizes_shown=morning_email.sizes_shown(top_pick, []),
                         watchlist_unchecked=True, new_names=[], watchlist_not_shown=True,
@@ -3670,7 +3698,7 @@ def _run_scan(now_et, force: bool) -> int:
                         preview_text=preview,
                         new_tags=None,
                         list_label="this email",
-                        **_unpriced_kw,
+                        **{**_unpriced_kw, **_reach_fallback_kw},
                     )
             if html is not None:
                 sent = _send_email("morning-action", subject, html)

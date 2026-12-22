@@ -1136,7 +1136,9 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
 
     # Market tone (drives the bull-only new-pick gate) — mirrors the app's
     # _market_context assembly (S&P daily move → bull/bear/flat). leading_sectors
-    # is left empty headlessly: it only flavours the thesis text, not the gating.
+    # is left empty headlessly, and it is NOT only thesis flavour: it ranks candidates
+    # (daily_briefing._sector_bonus), so the cron picks are ranked without the lift
+    # Grow Today adds (CronLeadingSectorsEmpty; disclose-only until ~2027-01-15).
     market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "nasdaq_available": False,
                       "leading_sectors": [], "tone_available": False}
     try:

@@ -493,9 +493,7 @@ def candidate_deterioration_caption(flag: dict | None, ticker: str, *, verdict_p
         f"down {flag['dd_from_peak_pct']:.1f}% from its ~3-month "
         f"high and recently below its {flag['trend_ma']}-day trend "
         "line. This describes the stock's chart, not a position (you "
-        f"don't own it yet); the composite still rates it {verdict_phrase}. Shown "
-        "so you enter with eyes open. Awareness only — doesn't change "
-        "this recommendation."
+        f"don't own it yet); the composite still rates it {verdict_phrase}."
     )
 
 

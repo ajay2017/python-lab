@@ -77,7 +77,7 @@ class Run:
                  persist=True, now=NOW, force=False, send_ok=True, wl_raises=False,
                  wl_unavailable=False, wle_extra=None, budget_inputs=BUDGET_INPUTS,
                  protective=None, exit_rows=None, trades="empty", render_raises=None,
-                 morning_extra=None):
+                 morning_extra=None, scan_frame=None):
         from stock_analyzer import gate_ledger
         from stock_analyzer import reference_data as rd
         from stock_analyzer import scanner as real_scanner
@@ -93,7 +93,8 @@ class Run:
         mp.setattr(rd, "resolve_universe_or_none",
                    lambda name: ({"Tech": ["AAA"]}, _date(2026, 9, 1), None))
         mp.setattr(real_scanner, "scan_sectors",
-                   lambda *a, **k: pd.DataFrame({"Ticker": ["AAA"], "Score": [70.0]}))
+                   lambda *a, **k: (pd.DataFrame({"Ticker": ["AAA"], "Score": [70.0]})
+                                    if scan_frame is None else scan_frame))
         mp.setattr(cr, "_build_context", lambda _d: {"ok": True, "errors": []})
         mp.setattr(cr.db, "save_scanner_cache", lambda *_a, **_k: True)
         self.payload = {"picks": picks, "errors": [], "built_at": "2026-10-16T09:45:00",
@@ -670,3 +671,123 @@ def test_outage_text_for_the_watchlist_lane_is_true_on_a_no_email_day():
     assert label == "📋 Watchlist part of the morning email"
     assert what == ("The Watchlist check did NOT run this scan; any morning email that went "
                     "out said so.")
+
+
+# ── B2-lite C2: what the scan says about the names it did not rank ────────────
+
+def _scan_df(ranked, unread, *, requested=None, download_failed=None):
+    """A scan frame with a read record. AAA is the universe name the harness's pick uses."""
+    req = ["AAA"] + [f"U{i}" for i in range(9)] if requested is None else requested
+    df = pd.DataFrame({"Ticker": list(ranked), "Score": [70.0] * len(ranked)})
+    df.attrs.update({"requested": len(req), "requested_tickers": req, "unread": list(unread),
+                     "unscored": [], "stale": []})
+    if download_failed is not None:
+        df.attrs["download_failed"] = download_failed
+    return df
+
+
+_U = [f"U{i}" for i in range(9)]
+REACH_9 = "9 of 10 scan names weren't ranked this run, so none of them is a scan pick in this email."
+WL_CLAUSE = " 📋 Watchlist names are checked on their own."
+MOVERS = "Breakout movers are decided on 🏠 Grow Today only."
+
+
+def test_a_mostly_unread_scan_fails_the_lane_logs_the_reach_and_names_it_in_the_email(
+        monkeypatch):
+    r = Run(monkeypatch, [_pick("AAA")], scan_frame=_scan_df(["AAA"], _U))
+    assert r.rc == 1
+    assert "scan_mostly_unread: 9 of 10 sector-scan names couldn't be read (more than 50%)" \
+        in cr._LAST_LANE_FAILURE_DETAIL
+    assert any(m.startswith("scan reach: 9 of 10 sector-scan names not ranked this run: U0 (")
+               for m in r.logs)
+    assert any(m.startswith("scan: picks ranked without the leading-sector lift") for m in r.logs)
+    kw = r.renders[0]
+    assert kw["scan_reach_line"] == REACH_9 + WL_CLAUSE
+    assert _esc(REACH_9) in r.html and "Watchlist names are checked on their own." in r.html
+    assert "on their own below" not in r.html
+    assert len(r.sent) == 1                      # the outage never blocks the email
+
+
+def test_half_unread_is_logged_and_named_in_the_email_but_the_lane_stays_green(monkeypatch):
+    req = ["AAA"] + [f"U{i}" for i in range(9)]
+    df = _scan_df(["AAA"] + [f"U{i}" for i in range(4)], [f"U{i}" for i in range(4, 9)],
+                  requested=req)           # 5 of 10 unread: exactly half
+    r = Run(monkeypatch, [_pick("AAA")], scan_frame=df)
+    assert r.rc == 0
+    assert "scan_mostly_unread" not in (cr._LAST_LANE_FAILURE_DETAIL or "")
+    assert r.renders[0]["scan_reach_line"].startswith(
+        "5 of 10 scan names weren't ranked this run")
+
+
+def test_the_watchlist_clause_only_rides_an_ok_watchlist(monkeypatch):
+    r = Run(monkeypatch, [_pick("AAA")], [], scan_frame=_scan_df(["AAA"], _U), wl_raises=True)
+    assert r.renders[0]["scan_reach_line"] == REACH_9          # crashed: no clause
+
+
+def test_a_full_scan_with_a_pick_forwards_only_the_movers_line(monkeypatch):
+    r = Run(monkeypatch, [_pick("AAA")])
+    kw = r.renders[0]
+    assert "scan_reach_line" not in kw
+    assert kw["movers_line"] == MOVERS and _esc(MOVERS) in r.html
+
+
+def test_a_watchlist_only_day_forwards_neither_line_when_all_ranked(monkeypatch):
+    r = Run(monkeypatch, [], [_entry("HUBB")])
+    kw = r.renders[0]
+    assert "movers_line" not in kw and "scan_reach_line" not in kw
+
+
+def test_a_watchlist_only_day_still_names_unranked_names_but_has_no_movers_line(monkeypatch):
+    r = Run(monkeypatch, [], [_entry("HUBB")], scan_frame=_scan_df(["AAA"], _U))
+    kw = r.renders[0]
+    assert "movers_line" not in kw and kw["scan_reach_line"] == REACH_9 + WL_CLAUSE
+
+
+def test_the_reach_lines_never_enter_the_subject_the_preview_or_the_fingerprint(monkeypatch):
+    plain = Run(monkeypatch, [_pick("AAA")])
+    with monkeypatch.context() as mp:
+        reach = Run(mp, [_pick("AAA")], scan_frame=_scan_df(["AAA"], _U))
+    assert reach.states[cr._BUY_ROW]["last_fingerprint"] == \
+        plain.states[cr._BUY_ROW]["last_fingerprint"]
+    assert reach.subject == plain.subject
+    assert reach.renders[0]["preview_text"] == plain.renders[0]["preview_text"]
+    assert "weren't ranked" not in reach.subject and "Breakout" not in reach.subject
+    assert "weren't ranked" not in reach.renders[0]["preview_text"]
+
+
+def test_the_render_crash_fallback_passes_both_lines_without_the_watchlist_clause(monkeypatch):
+    r = Run(monkeypatch, [_pick("AAA")], [_entry("HUBB")], scan_frame=_scan_df(["AAA"], _U),
+            render_raises=lambda kw: bool(kw["watchlist_entries"]))
+    assert r.renders[0]["scan_reach_line"] == REACH_9 + WL_CLAUSE
+    fb = r.renders[-1]
+    assert fb["watchlist_state"] == "render_crashed"
+    assert fb["scan_reach_line"] == REACH_9 and fb["movers_line"] == MOVERS
+    assert _esc(REACH_9) in r.html and "checked on their own" not in r.html
+
+
+def test_a_download_failed_record_fails_the_lane(monkeypatch):
+    r = Run(monkeypatch, [_pick("AAA")],
+            scan_frame=_scan_df(["AAA"], [], download_failed=True))
+    assert r.rc == 1
+    assert "scan_download_failed: the sector scan's price download failed" \
+        in cr._LAST_LANE_FAILURE_DETAIL
+
+
+def test_an_attrs_less_scan_logs_that_the_outage_couldnt_be_checked_and_stays_green(
+        monkeypatch):
+    r = Run(monkeypatch, [_pick("AAA")])
+    assert r.rc == 0
+    assert any(m.startswith("scan reach:") and "couldn't be checked" in m for m in r.logs)
+
+
+def test_a_reach_failure_is_logged_and_never_blocks_the_lane_or_the_email(monkeypatch):
+    from stock_analyzer import cron_reach_lines as crl
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("reach boom")
+    monkeypatch.setattr(crl, "scan_reach", _boom)
+    r = Run(monkeypatch, [_pick("AAA")])
+    assert r.rc == 0 and len(r.sent) == 1
+    assert any(m.startswith("scan reach: FAILED") and "reach boom" in m for m in r.logs)
+    assert "scan_reach_line" not in r.renders[0]
+    assert r.renders[0]["movers_line"] == MOVERS

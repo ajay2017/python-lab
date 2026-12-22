@@ -1018,6 +1018,8 @@ def render_daily_action_email(
     unchecked_names: "list[str] | None" = None,
     unchecked_budget_counts: bool = False,
     owner_sectors_line: "str | None" = None,
+    scan_reach_line: "str | None" = None,
+    movers_line: "str | None" = None,
 ) -> tuple[str, str]:
     """Return (subject, html_body) for the single-action morning email.
 
@@ -1090,6 +1092,11 @@ def render_daily_action_email(
     the owner's own sector settings couldn't be read this run, one amber box above the
     other notices says the names not on the app's map fell back to Yahoo's label. Plain
     text, escaped here. None / blank (the default) renders exactly as before.
+    `scan_reach_line` / `movers_line` (B2-lite C2) -- `cron_reach_lines.email_line` /
+    `cron_reach_lines.MOVERS_LINE`: one small muted line each, just under the top-pick card
+    (decision statements, not warning boxes): how many sector-scan names weren't ranked this
+    run, and where the breakout movers are decided. Plain text, escaped here; never part of
+    the subject or the preview. Both None / blank (the default) render exactly as before.
     """
     from stock_analyzer.constants import SCAN_TOP_PICK_MIN_COMPOSITE
 
@@ -1247,6 +1254,13 @@ def render_daily_action_email(
       {_cap_note}{_wash_note_html(wash_notes, _tp.get("ticker"))}
     </div>"""
 
+    # ── Section 2a: the scan's reach + where the movers are decided (B2-lite C2) ──
+    # Small muted lines under the pick card; "" when neither is given (byte-identical output).
+    _reach_html = "".join(
+        '<div style="font-family:Arial,Helvetica,sans-serif;margin:4px 0 0 0;'
+        f'color:#9ca3af;font-size:12px">{_html.escape(str(_ln))}</div>'
+        for _ln in (scan_reach_line, movers_line) if _ln and str(_ln).strip())
+
     # ── Section 2b: the Watchlist's newly Ready cards + the Still Ready line ───
     # Only in the one-email layout (`watchlist_state` given). A name a later-slot re-send
     # adds (tagged) goes first; every other card keeps the given (composite) order.
@@ -1371,7 +1385,7 @@ def render_daily_action_email(
         {drift_html}
         {macro_cov_html}
         {budget_html}
-        {top_card}{watchlist_html}
+        {top_card}{_reach_html}{watchlist_html}
         {other_html}
         <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
