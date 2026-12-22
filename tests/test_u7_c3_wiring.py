@@ -80,8 +80,11 @@ def test_resolve_net_capital_is_called_exactly_three_times():
             tgt = n.targets[0]
             assert isinstance(tgt, ast.Tuple)
             outside.add(tgt.elts[0].id)
-    # the two awareness siblings stay on the JOURNAL figure (C6)
-    assert outside == {"_bl_net_cap", "_mg_net_cap"}
+    # the awareness sibling stays on the JOURNAL figure (C6); A4 C1 deleted the Risk Analysis
+    # beta-line sibling (`_bl_net_cap`) with its leverage block, and the beta card's margin-call
+    # line reads the basis only, strictly, in `_beta_card_called`
+    assert outside == {"_mg_net_cap"}
+    assert len(_calls(_top_def("_beta_card_called"), "resolve_basis")) == 1
 
 
 def test_app_never_builds_budget_inputs_itself():

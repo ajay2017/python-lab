@@ -53,6 +53,11 @@ STATUS_NOT_MATURED = "not_matured"
 STATUS_MATURED = "matured"
 
 _TRIM_TYPES = ("rebal_trim", "beta_trim", "single_name_concentration", "sector_concentration")
+# rec_type -> the ISO date (ET) the type stopped being CAPTURED. A retired type gets no new
+# rows (`rec_events_capture.build_rec_event_rows`) but its existing rows still mature and grade
+# (A4 C1R: Tune-up no longer sells beta, so a "beta trim" call is no longer made; 🏠 Act Today's
+# risk-off trim is the app's only beta sale and has its own history).
+RETIRED_REC_TYPES: dict[str, str] = {"beta_trim": "2026-12-22"}
 _DIRECTION_FOR_TYPE = {
     "rebal_trim":                  "SELL",
     "beta_trim":                   "SELL",
@@ -523,6 +528,17 @@ def readout_footnotes(rec_type: str) -> "list[str]":
             "diversification change.",
         ]
     return []
+
+
+def retired_caption(rec_type) -> "str | None":
+    """The caption a screen showing `rec_type`'s numbers adds when the type is retired
+    (`RETIRED_REC_TYPES`), else None. Says what retiring changed (no new rows) and what it
+    did not (existing rows still mature and grade)."""
+    d = RETIRED_REC_TYPES.get(rec_type) if isinstance(rec_type, str) else None
+    if not d:
+        return None
+    return (f"Retired {d}: no new calls of this type are recorded; rows recorded before that "
+            f"date still mature and grade here.")
 
 
 def earliest_fired_date(rows: "list[dict]") -> "date | None":

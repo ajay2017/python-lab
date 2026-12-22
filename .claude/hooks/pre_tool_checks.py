@@ -1934,6 +1934,11 @@ _GATE_FILES = {
     # RiskOffRepeatsAfterLog C1 (Opus review fold-in): `shares_sold_between` is the count that
     # decides whether a protective risk-off sale is suppressed as already done.
     "stock_analyzer/sold_today.py",
+    # TuneupSellNotDecided A4 C1 (2026-12-22, docs/plans/tuneup-sell.md): decides what the Tune-up
+    # / Risk Analysis beta card tells the owner to do today (unread / risk_off / unchecked /
+    # act_sells_subject / no_trim) and the margin-call line; a wrong call proposes a beta sale
+    # beside Act Today, or reads a failed check as "no trim".
+    "stock_analyzer/tuneup_decision.py",
 }
 
 

@@ -299,13 +299,15 @@ def _risk_add_reason(it) -> str:
     code = it.get("reason")
     label = RISK_ADD_REASON_LABEL.get(code) if isinstance(code, str) else None
     if label:
-        return f"Risk Advisor flagged this holding for trim due to {label}."
+        return (f"Add held: this holding drives the {label} on 🔧 Portfolio Tune-up, so Grow "
+                f"Today adds nothing to it today.")
     title = it.get("title")
     if isinstance(title, str) and title.strip():
         return title.strip()
     if isinstance(code, str) and code.strip():
         return code.strip()
-    return "Risk Advisor flagged this holding for trim, so Grow Today paused adds."
+    return ("Add held: this holding drives a portfolio risk flag on 🔧 Portfolio Tune-up, so "
+            "Grow Today adds nothing to it today.")
 
 
 def _iso(d):

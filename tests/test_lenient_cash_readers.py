@@ -117,12 +117,19 @@ def test_only_the_home_reader_keeps_the_lenient_loader():
     assert "_me_db.load_account_cash()" not in _APP
 
 
-def test_beta_trim_block_reads_strict_and_renders_unread_caption():
-    a = _APP.index("_bl_acct_cash = db.load_account_cash_or_none()")
-    b = _APP.index("_bl_effect = leverage_side_effect(", a)
-    assert "account_cash_state.resolve_basis(" in _APP[a:b]
-    block = _APP[a:a + 4000]
-    assert "account_cash_state.UNREAD_TRIM_CAPTION" in block
+def test_beta_card_called_read_is_strict_and_an_unread_is_no_claim():
+    # A4 C1: the beta card's leverage block (the old `_bl_acct_cash` read and its
+    # UNREAD_TRIM_CAPTION) is gone with the card's sale. Its one remaining cash reader is the
+    # strict `_beta_card_called`: a failed read is basis "unread", which
+    # `tuneup_decision.called_from_basis` maps to None (no claim), never "not called".
+    assert "_bl_acct_cash" not in _APP and "_bl_effect = leverage_side_effect(" not in _APP
+    a = _APP.index("def _beta_card_called(gross_book):")
+    b = _APP.index("\ndef ", a + 10)
+    block = _APP[a:b]
+    assert "db.load_account_cash_or_none()" in block
+    assert "db.load_account_cash()" not in block
+    assert "account_cash_state.resolve_basis(" in block
+    assert "tuneup_decision.called_from_basis(" in block
 
 
 def test_margin_shock_block_checks_unread_before_unlevered():

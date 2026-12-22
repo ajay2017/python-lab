@@ -462,6 +462,8 @@ def test_an_act_sell_of_the_target_reaching_shares_now_covers_the_beta_card():
 
 def test_app_reads_the_renamed_lever_keys():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert '_bl_trim["trim_dollars"]' in src
-    assert '_bl_trim.get("new_beta_after")' in src
+    # A4 C1: the Risk Analysis leverage block that read `_bl_trim["trim_dollars"]` /
+    # `new_beta_after` is gone (Tune-up never sells), so the lever keys are no longer read there.
+    assert '_bl_trim["trim_dollars"]' not in src
+    assert '_bl_trim.get("new_beta_after")' not in src
     assert "dollars_50pct" not in src and "new_beta_50pct" not in src

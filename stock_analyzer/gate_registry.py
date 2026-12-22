@@ -15,7 +15,7 @@ from __future__ import annotations
 # Only ids the capture half actually emits; do NOT invent entries for gates
 # the ledger never writes.
 GATE_IDS: dict[str, str] = {
-    "G-01": "Risk Advisor TRIM → add-to-winner suppressed",
+    "G-01": "Risk Advisor beta / Sharpe driver → add-to-winner suppressed",
     "G-04": "Single-name ceiling → add-to-winner suppressed",
     "G-07": "Imminent HIGH macro → new pick suppressed",
     "G-09": "Rebalancer drift-overweight → add-to-winner suppressed",
@@ -25,7 +25,7 @@ GATE_IDS: dict[str, str] = {
     "G-24": "Post-add cooldown → add-to-winner suppressed",
     # Roadmap B2 (2026-09-13) — Watchlist/Rebalancer/Analysis gates, none of
     # which flow through grow_today; see gate_ledger.py's three new builders.
-    "G-02": "Risk Advisor TRIM → Rebalancer ADD suppressed",
+    "G-02": "Risk Advisor beta / Sharpe driver → Rebalancer ADD suppressed",
     "G-05": "Sector at hard ceiling (35%) → Watchlist ENTER_NOW downgraded to NEAR_ENTRY",
     "G-06": "Portfolio β + ticker β both breached → Watchlist ENTER_NOW downgraded to NEAR_ENTRY",
     "G-13": "ENTER_NOW without validated R:R → Watchlist downgraded to NEAR_ENTRY",

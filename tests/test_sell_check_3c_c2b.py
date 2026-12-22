@@ -165,8 +165,11 @@ def test_zero_card_path_renders_the_tuneup_heading_above_the_note_caption():
     # the heading markup is the cards path's (same container and title styling), static text
     cards_src = ast.unparse(block)
     for frag in ("background:#1e293b;border-left:4px solid #64748b;",
-                 "🔧 Portfolio Tune-up (", "standing quality — not time-sensitive"):
+                 "🔧 Portfolio Tune-up ("):
         assert frag in cards_src and frag in ast.unparse(head)
+    # A4 C1: the "standing quality - not time-sensitive" subtitle is gone from both headings
+    for gone in ("standing quality", "not time-sensitive"):
+        assert gone not in cards_src and gone not in ast.unparse(head)
     assert not any(isinstance(n, ast.JoinedStr) for n in ast.walk(head)), (
         "a static heading: nothing is interpolated into the HTML sink")
 

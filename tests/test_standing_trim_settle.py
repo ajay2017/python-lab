@@ -368,39 +368,32 @@ def test_home_calls_settle_same_name_after_reconcile_trim_drivers_and_renders_no
     assert "_safe_html(_tu['same_name_note'])" in src
 
 
-def test_risk_analysis_calls_the_beta_line_inside_the_beta_branch_in_a_try():
-    _, tree = _app()
-    calls = _calls(tree, "standing_trim_settle", "risk_analysis_beta_line")
-    assert len(calls) == 1
-    parents = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parents[child] = node
-    cur, in_beta_if, in_try = calls[0], False, False
-    while cur in parents:
-        cur = parents[cur]
-        if isinstance(cur, ast.Try):
-            in_try = True
-        if (isinstance(cur, ast.If) and isinstance(cur.test, ast.Compare)
-                and isinstance(cur.test.left, ast.Name) and cur.test.left.id == "_rtype"
-                and any(isinstance(c, ast.Constant) and c.value == "beta"
-                        for c in cur.test.comparators)):
-            in_beta_if = True
-    assert in_beta_if and in_try
+def test_risk_analysis_beta_card_no_longer_calls_the_beta_line():
+    # A4 C1 (TuneupSellNotDecided): Tune-up never sells, so the beta card makes no sale for
+    # `risk_analysis_beta_line` to cross-check. The pure function stays (its own tests above);
+    # the page no longer calls it, and the card's decision comes from `tuneup_decision`.
+    src, tree = _app()
+    assert _calls(tree, "standing_trim_settle", "risk_analysis_beta_line") == []
+    assert "risk_analysis_beta_line(" not in src
 
 
-def test_risk_analysis_beta_line_reads_the_verified_sell_cover():
+def test_risk_analysis_beta_card_reads_the_verified_act_today_view():
+    # A4 C1 guard 6: the card's decision reads the VERIFIED Act Today view through
+    # `_verified_act_today_read` (the cover map has no risk-off names).
     src, _ = _app()
-    i = src.index("standing_trim_settle.risk_analysis_beta_line(")
-    window = src[i:i + 300]
-    assert "_verified_act_today_sell_cover()" in window
+    i = src.index("def _ra_beta_card_view(rec, gross_book):")
+    window = src[i:i + 2500]
+    assert "_verified_act_today_read()" in window
+    assert "tuneup_decision.decide(" in window and "tuneup_decision.beta_card_view(" in window
 
 
 # ---------------------------------------------- R4 C2 review fixes: wiring pins
 
 def _ra_loop_src(src):
     start = src.index("for _rec_i, _rec in enumerate(_sorted_recs):")
-    end = src.index("_bl_effect = leverage_side_effect(", start)
+    # A4 C1: the leverage block that used to end this region is gone; the same-name caption and
+    # the broker line sit before the two columns, so the region ends there.
+    end = src.index("_left, _right = st.columns([1, 1])", start)
     return src[start:end]
 
 
@@ -424,10 +417,11 @@ def test_risk_analysis_beta_card_has_one_act_today_check_not_the_old_reduce_exit
     assert not any("the SAME action" in c for c in consts)
     assert not {n for n in names if n.startswith(("_bl_deferred", "_bl_reduce_"))}
     assert "the SAME action" not in src
-    assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-               and n.func.attr == "risk_analysis_beta_line" for n in ast.walk(loop))
-    # the leverage side-effect block below it is unchanged
-    assert "_bl_trim" in names and "leverage_side_effect" in names
+    # A4 C1: the beta card has no Act Today sale check (it makes no sale) and no leverage
+    # side-effect block (the trim it described is gone)
+    assert not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "risk_analysis_beta_line" for n in ast.walk(loop))
+    assert "_bl_trim" not in names and "leverage_side_effect" not in names
 
 
 def test_risk_analysis_annotates_same_name_cards_and_never_drops_one():
@@ -437,11 +431,14 @@ def test_risk_analysis_annotates_same_name_cards_and_never_drops_one():
     region = _ra_loop_src(src)
     assert "_ra_same_name.get(_rec_i)" in region
     assert "st.caption(_ra_sn_note)" in region
-    assert "same_name_annotations(_sorted_recs)" in src
+    # A4 C1: the annotations read the beta-stripped list (the beta card makes no sale to pair)
+    flat = " ".join(src.split())
+    strip_form = "same_name_annotations( tuneup_decision.strip_beta_sale(_sorted_recs))"
+    assert strip_form in flat and "same_name_annotations(_sorted_recs)" not in flat
     # annotate only: Risk Analysis never calls the dropping settle
     assert len(_calls(tree, "standing_trim_settle", "settle_same_name")) == 1   # Home's only
     sorted_at = src.index("_sorted_recs = sorted(")
-    assert src.index("same_name_annotations(_sorted_recs)") > sorted_at
+    assert src.index("same_name_annotations(\n                tuneup_decision.strip_beta_sale(_sorted_recs))") > sorted_at
 
 
 def test_home_tuneup_is_reassigned_from_the_settle_before_its_two_readers():

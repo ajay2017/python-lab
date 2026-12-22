@@ -426,7 +426,7 @@ from stock_analyzer import entry_rr as _entry_rr
 from stock_analyzer import entry_rr_hold   # Batch 1e C1: the entry R:R leg's R/R tile state on 📈 Analysis
 from stock_analyzer.signal_driver import driver_diagnosis, DRIVER_TEXT, bq_weak, show_driver_box
 from stock_analyzer.beta_repair import (
-    aligned_beta, leverage_side_effect, rank_defensive_candidates,
+    aligned_beta, rank_defensive_candidates,
 )
 from stock_analyzer.concentration import assess_add_concentration
 from stock_analyzer.scanner import (
@@ -463,6 +463,7 @@ from stock_analyzer import sell_card_owner
 from stock_analyzer import sector_cap_cover
 from stock_analyzer import concentration_recs
 from stock_analyzer import tuneup_cover
+from stock_analyzer import tuneup_decision
 from stock_analyzer import standing_trim_settle
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import home_risk_synthesis
@@ -6833,26 +6834,31 @@ with st.container(key=home_dock.DOCK_KEY):
                     print(f"[market_trend] dock chips failed: {type(_dk_ce).__name__}: {_dk_ce}")
                     st.caption("Trend chips couldn't be drawn this run.")
 
-def _verified_act_today_sell_cover():
-    """{TICKER: {"exit", "shares"}} for the names today's Act Today call sells, or None =
-    couldn't check.
+def _verified_act_today_read():
+    """{"view", "brief", "why"} for today's Act Today, or None = the read itself failed.
 
-    U6b: ONE gate for every page that says "this name has an Act Today sell" (📡
-    Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis, ⚖️ Rebalancer). DeferSizeBlind: the
-    pages that defer a trim of their own (🔗 Risk Analysis, ⚖️ Rebalancer) also need the
-    sell's SIZE, so the map carries it (`act_sell_cover`); the pages that only name the
-    sell use `_verified_act_today_sells()` (this map's key set). Render-only wiring: the
-    decision lives in `act_sell_mention.verified_sell_cover` (reduce cache ready, the
-    session's Brief online, `_reduce_calls` fresh for the current book, Home's build
-    date = today ET, and an online Act Today view). The view is built the way
-    🔗 Risk Analysis built it (EW C3): from Home's memoized Brief, never the raw
-    `_reduce_calls` keys (an Act `risk` card's ticker is an attribution). None never
-    becomes an empty map. A failure logs a warning and returns None."""
+    The one place the Act Today view is built and verified (A4 C1 guard 6: the 🔗 Risk
+    Analysis beta card reads the VIEW, the cover-map callers read it through
+    `_verified_act_today_sell_cover`). Render-only wiring: the five gate legs are
+    `act_sell_mention.verified_view` (reduce cache ready, the session's Brief online,
+    `_reduce_calls` fresh for the current book, Home's build date = today ET, an online Act
+    Today view). The view is built the way 🔗 Risk Analysis built it (EW C3): from Home's
+    memoized Brief, never the raw `_reduce_calls` keys (an Act `risk` card's ticker is an
+    attribution).
+
+    `view` is the verified view, or None with `why` naming the leg that failed:
+      "stale"    the book changed since Home's check, or it isn't today's build (the freshness /
+                 built-date legs): the beta card says "refresh from Home";
+      "offline"  the reduce cache, the Brief or the view could not be built (or no memo):
+                 the beta card says "couldn't be checked", never "refresh".
+    `brief` is Home's Brief only when `view` is verified (so a done-list from an unverified
+    Brief never feeds a decision), else None. A failure logs a warning and returns None."""
     try:
         from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT as _VS_STOP_REC_MARGIN
         _vs_memo = _get_or_offline(st.session_state, "_home_synth_cache")
         _vs_bundle = _get_or_offline(_vs_memo, "bundle")
-        if not isinstance(_vs_bundle, dict):
+        _vs_bundle_ok = isinstance(_vs_bundle, dict)
+        if not _vs_bundle_ok:
             _vs_bundle = {}
         _vs_view = act_today_view(
             daily_brief      = _vs_bundle.get("_daily_brief"),
@@ -6862,20 +6868,80 @@ def _verified_act_today_sell_cover():
             margin_pct       = _VS_STOP_REC_MARGIN,
             now              = _now_et(),
         )
-        return act_sell_mention.verified_sell_cover(
-            reduce_state         = _coord_cache_state("_reduce_calls"),
-            session_brief_offline = st.session_state.get("_daily_brief_offline", False),
+        _vs_reduce = _coord_cache_state("_reduce_calls")
+        _vs_sess_off = st.session_state.get("_daily_brief_offline", False)
+        _vs_verified = act_sell_mention.verified_view(
+            reduce_state         = _vs_reduce,
+            session_brief_offline = _vs_sess_off,
             freshness            = coord_freshness.classify(
                 st.session_state.get("_coord_stamps"), _coord_epoch(), "_reduce_calls"),
             built_date           = _get_or_offline(_vs_memo, "date"),
             today                = _today_et(),
             view                 = _vs_view,
         )
+        if _vs_verified is not None:
+            return {"view": _vs_verified, "brief": _vs_bundle.get("_daily_brief"), "why": None}
+        # A None folds five legs; "stale" is only the two that say the check isn't for today's
+        # book (freshness, built date). A leg that says the check could not be built is "offline".
+        _vs_offline = (_vs_reduce != "ready" or bool(_vs_sess_off) or not _vs_bundle_ok
+                       or act_sell_cover.view_sell_cover(_vs_view) is None)
+        return {"view": None, "brief": None, "why": "offline" if _vs_offline else "stale"}
     except Exception as _vs_err:
         import logging as _vs_logging
         _vs_logging.getLogger(__name__).warning(
             "Act Today sell cross-check failed: %s", _vs_err, exc_info=True)
         return None
+
+
+def _verified_act_today_sell_cover():
+    """{TICKER: {"exit", "shares"}} for the names today's Act Today call sells, or None =
+    couldn't check.
+
+    U6b: ONE gate for every page that says "this name has an Act Today sell" (📡
+    Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis, ⚖️ Rebalancer). DeferSizeBlind: the
+    pages that defer a trim of their own (🔗 Risk Analysis, ⚖️ Rebalancer) also need the
+    sell's SIZE, so the map carries it (`act_sell_cover`); the pages that only name the
+    sell use `_verified_act_today_sells()` (this map's key set). Render-only wiring: the
+    gate and the view come from `_verified_act_today_read` (`act_sell_mention.verified_view`);
+    the map is `act_sell_cover.view_sell_cover` of that verified view. None never becomes an
+    empty map. A failure logs a warning and returns None."""
+    _vs_read = _verified_act_today_read()
+    if _vs_read is None or _vs_read["view"] is None:
+        return None
+    return act_sell_cover.view_sell_cover(_vs_read["view"])
+
+
+def _beta_card_called(gross_book):
+    """True / False / None: is a margin call on file for the beta card's "called" line
+    (A4 C1; None = couldn't read it, so no claim either way). A STRICT cash read
+    (`db.load_account_cash_or_none`, LenientCashReaders): a failed read is never "no call"."""
+    try:
+        _bc_basis = account_cash_state.resolve_basis(
+            gross_book, db.load_account_cash_or_none(), ACCOUNT_CASH_STALE_DAYS, _now_et())[1]
+        return tuneup_decision.called_from_basis(_bc_basis)
+    except Exception:
+        return None
+
+
+def _ra_beta_card_view(rec, gross_book):
+    """What the 🔗 Risk Analysis beta card renders (`tuneup_decision.beta_card_view`) for the
+    HIGH / MEDIUM beta rec `rec`. Render-only wiring (A4 C1, guard 6): the decision is
+    `tuneup_decision.decide` over today's VERIFIED Act Today view. A stale read (the book
+    changed since Home's check, or it isn't today's build) is the "unread" state with a
+    refresh button; an offline read (reduce cache, Brief or view could not be built, or the
+    read failed) is "No beta decision", never "refresh"."""
+    _rb_read = _verified_act_today_read()
+    _rb_view = None if _rb_read is None else _rb_read["view"]
+    _rb_brief = None if _rb_read is None else _rb_read["brief"]
+    _rb_dec = tuneup_decision.decide(
+        _rb_view,
+        subject=standing_trim_settle.rec_subject_need(rec)[0],
+        risk_off_unchecked=_get_or_offline(_rb_brief, "risk_off_unchecked"),
+        risk_off_done=_get_or_offline(_rb_brief, "risk_off_done_tickers"),
+        unread=_rb_read is not None and _rb_read["why"] == "stale",
+    )
+    return tuneup_decision.beta_card_view(
+        rec, _rb_dec, called=_beta_card_called(gross_book))
 
 
 def _verified_act_today_sells():
@@ -12095,6 +12161,22 @@ if page == "🏠 Home":
     # card an Act sell fully covers is deferred, a smaller / unknown-size sell leaves
     # the card with an `act_cover_note`.
     _db_view_cover = act_sell_cover.view_sell_cover(_act_view)
+    # A4 C1 (TuneupSellNotDecided): Tune-up never sells. The beta card states a DECISION about
+    # today's one beta sale (🏠 Act Today's risk-off trim) and carries no size; it is decided
+    # from the RAW advisor rec (the G-01 hold names), then stripped of its sale fields BEFORE
+    # any settler runs so none can drop, annotate or size against a sale the card doesn't make.
+    _db_beta_rec = tuneup_decision.find_beta_rec(_risk_advisor_recs)
+    _db_beta_view = None
+    if any(isinstance(_c, dict) and _c.get("type") == "beta" for _c in _db_tuneup):
+        _db_beta_dec = tuneup_decision.decide(
+            _act_view,
+            subject=standing_trim_settle.rec_subject_need(_db_beta_rec)[0],
+            risk_off_unchecked=_get_or_offline(_daily_brief, "risk_off_unchecked"),
+            risk_off_done=_get_or_offline(_daily_brief, "risk_off_done_tickers"),
+        )
+        _db_beta_view = tuneup_decision.beta_card_view(
+            _db_beta_rec, _db_beta_dec, called=_beta_card_called(total_val))
+    _db_tuneup = tuneup_decision.strip_beta_sale(_db_tuneup)
     # W1 C2 (TuneupBesideConditionalNote): a kept single-name ceiling card names a
     # same-name conditional ("if it hasn't reported yet") Act Today trim; that trim
     # never covers the card, the line only says both point to selling.
@@ -13451,22 +13533,22 @@ if page == "🏠 Home":
         if blocked_adds:
             _reason_label = _sizing_path.RISK_ADD_REASON_LABEL
             _rows = "".join(
-                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
+                f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
                 f"(Strong Buy, Score {b.get('score',0):.0f}, P&L {b.get('pnl_pct',0):+.1f}%) — "
-                f"Risk Advisor flagged for trim due to "
-                f"{_reason_label.get(b.get('reason',''), b.get('reason',''))}.</div>"
+                f"held: it drives the "
+                f"{_safe_html(_reason_label.get(b.get('reason',''), b.get('reason','')))} "
+                f"on 🔧 Portfolio Tune-up.</div>"
                 for b in blocked_adds[:3]
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
                 "border-radius:8px;padding:8px 14px;margin:8px 0'>"
                 "<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                "🔀 Add-to-Winner Suppressed — Risk Advisor Conflict</div>"
+                "🔀 Add Held — Portfolio Risk Driver (G-01)</div>"
                 + _rows
                 + "<div style='color:#fde68a;font-size:0.76em;margin-top:6px;font-style:italic'>"
-                "These positions qualify as winners but Risk Advisor recommends trimming them. "
-                "Adding more would compound the risk metric being flagged. "
-                "Resolve in 🔗 Risk Analysis → Action Plan before adding.</div>"
+                "📈 Grow Today adds nothing to a name that drives the flagged risk measure; "
+                "adding would raise it.</div>"
                 "</div>",
                 unsafe_allow_html=True,
             )
@@ -16605,10 +16687,9 @@ if page == "🏠 Home":
                 if _eu_line:
                     st.caption("📅 " + str(_eu_line).replace("$", chr(92) + "$"))
 
-        # Portfolio Tune-up — slow-moving risk-metric improvements (Sharpe /
-        # beta / volatility / drawdown / tail). NOT time-boxed decisions, so
-        # they live below Act Today / Awareness as standing quality work you
-        # do when rebalancing — not on the clock (§2B calm posture).
+        # Portfolio Tune-up — risk-metric cards (Sharpe / beta / volatility / drawdown /
+        # tail) below Act Today / Awareness. Tune-up never sells (A4 C1): the beta card
+        # states the app's decision about today's one beta sale, 🏠 Act Today's risk-off trim.
         if _db_tuneup:
             st.markdown("<div style='margin-bottom:4px'></div>", unsafe_allow_html=True)
             st.markdown(
@@ -16616,12 +16697,37 @@ if page == "🏠 Home":
                 f"border-radius:8px;padding:10px 16px;margin-bottom:8px'>"
                 f"<span style='font-size:1em;font-weight:700;color:#e2e8f0'>"
                 f"🔧 Portfolio Tune-up ({len(_db_tuneup)})</span>"
-                f"<span style='color:#94a3b8;font-size:0.82em'> · standing quality — not time-sensitive</span>"
                 f"</div>",
                 unsafe_allow_html=True,
             )
             for _tu in _db_tuneup:
                 _tu_tk = ", ".join(_tu.get("tickers", [])[:4])
+                # A4 C1: the beta card renders its decision (`tuneup_decision.beta_card_view`),
+                # never the advisor's sale text, size or subject.
+                if _tu.get("type") == "beta" and isinstance(_db_beta_view, dict):
+                    # measure + hold line share one pre-line block so every interpolation below
+                    # is a direct `_safe_html(...)` call (an empty value is an empty block)
+                    _db_bv_lines = "\n".join(
+                        _x for _x in (_db_beta_view["measure"], _db_beta_view["hold_line"]) if _x)
+                    st.markdown(
+                        "<div style='background:#0f172a;border:1px solid #334155;"
+                        "border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
+                        f"<div style='color:#cbd5e1;font-weight:700;font-size:0.86em'>"
+                        f"{_safe_html(_tu.get('title', 'Portfolio metric'))}</div>"
+                        f"<div style='color:#e2e8f0;font-size:0.86em;margin-top:4px'>"
+                        f"{_safe_html(_db_beta_view['decision'])}</div>"
+                        f"<div style='color:#94a3b8;font-size:0.8em;white-space:pre-line'>"
+                        f"{_safe_html(_db_bv_lines)}</div>"
+                        f"<div style='color:#64748b;font-size:0.76em'>"
+                        f"{_safe_html('Positions: ' + _tu_tk if _tu_tk else '')}</div>"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                    if _db_beta_view["called_line"]:
+                        st.error(_db_beta_view["called_line"])
+                    if _home_unpriced_sell_note:
+                        st.caption(_home_unpriced_sell_note)
+                    continue
                 st.markdown(
                     "<div style='background:#0f172a;border:1px solid #334155;"
                     "border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
@@ -16661,10 +16767,6 @@ if page == "🏠 Home":
                         _tu_bq_line = None
                     if _tu_bq_line:
                         st.caption(_tu_bq_line)
-            st.caption(
-                "These lift risk-adjusted quality over time — act on them when you're "
-                "rebalancing or have fresh capital, not on the clock."
-            )
         # TuneupNoteOrphaned: with no Tune-up cards the note below would sit right under
         # the last monitoring card and read as part of it. The same heading the cards path
         # renders (count 0) goes above it, only when there is a note to introduce.
@@ -16675,7 +16777,6 @@ if page == "🏠 Home":
                 "border-radius:8px;padding:10px 16px;margin-bottom:8px'>"
                 "<span style='font-size:1em;font-weight:700;color:#e2e8f0'>"
                 "🔧 Portfolio Tune-up (0)</span>"
-                "<span style='color:#94a3b8;font-size:0.82em'> · standing quality — not time-sensitive</span>"
                 "</div>",
                 unsafe_allow_html=True,
             )
@@ -22745,7 +22846,7 @@ elif page == "🔗 Risk Analysis":
                 st.caption(
                     "Synthesises your 7 portfolio risk metrics into ranked, evidence-backed actions. "
                     "Each card shows the problem with dollar impact, which specific tickers are driving it, "
-                    "an exact recommendation, and the institutional perspective behind it."
+                    "and today's decision on it."
                 )
                 # RiskBetaNoneSilent: a full advisor list built with beta None has no beta card.
                 _ra_beta_note = concentration_recs.beta_unmeasured_note(
@@ -22767,8 +22868,8 @@ elif page == "🔗 Risk Analysis":
 
     | Threshold | Value | Meaning |
     |---|---|---|
-    | Soft warning | **{PORTFOLIO_BETA_ELEVATED:.1f}** | Risk Advisor recommends trimming |
-    | Hard ceiling | **{PORTFOLIO_BETA_CEILING:.1f}** | Trim required — do not add high-beta names |
+    | Target | **{PORTFOLIO_BETA_ELEVATED:.1f}** | Above it, 📈 Grow Today holds adds to the names driving beta (G-01); in a risk-off market 🏠 Act Today's risk-off trim is the beta sale |
+    | Ceiling | **{PORTFOLIO_BETA_CEILING:.1f}** | Same decisions; the card reads HIGH |
 
     **Why these specific numbers?**
 
@@ -22777,7 +22878,7 @@ elif page == "🔗 Risk Analysis":
 
     **Why static, not regime-adjusted?**
 
-    The app deliberately keeps target beta fixed across regimes. In risk-off conditions, the response is to **trim harder toward the same target**, not to lower the target itself. A moving target makes it impossible to evaluate whether trades improved the risk profile. Investment policy, not market-timing.
+    The app deliberately keeps target beta fixed across regimes. In risk-off conditions, the beta sale is 🏠 Act Today's risk-off trim; the target itself doesn't move. A moving target makes it impossible to evaluate whether trades improved the risk profile. Investment policy, not market-timing.
     """
                     )
 
@@ -22795,12 +22896,11 @@ elif page == "🔗 Risk Analysis":
             _n_ok   = sum(1 for r in _ra_plan_recs if _PRIORITY_TIER[r["priority"]] == STEADY)
 
             _rac1, _rac2, _rac3 = st.columns(3)
-            _rac1.metric("🔴 Act Today",        _n_high, help="Requires attention this week")
-            _rac2.metric("🟡 Watch",             _n_med,  help="Review before next rebalance")
+            _rac1.metric("🔴 High",              _n_high)
+            _rac2.metric("🟡 Elevated",          _n_med)
             _rac3.metric("✅ Well Managed",      _n_ok,
                          help=(watchlist_offline.PLAN_WELL_MANAGED_HELP_SIZE_ONLY
-                               if _ra_plan["note"] else
-                               "No action needed — reinforce the discipline"))
+                               if _ra_plan["note"] else None))
 
             st.markdown("")
 
@@ -22812,7 +22912,15 @@ elif page == "🔗 Risk Analysis":
 
             # R4 C2: a beta card and a single-name card on the same name are one sale; each
             # card the Home settle would drop gets a caption instead (never dropped here).
-            _ra_same_name = standing_trim_settle.same_name_annotations(_sorted_recs)
+            # A4 C1: Tune-up never sells, so the beta card makes no sale to pair with a
+            # single-name card (the same strip Home applies before its settlers).
+            _ra_same_name = standing_trim_settle.same_name_annotations(
+                tuneup_decision.strip_beta_sale(_sorted_recs))
+
+            # A4 C1 (guard 6): the beta card's decision, from today's verified Act Today view.
+            _ra_beta_rec = tuneup_decision.find_beta_rec(_sorted_recs)
+            _ra_beta_view = (_ra_beta_card_view(_ra_beta_rec, total_val)
+                             if _ra_beta_rec is not None else None)
 
             # R7 C5 (BrokerLineStandingSurfaces): Robinhood's dated count beside a beta /
             # single-name card's share size (the verdict Home published; None = not checked =
@@ -22839,10 +22947,10 @@ elif page == "🔗 Risk Analysis":
                     continue
 
                 # ── Act Now / Watch action cards ─────────────────────────────
-                _sty         = _severity_style(_tier)
+                _sty         = _severity_style(_SEV_WATCH if _tier == ACT_NOW else _tier)
                 _icon        = _sty["icon"]
                 _border_clr  = _sty["color"]
-                _expand      = _tier == ACT_NOW
+                _expand      = False
 
                 with st.expander(
                     f"{_icon} **{_pri}** · {_rec['title']}",
@@ -22899,25 +23007,6 @@ elif page == "🔗 Risk Analysis":
                                 "Risk Analysis single-name Act Today cross-check failed: %s",
                                 _sn_err, exc_info=True)
 
-                    # R4 C2: the beta card's twin of the line above. Its sell is the
-                    # name `beta_levers.trim.ticker` (not root_tickers[0]); annotates
-                    # only, never drops the card. Decision in standing_trim_settle.
-                    if _rtype == "beta":
-                        try:
-                            _bt_t, _bt_need = standing_trim_settle.rec_subject_need(_rec)
-                            if _bt_t:
-                                _bt_line = standing_trim_settle.risk_analysis_beta_line(
-                                    _bt_t, _verified_act_today_sell_cover(), _bt_need)
-                                if _bt_line["tier"] == "info":
-                                    st.info(_bt_line["text"])
-                                elif _bt_line["tier"] == "caption":
-                                    st.caption(_bt_line["text"])
-                        except Exception as _bt_err:
-                            import logging as _bt_logging
-                            _bt_logging.getLogger(__name__).warning(
-                                "Risk Analysis beta Act Today cross-check failed: %s",
-                                _bt_err, exc_info=True)
-
                     # R4 C2: this card and the same name's other sell card (beta vs
                     # single-name) are one sale, not two. The card Home would drop stays
                     # here, with the reason (plain text; st.caption is not an HTML sink).
@@ -22925,14 +23014,12 @@ elif page == "🔗 Risk Analysis":
                     if isinstance(_ra_sn_note, str) and _ra_sn_note:
                         st.caption(_ra_sn_note)
 
-                    # R7 C5: a beta / single-name card's size is the journal's share count; say
-                    # when Robinhood's last snapshot differs (the size is unchanged). The
-                    # subject is the name the card's text sells. The page prints shares
-                    # unmasked, so no formatter. A beta card's size is a dollar slice of the
-                    # book, not journal shares (`card_type` picks the neutral wording). A beta
-                    # and a single-name card on the same subject are one sale: the line prints
-                    # once per subject per render (`_ra_bq_done`).
-                    if _rtype in ("beta", "single_name_concentration"):
+                    # R7 C5: a single-name card's size is the journal's share count; say when
+                    # Robinhood's last snapshot differs (the size is unchanged). The subject is
+                    # the name the card's text sells. The page prints shares unmasked, so no
+                    # formatter. The beta card makes no sale (A4 C1), so it carries no line;
+                    # the line prints once per subject per render (`_ra_bq_done`).
+                    if _rtype == "single_name_concentration":
                         try:
                             _ra_bq_t = standing_trim_settle.rec_subject_need(_rec)[0]
                             _ra_bq_line = (
@@ -22975,12 +23062,28 @@ elif page == "🔗 Risk Analysis":
                         if isinstance(_ra_su_note, str) and _ra_su_note:
                             st.caption(_ra_su_note)
 
+                    # A4 C1: the beta card's strings (a beta card with no decision read, which
+                    # the page's one read doesn't produce, still gets the "couldn't run" text).
+                    _rbv = None
+                    if _rtype == "beta":
+                        _rbv = (_ra_beta_view if isinstance(_ra_beta_view, dict)
+                                else tuneup_decision.beta_card_view(_rec, None))
+
                     _left, _right = st.columns([1, 1])
 
                     # Left — root cause + offending tickers
                     with _left:
                         st.markdown("**Root Cause**")
-                        if _rec.get("root_cause"):
+                        if _rtype == "beta":
+                            # A4 C1: the advisor's root-cause text names a name to sell; the
+                            # card states what drives beta (`beta_card_view`), no sale.
+                            if _rbv["root_cause"]:
+                                st.markdown(
+                                    f"<div style='color:#bbb;font-size:0.88em;margin-bottom:8px'>"
+                                    f"{_safe_html(_rbv['root_cause'])}</div>",
+                                    unsafe_allow_html=True,
+                                )
+                        elif _rec.get("root_cause"):
                             st.markdown(
                                 f"<div style='color:#bbb;font-size:0.88em;margin-bottom:8px'>"
                                 f"{_md_bold(_rec['root_cause'])}</div>",
@@ -23006,111 +23109,51 @@ elif page == "🔗 Risk Analysis":
                                     unsafe_allow_html=True,
                                 )
 
-                    # Right — recommendation + expected outcome
+                    # Right — recommendation + expected outcome (the beta card: today's decision)
                     with _right:
-                        st.markdown(
-                            f"<div style='padding:10px 14px;background:#0d2137;border-radius:6px;"
-                            f"border-left:4px solid #4a9eff;margin-bottom:10px'>"
-                            f"<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
-                            f"letter-spacing:0.09em;text-transform:uppercase'>Recommended Action</span><br>"
-                            f"<span style='color:#eee;font-size:0.9em'>{_md_bold(_rec['recommendation'])}</span>"
-                            f"</div>",
-                            unsafe_allow_html=True,
-                        )
-                        if _rec.get("expected_outcome"):
+                        if _rtype == "beta":
+                            # A4 C1: Tune-up never sells; the card states the app's decision
+                            # about today's one beta sale (🏠 Act Today's risk-off trim) and
+                            # the G-01 hold, never the advisor's sale text or an outcome.
+                            _rbv_text = "\n".join(
+                                _x for _x in (_rbv["decision"], _rbv["hold_line"]) if _x)
                             st.markdown(
-                                f"<div style='padding:10px 14px;background:#0d1a0d;border-radius:6px;"
-                                f"border-left:4px solid #00C851'>"
-                                f"<span style='font-size:0.72em;color:#00C851;font-weight:700;"
-                                f"letter-spacing:0.09em;text-transform:uppercase'>Expected Outcome</span><br>"
-                                f"<span style='color:#ccc;font-size:0.88em'>{_md_bold(_rec['expected_outcome'])}</span>"
+                                f"<div style='padding:10px 14px;background:#0d2137;border-radius:6px;"
+                                f"border-left:4px solid #4a9eff;margin-bottom:10px'>"
+                                f"<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
+                                f"letter-spacing:0.09em;text-transform:uppercase'>Today's decision</span><br>"
+                                f"<span style='color:#eee;font-size:0.9em;white-space:pre-line'>"
+                                f"{_safe_html(_rbv_text)}</span></div>",
+                                unsafe_allow_html=True,
+                            )
+                            if _rbv["called_line"]:
+                                st.error(_rbv["called_line"])
+                            if _rbv["refresh"]:
+                                if st.button("🔄 Refresh from Home", key="_ra_beta_unread_refresh"):
+                                    st.session_state["_pending_page"] = "🏠 Home"
+                                    st.rerun()
+                        else:
+                            st.markdown(
+                                f"<div style='padding:10px 14px;background:#0d2137;border-radius:6px;"
+                                f"border-left:4px solid #4a9eff;margin-bottom:10px'>"
+                                f"<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
+                                f"letter-spacing:0.09em;text-transform:uppercase'>Recommended Action</span><br>"
+                                f"<span style='color:#eee;font-size:0.9em'>{_md_bold(_rec['recommendation'])}</span>"
                                 f"</div>",
                                 unsafe_allow_html=True,
                             )
+                            if _rec.get("expected_outcome"):
+                                st.markdown(
+                                    f"<div style='padding:10px 14px;background:#0d1a0d;border-radius:6px;"
+                                    f"border-left:4px solid #00C851'>"
+                                    f"<span style='font-size:0.72em;color:#00C851;font-weight:700;"
+                                    f"letter-spacing:0.09em;text-transform:uppercase'>Expected Outcome</span><br>"
+                                    f"<span style='color:#ccc;font-size:0.88em'>{_md_bold(_rec['expected_outcome'])}</span>"
+                                    f"</div>",
+                                    unsafe_allow_html=True,
+                                )
 
-                    # ── Leverage side-effect of the trim lever (beta card only) ──
-                    # beta_repair.leverage_side_effect answers a question the
-                    # old rec never asked: does trimming further also reduce
-                    # absolute market-exposure-to-equity, not just the beta
-                    # RATIO. Render-time only — home_risk_synthesis.py (the
-                    # producer) has no account-cash access and _reduce_calls
-                    # doesn't exist yet at that point in the pipeline (it's
-                    # DERIVED from this very function's own output via
-                    # daily_briefing, so computing it inside the producer
-                    # would be circular — see beta_repair.py's module notes).
-                    # Two-arg .get(key, {}) is the house-sanctioned form here
-                    # (never `or {}`): beta_levers is always a populated dict
-                    # on every rec this producer emits, so the default only
-                    # ever matters if a future rec type omits the key
-                    # entirely — an `or {}` would ALSO silently collapse a
-                    # genuine offline `None`, which this key never actually
-                    # is, but the two-arg form is correct either way.
-                    _bl_trim = (
-                        _rec.get("beta_levers", {}).get("trim")
-                        if _rtype == "beta" else None
-                    )
-                    if _bl_trim is not None:
-                        st.markdown("")
-
-                        # _port_risk (in scope for this whole page, ~line 14080)
-                        # is guaranteed non-empty here: this render loop only
-                        # reaches a "beta"-type _rec because
-                        # build_risk_advisor_recommendations produced one,
-                        # which itself requires port_risk["beta"] to be
-                        # non-None (see risk_advisor.py's own beta-is-not-None
-                        # gate) — so this read cannot silently see a stale/
-                        # unrelated portfolio's beta the way a truly
-                        # independent read might.
-                        _bl_current_beta = _port_risk.get("beta")
-                        _bl_acct_cash = db.load_account_cash_or_none()
-                        _bl_net_cap, _bl_basis = account_cash_state.resolve_basis(
-                            total_val, _bl_acct_cash, ACCOUNT_CASH_STALE_DAYS, _now_et()
-                        )
-                        # Read off the rec's own trim math rather than
-                        # re-deriving new_beta here — one place computes it
-                        # (risk_advisor.py), this render just consumes it.
-                        _bl_effect = leverage_side_effect(
-                            kind="trim",
-                            dollars=_bl_trim["trim_dollars"],
-                            current_beta=_bl_current_beta,
-                            new_beta=_bl_trim.get("new_beta_after"),
-                            gross_book=total_val,
-                            net_capital=_bl_net_cap,
-                            basis=_bl_basis,
-                        )
-                        _bl_state = _bl_effect["state"]
-                        if _bl_state == "not_levered":
-                            st.caption(
-                                "🛡️ No margin debit on file — this trim doesn't change "
-                                "your leverage."
-                            )
-                        elif _bl_state == "stale":
-                            # 2026-09-21 UX audit I5: same "stale cash balance"
-                            # state as the Margin Call Distance captions
-                            # elsewhere on this page and on 💰 Account -- reuse
-                            # their exact phrasing rather than a third wording.
-                            st.caption(
-                                "📐 Leverage impact of this trim withheld — your "
-                                f"account's cash balance is stale (> {ACCOUNT_CASH_STALE_DAYS}d old)."
-                            )
-                        elif _bl_state == "unread":
-                            st.caption(account_cash_state.UNREAD_TRIM_CAPTION)
-                        elif _bl_state == "called":
-                            st.warning(
-                                "🚨 Your account shows a margin-call condition on file — "
-                                "trimming further is especially important right now.",
-                                icon="🚨",
-                            )
-                        elif _bl_state == "measured":
-                            st.caption(
-                                f"🛡️ Also reduces market exposure against your equity: "
-                                f"beta-dollars {_m_dol(_bl_effect['beta_dollars_before'], md=True)} → "
-                                f"{_m_dol(_bl_effect['beta_dollars_after'], md=True)} "
-                                f"(exposure/equity ratio {_bl_effect['ratio_before']:.2f}× → "
-                                f"{_bl_effect['ratio_after']:.2f}×)."
-                            )
-
-                    if _rec.get("institutional_lens"):
+                    if _rec.get("institutional_lens") and _rtype != "beta":
                         with st.expander("Why this matters"):
                             st.markdown(_rec['institutional_lens'])
 
@@ -23412,9 +23455,8 @@ elif page == "🔗 Risk Analysis":
 
                                 if not _bd_ranked:
                                     st.info(
-                                        "No candidate scored this session moves the "
-                                        "needle on beta — trimming remains the more "
-                                        "capital-efficient lever today."
+                                        "No defensive candidate scored this session "
+                                        "lowers portfolio beta: no buy for beta today."
                                     )
                                 else:
                                     _bd_display = _bd_ranked[:DIVERSIFY_DISPLAY_TOP]
@@ -26960,7 +27002,7 @@ elif page == "🥧 Portfolio Overview":
         if _risk_advisor_recs_raw is None:
             st.caption(
                 "⚠️ Risk Advisor cross-check unavailable this session — "
-                "Underweight rows below aren't verified against active trim calls."
+                "Underweight rows below aren't checked against today's portfolio-risk holds."
             )
         _rb_risk_trim_set: set = set()
         for _rrec in (_risk_advisor_recs or []):
@@ -27264,11 +27306,11 @@ elif page == "🥧 Portfolio Overview":
                 "<div style='background:#422006;border:1px solid #f59e0b;"
                 "border-radius:8px;padding:8px 14px;margin:10px 0'>"
                 "<div style='color:#fbbf24;font-weight:700;font-size:0.88em;margin-bottom:4px'>"
-                "🔒 Rebalance ADD Suppressed — Risk Advisor Conflict</div>"
+                "🔒 Rebalance ADD Held — Portfolio Risk Driver</div>"
                 + _rba_rows
                 + "<div style='color:#fde68a;font-size:0.78em;margin-top:6px;font-style:italic'>"
-                "Adding to a position the investment view is currently telling you to TRIM is a "
-                "direct contradiction. Resolve the trim in 🔗 Risk Analysis → Action Plan first."
+                "The Rebalancer adds nothing to a name that drives the portfolio's beta or "
+                "Sharpe flag on 🔧 Portfolio Tune-up; the add returns when the flag clears."
                 "</div></div>",
                 unsafe_allow_html=True,
             )
@@ -44446,6 +44488,10 @@ elif page == "🎖️ Recommendation Outcomes":
         for _rt, _label in _ro_type_labels.items():
             with st.container(border=True):
                 st.markdown(f"**{_label}**")
+                # A4 C1R: a retired type records no new calls; its old rows still grade below.
+                _rt_retired = rec_events_readout.retired_caption(_rt)
+                if _rt_retired:
+                    st.caption(f"ℹ️ {_rt_retired}")
                 for _arm in ("acted", "skipped"):
                     _rg = rec_events_readout.grade_by_rec_type(
                         _ro_enriched, rec_type=_rt, arm=_arm,
@@ -51309,7 +51355,7 @@ Once your trades are logged and reconciled (see *First run* above), your daily r
 
 1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today". Within the same day, after your holdings change on another page (a trade logged, deleted or imported, or a rebuild), 🧾 Summary's Act Today and Risk Posture and 📡 Signals' headline and no-alerts line don't go green on the Brief Home built before that change: they say it was checked before your holdings last changed until you open 🏠 Home again, and this visit doesn't save the weekly portfolio record.
 
-2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If a sell check couldn't run or read old data, a warning under the Act Today header names the holding or the check; on a day with no Act Today card the header itself turns amber (**"⚠️ Act Today — …"**, for example *stop check couldn't fully run*, *ANT has no stop*, *ANT couldn't be checked*, *exit check read old S&P 500 data* or *pre-commitment check couldn't run*): that is not an all-clear, so check those holdings at your broker. If the lane reads *"✅ Nothing to act on — you're set for today"*, still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done with decisions. Everything else is monitoring or standing quality work.
+2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If a sell check couldn't run or read old data, a warning under the Act Today header names the holding or the check; on a day with no Act Today card the header itself turns amber (**"⚠️ Act Today — …"**, for example *stop check couldn't fully run*, *ANT has no stop*, *ANT couldn't be checked*, *exit check read old S&P 500 data* or *pre-commitment check couldn't run*): that is not an all-clear, so check those holdings at your broker. If the lane reads *"✅ Nothing to act on — you're set for today"*, still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done with decisions. Everything else is monitoring, or 🔧 Portfolio Tune-up context that sells nothing by itself.
 
 3. **Check the 👁️ Monitoring lane** for early-warning items (a deterioration Watch, a macro event approaching, mild news). No action required — just awareness so you're not surprised later.
 
@@ -51380,11 +51426,11 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 - **🔴 Act Today (decisions only)** — genuine trade decisions for *today*: a stop breached, a sell signal, a **deterioration trim or exit** on a position that's rolling over (see *loss protection* below), a sized trim, breaking critical news (two or more tier-1/2 headlines at or below −0.25 on a holding since midnight ET of the previous trading day — every holding is checked, and the card names the window, e.g. "since Fri Oct 16"). The critical-news card states the stop you already have (for example "Your manual stop: ... 4.0% below the price", or "No stop is in force on this name") and never tells you to tighten it; when the same name has a 📍 stop card it points you there. If the name is also on the early-deterioration watch (down from its peak and below its trend), the card adds that line and what would escalate it to a trim, so the name keeps one card. If a Pre-Mortem exit commitment you wrote has also fired on that name, the news card says the news may be what changed and sends you to that name's 🎯 card instead of saying hold. **A stop breach says when to sell.** During market hours, a close below the stop reads **"Sell all N shares now"**. If only today's price is below the stop (the last close was above it), the card reads **WATCH THE CLOSE**: not the exit signal yet; sell at the next open only if today closes below. Before the open it reads "at today's open"; after the close, on a weekend or a holiday, "at the next open" with the day. When the app can't confirm the last close, it says so and gives both cases. **A WATCH THE CLOSE card sells nothing today** (since 2026-12-13): it still pauses adds to that name, but it doesn't count as a planned sale, so a risk-off, sector or other trim on that name is sized as if you were keeping the shares. When the same name also has a definite sell today (a deterioration exit or trim, or a sell signal), that card is the one you see, with a "Stop: … only if it closes below the stop" line for any shares you keep. 🧾 Summary labels it WATCH, 📒 Log this sell offers no button for it, and the morning email says "Watch", not "Sell". If there's nothing here you'll see **"✅ Nothing to act on — you're set for today."** One exception: when a sell check couldn't fully run, the header steps down instead, in amber, and a warning under it says which check and why. **"⚠️ Act Today — de-risk check couldn't run"** (or **"… couldn't fully run"** when only one of the two market readings, VIX or the S&P 500 trend, is missing) means the de-risk trim wasn't (fully) considered. **"⚠️ Act Today — exit check couldn't fully run"** means the S&P 500 history didn't load or was too short, so the deterioration exits were judged on how far each name has fallen alone, without the lagging-the-market leg. Two or more read **"N sell checks couldn't fully run"**. The header also steps down when your manual stops couldn't be read (**"stop check couldn't fully run"**: breaches were checked against the automatic stops only), when a holding has no stop at all (**"ANT has no stop"**), when a holding was left out of today's figures because it had no price or its shares or cost on record couldn't be used (**"ANT couldn't be checked"**: its stop, exit and de-risk checks didn't run), when the S&P 500 6-month history the exit check compares against is older than the previous trading day (**"exit check read old S&P 500 data"**: a lagging-the-market trim or exit may be missing or wrong), and when the trade journal couldn't be read (**"pre-commitment check couldn't run"**: the Pre-Mortem exit commitments you wrote at each buy weren't checked, and the automatic stops couldn't be checked against your buys either: each holding's stop stays at or above yesterday's saved stop where that still applies, otherwise a simpler stop from the last close; one with no usable price history has none, listed separately). A check that ran on old data is counted apart: **"N sell checks read old data"**, or a mix such as **"1 sell check couldn't fully run, 1 read old data"**. On any of these days, and on a day a position only Robinhood holds is not protected, a risk chip that would read **All Clear** reads **Check Incomplete** instead (Monitor and Action Required are unchanged). A market reading whose last close is older than the previous trading day counts as missing when it reads calm (the warning names its date), and as present when it reads risk-off, with a line to check today's value before acting. That happens on a risk-off day when your portfolio beta couldn't be measured (for example a holding too new to measure is a large part of your book), and also on a day the market regime itself couldn't be read (VIX or the S&P 500's 1-year history didn't load) while your book is more volatile than the market or its beta is unmeasured; a book that moves roughly with the market gets no warning, because the de-risk check can't arm on it. 🧾 Summary, the dock line, 📡 Signals and the 🧠 AI snapshot say the same instead of an all-clear, and the pre-market run emails it (in the alert email's footer, or as a failure email when there is no alert). **Stop-breach cards are re-evaluated against the live intraday price on every render** — the Brief is memoized on portfolio composition (not price), so a breach can fire from yesterday's close even when the live price has already recovered. When the live price is more than 0.5% above the stop, the card is demoted to an amber **"⚠️ Stop Breach — Resolved"** section below Act Today rather than staying in the action lane; when live price data is not yet available the card stays in Act Today with a note to verify the current price before acting. **Tickers you sell during a session are immediately suppressed from Grow Today** — so an exit call you acted on won't re-appear as a BUY recommendation in the same session. **One sell card per name** (since 2026-11-29): a stop breach beats a deterioration exit, which beats a sell signal, which beats a deterioration trim; when a sell signal and a deterioration exit hit the same name you see the exit card, with "The composite signal is also Sell …" added to its Why. **One card per sale** (since 2026-12-06): when a risk-off de-risk trim names a holding that another Act Today card already sells at least as much of (or exits), Home shows that one card with a line such as "🛡️ Today's risk-off de-risk also names X; this sale sells at least as much, so it is one sale, not two."; a smaller or unsized same-name sale keeps both cards. The morning email still lists both. When an earnings-week trim or watch on a name is folded into that name's Sell or deterioration-trim card, the card keeps the earnings line ("📅 Earnings in Nd: …", the stop-versus-expected-move warning) and any analyst-rating line ("⚑ …"). **A trim to a target weight is sold in whole shares, rounded down** (since 2026-12-06), so it can stop a little above the target: the card then says where the sale lands and names the target, e.g. "Trim 12.4% → ≈9.3% (1 share ≈ \\$X; target 8.0%)". The weights are on today's book, as the sizing is: if the cash stays uninvested the share of the account is a little higher. **When Robinhood's share count differs from your journal's**, a sell card keeps the journal count and adds a dated "Robinhood showed N shares …" line (sell every share you hold on an exit; fix the journal for a trim; since 2026-12-06 also on a sized Review trim shown in Act Today, and on a macro protective trim, which is sized from your book's value rather than your share count, a plain "Robinhood showed N shares of X, your journal M" line); a position only Robinhood holds gets a "⚠️ Not protected" line above Act Today, because no stop or exit check runs on shares the journal doesn't have; on a day with no other call the header turns amber ("⚠️ Act Today — Robinhood position not protected") instead of saying you're set. **If the trade journal couldn't be read**, a deterioration card says its peak may be from before you bought. A holding flagged for an unaccounted split has its deterioration signal withheld, with a note.
 - **⚠️ Stop Breach — Resolved** (appears between Act Today and Monitoring when present) — a stop-breach signal from overnight's close that the live intraday price has since cleared. Not a directive to act — the breach resolved — but kept visible for one session as context. An Analyze link bridges to the full signal picture for the name. If the breach had hidden other calls on that name (a sell signal, a deterioration trim or exit, critical news, an earnings-week or low-score trim), they come back in Act Today or Monitoring once the stop recovers, each with a "↩️ Shown because …" line, and the Resolved card says the name still has its own Act Today call. The macro-event cards are re-read the same way (since 2026-12-14): a name whose breach resolved is listed again under "Affected" unless another sale still covers it, and the pre-event trim's "Not X: …" line says X's breach sale is off (or, when another sale still covers X, says that sale already sells at least this much), while the trim itself stays on the name it was picked for (it isn't re-picked during the day).
 - **👁️ Monitoring / Awareness (FYI)** — things to *know*, not act on: an early **deterioration watch** on a weakening hold, negative news on a holding (any headline at or below −0.05 since the previous trading day; the card says how many more tier-1/2 headlines would move it to Act Today), a broad macro event to hold through. Only headlines whose title names the company (or its ticker) count — a story that just mentions it in passing, like a market wrap or a rival's earnings, is ignored everywhere news is used; 📈 Analysis lists those under "Not counted" (if the app has no usable company name for a ticker, every tagged headline still counts, and Analysis says so). If the optional AI news noise filter is set up and couldn't check some negative headlines, a one-line note above this section says so — those cards use raw sentiment. When it does run, a line in the same place says how many headlines it re-read and how many it raised. While a hold is on a deterioration watch, the app also **won't nudge you to add to it** — even if its score still reads Strong Buy — and shows a "🟡 Add Suppressed — Early Deterioration Watch" note instead (don't add to a weakening name). A held name whose close is within 3% of its stop (and still above it) but whose stop needs no raise today shows here as a 📍 **WATCH** item — "within X% of its stop" — saying why there is nothing to change on the stop. It isn't shown for a breached stop, a full exit, or a name whose critical news already has an Act card (that card states your stop itself). A weakening name that also has a negative headline shows the headline on its deterioration watch card (one card, not two), unless another card on the name already covers it (a stop-tightening card, a trim or the macro trim); when a risk-off trim lands on the name, the headline moves to that trim.
-- **🔧 Portfolio Tune-up (standing quality)** — slow-moving risk-metric improvements (Sharpe, drawdown, a single name over the 15% ceiling). *Not* time-sensitive — act on these when you rebalance or have fresh capital, not on the clock. When Act Today already sells a name, its single-name ceiling card steps aside with one line ("🔧 X already has a sell in today's Act Today call; …") and comes back if the name is still over 15% after that sell. That happens only when the Act Today sell is an exit or sells at least as many shares as the card; a smaller sell (or one whose size can't be compared) keeps the card with a line telling you to do the Act Today sale first, after which the card is re-sized from your new book. **While portfolio risk can't be measured** (a holding too new to measure is more than 10% of your book), the beta, Sharpe, volatility, drawdown and tail-risk cards are off and a note under the 🔧 Portfolio Tune-up heading says so and why; the sector and single-name size limits (35% sector cap, 25% sector warning, 15% single name) still run, and the chip reads **"(some checks off)"** so a zero count is never an all-clear. The sector Hard Cap card (an Act Today card) says when its sector holds a name with no score yet, which isn't ranked in the trim order. The beta card only names a holding whose own beta is above your portfolio's (trimming a lower-beta name wouldn't lower it), and of those it picks the one with the largest weight × (its beta − your portfolio's beta) since 2026-12-14, which can be a smaller, higher-beta name outside the top three beta drivers (the card then says why); when none is above, it says so and suggests no trim, and when the best sale would move the beta by less than 0.01 (it would read 1.38 → 1.38) it says that and suggests no trim either. When the beta card and the single-name card would both sell the same holding, Home keeps the larger ask and shows a 🔧 line for the other (one sale, not two), or keeps both with a "not a second sale" line when the sizes can't be compared; 🔗 Risk Analysis keeps both with a caption.
+- **🔧 Portfolio Tune-up (standing quality)** — slow-moving risk-metric improvements (Sharpe, drawdown, a single name over the 15% ceiling). The Tune-up never sells beta by itself. When Act Today already sells a name, its single-name ceiling card steps aside with one line ("🔧 X already has a sell in today's Act Today call; …") and comes back if the name is still over 15% after that sell. That happens only when the Act Today sell is an exit or sells at least as many shares as the card; a smaller sell (or one whose size can't be compared) keeps the card with a line telling you to do the Act Today sale first, after which the card is re-sized from your new book. **While portfolio risk can't be measured** (a holding too new to measure is more than 10% of your book), the beta, Sharpe, volatility, drawdown and tail-risk cards are off and a note under the 🔧 Portfolio Tune-up heading says so and why; the sector and single-name size limits (35% sector cap, 25% sector warning, 15% single name) still run, and the chip reads **"(some checks off)"** so a zero count is never an all-clear. The sector Hard Cap card (an Act Today card) says when its sector holds a name with no score yet, which isn't ranked in the trim order. The beta card states one decision and no trade, because the app's only beta sale is 🏠 Act Today's risk-off trim: it says that today's Act Today carries that trim (or that it is already sold), that Act Today's own sale of the name the beta check singled out comes first (the card re-checks beta once it is logged), that no beta trim is called today, or "No beta decision" when the check couldn't run. On 🔗 Risk Analysis, when Home's check isn't for your current book today (you logged a trade after it, or it hasn't run today), the card says so and offers 🔄 Refresh from Home. While portfolio beta is above the target, 📈 Grow Today adds nothing to the names that drive it (the G-01 hold, named on the card), and a 🚨 line shows when your last cash entry shows a margin call (net capital at or below zero); the app doesn't size a sale for that yet.
 
 **Where a low-score trim's cash can go (since 2026-11-30).** A trim of a large, low-scoring holding down to 8% may end with *"Reallocate to: …"*. It names only a 🏠 Grow Today pick or add that Grow Today actually sized today and whose entry R:R is at least 2:1 (the bar 📋 Watchlist and 📈 Analysis apply); any other Grow Today name is listed after *"Not listed:"* with the reason (no size today, R:R below 2:1, no upside to its target at today's price, or R:R couldn't be measured). When none qualifies the card says *"No reallocation target today: … Hold the cash."* (adding *"or see 📋 Watchlist"* when a name was left out for its R:R, since today's budget may still have room then; the Watchlist says itself if it can't size anything).
 
-**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief, 📡 Signals and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The 🔧 Tune-up, 🔗 Risk Analysis and the ⚖️ Rebalancer don't add a second sell on a name Act Today already sells when that sell is at least as big as their own; each says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), they keep their own trim and add a line: do the Act Today sale first; theirs is re-sized after it, not a second sale on top. The 🔧 Tune-up beta card ("Sell ≈N% of X", the sale that reaches the 1.3 beta target, at most 50%) and Sharpe card follow the same rule on 🏠 Home: a sell at least as large drops the beta card with a 🔧 line, a smaller one keeps it with a "do that sale first" note, and the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
+**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief, 📡 Signals and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The 🔧 Tune-up, 🔗 Risk Analysis and the ⚖️ Rebalancer don't add a second sell on a name Act Today already sells when that sell is at least as big as their own; each says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), they keep their own trim and add a line: do the Act Today sale first; theirs is re-sized after it, not a second sale on top. The 🔧 Tune-up beta card sells nothing (see 🔧 Portfolio Tune-up above); the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
 
 **Position badges:** 🌱 Settling (recently opened — given room before routine nudges), 📈 Winning (meaningful unrealised gain), ⚠️ At Risk (close to its stop), ⛔ Exit (a stop card on a name Act Today already says to sell). A name gets one Act Today card: when an Act Today Sell or deterioration trim on a holding sells less than one of its Review trims (earnings week, a low score, a profit-lock) or, for a Sell, than the deterioration trim's 25% floor, the Act card carries the larger size as an "At minimum, …" line and says what it also covers; and when two Review trims would hit the same holding (earnings week, a low score, a profit-lock, a pre-event macro trim), the one that sells the most shares stays in Act Today, and the others move to Monitoring reading "covered by today's Act Today trim of X; no separate trade" (the Act card says what it also covers); an early-deterioration 👁️ Watch on that holding reads the same, keeping its Why and Trigger for the shares you keep. A raise-stop card shows only when the new stop is at least 1% of price above your current one. A **↔ Steady vs yesterday** chip means the signal is unchanged from yesterday — continuity, not a fresh call.
 
@@ -51875,7 +51921,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🥧 Portfolio Overview** — allocation breakdown, P&L attribution, a **🧭 Sector Gaps** pointer (sectors you're underweight/unheld that could genuinely diversify this book, linking to the full Diversification Advisor), and Analytics (relative strength, sector rotation, rankings, and a **Portfolio vs. S&P 500** real-sector benchmark tilt — uses each holding's actual market sector, not this app's thematic groupings) for your current holdings.
 - **🏆 Health** — construction health score (A–F) across five dimensions (concentration, sector balance, diversification, beta/fragility, signal integrity), plus Portfolio Dynamics: interactive scatter, tenure cohorts, engine alignment donut, and Sleeping Capital / Working Hardest efficiency panels with a Weekly/Monthly/Yearly period toggle. Awareness only — never gates.
 - **🎯 My Edge** — six retrospective-only tabs, no recommendations or gates: **📐 Benchmark Mirror** (money-weighted return vs. a shadow SPY/QQQ portfolio using your real cash flows), **🔬 Workflow ROI**, **📅 Decision Quality**, **🧬 Behavioral Fingerprint** (sample-gated Buy-side and Exit Signal Response patterns), **🪞 Investor Mirror** (conviction alignment, disposition-effect checks, Sizing Alpha, and Premature-Exit Cost), and **🧭 Self vs Engine** (Buy-side and Sell-side alpha comparing your own calls to the engine's). Answers "am I beating passive," "does prep pay off," "am I improving" — never scores anything that feeds a recommendation elsewhere. The Benchmark Mirror's figures are live (current prices); the close-based answer to "am I ahead of SPY" is on 🧾 Summary.
-- **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the exact dollar figure needed to trim your top contributor back to target (not a rough percentage), discloses whether that trim also improves or worsens your margin/leverage exposure (a margin-funded ADD can make the beta *number* look better while your actual exposure against your equity gets *worse* — the app now says so explicitly), and — inside a **"📊 Rank Defensive-Beta Candidates"** expander — ranks real defensive-sector candidates by how much beta relief they'd actually provide, disclosing (never hiding) when a candidate is below the app's normal Buy gate or structurally can't reach target at all. It never issues a buy call below that gate — ranking and disclosure only, the decision stays yours.
+- **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the app's decision about today's beta sale (🏠 Act Today's risk-off trim) and the names 📈 Grow Today holds adds to, with no trade size of its own, and — inside a **"📊 Rank Defensive-Beta Candidates"** expander — ranks real defensive-sector candidates by how much beta relief they'd actually provide, disclosing (never hiding) when a candidate is below the app's normal Buy gate or structurally can't reach target at all. It never issues a buy call below that gate — ranking and disclosure only, the decision stays yours.
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
 - **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a card for each danger-tier correlated pair you hold (when both names are scored) stating no trim on the pair and the add pause on both names). If the correlation sample behind a pair is too thin or couldn't be confirmed, the pair appears under **Correlated pairs — sample too thin or unconfirmed** instead. The app never trims either name of such a pair; Grow Today pauses adds on both. Each correlated-pair line on 🔗 Risk Analysis and each danger-pair card on 📡 Signals (not the thin-sample section) states today's add decision for both names: paused (by the standing pair gate, or by a new link since your last Structural Scan), paused until the link can be measured, held until the correlation check can run, not paused by correlation, or no add decision until 🏠 Home has loaded today. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
 - **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
@@ -51887,7 +51933,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🔬 Model Lab** — owner-only, **EXPERIMENTAL**, not shown in read-only viewer mode. A quarantined measurement layer with two independent sections. **Forward Volatility Forecaster** (Phase 1) tests whether a simple 20-day forward-volatility forecast (EWMA) beats a naive "next 20 days ≈ last 20 days" baseline, per ticker + the portfolio aggregate. **Earnings-Move Magnitude** (Phase 2) tests whether the app's own already-live pre-earnings sizing heuristic beats a naive "assume it moves like its own past prints" baseline, per held ticker around its scheduled print — unsigned magnitude only, never a directional call, and no "upcoming, not yet matured" preview (an outcome is only ever shown after it's known). Both sections feed **no gate, no recommendation, no composite score, no threshold** — a dead end by design that consumes nothing from elsewhere in the app and publishes nothing back. Each section's skill number is withheld until enough forecasts have matured to be meaningful, and is shown both blended and live-only so a mostly-backfilled number can't masquerade as live-validated.
 - **🩺 System Trust** — owner-only, not shown in read-only viewer mode. A **pipeline-health diagnostic** that answers one question: *can I trust what the app told me today?* Six checks read live at page load: **① Cron liveness** (did each scheduled job actually fire?), **② Data stores** (does every expected data table exist and have fresh data — this catches the case where a table was never created and writes were failing silently), **③ Data providers** (are the live-price sources healthy this session — including whether the database itself is reachable), **④ In-session data** (which analyses loaded this run), **⑤ Reference data** (is any hand-maintained ticker list overdue for a refresh), and **⑥ Write outcomes** (did today's interactive ledger writes — 6 write paths: the buy recommendations log, the Grow Today gate suppression ledger, the Watchlist Ready-to-Enter log, and the 3 Watchlist/Rebalancer/Analysis gate-ledger capture sites added 2026-09-13 — actually save, or did a swallowed failure look identical to a healthy "nothing to record"?). Check ⑤ is deliberately left OFF the Home banner: it is a standing chore that stays amber for weeks until someone acts, and a permanent amber would train you to ignore the banner that also reports dead cron jobs. Check ⑥, unlike ④/⑤, DOES feed the Home banner — it is a same-session pass/fail signal, not a standing condition or a cold-load cache. Each row is green / amber / red. When something is degraded, a one-line banner also appears at the top of 🏠 Home linking here; when everything's healthy, that banner stays hidden. **Reports only, with one exception:** a sector you set or remove under ⑦ changes the sector a held name is checked under (the sector cap and the macro checks). Below the checks, **🤖 AI models** lists which model each AI role runs on and where that choice comes from (code default, ⚙️ App Settings, or an environment variable), whether the app's API key can use it, and this app process's calls, errors and fallbacks per role (cron runs happen in their own processes and aren't counted in that table), and a 7-day table of the cron lanes' model calls per role (errors, refusals, cut-off replies, no-reply errors), amber when a role fails at least 5% of 20+ calls on one lane and model, and a button that loads how far the news-score model's headline scores sit from plain VADER per day and model over the last 30 score dates (a change on the same model is the signal, not the agreement level), and a monthly check of the three decision-role models: every 28 days the Saturday maintenance run re-runs each role's current model against itself (news scores moving more than 0.5 composite points on average from the stored ones, or the labelled price examples failing, is a finding; the headline filter only shows its run-to-run noise), amber when no check has completed for 35 days; a finding emails you, and nothing is switched automatically. ② also lists **Yahoo batch-drop measurement**: since 2026-12-19 the app counts, per hour and per place it downloads prices from Yahoo, how often a batch comes back with a ticker missing, so a decision on or after 2027-01-08 can say whether the app should re-ask for missing tickers. It only counts; it never changes a price, a call or a page. Under it, a **Portfolio Investigator — AI provider** section lets you choose which AI model the 🔎 Investigator tab (🧠 AI Insights) uses — separate from 🤖 AI Snapshot's own provider choice, not shared or inherited. Only a model that's already passed a required accuracy check is offered. A held stock with no sector on the app's map can be given one of the app's 18 sectors here (or when you log the buy); the app's own map always wins, and Remove says what loosens.
 - **🛑 The Road Not Taken** — owner-only, not shown in read-only viewer mode. Grades the app's own restraint: every time a gate held back a pick, an add, or downgraded a call, this page shows what the forward return vs SPY over the following ~30 trading days would have been — did the app's caution help or hurt? Covers 14 gates: the original 8 inside Grow Today (macro/sector filters, single-name ceiling, drift conflict, cooldown, early-deterioration WATCH, bear-day tone) plus 6 more — a Rebalancer ADD suppression, a Watchlist ENTER_NOW downgrade to NEAR_ENTRY (sector, beta, or unvalidated R:R — 3 separate gates), and an Analysis add-to-position suppression on a breached stop. A downgrade and an outright suppression are graded as distinct claims (a downgraded name still rendered, just weaker), never blended together. Per gate, not aggregate, and a gate shows no verdict at all ("building") until enough matured, priced, distinct-ticker calls have accrued — expect every gate to read "building" for the first couple of months, longer for the 6 gates added 2026-09-13. **A pure retrospective measurement — it never changes what the engine recommends, gates, or sizes**, today or in the future.
-- **🎖️ Recommendation Outcomes** — owner-only, not shown in read-only viewer mode. Asks whether past Rebalancer trims, the Risk Advisor's beta-card trim, and Diversification ADD calls actually helped — the trim types compare each call's own predicted metric (target single-name weight, or predicted portfolio beta) against what the portfolio's risk-metric history actually shows at that same call's ~30-trading-day horizon, always as a portfolio-level proxy (never claimed as a per-ticker-causal result); the ADD type shows the added name's own return vs SPY as one leg, and the portfolio's correlation/diversification-score shift as a separate leg — never blended into a single "diversification worked" claim. A call only counts as "acted on" when you traded the SAME named ticker, in the right direction, within 10 trading days of the call firing — trading a different name to address the same concern moves the numbers on 💰 Account's own charts but doesn't credit this specific call. Each type shows no verdict at all ("building") until enough matured, distinct-ticker calls have accrued. Tax-Harvest calls are tracked separately (see 💰 Account's running total), not graded here. **A pure retrospective measurement — it never changes what the engine recommends, gates, or sizes.**
+- **🎖️ Recommendation Outcomes** — owner-only, not shown in read-only viewer mode. Asks whether past Rebalancer trims, the Risk Advisor's beta-card trim (retired 2026-12-22: the beta card sells nothing now; older calls still grade), and Diversification ADD calls actually helped — the trim types compare each call's own predicted metric (target single-name weight, or predicted portfolio beta) against what the portfolio's risk-metric history actually shows at that same call's ~30-trading-day horizon, always as a portfolio-level proxy (never claimed as a per-ticker-causal result); the ADD type shows the added name's own return vs SPY as one leg, and the portfolio's correlation/diversification-score shift as a separate leg — never blended into a single "diversification worked" claim. A call only counts as "acted on" when you traded the SAME named ticker, in the right direction, within 10 trading days of the call firing — trading a different name to address the same concern moves the numbers on 💰 Account's own charts but doesn't credit this specific call. Each type shows no verdict at all ("building") until enough matured, distinct-ticker calls have accrued. Tax-Harvest calls are tracked separately (see 💰 Account's running total), not graded here. **A pure retrospective measurement — it never changes what the engine recommends, gates, or sizes.**
 - **⚙️ App Settings** — owner-only, not shown in read-only viewer mode. Lets you curate the three ticker-roster lists the engine reads — the Grow Today scan universe, the Movers discovery net, and the Diversification candidate roster — from inside the app instead of by editing code. **Edits the engine's INPUT SET, never a decision rule**: no gate, threshold, scoring weight, or `COMPOSITE_BUY` lives here or is ever editable through this page. The database is the single source of truth for these lists — if it's unreachable, the affected page shows "unavailable" rather than silently falling back to a frozen list. Every save is validated (a typo'd symbol blocks the save, never saves with a warning) and versioned in an append-only history, the same way git records why an investment threshold changed. **🤖 AI models** (bottom of the page) picks which model runs three AI roles: **fast** (the pre-market stance, the multi-agent debates, 💬 Ask and the other short narratives), **deep** (thesis reviews and drafts, the weekly debrief, the monthly report) and **extract** (analyst-report and earnings-playbook extraction, which you still review in a preview before saving). For each: **Check model** confirms your API key can use it and shows its effort levels; **Test role** sends one real request shaped like that role's strictest real use and shows the stop reason, tokens, time taken, approximate cost and whether the reply has the format the app reads; **Save** unlocks only after a passing test of that exact model and effort; **Reset to code default** undoes it. Below them, **Decision roles (eval-gated)** lets you switch the three roles whose output feeds the composite's news sentiment, the Act Today / Review news filter and the Pre-Mortem trigger (your R-Multiple declared stop): **score**, **filter** and **extract_trigger**. Because a wrong model there would move scores or hide warnings, Save needs more than a passing Test role: a passing **eval** of that exact model and effort, which you run from a shell with the command the page shows (for score and filter it compares the new model with the current one on your own stored news scores and headlines, and must be recent and measured against the model in effect now; for extract_trigger it checks the new model against labelled examples and your past trades). A **score** switch takes effect at 00:00 UTC on the date shown before you save (normally the next one), so a day's scores aren't split between two models in normal operation; you can't save another score switch while one is pending. The broker ticker lookup (extract_strong) stays fixed in code and is listed read-only. Picking a model changes no rule, and until you save one every role stays on its code default.
 
 - **If the database is unreachable, most pages deliberately refuse to load.** You'll see a red banner saying your portfolio is *not* shown, with a **🔄 Retry connection** button. This is on purpose: rendering an empty portfolio would look like you hold nothing, which is a worse lie than showing nothing at all. Two pages stay open — **🩺 System Trust** (to diagnose it) and **📖 User Guide** (this page) — because neither displays any of your holdings, so neither can mislead you. The app retries by itself every 30 seconds and recovers on its own once the database is back; the button retries immediately. If only your *watchlist* or *trade history* is unreadable, you get an amber warning instead and the app keeps working — your holdings are still correct, but history-driven pages (🎯 My Edge, 🧾 Prior Trades) may look emptier than they are.

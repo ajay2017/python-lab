@@ -491,7 +491,9 @@ def test_home_tuneup_settles_the_deferral_against_the_act_view_and_escapes_the_n
     assert 'isinstance(_tu.get("act_cover_note"), str)' in seg
     # one caption per surviving deferral, sorted, outside the `if _db_tuneup:` card block
     assert "for _tud_t in sorted(_db_tuneup_deferred_texts)" in seg
-    assert seg.index("for _tud_t in sorted(_db_tuneup_deferred_texts)") > seg.index("act on them when you're")
+    # A4 C1: the "act on them when you're rebalancing" footer is gone; the card loop's last line
+    # (the broker caption) is the anchor the deferral captions must come after
+    assert seg.index("for _tud_t in sorted(_db_tuneup_deferred_texts)") > seg.index("st.caption(_tu_bq_line)")
     assert "_db_tuneup_deferred or" not in src
 
 

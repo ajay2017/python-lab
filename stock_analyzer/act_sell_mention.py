@@ -8,6 +8,7 @@ Analysis / ⚖️ Rebalancer; on 📈 Analysis a sold name's add clause and add-
 suppressed (`analysis_plan_note`, AnalysisHoldVsActTrim 2026-11-30). Pure (no
 streamlit, no I/O; inputs are never mutated) so app.py stays render-only.
 
+  verified_view(...)         -> the Act Today view | None   (guard 6: Risk Analysis beta card)
   verified_sells(...)        -> set[str] | None
   verified_sell_cover(...)   -> {TICKER: {"exit", "shares"}} | None   (DeferSizeBlind)
   unverified_caption(surface[, ticker]) -> str
@@ -103,19 +104,19 @@ def _as_set(sells) -> set[str] | None:
         return None
 
 
-def verified_sell_cover(*, reduce_state, session_brief_offline, freshness, built_date,
-                        today, view) -> dict | None:
-    """The cover map ({TICKER: {"exit", "shares"}}, `act_sell_cover`) of today's Act Today
-    sells, or None = couldn't check. DeferSizeBlind: the same five gate legs as
-    `verified_sells` (which is this map's key set), so a surface that needs the SIZE of
-    a sell reads it behind the same verification.
+def verified_view(*, reduce_state, session_brief_offline, freshness, built_date, today,
+                  view) -> dict | None:
+    """The Act Today `view` itself when today's Act Today is verified for TODAY'S book, else
+    None = couldn't check. The guard-6 accessor for 🔗 Risk Analysis's beta card
+    (`tuneup_decision.decide` reads risk-off names from the view, not just the cover map): the
+    same five gate legs as `verified_sell_cover`, which is built on this.
 
     None unless ALL hold: `reduce_state == "ready"` (`_coord_cache_state("_reduce_calls")`);
     `session_brief_offline` is falsy (`_daily_brief_offline`); `freshness` is
     `coord_freshness.FRESH` (the book hasn't changed since the Brief); `built_date` (the
-    ET date Home's build was stored for) equals `today` (ET); and the Act Today `view`
-    is online (`act_sell_cover.view_sell_cover` is not None). An empty map means
-    "checked, Act Today sells nothing"."""
+    ET date Home's build was stored for) equals `today` (ET); and the view is online
+    (`act_sell_cover.view_sell_cover` is not None). The view is returned as is (never
+    copied or mutated)."""
     if reduce_state != "ready" or session_brief_offline:
         return None
     if freshness != coord_freshness.FRESH:
@@ -126,7 +127,22 @@ def verified_sell_cover(*, reduce_state, session_brief_offline, freshness, built
         return None
     if str(built_date).strip() != today.isoformat():
         return None
-    return act_sell_cover.view_sell_cover(view)
+    return view if act_sell_cover.view_sell_cover(view) is not None else None
+
+
+def verified_sell_cover(*, reduce_state, session_brief_offline, freshness, built_date,
+                        today, view) -> dict | None:
+    """The cover map ({TICKER: {"exit", "shares"}}, `act_sell_cover`) of today's Act Today
+    sells, or None = couldn't check. DeferSizeBlind: the same five gate legs as
+    `verified_sells` (which is this map's key set), so a surface that needs the SIZE of
+    a sell reads it behind the same verification.
+
+    `act_sell_cover.view_sell_cover(verified_view(...))`: None unless every leg of
+    `verified_view` holds (see there). An empty map means "checked, Act Today sells
+    nothing"."""
+    return act_sell_cover.view_sell_cover(verified_view(
+        reduce_state=reduce_state, session_brief_offline=session_brief_offline,
+        freshness=freshness, built_date=built_date, today=today, view=view))
 
 
 def verified_sells(*, reduce_state, session_brief_offline, freshness, built_date, today,

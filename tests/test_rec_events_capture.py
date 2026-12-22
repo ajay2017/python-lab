@@ -559,7 +559,8 @@ def test_build_rec_event_rows_combines_all_three_generators(monkeypatch):
         {}, {}, 50_000.0,
     )
     types = {r["rec_type"] for r in rows}
-    assert types == {"rebal_trim", "beta_trim", "diversify_add"}
+    # A4 C1R: beta_trim is retired (Tune-up no longer sells beta), so no row of it is built
+    assert types == {"rebal_trim", "diversify_add"}
 
 
 def test_one_generator_failure_never_blanks_the_others(monkeypatch):
@@ -578,7 +579,7 @@ def test_one_generator_failure_never_blanks_the_others(monkeypatch):
     )
     types = {r["rec_type"] for r in rows}
     assert "rebal_trim" not in types
-    assert "beta_trim" in types
+    assert "beta_trim" not in types        # A4 C1R: retired, never built
     assert "diversify_add" in types
 
 
@@ -675,7 +676,7 @@ def test_orchestrator_single_name_conc_or_sector_conc_failure_never_blanks_other
         {}, {}, 50_000.0,
     )
     types = {r["rec_type"] for r in rows}
-    assert types == {"rebal_trim", "beta_trim", "diversify_add"}
+    assert types == {"rebal_trim", "diversify_add"}      # A4 C1R: beta_trim retired
 
 
 def test_sector_conc_rec_dollars_matches_the_live_card_trim_target_dollar():
@@ -702,3 +703,41 @@ def test_sector_conc_rec_dollars_is_none_when_the_size_cannot_be_computed(monkey
     r = rec._build_sector_conc_rows(_sec_port_df(), None, FIRED_DATE, "2026-09-15")[0]
     assert r["rec_dollars"] is None and r["metric_before"] == pytest.approx(30.0)
 
+
+
+# ── A4 C1R: the beta_trim history type is retired (Tune-up no longer sells beta) ──────────
+
+def test_beta_trim_is_retired_and_no_row_is_built_but_rebal_trim_still_is(monkeypatch):
+    from stock_analyzer import rec_events_readout as ro
+    assert "beta_trim" in ro.RETIRED_REC_TYPES
+    monkeypatch.setattr(rec, "rebalance_actions", lambda port_df, **_kw: [
+        {"type": "trim", "ticker": "AAA", "weight": 22.0, "pnl": _PNL, "trim_val": 1000.0},
+    ])
+    monkeypatch.setattr(rec, "diversification_recommendations", lambda *a, **kw: [])
+    port_risk = {"beta": PORTFOLIO_BETA_ELEVATED + 0.5}
+    # the generator itself still builds one (its tests above), but the orchestrator skips it
+    assert rec._build_beta_trim_row(_beta_port_df(), port_risk, _beta_held_data(), None,
+                                    FIRED_DATE) is not None
+    rows = rec.build_rec_event_rows(
+        FIRED_DATE, _beta_port_df(), port_risk, _beta_held_data(), None, None, {}, {}, 50_000.0)
+    types = {r["rec_type"] for r in rows}
+    assert "beta_trim" not in types
+    assert "rebal_trim" in types
+
+
+def test_retired_rec_types_maps_each_type_to_an_iso_ship_date():
+    from stock_analyzer import rec_events_readout as ro
+    for t, d in ro.RETIRED_REC_TYPES.items():
+        assert t in ro._DIRECTION_FOR_TYPE or t in ro._TRIM_TYPES, t   # a real rec_type
+        assert datetime.date.fromisoformat(d), (t, d)
+
+
+def test_a_retired_type_is_skipped_by_name_not_by_a_hardcoded_check(monkeypatch):
+    from stock_analyzer import rec_events_readout as ro
+    monkeypatch.setattr(ro, "RETIRED_REC_TYPES", {})            # un-retire: the row comes back
+    monkeypatch.setattr(rec, "rebalance_actions", lambda port_df, **_kw: [])
+    monkeypatch.setattr(rec, "diversification_recommendations", lambda *a, **kw: [])
+    rows = rec.build_rec_event_rows(
+        FIRED_DATE, _beta_port_df(), {"beta": PORTFOLIO_BETA_ELEVATED + 0.5},
+        _beta_held_data(), None, None, {}, {}, 50_000.0)
+    assert "beta_trim" in {r["rec_type"] for r in rows}

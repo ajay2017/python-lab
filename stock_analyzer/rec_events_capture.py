@@ -101,6 +101,7 @@ from stock_analyzer.constants import (
     WEAK_CONVICTION_SCORE,
 )
 from stock_analyzer.portfolio import diversification_recommendations, rebalance_actions
+from stock_analyzer import rec_events_readout
 from stock_analyzer.trim_sizing import earnings_days_by_ticker, exact_shares
 
 _SOURCE = "cron"
@@ -601,12 +602,14 @@ def build_rec_event_rows(
     except Exception:
         pass
 
-    try:
-        beta_row = _build_beta_trim_row(port_df, port_risk, held_data, trades_df, fired_date)
-        if beta_row is not None:
-            rows.append(beta_row)
-    except Exception:
-        pass
+    # A4 C1R: a retired type gets no new row (its existing rows still mature and grade).
+    if "beta_trim" not in rec_events_readout.RETIRED_REC_TYPES:
+        try:
+            beta_row = _build_beta_trim_row(port_df, port_risk, held_data, trades_df, fired_date)
+            if beta_row is not None:
+                rows.append(beta_row)
+        except Exception:
+            pass
 
     try:
         rows.extend(_build_diversify_add_rows(

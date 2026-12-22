@@ -413,8 +413,8 @@ def build_rebalance_plan(
                     "score":       score,
                     "signal":      signal,
                     "reason": (
-                        f"Risk Advisor recommends trimming {ticker} (beta or Sharpe drag). "
-                        "Rebalance ADD suppressed — resolve the investment-level trim first."
+                        f"Add held: {ticker} drives the portfolio's beta or Sharpe flag on "
+                        "🔧 Portfolio Tune-up, so the Rebalancer adds nothing to it today."
                     ),
                     # Gate Suppression Ledger (roadmap B2, 2026-09-13) — G-02
                     # capture. All three already in loop scope; no recompute.

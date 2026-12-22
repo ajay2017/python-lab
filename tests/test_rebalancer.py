@@ -333,7 +333,10 @@ def test_build_rebalance_plan_add_suppressed_by_risk_trim_set():
     assert result["adds"] == []
     assert result["risk_blocked_adds_count"] == 1
     assert result["risk_blocked_adds"][0]["ticker"] == "AAPL"
-    assert "Risk Advisor recommends trimming" in result["risk_blocked_adds"][0]["reason"]
+    # A4 C1: the reason states the hold, not "resolve the trim" (Tune-up never sells)
+    reason = result["risk_blocked_adds"][0]["reason"]
+    assert reason.startswith("Add held: AAPL drives the portfolio's beta or Sharpe flag")
+    assert "Tune-up" in reason and "trim" not in reason.lower()
 
 
 def test_risk_blocked_add_carries_price_composite_and_sector():

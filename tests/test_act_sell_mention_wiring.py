@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
+from stock_analyzer import act_sell_cover as asc
 from stock_analyzer import act_sell_mention as asm
 from stock_analyzer import act_today_view as atv
 from stock_analyzer import coord_freshness as cf
@@ -56,12 +57,14 @@ def _helper(session: dict, *, today=_TODAY, now=_NOW, view_fn=None):
         "_get_or_offline": get_or_offline,
         "act_today_view": view_fn or atv.act_today_view,
         "act_sell_mention": asm,
+        "act_sell_cover": asc,
         "coord_freshness": cf,
         "_today_et": lambda: today,
         "_now_et": lambda: now,
     }
-    for fn in ("_coord_cache_state", "_coord_epoch", "_verified_act_today_sell_cover",
-               "_verified_act_today_sells"):
+    # A4 C1: the gate + view moved into `_verified_act_today_read`; the cover helper reads it.
+    for fn in ("_coord_cache_state", "_coord_epoch", "_verified_act_today_read",
+               "_verified_act_today_sell_cover", "_verified_act_today_sells"):
         exec(compile(_func_src(fn), "<app.py>", "exec"), ns)
     ns["_cover_helper"] = ns["_verified_act_today_sell_cover"]
     return ns["_verified_act_today_sells"]
@@ -183,22 +186,26 @@ def test_helper_ignores_a_risk_attribution_card_and_a_covered_loser():
 def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_caller():
     # DeferSizeBlind: the gate + view live in the cover helper; `_verified_act_today_sells`
     # is its key set (one gate, one view).
-    h = _func_src("_verified_act_today_sell_cover")
+    # A4 C1: the gate + view moved into `_verified_act_today_read` (`act_sell_mention.verified_view`);
+    # the cover helper is that view's cover map.
+    h = _func_src("_verified_act_today_read")
     assert '_coord_cache_state("_reduce_calls")' in h
     assert '"_daily_brief_offline"' in h
     assert "coord_freshness.classify(" in h and '"_reduce_calls"' in h
     assert '_get_or_offline(_vs_memo, "date")' in h
-    assert "_today_et()" in h and "act_sell_mention.verified_sell_cover(" in h
+    assert "_today_et()" in h and "act_sell_mention.verified_view(" in h
     assert "act_today_view(" in h
     assert "except Exception as _vs_err:" in h and "getLogger(__name__).warning(" in h
     assert h.rstrip().endswith("return None")
+    cov = _func_src("_verified_act_today_sell_cover")
+    assert "_verified_act_today_read()" in cov and "act_sell_cover.view_sell_cover(" in cov
     src = _src()
     keys = _func_src("_verified_act_today_sells")
     assert "_verified_act_today_sell_cover()" in keys and "set(_vs_cover)" in keys
     assert "None if _vs_cover is None else" in keys
     cdef_at = src.index("def _verified_act_today_sell_cover():")
     ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 8        # def + the key-set helper + Risk Analysis (single-name + beta, R4 C2; sector Hard Cap, B1 C6) + Rebalancer + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down)
+    assert len(ccalls) == 7        # def + the key-set helper + Risk Analysis (single-name; sector Hard Cap, B1 C6; the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + Rebalancer + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down)
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")
@@ -336,7 +343,8 @@ def test_the_new_text_is_rendered_only_by_st_info_or_st_caption():
 
 
 def test_navigation_is_untouched_by_the_new_code():
-    for fn in ("_verified_act_today_sells", "_verified_act_today_sell_cover"):
+    for fn in ("_verified_act_today_sells", "_verified_act_today_sell_cover",
+               "_verified_act_today_read"):
         h = _func_src(fn)
         assert "nav_page" not in h and "_pending_page" not in h
 
@@ -409,7 +417,7 @@ def test_a_stale_book_still_withholds_both_surfaces():
 
 
 def test_the_helper_uses_the_stop_recovery_constant_not_a_literal():
-    h = _func_src("_verified_act_today_sell_cover")
+    h = _func_src("_verified_act_today_read")
     assert "STOP_RECOVERY_MARGIN_PCT" in h
     assert STOP_RECOVERY_MARGIN_PCT is not None
 

@@ -473,3 +473,34 @@ def test_earliest_fired_date_ignores_unparseable():
 
 def test_earliest_fired_date_empty_input_is_none():
     assert ro.earliest_fired_date([]) is None
+
+
+# ── A4 C1R: retired rec types ────────────────────────────────────────────────
+
+def test_retired_caption_says_retired_with_the_date_for_a_retired_type():
+    d = ro.RETIRED_REC_TYPES["beta_trim"]
+    cap = ro.retired_caption("beta_trim")
+    assert cap is not None and f"retired {d}" in cap.lower()
+    assert "still" in cap and "mature" in cap                  # existing rows still mature and grade
+    assert "$" not in cap and "**" not in cap
+
+
+def test_retired_caption_is_none_for_a_live_or_unknown_type():
+    assert ro.retired_caption("rebal_trim") is None
+    assert ro.retired_caption("not_a_real_type") is None
+    assert ro.retired_caption(None) is None
+
+
+def test_a_retired_type_still_matures_and_grades_its_existing_rows():
+    # retiring a type stops NEW rows only; `grade_by_rec_type` still reads the old ones
+    out = ro.grade_by_rec_type([], rec_type="beta_trim", arm="acted",
+                               min_calls=5, firm_calls=10, min_tickers=3)
+    assert out["rec_type"] == "beta_trim" and out["band"] == "building"
+
+
+def test_the_app_readout_shows_the_retired_caption_under_the_type_label():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
+    a = src.index("_ro_type_labels = {")
+    seg = src[a:a + 4500]
+    assert "rec_events_readout.retired_caption(_rt)" in seg
