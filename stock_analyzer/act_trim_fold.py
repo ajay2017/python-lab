@@ -65,6 +65,7 @@ from __future__ import annotations
 import math
 
 from stock_analyzer import act_sell_cover
+from stock_analyzer import fixed_trim_session
 from stock_analyzer.constants import (
     DETERIORATION_TRIM_SUGGESTED_PCT,
     LARGE_POSITION_WEIGHT_PCT,
@@ -175,6 +176,9 @@ def _candidate_from_item(item) -> dict | None:
             "from_weight": w if _finite(w) else None, "target_weight": None,
             "_gap": item.get("_fold_gap"), "_pnl": item.get("_fold_pnl"),
             "_sort": str(item.get("headline") or ""),
+            # FixedPctTrimRepeatsAfterLog C1: a profit-lock card that is the REST of today's trim
+            # (shares already sold, and the window word); absent = the trim as built.
+            "_rest": item.get("_u6_lock_rest"), "_rest_when": item.get("_u6_lock_rest_when"),
         }
     if t == "TRIM_TO_TARGET" and a.get("reason_key") in ("earnings", "weak_large"):
         return {
@@ -205,9 +209,33 @@ def _move_text(from_w, target, landing=None) -> str:
     return ""
 
 
+def _rest_of(c: dict):
+    """(own word, "more") when the candidate is the REST of today's fixed-percent trim (a lock card
+    or a deterioration floor sized after a logged sale), else None. Same carriers `daily_briefing`
+    sets; no carrier = the text as built."""
+    rk = c.get("reason_key")
+    if rk == "lock":
+        sold, when = c.get("_rest"), c.get("_rest_when")
+    elif rk == "deterioration_floor":
+        sold, when = c.get("_fold_rest_sold"), c.get("_fold_rest_when")
+    else:
+        return None
+    if not _finite(sold):
+        return None
+    return fixed_trim_session.own_word(when)
+
+
 def _directive_tail(c: dict) -> str:
     n = c["trim_shares"]
     rk = c["reason_key"]
+    _own = _rest_of(c)
+    if _own is not None:
+        more = f"{n} more {share_word(n)}"
+        if rk == "lock":
+            return (f" At minimum, sell {more} (the rest of {_own} "
+                    f"{STOP_PROFIT_LOCK_TRIM_PCT:.0f}% profit-lock trim) to lock part of the gain.")
+        return (f" At minimum, trim {more} (the rest of {_own} "
+                f"{DETERIORATION_TRIM_SUGGESTED_PCT:.0f}% deterioration trim) into the weakness.")
     if rk == "earnings":
         mv = _move_text(c.get("from_weight"), c.get("target_weight"), c.get("landing_weight"))
         lead = f" At minimum, trim {mv}" if mv else " At minimum, trim"
@@ -266,6 +294,11 @@ def _first_sentence(c: dict) -> str:
 def _cover_text(c: dict) -> str:
     n = _sh(c["trim_shares"])
     rk = c["reason_key"]
+    _own = _rest_of(c)
+    if _own is not None:
+        if rk == "lock":
+            return f"the rest of {_own} {STOP_PROFIT_LOCK_TRIM_PCT:.0f}% profit-lock trim ({n})"
+        return f"the rest of {_own} {DETERIORATION_TRIM_SUGGESTED_PCT:.0f}% deterioration trim ({n})"
     if rk == "lock":
         return f"the profit-lock trim of {STOP_PROFIT_LOCK_TRIM_PCT:.0f}% of the position ({n})"
     if rk == "weak_large":

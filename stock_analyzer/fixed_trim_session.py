@@ -1,0 +1,296 @@
+"""Gate module: a trim sized as a fixed percent of the CURRENT position is netted against the
+name's logged SELLs in today's sale window (row FixedPctTrimRepeatsAfterLog, C1;
+docs/plans/fixed-pct-trim-repeats.md).
+
+The deterioration TRIM card (and its Act-trim fold floor under a Sell) and the stop profit-lock
+TRIM_AND_TIGHTEN each propose a fixed percent of whatever is held NOW, so a trim the owner had
+already followed was proposed again the same session. `risk_off_session.settle` solved the same
+class for the risk-off trim but is card-shaped and runs after the card is built; these sizes are
+netted where they are computed, so this module is the decision and `daily_briefing` is wiring.
+
+  read(trades_df, trades_unread, today) -> Ctx
+      The ONE sold map for the build (`sold_today.net_shares_sold_between` over
+      `risk_off_session.sale_window`), the unread rule, and the `when` word. A Ctx built from no
+      journal and no unread flag is not wired: every card is exactly as built before this module.
+  net(ctx, ticker, held, pct) -> {state, trim_shares, target, sold}
+      FRESH     size as built (not wired, no sale of the name, a sub-share sale, no held count)
+      REST      k >= 1 whole shares are left of today's pct% trim: base = held + sold; target =
+                floor(base x pct / 100); k = floor(target - sold)
+      DONE      none left: no further trim, the name holds
+      DONE_UNKNOWN  a sale whose count can't be read: no further trim, said so
+      UNREAD    the journal couldn't be read: the card keeps its built size and gets the
+                conditional rider (`risk_off_session.unread_rider`)
+      Same arithmetic as `risk_off_session.settle` (a parity test pins it).
+  Wording helpers, `hold_items` / `done_tickers`, `keep_riders`: see each docstring.
+
+Owner 2026-12-22 (Q1 as recommended): the risk-off same-day rules carry over. Every SELL counts
+whatever its reason, in whole shares; a non-trading day counts the session before it; an unread
+journal keeps the card with a rider. No journal and no unread flag = the old behaviour.
+
+Pure: no streamlit, no I/O; never raises (a read it can't make leaves the card as built); inputs
+are never mutated. No `$` or `**` in any text (escaping happens at render).
+"""
+from __future__ import annotations
+
+import math
+
+from stock_analyzer import risk_off_session
+from stock_analyzer import sold_today as _sold_today_mod
+from stock_analyzer.trim_sizing import fmt_shares
+
+HOLD_KIND = risk_off_session.FIXED_TRIM_HOLD_KIND
+HOLD_ACTION = "TRIM — done today"
+RIDER_KEY = "fixed_trim_rider"        # the UNREAD rider text, on the card, so a fold can't lose it
+
+FRESH = "fresh"
+REST = "rest"
+DONE = "done"
+DONE_UNKNOWN = "done_unknown"
+UNREAD = "unread"
+
+KIND_DETERIORATION = "deterioration"
+KIND_PROFIT_LOCK = "profit_lock"
+_LABEL = {KIND_DETERIORATION: "Deterioration trim", KIND_PROFIT_LOCK: "Profit-lock trim"}
+
+_EPS = 1e-9   # float noise guard on the remaining-shares floor; not a policy value
+_HOLD_TAIL = "Hold the rest."
+
+
+def _norm(t) -> str:
+    return str(t).strip().upper() if t is not None else ""
+
+
+def _num(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _plural(n, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+class Ctx:
+    """One build's view of today's sales. `done` collects the names the netting finished
+    (`record`); `fork()` is a copy with its own empty list (the breach-alternate pass, which
+    re-runs the card builders and must not record twice)."""
+    __slots__ = ("sold", "unread", "when", "wired", "done")
+
+    def __init__(self, sold=None, unread=False, when=risk_off_session.TODAY, wired=False):
+        self.sold = sold
+        self.unread = bool(unread)
+        self.when = when
+        self.wired = bool(wired)
+        self.done: list = []
+
+    def fork(self) -> "Ctx":
+        return Ctx(self.sold, self.unread, self.when, self.wired)
+
+    def record(self, kind: str, ticker, sold, pct) -> None:
+        self.done.append({"kind": kind, "ticker": _norm(ticker), "sold": sold, "pct": pct})
+
+
+def read(trades_df, trades_unread, today) -> Ctx:
+    """The build's Ctx. Any exception gives an unwired Ctx (the old behaviour)."""
+    try:
+        sold = None
+        if trades_df is not None:
+            sold = _sold_today_mod.net_shares_sold_between(
+                trades_df, *risk_off_session.sale_window(today))
+        unread = bool(trades_unread) or (trades_df is not None and sold is None)
+        return Ctx(sold=sold, unread=unread, when=risk_off_session.when_word(today),
+                   wired=(trades_df is not None or bool(trades_unread)))
+    except Exception:  # noqa: BLE001 - fail toward the old behaviour
+        return Ctx()
+
+
+def _state(state, trim_shares=None, target=None, sold=None) -> dict:
+    return {"state": state, "trim_shares": trim_shares, "target": target, "sold": sold}
+
+
+def net(ctx, ticker, held, pct) -> dict:
+    """Net a fixed-percent trim of `held` shares of `ticker` against today's sales. See the
+    module doc. Never raises; anything unreadable is FRESH (size as built)."""
+    try:
+        if not isinstance(ctx, Ctx) or not ctx.wired:
+            return _state(FRESH)
+        if ctx.unread:
+            return _state(UNREAD)
+        t = _norm(ticker)
+        sold = ctx.sold
+        if not t or not isinstance(sold, dict) or t not in sold:
+            return _state(FRESH)
+        s = sold[t]
+        if s is None:
+            return _state(DONE_UNKNOWN)
+        s = _num(s)
+        h, p = _num(held), _num(pct)
+        if s is None or s < 1 or h is None or h <= 0 or p is None or p <= 0:
+            return _state(FRESH)      # nothing readable to net against / a sub-share sale
+        target = math.floor((h + s) * p / 100.0)
+        k = int(math.floor(target - s + _EPS))
+        if k >= 1:
+            return _state(REST, k, target, s)
+        return _state(DONE, 0, target, s)
+    except Exception:  # noqa: BLE001
+        return _state(FRESH)
+
+
+# ── wording ─────────────────────────────────────────────────────────────────────────────
+
+def _own(when) -> str:
+    """"today's" on a trading day, "the" on a non-trading day ("since the last session"). A
+    missing `when` reads as today (a carrier written without one)."""
+    return "the" if (isinstance(when, str) and when != risk_off_session.TODAY) else "today's"
+
+
+own_word = _own
+
+
+def _sh(n) -> str:
+    return f"{fmt_shares(n)} {_plural(n, 'share', 'shares')}"
+
+
+def unread_rider(ticker: str, when: str = risk_off_session.TODAY) -> str:
+    return risk_off_session.unread_rider(ticker, when)
+
+
+def det_rest_directive(t: str, k: int, s, pct: float, when: str, tail: str) -> str:
+    """The deterioration TRIM card's directive for the rest of the trim; `tail` is the existing
+    "Down X% from its $P peak, below the N-day trend, and lagging the market." text."""
+    head = (f"Trim {k} more {_plural(k, 'share', 'shares')} of {t} into the weakness: the rest "
+            f"of {_own(when)} {pct:.0f}% deterioration trim (you already sold {_sh(s)} of {t} "
+            f"{when}).")
+    return f"{head} {tail}".strip()
+
+
+def lock_rest_text(t: str, k: int, s, pct: float, when: str) -> str:
+    """The sentence appended to the profit-lock card's why for the rest of the trim."""
+    return (f"Sell {k} more {_plural(k, 'share', 'shares')}: the rest of {_own(when)} "
+            f"{pct:.0f}% profit-lock trim (you already sold {_sh(s)} of {t} {when}).")
+
+
+def lock_done_text(t: str, s, pct: float, when: str) -> str:
+    """The sentence ending the profit-lock card's why when the sale covers the trim."""
+    if s is None:
+        # the count is unread: the decision stands (the stop leg only), and the card says why
+        # instead of claiming a confirmed cover
+        now = " today" if when == risk_off_session.TODAY else ""
+        return (f"You sold {t} {when} (the share count couldn't be read): no further "
+                f"profit-lock trim{now}; raise the stop on the rest.")
+    return (f"The {_sh(s)} of {t} you sold {when} {_plural(s, 'covers', 'cover')} "
+            f"{_own(when)} {pct:.0f}% profit-lock trim: raise the stop on the rest.")
+
+
+def _sentence(t: str, s, pct: float, when: str) -> str:
+    """One name's "no further trim" sentence, without the kind label."""
+    if when != risk_off_session.TODAY:
+        if s is None:
+            return (f"no further trim on {t}: you sold {t} {when} "
+                    f"(the share count couldn't be read). {_HOLD_TAIL}")
+        return (f"no further trim on {t}: the {fmt_shares(s)} "
+                f"{_plural(s, 'share you sold', 'shares you sold')} {when} "
+                f"{_plural(s, 'covers', 'cover')} the {pct:.0f}% trim. {_HOLD_TAIL}")
+    if s is None:
+        return (f"no further trim on {t} today: you sold {t} today "
+                f"(the share count couldn't be read). {_HOLD_TAIL}")
+    return (f"no further trim on {t} today: the {fmt_shares(s)} "
+            f"{_plural(s, 'share you sold today covers', 'shares you sold today cover')} "
+            f"today's {pct:.0f}% trim. {_HOLD_TAIL}")
+
+
+def _stands(sentence: str, t: str) -> str:
+    return sentence.replace(_HOLD_TAIL, f"The other sale of {t} on today's Brief stands.", 1)
+
+
+def _valid(done, kind=None) -> list:
+    return [d for d in (done or []) if isinstance(d, dict) and d.get("ticker")
+            and (kind is None or d.get("kind") == kind)]
+
+
+def done_text(done, when: str = risk_off_session.TODAY, other_sale=()) -> "str | None":
+    """The visible deterioration "no further trim" line (the profit-lock card explains itself),
+    or None. One "Deterioration trim:" prefix, the one-name sentences joined after it. A name in
+    `other_sale` (another Act sell card on it) says that sale stands instead of "Hold the rest.".
+    Never raises."""
+    try:
+        items = _valid(done, KIND_DETERIORATION)
+        if not items:
+            return None
+        other = frozenset(_norm(t) for t in (other_sale or ()))
+        parts = []
+        seen = set()
+        for d in items:
+            t = d["ticker"]
+            if t in seen:
+                continue
+            seen.add(t)
+            sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when)
+            sen = _stands(sen, t) if t in other else sen
+            # each sentence after the first starts a new sentence, so it is capitalised
+            parts.append(sen if not parts else sen[:1].upper() + sen[1:])
+        return f"{_LABEL[KIND_DETERIORATION]}: " + " ".join(parts)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def hold_items(done, when: str = risk_off_session.TODAY, other_sale=()) -> list:
+    """One hold entry per done name (both kinds), shaped like a `decision_bucket.
+    reduce_call_items` value. A name done under both kinds gets one entry."""
+    out: list = []
+    try:
+        other = frozenset(_norm(t) for t in (other_sale or ()))
+        seen = set()
+        for d in _valid(done):
+            t = d["ticker"]
+            if t in seen:
+                continue
+            seen.add(t)
+            sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when)
+            if t in other:
+                sen = _stands(sen, t)
+            out.append({"ticker": t, "kind": HOLD_KIND, "action": HOLD_ACTION,
+                        "directive": f"{_LABEL.get(d.get('kind'), 'Trim')}: {sen}"})
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
+def done_tickers(ctx, done):
+    """Sorted done tickers; [] when the journal was readable and nothing is covered; None when
+    the sold count couldn't be read (unread journal) or the netting was not wired."""
+    if not isinstance(ctx, Ctx) or not ctx.wired or ctx.unread:
+        return None
+    return sorted({d["ticker"] for d in _valid(done)})
+
+
+def keep_riders(cards) -> list:
+    """Copies of the cards that lost their UNREAD rider (`RIDER_KEY`) with it re-appended to the
+    `directive` (an Act card) or the `why` (a Review profit-lock card still sizing a trim). A fold
+    rewrites a deterioration directive from its size-free text, which would drop the rider and let
+    "couldn't check" read as clean. Cards that kept it, or never had one, are returned as the
+    same objects. Never raises."""
+    out: list = []
+    for c in (cards if isinstance(cards, (list, tuple)) else []):
+        try:
+            rider = c.get(RIDER_KEY) if isinstance(c, dict) else None
+            if isinstance(rider, str) and rider:
+                a = c.get("action")
+                if isinstance(a, dict):                       # a Review card: only a live trim
+                    field, live = "why", a.get("type") == "TRIM_AND_TIGHTEN"
+                else:
+                    field, live = "directive", True
+                if live and rider not in str(c.get(field) or ""):
+                    new = dict(c)
+                    base = str(new.get(field) or "").strip()
+                    new[field] = f"{base} {rider}".strip()
+                    if field == "directive" and isinstance(new.get("reason"), str):
+                        new["reason"] = f"{new['reason']} {rider}".strip()
+                    out.append(new)
+                    continue
+        except Exception:  # noqa: BLE001
+            pass
+        out.append(c)
+    return out

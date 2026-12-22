@@ -473,7 +473,7 @@ def test_is_hold_item_split_calls_and_split_names():
 
 def test_add_pause_text_and_done_directive_are_plain_neutral_text():
     t = ros.add_pause_text(["AAA", "BBB"])
-    assert t == ("No add on AAA, BBB today: the risk-off trim is done and the rest "
+    assert t == ("No add on AAA, BBB today: the trim is done and the rest "
                  "is held.")
     assert "$" not in t and "**" not in t and "sell" not in t.lower()
     hold = ros.hold_items([{"ticker": "AAA", "sold": 1.0}])[0]
@@ -498,7 +498,7 @@ def test_grow_dropoff_words_a_done_name_as_no_add_not_as_a_reduce_call():
                                    ros.hold_items([{"ticker": "AAA", "sold": 1.0}]))
     out = {d["ticker"]: d for d in grow_dropoff.derive_dropoffs(surfaced, set(), {}, calls, set())}
     assert out["AAA"]["reason_code"] == "reduce_call"
-    assert out["AAA"]["reason_text"] == ("the risk-off trim on AAA is done and the rest is held, "
+    assert out["AAA"]["reason_text"] == ("the trim on AAA is done and the rest is held, "
                                          "so there is no add today")
     assert out["BBB"]["reason_text"] == "a Reduce/Exit call is now active on BBB"
 
@@ -572,10 +572,11 @@ def _fn_src(name):
     return source_segment(_APP_SRC, fn)
 
 
-def test_app_schema_version_is_75_keeps_the_c2_and_c1_reasons():
+def test_app_schema_version_is_76_keeps_the_c2_and_c1_reasons():
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 75  # bumped: A4 C2: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 76  # bumped: FixedPctTrimRepeatsAfterLog C1: ")
+    assert "; was 75: A4 C2: " in line
     assert "; was 74: RiskOffCompoundsAcrossSessions C2: " in line
     c2_reason = line.split("; was 74: RiskOffCompoundsAcrossSessions C2: ", 1)[1].split("; was 73:")[0]
     assert ";" not in c2_reason                                   # one reason, no inner semicolon
@@ -721,7 +722,7 @@ def test_non_trading_day_wording_never_says_you_sold_today():
         assert "$" not in t and "**" not in t
     # C2: the add pause is one text true for a done AND a held name, so it carries no day word
     pause = ros.add_pause_text(["AAA"], _SAT)
-    assert pause == "No add on AAA today: the risk-off trim is done and the rest is held."
+    assert pause == "No add on AAA today: the trim is done and the rest is held."
     assert "sold today" not in pause and "$" not in pause and "**" not in pause
     assert texts[0] == ("Risk-off de-risk: no further trim on AAA: the 1 share you sold since "
                         "the last session covers the 25% trim. Hold the rest.")
@@ -915,7 +916,9 @@ def test_the_summary_banner_is_a_plain_warning_and_the_73_and_74_reasons_have_no
     assert "st.warning(" in seg and "unsafe_allow_html" not in seg
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    a4_reason = line.split("# bumped: ")[1].split("; was 74:")[0]
+    ft_reason = line.split("# bumped: ")[1].split("; was 75:")[0]
+    assert ";" not in ft_reason                                   # the 76 reason (FixedPctTrimRepeatsAfterLog C1)
+    a4_reason = line.split("; was 75: ")[1].split("; was 74:")[0]
     assert ";" not in a4_reason                                   # the 75 reason (A4 C2)
     c2_reason = line.split("; was 74: ")[1].split("; was 73:")[0]
     assert ";" not in c2_reason                                   # the 74 reason (C2)

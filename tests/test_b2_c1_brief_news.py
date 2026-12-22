@@ -714,11 +714,11 @@ def test_det_watch_is_a_news_only_key():
     assert "det_watch" in dbk._NEWS_ONLY_KEYS
 
 
-def test_synth_schema_ver_is_75_and_keeps_this_chunks_reason_as_was_66():
-    # B2 C2 bumped 66 -> 67, #25 67 -> 68, ReportDayAhead 68 -> 69, batch 1d 69 -> 70, ClusterWeightUncapped C2a 70 -> 71, ClusterWeightUncapped C4b 71 -> 72, RiskOffRepeatsAfterLog C1 72 -> 73, RiskOffCompoundsAcrossSessions C2 73 -> 74, A4 C2 74 -> 75;
+def test_synth_schema_ver_is_76_and_keeps_this_chunks_reason_as_was_66():
+    # B2 C2 bumped 66 -> 67, #25 67 -> 68, ReportDayAhead 68 -> 69, batch 1d 69 -> 70, ClusterWeightUncapped C2a 70 -> 71, ClusterWeightUncapped C4b 71 -> 72, RiskOffRepeatsAfterLog C1 72 -> 73, RiskOffCompoundsAcrossSessions C2 73 -> 74, A4 C2 74 -> 75, FixedPctTrimRepeatsAfterLog C1 75 -> 76;
     # this chunk's reason stays in the line under "was 66:"
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: .*?; was 72: ([^;]*); was 71: ([^;]*); was 70: ([^;]*); was 69: ([^;]*); was 68: ([^;]*); was 67: ([^;]*); was 66: ([^;]*);", _APP)
-    assert m and m.group(1) == "75"
+    assert m and m.group(1) == "76"
     assert "critical-news" in m.group(8) or "news" in m.group(8)
 
 

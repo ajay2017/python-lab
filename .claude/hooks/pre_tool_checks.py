@@ -1950,6 +1950,10 @@ _GATE_FILES = {
     # wrong call reads a failed Act Today check as "no sale", or a banner green check on an
     # unmeasured metric.
     "stock_analyzer/risk_card_decision.py",
+    # FixedPctTrimRepeatsAfterLog C1 (2026-12-22, docs/plans/fixed-pct-trim-repeats.md): nets the
+    # deterioration trim (and its fold floor) and the stop profit-lock trim against today's logged
+    # sales; a wrong call proposes a second 25% sale of a trim already followed, or hides one still owed.
+    "stock_analyzer/fixed_trim_session.py",
 }
 
 

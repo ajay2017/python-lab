@@ -640,7 +640,7 @@ def test_combined_and_held_text():
 
 
 def test_add_pause_text_is_one_text_on_any_day():
-    want = "No add on AAA, BBB today: the risk-off trim is done and the rest is held."
+    want = "No add on AAA, BBB today: the trim is done and the rest is held."
     assert ros.add_pause_text(["AAA", "BBB"]) == want
     assert ros.add_pause_text(["AAA", "BBB"], _TUE) == want
     assert ros.add_pause_text(["AAA", "BBB"], date(2026, 12, 26)) == want
@@ -1028,7 +1028,7 @@ def test_grow_dropoff_words_a_held_name_as_done_and_held():
                  "composite_at_surface": 80.0}]
     out = {d["ticker"]: d for d in grow_dropoff.derive_dropoffs(surfaced, set(), {}, calls, set())}
     assert out["AAA"]["reason_code"] == "reduce_call"
-    assert out["AAA"]["reason_text"] == ("the risk-off trim on AAA is done and the rest is held, "
+    assert out["AAA"]["reason_text"] == ("the trim on AAA is done and the rest is held, "
                                          "so there is no add today")
 
 

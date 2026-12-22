@@ -51,6 +51,7 @@ from stock_analyzer.constants import (
     STOP_PROFIT_LOCK_TRIM_PCT,
     WEAK_CONVICTION_SCORE,
 )
+from stock_analyzer import fixed_trim_session
 from stock_analyzer import report_window
 from stock_analyzer.decision_bucket import _ACT_REVIEW_TYPES, _ticker
 from stock_analyzer.score_text import composite_score_text
@@ -191,6 +192,12 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
                 new["why"] = tg["why"]
                 text = (f"the profit-lock trim of {STOP_PROFIT_LOCK_TRIM_PCT:.0f}% of the "
                         f"position ({_sh(n)})")
+                if _finite(it.get("_u6_lock_rest")):
+                    # FixedPctTrimRepeatsAfterLog C1: this lock card is the REST of the trim after a
+                    # logged sale; say so, never "25% of the position" for a smaller remainder.
+                    text = (f"the rest of "
+                            f"{fixed_trim_session.own_word(it.get('_u6_lock_rest_when'))} "
+                            f"{STOP_PROFIT_LOCK_TRIM_PCT:.0f}% profit-lock trim ({_sh(n)})")
             elif k == "weak_large":
                 sc, w = _score_text(it), it.get("weight")
                 if sc is None or not _finite(w) or not _finite(a.get("target_weight")):

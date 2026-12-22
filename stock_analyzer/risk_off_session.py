@@ -46,6 +46,10 @@ from stock_analyzer.trim_sizing import fmt_shares
 
 HOLD_KIND = "risk_off_done"
 HOLD_ACTION = "TRIM — Risk-Off (done today)"
+# FixedPctTrimRepeatsAfterLog C1: the hold kind `fixed_trim_session` gives a name whose fixed-percent
+# trim (deterioration / profit-lock) today's sales cover. Defined here, imported there, so
+# `is_hold_item` needs no import of that module (it imports this one).
+FIXED_TRIM_HOLD_KIND = "fixed_trim_done"
 # C2 carry-the-rest: a card `risk_off_pace` carried over from an earlier session's part-followed trim
 # holds {"anchor": the session the trim began, "target": its whole-share size, "sold_before":
 # shares sold on earlier sessions}; `settle` nets today's sale against what is left of it.
@@ -309,8 +313,9 @@ def signature(sold) -> tuple:
 # ── C1b: consumers of the hold entries and the Risk Analysis pointer ────────────────────
 
 def is_hold_item(item) -> bool:
-    """True for a `hold_items` entry (a name whose trim today's sales already cover)."""
-    return isinstance(item, dict) and item.get("kind") == HOLD_KIND
+    """True for a `hold_items` entry (a name whose trim today's sales already cover): a risk-off
+    one, or a fixed-percent trim's (`fixed_trim_session`)."""
+    return isinstance(item, dict) and item.get("kind") in (HOLD_KIND, FIXED_TRIM_HOLD_KIND)
 
 
 def active_reduce_call(reduce_calls, ticker):
@@ -352,11 +357,11 @@ def split_names(names, reduce_calls) -> tuple:
 
 
 def add_pause_text(tickers, today=None) -> str:
-    """The neutral line for names whose add is paused because the risk-off trim is done or held
-    (a C1 done name, or a C2 name held across sessions): one text true for both, on any day.
-    `today` is kept for the callers' signature and is unused."""
+    """The neutral line for names whose add is paused because a trim is done or held (a risk-off C1
+    done name, a C2 name held across sessions, or a fixed-percent trim today's sales cover): one
+    text true for all, on any day. `today` is kept for the callers' signature and is unused."""
     names = ", ".join(str(t) for t in tickers)
-    return f"No add on {names} today: the risk-off trim is done and the rest is held."
+    return f"No add on {names} today: the trim is done and the rest is held."
 
 
 def done_directive(item):
