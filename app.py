@@ -32214,7 +32214,7 @@ elif page == "📈 Analysis":
                                 height=300, template="plotly_dark", showlegend=False,
                                 margin=dict(l=0, r=80, t=30, b=0),
                             )
-                            st.plotly_chart(_sfig, width="stretch")
+                            st.plotly_chart(_sfig, width="stretch", key=f"an_scen_a_{ticker}")
                         with _sc2:
                             st.markdown("**Potential outcomes if held**")
                             _held_shares = int(_sa_holding.get("Shares", 0)) if _sa_holding else None
@@ -32398,7 +32398,7 @@ elif page == "📈 Analysis":
                                 height=300, template="plotly_dark", showlegend=False,
                                 margin=dict(l=0, r=80, t=30, b=0),
                             )
-                            st.plotly_chart(_sfig, width="stretch")
+                            st.plotly_chart(_sfig, width="stretch", key=f"an_scen_b_{ticker}")
                         with _sc2:
                             st.markdown("**Scenarios**")
                             for _lbl, _tgt, _pct, _clr in [
@@ -32790,7 +32790,7 @@ elif page == "📈 Analysis":
                                 height=300, template="plotly_dark", showlegend=False,
                                 margin=dict(l=0, r=80, t=30, b=0),
                             )
-                            st.plotly_chart(_sfig, width="stretch")
+                            st.plotly_chart(_sfig, width="stretch", key=f"an_scen_c_{ticker}")
                         with _sc2:
                             st.markdown("**Scenarios**")
                             for _lbl, _tgt, _pct, _clr in [
@@ -33084,7 +33084,7 @@ elif page == "📈 Analysis":
                     legend=dict(orientation="h", y=1.02),
                     margin=dict(l=0, r=80, t=30, b=0),
                 )
-                st.plotly_chart(fig, width="stretch")
+                st.plotly_chart(fig, width="stretch", key=f"an_price_{ticker}")
 
             # ── Risk ──────────────────────────────────────────────────────
             with risk_tab:
@@ -33126,7 +33126,7 @@ elif page == "📈 Analysis":
                             xaxis_title="Daily Return (%)",
                             margin=dict(l=0, r=0, t=10, b=0),
                         )
-                        st.plotly_chart(hfig, width="stretch")
+                        st.plotly_chart(hfig, width="stretch", key=f"an_ret_hist_{ticker}")
                 with rc2:
                     vals_closed = vals + [vals[0]]
                     cats_closed = cats + [cats[0]]
@@ -33141,7 +33141,9 @@ elif page == "📈 Analysis":
                         margin=dict(l=30, r=30, t=30, b=30),
                         title="Risk Radar",
                     )
-                    st.plotly_chart(rfig, width="stretch")
+                    # Keyed by ticker: two tickers drawing an identical radar raised StreamlitDuplicateElementId
+                    # and blanked every later tab (owner screenshot, 2026-12-22); the loop's other charts too.
+                    st.plotly_chart(rfig, width="stretch", key=f"an_risk_radar_{ticker}")
 
             # ── Deep Dive ─────────────────────────────────────────────────
             with deep_tab:
