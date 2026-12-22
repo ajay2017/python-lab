@@ -55,3 +55,46 @@ def tickers_sold_on(trades_df, day: date) -> "set[str] | None":
         }
     except Exception:
         return None
+
+
+def shares_sold_between(trades_df, first: date, last: date) -> "dict[str, float | None] | None":
+    """Shares SOLD per ticker on the ET trading days `first`..`last` inclusive
+    (RiskOffRepeatsAfterLog C1: the risk-off trim is netted against these).
+
+    Same three states as `tickers_sold_on`: None = the log is unavailable or unparseable;
+    {} = read fine, no SELL in the window; {T: n} = whole or fractional shares sold, summed
+    over every SELL of T in the window. A SELL row whose count can't be read (no `shares`
+    column, NaN, non-numeric, or not above zero) makes that ticker's value None ("sold,
+    count unknown"); None wins over a number for the same ticker."""
+    if trades_df is None:
+        return None
+    if getattr(trades_df, "empty", True):
+        return {}
+    if any(c not in trades_df.columns for c in _REQUIRED_COLUMNS):
+        return None
+    try:
+        _, traded_date = _et_trade_dates(trades_df)
+        mask = ((trades_df["action"].astype(str).str.upper() == "SELL")
+                & (traded_date >= first) & (traded_date <= last))
+        rows = trades_df.loc[mask]
+        shares = (pd.to_numeric(rows["shares"], errors="coerce")
+                  if "shares" in rows.columns else None)
+        out: "dict[str, float | None]" = {}
+        for i, t in enumerate(rows["ticker"]):
+            if pd.isna(t) or not str(t).strip():
+                continue
+            key = str(t).strip().upper()
+            n = None
+            if shares is not None:
+                v = shares.iloc[i]
+                if pd.notna(v) and float(v) > 0:
+                    n = float(v)
+            if n is None:
+                out[key] = None
+            elif key not in out:
+                out[key] = n
+            elif out[key] is not None:
+                out[key] = out[key] + n
+        return out
+    except Exception:
+        return None

@@ -117,6 +117,8 @@ from stock_analyzer import held_news_check
 from stock_analyzer import news_card_text   # B2 C1: the news / watch card sentences (stop fact, det Watch line, pointer)
 from stock_analyzer import act_sell_cover
 from stock_analyzer import risk_off_pool
+from stock_analyzer import risk_off_session
+from stock_analyzer import sold_today as sold_today_mod
 from stock_analyzer import sell_card_owner
 from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import macro_trim_target
@@ -5589,6 +5591,31 @@ def build_daily_briefing(
         fragility=fragility, spy_trend_df=spy_trend_df, vix_level=vix_level,
         exclude_tickers=risk_off_pool.full_exit_names(act, deterioration),
     )
+    # RiskOffRepeatsAfterLog C1: net each card against the name's logged SELLs in today's sale
+    # window (a followed trim is not proposed again; a part-sale leaves the rest of the 25%; an
+    # unread journal keeps the card with a conditional rider). Runs BEFORE `split_subshare` and
+    # never promotes the next contributor. Any failure keeps the unsettled cards.
+    _ro_done: list = []
+    _ro_done_tickers = None   # None = the sold-today count couldn't be read
+    _ro_when = risk_off_session.when_word(today)
+    try:
+        _ro_first, _ro_last = risk_off_session.sale_window(today)
+        _ro_sold = sold_today_mod.shares_sold_between(trades_df, _ro_first, _ro_last)
+        # A journal that was passed but can't be parsed (`_ro_sold` None) is unread too: the
+        # cards keep, with the conditional rider, never a silent unchanged card.
+        _ro_unread = _trades_unread or (trades_df is not None and _ro_sold is None)
+        _risk_off, _ro_done = risk_off_session.settle(
+            _risk_off, _ro_sold, unread=_ro_unread, when=_ro_when)
+        if not _ro_unread and _ro_sold is not None:
+            _ro_done_tickers = sorted(d["ticker"] for d in _ro_done)
+    except Exception as _ro_sess_e:   # noqa: BLE001 - fail-safe: keep every card
+        _ro_done = []
+        _ro_done_tickers = None
+        _log.warning("risk-off session settle failed, keeping unsettled cards: %s", _ro_sess_e)
+    # A name whose trim today's sales cover stays add-blocked even when its sale is dated the
+    # session before (a weekend / holiday visit): union the done names into the sold set.
+    if _ro_done:
+        _sold_today = _sold_today | {str(d["ticker"]).upper() for d in _ro_done}
     # Batch 1d (RiskOffEitherOr): the card is the trim only, so a name whose 25% is under one
     # whole share has no sale to propose and gets no card (no surface proposes a 0-share trim,
     # owner 2026-10-23). The drop is never silent: `risk_off_subshare` below names it. No
@@ -5773,6 +5800,17 @@ def build_daily_briefing(
                # is under one whole share), or None when nobody was dropped. Always present;
                # Home captions it beside `risk_off_unranked`. Never a card, never a gate.
                "risk_off_subshare": exit_advisor.risk_off_subshare_text(_ro_subshare),
+               # RiskOffRepeatsAfterLog C1: the "no further trim today" line for names whose
+               # trim today's logged sales already cover (None = none). Always present.
+               "risk_off_done": risk_off_session.done_text(_ro_done, when=_ro_when),
+               # The done tickers, sorted: [] = the sold read worked and nothing is done, None =
+               # the sold-today count couldn't be read (unread / unparseable journal, or no
+               # journal passed). Always present.
+               "risk_off_done_tickers": _ro_done_tickers,
+               # The same names as hold entries Home merges into `_reduce_calls` (C1b), so an
+               # off-Brief add gate keeps pausing a name whose trim today's sales cover. Always
+               # present; [] when none.
+               "risk_off_hold_items": risk_off_session.hold_items(_ro_done, when=_ro_when),
                # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the

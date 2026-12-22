@@ -8,6 +8,7 @@ shares keys — the trace is structurally incapable of rendering as a buy signal
 from __future__ import annotations
 
 from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_STRONG_BUY
+from stock_analyzer import risk_off_session
 
 
 def firmness(composite: float, tier_floor: float, margin: float) -> str:
@@ -246,7 +247,12 @@ def derive_dropoffs(
         # → flat_day_held → unattributed
         if reduce_calls is not None and _t in reduce_calls:
             _reason_code   = "reduce_call"
-            _reason_text   = f"a Reduce/Exit call is now active on {_t}"
+            # RiskOffRepeatsAfterLog C1b: a name whose risk-off trim today's sales already cover
+            # still pauses the add, but no sell call is active on it.
+            _reason_text   = (
+                f"today's risk-off trim on {_t} is done, so there is no add today"
+                if risk_off_session.is_hold_item(reduce_calls.get(_t))
+                else f"a Reduce/Exit call is now active on {_t}")
             _has_confident = True
 
         elif _t in _comp_skip_map:

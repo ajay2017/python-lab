@@ -530,11 +530,16 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "portfolio_tuneup_deferred", "risk_off_unchecked", "news_flags",
         "breach_alternates", "earnings_unconfirmed", "split_withheld",
         "tuneup_unchecked_note", "deterioration_basis", "risk_off_unranked", "risk_off_subshare",
+        "risk_off_done",   # RiskOffRepeatsAfterLog C1: None when no trim is covered
+        "risk_off_hold_items",       # RiskOffRepeatsAfterLog C1b: [] when none is done
+        "risk_off_done_tickers",     # RiskOffRepeatsAfterLog C1b: None = sold count unread
         "benchmark_stale", "risk_off_armed", "sell_inputs", "premortem_unread",
         "exit_sighting_inputs",   # R6 C2: None here (no now_et passed)
     }
     assert brief["risk_off_unranked"] is None         # not armed, nobody unranked (3C C5)
     assert brief["risk_off_subshare"] is None         # nobody dropped for a sub-share trim (batch 1d)
+    assert brief["risk_off_hold_items"] == []         # no risk-off, nothing done (C1b)
+    assert brief["risk_off_done_tickers"] is None     # no journal passed: the sold count wasn't read
     assert brief["deterioration_basis"] == "depth_only"   # no S&P 500 history passed (3C C4b)
     assert brief["split_withheld"] == []             # nothing flagged: always present, empty
     assert brief["tuneup_unchecked_note"] is None    # the cron's risk_recs=[]: nothing is off

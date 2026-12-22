@@ -1927,6 +1927,13 @@ _GATE_FILES = {
     # requested sector-scan names unread) and writes the morning email's reach line; a wrong
     # call reads a mostly-unread scan as clean, or tells the owner a name was ranked when it wasn't.
     "stock_analyzer/cron_reach_lines.py",
+    # RiskOffRepeatsAfterLog C1 (2026-12-22, docs/plans/risk-off-repeats.md): nets the risk-off
+    # trim against the name's logged SELLs in today's sale window; a wrong call proposes a second
+    # 25% sale of a trim the owner already made, or hides a trim that is still owed.
+    "stock_analyzer/risk_off_session.py",
+    # RiskOffRepeatsAfterLog C1 (Opus review fold-in): `shares_sold_between` is the count that
+    # decides whether a protective risk-off sale is suppressed as already done.
+    "stock_analyzer/sold_today.py",
 }
 
 

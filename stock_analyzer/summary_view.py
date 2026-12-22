@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from stock_analyzer import conditional_exit as _conditional_exit
 from stock_analyzer import margin as _margin
+from stock_analyzer import risk_off_session as _risk_off_session
 # The EXIT/TRIM severity split is OWNED by decision_bucket (derived there from
 # _REDUCE_ACT_KINDS). Imported rather than re-declared so a badge here can never
 # disagree with the bucket chips rendered from the same items.
@@ -444,6 +445,10 @@ def position_status_badge(
     -------
     {"label": "EXIT"|"TRIM"|"WATCH"|"CAP⚠", "kind": str} or None.
     """
+    # RiskOffRepeatsAfterLog C1b: a hold entry (today's risk-off trim is done) is no reduce call:
+    # it earns no badge and must not hide a real CAP⚠, so it reads as no call at all.
+    if _risk_off_session.is_hold_item(reduce_call):
+        reduce_call = None
     if reduce_call is not None:
         label = _badge_label_from_reduce_call(reduce_call)
         return {"label": label, "kind": str(reduce_call.get("kind") or "")}

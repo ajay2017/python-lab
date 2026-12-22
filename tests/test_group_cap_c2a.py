@@ -753,9 +753,9 @@ def test_memo_signature_is_inside_synth_sig():
 
 
 def test_synth_schema_version_is_bumped_and_the_chain_still_parses():
-    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ClusterWeightUncapped C4b: [^;]*; "
+    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: .*?; was 72: ClusterWeightUncapped C4b: [^;]*; "
                   r"was 71: ClusterWeightUncapped C2a: ([^;]*); was 70: batch 1d: ", _APP)
-    assert m and int(m.group(1)) >= 71
+    assert m and int(m.group(1)) >= 71   # 72 -> 73 by RiskOffRepeatsAfterLog C1
     assert "group_held_picks" in m.group(2) and "group_held_adds" in m.group(2)
     assert "group_held_other" in m.group(2)
 

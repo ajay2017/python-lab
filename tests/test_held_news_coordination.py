@@ -213,7 +213,7 @@ def test_cache_published_via_helper_none_when_offline():
     assert off < none_m.start() < _APP.index(_else)
     # one helper publishes both caches from a built brief
     h = _APP.index("def _publish_brief_coord_caches(brief):")
-    seg = _APP[h:h + 700]
+    seg = _APP[h:h + 1300]
     assert "reduce_call_items(" in seg and "published_news_flags(" in seg
     assert "_today_et().isoformat()" in seg
 

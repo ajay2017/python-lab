@@ -757,6 +757,9 @@ def assess_risk_off_derisk(
             # `risk_off_pool.settle_brief` compares the card against another same-name
             # Act sell without re-parsing text.
             "trim_shares": trim_shares,
+            # Additive (RiskOffRepeatsAfterLog C1): the exact share count the trim was sized
+            # from, so `risk_off_session.settle` can net it against today's logged sales.
+            "position_shares": c["shares"],
             "why": (
                 f"Your book is {sev} and the market is risk-off ({reason_txt}). "
                 f"{t} is a top risk driver (β {c['beta']:.2f} · {c['weight']:.1f}% of book)."

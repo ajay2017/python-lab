@@ -32,6 +32,8 @@ from stock_analyzer import exit_advisor
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import risk_off_check as _risk_off_check
 from stock_analyzer import risk_off_pool as _risk_off_pool
+from stock_analyzer import risk_off_session as _risk_off_session
+from stock_analyzer import sold_today as _sold_today_mod
 from stock_analyzer import protective_coverage
 from stock_analyzer import behind_close_guard as _behind_close_guard   # PremarketBehindPrevCloseGuard
 from stock_analyzer import protective_resend as _protective_resend
@@ -854,6 +856,23 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         risk_off = []
         risk_off_error = str(e)
         errors.append(f"assess_risk_off_derisk failed: {e}")
+    # RiskOffRepeatsAfterLog C1: the same netting Home makes, before the sub-share drop: a trim
+    # already followed (a logged SELL in today's sale window) is not proposed again. A ctx with no
+    # journal key and no `trades_read` flag keeps the old behaviour. Failure keeps every card.
+    _ro_done: list = []
+    try:
+        _ro_first, _ro_last = _risk_off_session.sale_window(today)
+        _ro_sold = _sold_today_mod.shares_sold_between(ctx.get("trades_df"), _ro_first, _ro_last)
+        # A journal that was passed but can't be parsed (`_ro_sold` None) is unread too.
+        _ro_unread = (ctx.get("trades_read") is False
+                      or (ctx.get("trades_df") is not None and _ro_sold is None))
+        _ro_settled, _ro_done = _risk_off_session.settle(
+            risk_off, _ro_sold, unread=_ro_unread, when=_risk_off_session.when_word(today))
+        if _ro_settled != risk_off:   # nothing to net: keep the caller's own list and dicts
+            risk_off = _ro_settled
+    except Exception as _ro_sess_e:   # noqa: BLE001 - fail-safe: keep every card
+        _ro_done = []
+        errors.append(f"risk-off session settle failed: {type(_ro_sess_e).__name__}")
     # Batch 1d (RiskOffEitherOr): the same drop Home makes: a name whose 25% is under one whole
     # share gets no card; the payload carries the disclosure line (`risk_off_subshare`).
     risk_off, _ro_subshare = exit_advisor.split_subshare(risk_off)
@@ -973,6 +992,11 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         # of it is under one whole share), or None. The premarket footer prints it; disclosure
         # only: never an alert, a failure or a fingerprint item.
         "risk_off_subshare": exit_advisor.risk_off_subshare_text(_ro_subshare),
+        # Additive (RiskOffRepeatsAfterLog C1): the "no further trim today" line for names
+        # today's logged sales already cover, or None. Always present; the premarket footer
+        # prints it, disclosure only.
+        "risk_off_done": _risk_off_session.done_text(
+            _ro_done, when=_risk_off_session.when_word(today)),
         # Additive (R6 C2): see `exit_sighting_inputs` above; None = not captured this run.
         "exit_sighting_inputs": exit_sighting_inputs,
         # Additive (sell-cards Batch 3): Robinhood-only positions ([] = checked, none;
