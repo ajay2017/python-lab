@@ -49,12 +49,14 @@ Rides along in lane A when its file is open: RrTooltipSecondBar, PullbackNavPath
 
 | File | Claimed by | Since |
 |---|---|---|
-| `docs/requirements.md`, `docs/architecture.md`, `docs/user-manual.md`, `docs/plans/rr-leg-and-room.md`, `app.py` (User Guide text); then `CLAUDE.md`, `docs/bug-register.md`, `docs/shipped-log.md`, `docs/live-checks.md` once lane B's docs commit lands | lane A (A1: 1e C3 docs; 1e C2 released at `f94fa00b`, the rename at `13532cef`) | 2026-12-21 |
+| `app.py` (User Guide only), `docs/user-manual.md`, `docs/plans/batch-1b-golden-rule-legs.md`; after lane B's C2 releases it: `docs/requirements.md` (F-359, F-328 amend) | lane A (A3: 1b C1a docs; C1a code done at `30bc704c`; next C1b) | 2026-12-21 |
+| (none: B2-lite C2 done at `0f2f8b9b`, C1 at `a9ed1f3f`; next lane B work is new files only: the entry-timing C0 readout) | lane B | 2026-12-21 |
 
 ## Commit, push and session rules (both lanes)
 
 1. **One commit hook at a time.** The hook runs the full suite on ~¾ of the cores; two at once froze VS Code before (memory `feedback_parallel_pytest_freezes_vscode`). Before `git commit`, check that no other pytest is running; implementers run targeted tests only.
 2. `git status` before staging; stage **by explicit path**; never `git add -A`; never stage `.claude/settings.local.json`.
+   - **Commit message file (added 2026-12-21, after a near-miss):** both lanes use the shared `.git/COMMIT_MSG.txt` (the owner's auto-approve rule matches it). Git reads the `-F` file only AFTER the pre-commit hook passes, so: write it only right before your own commit and after the other lane's "hook done"; check `head -1` of it before `git commit`; nobody writes it while any hook is running; after the hook, check `git log -1 --format=%s` is the subject you meant.
 3. **Pushes:** one lane at a time, outside 07:00–11:45 ET and ~16:00–17:00 ET unless the owner says otherwise, after `git log origin/main..main` shows only finished commits. Lane B changes cron code, so its first push of a cron change also names which lane run will exercise it and the owner checks that log.
 4. A commit touching `docs/requirements.md` / `docs/architecture.md` makes pre-push run the full suite on the **working tree**, including the other lane's unfinished files: push it only when the other lane's tree is clean or green.
 5. Owner questions come with a recommended answer every time (owner 2026-12-21: "help me … give the recommendations considering all scenarios and risk"), so "as recommended" is always a valid reply.
