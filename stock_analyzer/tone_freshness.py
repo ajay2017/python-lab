@@ -445,14 +445,35 @@ def grow_header_view(grow, tone) -> dict:
     return {"held": False, "count": count, "subtitle": subtitle}
 
 
-def tone_card_view(market_context, now_et) -> dict:
+def _held_day_label(day_state):
+    """``(label, card_tone)`` when Grow Today's own day state (``entry_day_view.day_state``)
+    says the day is held ("held" / "protect") or the Brief didn't build ("offline"), else
+    None.  Never raises (a non-dict or malformed state is None)."""
+    try:
+        state = day_state.get("state") if isinstance(day_state, dict) else None
+        if state in ("held", "protect"):
+            return "⏸ New Entries Held", "held"
+        if state == "offline":
+            return "⚪ No Buy Decision — Today's Brief Didn't Build", "held"
+    except Exception:
+        pass
+    return None
+
+
+def tone_card_view(market_context, now_et, *, day_state=None) -> dict:
     """What the Home market-tone card shows, from the Brief's market context.
 
-    ``{"tone_key", "label", "sp_line", "nq_line", "date_text", "is_stale",
-    "last_close_text", "note"}``.  ``tone_key`` is "bull" / "bear" / "flat", or
-    "unread" when the S&P read failed (then the label never says "Hold Steady —
+    ``{"tone_key", "card_tone", "label", "sp_line", "nq_line", "date_text", "is_stale",
+    "last_close_text", "note"}``.  ``tone_key`` is the raw tone: "bull" / "bear" / "flat",
+    or "unread" when the S&P read failed (then the label never says "Hold Steady —
     Mixed Market", the S&P line has no %, ``nq_line`` is None and ``note`` says the
-    picks are held).  ``is_stale`` / ``last_close_text`` come from
+    picks are held).  ``card_tone`` is the card's colour key: ``tone_key``, except "held"
+    when ``day_state`` (batch 1b C1c, ToneLabelGrowthOnHeldDay) says Grow Today is not
+    picking today: a bull / flat read on a held / protect day is labelled "⏸ New Entries
+    Held" and on an offline day "⚪ No Buy Decision — Today's Brief Didn't Build", so
+    "Growth Mode" appears only when Grow Today is not holding the day.  An unread or bear
+    tone keeps its own label; ``day_state`` None (or not a dict) is the label the raw tone
+    gives.  ``is_stale`` / ``last_close_text`` come from
     ``session_label.price_move_session`` (it knows holidays): True and the last
     completed session ("Wed Nov 25") before the open and on a closed day.
     ``date_text`` is today's date plus " · data as of ..." when stale.  On a read tone
@@ -473,7 +494,8 @@ def tone_card_view(market_context, now_et) -> dict:
         date_text += f" · data as of {last_text}"
     base = {"is_stale": stale, "last_close_text": last_text, "date_text": date_text}
     if tone_unread(market_context):
-        return {**base, "tone_key": "unread", "label": "⚠️ Market Move Not Read",
+        return {**base, "tone_key": "unread", "card_tone": "unread",
+                "label": "⚠️ Market Move Not Read",
                 "sp_line": "S&P 500 — not read", "nq_line": None,
                 "note": ("Market move couldn't be read this run — new picks, ETF picks "
                          "and adds are held until it can be.")}
@@ -482,12 +504,16 @@ def tone_card_view(market_context, now_et) -> dict:
     label = ("📈 Growth Mode — Markets Up" if tone == "bull" else
              "🛡️ Protect Mode — Markets Down" if tone == "bear" else
              "📊 Hold Steady — Mixed Market")
+    card_tone = tone
+    held = _held_day_label(day_state) if tone != "bear" else None
+    if held is not None:
+        label, card_tone = held
     sp = ctx.get("sp500_pct", 0.0)
     # YfBatchDropsTicker C2: a missing NASDAQ row is "not read", never a flat 0.00%. A
     # context built before `nasdaq_available` existed reads as available (additive key).
     nq = ctx.get("nasdaq_pct")
     nq_read = ctx.get("nasdaq_available", True) is not False and _finite(nq)
-    return {**base, "tone_key": tone, "label": label,
+    return {**base, "tone_key": tone, "card_tone": card_tone, "label": label,
             "sp_line": f"S&P 500 {float(sp):+.2f}%" if _finite(sp) else "S&P 500 — not read",
             "nq_line": f"Nasdaq {float(nq):+.2f}%" if nq_read else "Nasdaq — not read",
             "note": None}

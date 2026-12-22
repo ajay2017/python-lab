@@ -1129,7 +1129,9 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
     passed = decision.get("passed")
     passed = [] if passed is None else passed
     crashed = decision.get("crashed") is True
-    spec = (("tone", "Market tone", "Market not risk-off"),
+    # The pass text claims only what check_tone reads: the one-day S&P move (batch 1b C1c).
+    spec = (("tone", "Market tone",
+             f"S&P 500 not down {abs(MARKET_TONE_BEAR_PCT):g}% or more"),
             ("macro", "Macro", "No imminent macro event"),
             ("news", "News", "No negative news"),
             ("stale", "Data fresh", "Data is current"))

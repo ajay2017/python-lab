@@ -49,7 +49,7 @@ Rides along in lane A when its file is open: RrTooltipSecondBar, PullbackNavPath
 
 | File | Claimed by | Since |
 |---|---|---|
-| `app.py`, `stock_analyzer/tone_freshness.py`, `stock_analyzer/entry_eligibility.py` (the "Market not risk-off" tile only), `tests/test_entry_hold_c4b.py`, any test pinning a changed string | lane A (A3: 1b C1c next; C1b done at `13cfa129`) | 2026-12-21 |
+| `app.py`, `stock_analyzer/tone_freshness.py`, `stock_analyzer/entry_eligibility.py` (the "Market not risk-off" tile only), `tests/test_entry_hold_c4b.py`, any test pinning a changed string | lane A (A3 done: C1c at `<C1C>`; released after it, `entry_eligibility.py` passes to lane B for B3) | 2026-12-21 |
 | new `stock_analyzer/entry_stretch.py`, new `stock_analyzer/entry_stretch_readout.py`, new `scripts/entry_stretch_readout.py`, new `tests/test_entry_stretch.py`, new `tests/test_entry_stretch_readout.py`, new `docs/plans/entry-timing.md`; until the C0 commit lands: `docs/bug-register.md`, `docs/shipped-log.md`, `docs/live-checks.md`, `CLAUDE.md` | lane B (entry-timing C0 readout + B2-lite close-out docs; B2-lite C1 `a9ed1f3f`, C2 `0f2f8b9b`) | 2026-12-21 |
 
 ## Commit, push and session rules (both lanes)

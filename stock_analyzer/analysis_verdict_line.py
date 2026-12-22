@@ -113,6 +113,23 @@ def _positive(v):
     return v if math.isfinite(v) and v > 0 else None
 
 
+def held_hold_box(breached, breach_caption) -> "str | None":
+    """What 📈 Analysis's held Hold branch draws in place of the blue "Hold ... Exit immediately
+    if price closes below stop" box (batch 1b C1c, HeldHoldBoxOnBreach): None unless the held
+    stop is breached NOW (``breached is True``, ``buy_decision.stop_breached``), so the usual
+    Hold box is drawn. When breached, the caption that states the same exit as the page's decision
+    line, the way the Sell branch's Exit Plan caption does: ``breach_caption``
+    (``held_stop_view.held_exit_stop_caption``) only when it is a non-empty string that starts
+    with "⛔" (its breach line), else ``BREACHED_DEFAULT``. A caption that isn't the breach line
+    ("📉 Your stop ...", which the caption's own gap test can return where the page's
+    ``pd.isna`` test says breached) never replaces the Hold box. Never raises."""
+    if breached is not True:
+        return None
+    if isinstance(breach_caption, str) and breach_caption.startswith("⛔"):
+        return breach_caption
+    return BREACHED_DEFAULT
+
+
 def sell_button(ticker, cover, *, held_shares=None, breached=False) -> dict:
     """``{"show", "shares", "caption"}``: whether a HELD name's "📒 Sell per Act Today" button is
     drawn. ``cover`` is app.py ``_verified_act_today_sell_cover()`` (``{TICKER: {"exit",

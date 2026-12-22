@@ -574,7 +574,9 @@ def test_the_card_one_liner_comes_from_card_one_liner():
 
 def test_today_actions_count_comes_from_the_day_view():
     flat = " ".join(APP.split())
-    assert "_grow_day = entry_day_view.day_state( _db_grow, tone=_db_tone," in flat
+    # Batch 1b C1c: an offline Brief passes None (its stub grow_today is {}).
+    assert ("_grow_day = entry_day_view.day_state( None if is_offline_brief(_daily_brief) "
+            "else _db_grow, tone=_db_tone,") in flat
     assert '_grow_day["count_text"]' in APP
     assert "_render_grow_today(_db_grow, _db_tone, _grow_day)" in APP
     # computed once per render: a single day_state call site

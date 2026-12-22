@@ -1756,9 +1756,14 @@ def test_the_hold_branch_passes_the_breach_into_the_add_box():
     page = _analysis_page()
     i = page.index("buy_decision.hold_add_box(")
     seg = page[i:i + 700]
-    assert "stop_breached=buy_decision.stop_breached(" in seg
-    assert "price, _hold_stop" in seg
-    assert 'gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)")))' in seg
+    # C1c (HeldHoldBoxOnBreach): the breach is computed ONCE, before the Hold box, and the add
+    # box reads it (the Hold box states the exit when it's set).
+    assert "stop_breached=_hold_breached" in seg
+    j = page.index("_hold_breached = bool(_hold_stop) and buy_decision.stop_breached(")
+    assert j < i
+    seg_b = page[j:j + 300]
+    assert "price, _hold_stop" in seg_b
+    assert 'gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)")))' in seg_b
     assert "size_text" not in seg        # the default says where the size is
 
 

@@ -753,7 +753,8 @@ def test_pin_held_banner_escapes_dollars_and_has_no_raw_html_bold():
 
 
 def test_pin_tone_card_calls_tone_card_view_and_actions_card_uses_grow_count_text():
-    assert "tone_freshness.tone_card_view(_market_context, _db_now_et)" in _APP_SRC
+    assert ("tone_freshness.tone_card_view(_market_context, _db_now_et, day_state=_grow_day)"
+            in " ".join(_APP_SRC.split()))
     assert "tone_freshness.grow_count_text(_db_grow)" in _APP_SRC
     assert "weekday - 4" not in _APP_SRC.split("tone_card_view(_market_context")[1][:4000]
 

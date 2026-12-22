@@ -215,7 +215,7 @@ The composite maps to a label everyone downstream imports (`scoring.recommendati
 - **Grow Today** — new-position offense (see II.3).
 - **Review Before Close** — non-urgent awareness (approaching stops, weak large positions).
 
-Market tone from the S&P 500 daily move selects the offense posture: **bull** > +0.5% (`MARKET_TONE_BULL_PCT`), **bear** < −0.5% (`MARKET_TONE_BEAR_PCT`), else flat. This single source is shared by the interactive app *and* the headless cron so they can't drift.
+Market tone from the S&P 500 daily move selects the offense posture: **bull** ≥ +0.5% (`MARKET_TONE_BULL_PCT`), **bear** ≤ −0.5% (`MARKET_TONE_BEAR_PCT`), else flat. This single source is shared by the interactive app *and* the headless cron so they can't drift. The 🏠 Home market-tone card names the tone (📈 Growth Mode, 📊 Hold Steady, 🛡️ Protect Mode) only when Grow Today is not holding the day: since 2026-12-21 (F-361) a held day on an up or flat read (before the open, after the close, a closed day, the S&P 500 trend hold) reads "⏸ New Entries Held" in amber, and a day the Brief didn't build reads "⚪ No Buy Decision — Today's Brief Didn't Build". 📈 Analysis's Market tone gate tile reads "S&P 500 not down 0.5% or more" when the check passes.
 
 **Calm-advisor damping:** signal hysteresis tags a pick "steady vs yesterday" when its composite moved ≤ `HYSTERESIS_COMPOSITE_DELTA` (=4) points (F-25c); position lifecycle suppresses routine nudges on positions held < `POSITION_SETTLING_DAYS` (=10) (F-25b).
 

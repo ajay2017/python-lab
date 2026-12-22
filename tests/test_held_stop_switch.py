@@ -411,7 +411,10 @@ def test_exit_plan_for_a_held_sell_uses_the_held_stop_not_the_bundle_stop():
     held_if = [n for n in ast.walk(tree) if isinstance(n, ast.If)
                and ast.unparse(n.test) == "_sa_holding"
                and "held_exit_stop_caption(_sa_holding, price, _now_et())"
-               in "\n".join(ast.unparse(b) for b in n.body)]
+               in "\n".join(ast.unparse(b) for b in n.body)
+               # batch 1b C1c: the held Hold branch's breach caption (via held_hold_box)
+               # sits under its own `if _sa_holding:`; this test is about the Exit Plan's.
+               and "held_hold_box(" not in "\n".join(ast.unparse(b) for b in n.body)]
     assert len(held_if) == 1
     body_src = "\n".join(ast.unparse(b) for b in held_if[0].body)
     assert "basis_caption(_sa_holding)" in body_src
