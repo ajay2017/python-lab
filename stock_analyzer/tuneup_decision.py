@@ -62,6 +62,14 @@ RISK_OFF_TEXT = "No beta trim today: today's beta sale is 🏠 Act Today's risk-
 # counts sales since the last session, so on a closed day "today" would be wrong.
 RISK_OFF_DONE_TEXT = ("No beta trim today: 🏠 Act Today's risk-off trim of {names}, the app's "
                       "beta sale, is already sold.")
+# `risk_off_held_tickers` (lane B RiskOffCompounds C2): the pace holds the next risk-off trim
+# after a risk-off sale of ANY size on an earlier session, so this text claims no size sold.
+RISK_OFF_HELD_TEXT = ("No beta trim today: 🏠 Act Today holds the next risk-off trim of {names}, "
+                      "after a risk-off sale on an earlier session.")
+RISK_OFF_DONE_HELD_TEXT = ("No beta trim today: 🏠 Act Today's risk-off trim of {done}, the "
+                           "app's beta sale, is already sold; 🏠 Act Today holds the next "
+                           "risk-off trim of {held}, after a risk-off sale on an earlier "
+                           "session.")
 UNCHECKED_VIEW_TEXT = ("No beta decision today: 🏠 Act Today couldn't be built, so today's "
                        "risk-off trim, the app's only beta sale, couldn't be checked.")
 UNCHECKED_RISK_OFF_TEXT = ("No beta decision today: the risk-off check, the app's only beta "
@@ -177,12 +185,16 @@ def _done_names(risk_off_done) -> list:
 
 
 def decide(view, *, subject=None, risk_off_unchecked=None, unread=False,
-           risk_off_done=None) -> dict:
+           risk_off_done=None, risk_off_held=None) -> dict:
     """What the beta card says today -> {"state", "reason", "text", "names"}; first match wins.
 
       unread                 `unread` is True (🏠 Home's check isn't for today's book).
       risk_off               today's Act Today carries a risk-off trim (reason "act"), or the
-                             caller says it was sold today (`risk_off_done`, reason "done").
+                             caller says it was sold today (`risk_off_done`, reason "done"),
+                             or its next trim is held by the risk-off pace after a risk-off
+                             sale on an earlier session (`risk_off_held`, reason "held"; any
+                             size, so never worded as sold); both -> reason "done_held". A
+                             None list makes no claim and contributes no names.
       unchecked              the view is offline (reason "view"), or `risk_off_unchecked` is not
                              None, the risk-off check couldn't fully run (reason "risk_off_check").
       act_sells_subject      Act Today sells the card's `subject` (an exit or a sized trim;
@@ -204,9 +216,16 @@ def decide(view, *, subject=None, risk_off_unchecked=None, unread=False,
                 return _result(STATE_UNCHECKED, "error", UNCHECKED_ERROR_TEXT)
             return _result(STATE_UNCHECKED, "view", UNCHECKED_VIEW_TEXT)
         done = _done_names(risk_off_done)
+        held = [n for n in _done_names(risk_off_held) if n not in done]
+        if done and held:
+            return _result(STATE_RISK_OFF, "done_held", RISK_OFF_DONE_HELD_TEXT.format(
+                done=_join(done), held=_join(held)), done + held)
         if done:
             return _result(STATE_RISK_OFF, "done", RISK_OFF_DONE_TEXT.format(names=_join(done)),
                            done)
+        if held:
+            return _result(STATE_RISK_OFF, "held", RISK_OFF_HELD_TEXT.format(names=_join(held)),
+                           held)
         cover = act_sell_cover.view_sell_cover(view)
         if cover is None:
             return _result(STATE_UNCHECKED, "view", UNCHECKED_VIEW_TEXT)

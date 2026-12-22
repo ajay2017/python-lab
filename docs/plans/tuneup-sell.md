@@ -23,6 +23,13 @@ Earlier, 2026-12-22: **BUILD STARTED** (owner kickoff OK 2026-12-22). Build spec
 6. **C4** T5: retire Regime Fit's beta leg (`REGIME_BETA_CEILING`, constants.py). Opus review.
 7. **C5** docs + dead-code tidy (tuneup_cover beta branch, standing_trim_settle beta pairs, `risk_analysis_beta_line`, `account_cash_state.UNREAD_TRIM_CAPTION`).
 
+## Cross-lane: the risk-off pace (lane B RiskOffCompounds C2, 2026-12-22)
+
+- C2 holds a name's next risk-off trim (sold on an earlier session) until the S&P 500 deepens, with the line "… Hold the rest." It is not an Act Today item. The Brief carries `risk_off_held_tickers` (sorted list / [] / None), `risk_off_hold_items` (kind `risk_off_session.HOLD_KIND`) and the `risk_off_done` caption (never parse it); Home merges the hold items into `_reduce_calls`, where `risk_off_session.is_hold_item` / `split_calls` tell them from a sale.
+- C1 follow-up (`fix(tuneup)`, after C1): `decide(risk_off_held=)` gives a held name its own reason "held" ("🏠 Act Today holds the next risk-off trim of T, after a risk-off sale on an earlier session"), never "already sold": the pace holds after a risk-off sale of any size (Opus review FIX-FIRST B1). Done and held together read reason "done_held". None makes no claim.
+- **C3a / C3b, the voices that sell nothing (lead):** the 15% Tune-up card and 📡 Signals relay; on a `risk_off_done_tickers ∪ risk_off_held_tickers` name they size no trim of their own. None makes no claim.
+- **C3b owner question (for the planner pass, not a lead rule):** does the >18% Act Today concentration trim fire on a name the risk-off pace holds? The pace exists so risk-off trims don't compound, not to override concentration, and lane B's C2 line already gives way to another Act Today sale ("Act Today's other sale of {T} stands.", `risk_off_pace.names_with_other_sale`). The lead's leaning: it stands, sized on holdings net of the day's logged sales (the RiskOffHoldingsLagJournal residual). Opus review B2 struck the earlier "no concentration trim" rule because it would hide a sale for up to 40 sessions.
+
 ## Lead calls (not owner policy)
 
 - Risk Analysis tile labels "🔴 High" / "🟡 Elevated" / "✅ Well Managed"; tile 3 keeps its size-only-mode help (a "not an all-clear" disclosure, not a tip), against the literal T6 wording.

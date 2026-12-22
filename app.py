@@ -6938,6 +6938,7 @@ def _ra_beta_card_view(rec, gross_book):
         subject=standing_trim_settle.rec_subject_need(rec)[0],
         risk_off_unchecked=_get_or_offline(_rb_brief, "risk_off_unchecked"),
         risk_off_done=_get_or_offline(_rb_brief, "risk_off_done_tickers"),
+        risk_off_held=_get_or_offline(_rb_brief, "risk_off_held_tickers"),
         unread=_rb_read is not None and _rb_read["why"] == "stale",
     )
     return tuneup_decision.beta_card_view(
@@ -12173,6 +12174,7 @@ if page == "🏠 Home":
             subject=standing_trim_settle.rec_subject_need(_db_beta_rec)[0],
             risk_off_unchecked=_get_or_offline(_daily_brief, "risk_off_unchecked"),
             risk_off_done=_get_or_offline(_daily_brief, "risk_off_done_tickers"),
+            risk_off_held=_get_or_offline(_daily_brief, "risk_off_held_tickers"),
         )
         _db_beta_view = tuneup_decision.beta_card_view(
             _db_beta_rec, _db_beta_dec, called=_beta_card_called(total_val))

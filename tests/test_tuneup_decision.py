@@ -978,3 +978,45 @@ def test_g01_and_g02_wording_states_the_hold_not_a_trim_to_resolve():
     assert "aren't checked against today's portfolio-risk holds" in src
     assert "Add Held — Portfolio Risk Driver (G-01)" in src
     assert "Rebalance ADD Held — Portfolio Risk Driver" in src
+
+
+# -- risk_off_held (lane B RiskOffCompounds C2 key `risk_off_held_tickers`) ----------------
+
+def test_held_only_day_reads_held_never_sold():
+    # the pace holds after a sale of ANY size (held review B1): never "already sold"
+    d = td.decide(CLEAR_VIEW, risk_off_held=["sndk"])
+    assert (d["state"], d["reason"]) == (td.STATE_RISK_OFF, "held")
+    assert d["names"] == ("SNDK",)
+    assert d["text"] == td.RISK_OFF_HELD_TEXT.format(names="SNDK")
+    assert "sold." not in d["text"] and "already" not in d["text"]
+
+
+def test_done_and_held_are_worded_apart_done_first():
+    d = td.decide(CLEAR_VIEW, risk_off_done=["OKTA"], risk_off_held=["okta", "ANT"])
+    assert d["reason"] == "done_held"
+    assert d["names"] == ("OKTA", "ANT")
+    assert d["text"] == td.RISK_OFF_DONE_HELD_TEXT.format(done="OKTA", held="ANT")
+    # a held name that is also done reads done only
+    d = td.decide(CLEAR_VIEW, risk_off_done=["OKTA"], risk_off_held=["okta"])
+    assert (d["reason"], d["text"]) == ("done", td.RISK_OFF_DONE_TEXT.format(names="OKTA"))
+
+
+def test_held_none_or_empty_makes_no_claim():
+    for held in (None, [], "SNDK", {"SNDK": 1}):
+        assert td.decide(CLEAR_VIEW, risk_off_held=held)["state"] == td.STATE_NO_TRIM, held
+    # a done list still decides when the held list couldn't be read
+    d = td.decide(CLEAR_VIEW, risk_off_done=["OKTA"], risk_off_held=None)
+    assert d["names"] == ("OKTA",)
+
+
+def test_held_never_outranks_a_live_risk_off_card_or_an_unreadable_view():
+    assert td.decide(OKTA_VIEW, risk_off_held=["SNDK"])["reason"] == "act"
+    assert td.decide(OFFLINE_VIEW, risk_off_held=["SNDK"])["state"] == td.STATE_UNCHECKED
+    assert td.decide(None, risk_off_held=["SNDK"])["state"] == td.STATE_UNCHECKED
+    assert td.decide(CLEAR_VIEW, unread=True, risk_off_held=["SNDK"])["state"] == td.STATE_UNREAD
+
+
+def test_both_app_callers_pass_the_held_list():
+    src = _APP.read_text(encoding="utf-8")
+    assert src.count('risk_off_held=_get_or_offline(_rb_brief, "risk_off_held_tickers")') == 1
+    assert src.count('risk_off_held=_get_or_offline(_daily_brief, "risk_off_held_tickers")') == 1
