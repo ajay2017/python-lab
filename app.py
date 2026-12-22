@@ -6982,7 +6982,9 @@ def _decision_view_inputs(ticker, decision, pdf, *, price=None, surface="analysi
         and not st.session_state.get("_daily_brief_offline", False))
     _vi_red_map = (_get_or_offline(st.session_state, "_reduce_calls")
                    if _vi_red_ok else None)
-    _vi_reduce = bool(_get_or_offline(_vi_red_map, str(ticker).upper()))
+    # RiskOffHoldReadAsReduceCall: a hold entry (the risk-off trim is done or held) is no open
+    # Reduce/Exit call, so only a real call reads as one here (an unverified map stays False).
+    _vi_reduce = bool(risk_off_session.active_reduce_call(_vi_red_map, ticker))
     _vi_note = act_sell_mention.analysis_plan_note(
         ticker, buy_decision.plan_kind(decision), _vi_sells,
         held=decision.get("held") is True, reduce_call=_vi_reduce, surface=surface)
@@ -19915,7 +19917,7 @@ elif page == "🧾 Summary":
                 _sm_cw_bits = []
                 for _ct, _cd in _sm_earn_soon[:4]:
                     _cd_txt = "today" if _cd == 0 else f"{_cd}d"
-                    _flag = "🚫" if _ct in _sm_reduce_map else ""
+                    _flag = "🚫" if risk_off_session.active_reduce_call(_sm_reduce, _ct) else ""
                     _sm_cw_bits.append(f"{_ct} {_cd_txt}{_flag}")
                 st.markdown(
                     f"<div style='color:#fbbf24;font-size:0.85em;font-weight:600;"
@@ -19923,7 +19925,8 @@ elif page == "🧾 Summary":
                     f"{' …' if len(_sm_earn_soon) > 4 else ''}</div>",
                     unsafe_allow_html=True,
                 )
-                if any(_ct in _sm_reduce_map for _ct, _ in _sm_earn_soon[:4]):
+                if any(risk_off_session.active_reduce_call(_sm_reduce, _ct)
+                       for _ct, _ in _sm_earn_soon[:4]):
                     st.caption("🚫 = also under an active reduce/exit call")
             if _sm_earn_unconf:
                 st.caption(

@@ -313,6 +313,22 @@ def is_hold_item(item) -> bool:
     return isinstance(item, dict) and item.get("kind") == HOLD_KIND
 
 
+def active_reduce_call(reduce_calls, ticker):
+    """The `_reduce_calls` entry for `ticker` only when it is a real reduce / exit call, else None.
+    A hold entry (the trim is done or held) is no call; neither is a missing name, a None entry,
+    a blank ticker or an unreadable (non-dict) map. The ticker is folded (strip + upper) to match
+    the upper-case map keys; a non-dict, non-None legacy entry counts as a call. Never raises."""
+    if not isinstance(reduce_calls, dict):
+        return None
+    key = _norm(ticker)
+    if not key:
+        return None
+    entry = reduce_calls.get(key)
+    if entry is None or is_hold_item(entry):
+        return None
+    return entry
+
+
 def split_calls(reduce_calls) -> tuple:
     """(active, done) from a `_reduce_calls` map: `active` the entries that are real reduce /
     exit calls, `done` the hold entries, both NEW dicts. None (offline) -> (None, {}), so a
