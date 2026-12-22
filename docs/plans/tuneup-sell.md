@@ -1,6 +1,8 @@
 # TuneupSellNotDecided: Tune-up never sells (lane A step A4)
 
-**Status:** 2026-12-22 (evening): C3 build spec by `planner` (claude-opus-5-5), PROCEED WITH CHANGES; re-cut to C3b-1 → C3b-2 (same push) → C3a-i → C3a-ii → C3a-iii; owner answered Q1–Q5 as recommended (section "C3 build spec" at the end). C3b-1 waits for its `daily_briefing.py` slot against lane B's FixedPct C2.
+**Status:** 2026-12-22 (night): **C3b SHIPPED** (`b21a4af8` C3b-1 Opus SHIP + confirming SHIP; `bc3cb4fa` C3b-2 Opus FIX-FIRST then SHIP; F-366). A held add above 18% now lands in Grow Today's card bucket, so it writes no G-04 ledger row: read the ~2027-01-15 gate-ledger look with that in mind. Next: C3a-i (Tune-up / Risk Analysis), C3a-ii (Signals; SellSignalEitherOr ships with or after it), C3a-iii (Rebalancer).
+
+Earlier, 2026-12-22 (evening): C3 build spec by `planner` (claude-opus-5-5), PROCEED WITH CHANGES; re-cut to C3b-1 → C3b-2 (same push) → C3a-i → C3a-ii → C3a-iii; owner answered Q1–Q5 as recommended (section "C3 build spec" at the end). C3b-1 waits for its `daily_briefing.py` slot against lane B's FixedPct C2.
 
 Earlier, 2026-12-22 (afternoon): **C2 SHIPPED** (`1599b1e9`, pushed 13:43 ET, F-364; Build = implementer (claude-sonnet-5-5); Opus FIX-FIRST on part (i) then SHIP, SHIP on the full diff and on a confirming round of the two post-review edits). The Sharpe / volatility / drawdown / tail-risk and OK cards state today's decision (`risk_card_decision.py`), tips and lenses emptied, T7 expanders deleted; seven L siblings logged in the register. Live legs in docs/live-checks.md. Next: C3a / C3b (the 15% card, 📡 Signals, the Rebalancer, the >18% Act Today trim; owner question on a pace-held name), then C4 (T5, Regime Fit), C5.
 
