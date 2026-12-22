@@ -1,6 +1,8 @@
 # TuneupSellNotDecided: Tune-up never sells (lane A step A4)
 
-**Status:** 2026-12-22 (night): **C3b SHIPPED** (`b21a4af8` C3b-1 Opus SHIP + confirming SHIP; `bc3cb4fa` C3b-2 Opus FIX-FIRST then SHIP; F-366). A held add above 18% now lands in Grow Today's card bucket, so it writes no G-04 ledger row: read the ~2027-01-15 gate-ledger look with that in mind. Next: C3a-i (Tune-up / Risk Analysis), C3a-ii (Signals; SellSignalEitherOr ships with or after it), C3a-iii (Rebalancer).
+**Status:** 2026-12-22 (late night): **C3a-i SHIPPED** (`547348c8`, F-368; Opus FIX-FIRST then SHIP; lane B's FixedPct C2 push carried it). The single-name card now states a decision; 📡 Signals (C3a-ii, next) and ⚖️ Rebalancer (C3a-iii) still size their own sale. New M row ConcTrimSkippedUnderDemotedBreach.
+
+Earlier, 2026-12-22 (night): **C3b SHIPPED** (`b21a4af8` C3b-1 Opus SHIP + confirming SHIP; `bc3cb4fa` C3b-2 Opus FIX-FIRST then SHIP; F-366). A held add above 18% now lands in Grow Today's card bucket, so it writes no G-04 ledger row: read the ~2027-01-15 gate-ledger look with that in mind. Next: C3a-i (Tune-up / Risk Analysis), C3a-ii (Signals; SellSignalEitherOr ships with or after it), C3a-iii (Rebalancer).
 
 Earlier, 2026-12-22 (evening): C3 build spec by `planner` (claude-opus-5-5), PROCEED WITH CHANGES; re-cut to C3b-1 → C3b-2 (same push) → C3a-i → C3a-ii → C3a-iii; owner answered Q1–Q5 as recommended (section "C3 build spec" at the end). C3b-1 waits for its `daily_briefing.py` slot against lane B's FixedPct C2.
 
