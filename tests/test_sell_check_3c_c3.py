@@ -398,8 +398,8 @@ def test_well_managed_tile_help_is_picked_from_the_module_constant():
     node = _plan_if()
     metrics = [c for c in ast.walk(node) if isinstance(c, ast.Call)
                and getattr(c.func, "attr", None) == "metric"
-               and c.args and isinstance(c.args[0], ast.Constant)
-               and "Well Managed" in c.args[0].value]
+               and c.args and isinstance(c.args[0], ast.Name)
+               and c.args[0].id == "_ra_tile_ok"]   # A4 C2: label from plan_tile_labels()
     assert len(metrics) == 1
     help_src = ast.unparse([k for k in metrics[0].keywords if k.arg == "help"][0].value)
     assert help_src.startswith("watchlist_offline.PLAN_WELL_MANAGED_HELP_SIZE_ONLY if "

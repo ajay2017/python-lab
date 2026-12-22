@@ -455,16 +455,7 @@ def build(
                     f"{top_sec} names first — keep your best ideas, prune the marginal ones."
                 ),
                 "expected_outcome": _outcome_phrase,
-                "institutional_lens": (
-                    "Sector concentration is the most under-priced risk in retail portfolios. "
-                    "Single-stock risk gets attention via the 15% single-name ceiling, but "
-                    "five names in the same sector creates the same correlated-loss exposure "
-                    "without tripping any single-name alarm. Institutional mandates cap sector "
-                    f"exposure at {SECTOR_CEILING:.0f}% precisely because correlations within "
-                    "a sector spike to 0.7-0.9 in stress, while inter-sector correlations stay "
-                    "near 0.4 — diversification across sectors is what actually pays off when "
-                    "things go wrong."
-                ),
+                "institutional_lens": "",
             })
 
     # ── Single-name concentration (conviction-INDEPENDENT overweight) ──────────
@@ -563,12 +554,7 @@ def build(
                         "the rest of the book grows or the price falls."
                     )
                 ),
-                "institutional_lens": (
-                    "The single-name ceiling is a risk limit INDEPENDENT of conviction. Funds "
-                    "cap position size precisely so that being wrong on one name — however "
-                    "high-conviction — can't blow up the book. Sizing is risk management; "
-                    "conviction is idea generation. They are separate disciplines."
-                ),
+                "institutional_lens": "",
             })
 
     return recs

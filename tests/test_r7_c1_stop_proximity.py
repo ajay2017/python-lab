@@ -485,6 +485,6 @@ def test_app_upcoming_catalysts_strip_shows_the_unread_chip():
 
 def test_app_synth_schema_version_is_bumped_with_its_reason():
     line = next(l for l in _APP.splitlines() if "_SYNTH_SCHEMA_VER =" in l)
-    assert "_SYNTH_SCHEMA_VER = 74" in line and "AtRiskBriefSilent" in line
+    assert "_SYNTH_SCHEMA_VER = 75" in line and "AtRiskBriefSilent" in line
     assert "was 62:" in line
 

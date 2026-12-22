@@ -857,9 +857,10 @@ def test_the_brief_priority_reads_ahead_pre_report():
 def test_synth_schema_version_is_bumped_for_report_day_ahead():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: ([^:]+): ", src)
-    # 71 -> 72 by ClusterWeightUncapped C4b, 72 -> 73 by RiskOffRepeatsAfterLog C1, 73 -> 74 by RiskOffCompoundsAcrossSessions C2; C4b's entry
+    # 71 -> 72 by ClusterWeightUncapped C4b, 72 -> 73 by RiskOffRepeatsAfterLog C1, 73 -> 74 by RiskOffCompoundsAcrossSessions C2, 74 -> 75 by A4 C2; C4b's entry
     # is now "was 72:", C2a's "was 71:", batch 1d's "was 70:"
-    assert m and int(m.group(1)) == 74 and m.group(2) == "RiskOffCompoundsAcrossSessions C2"
+    assert m and int(m.group(1)) == 75 and m.group(2) == "A4 C2"
+    assert "was 74: RiskOffCompoundsAcrossSessions C2: " in src
     assert "was 73: RiskOffRepeatsAfterLog C1: " in src
     assert "was 72: ClusterWeightUncapped C4b: " in src
     assert "was 71: ClusterWeightUncapped C2a: " in src

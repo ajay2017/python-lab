@@ -16,11 +16,7 @@ from stock_analyzer import beta_trim_size as _beta_trim_size
 from stock_analyzer import concentration_recs as _concentration_recs
 from stock_analyzer.constants import (
     BETA_TRIM_MAX_FRACTION,
-    COMPOSITE_HOLD,
-    DEFENSIVE_DIVERSIFIER_MIN_PCT,
-    DEFENSIVE_DIVERSIFIER_MAX_PCT,
     DRAWDOWN_CONTRIB_MAX,
-    HELD_TRAIL_ATR_MULT,
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
     PORTFOLIO_BETA_TARGET,
@@ -34,7 +30,6 @@ from stock_analyzer.constants import (
     SHARPE_HIGH_RISK_MAX,
     SHARPE_MEDIUM_RISK_MAX,
     SHARPE_STRONG_MIN,
-    STOP_TIGHTEN_ATR_MULT,
     TAIL_RATIO_ACTION_MIN,
     TAIL_RATIO_HIGH_MIN,
 )
@@ -139,9 +134,14 @@ def build_risk_advisor_recommendations(
       problem         : plain-English problem statement with $ impact
       root_cause      : which tickers are driving it (text)
       root_tickers    : [{"ticker", "value", "weight", "label"}]
-      recommendation  : specific, actionable advice
-      expected_outcome: quantified result if recommendation is followed
-      institutional_lens    : teaching moment / professional context
+      recommendation  : the beta card's sized trim, the concentration cards' action text, and
+                        the OK cards' one-line "No ... action required."; "" on the sharpe /
+                        volatility / drawdown / tail_risk cards (A4 C2, F-363: those state one
+                        decision, risk_card_decision's, not advice text)
+      expected_outcome: quantified result of the beta / concentration recommendation; "" on the
+                        sharpe / volatility / drawdown / tail_risk cards
+      institutional_lens    : the beta and concentration cards' teaching note; "" on the
+                        sharpe / volatility / drawdown / tail_risk and ok_* metric cards
 
     trades_df : optional trade log (st.session_state.trades_df shape). When
       supplied, a ticker with a same-day BUY is excluded from the sector
@@ -195,8 +195,13 @@ def build_risk_advisor_recommendations(
         tr_map[t] = {
             "beta":         _beta_ok(rm.get("beta")),
             "sharpe":       _f(rm.get("sharpe")),
+            # True only for a real finite reading: `_f` above turns an unread (None / NaN) per-name
+            # Sharpe / drawdown into 0.0, which must never read as a measured value (a Sharpe
+            # drag, a drawdown contributor, or an all-clear root_cause).
+            "sharpe_read":  _beta_ok(rm.get("sharpe")) is not None,
             "sortino":      _f(rm.get("sortino")),
             "max_drawdown": _f(rm.get("max_drawdown")),
+            "dd_read":      _beta_ok(rm.get("max_drawdown")) is not None,
             "var_95":       _f(rm.get("var_95")),
             "weight":       _f(row.get("Weight (%)")),
             "market_value": _f(row.get("Market Value")),
@@ -578,11 +583,7 @@ def build_risk_advisor_recommendations(
                 "beta_levers": {"target": None, "trim": None},
                 "recommendation": "No beta action required.",
                 "expected_outcome": "",
-                "institutional_lens": (
-                    f"Portfolio Beta of {beta:.2f} sits below the {PORTFOLIO_BETA_ELEVATED:.1f} soft ceiling. "
-                    "Watch for beta drift: as winners grow to a larger portfolio weight, beta creeps upward "
-                    "without any new purchases. Re-check after significant P&L moves."
-                ),
+                "institutional_lens": "",
             })
 
     # ── 2. SHARPE / RISK-ADJUSTED RETURN ─────────────────────────────────────
@@ -593,7 +594,8 @@ def build_risk_advisor_recommendations(
         for t, tr in tr_map.items():
             ts = tr["sharpe"]
             w  = tr["weight"]
-            if ts < sharpe * SHARPE_DRAG_RELATIVE_MAX and w >= SHARPE_DRAG_MIN_WEIGHT_PCT:
+            if (tr["sharpe_read"] and ts < sharpe * SHARPE_DRAG_RELATIVE_MAX
+                    and w >= SHARPE_DRAG_MIN_WEIGHT_PCT):
                 drags.append({
                     "ticker": t,
                     "value":  round(ts, 2),
@@ -610,7 +612,13 @@ def build_risk_advisor_recommendations(
         drag_names = "  ·  ".join(
             f"**{x['ticker']}** (Sharpe {x['value']:.2f})"
             for x in top_drags
-        ) if top_drags else "positions with high volatility relative to their return"
+        )
+        # Names at or above the drag weight floor whose own Sharpe could not be read: said on the
+        # card, so a partial (or empty) drag list is never read as a complete check.
+        _sh_unread = ", ".join(sorted(
+            t for t, tr in tr_map.items()
+            if not tr["sharpe_read"] and tr["weight"] >= SHARPE_DRAG_MIN_WEIGHT_PCT))
+        _sh_unread_txt = f" {_sh_unread} couldn't be measured." if _sh_unread else ""
 
         recs.append({
             "priority": sh_priority,
@@ -618,36 +626,28 @@ def build_risk_advisor_recommendations(
             "title":    f"Sharpe {sharpe:.2f} — Risk Taken Is Not Being Rewarded",
             "problem": (
                 f"A Sharpe of **{sharpe:.2f}** means you earn **{sharpe:.2f} units of return "
-                f"per unit of risk**. The S&P 500 historically delivers ~0.9–1.0 Sharpe "
-                f"at far lower volatility ({f'{ann_vol:.0f}%' if ann_vol is not None else 'unavailable'} annualised). "
-                "You're carrying more risk than the index without earning proportionate returns for it."
+                f"per unit of risk**. Your portfolio's annualised volatility is "
+                f"{f'{ann_vol:.0f}%' if ann_vol is not None else 'unavailable'}."
             ),
             "root_cause": (
-                f"Primary Sharpe drag: {drag_names}. "
-                "These holdings contribute disproportionate volatility without enough return "
-                "to justify their place in the portfolio."
+                (
+                    f"Primary Sharpe drag: {drag_names}. "
+                    f"Each has a Sharpe below {SHARPE_DRAG_RELATIVE_MAX:g}× the portfolio's "
+                    f"at {SHARPE_DRAG_MIN_WEIGHT_PCT:.0f}% weight or more."
+                    + _sh_unread_txt
+                ) if top_drags else (
+                    f"No measured holding of at least {SHARPE_DRAG_MIN_WEIGHT_PCT:.0f}% weight has a "
+                    f"Sharpe below {SHARPE_DRAG_RELATIVE_MAX:g}× the portfolio's;{_sh_unread_txt}"
+                    if _sh_unread else
+                    f"No holding of at least {SHARPE_DRAG_MIN_WEIGHT_PCT:.0f}% weight has a Sharpe "
+                    f"below {SHARPE_DRAG_RELATIVE_MAX:g}× the portfolio's."
+                )
             ),
             "root_tickers": top_drags,
-            "recommendation": (
-                "For each Sharpe drag position: if 6-month return is negative AND the app rates it "
-                f"Sell or worse (composite score below {COMPOSITE_HOLD}), trim it; the sell "
-                "cards size the sale. New buys go only through 📈 Grow Today, which says when new "
-                "entries are open. "
-                "A position can have a positive absolute return and still be a portfolio drag "
-                "if its volatility contribution exceeds its return contribution."
-            ),
-            "expected_outcome": (
-                "Removing the two lowest Sharpe contributors typically improves portfolio Sharpe "
-                "by 0.15–0.30. A Sharpe above 1.0 means every unit of risk taken earns more "
-                "than the market index — the definition of genuine alpha generation."
-            ),
-            "institutional_lens": (
-                "Professional PM frameworks evaluates every position by its marginal Sharpe contribution. "
-                "A stock with a 5% gain but 40% individual volatility is destroying portfolio Sharpe "
-                "if SPY returned 6% at 15% vol. "
-                "'Return per unit of risk' — not absolute return — is the correct measure of "
-                "a position's value to the portfolio. This is the mindset shift from retail to professional."
-            ),
+            # A4 C2: the decision is risk_card_decision's (stated on the card); no advice text here.
+            "recommendation": "",
+            "expected_outcome": "",
+            "institutional_lens": "",
         })
     elif sharpe is not None and sharpe >= SHARPE_STRONG_MIN:
         recs.append({
@@ -657,11 +657,7 @@ def build_risk_advisor_recommendations(
             "problem": "", "root_cause": "", "root_tickers": [],
             "recommendation": "No Sharpe action required.",
             "expected_outcome": "",
-            "institutional_lens": (
-                f"Sharpe of {sharpe:.2f} is strong — you're generating meaningful return per unit of risk. "
-                "Protect it by avoiding low-quality, high-volatility additions that would dilute it. "
-                "Every new position you add should improve or at minimum preserve portfolio Sharpe."
-            ),
+            "institutional_lens": "",
         })
 
     # ── 3. PORTFOLIO VOLATILITY ───────────────────────────────────────────────
@@ -700,9 +696,7 @@ def build_risk_advisor_recommendations(
             "problem": (
                 f"At **{ann_vol:.0f}% annualised volatility**, your portfolio swings "
                 f"an average of **±${daily_1sd:,.0f} per day** (1 standard deviation). "
-                f"On a bad week (2 standard deviations), that's ±${weekly_2sd:,.0f}. "
-                "Sustained high volatility increases the probability of panic-selling at "
-                "the worst possible moment — the single biggest destroyer of retail investor returns."
+                f"On a bad week (2 standard deviations), that's ±${weekly_2sd:,.0f}."
             ),
             "root_cause": (
                 "High-volatility contributors: "
@@ -712,24 +706,10 @@ def build_risk_advisor_recommendations(
                 )
             ),
             "root_tickers": top_vol,
-            "recommendation": (
-                f"A {DEFENSIVE_DIVERSIFIER_MIN_PCT:.0f}–{DEFENSIVE_DIVERSIFIER_MAX_PCT:.0f}% "
-                "allocation to lower-volatility sectors (Healthcare, Consumer Staples or Utilities) "
-                "is the usual lever. New buys go only through 📈 Grow Today, which says when new "
-                "entries are open."
-            ),
-            "expected_outcome": (
-                "Lower-volatility holdings reduce portfolio volatility; how much depends on the "
-                "names you add and how they move with your book. Today's average daily swing is "
-                f"about ±${daily_1sd:,.0f} (1 standard deviation) at {ann_vol:.0f}% annualised."
-            ),
-            "institutional_lens": (
-                "High volatility is not inherently bad — it must be compensated by proportionally higher "
-                "Sharpe. When Sharpe is below 1.0 AND volatility is above 25%, you have the worst "
-                "combination: significant risk without adequate reward. "
-                "Institutional equity desks always pair volatility with Sharpe analysis. "
-                "Volatility in isolation is noise; Sharpe-adjusted volatility is signal."
-            ),
+            # A4 C2: the decision is risk_card_decision's (stated on the card); no advice text here.
+            "recommendation": "",
+            "expected_outcome": "",
+            "institutional_lens": "",
         })
 
     # ── 4. MAX DRAWDOWN ───────────────────────────────────────────────────────
@@ -740,7 +720,7 @@ def build_risk_advisor_recommendations(
         for t, tr in tr_map.items():
             d = tr["max_drawdown"]
             w = tr["weight"]
-            if d < DRAWDOWN_CONTRIB_MAX and w > 0:
+            if tr["dd_read"] and d < DRAWDOWN_CONTRIB_MAX and w > 0:
                 dd_contribs.append({
                     "ticker": t,
                     "value":  round(d, 1),
@@ -753,6 +733,9 @@ def build_risk_advisor_recommendations(
                 })
         dd_contribs.sort(key=lambda x: x["value"])
         top_dd = dd_contribs[:2]
+        # Held names whose own drawdown could not be read: said on the card (see the Sharpe card).
+        _dd_unread = ", ".join(sorted(
+            t for t, tr in tr_map.items() if not tr["dd_read"] and tr["weight"] > 0))
 
         # Recovery math: to recover from -X% you need +X/(1-X)*100%
         rec_needed = round(abs(max_dd) / (1 - abs(max_dd) / 100), 1) if abs(max_dd) < 100 else 999
@@ -764,35 +747,25 @@ def build_risk_advisor_recommendations(
             "problem": (
                 f"Your portfolio was **{max_dd:.0f}% below its peak** at its worst point "
                 f"within the last 6 months. "
-                f"A {abs(max_dd):.0f}% drawdown requires a **{rec_needed:.0f}% rally** just to break even — "
-                "the asymmetric math of losses that most investors underestimate."
+                f"A {abs(max_dd):.0f}% drawdown requires a **{rec_needed:.0f}% rally** just to break even."
             ),
             "root_cause": (
                 "  ·  ".join(
                     f"**{x['ticker']}** (DD {x['value']:.0f}%, {x['weight']:.0f}% weight)"
                     for x in top_dd
-                ) if top_dd else "Review individual position drawdowns in the Overview drill-down."
+                ) + (f". {_dd_unread} couldn't be measured." if _dd_unread else "")
+                if top_dd else (
+                    f"No measured holding's own 6-month max drawdown is deeper than "
+                    f"{abs(DRAWDOWN_CONTRIB_MAX):.0f}%; {_dd_unread} couldn't be measured."
+                    if _dd_unread else
+                    f"No holding's own 6-month max drawdown is deeper than {abs(DRAWDOWN_CONTRIB_MAX):.0f}%."
+                )
             ),
             "root_tickers": top_dd,
-            "recommendation": (
-                "Verify that ratchet stops on deepest-drawdown positions were calibrated correctly. "
-                f"Held stops trail at ATR × {HELD_TRAIL_ATR_MULT:g}; on your highest-drawdown names, "
-                f"consider tightening toward ATR × {STOP_TIGHTEN_ATR_MULT:g}. "
-                "For positions currently near their prior lows, re-evaluate whether the thesis still holds."
-            ),
-            "expected_outcome": (
-                "Tighter stops on deep-drawdown positions historically reduce max drawdown depth by 5–10% "
-                "while only marginally increasing stop-out frequency. "
-                "The goal is never to avoid losses entirely — it's to make losses shallow and recoverable."
-            ),
-            "institutional_lens": (
-                "Institutional wealth management uses a 15% portfolio drawdown as a mandatory review checkpoint — "
-                "not an automatic stop, but a structured re-evaluation of every position thesis. "
-                "The key diagnostic: is this drawdown caused by (a) broad market conditions — ride it out "
-                "with stops in place — or (b) fundamental deterioration specific to these holdings — "
-                "act immediately regardless of paper loss. Confusing (a) and (b) is the most expensive "
-                "mistake in portfolio management."
-            ),
+            # A4 C2: the decision is risk_card_decision's (stated on the card); no advice text here.
+            "recommendation": "",
+            "expected_outcome": "",
+            "institutional_lens": "",
         })
     elif max_dd is not None and max_dd > PORTFOLIO_DRAWDOWN_OK_MIN:
         recs.append({
@@ -802,11 +775,7 @@ def build_risk_advisor_recommendations(
             "problem": "", "root_cause": "", "root_tickers": [],
             "recommendation": "No drawdown action required.",
             "expected_outcome": "",
-            "institutional_lens": (
-                f"A {max_dd:.0f}% max drawdown is modest for an equity portfolio. "
-                "The ratchet stop system is working — gains are being protected as they accumulate. "
-                "Keep monitoring: drawdown tends to deepen quickly when market conditions shift."
-            ),
+            "institutional_lens": "",
         })
 
     # ── 5. TAIL RISK (CVaR / VaR ratio) ──────────────────────────────────────
@@ -830,32 +799,13 @@ def build_risk_advisor_recommendations(
                     "This fat-tail profile means your portfolio behaves normally most days "
                     "but has unusually severe drawdowns when something goes wrong."
                 ),
-                "root_cause": (
-                    "Fat tails in equity portfolios come from concentrated sector exposure "
-                    "(multiple positions crash simultaneously on the same catalyst) or from "
-                    "high-beta names that gap down sharply on earnings misses or macro shocks. "
-                    "Both conditions currently exist in a semiconductor-heavy portfolio."
-                ),
+                # A4 C2: no root-cause prose (it named a "semiconductor-heavy" book) and no advice
+                # text: the decision is risk_card_decision's, stated on the card.
+                "root_cause": "",
                 "root_tickers": [],
-                "recommendation": (
-                    "Add uncorrelated exposure to dampen crash-day severity: "
-                    "5–8% cash buffer (immediately reduces CVaR by absorbing the worst tail moves), "
-                    "or a 5% Healthcare position (near-zero correlation to semiconductor cycle). "
-                    f"Goal: bring CVaR/VaR ratio from {tail_ratio:.1f}× toward 1.3–1.4×."
-                ),
-                "expected_outcome": (
-                    f"A 5% cash buffer reduces CVaR proportionally from ${cvar_dollar:,.0f} "
-                    f"to ≈${cvar_dollar * 0.93:,.0f}. Adding a 5% uncorrelated sector position "
-                    "typically narrows the CVaR/VaR ratio by 0.2–0.3× by smoothing the tails."
-                ),
-                "institutional_lens": (
-                    "VaR tells you about normal bad days. CVaR tells you about disaster scenarios. "
-                    "The 2008 financial crisis and March 2020 COVID crash were CVaR events — "
-                    "portfolios that looked 'safe' on VaR lost 40–60% because nobody measured CVaR. "
-                    "Institutional risk desks use CVaR as the primary stress metric precisely because "
-                    "it captures what happens when correlations spike to 1.0 and diversification "
-                    "disappears exactly when you need it most."
-                ),
+                "recommendation": "",
+                "expected_outcome": "",
+                "institutional_lens": "",
             })
 
     # ── 6. CONCENTRATION: unclassified note, sector cap, single-name ceiling ──

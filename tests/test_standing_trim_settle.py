@@ -384,7 +384,10 @@ def test_risk_analysis_beta_card_reads_the_verified_act_today_view():
     i = src.index("def _ra_beta_card_view(rec, gross_book):")
     window = src[i:i + 2500]
     assert "_verified_act_today_read()" in window
-    assert "tuneup_decision.decide(" in window and "tuneup_decision.beta_card_view(" in window
+    assert "_ra_beta_decision(" in window and "tuneup_decision.beta_card_view(" in window
+    # A4 C2: the decision itself moved into `_ra_beta_decision` (shared with the OK-beta caption)
+    j = src.index("def _ra_beta_decision(rec, read):")
+    assert "tuneup_decision.decide(" in src[j:i]
 
 
 # ---------------------------------------------- R4 C2 review fixes: wiring pins

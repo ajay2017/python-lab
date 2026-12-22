@@ -5,7 +5,6 @@ RiskOffCoverUnknownWording + SameNameNoteWording (a), (b), TuneupBesideCondition
 No decision changes: every test pins a sentence, or pins that a state / size did NOT change.
 """
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -16,11 +15,9 @@ from stock_analyzer import risk_advisor
 from stock_analyzer import standing_trim_settle as sts
 from stock_analyzer import tuneup_cover as tc
 from stock_analyzer.constants import (
-    COMPOSITE_HOLD,
-    DEFENSIVE_DIVERSIFIER_MAX_PCT,
-    DEFENSIVE_DIVERSIFIER_MIN_PCT,
-    HELD_TRAIL_ATR_MULT,
-    STOP_TIGHTEN_ATR_MULT,
+    DRAWDOWN_CONTRIB_MAX,
+    SHARPE_DRAG_MIN_WEIGHT_PCT,
+    SHARPE_DRAG_RELATIVE_MAX,
 )
 from tests.conftest import find_rec, make_risk_advisor_inputs
 from tests.test_beta_trim_pick import _bought_today, _rec, _row as _pick_row
@@ -76,30 +73,52 @@ def _advice_recs():
         sharpe=0.2, ann_volatility=40.0, max_drawdown=-30.0))
 
 
-def test_the_drawdown_card_reads_both_stop_multiples_from_constants():
-    txt = find_rec(_advice_recs(), "drawdown")["recommendation"]
-    assert f"ATR × {HELD_TRAIL_ATR_MULT:g}" in txt and f"ATR × {STOP_TIGHTEN_ATR_MULT:g}" in txt
-    for gone in ("25%", "instead of × 2.0", "× 1.5 (instead"):
-        assert gone not in txt
+# A4 C2 (F-363): the sharpe / volatility / drawdown / tail cards state one decision, which is
+# `risk_card_decision`'s (pinned in tests/test_risk_card_decision.py); the advisor's own advice
+# fields are "" on them. These replace the TuneupAdviceLiterals pins on the removed text.
+
+def test_the_metric_cards_carry_no_advice_text_from_the_advisor():
+    recs = _advice_recs()
+    for typ in ("sharpe", "volatility", "drawdown"):
+        rec = find_rec(recs, typ)
+        for field in ("recommendation", "expected_outcome", "institutional_lens"):
+            assert rec[field] == "", (typ, field)
 
 
-def test_the_sharpe_card_names_the_sell_floor_without_a_percentage_or_a_redeploy():
-    txt = find_rec(_advice_recs(), "sharpe")["recommendation"]
-    assert f"Sell or worse (composite score below {COMPOSITE_HOLD})" in txt and "Grow Today" in txt
-    assert "Strong Sell" not in txt
-    for gone in ("below 50", "40–50", "Redeploy"):
-        assert gone not in txt
+def test_the_metric_cards_drop_the_removed_literals_from_every_text_field():
+    recs = _advice_recs()
+    for typ in ("sharpe", "volatility", "drawdown"):
+        rec = find_rec(recs, typ)
+        txt = " ".join(str(rec[f]) for f in ("problem", "root_cause", "recommendation",
+                                             "expected_outcome", "institutional_lens"))
+        for gone in ("historically delivers", "panic-selling", "asymmetric math",
+                     "justify their place", "usual lever", "consider tightening",
+                     "semiconductor-heavy", "Review individual position drawdowns"):
+            assert gone not in txt, (typ, gone)
 
 
-def test_the_volatility_card_keeps_the_constant_range_and_drops_the_made_up_numbers():
-    rec = find_rec(_advice_recs(), "volatility")
-    txt = rec["recommendation"] + " " + rec["expected_outcome"]
-    assert (f"{DEFENSIVE_DIVERSIFIER_MIN_PCT:.0f}–{DEFENSIVE_DIVERSIFIER_MAX_PCT:.0f}%"
-            in rec["recommendation"])
-    assert "Grow Today" in rec["recommendation"]
-    for gone in ("XLV", "XLP", "XLU", "10% defensive", "15% vol", "reduces portfolio volatility by"):
-        assert gone not in txt
-    assert not re.search(r"≈\$[\d,]+ —", rec["expected_outcome"])      # no 0.85 estimate
+def test_the_sharpe_root_cause_states_its_criterion_from_constants():
+    txt = find_rec(_advice_recs(), "sharpe")["root_cause"]
+    assert f"{SHARPE_DRAG_RELATIVE_MAX:g}×" in txt
+    assert f"{SHARPE_DRAG_MIN_WEIGHT_PCT:.0f}%" in txt
+
+
+def test_the_drawdown_root_cause_fallback_states_its_criterion_from_constants():
+    recs = risk_advisor.build_risk_advisor_recommendations(*make_risk_advisor_inputs(
+        [{"ticker": "AAA", "sharpe": 1.0, "weight": 20.0, "max_drawdown": -5.0, "var_95": -3.0}],
+        sharpe=0.2, ann_volatility=40.0, max_drawdown=-30.0))
+    assert (find_rec(recs, "drawdown")["root_cause"]
+            == f"No holding's own 6-month max drawdown is deeper than "
+               f"{abs(DRAWDOWN_CONTRIB_MAX):.0f}%.")
+
+
+def test_the_tail_card_carries_no_root_cause_or_advice_text():
+    recs = risk_advisor.build_risk_advisor_recommendations(*make_risk_advisor_inputs(
+        [{"ticker": "AAA", "sharpe": 1.0, "weight": 20.0, "max_drawdown": -5.0, "var_95": -3.0}],
+        sharpe=1.2, var_95_pct=-2.0, cvar_95_pct=-5.0))
+    rec = find_rec(recs, "tail_risk")
+    for field in ("root_cause", "recommendation", "expected_outcome", "institutional_lens"):
+        assert rec[field] == "", field
 
 
 # -- BetaTrimBoughtTodayWording -----------------------------------------------------------

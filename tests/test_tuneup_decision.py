@@ -741,7 +741,8 @@ def _ns(session, *, cash_rec=None, cash_boom=False, view_fn=None):
         "_now_et": lambda: _NOW,
     }
     for fn in ("_coord_cache_state", "_coord_epoch", "_verified_act_today_read",
-               "_verified_act_today_sell_cover", "_beta_card_called", "_ra_beta_card_view"):
+               "_verified_act_today_sell_cover", "_beta_card_called", "_ra_beta_decision",
+               "_ra_beta_card_view"):
         exec(compile(_app_func(fn), "<app.py>", "exec"), ns)
     return ns
 
@@ -951,8 +952,9 @@ def test_risk_analysis_beta_card_renders_the_view_and_never_the_rec_sale_text():
     for needle in ('_rbv["decision"]', "_rbv['root_cause']", '_rbv["hold_line"]',
                    '_rbv["called_line"]', "_ra_beta_card_view(_ra_beta_rec, total_val)"):
         assert needle in page, needle
-    # the 'Why this matters' lens (it carries a "trim" line) is not shown on the beta card
-    assert '_rec.get("institutional_lens") and _rtype != "beta"' in page
+    # A4 C2: no card carries a 'Why this matters' lens any more (the advisor lens text is gone)
+    assert "Why this matters" not in page and '_rec.get("institutional_lens")' not in page
+    assert "_rec['institutional_lens']" not in page
     assert a >= 0
 
 
@@ -966,7 +968,9 @@ def test_the_standing_quality_wording_is_gone_from_app_py():
 def test_risk_analysis_metric_tiles_state_priority_not_a_call_to_act():
     page = _page_block('elif page == "🔗 Risk Analysis":')
     assert '"🔴 Act Today"' not in page and '"🟡 Watch"' not in page
-    assert '"🔴 High"' in page and '"🟡 Elevated"' in page
+    # A4 C2: the tile labels come from `risk_card_decision.plan_tile_labels` (never the 🔴 tier)
+    assert "risk_card_decision.plan_tile_labels()" in page
+    assert '"🔴 High"' not in page and '"🟡 Elevated"' not in page
     assert "Requires attention this week" not in page
     assert "Review before next rebalance" not in page
 

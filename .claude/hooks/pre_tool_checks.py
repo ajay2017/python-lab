@@ -1944,6 +1944,12 @@ _GATE_FILES = {
     # day it began, a part-followed trim carries its remainder); a wrong call re-proposes a trim
     # already sold, or holds a trim still owed.
     "stock_analyzer/risk_off_pace.py",
+    # A4 C2 (2026-12-22, docs/plans/tuneup-sell.md): decides what the Sharpe / drawdown / volatility /
+    # tail-risk cards, the OK captions, the Risk Analysis banner (its green check), the metric tiles
+    # and tooltips tell the owner today (a read of Act Today's sales, never a sale of their own); a
+    # wrong call reads a failed Act Today check as "no sale", or a banner green check on an
+    # unmeasured metric.
+    "stock_analyzer/risk_card_decision.py",
 }
 
 

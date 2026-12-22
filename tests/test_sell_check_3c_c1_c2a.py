@@ -8,6 +8,11 @@ byte-identical to before the move (L3): `tests/fixtures/risk_advisor_pre_c1_grid
 captured from the pre-move code over `_grid_cases()`.
 Regenerated for R4 C1 on 2026-12-06 (the beta card no longer trims a name at or below the
 book's beta), in cases `sector_high_with_bad_metrics` and `same_day_buy` only.
+Regenerated for A4 C2 (F-363) on 2026-12-22: only `problem` / `root_cause` /
+`recommendation` / `expected_outcome` / `institutional_lens` of the sharpe, volatility, drawdown
+and tail_risk cards, and `institutional_lens` of the ok_beta / ok_sharpe / ok_drawdown and the
+sector / single-name concentration cards, changed (the metric cards state one decision in
+`risk_card_decision`, so the advisor's advice text is blank).
 
 C2a: `build_risk_bundle` publishes `concentration_recs`; `build_daily_briefing` takes
 `concentration_recs=` and uses it wherever `risk_recs` is None; `tuneup_note` words the

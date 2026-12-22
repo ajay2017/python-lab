@@ -425,9 +425,10 @@ _TICKER_SECTORS_SITES = {
     ("app.py", "_owner_sector_setter_ui"),
     ("app.py", "_render_owner_sectors_block"),
 }
-# app.py module level: the import, the diversification candidate filter (curated-only, plan 1B),
-# and the Catalyst Watch map (`owner_sectors.mapped_sector(_t, TICKER_SECTORS)`).
-_APP_MODULE_LEVEL_REFS = 3
+# app.py module level: the import and the Catalyst Watch map
+# (`owner_sectors.mapped_sector(_t, TICKER_SECTORS)`). Was 3 until A4 C2 (2026-12-22) deleted
+# the 📊 Rank Defensive-Beta Candidates expander and its rate-sensitivity caption's read.
+_APP_MODULE_LEVEL_REFS = 2
 
 
 def _ticker_sectors_refs(tree, rel):

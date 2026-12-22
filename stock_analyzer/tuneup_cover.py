@@ -3,15 +3,16 @@ sell sizes (BriefSkipSizeBlind B-C3, docs/plans/brief-skip-size-blind-b3-spec.md
 
 The beta card ("Sell ≈N% of X: portfolio beta drops ..."; the sale that reaches the beta
 target, at most BETA_TRIM_MAX_FRACTION of the name) and the Sharpe card (the drag
-names, "trim it" when the app rates one Sell or worse, composite below COMPOSITE_HOLD) are the two Tune-up types that
-name a concrete TRIM target, so they can restate a sale Act Today already makes (both rank
-the high-beta names). They used to be filtered at BUILD time against any non-news card on the name,
+names; its chips name the holdings) are the two Tune-up types whose names can overlap a
+sale Act Today already makes (both rank the high-beta names). The Sharpe card sells nothing
+itself: it states one decision (`risk_card_decision`, F-363 / A4 C2). They used to be filtered at BUILD time against any non-news card on the name,
 silently and whatever its size (a Watch, or a 1-share Act sell, hid the beta card),
 and a stop breach that later recovered kept the card hidden. They now pass the build
 intact (`daily_briefing._portfolio_tuneup`) and are settled here, on Home, against the
 Act Today VIEW's cover map (`act_sell_cover.view_sell_cover`), the same pattern as
 `held_trim_owner.reconcile_tuneup` for the single-name card. The volatility / drawdown /
-tail cards recommend ADDING diversifiers, a different action, and are never touched here.
+tail cards likewise state one decision each (`risk_card_decision`) and sell nothing; they are
+never touched here.
 Pure (no streamlit, no I/O; inputs are never mutated).
 
   reconcile_trim_drivers(cards, view_cover) -> {"cards": [...], "notes": [str, ...]}
@@ -26,7 +27,7 @@ has `exit` True (the whole position goes).
     `act_cover_note`; show -> kept. No subject -> kept (chips only).
   - Sharpe card: its chips lose every name in E; dropped with a note only when it had
     chips and none are left. A non-exit (trim) sell never removes a chip: the Sharpe
-    card says "trim it" under conditions (no size), so it is not a sized restatement of it.
+    card sells nothing itself (no size), so it is not a sized restatement of it.
   - every other card passes through unchanged, in place.
 
 THE FAIL DIRECTIONS (a card is never hidden on a guess): a view cover of None returns

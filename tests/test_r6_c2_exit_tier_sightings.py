@@ -861,11 +861,11 @@ def test_the_throttle_key_is_not_a_coordination_cache():
 def test_synth_schema_ver_is_bumped_for_the_new_brief_key():
     app_src = (_ROOT / "app.py").read_text(encoding="utf-8")
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)\s+# bumped: ([^;]*)", app_src)
-    # R7 C1 bumped 62 -> 63, B1 C2 63 -> 64, B1 C3a 64 -> 65, B2 C1 65 -> 66, B2 C2 66 -> 67, #25 67 -> 68 and ReportDayAhead 68 -> 69 and batch 1d 69 -> 70 and ClusterWeightUncapped C2a 70 -> 71 and ClusterWeightUncapped C4b 71 -> 72 and RiskOffRepeatsAfterLog C1 72 -> 73 and RiskOffCompoundsAcrossSessions C2 73 -> 74;
+    # R7 C1 bumped 62 -> 63, B1 C2 63 -> 64, B1 C3a 64 -> 65, B2 C1 65 -> 66, B2 C2 66 -> 67, #25 67 -> 68 and ReportDayAhead 68 -> 69 and batch 1d 69 -> 70 and ClusterWeightUncapped C2a 70 -> 71 and ClusterWeightUncapped C4b 71 -> 72 and RiskOffRepeatsAfterLog C1 72 -> 73 and RiskOffCompoundsAcrossSessions C2 73 -> 74 and A4 C2 74 -> 75;
     # the R6 C2 reason stays in the line's history under "was 62:"
-    assert m and int(m.group(1)) == 74
+    assert m and int(m.group(1)) == 75
     line = app_src[m.start():app_src.index("\n", m.start())]
-    assert "#25" in line and "RiskOffCompoundsAcrossSessions C2" in m.group(2) and "RiskOffRepeatsAfterLog C1" in line and "ClusterWeightUncapped C4b" in line and "ClusterWeightUncapped C2a" in line and "batch 1d" in line and "B2 C2" in line and "B2 C1" in line and "B1 C3a" in line
+    assert "#25" in line and "A4 C2" in m.group(2) and "RiskOffCompoundsAcrossSessions C2" in line and "RiskOffRepeatsAfterLog C1" in line and "ClusterWeightUncapped C4b" in line and "ClusterWeightUncapped C2a" in line and "batch 1d" in line and "B2 C2" in line and "B2 C1" in line and "B1 C3a" in line
     assert "B1 C2" in line and "R7 C1" in line
     assert "was 62: the Brief result carries exit_sighting_inputs" in line and "R6 C2" in line
     assert "was 61:" in line
