@@ -2,6 +2,23 @@
 
 **Status:** ACTIVE 2026-12-21 (both lanes open). PROPOSED 2026-12-21 (lead, claude-opus-5-5; owner asked the lead to make the calls). Replaces nothing in the agreed order: it splits the order of 2026-12-19 / 2026-12-20 (CLAUDE.md "What's queued", docs/bug-register.md "Order agreed 2026-12-19" and its order changes) into two lanes that never edit the same file at the same time.
 
+## Order 2026-12-22 (owner, evening): money effect first
+
+Owner 2026-12-22, after the lead scored each item by its effect on growing and protecting the book (now, or when the S&P 500 trend hold lifts). Supersedes the step order in the two tables below where they differ; file claims and commit rules are unchanged.
+
+| # | Lane A (`app.py`) | Lane B (engine / cron / `daily_briefing.py`) |
+|---|---|---|
+| 1 | A4 C3b-1 → C3b-2, one push | read-only: FixedPct C2 planner + **SellSignalEitherOr planner** (owner answer exit vs sized trim) |
+| 2 | A4 C3a-i → ii → iii (stop the second sale voices: Tune-up, 📡 Signals, ⚖️ Rebalancer) | FixedPct C2 build |
+| 3 | A6 StaleAfterTradeShowsDecisions | **SellSignalEitherOr build** (H · money; moved from lane A: its file is `daily_briefing.py`) |
+| 4 | A7 batch 2 app legs (buys that never surface; ready for the lift) | **LeverageLimits B core** (B5, moved up from last: ~2.0× book, only the 3.0× stopgap today, owner values set 2026-12-21; must be live before the hold lifts) |
+| 5 | A8 ResearchReportPack (after B3 commits) | B3 entry timing |
+| 6 | Filler: A4 C4 (Regime Fit beta leg), C5 (tidy), A5 (1b C2 debrief wording + C3 Scanner leg) | B4 EmailRrBelowBarUnflagged (not while A5 holds `cron_runner.py` / `notify.py`) |
+
+- Hard dependencies kept: C3b-1 → C3b-2 → C3a → C5; `daily_briefing.py` one lane at a time (C3b → FixedPct C2 → SellSignalEitherOr → A5); `buy_decision.py` B3 → A8; A5 and B4 never at once.
+- Filler rows (C4, C5, A5) are existing breaks of the golden rule (CLAUDE.md Operating posture): they stay queued, not dropped.
+- Tripwire (i) (an S&P 500 close reading Steady or Rising): lane B finishes its in-flight commit and takes LeverageLimits B core next; lane A takes A7 next, then A8.
+
 ## Why two lanes, and why this cut
 
 Both sessions share ONE working tree on `main` (no worktrees: single-branch repo). So the only safe split is by file: if two sessions edit the same file, staging "by name" sweeps in the other session's half-finished hunks. Almost every display fix edits `app.py`, so:
