@@ -11,7 +11,8 @@ SAME run's already-computed `port_df` / `port_risk` / `held_data`, plus
 `db.load_trades()` and the already-resolved `sector_candidates` /
 `discovery_universe` reference payloads — no second fetch of any kind.
 
-Five independent generators, one row (or list of rows) per rec_type, EACH
+Six independent generators (two are retired, see below: beta_trim since A4 C1R
+2026-12-22, single_name_concentration since A4 C3b-2 2026-12-22), one row (or list of rows) per rec_type, EACH
 wrapped in its own try/except in `build_rec_event_rows` so one generator's
 failure can never blank the others (mirrors
 `risk_metric_history.build_portfolio_risk_snapshot`'s isolation pattern):
@@ -19,7 +20,13 @@ failure can never blank the others (mirrors
   - `rebal_trim`   — from `portfolio.rebalance_actions()`'s "trim" branch
                      (oversized + profitable position). One row per
                      over-threshold ticker that day.
-  - `beta_trim`    — reproduces (does NOT import) `risk_advisor.py`'s beta-
+  - `conc_trim`    — (A4 C3b-2, 2026-12-22) 🏠 Act Today's >18% single-name trim,
+                     built from `concentration_trim.decide` (never a second copy
+                     of the rule). Records the calls `rebal_trim` doesn't (gain
+                     at or under `REBALANCE_TRIM_PNL_PCT`): DEDUPED against
+                     rebal_trim's emitted AND skipped tickers in the same run
+                     (and skipped entirely when that dedup read fails).
+  - `beta_trim`    — RETIRED 2026-12-22 (A4 C1R): no new rows. Reproduces (does NOT import) `risk_advisor.py`'s beta-
                      card top-contributor trim pick, reading `port_df`/
                      `port_risk`/`held_data` directly, so `risk_advisor.py`
                      itself stays untouched (a `_GATE_FILES` member — no
@@ -30,7 +37,9 @@ failure can never blank the others (mirrors
                      sector that day, `ticker` = the FIRST (highest-priority,
                      roster-before-discovery-bucket) candidate in that
                      sector's surfaced pool.
-  - `single_name_concentration` (2026-09-21 app-review Part 2 #1) —
+  - `single_name_concentration` (2026-09-21 app-review Part 2 #1) — RETIRED
+                     2026-12-22 (A4 C3b-2): no new rows (`rec_events_readout.
+                     RETIRED_REC_TYPES`); old rows still mature and grade.
                      reproduces (does NOT import) `risk_advisor.py`'s
                      conviction-INDEPENDENT single-name-overweight branch
                      (`risk_advisor.py::build_risk_advisor_recommendations`'s
@@ -89,6 +98,8 @@ from typing import Callable
 import pandas as pd
 
 from stock_analyzer import beta_trim_size
+from stock_analyzer import concentration_trim
+from stock_analyzer import trim_sizing
 from stock_analyzer.sector_trim_size import cash_trim_dollars
 from stock_analyzer.constants import (
     BETA_TRIM_MAX_FRACTION,
@@ -127,6 +138,7 @@ def _fired_date_str(fired_date) -> str:
 def _build_rebal_trim_rows(
     port_df, fired_date_str: str, skipped_out: "set[str] | None" = None,
     earnings_days: "dict[str, int] | None" = None,
+    failed_out: "list | None" = None,
 ) -> "list[dict]":
     """One row per `rebalance_actions()` "trim" action that day.
 
@@ -152,7 +164,9 @@ def _build_rebal_trim_rows(
         return []
     try:
         actions = rebalance_actions(port_df, earnings_days=earnings_days)
-    except Exception:
+    except Exception as exc:
+        if failed_out is not None:
+            failed_out.append(exc)      # the caller's conc_trim dedup read failed: it fails closed
         return []
 
     rows: "list[dict]" = []
@@ -185,6 +199,67 @@ def _build_rebal_trim_rows(
             "candidates":             None,
             "corr_coverage_n":        None,
         })
+    return rows
+
+
+# ── conc_trim ────────────────────────────────────────────────────────────────
+
+def _build_conc_trim_rows(
+    port_df, fired_date_str: str, rebal_trim_tickers: "set[str] | None",
+    earnings_days: "dict[str, int] | None",
+) -> "list[dict]":
+    """One row per held name 🏠 Act Today's >18% single-name trim sizes (A4 C3b-2).
+
+    Mirrors `concentration_trim.review_items`: the row exists only where the live card is a
+    sized trim (`concentration_trim.decide` state "trim": outside earnings week, at least one
+    share, and a price to size it). It records the calls `rebal_trim` does not (gain at or
+    under `REBALANCE_TRIM_PNL_PCT`): a ticker in `rebal_trim_tickers` (rebal_trim's emitted +
+    skipped set this run) gets no row, so the two types never both record the same name in a run.
+
+    Known gaps: it cannot see Act Today's full exits, so a full-exit name still gets a row;
+    it takes no `now_et`, so the report-day window (day 0) can differ from the app the same
+    way `rebal_trim` does.
+
+    `metric_before` = the weight; `metric_predicted_after` = `SINGLE_NAME_CEILING`;
+    `rec_dollars` = the trim shares at the day's price.
+    """
+    try:
+        if port_df is None or not hasattr(port_df, "iterrows") or len(port_df) == 0:
+            return []
+        days_map = {str(k).upper(): v for k, v in (earnings_days or {}).items()}
+        skip = {str(t).strip().upper() for t in (rebal_trim_tickers or ())}
+    except Exception:
+        return []
+
+    rows: "list[dict]" = []
+    for _, row in port_df.iterrows():
+        try:
+            ticker = str(row["Ticker"] or "").strip().upper()
+            if not ticker or ticker in skip:
+                continue
+            price = _safe_float(row.get("Price"))
+            if price is None or not math.isfinite(price) or price <= 0:
+                continue
+            d = concentration_trim.decide(
+                row.get("Weight (%)"), trim_sizing.exact_shares(row), days_map.get(ticker))
+            if d["state"] != "trim":
+                continue
+            rows.append({
+                "rec_type":               "conc_trim",
+                "ticker":                 ticker,
+                "sector":                 None,
+                "fired_date":             fired_date_str,
+                "source":                 _SOURCE,
+                "metric_name":            "single_name_pct",
+                "metric_before":          _safe_float(d["weight_pct"]),
+                "metric_predicted_after": _safe_float(SINGLE_NAME_CEILING),
+                "rec_dollars":            _safe_float(d["trim_shares"] * price),
+                "price_at_rec":           None,
+                "candidates":             None,
+                "corr_coverage_n":        None,
+            })
+        except Exception:
+            continue
     return rows
 
 
@@ -573,7 +648,7 @@ def build_rec_event_rows(
     `risk_snapshot` is the SAME run's already-computed `portfolio_risk_
     snapshots`-shaped row (risk_metric_history.build_portfolio_risk_snapshot's
     return value) — reused for the diversify_add rows' `avg_pairwise_corr`/
-    `corr_coverage_n`, never recomputed. Each of the five generators is
+    `corr_coverage_n`, never recomputed. Each of the six generators is
     independently try/excepted so one's failure can never blank the others
     (mirrors build_portfolio_risk_snapshot's own per-metric isolation).
     Returns [] (never None) when nothing qualifies today — an empty capture
@@ -587,20 +662,36 @@ def build_rec_event_rows(
     risk_snapshot = risk_snapshot or {}
     rows: "list[dict]" = []
     rebal_trim_tickers: "set[str]" = set()
+    # None = the earnings read failed: then no conc_trim row is written (the live card's window
+    # couldn't be checked, so a row could record a trim the app never showed). Fail closed.
+    _ed: "dict[str, int] | None" = None
+    # True only when the rebal_trim dedup set was read cleanly: a failed read would let conc_trim
+    # record names rebal_trim owns, and both rows would survive the collapse. Fail closed.
+    _rebal_ok = False
 
     try:
         _rebal_skipped: "set[str]" = set()
+        _rebal_failed: list = []
         _fd = fired_date.date() if hasattr(fired_date, "hour") else fired_date
+        _ed = earnings_days_by_ticker(held_data, _fd)
         rebal_rows = _build_rebal_trim_rows(
             port_df, fired_date_str, _rebal_skipped,
-            earnings_days=earnings_days_by_ticker(held_data, _fd),
+            earnings_days=_ed, failed_out=_rebal_failed,
         )
         # Skipped (unsized) trims stay in the dedup set so no new
         # single_name_concentration row appears where none was written before.
         rebal_trim_tickers = {r["ticker"] for r in rebal_rows} | _rebal_skipped
         rows.extend(rebal_rows)
+        _rebal_ok = not _rebal_failed
     except Exception:
         pass
+
+    # A4 C3b-2: Act Today's >18% trim; skips every ticker rebal_trim emitted or skipped.
+    if _ed is not None and _rebal_ok:
+        try:
+            rows.extend(_build_conc_trim_rows(port_df, fired_date_str, rebal_trim_tickers, _ed))
+        except Exception:
+            pass
 
     # A4 C1R: a retired type gets no new row (its existing rows still mature and grade).
     if "beta_trim" not in rec_events_readout.RETIRED_REC_TYPES:
@@ -620,13 +711,15 @@ def build_rec_event_rows(
     except Exception:
         pass
 
-    try:
-        rows.extend(_build_single_name_conc_rows(
-            port_df, trades_df, fired_date, fired_date_str,
-            rebal_trim_tickers=rebal_trim_tickers,
-        ))
-    except Exception:
-        pass
+    # A4 C3b-2: a retired type gets no new row (its existing rows still mature and grade).
+    if "single_name_concentration" not in rec_events_readout.RETIRED_REC_TYPES:
+        try:
+            rows.extend(_build_single_name_conc_rows(
+                port_df, trades_df, fired_date, fired_date_str,
+                rebal_trim_tickers=rebal_trim_tickers,
+            ))
+        except Exception:
+            pass
 
     try:
         rows.extend(_build_sector_conc_rows(port_df, trades_df, fired_date, fired_date_str))

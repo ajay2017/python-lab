@@ -19,7 +19,9 @@ facts, both stated only as far as the data shows:
     `constants.EXIT_SIGNAL_ACT_WINDOW_DAYS` calendar days up to and including the
     sell date: an `exit_signals` row (any tier, WATCH included) or a
     `rec_events` sell ask (`rebal_trim`, `beta_trim`, `single_name_concentration`,
-    `sector_concentration` -- a sector card names every `candidates` ticker).
+    `sector_concentration` -- a sector card names every `candidates` ticker --
+    and `conc_trim`, Act Today's trim above the single-name trigger, which it inherits
+    from `self_track_record._SELL_EVENT_TYPES`).
 
 It does NOT agree with `self_track_record.classify_sells` on purpose: that matcher
 uses SELF_TRACK_SELL_SIGNAL_WINDOW_DAYS (5) and ignores WATCH; this one uses a 7-day
@@ -110,8 +112,9 @@ HELD_UNREAD_LINE = ("couldn't check buys against names the app held back: "
 HELD_PROMPT = ("Bought while the app held the name back: {names}. These were not "
                "app buy calls; do not call them mistakes.")
 
-# rec_events asks: sells = the trim cards (+ the two concentration cards, which
-# classify_sells does not read); buys = the Diversification Add card.
+# rec_events asks: sells = the trim cards (classify_sells' own set, which includes Act Today's
+# >18% trim `conc_trim`, + the two concentration cards it does not read); buys = the
+# Diversification Add card.
 SELL_ASK_TYPES = tuple(_str._SELL_EVENT_TYPES) + (
     "single_name_concentration", "sector_concentration")
 BUY_ASK_TYPES = tuple(_str._BUY_EVENT_TYPES)

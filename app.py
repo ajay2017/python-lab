@@ -44144,6 +44144,8 @@ elif page == "🎖️ Recommendation Outcomes":
             # 2026-09-21 app-review Part 2 #1 additions.
             "single_name_concentration": "Single-Name Overweight (oversized, any conviction)",
             "sector_concentration":      "Sector Concentration (worst sector over threshold)",
+            # A4 C3b-2 (2026-12-22): Act Today's >18% trim to 15% (single_name_concentration retired).
+            "conc_trim":                 "Act Today Single-Name Trim (above the trim trigger, gains Rebalancer Trim doesn't record)",
         }
 
         for _rt, _label in _ro_type_labels.items():

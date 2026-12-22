@@ -47,20 +47,26 @@ from typing import Callable
 
 import pandas as pd
 
+from stock_analyzer.constants import REBALANCE_TRIM_PNL_PCT, SINGLE_NAME_TRIM_TRIGGER
 from stock_analyzer.predictive_analytics import _advance_trading_days, forward_alpha_at_horizon
 
 STATUS_NOT_MATURED = "not_matured"
 STATUS_MATURED = "matured"
 
-_TRIM_TYPES = ("rebal_trim", "beta_trim", "single_name_concentration", "sector_concentration")
+_TRIM_TYPES = ("rebal_trim", "beta_trim", "single_name_concentration", "sector_concentration",
+               "conc_trim")
 # rec_type -> the ISO date (ET) the type stopped being CAPTURED. A retired type gets no new
 # rows (`rec_events_capture.build_rec_event_rows`) but its existing rows still mature and grade
 # (A4 C1R: Tune-up no longer sells beta, so a "beta trim" call is no longer made; 🏠 Act Today's
-# risk-off trim is the app's only beta sale and has its own history).
-RETIRED_REC_TYPES: dict[str, str] = {"beta_trim": "2026-12-22"}
+# risk-off trim is the app's only beta sale and has its own history). A4 C3b-2:
+# single_name_concentration retired too (Tune-up's 15% card no longer sizes a trim once C3a
+# ships; 🏠 Act Today's >18% trim has its own history, conc_trim).
+RETIRED_REC_TYPES: dict[str, str] = {"beta_trim": "2026-12-22",
+                                     "single_name_concentration": "2026-12-22"}
 _DIRECTION_FOR_TYPE = {
     "rebal_trim":                  "SELL",
     "beta_trim":                   "SELL",
+    "conc_trim":                   "SELL",
     "diversify_add":               "BUY",
     # 2026-09-21 app-review Part 2 #1 additions — both trims, same shape.
     "single_name_concentration":   "SELL",
@@ -77,6 +83,8 @@ _DIRECTION_FOR_TYPE = {
 _CONFIRMING_TRIGGER = {
     "rebal_trim":                  "REBAL_TRIM",
     "beta_trim":                   "REBAL_TRIM",
+    # Act Today's sell button logs trigger "RECOMMENDATION" (app.py `_render_sell_per_act_today`).
+    "conc_trim":                   "RECOMMENDATION",
     "diversify_add":               "DIVERSIFY_ADD",
     "single_name_concentration":   "REBAL_TRIM",
     "sector_concentration":        "REBAL_TRIM",
@@ -281,7 +289,8 @@ def _compute_outcome(
             ),
         }
 
-    if rec_type in ("rebal_trim", "single_name_concentration"):
+    if rec_type in ("rebal_trim", "single_name_concentration", "conc_trim"):
+        # conc_trim (A4 C3b-2) is the same substrate, deduped against rebal_trim at capture.
         # single_name_concentration (2026-09-21) folds into this exact branch
         # rather than getting its own — both measure the SAME realized
         # substrate (max_single_name_pct), just from a different trigger
@@ -497,6 +506,16 @@ def readout_footnotes(rec_type: str) -> "list[str]":
             "Portfolio-level proxy — the daily snapshot stores only the "
             "book's MAX single-name/sector weight, not this specific "
             "ticker's own weight history.",
+        ]
+    if rec_type == "conc_trim":
+        return [
+            "Portfolio-level proxy — the daily snapshot stores only the "
+            "book's MAX single-name/sector weight, not this specific "
+            "ticker's own weight history.",
+            f"This population is 🏠 Act Today's trims above {SINGLE_NAME_TRIM_TRIGGER:.0f}% "
+            f"that Rebalancer Trim does not record (gain at or under "
+            f"+{REBALANCE_TRIM_PNL_PCT:.0f}%); a name Rebalancer Trim records in the "
+            f"same run gets no row here.",
         ]
     if rec_type == "single_name_concentration":
         return [

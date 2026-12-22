@@ -641,7 +641,9 @@ def test_orchestrator_dedups_single_name_conc_against_rebal_trim(monkeypatch):
 def test_orchestrator_single_name_conc_fires_when_rebal_trim_misses_it(monkeypatch):
     """BBB is oversized+strong-conviction but rebal_trim (mocked) doesn't
     name it (e.g. not yet profitable) -- single_name_concentration must
-    still capture the genuine gap."""
+    still capture the genuine gap. (Retired 2026-12-22, A4 C3b-2: the generator still works
+    when un-retired; the retired case is pinned in test_conc_trim_history.py.)"""
+    monkeypatch.setattr(rec.rec_events_readout, "RETIRED_REC_TYPES", {})
     monkeypatch.setattr(rec, "rebalance_actions", lambda port_df, **_kw: [])
     monkeypatch.setattr(rec, "diversification_recommendations", lambda *a, **kw: [])
     port_df = pd.DataFrame({

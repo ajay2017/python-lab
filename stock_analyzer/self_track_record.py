@@ -125,7 +125,7 @@ _BUY_REC_TYPES = ("new_pick", "overflow_pick", "buy_candidate",
                   "add_winner", "enter_now")
 _BUY_EVENT_TYPES = ("diversify_add",)
 _SELL_SIGNAL_TYPES = ("EXIT", "TRIM", "RISK_OFF")
-_SELL_EVENT_TYPES = ("rebal_trim", "beta_trim")
+_SELL_EVENT_TYPES = ("rebal_trim", "beta_trim", "conc_trim")
 
 
 def _first_match(index: dict, lo: date, hi: date):
@@ -139,7 +139,7 @@ def _first_match(index: dict, lo: date, hi: date):
 def matched_call_coverage(recs_df, exit_signals_df, rec_events_df=None) -> dict:
     """Earliest stored date per call type, so a page can say "matched since".
     Keys: every buy rec type that counts as a call (buy_candidate included),
-    diversify_add, exit_EXIT / exit_TRIM / exit_RISK_OFF, rebal_trim, beta_trim.
+    diversify_add, exit_EXIT / exit_TRIM / exit_RISK_OFF, rebal_trim, beta_trim, conc_trim.
     A type with no stored row (or an unreadable frame) -> None."""
     cov: dict = {k: None for k in (
         list(_BUY_REC_TYPES) + list(_BUY_EVENT_TYPES)
@@ -184,6 +184,7 @@ _COVERAGE_LABELS = (
     ("exit_RISK_OFF", "risk-off signals", "exits"),
     ("rebal_trim", "rebalance trims", "events"),
     ("beta_trim", "beta trims", "events"),
+    ("conc_trim", "Act Today single-name trims", "events"),
 )
 
 

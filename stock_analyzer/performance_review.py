@@ -109,6 +109,8 @@ _REC_TYPES = (
     "rebal_trim", "beta_trim", "diversify_add",
     # 2026-09-21 app-review Part 2 #1 additions.
     "single_name_concentration", "sector_concentration",
+    # A4 C3b-2: Act Today's >18% single-name trim.
+    "conc_trim",
 )
 _ARMS = ("acted", "skipped")
 

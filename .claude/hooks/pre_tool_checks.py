@@ -1958,6 +1958,10 @@ _GATE_FILES = {
     # single-name trim; decides and sizes a sale. A wrong call sells too much or too little of the
     # biggest holding, or trims a name the earnings rule owns.
     "stock_analyzer/concentration_trim.py",
+    # A4 C3b-2 (2026-12-22): decides which rec_events types the EOD cron stops writing
+    # (RETIRED_REC_TYPES) and how the app's own calls are credited (direction / confirming-trigger
+    # maps). A wrong entry stops a live history writer or credits a sale to the wrong call.
+    "stock_analyzer/rec_events_readout.py",
 }
 
 
