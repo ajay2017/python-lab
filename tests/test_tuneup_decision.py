@@ -21,7 +21,7 @@ from stock_analyzer import act_sell_cover as asc
 from stock_analyzer import act_sell_mention as asm
 from stock_analyzer import coord_freshness as cf
 from stock_analyzer import daily_briefing
-from stock_analyzer import held_trim_owner
+from stock_analyzer import single_name_decision
 from stock_analyzer import standing_trim_settle
 from stock_analyzer import stop_breach_timing as sbt
 from stock_analyzer import tuneup_cover
@@ -313,8 +313,10 @@ def test_a_name_that_is_not_the_subject_does_not_trigger_act_sells():
 # -- 4. guard 1 through the REAL settlers ------------------------------------------------
 
 def _settle(cards, cover):
-    """The app's call order (app.py `_db_tuneup_rec` / `_db_tuneup_td` / `_db_tuneup_sn`)."""
-    rec = held_trim_owner.reconcile_tuneup(cards, {}, cover)
+    """The app's call order (app.py: A4 C3a-i `restore_deferred` / `strip_sale` in place of the old
+    `reconcile_tuneup`, then `_db_tuneup_td` / `_db_tuneup_sn`)."""
+    rec = {"cards": single_name_decision.strip_sale(
+        single_name_decision.restore_deferred(cards, {})), "deferred_texts": {}}
     drv = tuneup_cover.reconcile_trim_drivers(rec["cards"], cover)
     sn = standing_trim_settle.settle_same_name(drv["cards"])
     return rec, drv, sn
@@ -340,12 +342,10 @@ def test_stripped_beta_card_survives_every_settler_unannotated(name):
     # no settler note speaks about the beta card
     texts = list(rec["deferred_texts"].values()) + drv["notes"] + sn["notes"]
     assert not any("beta" in t.lower() for t in texts), texts
-    # the single-name card is only ever settled against the ACT sell, never against the beta trim
+    # A4 C3a-i: the single-name card is never dropped for an Act sale (it states its decision),
+    # and it is never settled against the beta trim
     assert not sn["notes"]
-    in_cards = any(c.get("type") == "single_name_concentration" for c in sn["cards"])
-    dropped_by_act = "SNDK" in rec["deferred_texts"]
-    assert in_cards != dropped_by_act
-    assert dropped_by_act == (name in ("exit", "shares_10"))
+    assert any(c.get("type") == "single_name_concentration" for c in sn["cards"])
 
 
 def test_the_raw_beta_card_is_what_the_settlers_would_have_dropped():
@@ -893,8 +893,9 @@ def test_home_strips_the_beta_sale_after_decide_and_before_the_settlers():
     src = _app_src()
     d = src.index("_db_beta_dec = tuneup_decision.decide(")
     s = src.index("_db_tuneup = tuneup_decision.strip_beta_sale(_db_tuneup)", d)
-    r = src.index("held_trim_owner.reconcile_tuneup(", d)
+    r = src.index("single_name_decision.restore_deferred(", d)     # A4 C3a-i (was `reconcile_tuneup`)
     assert d < s < r
+    assert s < src.index("single_name_decision.strip_sale(", d)
     assert src.index("tuneup_cover.reconcile_trim_drivers(_db_tuneup", d) > s
     assert src.index("standing_trim_settle.settle_same_name(_db_tuneup)", d) > s
     # the rec the decision reads is the RAW advisor list (the G-01 hold names, guard 4)

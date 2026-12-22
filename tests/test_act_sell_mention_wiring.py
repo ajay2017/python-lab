@@ -205,7 +205,7 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert "None if _vs_cover is None else" in keys
     cdef_at = src.index("def _verified_act_today_sell_cover():")
     ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 7        # def + the key-set helper + Risk Analysis (single-name; sector Hard Cap, B1 C6; the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + Rebalancer + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down)
+    assert len(ccalls) == 6        # def + the key-set helper + Risk Analysis (sector Hard Cap, B1 C6; the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + Rebalancer + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down)
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")
@@ -222,7 +222,10 @@ def test_the_four_surfaces_call_the_shared_helper():
     src = _src()
     assert "_sa_sells = _verified_act_today_sells()" in src
     assert "_pb_sells = _verified_act_today_sells()" in src
-    assert "_sn_sell = _verified_act_today_sell_cover()" in src
+    # A4 C3a-i: the Risk Analysis single-name card states its decision over the page's one
+    # verified read (`_ra_read` -> `_ra_cover`), not its own `_verified_act_today_sell_cover()` call
+    assert "_ra_read = _verified_act_today_read()" in src
+    assert "_sn_sell = " not in src
     assert "_rb_sells = _verified_act_today_sell_cover()" in src
 
 
@@ -353,8 +356,8 @@ def test_navigation_is_untouched_by_the_new_code():
 
 def test_risk_analysis_and_rebalancer_no_longer_build_their_own_view():
     src = _src()
-    ra = src[src.index('if _rtype == "single_name_concentration":'):]
-    ra = ra[:ra.index("_left, _right = st.columns([1, 1])")]
+    ra = src[src.index('elif page == "🔗 Risk Analysis":'):]
+    ra = ra[:ra.index("(_ra_tab_dash, _ra_tab_action,")]
     assert "act_today_view(" not in ra and "coord_freshness" not in ra
     rb = src[src.index("_rb_reduce_verified = ("):]
     rb = rb[:rb.index("# ── Sentiment Velocity")]

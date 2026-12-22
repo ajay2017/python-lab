@@ -624,12 +624,10 @@ def test_single_name_under_one_share_excess_sizes_no_trim():
     rec = _sn_rec(0.05, 100.0)
     assert rec is not None
     assert rec["trim_sized"] is False
-    assert "Trim" not in rec["recommendation"]
-    assert "sizes no trim" in rec["recommendation"]
-    assert "Hold" not in rec["recommendation"]  # must not contradict a same-day Act Today trim
-    assert "frees" not in rec["expected_outcome"]
+    # A4 C3a-i: the card sells nothing and states its decision in `single_name_decision`, so
+    # the sale text is blank at the source (the size flag stays for the readers that use it).
+    assert rec["recommendation"] == "" and rec["expected_outcome"] == ""
     assert rec["priority"] == "MEDIUM"
-    assert rec["recommendation"].count("$") == 1
 
 
 def test_single_name_trim_shares_floors_the_unrounded_excess():
@@ -641,18 +639,18 @@ def test_single_name_trim_shares_floors_the_unrounded_excess():
     assert rec["trim_sized"] is True
 
 
-def test_single_name_one_share_or_more_keeps_trim_wording():
+def test_single_name_one_share_or_more_keeps_trim_size():
     rec = _sn_rec(5.0, 100.0)
     assert rec["trim_sized"] is True
-    assert rec["recommendation"].startswith("Trim ")
-    assert "frees" in rec["expected_outcome"]
+    assert rec["recommendation"] == "" and rec["expected_outcome"] == ""   # A4 C3a-i: blank
+    assert rec["trim_shares"] >= 1                                         # the size stays
 
 
 @pytest.mark.parametrize("price", [None, 0.0, -5.0])
-def test_single_name_unknown_price_keeps_trim_wording(price):
+def test_single_name_unknown_price_keeps_trim_sized(price):
     rec = _sn_rec(0.05, price)
     assert rec["trim_sized"] is True
-    assert rec["recommendation"].startswith("Trim ")
+    assert rec["recommendation"] == "" and rec["expected_outcome"] == ""   # A4 C3a-i: blank
 
 
 def test_single_name_overweight_weak_conviction_not_flagged_here():

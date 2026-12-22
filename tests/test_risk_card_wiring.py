@@ -55,8 +55,8 @@ def test_the_old_banner_and_its_import_are_gone_from_app_py():
 
 
 def test_the_concentration_cards_keep_their_recommended_action_box():
-    # the single-name / sector cards still render the advisor's recommendation (A4 C2 only
-    # re-decides the beta / Sharpe / volatility / drawdown / tail-risk cards)
+    # the sector cards still render the advisor's recommendation (A4 C2 re-decided the beta /
+    # Sharpe / volatility / drawdown / tail-risk cards; A4 C3a-i re-decided the single-name card)
     assert "Recommended Action" in _RA
     i = _RA.index("elif _rtype in risk_card_decision.METRIC_TYPES:")
     assert "Recommended Action" in _RA[_RA.index("\n                        else:\n", i):]
@@ -104,7 +104,9 @@ def test_both_decide_cards_calls_pass_the_conditional_trim_names():
 
 def test_home_decides_the_cards_before_any_settler_runs():
     d = _APP.index("_db_card_dec = risk_card_decision.decide_cards(")
-    assert d < _APP.index("held_trim_owner.reconcile_tuneup(", d - 3000)
+    # A4 C3a-i: the single-name sale text is blanked just before it (and `reconcile_tuneup` is gone)
+    assert _APP.index("single_name_decision.strip_sale(_db_tuneup)", d - 3000) < d
+    assert "held_trim_owner.reconcile_tuneup(" not in _APP
     assert d < _APP.index("tuneup_cover.reconcile_trim_drivers(_db_tuneup", d)
     assert d < _APP.index("standing_trim_settle.settle_same_name(_db_tuneup)", d)
     # one freshness: the same view cover the settlers read, and the same view's conditional names
@@ -192,7 +194,7 @@ def test_the_beta_explainer_has_no_authority_paragraph():
 
 def test_one_refresh_button_per_run_routes_through_pending_page():
     assert _RA.count("_ra_refresh_drawn = False") == 1
-    for key in ("_ra_beta_unread_refresh", "_ra_plan_unread_refresh"):
+    for key in ("_ra_beta_unread_refresh", "_ra_plan_unread_refresh", "_ra_sn_unread_refresh"):
         i = _RA.index(f'key="{key}"')
         window = _RA[i - 400:i + 400]
         assert "_ra_refresh_drawn" in _RA[i - 400:i]          # the flag guards the draw
@@ -200,13 +202,13 @@ def test_one_refresh_button_per_run_routes_through_pending_page():
         assert "st.rerun()" in _RA[i:i + 300]
         assert "nav_page" not in window
     # each draw sets the flag, and checks it first
-    assert _RA.count("_ra_refresh_drawn = True") == 2
-    assert _RA.count("not _ra_refresh_drawn") == 2
+    assert _RA.count("_ra_refresh_drawn = True") == 3
+    assert _RA.count("not _ra_refresh_drawn") == 3
 
 
 def test_the_metric_card_box_is_escaped_and_states_the_decision():
     i = _RA.index("elif _rtype in risk_card_decision.METRIC_TYPES:")
-    seg = _RA[i:_RA.index("\n                        else:\n", i)]     # up to the concentration branch
+    seg = _RA[i:_RA.index('elif _rtype == "single_name_concentration":', i)]   # up to the single-name branch
     assert "_card_dec_or_error(_ra_card_dec, _rec)" in seg
     assert "{_safe_html(_rcd_text)}" in seg
     assert "Today's decision" in seg

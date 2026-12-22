@@ -626,8 +626,8 @@
     ],
     "trim_sized": false,
     "trim_shares": 0,
-    "recommendation": "**AAA** is over the 15% ceiling by less than one share (\u2248$0), so the ceiling alone sizes no trim. Don't add to it.",
-    "expected_outcome": "The ceiling alone sizes no trade; AAA's weight drifts back under it as the rest of the book grows or the price falls.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    },
    {
@@ -647,8 +647,8 @@
     ],
     "trim_sized": true,
     "trim_shares": 10,
-    "recommendation": "Trim **BBB** by \u2248**1pp (\u2248$1,000)** back toward the 15% ceiling. Keep the thesis \u2014 just cap the size so a single name can't dominate the outcome.",
-    "expected_outcome": "Bringing BBB from 16.0% to 15% frees \u2248$1,000 to diversify and bounds single-name shock.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -718,8 +718,8 @@
     ],
     "trim_sized": true,
     "trim_shares": 50,
-    "recommendation": "Trim **AAA** by \u2248**5pp (\u2248$5,000)** back toward the 15% ceiling. Keep the thesis \u2014 just cap the size so a single name can't dominate the outcome.",
-    "expected_outcome": "Bringing AAA from 20.0% to 15% frees \u2248$5,000 to diversify and bounds single-name shock.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    },
    {
@@ -739,8 +739,8 @@
     ],
     "trim_sized": true,
     "trim_shares": 50,
-    "recommendation": "Trim **BBB** by \u2248**5pp (\u2248$5,000)** back toward the 15% ceiling. Keep the thesis \u2014 just cap the size so a single name can't dominate the outcome.",
-    "expected_outcome": "Bringing BBB from 20.0% to 15% frees \u2248$5,000 to diversify and bounds single-name shock.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -889,8 +889,8 @@
     ],
     "trim_sized": true,
     "trim_shares": 30,
-    "recommendation": "Trim **AAA** by \u2248**5pp (\u2248$3,000)** back toward the 15% ceiling. Keep the thesis \u2014 just cap the size so a single name can't dominate the outcome.",
-    "expected_outcome": "Bringing AAA from 20.0% to 15% frees \u2248$3,000 to diversify and bounds single-name shock.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    },
    {
@@ -910,8 +910,8 @@
     ],
     "trim_sized": true,
     "trim_shares": 30,
-    "recommendation": "Trim **BBB** by \u2248**5pp (\u2248$3,000)** back toward the 15% ceiling. Keep the thesis \u2014 just cap the size so a single name can't dominate the outcome.",
-    "expected_outcome": "Bringing BBB from 20.0% to 15% frees \u2248$3,000 to diversify and bounds single-name shock.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -1237,8 +1237,8 @@
     ],
     "trim_sized": true,
     "trim_shares": 50,
-    "recommendation": "Trim **AAA** by \u2248**5pp (\u2248$5,000)** back toward the 15% ceiling. Keep the thesis \u2014 just cap the size so a single name can't dominate the outcome.",
-    "expected_outcome": "Bringing AAA from 20.0% to 15% frees \u2248$5,000 to diversify and bounds single-name shock.",
+    "recommendation": "",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]

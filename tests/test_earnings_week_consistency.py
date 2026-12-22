@@ -472,59 +472,54 @@ def _app_src():
     return Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
 
 
-def test_home_tuneup_settles_the_deferral_against_the_act_view_and_escapes_the_note():
+def test_home_tuneup_restores_the_deferral_and_states_the_decision():
     src = _app_src()
     assert '_db_tuneup_deferred = _daily_brief.get("portfolio_tuneup_deferred", {})' in src
-    # R3-B1: reconciled against `_act_view` (built earlier on the page), and the cards replaced
-    # so the Tune-up count and the render agree
-    recon = src.index("held_trim_owner.reconcile_tuneup(")
-    assert src.index("_act_view = act_today_view(") < recon
-    # B-C3: the cover is computed once from the view and reused by both Tune-up settles
+    # A4 C3a-i: every Brief-deferred single-name card is restored (never dropped for an Act sale),
+    # after `_act_view` and the view cover are built, and its decision is stated from that view's
+    # cover; `reconcile_tuneup` and the deferred-text caption loop are gone from the page
+    rest = src.index("single_name_decision.restore_deferred(_db_tuneup, _db_tuneup_deferred)")
+    assert src.index("_act_view = act_today_view(") < rest
     cov = src.index("_db_view_cover = act_sell_cover.view_sell_cover(_act_view)")
-    assert src.index("_act_view = act_today_view(") < cov < recon
-    seg0 = src[recon:recon + 600]
-    assert "_db_view_cover" in seg0
-    assert '_db_tuneup = _db_tuneup_rec["cards"]' in src[recon:recon + 600]
-    assert recon < src.index("_tuneup_n   = len(_db_tuneup)")
+    assert src.index("_act_view = act_today_view(") < cov < rest
+    dec = src.index("single_name_decision.decide_card(", rest)
+    assert "_db_view_cover" in src[dec:dec + 200]
+    assert rest < dec < src.index("_tuneup_n   = len(_db_tuneup)")
+    assert "held_trim_owner.reconcile_tuneup(" not in src
+    assert "_db_tuneup_deferred_texts" not in src and "for _tud_t in" not in src
     start = src.index("if _db_tuneup:")
     seg = src[start:src.index("# News Sentiment Shift", start)]
-    # the earnings note goes through safe_html, as a string only
+    # the earnings note goes through safe_html, as a string only (the generic path that remains)
     assert "_safe_html(_tu['earnings_note'])" in seg
     assert 'isinstance(_tu.get("earnings_note"), str)' in seg
     # DeferSizeBlind: the "do that sale first" line too, escaped, as a string only
     assert "_safe_html(_tu['act_cover_note'])" in seg
     assert 'isinstance(_tu.get("act_cover_note"), str)' in seg
-    # one caption per surviving deferral, sorted, outside the `if _db_tuneup:` card block
-    assert "for _tud_t in sorted(_db_tuneup_deferred_texts)" in seg
-    # A4 C1: the "act on them when you're rebalancing" footer is gone; the card loop's last line
-    # (the broker caption) is the anchor the deferral captions must come after
-    assert seg.index("for _tud_t in sorted(_db_tuneup_deferred_texts)") > seg.index("st.caption(_tu_bq_line)")
     assert "_db_tuneup_deferred or" not in src
 
 
-def test_risk_analysis_single_name_branch_reads_the_act_today_view_with_the_verified_check():
+def test_risk_analysis_single_name_card_states_the_decision_not_a_cross_check_line():
     src = _app_src()
-    start = src.index('if _rtype == "single_name_concentration":')
-    seg = src[start:src.index("_left, _right = st.columns([1, 1])", start)]
-    assert "held_trim_owner.risk_analysis_single_name_line(" in seg
-    # U6b C3: the sells come from the shared helper (the view Home renders + the liveness
-    # and build-date gate live there, pinned in test_act_sell_mention_wiring.py), never the
-    # raw `_reduce_calls` keys
-    # DeferSizeBlind: the cover map (the sell's size), and the card's own size is passed
-    assert "_sn_sell = _verified_act_today_sell_cover()" in seg
-    assert '_rec.get("trim_shares"))' in seg
-    assert "act_today_view(" not in seg and "held_trim_owner.view_sell_tickers" not in seg
-    assert 'session_state.get("_reduce_calls")' not in seg
+    assert "risk_analysis_single_name_line(" not in src
+    # the page's one decision per single-name rec is computed above the tabs, from the verified
+    # Act Today cover (`_ra_cover`), the book's own inputs and the same earnings days
+    ra = src.index('elif page == "🔗 Risk Analysis":')
+    tabs = src.index("(_ra_tab_dash, _ra_tab_action,", ra)
+    d = src.index("single_name_decision.decide_card(", ra)
+    assert d < tabs
+    seg = src[d:tabs]
+    assert "_ra_cover" in seg and "_ra_cond" in seg and "unread=_ra_unread" in seg
+    assert '"_last_port_df"' in seg
+    pre = src[src.index("_ra_sn_src = ", ra):d]
+    assert '"_last_held_data"' in pre and "earnings_days_by_ticker(" in pre
+    # the card loop no longer builds its own Act Today view or reads `_reduce_calls`
+    start = src.index('elif _rtype == "single_name_concentration":')
+    seg = src[start:src.index("                        else:\n", start)]
+    assert "_sn_dec_or_error(_ra_sn_dec, _rec)" in seg and "_safe_html(_rsd_text)" in seg
+    assert "recommendation" not in seg and "expected_outcome" not in seg
+    assert "act_today_view(" not in src[ra:tabs]
+    assert 'session_state.get("_reduce_calls")' not in src[ra:tabs]
     assert "sell_tickers_from_reduce_calls" not in src
-    assert '"_last_port_df"' in seg and '"_last_held_data"' in seg
-    # unverified => None (the pure helper then says "unverified"), never an empty set; the
-    # caption is the shared one, which also names "built on an earlier day"
-    assert '_sn_line["state"] == "unverified"' in seg
-    assert 'act_sell_mention.unverified_caption("risk", _sn_t)' in seg
-    # a cross-check must never take the Action Plan down, and a failure leaves a trace (R3-N4)
-    assert "except Exception as _sn_err:" in seg
-    assert "getLogger(__name__).warning(" in seg
-    assert "pass" not in seg.split("except Exception as _sn_err:")[1]
 
 
 # -- R3-B1: a recovered stop breach is not a sell (the view demotes it after the build) ----

@@ -528,7 +528,9 @@ def test_app_wiring_reads_the_cover_map_not_a_ticker_set():
     assert "held_trim_owner.view_sell_tickers" not in src
     assert "sell_tickers=" not in src.replace("brief_sell_tickers=", "")
     assert "act_sell_cover=_rb_sells" in src
-    assert "_rec.get(\"trim_shares\")" in src
+    # A4 C3a-i: the Risk Analysis single-name card states a decision and no longer passes its own
+    # size to the Act Today comparison (it carries none)
+    assert "_rec.get(\"trim_shares\")" not in src
 
 
 def test_app_py_does_not_decide_the_cover_state():

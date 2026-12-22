@@ -534,26 +534,13 @@ def build(
                 }],
                 "trim_sized": _trim_sized,
                 "trim_shares": _trim_shares,
-                "recommendation": (
-                    (
-                        f"Trim **{t}** by ≈**{excess_pp:.0f}pp (≈${excess_dollar:,.0f})** back toward the "
-                        f"{SINGLE_NAME_CEILING:.0f}% ceiling. Keep the thesis — just cap the size so a "
-                        "single name can't dominate the outcome."
-                    ) if _trim_sized else (
-                        f"**{t}** is over the {SINGLE_NAME_CEILING:.0f}% ceiling by less than one "
-                        f"share (≈${excess_dollar:,.0f}), so the ceiling alone sizes no trim. "
-                        "Don't add to it."
-                    )
-                ),
-                "expected_outcome": (
-                    (
-                        f"Bringing {t} from {w:.1f}% to {SINGLE_NAME_CEILING:.0f}% frees "
-                        f"≈${excess_dollar:,.0f} to diversify and bounds single-name shock."
-                    ) if _trim_sized else (
-                        f"The ceiling alone sizes no trade; {t}'s weight drifts back under it as "
-                        "the rest of the book grows or the price falls."
-                    )
-                ),
+                # A4 C3a-i (TuneupSellNotDecided): the card sells nothing. 🏠 Act Today owns the one
+                # single-name sale (`concentration_trim`), so the sale text is blank at the source
+                # and the 🔧 Tune-up / 🔗 Risk Analysis card states its decision from
+                # `single_name_decision`. `trim_sized` / `trim_shares` stay for the readers that
+                # still use them (`excess_dollar` / `excess_pp` are no longer rendered).
+                "recommendation": "",
+                "expected_outcome": "",
                 "institutional_lens": "",
             })
 

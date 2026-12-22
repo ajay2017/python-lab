@@ -1962,6 +1962,11 @@ _GATE_FILES = {
     # (RETIRED_REC_TYPES) and how the app's own calls are credited (direction / confirming-trigger
     # maps). A wrong entry stops a live history writer or credits a sale to the wrong call.
     "stock_analyzer/rec_events_readout.py",
+    # A4 C3a-i (2026-12-22): decides what the 🔧 Tune-up / 🔗 Risk Analysis single-name card tells
+    # the owner today (relays Act Today's sale of the name, says why there is no trim, or "no
+    # decision"; fails closed when a trim is due but Act Today has none). A wrong call says "no
+    # trim" about a name the size rule trims, or hides a due trim.
+    "stock_analyzer/single_name_decision.py",
 }
 
 
