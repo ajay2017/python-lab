@@ -2293,6 +2293,36 @@ def _render_trade_button(
         st.rerun()
 
 
+def _render_sell_per_act_today(ticker, sell_btn, *, price, key_suffix) -> None:
+    """A HELD name's "📒 Sell per Act Today" journal button, or the caption saying why none
+    (batch 1b C1b): the ONE place 📈 Analysis and the 🥧 Position Drill-Down draw a holder sell
+    button. `sell_btn` is `analysis_verdict_line.sell_button`'s dict, built from Act Today's own
+    verified sell cover, so the button exists only for a name Act Today sells and the journal
+    entry says so: trigger RECOMMENDATION, followed yes, the signal context Act Today's own trim
+    button writes (`sell_trigger_prefill`). Render-only; the decision is in the pure module."""
+    if sell_btn["show"]:
+        _rsb_fresh = sell_trigger_prefill.reduce_fresh(
+            _coord_cache_state("_reduce_calls"),
+            st.session_state.get("_daily_brief_offline", False),
+            coord_freshness.classify(
+                st.session_state.get("_coord_stamps"), _coord_epoch(), "_reduce_calls"))
+        _render_trade_button(
+            ticker=ticker,
+            suggested_action="SELL",
+            signal_context=analysis_verdict_line.sell_signal_context(
+                ticker, _today_et(), st.session_state.get("_reduce_calls"), _rsb_fresh),
+            price=price,
+            shares=sell_btn["shares"],
+            trigger="RECOMMENDATION",
+            followed_intent="yes",
+            key_suffix=key_suffix,
+            label="📒 Sell per Act Today",
+            width="stretch",
+        )
+    else:
+        st.caption(sell_btn["caption"])
+
+
 def _build_premortem_case(ticker: str) -> dict | None:
     """
     Concept C (Pre-Mortem Protocol): assemble the composite-pillar / portfolio-
@@ -15031,35 +15061,33 @@ if page == "🏠 Home":
             return _lp.get("price") if _lp else None
 
         def _render_journal_context(_db_ticker):
-            # Trade Journal context for a weak-large position: lets the user
-            # re-evaluate it against their original reasoning.
+            # Trade Journal context for a weak-large position: shows the owner's own entry
+            # thesis and lessons beside the call (a fact, no advice).
             _jctx = _journal_context(_db_ticker)
             if _jctx:
-                _parts = []
+                # One strip per line, each a fully escaped f-string (every interpolation an
+                # `_safe_html(...)` call): the lesson text was raw, and a pre-assembled
+                # "".join of markup parts cannot be shown to be escaped (UNSAFE_HTML_DYNAMIC).
                 if _jctx.get("thesis"):
                     _t_clip = _jctx["thesis"][:240] + ("…" if len(_jctx["thesis"]) > 240 else "")
-                    _date_tag = f" <span style='color:#78716c'>({_jctx['thesis_date']})</span>" if _jctx.get("thesis_date") else ""
-                    _parts.append(
-                        f"<div style='color:#fcd34d;font-size:0.78em;margin-top:2px'>"
-                        f"📒 <b>Your entry thesis</b>{_date_tag}: "
-                        f"<span style='color:#e7e5e4;font-style:italic'>“{_html.escape(str(_t_clip))}”</span></div>"
+                    _date_txt = f"({_jctx['thesis_date']})" if _jctx.get("thesis_date") else ""
+                    st.markdown(
+                        f"<div style='background:#1c1917;border-left:3px solid #fbbf24;"
+                        f"border-radius:6px;padding:6px 14px;margin:-4px 0 2px 0;"
+                        f"color:#fcd34d;font-size:0.78em'>"
+                        f"📒 <b>Your entry thesis</b> <span style='color:#78716c'>{_safe_html(_date_txt)}</span>: "
+                        f"<span style='color:#e7e5e4;font-style:italic'>“{_safe_html(str(_t_clip))}”</span></div>",
+                        unsafe_allow_html=True,
                     )
                 for _ln in _jctx.get("lessons", []):
                     _l_clip = _ln["text"][:200] + ("…" if len(_ln["text"]) > 200 else "")
-                    _l_date = f" <span style='color:#78716c'>({_ln['date']})</span>" if _ln.get("date") else ""
-                    _parts.append(
-                        f"<div style='color:#fcd34d;font-size:0.78em;margin-top:2px'>"
-                        f"💡 <b>Lesson</b>{_l_date}: "
-                        f"<span style='color:#e7e5e4;font-style:italic'>“{_l_clip}”</span></div>"
-                    )
-                if _parts:
+                    _l_date = f"({_ln['date']})" if _ln.get("date") else ""
                     st.markdown(
                         f"<div style='background:#1c1917;border-left:3px solid #fbbf24;"
-                        f"border-radius:6px;padding:8px 14px;margin:-4px 0 6px 0'>"
-                        + "".join(_parts)
-                        + f"<div style='color:#a8a29e;font-size:0.74em;margin-top:6px'>"
-                        "Re-evaluate this large position against your original reasoning before trimming."
-                        f"</div></div>",
+                        f"border-radius:6px;padding:6px 14px;margin:-4px 0 2px 0;"
+                        f"color:#fcd34d;font-size:0.78em'>"
+                        f"💡 <b>Lesson</b> <span style='color:#78716c'>{_safe_html(_l_date)}</span>: "
+                        f"<span style='color:#e7e5e4;font-style:italic'>“{_safe_html(str(_l_clip))}”</span></div>",
                         unsafe_allow_html=True,
                     )
             else:
@@ -15067,8 +15095,7 @@ if page == "🏠 Home":
                     f"<div style='background:#1c1917;border-left:3px solid #57534e;"
                     f"border-radius:6px;padding:8px 14px;margin:-4px 0 6px 0;"
                     f"color:#a8a29e;font-size:0.76em;font-style:italic'>"
-                    f"📒 No Trade Journal entry found for {_db_ticker}. "
-                    "Log your entry thesis next time so weak-position reviews can be grounded in original reasoning."
+                    f"📒 No Trade Journal entry found for {_safe_html(str(_db_ticker))}."
                     f"</div>",
                     unsafe_allow_html=True,
                 )
@@ -16132,9 +16159,9 @@ if page == "🏠 Home":
                     _action.get("reason_key") == "earnings", _daily_brief, _eu_on_card):
                 st.caption("📅 " + _ec_line)
 
-            # Weak-large-position items get Trade Journal context injected so the
-            # user can re-evaluate the position against their original reasoning,
-            # not just the current weight/score metrics.
+            # Weak-large-position items get Trade Journal context injected so the card
+            # shows the owner's own entry thesis and lessons beside the call, not just
+            # the current weight/score metrics.
             if _db_rev.get("icon") == "🔍" and _db_ticker:
                 _render_journal_context(_db_ticker)
 
@@ -26267,11 +26294,12 @@ elif page == "🥧 Portfolio Overview":
             ps_row = port_df[port_df["Ticker"] == sel].iloc[0]
 
             # ── Trade actions ────────────────────────────────────────────────
-            # Two buttons so the user can transact either side from this surface
-            # (the user explicitly asked for sell/buy from the position table).
-            # Defaults are signal-aware: composite Sell → SELL primary, composite
-            # Buy → BUY primary. signal_context pre-fills the Trade Journal's
-            # Decision Context block so we capture *why* the trade was made.
+            # Batch 1b C1b: each button is the app's own call and nothing else. Sell: Act Today
+            # sells the name today (its verified sell cover; a live stop breach outside the cover
+            # gets no button, owner Q3). Add: Grow Today calls an add on it today and Act Today
+            # does not sell it (`buy_decision.held_add_for`, the verdict 📈 Analysis reads).
+            # A shown button logs a RECOMMENDATION followed "yes"; a hidden one says why.
+            # signal_context pre-fills the Trade Journal's Decision Context block.
             _ps_sig   = str(ps_row.get("Signal", "")).strip()
             _ps_score = ps_row.get("Score")
             _ps_shares = _trim_sizing.exact_shares(ps_row)
@@ -26280,38 +26308,55 @@ elif page == "🥧 Portfolio Overview":
                 if _ps_sig and _ps_score is not None and pd.notna(_ps_score)
                 else _ps_sig or ""
             )
-            _ps_is_sell_signal = "Sell" in _ps_sig or "Avoid" in _ps_sig
+            _ps_cover = _verified_act_today_sell_cover()
+            _ps_breached = buy_decision.stop_breached(
+                price, _pos_or_zero(ps_row.get("Stop")),
+                gap_missing=bool(pd.isna(ps_row.get("Gap to Stop (%)"))))
+            _ps_sb = analysis_verdict_line.sell_button(
+                sel, _ps_cover, held_shares=_ps_shares, breached=_ps_breached)
+            try:
+                _ps_held_add = buy_decision.held_add_for(
+                    sel, _buy_book_inputs(), today=_today_et(), now_et=_now_et(),
+                    epoch=_coord_epoch())
+            except Exception:
+                _ps_held_add = None   # add_button reads it as "isn't available"
+            _ps_ab = analysis_verdict_line.add_button(
+                sel, _ps_held_add,
+                None if _ps_cover is None else str(sel).strip().upper() in _ps_cover,
+                breached=_ps_breached)
             _trc1, _trc2, _trc3 = st.columns([1, 1, 2])
             with _trc1:
-                _render_trade_button(
-                    ticker=sel,
-                    suggested_action="SELL",
-                    signal_context=_ps_signal_ctx,
-                    price=price,
-                    shares=_ps_shares,
-                    trigger="MANUAL",
-                    followed_intent=("yes" if _ps_is_sell_signal else None),
-                    key_suffix="drill_sell",
-                    label=f"📒 Sell {sel}",
-                    width="stretch",
-                )
+                if _ps_breached and not _ps_sb["show"]:
+                    # This page has no decision line or ⛔ caption of its own, so a bare "Log the
+                    # sale" would read as "sell now". State the exit call itself, the same text
+                    # the Analysis Exit Plan reads (a watch-the-close stop says "only if it closes
+                    # below"); the owner-confirmed line when that can't be built.
+                    st.caption(_held_stop_view.held_exit_stop_caption(
+                        ps_row.to_dict(), price, _now_et())
+                        or analysis_verdict_line.BREACHED_DEFAULT)
+                _render_sell_per_act_today(sel, _ps_sb, price=price, key_suffix="drill_sell")
             with _trc2:
-                _render_trade_button(
-                    ticker=sel,
-                    suggested_action="BUY",
-                    signal_context=_ps_signal_ctx,
-                    price=price,
-                    trigger="MANUAL",
-                    followed_intent=("yes" if "Buy" in _ps_sig else None),
-                    key_suffix="drill_buy",
-                    label=f"📒 Add to {sel}",
-                    width="stretch",
-                )
+                if _ps_ab["show"]:
+                    _render_trade_button(
+                        ticker=sel,
+                        suggested_action="BUY",
+                        signal_context=_ps_signal_ctx,
+                        price=price,
+                        shares=_ps_ab["shares"],
+                        trigger="RECOMMENDATION",
+                        followed_intent="yes",
+                        key_suffix="drill_buy",
+                        label=f"📒 Add to {sel}",
+                        width="stretch",
+                    )
+                else:
+                    st.caption(_ps_ab["caption"])
             with _trc3:
                 st.caption(
                     f"Current signal: **{_ps_sig or '—'}**"
                     + (f" · {_score_text.composite_score_text(_ps_score)}/100" if _ps_score is not None and pd.notna(_ps_score) else "")
-                    + " — pre-fills the Trade Journal's Decision Context so you don't re-type it."
+                    + (" — pre-fills the Trade Journal's Decision Context so you don't re-type it."
+                       if _ps_sb["show"] or _ps_ab["show"] else "")
                 )
 
             d1, d2, d3, d4 = st.columns(4)
@@ -32699,7 +32744,26 @@ elif page == "📈 Analysis":
                     _trim_sizing.exact_shares(_sa_holding) if _sa_holding else None
                 )
                 _ap_followed_buy  = "yes" if "Buy"  in rec["label"] else None
-                _ap_followed_sell = "yes" if "Sell" in rec["label"] else None
+                # Batch 1b C1b (owner Q3): a holder's sell button is Act Today's own call and
+                # nothing else, whatever the verdict label. The cover is Act Today's verified
+                # sell map (None = couldn't check); a live stop breach it doesn't include gets
+                # no button, only the "Log the sale from 📒 Trade Journal." caption. The Add
+                # button is Grow Today's add call on a name Act Today doesn't sell, with a held
+                # stop that is not breached (`analysis_verdict_line.add_button`); this page's
+                # own plan (`ps`) is its size.
+                _ap_cover = _verified_act_today_sell_cover() if _sa_holding else None
+                _ap_breached = (buy_decision.stop_breached(
+                    price, _pos_or_zero(_sa_holding.get("Stop")),
+                    gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)"))))
+                    if _sa_holding else False)
+                _ap_sb = (analysis_verdict_line.sell_button(
+                    ticker, _ap_cover, held_shares=_ap_held_shares, breached=_ap_breached)
+                    if _sa_holding else None)
+                _ap_ab = (analysis_verdict_line.add_button(
+                    ticker, _da_entry.get("held_add"),
+                    None if _ap_cover is None else str(ticker).strip().upper() in _ap_cover,
+                    breached=_ap_breached, sized=bool(ps), button=not _sa_is_hold)
+                    if _sa_holding else None)
 
                 _ap_c1, _ap_c2, _ap_c3 = st.columns([1, 1, 2])
                 _ap_shown = set()   # suggested actions whose button rendered ("BUY"/"SELL")
@@ -32727,59 +32791,36 @@ elif page == "📈 Analysis":
                                 "(exact broker date and price) or from 📒 Trade Journal."
                             )
                 elif _sa_is_sell:
-                    # Sell signal — primary action is SELL (exit/trim)
+                    # Sell verdict on a holding: the button is Act Today's sell, or a caption.
                     with _ap_c1:
-                        _ap_shown.add("SELL")
-                        _render_trade_button(
-                            ticker=ticker,
-                            suggested_action="SELL",
-                            signal_context=_ap_signal_ctx,
-                            price=price,
-                            shares=_ap_held_shares,
-                            trigger="RECOMMENDATION",
-                            followed_intent=_ap_followed_sell,
-                            key_suffix=f"plan_sell_{ticker}",
-                            label=f"📒 Sell {ticker}",
-                            width="stretch",
-                        )
+                        if _ap_sb["show"]:
+                            _ap_shown.add("SELL")
+                        _render_sell_per_act_today(
+                            ticker, _ap_sb, price=price, key_suffix=f"plan_sell_{ticker}")
                 elif _sa_is_hold:
                     # Hold — surface both sides so user picks
-                    if _sa_holding:   # Trim is holder-only
+                    if _sa_holding:   # a sell is holder-only, and only Act Today's
                         with _ap_c1:
-                            _ap_shown.add("SELL")
-                            _render_trade_button(
-                                ticker=ticker,
-                                suggested_action="SELL",
-                                signal_context=_ap_signal_ctx,
-                                price=price,
-                                shares=_ap_held_shares,
-                                trigger="MANUAL",
-                                key_suffix=f"plan_sell_{ticker}",
-                                label=f"📒 Trim {ticker}",
-                                width="stretch",
-                            )
+                            if _ap_sb["show"]:
+                                _ap_shown.add("SELL")
+                            _render_sell_per_act_today(
+                                ticker, _ap_sb, price=price, key_suffix=f"plan_sell_{ticker}")
                     with _ap_c2:
-                        if _sa_holding or _da_entry.get("holdings_unknown"):
-                            # Grow Today never calls an add on a Hold verdict (and a
-                            # holding that couldn't be read/priced gets no size).
-                            st.caption(
-                                "📒 Add button hidden — no share count while your holdings "
-                                "can't be read." if _da_entry.get("holdings_unknown") else
-                                f"📒 Add button hidden — Grow Today isn't calling an "
-                                f"add on {ticker} today.")
+                        if _da_entry.get("holdings_unknown"):
+                            # a holding that couldn't be read/priced gets no size
+                            st.caption("📒 Add button hidden — no share count while your "
+                                       "holdings can't be read.")
+                        elif _sa_holding:
+                            # A held Hold has no Add button of its own (the add box above is
+                            # Grow Today's call, the size is on its card); the caption states that
+                            # same call, never "isn't calling an add" beside an "Add" box.
+                            st.caption(_ap_ab["caption"])
                         else:
-                            _ap_shown.add("BUY")
-                            _render_trade_button(
-                                ticker=ticker,
-                                suggested_action="BUY",
-                                signal_context=_ap_signal_ctx,
-                                price=price,
-                                shares=(ps["shares"] if ps else None),
-                                trigger="MANUAL",
-                                key_suffix=f"plan_buy_{ticker}",
-                                label=f"📒 Add {ticker}",
-                                width="stretch",
-                            )
+                            # Batch 1b C1b (golden rule): a name you don't hold with a Hold
+                            # verdict is "Not a buy" in the decision line above, so no buy
+                            # button sits beside it (it offered a MANUAL buy with a size).
+                            st.caption(f"📒 Buy button hidden — {ticker} is not a buy today "
+                                       "(Hold verdict).")
                 else:
                     # Buy signal — primary action is BUY (new or add)
                     with _ap_c1:
@@ -32791,20 +32832,11 @@ elif page == "📈 Analysis":
                         elif _da_entry.get("holdings_unknown"):
                             st.caption("📒 Buy button hidden — your holdings couldn't be "
                                        "checked, so no size is shown.")
-                        elif _sa_holding and not (isinstance(_da_entry.get("held_add"), dict)
-                                                  and _da_entry["held_add"].get("state") == "add"
-                                                  and ps):
-                            # S-D C2: an add is Grow Today's call. No call (or no size)
-                            # -> no Add button; Sell stays.
-                            _ap_hv = _da_entry.get("held_add")
-                            if isinstance(_ap_hv, dict) and _ap_hv.get("state") == "add":
-                                st.caption("📒 Add button hidden — no add size today (see above).")
-                            elif isinstance(_ap_hv, dict) and _ap_hv.get("state") == "unknown":
-                                st.caption(f"📒 Add button hidden — Grow Today's add call for "
-                                           f"{ticker} isn't available.")
-                            else:
-                                st.caption(f"📒 Add button hidden — Grow Today isn't calling an "
-                                           f"add on {ticker} today.")
+                        elif _sa_holding and not _ap_ab["show"]:
+                            # S-D C2: an add is Grow Today's call. No call (or no size, a sold
+                            # name, a breached stop) -> no Add button, and the caption says which;
+                            # Sell stays.
+                            st.caption(_ap_ab["caption"])
                         else:
                             _ap_shown.add("BUY")
                             _render_trade_button(
@@ -32821,18 +32853,10 @@ elif page == "📈 Analysis":
                             )
                     if _sa_holding:
                         with _ap_c2:
-                            _ap_shown.add("SELL")
-                            _render_trade_button(
-                                ticker=ticker,
-                                suggested_action="SELL",
-                                signal_context=_ap_signal_ctx,
-                                price=price,
-                                shares=_ap_held_shares,
-                                trigger="MANUAL",
-                                key_suffix=f"plan_sell_{ticker}",
-                                label=f"📒 Sell {ticker}",
-                                width="stretch",
-                            )
+                            if _ap_sb["show"]:
+                                _ap_shown.add("SELL")
+                            _render_sell_per_act_today(
+                                ticker, _ap_sb, price=price, key_suffix=f"plan_sell_{ticker}")
                 with _ap_c3:
                     if not _da_withheld:
                         _ap_ctx_cap = _trade_caption.context_caption(

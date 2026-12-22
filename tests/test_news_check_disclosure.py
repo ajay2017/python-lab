@@ -232,14 +232,23 @@ def test_app_wiring():
     j = APP.index("_ap_shown = set()")
     k = APP.index("_trade_caption.context_caption(", j)
     chain = APP[j:k]
-    assert chain.count("_ap_shown.add(") == chain.count("_render_trade_button(") == 5
+    # Batch 1b C1b: one BUY button is drawn here (the Buy branch's add / buy; the not-held Hold
+    # "📒 Add" became a caption); every holder SELL button goes through
+    # `_render_sell_per_act_today`, so its set-add is conditional on that button's own show flag
+    assert chain.count("_render_trade_button(") == 1
+    assert chain.count("_render_sell_per_act_today(") == 3
+    assert chain.count("_ap_shown.add(") == 4
     assert "if not _da_withheld:" in APP[k - 200:k]
     # each set-add sits directly before its button call, with that button's direction
     for m in range(len(chain)):
         if chain.startswith("_render_trade_button(", m):
             before = chain[:m].rstrip()
             act = chain[m:m + 300].split('suggested_action="', 1)[1].split('"', 1)[0]
-            assert before.endswith(f'_ap_shown.add("{act}")'), act
+            assert act == "BUY" and before.endswith('_ap_shown.add("BUY")'), act
+        if chain.startswith("_render_sell_per_act_today(", m):
+            before = chain[:m].rstrip()
+            assert before.endswith('_ap_shown.add("SELL")'), before[-80:]
+            assert before[:-len('_ap_shown.add("SELL")')].rstrip().endswith('if _ap_sb["show"]:')
 
 
 def test_email_shows_base_target_note_escaped_only_when_present():

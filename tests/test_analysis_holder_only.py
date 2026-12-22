@@ -22,19 +22,29 @@ def test_non_held_sell_gets_a_caption_not_a_sell_button():
     j = s.index("elif _sa_is_sell:", i)
     blk = s[i:j]
     assert "nothing to sell" in blk and "_render_trade_button(" not in blk
-    # the held Sell branch is unchanged and follows the gate
+    assert "_render_sell_per_act_today(" not in blk
+    # the held Sell branch follows the gate and draws Act Today's sell button, never its own
     held = s[j:s.index("elif _sa_is_hold:", j)]
-    assert 'label=f"📒 Sell {ticker}"' in held
+    assert "_render_sell_per_act_today(" in held and "_render_trade_button(" not in held
+    assert 'label=f"📒 Sell {ticker}"' not in s
 
 
-def test_trim_button_is_holder_only_and_add_button_is_unchanged():
+def test_sell_button_is_holder_only_and_the_not_held_hold_has_no_buy_button():
+    # Batch 1b C1b: the held Hold "📒 Trim" is gone; a holder's sell button is Act Today's own
+    # (`_render_sell_per_act_today`), drawn under `if _sa_holding:` on Hold. A name you don't
+    # hold with a Hold verdict is "Not a buy" in the decision line, so its old MANUAL
+    # "📒 Add {ticker}" buy button is replaced by a caption (golden rule: no buy beside "Not a buy").
     s = _src()
-    hold = s[s.index("elif _sa_is_hold:", s.index("elif _sa_is_sell:\n                    # Sell signal")):]
+    hold = s[s.index("elif _sa_is_hold:", s.index("elif _sa_is_sell:\n                    # Sell verdict")):]
     hold = hold[:hold.index("with _ap_c2:")]
     assert "if _sa_holding:" in hold
-    assert hold.index("if _sa_holding:") < hold.index('label=f"📒 Trim {ticker}"')
-    add = s[s.index('label=f"📒 Add {ticker}"') - 600:s.index('label=f"📒 Add {ticker}"')]
-    assert 'suggested_action="BUY"' in add
+    assert hold.index("if _sa_holding:") < hold.index("_render_sell_per_act_today(")
+    assert 'label=f"📒 Trim {ticker}"' not in s
+    assert 'label=f"📒 Add {ticker}"' not in s
+    full = s[s.index("elif _sa_is_hold:", s.index("elif _sa_is_sell:\n                    # Sell verdict")):]
+    full = full[:full.index("# Buy signal")]
+    assert "is not a buy today " in full and '"(Hold verdict).")' in full
+    assert 'suggested_action="BUY"' not in full
 
 
 def test_downside_if_you_hold_block_is_holder_only():

@@ -298,12 +298,19 @@ def test_both_memo_stamps_exist():
 
 
 def test_add_button_for_a_held_name_is_gated_on_the_verdict():
+    # Batch 1b C1b: the held add gate is `analysis_verdict_line.add_button` (Grow Today's verdict,
+    # the page's own size, Act Today's sell, the breach), and every hidden-button reason comes from
+    # it; app.py keeps only the holdings-unknown caption of its own.
     src = _APP.read_text(encoding="utf-8")
-    i = src.index("# S-D C2: an add is Grow Today's call. No call (or no size)")
-    seg = src[i - 700:i + 1400]
-    assert '_da_entry["held_add"].get("state") == "add"' in seg and "and ps" in seg
-    assert "Add button hidden" in seg
-    assert src.count("📒 Add button hidden") >= 3
+    i = src.index("_ap_ab = (analysis_verdict_line.add_button(")
+    seg = src[i:i + 400]
+    assert '_da_entry.get("held_add")' in seg and "sized=bool(ps)" in seg
+    assert "breached=_ap_breached" in seg
+    assert 'elif _sa_holding and not _ap_ab["show"]:' in src
+    assert src.count("📒 Add button hidden") == 1
+    from stock_analyzer import analysis_verdict_line as avl
+    assert avl.add_button("T", {"state": "add", "item": {"sizing": {"shares": 3}}}, False,
+                          sized=False)["show"] is False
 
 
 def test_unknown_holdings_force_no_size_in_the_page():
@@ -405,7 +412,8 @@ def test_app_wires_the_unpriced_holdings_and_escapes_the_export_line():
     seg = src.split("**Trade**: no add size today")[1][:200]
     assert "chr(92)" in seg                                      # $ escaped for LaTeX
     assert "_sizing_path.RISK_ADD_REASON_LABEL" in src
-    assert "Grow Today never calls an add on a Hold verdict" in src
+    # a held Hold's Trade Plan has no Add button of its own (batch 1b C1b: `button=False`)
+    assert "button=not _sa_is_hold" in src
 
 
 def test_unpriced_override_is_guarded_and_runs_before_the_sizing_loop():

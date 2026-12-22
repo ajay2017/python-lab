@@ -83,6 +83,24 @@ def ticker_inputs(ticker, bundle, port_df) -> dict:
     return {"sctx": sctx, "news_items": news_items}
 
 
+def held_add_for(ticker, book, *, today, now_et, epoch) -> dict:
+    """Grow Today's add call for a HELD name (``sizing_path.held_add_verdict``'s dict: state
+    "add" / "paused" / "not_called" / "unknown"), read from ``book`` (app.py
+    ``_buy_book_inputs()``: its ``grow`` and ``memo``) the way ``decide`` reads it. Moved out of
+    ``decide`` unchanged (batch 1b C1b) so the 🥧 Position Drill-Down's Add button reads the very
+    same verdict. Raises on a malformed ``book``: callers wrap it (``decide`` does)."""
+    memo = book["memo"]
+    return _sizing_path.held_add_verdict(
+        ticker, book["grow"], brief_date=get_or_offline(memo, "date"),
+        today=today, brief_epoch=get_or_offline(memo, "epoch"),
+        epoch=epoch,
+        # HomeBundleAddAge: an "add" older than Home's usable read
+        # (the memo's market context carries the build time) is "unknown".
+        home_ctx=get_or_offline(
+            get_or_offline(memo, "bundle"), "_market_context"),
+        now_et=now_et)
+
+
 def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch) -> dict:
     """The decision dict for one ticker (``analysis_entry_decision``'s keys plus the
     later steps' ``held_add`` / ``holdings_unknown`` / ``holdings_note``), plus ``basis``,
@@ -123,16 +141,7 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
                 out = _sizing_path.analysis_holdings_unknown(
                     out, ticker=tk, unpriced=True)
             elif held:
-                memo = book["memo"]
-                verdict = _sizing_path.held_add_verdict(
-                    ticker, book["grow"], brief_date=get_or_offline(memo, "date"),
-                    today=today, brief_epoch=get_or_offline(memo, "epoch"),
-                    epoch=epoch,
-                    # HomeBundleAddAge: an "add" older than Home's usable read
-                    # (the memo's market context carries the build time) is "unknown".
-                    home_ctx=get_or_offline(
-                        get_or_offline(memo, "bundle"), "_market_context"),
-                    now_et=now_et)
+                verdict = held_add_for(ticker, book, today=today, now_et=now_et, epoch=epoch)
                 out = _sizing_path.analysis_offer_held_add(out, verdict)
             elif run["sold"] and tk in run["sold"]:
                 # SoldTodayLeak (QB3): a not-held, priced Buy the owner SOLD today gets
@@ -435,18 +444,20 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
         if reduce_call or note.get("show_add") is False:
             return _view("No add today", "amber",
                          f"No add today — {t} has an open Reduce/Exit call.")
+        caption = (None if sells_checked is True
+                   else f"⚪ Today's Act Today call couldn't be checked for {t}.")
+        if stop_breached is True:
+            # Analysis hides its add box on a breached stop (protect capital first). Read BEFORE
+            # the trend hold (batch 1b C1b, BreachedHeldAddNoExitLine): a trend-held name whose
+            # stop is breached says the breach, never only "held by the trend".
+            return _view("No add today", "amber", _NO_ADD_STOP_BREACHED,
+                         caption=caption)
         if d.get("trend_held") is True:
             # The S&P 500 trend holds a held Buy's add too: never "Add today" beside it.
             b = _entry_elig.analysis_hold_banner(d, tone_state, home_state, trend_state)
             if b is not None:
                 return _view("Not an add today", "amber", b["title"], b["body"],
                              b.get("source"))
-        caption = (None if sells_checked is True
-                   else f"⚪ Today's Act Today call couldn't be checked for {t}.")
-        if stop_breached is True:
-            # Analysis hides its add box on a breached stop (protect capital first).
-            return _view("No add today", "amber", _NO_ADD_STOP_BREACHED,
-                         caption=caption)
         va = d.get("held_add")
         box = _sizing_path.add_call_box(
             va, ps=None, size_text=_ADD_SIZE_TEXT, built_at=built_at)

@@ -22,19 +22,21 @@ def context_caption(label, score, shown) -> "str | None":
     """Caption for the Analysis trade-button row, or None when no button rendered.
 
     `shown`: set of the suggested actions whose buttons actually rendered
-    ("BUY" / "SELL"). A Sell-only button on a Buy / Strong Buy verdict gets the
-    mismatch wording; everything else keeps the standard pre-fill text.
+    ("BUY" / "SELL"). Since batch 1b C1b a SELL button is only ever "📒 Sell per
+    Act Today" (Act Today's own sell, logged as followed), so its pre-fill is Act
+    Today's sell call, never the verdict; a BUY button keeps the verdict text.
     """
     try:
         if not shown:
             return None
         lab = str(label if label is not None else "")
         sc = _score_text(score)
-        if ("Sell" not in lab and "Hold" not in lab and "Buy" in lab
-                and set(shown) == {"SELL"}):
-            return (f"Selling goes against today's {lab} call ({sc}/100). "
-                    "Trade Journal records that call as context; you choose "
-                    "whether it counts as following the signal.")
+        shown = set(shown)
+        if shown == {"SELL"}:
+            return "Opens Trade Journal pre-filled with Act Today's sell call."
+        if "SELL" in shown:
+            return (f"📒 Add opens Trade Journal pre-filled with **{lab} · {sc}/100**; "
+                    "📒 Sell per Act Today with Act Today's sell call.")
         return f"Opens Trade Journal pre-filled with **{lab} · {sc}/100** as the signal context."
     except Exception:
         return None

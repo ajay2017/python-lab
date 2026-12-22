@@ -397,3 +397,375 @@ def test_the_new_module_is_pure_and_a_gate_file():
     sys.path.insert(0, str(_ROOT / ".claude" / "hooks"))
     import pre_tool_checks as p
     assert "stock_analyzer/analysis_verdict_line.py" in p._GATE_FILES
+
+
+# ═══ Batch 1b C1b step 12 (BreachedHeldAddNoExitLine): a breached held stop is stated for ANY label ═══
+@pytest.mark.parametrize("label", ["Hold", "Buy", "Strong Buy"])
+@pytest.mark.parametrize("trend", [None, HOLD_S])
+def test_held_hold_or_buy_with_a_breached_stop_states_the_exit(label, trend):
+    run = _run(trend=trend) if trend else _run()
+    d = _decide(bundle=_bundle(label), book=_held_book(), run=run)
+    kw = {"trend_state": trend} if trend else {}
+    # the Research view says "No add today — the stop is breached" (research_view's own leg);
+    # the page's line says the EXIT, the breach caption, in red
+    out = _shape(_line(d, sells=frozenset(), price=9.5, caption=_BREACH_CAP,
+                       stop_breached=True, **kw))
+    assert out["tone"] == "red"
+    assert out["text"] == _BREACH_CAP.replace("\\$", "$")
+    assert out["body"] == "" and out["source"] is None
+    # no caption: the fallback wording
+    dflt = _line(d, sells=frozenset(), price=9.5, caption=None, stop_breached=True, **kw)
+    assert dflt["text"] == "Your held stop is breached — exit per Act Today's stop rule."
+
+
+@pytest.mark.parametrize("label", ["Hold", "Buy", "Strong Buy"])
+@pytest.mark.parametrize("trend", [None, HOLD_S])
+def test_held_hold_or_buy_with_a_live_stop_keeps_the_relayed_add_call(label, trend):
+    run = _run(trend=trend) if trend else _run()
+    d = _decide(bundle=_bundle(label), book=_held_book(), run=run)
+    kw = {"trend_state": trend} if trend else {}
+    v = _rv(d, **kw)
+    out = _line(d, sells=frozenset(), price=11.0, caption=_BREACH_CAP, **kw)
+    assert out["text"] == v["title"]
+    assert "breached" not in out["text"]
+
+
+@pytest.mark.parametrize("label", ["Hold", "Buy"])
+def test_held_hold_or_buy_that_act_today_sells_is_not_the_breach_line(label):
+    # sold wins over breached (held_sell_line): the view's own Act Today line stands
+    d = _decide(bundle=_bundle(label), book=_held_book())
+    out = _line(d, sells={TICKER}, price=9.5, caption=_BREACH_CAP)
+    assert out["text"] == _rv(d, sells={TICKER})["title"]
+
+
+def test_the_breach_line_never_applies_to_a_not_held_name_or_a_broken_decision():
+    # not held: no held stop to breach
+    nd = _decide(bundle=_bundle("Hold"))
+    hs = {"state": "breached", "line": None}
+    assert avl.decision_line(nd, view=_rv(nd), held_sell=hs, breach_caption=_BREACH_CAP)[
+        "text"] == bd.not_a_buy_line("Hold")
+    # an unpriced holding / unread holdings read the view's own no-decision, never an exit
+    for book in (_held_book(unpriced={TICKER}), _held_book(holdings_state="unknown")):
+        d = _decide(bundle=_bundle("Hold"), book=book)
+        out = avl.decision_line(d, view=_rv(d), held_sell=hs, breach_caption=_BREACH_CAP)
+        assert out["text"] == _rv(d)["title"] and out["tone"] == "grey"
+    # a withheld verdict still has no line
+    w = _decide(bundle={}, book=_held_book())
+    assert avl.decision_line(w, view=_rv(w), held_sell=hs, breach_caption=_BREACH_CAP) is None
+
+
+def test_a_non_breached_held_sell_state_never_makes_a_hold_a_sell_line():
+    d = _decide(bundle=_bundle("Hold"), book=_held_book())
+    for hs in ({"state": "not_sold", "line": "No sell today"}, {"state": "unknown", "line": "x"},
+               {"state": "sold", "line": None}, None, object()):
+        out = avl.decision_line(d, view=_rv(d), held_sell=hs, breach_caption=_BREACH_CAP)
+        assert out["text"] == _rv(d)["title"]
+
+
+# ═══ Batch 1b C1b steps 7-9: the journal buttons say only the app's call ═══════════════
+_NO_SELL = "No sell today — Act Today doesn't sell NEWT."
+_SELL_UNREAD = "No sell decision — the sell check couldn't run."
+_LOG = "Log the sale from 📒 Trade Journal."
+
+
+def test_sell_button_in_the_cover_shows_with_the_covers_shares():
+    out = avl.sell_button("newt", {"NEWT": {"exit": False, "shares": 7}})
+    assert out == {"show": True, "shares": 7, "caption": None}
+
+
+def test_sell_button_exit_without_a_count_uses_the_held_shares():
+    cover = {"NEWT": {"exit": True, "shares": None}}
+    assert avl.sell_button("NEWT", cover, held_shares=12.5)["shares"] == 12.5
+    assert avl.sell_button("NEWT", cover)["shares"] is None
+    # a partial sell of unknown size is never the whole position
+    part = {"NEWT": {"exit": False, "shares": None}}
+    assert avl.sell_button("NEWT", part, held_shares=12.5) == {
+        "show": True, "shares": None, "caption": None}
+    # a bad / bool / zero count is no count
+    for bad in (0, -1, True, "3", float("nan"), 1.5):
+        assert avl.sell_button("NEWT", {"NEWT": {"exit": False, "shares": bad}})["shares"] is None
+    # a malformed entry is still "in the cover"
+    assert avl.sell_button("NEWT", {"NEWT": "x"})["show"] is True
+
+
+def test_sell_button_cover_without_the_ticker_has_no_button_and_says_why():
+    out = avl.sell_button("NEWT", {"OTHER": {"exit": True, "shares": None}})
+    assert out == {"show": False, "shares": None, "caption": _NO_SELL}
+    assert avl.sell_button("NEWT", {})["caption"] == _NO_SELL
+
+
+def test_sell_button_when_the_check_could_not_run_has_no_button_and_says_so():
+    for cover in (None, "x", [("NEWT", 1)], 3):
+        out = avl.sell_button("NEWT", cover)
+        assert out == {"show": False, "shares": None, "caption": _SELL_UNREAD}
+
+
+def test_sell_button_owner_q3_a_breach_outside_the_cover_gets_no_button():
+    for cover in ({}, None, {"OTHER": {}}):
+        out = avl.sell_button("NEWT", cover, breached=True)
+        assert out == {"show": False, "shares": None, "caption": _LOG}
+    # inside the cover the breach changes nothing: Act Today sells it
+    assert avl.sell_button("NEWT", {"NEWT": {"exit": True, "shares": None}},
+                           breached=True, held_shares=3)["show"] is True
+
+
+def test_sell_button_never_raises():
+    for t in (None, "", "  ", object()):
+        out = avl.sell_button(t, {"NEWT": {}})
+        assert out["show"] is False and out["caption"]
+    assert avl.sell_button("NEWT", {"NEWT": {"shares": 2}}, held_shares=object())["show"] is True
+
+
+def test_sell_signal_context_is_the_reduce_calls_text_else_the_brief_trim_label():
+    from datetime import date
+    from stock_analyzer import sell_trigger_prefill as stp
+    today = date(2026, 12, 21)
+    calls = {"NEWT": {"kind": "stop_breach"}}
+    assert avl.sell_signal_context("newt", today, calls, True) == "Sell trigger: stop breach"
+    # no mapped call / stale cache / no cache: the label Act Today's trim button writes
+    for rc, fresh in (({}, True), (calls, False), (None, True), ("x", True)):
+        assert avl.sell_signal_context("NEWT", today, rc, fresh) == stp.BRIEF_TRIM_LABEL
+    assert avl.sell_signal_context(object(), None, None, None) == stp.BRIEF_TRIM_LABEL
+
+
+_ADD_VERDICT = {"state": "add", "reason": "Grow Today's add call today",
+                "item": {"sizing": {"shares": 4}}}
+
+
+def test_add_button_shows_only_on_an_add_call_that_act_today_does_not_sell():
+    out = avl.add_button("NEWT", _ADD_VERDICT, False)
+    assert out == {"show": True, "shares": 4, "caption": None}
+    # an add call with no size on the verdict: hidden, saying so (the drill-down reads the verdict's size)
+    for bare in ({"state": "add", "item": {"sizing": {}}}, {"state": "add"}):
+        assert avl.add_button("NEWT", bare, False) == {
+            "show": False, "shares": None,
+            "caption": "📒 Add button hidden — Grow Today has no add size for NEWT today."}
+    for bad in (0, -2, True, "3", float("inf")):
+        v = {"state": "add", "item": {"sizing": {"shares": bad}}}
+        assert avl.add_button("NEWT", v, False)["show"] is False
+
+
+def test_add_button_the_callers_own_sizing_decides_when_given():
+    # 📈 Analysis sizes the add itself (its plan): `sized` is that plan's yes / no
+    bare = {"state": "add"}
+    assert avl.add_button("NEWT", bare, False, sized=True) == {
+        "show": True, "shares": None, "caption": None}
+    assert avl.add_button("NEWT", _ADD_VERDICT, False, sized=False) == {
+        "show": False, "shares": None, "caption": "📒 Add button hidden — no add size today (see above)."}
+    assert avl.add_button("NEWT", _ADD_VERDICT, False, sized=None)["show"] is True
+
+
+def test_add_button_a_hold_has_no_button_and_says_where_the_size_is():
+    out = avl.add_button("NEWT", _ADD_VERDICT, False, button=False, sized=False)
+    assert out == {"show": False, "shares": None, "caption":
+                   "📒 Add button hidden — the size is on its 🏠 Grow Today card on Home."}
+    # the other states read as they do for a button
+    assert avl.add_button("NEWT", {"state": "paused"}, False, button=False)["caption"].endswith(
+        "isn't calling an add on NEWT today.")
+
+
+_BREACH_ADD = "📒 Add button hidden — the stop is breached."
+
+
+@pytest.mark.parametrize("verdict", [_ADD_VERDICT, {"state": "add"}, {"state": "paused"},
+                                     {"state": "not_called"}, {"state": "unknown"}, None])
+@pytest.mark.parametrize("act_sold", [False, True, None])
+@pytest.mark.parametrize("kw", [{}, {"sized": True}, {"sized": False}, {"button": False}])
+def test_add_button_a_breached_stop_hides_the_add_whatever_else_is_true(verdict, act_sold, kw):
+    # checked FIRST: the breach caption beats a sold name, an unread sell check, an add call
+    out = avl.add_button("NEWT", verdict, act_sold, breached=True, **kw)
+    assert out == {"show": False, "shares": None, "caption": _BREACH_ADD}
+
+
+@pytest.mark.parametrize("verdict", [_ADD_VERDICT, {"state": "paused"}, None])
+def test_add_button_not_breached_changes_nothing(verdict):
+    for flag in (False, None, "yes"):
+        assert avl.add_button("NEWT", verdict, False, breached=flag) == avl.add_button(
+            "NEWT", verdict, False)
+
+
+@pytest.mark.parametrize("state,caption", [
+    ("paused", "📒 Add button hidden — Grow Today isn't calling an add on NEWT today."),
+    ("not_called", "📒 Add button hidden — Grow Today isn't calling an add on NEWT today."),
+    ("unknown", "📒 Add button hidden — Grow Today's add call for NEWT isn't available."),
+])
+def test_add_button_hides_with_the_existing_wording_for_every_other_state(state, caption):
+    out = avl.add_button("NEWT", {"state": state, "reason": "r"}, False)
+    assert out == {"show": False, "shares": None, "caption": caption}
+
+
+@pytest.mark.parametrize("verdict", [_ADD_VERDICT, {"state": "paused"}, {"state": "unknown"}, None])
+def test_add_button_a_name_act_today_sells_never_gets_an_add(verdict):
+    out = avl.add_button("NEWT", verdict, True)
+    assert out == {"show": False, "shares": None,
+                   "caption": "📒 Add button hidden — Act Today sells NEWT today."}
+
+
+@pytest.mark.parametrize("verdict", [_ADD_VERDICT, {"state": "paused"}, None])
+def test_add_button_an_unchecked_sell_check_fails_closed(verdict):
+    for sold in (None, "yes", 1):
+        out = avl.add_button("NEWT", verdict, sold)
+        assert out["show"] is False and out["shares"] is None
+        assert out["caption"] == ("📒 Add button hidden — today's Act Today sell check "
+                                  "couldn't run.")
+
+
+def test_add_button_a_missing_or_garbled_verdict_is_unavailable_and_never_raises():
+    for v in (None, "x", [], {"state": 5}, {}):
+        out = avl.add_button("NEWT", v, False)
+        assert out["show"] is False
+        assert out["caption"] == "📒 Add button hidden — Grow Today's add call for NEWT isn't available."
+    assert avl.add_button(None, _ADD_VERDICT, False)["show"] is False
+
+
+# ─── app.py wiring ───────────────────────────────────────────────────────────────────────
+def _calls_named(tree, attr):
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            f = n.func
+            name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+            if name == attr:
+                out.append(n)
+    return out
+
+
+def _kw(call, name):
+    return next((k.value for k in call.keywords if k.arg == name), None)
+
+
+def test_one_helper_draws_every_holder_sell_button_from_act_today():
+    fn = ast.parse(_app_fn("_render_sell_per_act_today"))
+    btns = [c for c in _calls_named(fn, "_render_trade_button")
+            if isinstance(_kw(c, "suggested_action"), ast.Constant)
+            and _kw(c, "suggested_action").value == "SELL"]
+    assert len(btns) == 1
+    b = btns[0]
+    # the consumer end: trigger / followed / label, and the producer end: shares from the button
+    assert _kw(b, "trigger").value == "RECOMMENDATION"
+    assert _kw(b, "followed_intent").value == "yes"
+    assert _kw(b, "label").value == "📒 Sell per Act Today"
+    assert ast.unparse(_kw(b, "shares")) == "sell_btn['shares']"
+    # and it is drawn only under the sell_button's own show flag
+    ifs = [n for n in ast.walk(fn) if isinstance(n, ast.If) and "['show']" in ast.unparse(n.test)]
+    assert ifs and any(b in list(ast.walk(i)) for i in ifs)
+    src = _app_fn("_render_sell_per_act_today")
+    assert "sell_signal_context(" in src
+
+
+def test_no_other_holder_sell_button_is_drawn_on_analysis_or_the_drill_down():
+    page = _analysis_page()
+    src = _app()
+    drill = src[src.index("# Per-position drill-down"):src.index("d1, d2, d3, d4 = st.columns(4)",
+                                                                  src.index("# Per-position drill-down"))]
+    for blk in (page, drill):
+        assert 'suggested_action="SELL"' not in blk
+        assert "_render_sell_per_act_today(" in blk
+        assert "analysis_verdict_line.sell_button(" in blk
+    assert "_ap_followed_sell" not in src and "_ps_is_sell_signal" not in src
+    assert 'label=f"📒 Trim {ticker}"' not in src
+    assert 'label=f"📒 Sell {ticker}"' not in page and 'label=f"📒 Sell {sel}"' not in drill
+    # the not-held Buy keeps its own intent
+    assert "_ap_followed_buy" in page
+
+
+def test_the_analysis_sell_buttons_read_one_cover_and_the_held_stop():
+    page = _analysis_page()
+    blk = page[page.index("_ap_sb = "):]
+    assert "_verified_act_today_sell_cover()" in page[page.index("# ── Trade actions"):]
+    assert "held_shares=_ap_held_shares" in blk[:600]
+    assert "buy_decision.stop_breached(" in page[page.index("# ── Trade actions"):]
+    assert page.count("_render_sell_per_act_today(") == 3
+
+
+def test_the_drill_down_add_goes_through_add_button_and_grow_todays_verdict():
+    src = _app()
+    drill = src[src.index("# Per-position drill-down"):src.index("d1, d2, d3, d4 = st.columns(4)",
+                                                                  src.index("# Per-position drill-down"))]
+    assert "buy_decision.held_add_for(" in drill
+    assert "analysis_verdict_line.add_button(" in drill
+    assert "_buy_book_inputs()" in drill
+    i = drill.index('label=f"📒 Add to {sel}"')
+    seg = drill[drill.rindex("_render_trade_button(", 0, i):i]
+    assert 'trigger="RECOMMENDATION"' in seg and 'followed_intent="yes"' in seg
+    assert 'followed_intent=("yes" if "Buy" in _ps_sig else None)' not in drill
+
+
+def test_the_re_evaluate_and_entry_thesis_nags_are_gone():
+    src = _app()
+    assert "Re-evaluate this large position" not in src
+    assert "Log your entry thesis next time" not in src
+    assert "original reasoning before trimming" not in src
+    i = src.index("def _render_journal_context(")
+    blk = src[i:src.index("# Buy-check C3c: tickers whose C3b", i)]
+    assert "📒 No Trade Journal entry found for" in blk
+    # the lesson text is escaped like the thesis (it was raw)
+    assert "_safe_html(str(_l_clip))" in blk and "{_l_clip}”" not in blk
+    assert "_safe_html(str(_t_clip))" in blk and "_html.escape(" not in blk
+
+
+def test_the_new_buttons_pure_functions_never_import_streamlit():
+    src = (_ROOT / "stock_analyzer" / "analysis_verdict_line.py").read_text(encoding="utf-8")
+    assert "import streamlit" not in src
+
+
+# ─── C1b review fixes: a breached stop hides every Add; the drill-down states the exit call ───
+def _drill_down():
+    src = _app()
+    a = src.index("# Per-position drill-down")
+    return src[a:src.index("d1, d2, d3, d4 = st.columns(4)", a)]
+
+
+def _fragment(whole, blk):
+    """Parse `blk` (a slice of `whole` that begins mid-line) with its original indentation."""
+    ls = whole.rindex("\n", 0, whole.index(blk)) + 1
+    return ast.parse("if True:\n" + whole[ls:whole.index(blk) + len(blk)])
+
+
+def test_both_add_sites_pass_the_breach_to_add_button():
+    drill = _drill_down()
+    page = _analysis_page()
+    ap = page[page.index("_ap_ab = ("):page.index("_ap_c1, _ap_c2, _ap_c3")]
+    for name, blk in (("drill-down", drill), ("analysis", ap)):
+        calls = _calls_named(_fragment(_app(), blk), "add_button")
+        assert len(calls) == 1, name
+        br = _kw(calls[0], "breached")
+        assert br is not None and "breach" in ast.unparse(br), name
+    # the breach flag is the app's own stop rule, the same one the Sell button reads
+    assert "_ps_breached = buy_decision.stop_breached(" in drill
+    assert "breached=_ps_breached" in drill
+    seg = page[page.index("_ap_breached = ("):page.index("_ap_sb = (")]
+    assert "buy_decision.stop_breached(" in seg and "Gap to Stop (%)" in seg
+    assert page.count("breached=_ap_breached") == 2          # the sell button and the add button
+
+
+def test_the_analysis_add_captions_all_come_from_add_button():
+    page = _analysis_page()
+    t = page[page.index("# ── Trade actions"):page.index("with _ap_c3:", page.index("# ── Trade actions"))]
+    # no hand-written add-hidden caption is left beside the call it must match
+    assert "Grow Today isn't calling an" not in t
+    assert "Grow Today's add call for" not in t
+    assert "no add size today" not in t
+    assert t.count('st.caption(_ap_ab["caption"])') == 2     # held Hold, held Buy
+    # the held Buy shows the button only when add_button says so
+    assert 'elif _sa_holding and not _ap_ab["show"]:' in t
+    # a Hold has no button of its own: add_button words where the size is
+    assert "button=not _sa_is_hold" in t
+
+
+def test_the_drill_down_states_the_exit_call_when_a_breach_gets_no_sell_button():
+    drill = _drill_down()
+    tree = _fragment(_app(), drill)
+    calls = _calls_named(tree, "held_exit_stop_caption")
+    assert len(calls) == 1
+    # the Exit Plan's own caption, from the drill-down's held row and price
+    assert ast.unparse(calls[0]) == "_held_stop_view.held_exit_stop_caption(ps_row.to_dict(), price, _now_et())"
+    # drawn only on a breach with no sell button, BEFORE the sell caption, with the fallback line
+    i = drill.index("if _ps_breached and not _ps_sb[\"show\"]:")
+    assert i < drill.index("_render_sell_per_act_today(")
+    seg = drill[i:drill.index("_render_sell_per_act_today(")]
+    assert "held_exit_stop_caption(" in seg and "analysis_verdict_line.BREACHED_DEFAULT" in seg
+
+
+def test_the_breach_fallback_is_the_owner_confirmed_line():
+    assert avl.BREACHED_DEFAULT == "Your held stop is breached — exit per Act Today's stop rule."

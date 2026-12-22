@@ -10,7 +10,14 @@ is RELAYED from decisions the app already makes, never decided here:
 * Held, label Sell / Strong Sell: Act Today's sell state (``buy_decision.held_sell_line``): the
   name is sold today, its held stop is breached now, checked and not sold, or the check could
   not run.
+* Held, ANY label, whose held stop is breached NOW (``held_sell["state"] == "breached"``): the
+  exit, red (batch 1b C1b, BreachedHeldAddNoExitLine). A held Hold / Buy under a breached stop
+  never reads as an add call or the trend hold.
 * Withheld verdict: no line (the page's "🚫 Verdict withheld" banner is the statement there).
+
+Batch 1b C1b adds the journal buttons' pure decisions (``sell_button``, ``add_button``,
+``sell_signal_context``): a holder sell button is drawn only for a name Act Today sells, an add
+button only for a name Grow Today calls an add on. They relay; they decide nothing of their own.
 
 Pure: no streamlit, no I/O, no threshold (every value lives in the modules it relays from).
 ``decision_line`` never raises: any failure is the "No decision — the buy check couldn't run"
@@ -19,14 +26,21 @@ view, grey.
 from __future__ import annotations
 
 import logging
+import math
 
-from stock_analyzer import buy_decision
+from stock_analyzer import act_sell_cover, buy_decision, sell_trigger_prefill
 
 _SELL_LABELS = ("Sell", "Strong Sell")
 # The "Not an entry today" / "Not an add today" banners carry a reason body and a source line;
 # every other view's body points at Research-only wording ("▶ Analyze"), so Analysis drops it.
 _BANNER_BADGES = ("Not an entry today", "Not an add today")
 _BREACHED_DEFAULT = "Your held stop is breached — exit per Act Today's stop rule."
+BREACHED_DEFAULT = _BREACHED_DEFAULT   # the owner-confirmed fallback line, for a page that has no caption
+
+
+_NO_SELL_TODAY = "No sell today — Act Today doesn't sell {t}."
+_SELL_CHECK_UNREAD = "No sell decision — the sell check couldn't run."
+_LOG_THE_SALE = "Log the sale from 📒 Trade Journal."
 
 
 def _line(text, tone, body="", source=None) -> dict:
@@ -57,8 +71,8 @@ def decision_line(decision, *, view, held_sell, breach_caption) -> "dict | None"
 
     ``decision`` is ``buy_decision.decide``'s dict; ``view`` is ``buy_decision.research_view``'s
     dict for the same ticker (built by the caller from the Analysis page's own plan);
-    ``held_sell`` is ``buy_decision.held_sell_line``'s dict (read only for a held Sell / Strong
-    Sell); ``breach_caption`` is ``held_stop_view.held_exit_stop_caption``'s text for that name
+    ``held_sell`` is ``buy_decision.held_sell_line``'s dict (read for a held Sell / Strong
+    Sell, and for a breached stop on a held name of any label); ``breach_caption`` is ``held_stop_view.held_exit_stop_caption``'s text for that name
     (used for a breached stop; ``$`` escapes are dropped, the page escapes at render).
     ``tone`` is green / amber / grey / red. ``body`` / ``source`` are set only when the view is
     the "Not an entry today" / "Not an add today" banner (its reason and source line). None for
@@ -72,15 +86,136 @@ def decision_line(decision, *, view, held_sell, breach_caption) -> "dict | None"
             return _crash_line()
         title = view["title"]
         tone = view["tone"]
-        if (decision.get("held") is True and decision.get("label") in _SELL_LABELS
+        if (decision.get("held") is True
                 and decision.get("decide_crashed") is not True
                 and decision.get("unpriced") is not True
                 and decision.get("holdings_unknown") is not True):
-            return _held_sell_line(
-                held_sell if isinstance(held_sell, dict) else {}, view, breach_caption)
+            hs = held_sell if isinstance(held_sell, dict) else {}
+            if decision.get("label") in _SELL_LABELS:
+                return _held_sell_line(hs, view, breach_caption)
+            # C1b step 12: a held Hold / Buy under a breached stop states the exit too (the
+            # sold state keeps the view's own Act Today line; every other state is the view).
+            if hs.get("state") == "breached":
+                return _held_sell_line(hs, view, breach_caption)
         if view.get("badge") in _BANNER_BADGES:
             return _line(title, tone, view.get("body"), view.get("source"))
         return _line(title, tone)
     except Exception:
         logging.getLogger(__name__).exception("analysis_verdict_line.decision_line crashed")
         return _crash_line()
+
+
+# ───────────────────── the journal buttons (batch 1b C1b) ──────────────────────────────
+def _positive(v):
+    """A finite positive non-bool number, else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return v if math.isfinite(v) and v > 0 else None
+
+
+def sell_button(ticker, cover, *, held_shares=None, breached=False) -> dict:
+    """``{"show", "shares", "caption"}``: whether a HELD name's "📒 Sell per Act Today" button is
+    drawn. ``cover`` is app.py ``_verified_act_today_sell_cover()`` (``{TICKER: {"exit",
+    "shares"}}``; None = couldn't check). The button is Act Today's own call and nothing else:
+
+    * the ticker is in ``cover`` -> show; ``shares`` is the cover's whole-share count, else the
+      whole holding (``held_shares``) when the entry is a full exit, else None (the owner types
+      it). ``caption`` None.
+    * not in ``cover`` -> no button; "No sell today — Act Today doesn't sell T."
+    * ``cover`` None (or not a dict) -> no button; "No sell decision — the sell check couldn't
+      run."
+    * ``breached`` True (the held stop is breached NOW, ``buy_decision.stop_breached``) and no
+      button -> the caption is only "Log the sale from 📒 Trade Journal." (owner Q3 2026-12-21: no
+      button unless Act Today sells; the page's exit line / ⛔ caption is the call).
+
+    Never raises (a bad input is the "couldn't run" caption)."""
+    try:
+        t = str(ticker).strip().upper()
+        if not t or ticker is None:
+            raise ValueError("no ticker")
+        unread = _SELL_CHECK_UNREAD
+        no_sell = _NO_SELL_TODAY.format(t=t)
+        if breached is True:
+            unread = no_sell = _LOG_THE_SALE
+        if not isinstance(cover, dict):
+            return {"show": False, "shares": None, "caption": unread}
+        if t not in cover:
+            return {"show": False, "shares": None, "caption": no_sell}
+        entry = cover[t] if isinstance(cover[t], dict) else {}
+        shares = act_sell_cover.valid_shares(entry.get("shares"))
+        if shares is None and entry.get("exit") is True:
+            shares = _positive(held_shares)
+        return {"show": True, "shares": shares, "caption": None}
+    except Exception:
+        return {"show": False, "shares": None,
+                "caption": _LOG_THE_SALE if breached is True else _SELL_CHECK_UNREAD}
+
+
+def sell_signal_context(ticker, today_et, reduce_calls, reduce_fresh) -> str:
+    """The ``signal_context`` a "Sell per Act Today" button stages: the app's own reduce call
+    on the name (``sell_trigger_prefill.default_for_sell``, the text the Trade Journal itself
+    pre-fills for a SELL dated today), else the Brief-trim label Act Today's trim button writes.
+    Never raises."""
+    try:
+        hit = sell_trigger_prefill.default_for_sell(
+            ticker, today_et, today_et, reduce_calls, reduce_fresh)
+        return hit or sell_trigger_prefill.BRIEF_TRIM_LABEL
+    except Exception:
+        return sell_trigger_prefill.BRIEF_TRIM_LABEL
+
+
+def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button=True) -> dict:
+    """``{"show", "shares", "caption"}``: whether a HELD name's "📒 Add" button is drawn.
+    ``held_add`` is ``sizing_path.held_add_verdict``'s dict (Grow Today's add call for the name;
+    ``buy_decision.held_add_for`` builds it); ``act_sold`` whether Act Today sells the name today
+    (True / False; anything else = the sell check couldn't run, which hides the button).
+    Checked in this order, the first that applies wins; each hidden button's ``caption`` says why,
+    in the "📒 Add button hidden — ..." wording 📈 Analysis uses:
+
+    * ``breached`` True (the held stop is breached NOW, ``buy_decision.stop_breached``): hidden,
+      "the stop is breached", the same call ``research_view`` makes ("No add today — the stop is
+      breached"). Protect capital first: no add beside a breached stop, whatever Grow Today says.
+    * ``act_sold`` True: hidden, Act Today sells the name today; not False: hidden, the sell check
+      couldn't run.
+    * state "paused" / "not_called" / anything else: hidden (not calling / isn't available).
+    * state "add": shown only when the add has a size and ``button`` is True. ``sized`` None reads
+      the size off the verdict's own Grow Today item (whole shares: ``shares``), the drill-down's
+      case; a bool is the caller's own sizing (📈 Analysis's plan: ``bool(ps)``), and ``shares``
+      is still the verdict's. No size: "no add size today"; ``button`` False (a Hold's Trade Plan
+      has no button of its own): "the size is on its Grow Today card on Home".
+
+    Never raises."""
+    try:
+        t = str(ticker).strip().upper()
+        if ticker is None or not t:
+            raise ValueError("no ticker")
+
+        def _hidden(why):
+            return {"show": False, "shares": None, "caption": f"📒 Add button hidden — {why}"}
+
+        if breached is True:
+            return _hidden("the stop is breached.")
+        if act_sold is True:
+            return _hidden(f"Act Today sells {t} today.")
+        if act_sold is not False:
+            return _hidden("today's Act Today sell check couldn't run.")
+        state = held_add.get("state") if isinstance(held_add, dict) else None
+        if state == "add":
+            item = held_add.get("item")
+            sizing = item.get("sizing") if isinstance(item, dict) else None
+            shares = (act_sell_cover.valid_shares(sizing.get("shares"))
+                      if isinstance(sizing, dict) else None)
+            if not button:
+                return _hidden("the size is on its 🏠 Grow Today card on Home.")
+            if sized is None:
+                if shares is None:
+                    return _hidden(f"Grow Today has no add size for {t} today.")
+            elif sized is not True:
+                return _hidden("no add size today (see above).")
+            return {"show": True, "shares": shares, "caption": None}
+        if state in ("paused", "not_called"):
+            return _hidden(f"Grow Today isn't calling an add on {t} today.")
+        return _hidden(f"Grow Today's add call for {t} isn't available.")
+    except Exception:
+        return {"show": False, "shares": None,
+                "caption": "📒 Add button hidden — Grow Today's add call isn't available."}

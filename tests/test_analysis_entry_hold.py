@@ -355,11 +355,13 @@ def test_export_trade_line_is_gated_and_says_why():
     assert '_ap_entry["entry_checked"] and not _ap_entry["offer_size"]' in exp
 
 
-def test_hold_verdict_add_prefill_reads_the_gated_size():
+def test_hold_verdict_draws_no_buy_prefill_and_sizes_nowhere_locally():
     src = _analysis_src()
     hold = src[src.index("elif _sa_is_hold:\n                    # Hold — surface both sides"):]
     hold = hold[:hold.index("# Buy signal")]
-    assert 'shares=(ps["shares"] if ps else None)' in hold
+    # Batch 1b C1b: the Hold branch draws no BUY button (the not-held Hold "📒 Add" became a
+    # caption; a held Hold's add is Grow Today's call, shown above), so no share pre-fill here
+    assert 'suggested_action="BUY"' not in hold
     # ps comes only from _an_sizing, never from a local position_sizing() call
     assert "position_sizing(" not in hold
     detailed = src[src.index('st.subheader("Detailed Analysis")'):src.index("# Analysis summary")]

@@ -550,10 +550,14 @@ def test_app_no_longer_runs_the_five_steps_itself():
 def test_buy_decision_holds_each_of_the_five_steps_once_in_order():
     src = _BD_PATH.read_text(encoding="utf-8")
     steps = ("_entry_elig.analysis_entry_decision(", "_sizing_path.analysis_holdings_unknown(",
-             "_sizing_path.held_add_verdict(", "journal_read.analysis_sold_today(",
+             "verdict = held_add_for(", "journal_read.analysis_sold_today(",
              "analysis_fit_hold.apply(")
     pos = [src.index(s) for s in steps]
     assert pos == sorted(pos)
+    # batch 1b C1b: the verdict read itself lives in `held_add_for` (the drill-down's Add button
+    # reads the same one); `decide` is its only caller in this module
+    assert src.count("_sizing_path.held_add_verdict(") == 1
+    assert src.count("held_add_for(") == 2      # the def and decide's one call
     assert src.count("_sizing_path.analysis_offer_held_add(") == 1
     assert src.count("analysis_fit_hold.apply(") == 1
 
@@ -1147,14 +1151,38 @@ def test_breached_stop_comes_before_every_add_state_and_the_budget(grow):
         assert v["title"] == "No add today — the stop is breached"
 
 
-def test_breached_stop_comes_after_act_sell_reduce_and_trend_held():
+def test_breached_stop_comes_after_act_sell_and_reduce_but_before_the_trend_hold():
     d = _decide(book=_held_book())
     assert _rv(d, sells={TICKER}, stop_breached=True)["badge"] == "Act Today sells"
     assert _rv(d, reduce=True, stop_breached=True)["title"] == (
         f"No add today — {TICKER} has an open Reduce/Exit call.")
-    t = _rv(_decide(book=_held_book(), run=_run(trend=HOLD_S)), trend_state=HOLD_S,
-            stop_breached=True)
-    assert t["badge"] == "Not an add today"
+    # Batch 1b C1b (BreachedHeldAddNoExitLine): a breached stop is stated before the trend hold,
+    # so a trend-held held name with a breached stop never reads as only "held by the trend"
+    th = _decide(book=_held_book(), run=_run(trend=HOLD_S))
+    assert th.get("trend_held") is True
+    t = _rv(th, trend_state=HOLD_S, stop_breached=True)
+    assert (t["badge"], t["title"]) == ("No add today", "No add today — the stop is breached")
+    assert t["tone"] == "amber"
+    # not breached: the trend hold still reads
+    assert _rv(th, trend_state=HOLD_S, stop_breached=False)["badge"] == "Not an add today"
+    # and the Reduce/Exit check stays first, even on a trend-held breached name
+    assert _rv(th, trend_state=HOLD_S, reduce=True, stop_breached=True)["title"] == (
+        f"No add today — {TICKER} has an open Reduce/Exit call.")
+
+
+@pytest.mark.parametrize("label", ["Hold", "Buy", "Strong Buy"])
+@pytest.mark.parametrize("trend", [CLEAR_S, HOLD_S])
+@pytest.mark.parametrize("breached", [True, False, None])
+def test_held_label_x_breached_x_trend_held(label, trend, breached):
+    d = _decide(bundle=_bundle(label), book=_held_book(), run=_run(trend=trend))
+    v = _rv(d, trend_state=trend, stop_breached=breached)
+    if breached is True:
+        assert v["title"] == "No add today — the stop is breached"
+    elif d.get("trend_held") is True:
+        assert v["badge"] == "Not an add today"
+    else:
+        assert v["title"] != "No add today — the stop is breached"
+        assert v["badge"] in ("Add today", "Add paused", "No add today", "No add decision")
 
 
 def test_breached_stop_is_only_read_on_a_held_name():
