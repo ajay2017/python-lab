@@ -85,7 +85,10 @@ def _weak_large_df():
 def test_sell_signal_trigger_names_when_you_can_act(monkeypatch, now, phrase):
     monkeypatch.setattr(market_time, "now_et", lambda: now)
     card = find_item(db_mod._act_today(_sell_df(), [], [], [], [], _TODAY), "AAA")
-    assert card["trigger"] == f"Confirm {phrase}; if price is also below stop, exit fully."
+    # re-pinned (SellSignalEitherOr): the Sell is a sized trim and the trigger is the sell timing,
+    # read from the build's clock (here the patched `market_time.now_et`)
+    assert card["trigger"] == (f"Sell {phrase}. The rest stays under its held stop: a close below "
+                               "it is a full exit at the next open.")
 
 
 @pytest.mark.parametrize("now,phrase", [

@@ -49,10 +49,13 @@ _STOP_KIND = "stop_breach"
 # The Act kinds that can own a name beside a conditional stop, and their owner_kind inputs.
 _EXIT_KIND = "deterioration_exit"
 _SELL_KIND = "sell_signal"
+# SellSignalEitherOr: a Strong Sell before earnings is a full exit built from the Sell signal, so
+# it holds the `_SELL_KIND` slot of `owner_kind` (it never shares a name with a deterioration EXIT).
+_SELL_EXIT_KIND = "sell_signal_exit"
 _TRIM_KIND = "deterioration_trim"
-_OWNER_KINDS = (_EXIT_KIND, _SELL_KIND, _TRIM_KIND)
+_OWNER_KINDS = (_EXIT_KIND, _SELL_KIND, _SELL_EXIT_KIND, _TRIM_KIND)
 # Cards that Log-this-sell offers a share count for (app.py, unchanged by this module).
-_LOGGABLE_KINDS = (_STOP_KIND, _EXIT_KIND)
+_LOGGABLE_KINDS = (_STOP_KIND, _EXIT_KIND, _SELL_EXIT_KIND)
 
 _RIDER_LEAD = ("Stop: the price went below the stop today but not at a completed close; "
                "for any shares you keep, ")
@@ -150,7 +153,7 @@ def _pick_owner(items, ticker):
     for it in items:
         if (isinstance(it, dict) and it.get("kind") in _OWNER_KINDS
                 and _norm(it.get("ticker")) == ticker):
-            by_kind.setdefault(it["kind"], it)
+            by_kind.setdefault(_SELL_KIND if it["kind"] == _SELL_EXIT_KIND else it["kind"], it)
     tier = "EXIT" if _EXIT_KIND in by_kind else "TRIM" if _TRIM_KIND in by_kind else None
     kind = sell_card_owner.owner_kind(
         breached=True, sell_signal=_SELL_KIND in by_kind, det_tier=tier,
@@ -219,6 +222,11 @@ def mover_badge(item) -> str:
         if not isinstance(item, dict):
             return "act"
         if is_conditional(item):
+            return "act"
+        # a MAYBE-state report-day card ("if it hasn't reported yet, ...") sells nothing definite,
+        # whatever its label says (a conditional Strong Sell exit reads "SELL —")
+        from stock_analyzer import report_window
+        if report_window.is_conditional_trim(item):
             return "act"
         a = str(item.get("action", ""))
         if "SELL" in a or "Stop" in a:

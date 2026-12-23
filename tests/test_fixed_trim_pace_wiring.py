@@ -215,7 +215,10 @@ def test_the_fold_floor_is_netted_against_sales_since_the_peak():
 def test_a_covered_fold_floor_drops_to_the_next_candidate():
     res = _fold_brief(_sells(("AAA", 10.0, _EARLY)))
     act = next(i for i in res["act_today"] if i.get("kind") == "sell_signal")
-    assert act["min_trim"]["reason_key"] == "lock"      # the floor is covered, the lock trim stands
+    # re-pinned (SellSignalEitherOr): the Sell card is a sized 25% trim of its own now (5 of 20), and
+    # the profit-lock trim that stands once the floor is covered is the same 25% of the book count,
+    # so nothing is larger and nothing folds in: the card sells the same 5 shares
+    assert act["trim_shares"] == 5 and "min_trim" not in act
 
 
 # -- profit-lock ----------------------------------------------------------------------------------
@@ -458,11 +461,13 @@ def test_cron_runner_passes_the_settled_set_the_rest_map_and_the_note():
 
 def test_the_schema_is_78_with_the_c2_reason_first():
     line = next(ln for ln in _APP.splitlines() if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith(
-        "_SYNTH_SCHEMA_VER = 78  # bumped: FixedPct C2, fixed trims count sales since the last high")
+    # 78 -> 79 by SellSignalEitherOr: its reason is first, FixedPct C2's is now the "was 78:" link
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 79  # bumped: SellSignalEitherOr: ")
+    assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line
     assert "; was 77: A4 C3b-1: " in line
-    reason = line.split("# bumped: ")[1].split("; was 77:")[0]
+    reason = line.split("# bumped: ")[1].split("; was 78:")[0]   # SellSignalEitherOr's, first
     assert ";" not in reason
+    assert ";" not in line.split("; was 78: ")[1].split("; was 77:")[0]   # FixedPct C2's link
 
 
 def test_the_memo_signature_carries_the_pace_term_beside_the_risk_off_ones():

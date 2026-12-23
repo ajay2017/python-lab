@@ -284,31 +284,29 @@ def test_conditional_card_text_is_the_fmt_action_sentence_as_a_condition():
         "if it already has, this trim no longer applies.")
 
 
-def test_exit_card_per_state():
+def test_a_sell_name_is_act_today_in_every_report_state():
+    # re-pinned (SellSignalEitherOr): the Playbook no longer words a sale of its own for a Sell
+    # name ("Sell all N shares" per state): every state, reported ones included, returns ACT_TODAY
+    # with no detail, and the row relays the 🏠 Act Today call (`sell_signal_trim.playbook_relay`)
     df = _book(signal="Sell")
-    when, now = CLOCKS[rw.OPEN]
-    assert "**Sell all 100 shares before today's close.**" in _playbook(_held(when), now, df)["detail"]
-    when, now = CLOCKS[rw.MAYBE]
-    d = _playbook(_held(when), now, df)["detail"]
-    assert ("**If it hasn't reported yet, sell all 100 shares before the report; "
-            "if it already has, this sale no longer applies.** " + rw.SELL_SIGNAL_STANDS) in d
-    for st in PAST:
+    for st in (rw.OPEN, rw.MAYBE, *PAST):
         when, now = CLOCKS[st]
         p = _playbook(_held(when), now, df)
-        assert p["action"] == "MONITOR" and "Sell all" not in p["detail"]
-        assert p["detail"].endswith(rw.SELL_SIGNAL_STANDS) and not _has_count(p["detail"].split(". ")[0])
+        assert p["action"] == "ACT_TODAY" and p["priority"] == "HIGH" and p["detail"] == "", st
+        assert p["report_window"] == st                    # the state still rides on the row
     legacy = _playbook(_held("amc"), None, df)
-    assert "**Sell all 100 shares before the report.**" in legacy["detail"]
+    assert legacy["action"] == "ACT_TODAY" and legacy["detail"] == ""
 
 
-def test_weak_fundamentals_trim_sentence_per_state():
+def test_the_weak_fundamentals_reduce_is_gone_in_every_state():
+    # re-pinned (SellSignalEitherOr): the Sell-zone REDUCE (a "trim N shares" sentence per report
+    # state) is deleted; a low score under a non-Sell signal gets no pre-earnings trim from the Playbook
     df = _book(weight=6.0, n=8)
     df.loc[0, "Score"] = 30.0
-    for st, expect in ((rw.OPEN, "before today's close."), (rw.MAYBE, "If it hasn't reported yet, ")):
+    for st in (rw.OPEN, rw.MAYBE):
         when, now = CLOCKS[st]
         p = _playbook(_held(when), now, df)
-        assert p["action"] == "REDUCE", p["detail"]
-        assert expect in p["detail"]
+        assert p["action"] != "REDUCE", p["detail"]
     when, now = CLOCKS[rw.OUT]
     assert _playbook(_held(when), now, df)["action"] == "MONITOR"
 
@@ -323,9 +321,11 @@ def test_stop_unavailable_monitor_uses_the_open_deadline():
 
 
 def test_a_sell_signal_never_reads_as_resolved_in_the_reported_card():
+    # re-pinned (SellSignalEitherOr): a reported Sell name is ACT_TODAY (relays the Act Today call),
+    # never the MONITOR "no longer applies" card, so it cannot read as resolved
     when, now = CLOCKS[rw.OUT]
     p = _playbook(_held(when), now, _book(signal="Strong Sell"))
-    assert rw.SELL_SIGNAL_STANDS in p["detail"]
+    assert p["action"] == "ACT_TODAY" and rw.NO_LONGER_APPLIES not in p["detail"]
     assert rw.SELL_SIGNAL_STANDS not in _playbook(_held(when), now)["detail"]
 
 
@@ -420,8 +420,10 @@ def test_an_omitted_day0_name_reads_as_outside_earnings_week_on_the_signals_basi
 def test_the_nav_badge_counts_only_names_that_still_have_a_call(state, count):
     when, now = CLOCKS[state]
     assert earnings_posture_alert_count([_playbook(_held(when), now)], False) == count
+    # re-pinned (SellSignalEitherOr): a Sell name still has today's Act Today call after its report
+    # (ACT_TODAY in every state), so the badge counts it in OUT / CLOSED too
     assert earnings_posture_alert_count(
-        [_playbook(_held(when), now, _book(signal="Sell"))], False) == count
+        [_playbook(_held(when), now, _book(signal="Sell"))], False) == 1
 
 
 # --- the Act Today fold and the card text carry the condition -------------------------------------
@@ -863,8 +865,10 @@ def test_synth_schema_version_is_bumped_for_report_day_ahead():
     # is now "was 72:", C2a's "was 71:", batch 1d's "was 70:"
     # 76 -> 77 by A4 C3b-1; FixedPctTrimRepeatsAfterLog C1's entry is now "was 76:"
     # 77 -> 78 by FixedPct C2; A4 C3b-1's entry is now "was 77:"
-    assert m and int(m.group(1)) == 78
-    assert m.group(2) == "FixedPct C2, fixed trims count sales since the last high"
+    assert m and int(m.group(1)) == 79
+    # 78 -> 79 by SellSignalEitherOr: its reason is first; FixedPct C2's entry is now "was 78:"
+    assert m.group(2) == "SellSignalEitherOr"
+    assert "was 78: FixedPct C2, fixed trims count sales since the last high" in src
     assert "was 77: A4 C3b-1: " in src
     assert "was 76: FixedPctTrimRepeatsAfterLog C1: " in src
     assert "was 75: A4 C2: " in src

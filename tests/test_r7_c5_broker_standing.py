@@ -441,7 +441,10 @@ def test_risk_analysis_carries_no_broker_line_since_the_card_has_no_size():
 
 def test_catalyst_reduce_passes_has_size_and_exit_takes_the_full_exit_wording():
     block = _slice("def _render_holdings_earnings(", '\nif page == "🏠 Home":')
-    assert re.search(r"standing_line\(\s*_pb_bq_map, _pb\[\"ticker\"\], has_size=True\)", block)
+    # SellSignalEitherOr: an ACT_TODAY row (a relayed Sell card) shares the call with no size of its
+    # own, so has_size is True only for a REDUCE
+    assert re.search(
+        r"standing_line\(\s*_pb_bq_map, _pb\[\"ticker\"\], has_size=\(_action == \"REDUCE\"\)\)", block)
     assert re.search(
         r"broker_qty_check\.card_line\(\s*broker_qty_check\.entry_for\(_pb_bq_map, _pb\[\"ticker\"\]\),"
         r"\s*_pb\[\"ticker\"\], \"deterioration_exit\", has_size=True\)", block)

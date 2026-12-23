@@ -554,7 +554,8 @@ def test_reduce_call_outranks_concentration_cap():
 
 
 def test_exit_kinds_render_exit():
-    for kind in ("stop_breach", "sell_signal", "deterioration_exit"):
+    # SellSignalEitherOr: a Sell signal is a sized trim (below); a Strong Sell before earnings exits
+    for kind in ("stop_breach", "sell_signal_exit", "deterioration_exit"):
         badge = summary_view.position_status_badge(
             reduce_call={"_source": "act", "kind": kind},
             weight_pct=1.0, single_name_ceiling=SINGLE_NAME_CEILING,
@@ -563,7 +564,7 @@ def test_exit_kinds_render_exit():
 
 
 def test_trim_kinds_render_trim():
-    for kind in ("deterioration_trim", "risk", "risk_off_derisk"):
+    for kind in ("deterioration_trim", "sell_signal", "risk", "risk_off_derisk"):
         badge = summary_view.position_status_badge(
             reduce_call={"_source": "act", "kind": kind},
             weight_pct=1.0, single_name_ceiling=SINGLE_NAME_CEILING,

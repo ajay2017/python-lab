@@ -293,7 +293,8 @@ def test_catalyst_hold_or_add_never_reads_as_a_reason_to_add():
 
 def test_label_mapping_is_the_known_playbook_actions():
     assert asm.CATALYST_ACTION_LABELS == {"EXIT": "Exit", "REDUCE": "Reduce", "MONITOR": "Watch",
-                                          "HOLD": "Hold", "HOLD_OR_ADD": "Hold or add"}
+                                          "HOLD": "Hold", "HOLD_OR_ADD": "Hold or add",
+                                          "ACT_TODAY": "Act Today"}
 
 
 @pytest.mark.parametrize("sells", [None, set(), {"OTHER"}])
@@ -570,9 +571,10 @@ def test_catalyst_header_label_never_prints_an_underscore():
 
 
 def test_catalyst_header_label_covers_every_action_earnings_advisor_emits():
-    # earnings_advisor's documented action set (its docstring: EXIT | REDUCE |
-    # MONITOR | HOLD | HOLD_OR_ADD) is fully mapped, so no header falls back.
-    assert set(asm.CATALYST_ACTION_LABELS) == {"EXIT", "REDUCE", "MONITOR", "HOLD", "HOLD_OR_ADD"}
+    # earnings_advisor's documented action set (its docstring: ACT_TODAY | REDUCE |
+    # MONITOR | HOLD | HOLD_OR_ADD; EXIT is still a mapped label) is fully mapped, so no header falls back.
+    assert set(asm.CATALYST_ACTION_LABELS) == {"EXIT", "REDUCE", "MONITOR", "HOLD", "HOLD_OR_ADD",
+                                               "ACT_TODAY"}
 
 
 # ── EWSiblings (25): 📡 Signals' no-alerts line beside an Act Today sell ─────

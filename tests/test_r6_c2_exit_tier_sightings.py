@@ -863,7 +863,7 @@ def test_synth_schema_ver_is_bumped_for_the_new_brief_key():
     m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)\s+# bumped: ([^;]*)", app_src)
     # R7 C1 bumped 62 -> 63, B1 C2 63 -> 64, B1 C3a 64 -> 65, B2 C1 65 -> 66, B2 C2 66 -> 67, #25 67 -> 68 and ReportDayAhead 68 -> 69 and batch 1d 69 -> 70 and ClusterWeightUncapped C2a 70 -> 71 and ClusterWeightUncapped C4b 71 -> 72 and RiskOffRepeatsAfterLog C1 72 -> 73 and RiskOffCompoundsAcrossSessions C2 73 -> 74 and A4 C2 74 -> 75 and FixedPctTrimRepeatsAfterLog C1 75 -> 76 and A4 C3b-1 76 -> 77;
     # the R6 C2 reason stays in the line's history under "was 62:"
-    assert m and int(m.group(1)) == 78
+    assert m and int(m.group(1)) == 79
     line = app_src[m.start():app_src.index("\n", m.start())]
     assert "#25" in line and "A4 C3b-1" in line and "FixedPctTrimRepeatsAfterLog C1" in line and "A4 C2" in line and "RiskOffCompoundsAcrossSessions C2" in line and "RiskOffRepeatsAfterLog C1" in line and "ClusterWeightUncapped C4b" in line and "ClusterWeightUncapped C2a" in line and "batch 1d" in line and "B2 C2" in line and "B2 C1" in line and "B1 C3a" in line
     assert "B1 C2" in line and "R7 C1" in line

@@ -30,7 +30,7 @@ from stock_analyzer.constants import (
 # way an actual reduce card does (user-confirmed Q4: shows alongside other
 # cards on the same ticker, never merges/suppresses).
 _ACT_KINDS = frozenset({
-    "stop_breach", "sell_signal", "risk", "risk_off_derisk",
+    "stop_breach", "sell_signal", "sell_signal_exit", "risk", "risk_off_derisk",
     "deterioration_exit", "deterioration_trim", "premortem_triggered",
 })
 # review `action.type`s that are genuine trades (free/raise capital, reduce risk).
@@ -43,8 +43,8 @@ _ACT_REVIEW_TYPES = frozenset({"TRIM_AND_TIGHTEN", "TRIM_TO_TARGET", "PROTECTIVE
 # headline folds into it. Reduce cards from BOTH streams count (act-origin
 # stop/sell/risk/deterioration + review-origin trim variants).
 _REDUCE_ACT_KINDS = frozenset(
-    {"stop_breach", "sell_signal", "risk", "deterioration_exit", "deterioration_trim",
-     "risk_off_derisk"}
+    {"stop_breach", "sell_signal", "sell_signal_exit", "risk", "deterioration_exit",
+     "deterioration_trim", "risk_off_derisk"}
 )
 
 # ── Severity split WITHIN the reduce set — the single source of truth ──────────
@@ -53,7 +53,9 @@ _REDUCE_ACT_KINDS = frozenset(
 # import these rather than re-declaring a parallel copy: TRIM is DERIVED as the
 # remainder, so a kind added to _REDUCE_ACT_KINDS lands in TRIM automatically
 # instead of silently falling through to WATCH in each copy.
-EXIT_KINDS = frozenset({"stop_breach", "sell_signal", "deterioration_exit"})
+# SellSignalEitherOr: the Sell signal is a sized TRIM ("sell_signal", in TRIM_KINDS); only a Strong
+# Sell inside the earnings window is an exit ("sell_signal_exit").
+EXIT_KINDS = frozenset({"stop_breach", "deterioration_exit", "sell_signal_exit"})
 TRIM_KINDS = _REDUCE_ACT_KINDS - EXIT_KINDS
 
 
@@ -293,7 +295,7 @@ def bucket_act_by_type(act_items: list[dict] | None) -> dict:
     _REDUCE_ACT_KINDS, and _ACT_REVIEW_TYPES) — no parallel copy lives here, so
     a kind added to the canon cannot silently become WATCH.
 
-    EXIT kinds : EXIT_KINDS  (stop_breach, sell_signal, deterioration_exit)
+    EXIT kinds : EXIT_KINDS  (stop_breach, deterioration_exit, sell_signal_exit)
     TRIM kinds : TRIM_KINDS  (the rest of _REDUCE_ACT_KINDS) + _ACT_REVIEW_TYPES
     WATCH      : premortem_triggered, critical_news, and anything else that
                  landed in the act bucket but is not a reduce directive
@@ -408,6 +410,7 @@ def _card_label(item: dict, source: str) -> str:
         suffix = (
             # B1: the stop is not a sale today (the card still pauses an add)
             "stop — watch the close" if conditional_exit.is_conditional(item)
+            else "Sell before earnings" if kind == "sell_signal_exit"
             else "EXIT" if kind in EXIT_KINDS
             else "TRIM" if kind in TRIM_KINDS
             else "critical news" if kind == "critical_news"

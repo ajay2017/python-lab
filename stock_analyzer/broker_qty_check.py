@@ -59,7 +59,7 @@ from stock_analyzer.trim_sizing import fmt_shares
 
 # Act kinds that sell the WHOLE position, and the partial ones. Asserted equal to
 # `act_sell_cover`'s membership in a test, so a new Act kind can't drift past this module.
-FULL_EXIT_KINDS = frozenset({"stop_breach", "deterioration_exit"})
+FULL_EXIT_KINDS = frozenset({"stop_breach", "deterioration_exit", "sell_signal_exit"})
 PARTIAL_KINDS = frozenset({"deterioration_trim", "risk_off_derisk", "sell_signal"})
 
 CASE_RH_MORE = "rh_more"
@@ -246,7 +246,7 @@ def _positive(v) -> bool:
 def item_has_size(item) -> bool:
     """True when an Act card prints a share count of its own (so `card_line` may say
     "this size is from your journal's N shares"): a full-exit card always does (its count
-    is the whole position); a `sell_signal` only with a `min_trim`; a `deterioration_trim`
+    is the whole position); a `sell_signal` with its own `trim_shares` or a `min_trim`; a `deterioration_trim`
     with its own `trim_shares` or a folded `min_trim`; a `risk_off_derisk` with
     `trim_shares`. Anything else, or a non-dict, is False (the neutral wording)."""
     try:
@@ -260,7 +260,9 @@ def item_has_size(item) -> bool:
         mt = item.get("min_trim")
         folded = isinstance(mt, dict) and _positive(mt.get("trim_shares"))
         if kind == "sell_signal":
-            return folded
+            # SellSignalEitherOr: a sized trim prints its own count (a conditional-only card
+            # carries trim_shares 0, so it prints none)
+            return _positive(item.get("trim_shares")) or folded
         if kind == "deterioration_trim":
             return _positive(item.get("trim_shares")) or folded
         if kind == "risk_off_derisk":

@@ -1010,7 +1010,7 @@ def catalyst_watch_mini_state(
 
 
 def earnings_posture_alert_count(playbook: list[dict] | None, check_failed: bool) -> int | None:
-    """Count of EXIT/REDUCE Pre-Earnings Playbook items, or None if the
+    """Count of EXIT/REDUCE/ACT_TODAY Pre-Earnings Playbook items, or None if the
     lookup that would have built `playbook` failed.
 
     Publishing `None` on failure (instead of the fabricated `0` a genuine
@@ -1022,7 +1022,8 @@ def earnings_posture_alert_count(playbook: list[dict] | None, check_failed: bool
     """
     if check_failed:
         return None
-    return sum(1 for p in (playbook or []) if p.get("action") in ("EXIT", "REDUCE"))
+    # ACT_TODAY (SellSignalEitherOr): a Sell name the Playbook relays to 🏠 Act Today still lights the badge
+    return sum(1 for p in (playbook or []) if p.get("action") in ("EXIT", "REDUCE", "ACT_TODAY"))
 
 
 def catalyst_watch_nav_badge(

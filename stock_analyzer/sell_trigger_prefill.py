@@ -46,6 +46,7 @@ _TEXT_BY_KIND = {
     "deterioration_trim": "Sell trigger: deterioration TRIM",
     "risk_off_derisk":    "Sell trigger: risk-off trim",
     "sell_signal":        "Sell signal (composite)",
+    "sell_signal_exit":   "Sell signal before earnings",
 }
 # An Act `risk` card is deliberately NOT mapped: its ticker is an attribution, not a sale
 # of that name (a sector Hard Cap card names the sector's largest holding, which the trim

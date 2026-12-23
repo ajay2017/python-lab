@@ -227,7 +227,7 @@ def test_engine_exit_and_risk_off_shares_fields():
     with patch_all(det, ro):
         result = hae.compute_protective_alerts(D(2026, 7, 27), ctx=ctx)
     by = {a["kind"]: a for a in result["alerts"]}
-    assert by["deterioration_exit"]["shares"] is None
+    assert by["deterioration_exit"]["shares"] == 10     # SellSignalEitherOr A4: the exact count ("Sell all 10 shares")
     assert by["risk_off_derisk"]["shares"] == 3
 
 

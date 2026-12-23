@@ -538,7 +538,8 @@ def test_home_renders_the_warning_from_the_brief_key_without_a_constants_compari
     i = _APP.index("_sc_items = sell_check_notice.items(_daily_brief)")
     # 6000: sell-cards Batch 3 (2026-11-29) added the Robinhood-only header / box branches
     # between the risk-off header and the calm box; the order checked below is unchanged.
-    block = _APP[i:i + 6000]
+    # 7000: SellSignalEitherOr added the Sell-signal caption loop to the same stretch
+    block = _APP[i:i + 7000]
     # The header never says "you're set" on an unchecked day ...
     j_label = block.index('''_act_label  = "⚠️ Act Today — " + _sc_short''')
     j_set = block.index('''_act_label  = "✅ Act Today — you're set"''')

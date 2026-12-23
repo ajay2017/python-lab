@@ -575,7 +575,9 @@ def _fn_src(name):
 def test_app_schema_version_is_78_keeps_the_c2_and_c1_reasons():
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 78  # bumped: FixedPct C2, fixed trims count sales since the last high")   # 77 -> 78 by FixedPct C2
+    # 78 -> 79 by SellSignalEitherOr: its reason is first, FixedPct C2's is now the "was 78:" link
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 79  # bumped: SellSignalEitherOr: ")
+    assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line
     assert "; was 77: A4 C3b-1: " in line
     assert "; was 76: FixedPctTrimRepeatsAfterLog C1: " in line
     assert "; was 75: A4 C2: " in line
@@ -918,7 +920,9 @@ def test_the_summary_banner_is_a_plain_warning_and_the_73_and_74_reasons_have_no
     assert "st.warning(" in seg and "unsafe_allow_html" not in seg
     line = next(ln for ln in _APP_SRC.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    c2p_reason = line.split("# bumped: ")[1].split("; was 77:")[0]
+    ss_reason = line.split("# bumped: ")[1].split("; was 78:")[0]
+    assert ";" not in ss_reason                                   # the 79 reason (SellSignalEitherOr)
+    c2p_reason = line.split("; was 78: ")[1].split("; was 77:")[0]
     assert ";" not in c2p_reason                                  # the 78 reason (FixedPct C2)
     conc_reason = line.split("; was 77: ")[1].split("; was 76:")[0]
     assert ";" not in conc_reason                                 # the 77 reason (A4 C3b-1)

@@ -52,6 +52,7 @@ BROKER_ONLY_KIND = "broker_only"
 _BOX_LABEL = {
     "stop_breach": "STOP BREACHED",
     "deterioration_exit": "EXIT",
+    "sell_signal_exit": "SELL BEFORE EARNINGS",
     "risk_off_derisk": "RISK-OFF TRIM",
 }
 _TRIM_LABEL = "TRIM"

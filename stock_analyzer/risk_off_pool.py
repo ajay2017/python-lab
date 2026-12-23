@@ -45,9 +45,10 @@ from __future__ import annotations
 from stock_analyzer import act_sell_cover, conditional_exit
 from stock_analyzer.decision_bucket import _ticker
 
-# Item kinds that sell the whole position. Deliberately NOT `sell_signal`: a Sell is a
-# "reduce or exit" call with no guaranteed size, so a risk-off trim may sit beside it.
-_FULL_EXIT_KINDS = frozenset({"stop_breach", "deterioration_exit"})
+# Item kinds that sell the whole position. Deliberately NOT `sell_signal`: a Sell is a sized
+# trim (SellSignalEitherOr), so a risk-off trim may sit beside it like a deterioration trim;
+# `sell_signal_exit` (a Strong Sell before earnings) sells everything.
+_FULL_EXIT_KINDS = frozenset({"stop_breach", "deterioration_exit", "sell_signal_exit"})
 # The deterioration tier that closes the position (`exit_advisor.EXIT`).
 _EXIT_TIER = "EXIT"
 # Review action types that are "not an action yet" and read as covered beside the trim.

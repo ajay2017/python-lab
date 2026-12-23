@@ -172,9 +172,9 @@ def test_the_non_sell_kinds_are_one_named_set():
 def test_the_three_full_exit_sets_are_equal():
     assert (risk_off_pool._FULL_EXIT_KINDS == broker_qty_check.FULL_EXIT_KINDS
             == act_sell_cover._FULL_EXIT_KINDS
-            == frozenset({"stop_breach", "deterioration_exit"}))
+            == frozenset({"stop_breach", "deterioration_exit", "sell_signal_exit"}))
 
 
 def test_full_exit_plus_partial_reduce_is_the_exit_canon_plus_the_trim():
     assert (frozenset(risk_off_pool._FULL_EXIT_KINDS) | act_trim_fold.PARTIAL_REDUCE_KINDS
-            == decision_bucket.EXIT_KINDS | {"deterioration_trim"})
+            == decision_bucket.EXIT_KINDS | {"deterioration_trim", "sell_signal"})

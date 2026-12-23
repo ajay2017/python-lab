@@ -400,6 +400,7 @@ def _exit_check_unavailable_banner() -> str:
 _KIND_STYLE = {
     "stop_breach":        ("#ef4444", "🛑 STOP BREACH"),
     "deterioration_exit": ("#f97316", "📉 DETERIORATION EXIT"),
+    "sell_signal_exit":   ("#f97316", "📉 SELL BEFORE EARNINGS"),   # SellSignalEitherOr: a Strong Sell exits before its report
     "risk_off_derisk":    ("#f59e0b", "🛡️ RISK-OFF TRIM"),
 }
 

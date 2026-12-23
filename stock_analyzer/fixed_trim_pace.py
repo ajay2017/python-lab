@@ -37,7 +37,7 @@ No DB column (owner 2026-12-22): the anchors come from prices, the counts from t
 
   read(trades_df, today) -> Pace | None     the journal's per-session flows, all dates
   net(ctx, ticker, held, pct, anchor, kind) -> {state, trim_shares, target, sold, when, rider,
-                                                unknown_on}
+                                                unknown_on, last_sold_on}
   since_phrase(kind, reason, d)             the window wording
   memo_term(trades_df, held_tickers, today) the part of Home's synth memo key this depends on
 
@@ -140,11 +140,12 @@ def read(trades_df, today):
 def since_phrase(kind: str, reason: str, d) -> str:
     """The window wording: "since its Mon Dec 14 peak" (deterioration) / "since its Mon Dec 14
     high close" (profit-lock) for the anchor, "since your Wed Dec 16 buy", "since its Tue Dec 15
-    split"."""
-    if reason == REASON_BUY:
-        return f"since your {_fmt(d)} buy"
+    split". The Sell-signal kind (its anchor IS the last material buy) reads "since your ... buy"
+    for every reason but a split."""
     if reason == REASON_SPLIT:
         return f"since its {_fmt(d)} split"
+    if reason == REASON_BUY or kind == fts.KIND_SELL_SIGNAL:
+        return f"since your {_fmt(d)} buy"
     word = "high close" if kind == fts.KIND_PROFIT_LOCK else "peak"
     return f"since its {_fmt(d)} {word}"
 
@@ -174,9 +175,9 @@ def _next_session(d: date) -> date:
 
 
 def _out(state, trim_shares=None, target=None, sold=None, when=ros.TODAY, rider=None,
-         unknown_on=None) -> dict:
+         unknown_on=None, last_sold_on=None) -> dict:
     return {"state": state, "trim_shares": trim_shares, "target": target, "sold": sold,
-            "when": when, "rider": rider, "unknown_on": unknown_on}
+            "when": when, "rider": rider, "unknown_on": unknown_on, "last_sold_on": last_sold_on}
 
 
 def _c1(ctx, ticker, held, pct, when, rider=None) -> dict:
@@ -265,8 +266,12 @@ def _net(ctx, ticker, held, pct, anchor, kind) -> dict:
     unknown_before_win = False
     unknown_sessions = []
     netted = False
+    last_sold_on = None   # the latest counted session with a numeric sale (the Sell-signal done line)
     for u in sorted(x for x in cells if start <= x <= ts):
         c = cells[u]
+        sold_n = c.get("sold")
+        if _is_num(sold_n) and sold_n > 0:
+            last_sold_on = u
         n = rop.net_of(c)
         if n == rop.SOLD_UNKNOWN:
             unknown_sessions.append(u)
@@ -293,7 +298,7 @@ def _net(ctx, ticker, held, pct, anchor, kind) -> dict:
     if r < 1 or h is None or h <= 0 or p <= 0:
         return _out(fts.FRESH, when=ctx.when, rider=split_rider)
     state, k, target = fts.settle_count(h, r, p)
-    return _out(state, k, target, r, since, split_rider)
+    return _out(state, k, target, r, since, split_rider, last_sold_on=last_sold_on)
 
 
 def memo_term(trades_df, held_tickers, today) -> tuple:

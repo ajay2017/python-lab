@@ -627,7 +627,8 @@ def test_the_cron_hands_the_journal_and_the_unread_flag_to_the_same_brief(monkey
 def test_the_earnings_weak_reduce_cannot_fire_on_a_consistent_row():
     # `scoring.recommendation` labels any score under COMPOSITE_HOLD Sell / Strong Sell, and the EXIT
     # branch returns before the weak-fundamentals REDUCE is reached (register row
-    # EarningsWeakReduceUnreachable): a consistent row gets EXIT, never that REDUCE.
+    # EarningsWeakReduceUnreachable): a consistent row gets the Sell branch, never that REDUCE.
+    # Re-pinned (SellSignalEitherOr): that branch is now ACT_TODAY (the Playbook relays 🏠 Act Today).
     score = float(COMPOSITE_HOLD) - 0.5
     while score >= 0:
         signal = scoring.recommendation(score)["label"]
@@ -635,5 +636,5 @@ def test_the_earnings_weak_reduce_cannot_fire_on_a_consistent_row():
         action, _prio, detail, _lens = earnings_advisor._recommend_core(
             days=3, score=score, weight=20.0, pnl_pct=0.0, gap_to_stop=None, net_rev=None,
             signal=signal, shares=100.0, market_value=10_000.0, est_move=8.0)
-        assert action == "EXIT" and "Sell all" in detail
+        assert action == "ACT_TODAY" and detail == ""
         score -= 4.0

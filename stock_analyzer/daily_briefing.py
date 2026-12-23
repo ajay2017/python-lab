@@ -124,6 +124,7 @@ from stock_analyzer import fixed_trim_session   # FixedPctTrimRepeatsAfterLog C1
 from stock_analyzer import fixed_trim_pace   # FixedPctTrimRepeatsAfterLog C2: the same trims count every sale since the name's last high
 from stock_analyzer import sold_today as sold_today_mod
 from stock_analyzer import sell_card_owner
+from stock_analyzer import sell_signal_trim   # SellSignalEitherOr: the Sell signal is one sized trim; a Strong Sell before earnings exits
 from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import macro_trim_target
 from stock_analyzer import macro_affected   # B2 C2: the macro "Affected" wording, shared with act_today_view
@@ -3514,7 +3515,8 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                premortem_triggers: list | None = None,
                news_window_start_ts: float | None = None,
                news_window_label: str | None = None,
-               skip_breach=None, now_et=None, fixed_trim=None) -> list[dict]:
+               skip_breach=None, now_et=None, fixed_trim=None,
+               sell_signal_view=None) -> list[dict]:
     """
     Build the Act Today list. Each item carries a structured directive so the
     UI renders a concrete ACT/Why/Trigger block (matching Review Before Close)
@@ -3562,6 +3564,12 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     card byte-identical): the deterioration TRIM card is netted against the name's logged sales in
     today's sale window: the rest of the 25% (REST), no card and a done entry on the Ctx (DONE),
     or the built card with a conditional rider (UNREAD, the journal couldn't be read).
+
+    sell_signal_view (SellSignalEitherOr; `sell_signal_trim.read_view`, None = off): each held
+    name's earnings date, report-day state and last material-buy anchor, so a Sell signal is ONE
+    sized trim (kind "sell_signal") and a Strong Sell inside the earnings window is a full exit
+    (kind "sell_signal_exit"). A None view reads every name as an unconfirmed date: the trim,
+    never an exit.
     """
     items: list[dict] = []
     _now = now_et if now_et is not None else _market_time.now_et()
@@ -3629,28 +3637,40 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             if _rider is not None:
                 _sell_riders[_tk_up] = _rider
             continue
-        items.append({
-            "priority": "high",
-            "icon":     "📉",
-            "ticker":   row["Ticker"],
-            "kind":     "sell_signal",
-            "action":   f"REVIEW — Signal: {sig}",
-            "directive": (
-                f"Reduce or exit — composite signal has shifted to {sig}."
-            ),
-            "why": (
-                f"Composite score {composite_score_text(_f(row.get('Score')))}/100 in the Sell zone. "
-                f"P&L {_f(row.get('P&L (%)')):+.1f}%, weight {_f(row.get('Weight (%)')):.1f}%."
-            ),
-            # A conditional stop on this name rides on the card as the folded rider (it sells
-            # nothing today), so the card does not also say "exit fully".
-            "trigger": (f"Confirm {_act_window.act_by_phrase(_market_time.now_et())}."
-                        if _tk_up in _cond_now and _tk_up not in _definite_now
-                        else f"Confirm {_act_window.act_by_phrase(_market_time.now_et())}; "
-                             "if price is also below stop, exit fully."),
-            "weight":  _f(row.get("Weight (%)")),
-            "pnl_pct": _f(row.get("P&L (%)")),
-        })
+        # SellSignalEitherOr: one decision, a sized trim (or, for a Strong Sell inside the earnings
+        # window, a full exit), netted against the sales since the last material buy. The clock is
+        # the build's own (`_now`), never the wall clock.
+        _ss_ent = (sell_signal_view.get(_tk_up) if isinstance(sell_signal_view, dict) else None)
+        _ss_dec = sell_signal_trim.decide(row["Ticker"], row, _ss_ent, fixed_trim, _now)
+        _ss_card = sell_signal_trim.build_card(
+            row["Ticker"], row, _ss_dec,
+            cond_stop=_tk_up in _cond_now and _tk_up not in _definite_now,
+            stop_usable=sell_signal_trim.stop_usable(row), now_et=_now)
+        if _ss_dec["mode"] in (sell_signal_trim.MODE_SUBSHARE, sell_signal_trim.MODE_UNREAD):
+            # no card, and the Brief says why (a visible line, never a silent drop); the name
+            # keeps its Sell ownership, so no deterioration TRIM appears beside it
+            if fixed_trim is not None and _ss_dec.get("line"):
+                fixed_trim.sell_lines.append(_ss_dec["line"])
+        elif _ss_dec["mode"] in (sell_signal_trim.MODE_DONE, sell_signal_trim.MODE_DONE_UNKNOWN):
+            # the Sell trim is covered by sales since the last buy: the name leaves the Sell set,
+            # so section 2.5 builds (and nets) its deterioration TRIM. A conditional-only Sell card
+            # ("if it hasn't reported yet, ...") sells nothing today, so it doesn't keep the name
+            # either: `_consolidate_act_today` folds its leg onto that TRIM card (one name, one card)
+            _sell_tickers.discard(_tk_up)
+        if _ss_card is not None:
+            items.append(_ss_card)
+        elif (_ss_dec["mode"] in (sell_signal_trim.MODE_EXIT, sell_signal_trim.MODE_TRIM,
+                                  sell_signal_trim.MODE_REST) and fixed_trim is not None):
+            # the decision was a sale but its card couldn't be built: say so, never a silent drop
+            fixed_trim.sell_lines.append(sell_signal_trim.nocard_line(_tk_up))
+        # the Playbook relay's source: what each decided Sell name got (a conditional-only card,
+        # covered, sub-share, a failed card build). A failure here makes the whole map unreadable
+        # (None), never a partial one.
+        if fixed_trim is not None and fixed_trim.sell_outcomes is not None:
+            try:
+                fixed_trim.sell_outcomes[_tk_up] = sell_signal_trim.outcome(_ss_dec, _ss_card)
+            except Exception:   # noqa: BLE001
+                fixed_trim.sell_outcomes = None
 
     # 2.5 — Held-position deterioration (TRIM / EXIT). Fills the gap between
     # "Hold" and a score-collapse "Sell (<30)": a name down from its peak and
@@ -3659,7 +3679,8 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
     # already added above wins (single-surface), so skip a ticker already present;
     # the one exception is the EXIT tier, which outranks a Sell (section 2 built no
     # Sell card for it), so the EXIT card is built here and carries the Sell as a rider.
-    _existing = {i["ticker"] for i in items if not conditional_exit.is_conditional(i)}
+    _existing = {i["ticker"] for i in items
+                 if not conditional_exit.is_conditional(i) and not _report_window.is_conditional_trim(i)}
     for d in (deterioration or []):
         if d.get("tier") not in ("TRIM", "EXIT"):
             continue
@@ -3677,8 +3698,8 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
         _wt = d.get("weight_pct") or 0.0
         # d["shares"] is the exact (fractional) count from exit_advisor.py; 0
         # means the share count is unknown, which would otherwise combine with
-        # the max(1, ...) floor below to read "1 of 0 shares," or "exit most/all
-        # of 0 shares" on the EXIT side. Fall back to a share-count-free phrasing
+        # the max(1, ...) floor below to read "1 of 0 shares," or "Sell all 0
+        # shares" on the EXIT side. Fall back to a share-count-free phrasing
         # rather than show a self-contradictory quantity on either branch.
         _det_n = _trim_sizing.fraction_trim_shares(d["shares"], DETERIORATION_TRIM_SUGGESTED_PCT)
         # FixedPctTrimRepeatsAfterLog C1: net the 25% against today's logged sales. DONE = no card
@@ -3718,7 +3739,6 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             )
         else:
             _trim_qty_clause = ""
-        _exit_qty_clause = f"of {_det_sh} {share_word(_det_sh)}" if d["shares"] > 0 else "of the position"
         # R6 C1 (ExitSignalsDepthOnlyRs): None = relative strength couldn't be measured;
         # say so rather than print the classifier's 0.0 stand-in as "+0.0pp".
         _rs_text = (f"rel-strength {d['rel_strength']:+.1f}pp"
@@ -3742,11 +3762,13 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             "icon":     "📉" if _is_exit else "✂️",
             "ticker":   d["ticker"],
             "kind":     "deterioration_exit" if _is_exit else "deterioration_trim",
-            "action":   "REDUCE — Deterioration Exit" if _is_exit else "TRIM — Deterioration",
+            # D2 (SellSignalEitherOr, owner 2026-12-22): a full exit is a SELL, said as one
+            "action":   "SELL — Deterioration Exit" if _is_exit else "TRIM — Deterioration",
             "directive": (
-                f"Reduce aggressively — exit most/all {_exit_qty_clause}. Down "
-                f"{d['dd_from_peak_pct']:.1f}% from its ${d['peak']:.2f} peak and below "
-                f"the {d['trend_ma']}-day trend."
+                (f"Sell all {_det_sh} {share_word(d['shares'])} of {d['ticker']}. "
+                 if d["shares"] > 0 else f"Sell all of {d['ticker']}. ")
+                + f"Down {d['dd_from_peak_pct']:.1f}% from its ${d['peak']:.2f} peak and below "
+                  f"the {d['trend_ma']}-day trend."
                 if _is_exit else
                 f"Trim into the weakness — an approximate {DETERIORATION_TRIM_SUGGESTED_PCT:.0f}% "
                 f"reduction{_trim_qty_clause} is a reasonable floor. Down {d['dd_from_peak_pct']:.1f}% "
@@ -3761,7 +3783,8 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
                 f"from its ${d['peak']:.2f} peak, below the {d['trend_ma']}-day trend, and "
                 f"lagging the market.")}),
             "why": _why_text,
-            "trigger": "If it keeps closing below the trend and breaks support, exit the rest.",
+            "trigger": (f"Sell {_act_window.act_by_phrase(_now)}." if _is_exit else
+                        "If it keeps closing below the trend and breaks support, exit the rest."),
             "weight":  d.get("weight_pct"),
             "pnl_pct": d.get("pnl_pct"),
             "dollar_risk": d.get("dollar_risk"),
@@ -3775,7 +3798,7 @@ def _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
             "below_ma_count": d.get("below_ma_count"),
             "rel_strength": d.get("rel_strength"),
             # Only meaningful for the EXIT tier — a full-position quantity the
-            # directive already names ("exit most/all of N shares"). TRIM's
+            # directive already names ("Sell all N shares"). TRIM's
             # directive text now names an approximate suggested quantity too
             # (DETERIORATION_TRIM_SUGGESTED_PCT), but this structured field
             # stays None for TRIM by design — it's a full-position exit count,
@@ -4054,7 +4077,7 @@ _NON_SELL_ACT_KINDS = frozenset({"risk", "premortem_triggered"})
 # on the same name, `sell_card_owner.owner_kind`); the deterioration TRIM stays out:
 # it is the gentler tripwire, suppressed BY stop_breach / deterioration_exit /
 # sell_signal (deduped at build time), never the other way round.
-_MECHANICAL_KINDS = {"stop_breach", "deterioration_exit", "sell_signal"}
+_MECHANICAL_KINDS = {"stop_breach", "deterioration_exit", "sell_signal_exit", "sell_signal"}
 
 # Display ordering within Act Today (lower = higher up). Mirrors the exit
 # hierarchy: a breached stop first, then a deterioration EXIT (U7, owner 2026-11-29:
@@ -4063,6 +4086,7 @@ _MECHANICAL_KINDS = {"stop_breach", "deterioration_exit", "sell_signal"}
 _KIND_RANK = {
     "stop_breach":         0,
     "deterioration_exit":  1,
+    "sell_signal_exit":    1,   # SellSignalEitherOr: a Strong Sell exit ties a deterioration EXIT (the two never share a name)
     "sell_signal":         2,
     "deterioration_trim":  3,
     "premortem_triggered": 3,  # your own stated exit condition fired — same tier as
@@ -4137,6 +4161,32 @@ def _consolidate_act_today(items: list[dict], port_df) -> list[dict]:
         p  = _f(pm["P&L (%)"].iloc[0]) if pm is not None and not pm.empty else None
 
         mechanical = [it for it in group if it.get("kind") in _MECHANICAL_KINDS]
+        # SellSignalEitherOr (fix round 1b, B3): a conditional-only Sell card ("if it hasn't
+        # reported yet, ...") sells nothing today, so an uncovered deterioration TRIM on the same
+        # name is the name's one card and the conditional leg rides on it
+        # (`sell_signal_trim.fold_conditional`, k' = k - d). Only when nothing outranks both.
+        _cond_only = [it for it in mechanical
+                      if it.get("kind") == "sell_signal" and _report_window.is_conditional_trim(it)]
+        _det_trims = [it for it in group if it.get("kind") == "deterioration_trim"]
+        if len(mechanical) == 1 and len(_cond_only) == 1 and _det_trims:
+            _det_trims.sort(key=lambda x: _pri_rank.get(x["priority"], 9))
+            try:
+                _folded = sell_signal_trim.fold_conditional(_det_trims[0], _cond_only[0])
+            except Exception:  # noqa: BLE001
+                _folded = {"sell_signal_fold_error": True}
+            if not _folded.get("sell_signal_fold_error"):
+                primary = dict(_folded)
+                primary["weight"]  = w if w is not None else primary.get("weight")
+                primary["pnl_pct"] = p if p is not None else primary.get("pnl_pct")
+                consolidated.append(primary)
+                continue
+            # the one sanctioned two-card case: the fold failed, so every sale stays shown
+            for _keep in (_det_trims[0], _cond_only[0]):
+                _kept = dict(_keep)
+                _kept["weight"]  = w if w is not None else _kept.get("weight")
+                _kept["pnl_pct"] = p if p is not None else _kept.get("pnl_pct")
+                consolidated.append(_kept)
+            continue
         if mechanical:
             # Mechanical wins. Highest priority (critical before high), and if
             # tied, the exit hierarchy: stop_breach, deterioration_exit, sell_signal.
@@ -4311,6 +4361,14 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         str(a.get("ticker", "")).upper() for a in (act_today or [])
         if a.get("kind") in decision_bucket.EXIT_KINDS
     }
+    # SellSignalEitherOr: a Sell-signal Act card that already carries the "if it hasn't reported
+    # yet, sell ..." clause owns the MAYBE report-day call, so the earnings Review card below
+    # (a second, conditional trim of the same name) is not built.
+    _ss_conditional_tickers = {
+        str(a.get("ticker", "")).upper() for a in (act_today or [])
+        if isinstance(a, dict) and (sell_signal_trim.REPORT_EXIT_KEY in a
+                                    or sell_signal_trim.REPORT_TRIM_KEY in a)
+    }
     # BriefSkipSizeBlind: a FULL exit (the whole position goes) still replaces every
     # Review trim on the name; a PARTIAL reduce (a 25% floor, an unsized Sell) no longer
     # does: the sections below build the name's trims, tag them, and
@@ -4440,7 +4498,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                     reason=_skip_reason,
                     lifecycle=classify_position_state(
                         (held_data or {}).get(ticker, {}).get("position_age_days"),
-                        pnl_pct, gap, has_exit_signal=_tk_up in _exit_tickers),
+                        pnl_pct, gap, has_exit_signal=_tk_up in _exit_tickers,
+                        has_trim_signal=sell_card_owner.is_sell_signal(row.get("Signal"))),
                 ))
             continue
         # Lifecycle / settling grace: a freshly-opened position (held <
@@ -4453,6 +4512,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         _lifecycle = classify_position_state(
             (held_data or {}).get(ticker, {}).get("position_age_days"),
             pnl_pct, gap, has_exit_signal=ticker.upper() in _exit_tickers,
+            has_trim_signal=sell_card_owner.is_sell_signal(row.get("Signal")),
         )
         if _lifecycle == "settling" and not is_critical:
             continue
@@ -4713,6 +4773,8 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             trigger = _esc.brief_earnings_trigger(_esc_state, _esc_gap, _esc_est, trimmed=False)
         if _rw_phrase and action.get("type") == "WATCH" and _rw["state"] == _report_window.MAYBE:
             why = f"{_rw_phrase[:1].upper() + _rw_phrase[1:]}. {why}"      # a Watch has no trim to word
+        if action.get("report_conditional") and str(ticker).upper() in _ss_conditional_tickers:
+            continue      # the Sell-signal Act card already carries this name's MAYBE clause
         # U6 carriers: the Trigger this card gets if today's Act Today trim of the
         # name (from another section) covers it; the no-re-entry variant is for a
         # name sold on a low score. Read and dropped by brief_trim_merge.
@@ -5409,7 +5471,7 @@ def _rewrite_macro_affected(act: list[dict], reduced: set[str],
 def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_events,
                            held_data, today, portfolio_value, act, deterioration,
                            premortem_triggers, news_ts, news_label, now_et=None, review=None,
-                           fixed_trim=None):
+                           fixed_trim=None, sell_signal_view=None):
     """BriefBreachRestore: T's other per-name calls with the breach rows skipped.
 
     fixed_trim (FixedPctTrimRepeatsAfterLog C1): the build's `fixed_trim_session.Ctx`, forked so
@@ -5450,7 +5512,8 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
             port_df, alert_list, risk_recs, news_items, macro_events, today,
             deterioration=deterioration, premortem_triggers=premortem_triggers,
             news_window_start_ts=news_ts, news_window_label=news_label,
-            skip_breach=breach, now_et=now_et, fixed_trim=_alt_ft)
+            skip_breach=breach, now_et=now_et, fixed_trim=_alt_ft,
+            sell_signal_view=sell_signal_view)
         review_alt = _review_list(
             port_df, news_items, macro_events, held_data, today,
             portfolio_value=portfolio_value, act_today=act_alt,
@@ -5744,6 +5807,11 @@ def build_daily_briefing(
     # rider; the risk-off settle below still nets against the real sold map and computes its own
     # unread flag from `_trades_unread` / its sold map, never from `_ft.unread`); the third, only if that fails too, on an unwired Ctx (the cards exactly as built
     # before this module), so a fault in this module never takes the Brief down.
+    # SellSignalEitherOr: each held name's earnings date / report-day state / last material-buy
+    # anchor, read ONCE with the build's own clock (the wall clock when none is passed, as
+    # `_act_today` does), so the cron and the app place a day-0 report the same way. None (a
+    # failed read) makes every name an unconfirmed date: the trim, never an exit.
+    _ssv = sell_signal_trim.read_view(held_data, today, now_et or _market_time.now_et())
     for _ft_attempt in (1, 2, 3):
         try:
             act    = _act_today(port_df, alert_list, risk_recs, news_items, macro_events, today,
@@ -5751,7 +5819,7 @@ def build_daily_briefing(
                                 premortem_triggers=premortem_triggers,
                                 news_window_start_ts=_news_ts,
                                 news_window_label=_news_label,
-                                now_et=now_et, fixed_trim=_ft)
+                                now_et=now_et, fixed_trim=_ft, sell_signal_view=_ssv)
             review = _review_list(port_df, news_items, macro_events, held_data, today,
                                   portfolio_value=portfolio_value, act_today=act,
                                   deterioration=deterioration,
@@ -6009,7 +6077,7 @@ def build_daily_briefing(
     _breach_alts = _breach_alternate_pass(
         port_df, alert_list, risk_recs, news_items, macro_events, held_data, today,
         portfolio_value, act, deterioration, premortem_triggers, _news_ts, _news_label,
-        now_et=now_et, review=review, fixed_trim=_ft)
+        now_et=now_et, review=review, fixed_trim=_ft, sell_signal_view=_ssv)
     _det_basis = protective_coverage.deterioration_basis(spy_df)
     # R6 C2 (ExitSignalFlicker): what this build saw of every held name, for the
     # `exit_tier_sightings` capture. Computed here, inside a try, so a fault in this
@@ -6030,21 +6098,32 @@ def build_daily_briefing(
     except Exception as _es_e:   # noqa: BLE001 - additive capture input, never a Brief fault
         _log.warning("exit sighting inputs failed, key left None: %s", _es_e)
         _exit_sighting_inputs = None
+    # SellSignalEitherOr: the names whose FINAL Act Today card carries an "if it hasn't reported yet,
+    # sell ..." leg (read off the report keys, any kind: a leg folded onto a deterioration TRIM card
+    # counts, a leg the fold dropped as already met does not). Computed ONCE, before every done /
+    # hold line below: such a name points at that card, never "Hold the rest.".
+    _ss_cond_names = {
+        str(a.get("ticker") or "").upper() for a in act
+        if isinstance(a, dict) and (sell_signal_trim.REPORT_EXIT_KEY in a
+                                    or sell_signal_trim.REPORT_TRIM_KEY in a)} - {""}
     # One voice per name: a done (C1) or held (C2) name that also carries another Act Today sell
     # card (a deterioration trim, which isn't a full exit) says that sale stands, not "Hold the
     # rest". Decided on the FINAL act / review lists, with the same sale canon `settle_brief` reads.
     _ro_other_sale = risk_off_pace.names_with_other_sale(
         act, review, [d["ticker"] for d in _ro_done] + [h["ticker"] for h in _ro_held])
     _ro_done_text, _ro_hold_items = risk_off_pace.settle_lines(
-        _ro_done, _ro_held, _ro_other_sale, when=_ro_when)
+        _ro_done, _ro_held, _ro_other_sale, when=_ro_when, conditional=_ss_cond_names)
     # FixedPctTrimRepeatsAfterLog C1: the same one-voice rule for a done fixed-percent trim, on the
     # FINAL lists. Never raises into the Brief: a failure leaves the three keys at "no read".
+    _ft_other: frozenset = frozenset()   # defined before the try: the Sell-signal line reads it too
     try:
         _ft_done = list(_ft.done)
         _ft_other = risk_off_pace.names_with_other_sale(
             act, review, [d["ticker"] for d in _ft_done])
-        _ft_text = fixed_trim_session.done_text(_ft_done, _ft.when, _ft_other)
-        _ft_hold = fixed_trim_session.hold_items(_ft_done, _ft.when, _ft_other)
+        _ft_text = fixed_trim_session.done_text(_ft_done, _ft.when, _ft_other,
+                                                conditional=_ss_cond_names)
+        _ft_hold = fixed_trim_session.hold_items(_ft_done, _ft.when, _ft_other,
+                                                 conditional=_ss_cond_names)
         _ft_tickers = fixed_trim_session.done_tickers(_ft, _ft_done)
         # C2: the names held by an earlier session's sale, the deterioration tier rows of every
         # done / held name (option (c): the tier is the record), and the cards sized to "k more"
@@ -6056,6 +6135,27 @@ def build_daily_briefing(
                      type(_ft_l_e).__name__, _ft_l_e)
         _ft_text, _ft_hold, _ft_tickers = None, [], None
         _ft_held_out, _ft_tier_rows, _ft_rest = None, None, None
+    # SellSignalEitherOr: the Sell-signal "no further trim" lines, the "no card, and why" lines
+    # (a sub-share hold, an unreadable share count) and each name's report-day state (the
+    # Playbook relay's MAYBE test). None = not readable (a missing list / view), never an empty
+    # stand-in; the lists are `[]` when the build checked and found none.
+    _ss_outcomes_pre = getattr(_ft, "sell_outcomes", None)
+    # One voice per name: a covered Sell beside another Act Today sale says that sale stands
+    # (`_ft_other` is computed from every done kind), and a covered name with its own conditional-
+    # only Sell card points at that card for the rest instead of "Hold the rest.".
+    # (`_ss_cond_names`, computed above the risk-off / fixed-trim lines, is the same set)
+    _ss_done = sell_signal_trim.done_text(_ft, _ft_other, _ss_cond_names)
+    _ss_lines = getattr(_ft, "sell_lines", None)
+    if _ss_lines is None:
+        _ss_sub = None
+    else:
+        _ss_sub = list(_ss_lines)
+    if _ssv is None:
+        _ss_states = None
+    else:
+        _ss_states = sell_signal_trim.view_states(_ssv)
+    # {TICKER: outcome} for every Sell name decided (None = the recording failed or no Ctx)
+    _ss_outcomes = _ss_outcomes_pre
     _result = {"act_today": act, "review_list": review,
                "breach_alternates": _breach_alts,
                "grow_today": grow, "portfolio_tuneup": tuneup,
@@ -6106,6 +6206,18 @@ def build_daily_briefing(
                # shares" this build, so the 09:45 email box can say how many are left. None = the
                # done lines failed. Always present.
                "fixed_trim_rest": _ft_rest,
+               # SellSignalEitherOr: the Sell-signal "no further trim" lines (list[str]; [] = none),
+               # the "no Sell card, and why" lines (list[str]), and {TICKER: report_window state}
+               # for the Playbook's relay of the Act Today call (None = the earnings read failed).
+               # Always present; rendered by app.py with the "✂️ " caption prefix.
+               "sell_signal_done": _ss_done,
+               "sell_signal_subshare": _ss_sub,
+               "sell_signal_view_states": _ss_states,
+               # {TICKER: {mode, card: None | "definite" | "conditional", cond, line}} for every Sell
+               # name that reached the Sell-signal decision, so the Playbook relays a conditional-only,
+               # covered or sub-share name for what it is (None = couldn't be built; {} = none decided).
+               # Always present.
+               "sell_signal_outcomes": _ss_outcomes,
                # Sell-check 3C C4b (DetSpyFail-Home): "full" when the S&P 500 6-month history
                # the deterioration check's relative-strength leg needs was readable, else
                # "depth_only" (drawdown depth alone was judged). Always present; the

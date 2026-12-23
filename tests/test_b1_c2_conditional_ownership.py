@@ -51,8 +51,8 @@ def _det(tier, t="AAA", shares=100):
 
 
 def _port(last_close=105.0, *, ticker="AAA", signal="Hold", score=50.0,
-          last_session=FRI, stop_since=None, sector="Tech", gap=-2.0, extra_rows=()):
-    rows = [{"ticker": ticker, "gap_to_stop": gap, "shares": 2, "stop": 100.0,
+          last_session=FRI, stop_since=None, sector="Tech", gap=-2.0, extra_rows=(), shares=2):
+    rows = [{"ticker": ticker, "gap_to_stop": gap, "shares": shares, "stop": 100.0,
              "signal": signal, "score": score, "sector": sector}, *extra_rows]
     df = make_port_df(rows)
     df["Stop Last Close"] = last_close
@@ -89,7 +89,9 @@ def test_conditional_stop_plus_exit_gives_one_exit_card_carrying_the_rider():
 
 
 def test_conditional_stop_plus_sell_gives_one_sell_card_carrying_the_rider():
-    items = _act(_port(105.0, signal="Sell", score=28.0), MON_10)
+    # SellSignalEitherOr: the Sell is a sized trim (25% of 2 shares floors to 0, so the fixture
+    # holds 100): it is the definite sale that owns the name beside a conditional stop
+    items = _act(_port(105.0, signal="Sell", score=28.0, shares=100), MON_10)
     cards = _cards(items)
     assert [c["kind"] for c in cards] == ["sell_signal"]
     c = cards[0]
@@ -114,7 +116,7 @@ def test_conditional_stop_plus_sell_plus_exit_tier_gives_the_exit_with_both_ride
 
 
 def test_conditional_stop_plus_sell_plus_trim_tier_gives_the_sell_card():
-    items = _act(_port(105.0, signal="Sell", score=28.0), MON_10, [_det("TRIM")])
+    items = _act(_port(105.0, signal="Sell", score=28.0, shares=100), MON_10, [_det("TRIM")])
     assert _kinds(items) == ["sell_signal"]
     assert "stop_watch" in _cards(items)[0]
 
@@ -141,20 +143,23 @@ def test_conditional_name_beside_a_definite_one_are_independent():
 
 # ── the Sell card's own trigger ──────────────────────────────────────────────
 
-def test_sell_trigger_has_no_exit_fully_clause_on_a_conditional_name():
-    items = _act(_port(105.0, signal="Sell", score=28.0), MON_10)
+def test_sell_trigger_drops_the_held_stop_clause_on_a_conditional_name():
+    # re-pinned (SellSignalEitherOr): the old "Confirm ...; if price is also below stop, exit fully."
+    # trigger is gone; a conditional stop leaves the trigger as just the sell timing, and the stop's
+    # own sentence (`stop_watch`) is appended by the fold
+    items = _act(_port(105.0, signal="Sell", score=28.0, shares=100), MON_10)
     c = _cards(items)[0]
     assert c["kind"] == "sell_signal"
-    assert "exit fully" not in c["trigger"]
-    assert c["trigger"].startswith("Confirm ")
-    assert "if price is also below stop" not in c["trigger"]
+    assert "exit fully" not in c["trigger"] and "The rest stays under its held stop" not in c["trigger"]
+    assert c["trigger"] == f"Sell before close. {c['stop_watch']['text']}"
 
 
-def test_sell_trigger_keeps_the_exit_fully_clause_on_a_normal_name():
-    items = _act(_port(105.0, signal="Sell", score=28.0, gap=5.0), MON_10)
+def test_sell_trigger_keeps_the_held_stop_clause_on_a_normal_name():
+    items = _act(_port(105.0, signal="Sell", score=28.0, gap=5.0, shares=100), MON_10)
     c = _cards(items)[0]
     assert c["kind"] == "sell_signal"
-    assert c["trigger"].endswith("; if price is also below stop, exit fully.")
+    assert c["trigger"] == ("Sell before close. The rest stays under its held stop: a close below "
+                            "it is a full exit at the next open.")
     assert "stop_watch" not in c
 
 
@@ -370,7 +375,7 @@ def test_synth_schema_version_keeps_the_b1_c2_clause_in_its_history():
     src = (_ROOT / "app.py").read_text(encoding="utf-8")
     line = next(ln for ln in src.splitlines()
                 if "_SYNTH_SCHEMA_VER = " in ln and "bumped:" in ln)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 78  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 79  # bumped: ")
     c2 = line.split("was 64:", 1)[1].split("was 63:", 1)[0]
     assert "watch-the-close stop" in c2 and "stop_watch" in c2 and "B1 C2" in c2
     assert re.search(r"was 63: the Brief Review list may carry the at-risk Awareness WATCH", line)

@@ -51,9 +51,9 @@ import numbers
 from stock_analyzer import conditional_exit, report_window
 from stock_analyzer.decision_bucket import EXIT_KINDS, _ACT_REVIEW_TYPES
 
-# Act kinds that sell the whole position. `sell_signal` is in EXIT_KINDS but is a
-# "reduce or exit" call with no count, so it is read separately (owner Q1).
-_FULL_EXIT_KINDS = frozenset(EXIT_KINDS) - {"sell_signal"}
+# Act kinds that sell the whole position. SellSignalEitherOr: `sell_signal` is a sized TRIM
+# (read separately below); only `sell_signal_exit` (a Strong Sell before earnings) is a full exit.
+_FULL_EXIT_KINDS = frozenset(EXIT_KINDS)
 
 STATE_SHOW = "show"
 STATE_COVERED = "covered"
@@ -119,9 +119,14 @@ def item_covers(item) -> dict:
         if kind in _FULL_EXIT_KINDS:
             return {t: {"exit": True, "shares": None}}
         if kind == "sell_signal":
+            # SellSignalEitherOr: a sized trim, like `deterioration_trim`: the larger of its own
+            # `trim_shares` and a larger same-name Review trim folded onto it (`min_trim`), else
+            # unknown (the max, never the sum: owner Q6)
             mt = item.get("min_trim")
-            n = valid_shares(mt.get("trim_shares")) if isinstance(mt, dict) else None
-            return {t: {"exit": False, "shares": n}}
+            own = valid_shares(item.get("trim_shares"))
+            folded = valid_shares(mt.get("trim_shares")) if isinstance(mt, dict) else None
+            counts = [n for n in (own, folded) if n is not None]
+            return {t: {"exit": False, "shares": max(counts) if counts else None}}
         if kind == "deterioration_trim":
             # The card's own floor, or the larger same-name Review trim folded onto it
             # (BriefSkipSizeBlind): the max of the two valid counts.

@@ -157,7 +157,7 @@ def test_deterioration_fractional_count_text_stays_true():
     port_df = make_port_df([{"ticker": "ZZZ"}])
     exit_dir = _act_today(port_df, [], [], [], [], _TODAY,
                           deterioration=[_det("EXIT", 2.95)])[0]["directive"]
-    assert "of 2.95 shares" in exit_dir
+    assert "Sell all 2.95 shares of ABC" in exit_dir     # SellSignalEitherOr A4
     trim_dir = _act_today(port_df, [], [], [], [], _TODAY,
                           deterioration=[_det("TRIM", 2.5)])[0]["directive"]
     # 25% of 2.5 sh is under one share; 1 share is 40% of the position

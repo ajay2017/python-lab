@@ -188,7 +188,8 @@ def test_every_producible_text_is_sell_today_only(text, variant):
 
 def test_the_producible_texts_cover_the_whole_mapping():
     assert "Sell signal (composite)" in _ALL_PRODUCED
-    assert len(_ALL_PRODUCED) == 6
+    assert "Sell signal before earnings" in _ALL_PRODUCED      # SellSignalEitherOr: the exit kind
+    assert len(_ALL_PRODUCED) == 7
 
 
 def test_a_staged_log_this_trim_text_survives_a_sell_today():

@@ -285,11 +285,13 @@ def test_an_unfolded_deterioration_trim_keeps_todays_text_and_a_sell_is_unchange
     before = card["directive"]
     # no payload applied -> nothing rewrites it
     assert card["directive"] == before and "reasonable floor" in before
+    # SellSignalEitherOr: a Sell-signal trim is sized now, so a fold starts from its size-free twin
+    # like a deterioration trim (it used to ignore the twin: the old Sell directive had no size)
     sell = _act("sell_signal")
-    sell["directive"] = "Reduce or exit."
-    sell[fold_mod.FOLDED_DIRECTIVE_KEY] = "ignored for a sell"
+    sell["directive"] = "Trim 5 of 20 shares of AAA: its composite score is in the Sell zone."
+    sell[fold_mod.FOLDED_DIRECTIVE_KEY] = "Trim AAA: its composite score is in the Sell zone."
     fold_mod.apply_payload(sell, {"trim_shares": 5, "directive_tail": " Tail.", "why_tail": ""})
-    assert sell["directive"] == "Reduce or exit. Tail."
+    assert sell["directive"] == "Trim AAA: its composite score is in the Sell zone. Tail."
 
 
 def test_a_blank_twin_falls_back_to_the_built_directive():
@@ -401,7 +403,7 @@ def test_schema_version_keeps_the_c7_reason_in_its_history():
     # 57 by R4 C7; R4 C8 bumped it to 58 and prepended its own reason, so C7's now follows "was 57:".
     src = _app_src()
     line = next(l for l in src.splitlines() if "_SYNTH_SCHEMA_VER = " in l and "bumped:" in l)
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 78  # bumped: ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 79  # bumped: ")
     assert "; was 57: a folded Act card carries earnings_rider" in line
     assert "; was 56: a Brief item that took a negative-news fold carries news_fold_note" in line
     assert "R4 C7" in line

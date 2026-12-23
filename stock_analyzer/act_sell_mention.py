@@ -51,6 +51,7 @@ from stock_analyzer import act_sell_cover, coord_freshness
 CATALYST_ACTION_LABELS = {
     "EXIT": "Exit",
     "REDUCE": "Reduce",
+    "ACT_TODAY": "Act Today",   # SellSignalEitherOr: the Playbook relays 🏠 Act Today for a Sell name
     "MONITOR": "Watch",
     "HOLD": "Hold",
     "HOLD_OR_ADD": "Hold or add",
@@ -59,6 +60,8 @@ CATALYST_ACTION_LABELS = {
 _GENERIC_ACTION_LABEL = "earnings"
 
 # Playbook actions that are themselves a sell: the card gets the same line as a Signals trim.
+# ACT_TODAY is deliberately NOT here: that row already says "see the Sell card on 🏠 Act Today"
+# (`sell_signal_trim.playbook_relay`), so a second "has a sell" line under it would be a second voice.
 _CATALYST_SELL_ACTIONS = frozenset({"EXIT", "REDUCE"})
 
 _TAG = " · 🏠 Act Today sell"
@@ -223,6 +226,8 @@ def catalyst_line(ticker, playbook_action, sells) -> str | None:
     this card's {label} plan applies to any shares you keep" (label per
     `CATALYST_ACTION_LABELS`; an unmapped action reads "earnings")."""
     if not _in(ticker, sells):
+        return None
+    if playbook_action == "ACT_TODAY":
         return None
     if playbook_action in _CATALYST_SELL_ACTIONS:
         return _sell_text(ticker)

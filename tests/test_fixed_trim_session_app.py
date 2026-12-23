@@ -56,7 +56,9 @@ def test_schema_version_is_78_and_keeps_this_row_as_was_76():
     # FixedPct C2 bumped 77 -> 78 and put its own reason first (A4 C3b-1 is the "was 77:" link);
     # this row's is the "was 76:" link.
     line = _schema_line()
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 78  # bumped: FixedPct C2, fixed trims count sales since the last high")
+    # 78 -> 79 by SellSignalEitherOr: its reason is first, FixedPct C2's is now the "was 78:" link
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 79  # bumped: SellSignalEitherOr: ")
+    assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line
     assert "; was 77: A4 C3b-1: " in line
     assert "; was 76: FixedPctTrimRepeatsAfterLog C1: " in line
     reason = line.split("; was 76: ")[1].split("; was 75:")[0]

@@ -812,7 +812,7 @@ def keep_riders(cards) -> list:
 
 # ── one voice per name: another Act Today sale beside a done / held line ────────────────
 
-_HOLD_TAIL = "Hold the rest."
+_HOLD_TAIL = risk_off_session.HOLD_TAIL
 
 
 def names_with_other_sale(act, review, tickers) -> frozenset:
@@ -834,34 +834,45 @@ def _stands(line, t) -> str:
 
 
 def settle_lines(done, held, other_sale, *, trim_pct=RISK_OFF_TRIM_PCT,
-                 drop_pct=RISK_OFF_RETRIM_SPY_DROP_PCT, when=risk_off_session.TODAY) -> tuple:
+                 drop_pct=RISK_OFF_RETRIM_SPY_DROP_PCT, when=risk_off_session.TODAY,
+                 conditional=()) -> tuple:
     """`(risk_off_done_text | None, hold_items)` for C1's `done` names and C2's `held` names.
 
     A name in `other_sale` (`names_with_other_sale`) has another Act Today sell card beside its
     line, so its "Hold the rest." would read as a second voice beside "Trim N shares": its line
     says "The other sale of {T} on today's Brief stands." instead (the hold entry's directive too), and it
-    is split out of C1's joined multi-name sentence. With no `other_sale` the result is exactly
-    `combined_text(done_text(done), held_text(held))` and `hold_items(done) + held_hold_items(held)`.
+    is split out of C1's joined multi-name sentence. A name in `conditional` (its final Act Today
+    card carries an "if it hasn't reported yet, sell ..." leg) points at that card instead of
+    "Hold the rest." (split out the same way; after the stands variant, appended). With no
+    `other_sale` and no `conditional` the result is exactly `combined_text(done_text(done),
+    held_text(held))` and `hold_items(done) + held_hold_items(held)`.
     Never raises (a failure returns that plain result)."""
     done_l = [d for d in (done or []) if isinstance(d, dict) and d.get("ticker")]
     held_l = [h for h in (held or []) if isinstance(h, dict) and h.get("ticker")]
     try:
         other = frozenset(_norm(t) for t in (other_sale or ()))
+        cond = frozenset(_norm(t) for t in (conditional or ()))
         items = (risk_off_session.hold_items(done_l, trim_pct, when)
                  + held_hold_items(held_l, drop_pct))
-        if not other:
+        if not other and not cond:
             return (combined_text(risk_off_session.done_text(done_l, trim_pct, when),
                                   held_text(held_l, drop_pct)), items)
-        plain = [d for d in done_l if _norm(d["ticker"]) not in other]
+
+        def _one(line, t):
+            n = _norm(t)
+            line = _stands(line, t) if n in other else line
+            return risk_off_session.point_at_card(line, t) if n in cond else line
+
+        special = other | cond
+        plain = [d for d in done_l if _norm(d["ticker"]) not in special]
         parts = [risk_off_session.done_text(plain, trim_pct, when)]
         for d in done_l:
-            if _norm(d["ticker"]) in other:
-                parts.append(_stands(risk_off_session.done_text([d], trim_pct, when), d["ticker"]))
+            if _norm(d["ticker"]) in special:
+                parts.append(_one(risk_off_session.done_text([d], trim_pct, when), d["ticker"]))
         for h in held_l:
-            line = held_line(h, drop_pct)
-            parts.append(_stands(line, h["ticker"]) if _norm(h["ticker"]) in other else line)
-        items = [dict(it, directive=_stands(it["directive"], it["ticker"]))
-                 if _norm(it.get("ticker")) in other else it for it in items]
+            parts.append(_one(held_line(h, drop_pct), h["ticker"]))
+        items = [dict(it, directive=_one(it["directive"], it["ticker"]))
+                 if _norm(it.get("ticker")) in special else it for it in items]
         return combined_text(None, " ".join(p for p in parts if p) or None), items
     except Exception:
         return (combined_text(risk_off_session.done_text(done_l, trim_pct, when),

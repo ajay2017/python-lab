@@ -541,6 +541,9 @@ def test_build_daily_briefing_top_level_keys_exclude_grow_today_fields():
         "fixed_trim_held_tickers",   # FixedPctTrimRepeatsAfterLog C2: [] = none held by an earlier sale
         "fixed_trim_tier_rows",      # C2 option (c): [] = no deterioration name done / held
         "fixed_trim_rest",           # C2: {} = no card sized to "k more shares"
+        "sell_signal_done", "sell_signal_subshare",   # SellSignalEitherOr: [] when none
+        "sell_signal_view_states",   # SellSignalEitherOr: {} = no report state read for a name
+        "sell_signal_outcomes",      # SellSignalEitherOr fix round 1 (B1): {} = no Sell name decided
     }
     assert brief["risk_off_unranked"] is None         # not armed, nobody unranked (3C C5)
     assert brief["risk_off_subshare"] is None         # nobody dropped for a sub-share trim (batch 1d)
@@ -2027,7 +2030,7 @@ def test_act_today_exit_directive_falls_back_when_shares_truncate_to_zero():
     assert len(items) == 1
     directive = items[0]["directive"]
     assert "of 0 shares" not in directive
-    assert "exit most/all of the position" in directive
+    assert directive.startswith("Sell all of ABC.")      # SellSignalEitherOr A4: no count, no "0 shares"
 
 
 def test_act_today_exit_directive_includes_share_count_when_shares_present():
@@ -2037,7 +2040,7 @@ def test_act_today_exit_directive_includes_share_count_when_shares_present():
         deterioration=[_deterioration_item("EXIT", 10)],
     )
     directive = items[0]["directive"]
-    assert "of 10 shares" in directive
+    assert directive.startswith("Sell all 10 shares of ABC.")      # SellSignalEitherOr A4
 
 
 # DeferSizeBlind: the Act deterioration TRIM carries its whole-share suggestion as a
@@ -3402,12 +3405,14 @@ def _appr_item(items):
 
 
 def test_approaching_stop_under_sell_signal_is_tighten_only_exit():
+    # re-pinned (SellSignalEitherOr): the row is a Sell signal (it was a Hold row beside a sell card),
+    # which is a sized trim: its lifecycle chip is "trim", never "winning"; only an exit call is "exit"
     port_df = make_port_df([{"ticker": "AAA", "weight": 5.0, "pnl_pct": _LOCK_PNL + 5,
-                             "gap_to_stop": _APPR_GAP - 1}])
+                             "gap_to_stop": _APPR_GAP - 1, "signal": "Sell", "score": 40.0}])
     items = _review_list(port_df, [], [], {}, _TODAY, portfolio_value=100_000.0,
                          act_today=[_act("sell_signal")])
     it = _appr_item(items)
-    assert it["lifecycle"] == "exit"
+    assert it["lifecycle"] == "trim"
     assert it["action"]["type"] == "TIGHTEN_ONLY"
     assert "still has room" not in it["why"]
     assert "already says to reduce AAA" in it["why"]

@@ -57,6 +57,20 @@ CARRY_KEY = "risk_off_carry"
 
 _EPS = 1e-9   # float noise guard on the remaining-shares floor; not a policy value
 
+# One voice per name (SellSignalEitherOr fix round 2): a done / held line's "Hold the rest." must not sit
+# beside an Act Today card that says "if it hasn't reported yet, sell ...". The ONE pointer sentence
+# lives here (the lowest module `fixed_trim_session`, `risk_off_pace` and `sell_signal_trim` all import).
+HOLD_TAIL = "Hold the rest."
+CARD_SAYS = "Its Act Today card says what to do with the rest of {t} before its report."
+
+
+def point_at_card(line, t) -> str:
+    """`line` with its "Hold the rest." replaced by the pointer sentence, or the pointer appended
+    when the line has no hold tail (the "other sale stands" variant already replaced it)."""
+    s = str(line)
+    says = CARD_SAYS.format(t=t)
+    return s.replace(HOLD_TAIL, says, 1) if HOLD_TAIL in s else f"{s} {says}"
+
 
 def _norm(t) -> str:
     return str(t).strip().upper() if t is not None else ""

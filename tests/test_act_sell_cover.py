@@ -578,8 +578,10 @@ def test_a_deterioration_trim_covers_the_larger_of_its_count_and_its_min_trim():
     assert asc.item_covers(mk())["AAA"]["shares"] is None
 
 
-def test_a_sell_signal_still_covers_only_its_min_trim():
+def test_a_sell_signal_covers_its_own_sized_trim_or_the_larger_min_trim():
+    # SellSignalEitherOr: the Sell card is a sized trim, so it covers its own trim_shares
+    # (max of own and min_trim); unknown only when neither is readable
     assert asc.item_covers({"kind": "sell_signal", "ticker": "AAA", "trim_shares": 9,
-                            "min_trim": {"trim_shares": 4}})["AAA"]["shares"] == 4
+                            "min_trim": {"trim_shares": 4}})["AAA"]["shares"] == 9
     assert asc.item_covers({"kind": "sell_signal", "ticker": "AAA",
-                            "trim_shares": 9})["AAA"]["shares"] is None
+                            "trim_shares": 9})["AAA"]["shares"] == 9

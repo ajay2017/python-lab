@@ -87,7 +87,9 @@ def test_no_snapshot_is_not_checked_never_clean_and_the_footer_line_needs_a_size
     assert _breach(sized)["broker_line"] is None
     det = [{"ticker": "AAA", "tier": "EXIT", "dd_from_peak_pct": 30.0, "trend_ma": 50,
             "exit_floor": 20.0, "pnl_pct": 1.0, "weight_pct": 10.0}]
-    unsized = _run([_row("AAA")], [("AAA", 4)], None, det=det)
+    # re-pinned (SellSignalEitherOr A4): a deterioration EXIT now prints its exact count, so the
+    # unsized alert needs a book count that can't be read (0 shares and none in the payload)
+    unsized = _run([_row("AAA", shares=0)], [("AAA", 4)], None, det=det)
     assert unsized["broker_only"] is None and unsized["broker_unchecked_line"] is None
     quiet = _run([_row("AAA")], [("AAA", 4)], None)
     assert quiet["alerts"] == [] and quiet["broker_unchecked_line"] is None

@@ -27,6 +27,8 @@ from stock_analyzer import db
 from stock_analyzer import broker_qty_check
 from stock_analyzer import broker_sync
 from stock_analyzer import sell_card_owner
+from stock_analyzer import sell_signal_trim   # SellSignalEitherOr: a Strong Sell before earnings is a full exit
+from stock_analyzer import act_window as _act_window
 from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import exit_advisor
 from stock_analyzer import exit_signal_capture
@@ -65,6 +67,7 @@ from stock_analyzer import unpriced_share as _unpriced_share
 from stock_analyzer import margin as _margin_mod
 from stock_analyzer import account_cash_state as _account_cash_state
 from stock_analyzer.bundle_loader import load_bundle
+from stock_analyzer.text_fmt import share_word
 from stock_analyzer.data import (
     fetch_spy, fetch_vix, fetch_risk_free_rate, is_trading_day, fetch_session_range,
     fetch_finnhub_quote_or_none, finnhub_quote_ready,
@@ -586,9 +589,9 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
 
     Each alert is a normalised dict: {kind, ticker, action, directive, why,
     trigger, weight, pnl_pct, shares}. `kind` ∈ {stop_breach, deterioration_exit,
-    risk_off_derisk}. `shares` (additive, protective-email Batch 1) is the count the
-    alert tells the owner to sell, None when the alert prints none (a deterioration
-    EXIT, an unsized breach); a stop breach also carries `gap_pct`. An empty
+    sell_signal_exit, risk_off_derisk}. `shares` (additive, protective-email Batch 1) is the
+    count the alert tells the owner to sell, None when the alert prints none (an unsized
+    breach, a deterioration EXIT whose count couldn't be read); a stop breach also carries `gap_pct`. An empty
     `alerts` list means "nothing to act on" — the caller sends no email. Never raises;
     faults are collected in `errors`. Sell-cards Batch 3 (additive): each alert carries
     `broker_line` (Robinhood's dated share count when it differs from the journal's, else
@@ -821,6 +824,14 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
                 _sell_riders[str(_sr_row.get("Ticker", "")).upper()] = _rider
     except Exception:
         _sell_riders = {}
+    _exit_shares: dict = {}
+    try:
+        for _, _es_row in port_df.iterrows():
+            _es_n = _trim_sizing.exact_shares(_es_row)
+            if _es_n > 0:
+                _exit_shares[str(_es_row.get("Ticker", "")).upper()] = _es_n
+    except Exception:
+        _exit_shares = {}
     for d in det:
         if d.get("tier") != "EXIT":
             continue
@@ -836,16 +847,59 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         _peak_note = sell_card_owner.peak_caveat(d.get("peak_basis"), t)
         if _peak_note:
             _exit_why += " " + _peak_note
+        # D2 / A4 (SellSignalEitherOr): the same words the Brief card says, with the exact count
+        # (the book's, else the payload's; None = unreadable: "Sell all of T", no count)
+        _det_sh = _exit_shares.get(t)
+        if _det_sh is None:
+            _p_sh = _trim_sizing.exact_shares({"Shares": d.get("shares")})
+            _det_sh = _p_sh if _p_sh > 0 else None
+        _det_lead = (f"Sell all {_trim_sizing.fmt_shares(_det_sh)} {share_word(_det_sh)} of {t}"
+                     if _det_sh is not None else f"Sell all of {t}")
         alerts.append({
-            "kind": "deterioration_exit", "ticker": t, "action": "REDUCE — Deterioration EXIT",
-            "directive": (f"Reduce {t} aggressively — down {d.get('dd_from_peak_pct')}% from its "
-                          f"peak and below its {d.get('trend_ma')}-day trend."),
+            "kind": "deterioration_exit", "ticker": t, "action": "SELL — Deterioration Exit",
+            "directive": (f"{_det_lead}: down {d.get('dd_from_peak_pct')}% from its peak and "
+                          f"below its {d.get('trend_ma')}-day trend."),
             "why": _exit_why,
-            "trigger": "Deterioration exit — confirm and reduce before close.",
+            "trigger": f"Deterioration exit: sell {_act_window.act_by_phrase(_now)}.",
             "weight": d.get("weight_pct"), "pnl_pct": d.get("pnl_pct"),
-            "shares": None,   # the directive prints no share count
+            "shares": _det_sh,
         })
         reduced.add(t)
+
+    # SellSignalEitherOr C5: a held Strong Sell whose confirmed report is inside the earnings window
+    # is sold in full, the same call the Brief's Act Today card makes (`sell_signal_trim.decide`,
+    # no journal here, so the count is all of the shares held). A name already sold by a stop
+    # breach or a deterioration EXIT (`reduced`) gets no second alert. The Sell TRIM is never
+    # emailed (EmailNoSellTrim, logged): this engine has no partial-size alert kinds.
+    try:
+        _ss_view = sell_signal_trim.read_view(held_data, today, _now)
+        if _ss_view is None:
+            # every name then reads an unconfirmed date (never an exit): say the check didn't run
+            errors.append("sell-signal earnings read failed: a Strong Sell's pre-report exit "
+                          "couldn't be checked")
+        for _, _ss_row in port_df.iterrows():
+            _ss_t = str(_ss_row.get("Ticker", "")).upper()
+            if not _ss_t or _ss_t in reduced or not sell_card_owner.is_sell_signal(
+                    _ss_row.get("Signal")):
+                continue
+            _ss_dec = sell_signal_trim.decide(
+                _ss_t, _ss_row, (_ss_view or {}).get(_ss_t), None, _now)
+            if _ss_dec.get("mode") != sell_signal_trim.MODE_EXIT:
+                continue
+            _ss_card = sell_signal_trim.build_card(
+                _ss_t, _ss_row, _ss_dec, cond_stop=False, stop_usable=False, now_et=_now)
+            if _ss_card is None:
+                continue
+            alerts.append({
+                "kind": sell_signal_trim.KIND_EXIT, "ticker": _ss_t,
+                "action": _ss_card["action"], "directive": _ss_card["directive"],
+                "why": _ss_card["why"], "trigger": _ss_card["trigger"],
+                "weight": _ss_card.get("weight"), "pnl_pct": _ss_card.get("pnl_pct"),
+                "shares": _ss_card.get("shares"),
+            })
+            reduced.add(_ss_t)
+    except Exception as _ss_e:   # noqa: BLE001 - a fault here must not take the email down
+        errors.append(f"sell-signal exit check failed: {type(_ss_e).__name__}")
 
     # B1 fold (the Brief's `_act_today` runs the same function at the same point): a conditional
     # stop whose name has a deterioration EXIT alert is dropped and its sentence rides on the

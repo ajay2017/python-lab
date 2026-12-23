@@ -11,9 +11,7 @@ import math as _math
 import pytz as _pytz
 from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
 
-from stock_analyzer.score_text import composite_score_text
 from stock_analyzer import revision_flag as _revflag
-from stock_analyzer.text_fmt import share_word
 from stock_analyzer.earnings_stop_cover import (
     SECTOR_DEFAULTS,
     estimate_earnings_move,
@@ -22,6 +20,7 @@ from stock_analyzer.earnings_stop_cover import (
 from stock_analyzer.pillar_availability import unmeasured_pillars, verdict_basis
 from stock_analyzer import report_day as _report_day
 from stock_analyzer import report_window as _report_window
+from stock_analyzer import sell_card_owner
 
 from stock_analyzer.constants import (
     EARNINGS_IMMINENT_DAYS,
@@ -32,18 +31,15 @@ from stock_analyzer.constants import (
     EARNINGS_MIN_BEAT_RATE_ENTRY,
     EARNINGS_HOLD_OR_ADD_MIN_NET_REVISIONS,
     COMPOSITE_BUY,
-    COMPOSITE_HOLD,
     COMPOSITE_STRONG_BUY,
     SINGLE_NAME_CEILING,
     SINGLE_NAME_TRIM_TRIGGER,
     EARNINGS_REDUCE_MIN_WEIGHT_PCT,
-    EARNINGS_WEAK_TRIM_PCT,
 )
 from stock_analyzer.trim_sizing import (
     day0_report_state,
     days_to_earnings,
     earnings_week_decision,
-    fraction_trim_shares,
     exact_shares,
     fmt_shares,
     in_earnings_window,
@@ -198,23 +194,6 @@ def _sh(n) -> str:
     return f"{fmt_shares(n)} share{'s' if n != 1 else ''}"
 
 
-def _trim_sentence(n, held, pct, deadline=None, conditional=False) -> str:
-    """The one wording for a whole-share trim sized by a percentage rule. `deadline` replaces
-    "before the report" (report day, after-close reporter: "before today's close");
-    `conditional` words it as the report-day condition (timing unknown, #25)."""
-    pct_of = 100.0 * n / held if held else 0.0
-    body = (
-        f"**Sell {_sh(n)}** (about {pct_of:.0f}% of your {fmt_shares(held)} {share_word(fmt_shares(held))})"
-    )
-    if conditional:
-        head = _report_window.conditional_trim_text(
-            f"**sell {_sh(n)}** (about {pct_of:.0f}% of your {fmt_shares(held)} "
-            f"{share_word(fmt_shares(held))}) before the report")
-    else:
-        head = f"{body} {deadline or 'before the report'}."
-    return f"{head} The rule's {pct:.0f}% trim rounds down to whole shares."
-
-
 def _rev_from_net(net_rev) -> dict:
     """A revision_flag-shaped reading from a bare net count (None = unknown)."""
     if net_rev is None:
@@ -266,9 +245,16 @@ def flag_lines_for(rev, beat_rate, reaction, beat_flag, reaction_flag) -> list[s
 _WATCH_PREFIX = "**Watch — no pre-earnings trim.** "
 
 
+def _is_sell_signal(signal) -> bool:
+    """The composite Signal words the Playbook reads as a Sell: the ONE predicate 🏠 Act Today uses
+    (Sell / Avoid / Weak Hold), so a Playbook row is ACT_TODAY exactly when Act Today treats the
+    name as a Sell (SellSignalEitherOr fix round 1, N4)."""
+    return sell_card_owner.is_sell_signal(signal)
+
+
 def _recommend(*args, **kwargs) -> tuple[str, str, str, str]:
     """Returns (action, priority, detail, institutional_lens).
-    Actions: EXIT | REDUCE | MONITOR | HOLD | HOLD_OR_ADD. See _recommend_full."""
+    Actions: ACT_TODAY | REDUCE | MONITOR | HOLD | HOLD_OR_ADD. See _recommend_full."""
     return _recommend_core(*args, **kwargs)
 
 
@@ -308,42 +294,24 @@ def _recommend_core(
 
     Report day (#25; only `build_earnings_playbook` sets these, for a name reporting today):
     `deadline` replaces the literal "before the report" / "before earnings" deadlines
-    ("before today's close" for an after-close reporter); `conditional` words the sized EXIT /
+    ("before today's close" for an after-close reporter); `conditional` words the sized
     REDUCE instruction as "If it hasn't reported yet, ...; if it already has, this ... no
     longer applies." (timing unknown). The defaults leave every text byte-identical.
 
     The analyst rating-change, beat-history and bearish-reaction signals are
     unmeasured, so they are Watch flags only: they never size a trim and never
-    override EXIT / REDUCE / the stop MONITORs (owner decision 2026-10-30).
+    override ACT_TODAY / REDUCE / the stop MONITORs (owner decision 2026-10-30).
     A withheld composite (score_available False) fires no composite-conditioned rule.
     """
     if rev is None:
         rev = _rev_from_net(net_rev)
-    # ── EXIT ─────────────────────────────────────────────────────────────────
-    if "Sell" in signal or "Strong Sell" in signal:
-        _sell_all = f"sell all {fmt_shares(shares)} {share_word(fmt_shares(shares))} {deadline or 'before the report'}"
-        _exit_instr = (
-            f"**{_report_window.conditional_trim_text(_sell_all, noun='sale')}** "
-            f"{_report_window.SELL_SIGNAL_STANDS}" if conditional
-            else f"**Sell all {fmt_shares(shares)} {share_word(fmt_shares(shares))} {deadline or 'before the report'}.**"
-        )
-        return (
-            "EXIT",
-            "HIGH",
-            (
-                f"You already have a **Sell signal** on this position. "
-                "Holding through a binary earnings event with a bearish signal is one of the highest-risk "
-                "decisions in portfolio management — you are hoping the event reverses the trend. "
-                f"{_exit_instr} "
-                "If the report is positive and you want back in, you can re-enter after confirmation."
-            ),
-            (
-                "The cardinal rule in earnings management: never hold through a report when your "
-                "composite signal is already bearish. You are paying for uncertainty you can't price. "
-                "Institutional PMs call this 'event risk on a broken thesis' — the worst combination. "
-                "A position can always be re-entered; a gap-down loss with a negative signal attached is very hard to recover from psychologically."
-            ),
-        )
+    # ── SELL SIGNAL: relayed, never decided here ─────────────────────────────
+    # SellSignalEitherOr (owner 2026-12-22): a Sell is ONE decision, made on 🏠 Act Today (a sized
+    # trim, or, for a Strong Sell inside the earnings window, "Sell all"). The Playbook used to say
+    # EXIT here, a second voice with its own size. It now returns ACT_TODAY with no detail; the
+    # row renders `sell_signal_trim.playbook_relay` from the Act Today cover (fails closed).
+    if _is_sell_signal(signal):
+        return ("ACT_TODAY", "HIGH", "", "")
 
     # Trim sizes use the unrounded share count when given, the same input the
     # Brief and Signals size from, so a fractional holding gets the same whole-
@@ -439,29 +407,6 @@ def _recommend_core(
                     "You can always add back after the report confirms the thesis."
                 ),
             )
-
-    # ── REDUCE — weak fundamentals ────────────────────────────────────────────
-    trim_sh = fraction_trim_shares(_sz, EARNINGS_WEAK_TRIM_PCT)
-    if (score_available and score < COMPOSITE_HOLD
-            and weight >= EARNINGS_REDUCE_MIN_WEIGHT_PCT and trim_sh >= 1):
-        return (
-            "REDUCE",
-            "HIGH",
-            (
-                f"Composite score **{composite_score_text(score)}/100** is in the Sell zone — going into a binary event "
-                "with weak fundamentals compounds the risk significantly. "
-                f"{_trim_sentence(trim_sh, _sz, EARNINGS_WEAK_TRIM_PCT, deadline, conditional)} "
-                "If earnings surprise to the upside and fundamentals improve, re-enter from a smaller base. "
-                "If they confirm the weakness, you've protected yourself from a larger loss."
-            ),
-            (
-                "A low composite score heading into earnings means both your technical and fundamental "
-                "signals are warning you — then you're adding a binary event on top. "
-                "Institutional PM framework: each risk layer (fundamental weakness + binary event) independently "
-                "justifies reducing size. Both together mandate action. "
-                "Position size is the only risk control you have complete authority over."
-            ),
-        )
 
     # Analyst rating-change, beat-history and bearish-reaction signals are
     # unmeasured Watch flags (owner decision 2026-10-30): none sizes a trim and
@@ -709,7 +654,9 @@ def build_earnings_playbook(
         )
 
         rw = day0_report_state(data, earn_str, days_until, now_et)
-        if rw is not None and not _report_window.pre_report_applies(rw):
+        if (rw is not None and not _report_window.pre_report_applies(rw)
+                and not _is_sell_signal(signal)):
+            # (a Sell name takes the branch below in EVERY report state: it relays Act Today)
             action, priority, detail, inst_lens, watch_reason = _report_day.reported_playbook(
                 ticker, rw, signal)
         else:

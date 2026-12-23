@@ -88,16 +88,19 @@ def _rec(days=10, score=60.0, weight=8.0, pnl_pct=0.0, gap_to_stop=10.0,
                           beat_rate=beat_rate, reaction=reaction)
 
 
-def test_recommend_exit_on_sell_signal():
+def test_recommend_act_today_on_sell_signal():
+    # re-pinned (SellSignalEitherOr): a Sell no longer says EXIT with a sale of its own; the
+    # Playbook relays the 🏠 Act Today call (ACT_TODAY, empty detail)
     action, priority, detail, lens = _rec(signal="Sell")
-    assert action == "EXIT"
+    assert action == "ACT_TODAY"
     assert priority == "HIGH"
+    assert detail == ""
 
 
-def test_recommend_exit_beats_everything_else():
-    # Even an oversized, high-conviction position with a Sell signal exits.
+def test_recommend_act_today_beats_everything_else():
+    # Even an oversized, high-conviction position with a Sell signal relays Act Today.
     action, _, _, _ = _rec(signal="Strong Sell", weight=25.0, score=90.0, net_rev=5)
-    assert action == "EXIT"
+    assert action == "ACT_TODAY"
 
 
 def test_recommend_reduce_oversized_position():
@@ -120,10 +123,12 @@ def test_recommend_reduce_beats_weak_fundamentals_reduce():
     assert "too concentrated" in detail
 
 
-def test_recommend_reduce_weak_fundamentals():
+def test_recommend_weak_fundamentals_reduce_is_gone():
+    # re-pinned (SellSignalEitherOr): the Sell-zone REDUCE is deleted; the Sell trim is the
+    # Act Today card's, sized by SELL_SIGNAL_TRIM_PCT
     action, priority, detail, _ = _rec(score=40.0, weight=8.0)
-    assert action == "REDUCE"
-    assert "Sell zone" in detail
+    assert action != "REDUCE"
+    assert "Sell zone" not in detail
 
 
 def test_recommend_weak_fundamentals_requires_weight_at_least_5():
@@ -731,7 +736,7 @@ def test_flagged_plus_stop_at_risk_keeps_stop_monitor():
 def test_flagged_never_overrides_exit():
     row = _port_row(weight=8.0, signal="Sell", score=30.0)
     p = _pb_for(row, _bundle(earnings=_earn(5), net=-5))[0]
-    assert p["action"] == "EXIT"
+    assert p["action"] == "ACT_TODAY"
 
 
 def test_beat_and_reaction_never_reduce_and_set_flags():
@@ -773,28 +778,6 @@ def test_withheld_score_row_without_flag_column_but_none_score():
     row = _port_row(weight=8.0, score=None, gap=20.0)
     p = _pb_for(row, _bundle(earnings=_earn(20)))[0]
     assert p["action"] != "REDUCE" and "0/100" not in p["detail"]
-
-
-def test_weak_reduce_copy_whole_shares_and_percent():
-    action, _, detail, _ = ea._recommend(
-        10, 40.0, 8.0, 0.0, 10.0, 0, "Hold", 5, 5_000.0, 5.0)
-    assert action == "REDUCE"
-    assert "Sell 2 shares** (about 40% of your 5 shares)" in detail
-    assert "rounds down to whole shares" in detail
-    assert "Trim 50%" not in detail
-
-
-def test_weak_reduce_copy_singular_one_share():
-    action, _, detail, _ = ea._recommend(
-        10, 40.0, 8.0, 0.0, 10.0, 0, "Hold", 3, 3_000.0, 5.0)
-    assert action == "REDUCE"
-    assert "Sell 1 share** (about 33% of your 3 shares)" in detail
-    assert "1 shares" not in detail
-
-
-def test_trim_sentence_three_shares_fifty_percent():
-    t = ea._trim_sentence(1, 3, 50.0)
-    assert "Sell 1 share" in t and "about 33% of your 3 shares" in t
 
 
 def test_no_overclaim_words_in_flag_or_hold_text():
@@ -856,23 +839,3 @@ def test_watch_reason_for_stop_and_flag_via_full():
     assert r[0] == "MONITOR" and r[4] == "revision_flag"
     r = ea._recommend_full(20, 60.0, 2.0, 0.0, 20.0, 0, "Hold", 20, 2_000.0, 5.0)
     assert r[0] == "HOLD" and r[4] is None
-
-
-# ── ScoreRoundSiblings: the Sell-zone REDUCE never rounds up to the Hold edge ─
-
-def test_recommend_reduce_weak_fundamentals_score_does_not_round_to_hold_edge():
-    from stock_analyzer.constants import COMPOSITE_HOLD
-    just_under = COMPOSITE_HOLD - 0.4
-    action, _, detail, _ = _rec(score=just_under, weight=8.0)
-    assert action == "REDUCE"
-    assert "Sell zone" in detail
-    assert f"**{just_under:.1f}/100**" in detail
-    assert f"**{COMPOSITE_HOLD}/100**" not in detail
-
-
-def test_recommend_reduce_weak_fundamentals_far_score_stays_whole_number():
-    from stock_analyzer.constants import COMPOSITE_HOLD
-    far = COMPOSITE_HOLD - 9.0
-    action, _, detail, _ = _rec(score=far, weight=8.0)
-    assert action == "REDUCE"
-    assert f"**{far:.0f}/100**" in detail

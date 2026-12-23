@@ -139,13 +139,16 @@ def test_one_non_risk_card_per_name_with_the_expected_owner(breach, sig, tier):
         if has_rider:
             assert cards[0]["sell_also"] == {"signal": sig, "score": 28.0}
             assert cards[0]["why"].endswith(sco.rider_text(cards[0]["sell_also"]))
-            assert cards[0]["action"] == "REDUCE — Deterioration Exit"
-            assert "exit most/all of 100 shares" in cards[0]["directive"]
+            # re-pinned (SellSignalEitherOr D2 / A4): a full exit is a SELL, said as "Sell all N shares"
+            assert cards[0]["action"] == "SELL — Deterioration Exit"
+            assert cards[0]["directive"].startswith("Sell all 100 shares of AAA.")
         else:
             assert sco.rider_text({"signal": sig, "score": 28.0}) not in cards[0].get("why", "")
 
 
-def test_a_sell_only_name_is_byte_identical_to_the_pre_batch3_card(monkeypatch):
+def test_a_sell_only_name_is_one_sized_trim_card(monkeypatch):
+    # re-pinned (SellSignalEitherOr): the Sell-only card was "REVIEW — Signal: Sell" / "Reduce or
+    # exit"; it is now one sized trim (25% of 10 shares = 2), the why unchanged
     # R2-A A2: the trigger's "before close" now follows the clock; pin an in-session ET time.
     from datetime import datetime
     from stock_analyzer import market_time
@@ -154,10 +157,12 @@ def test_a_sell_only_name_is_byte_identical_to_the_pre_batch3_card(monkeypatch):
     df = make_port_df([{"ticker": "AAA", "signal": "Sell", "score": 28.0, "pnl_pct": -6.0,
                         "weight": 9.0}])
     card = find_item(db._act_today(df, [], [], [], [], TODAY), "AAA")
-    assert card["kind"] == "sell_signal" and card["action"] == "REVIEW — Signal: Sell"
-    assert card["directive"] == "Reduce or exit — composite signal has shifted to Sell."
+    assert card["kind"] == "sell_signal" and card["action"] == "TRIM — Sell signal"
+    # no held_data here, so the date is unconfirmed: the S-U clause rides on the directive
+    assert card["directive"].startswith("Trim 2 of 10 shares of AAA: its composite score is in the Sell zone.")
     assert card["why"] == "Composite score 28/100 in the Sell zone. P&L -6.0%, weight 9.0%."
-    assert card["trigger"] == "Confirm before close; if price is also below stop, exit fully."
+    assert card["trigger"] == ("Sell before close. The rest stays under its held stop: a close "
+                               "below it is a full exit at the next open.")
     assert "sell_also" not in card
 
 

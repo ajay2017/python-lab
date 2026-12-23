@@ -23,7 +23,7 @@ beside a deterioration TRIM is sized at the floor even with no other Review trim
 
 THE SHAPE: per subject T the winner is the candidate that sells the MOST shares (ties by
 `_RANK`: profit-lock, weak-large, earnings, then the deterioration floor). When the Act
-card's own count (`deterioration_trim.trim_shares`; None for the unsized `sell_signal`)
+card's own count (`trim_shares` of a `deterioration_trim` or, SellSignalEitherOr, a `sell_signal`)
 is smaller than the winner, the Act card gains `min_trim` = the winner's size and its
 directive / why gain a tail (the share count stays: the card already prints "n of m
 shares" and the 📒 button needs it). T's tagged Review cards then read exactly as they
@@ -153,7 +153,8 @@ def act_item_for(act_today, ticker):
         return None
     for a in (act_today or []):
         if (isinstance(a, dict) and a.get("kind") in PARTIAL_REDUCE_KINDS
-                and _ticker(a) == want):
+                and _ticker(a) == want
+                and not report_window.is_conditional_trim(a)):   # a conditional-only card sells nothing
             return a
     return None
 
@@ -379,7 +380,8 @@ def _settle_subject(group: list, extra: list, act_item: dict | None):
     for c, n in zip(cands, shares):
         c["trim_shares"] = n
     n_act = None
-    if act_item.get("kind") == "deterioration_trim":
+    if act_item.get("kind") in ("deterioration_trim", "sell_signal"):
+        # SellSignalEitherOr: a Sell-signal trim is sized (`trim_shares`) like the deterioration one
         n_act = act_sell_cover.valid_shares(act_item.get("trim_shares"))
     payload = None
     if cands:
@@ -499,7 +501,7 @@ def apply_payload(act_item, payload) -> bool:
     try:
         mt = {k: payload.get(k) for k in _PAYLOAD_KEYS}
         base = act_item.get("directive") or ""
-        if act_item.get("kind") == "deterioration_trim":
+        if act_item.get("kind") in ("deterioration_trim", "sell_signal"):
             folded = _text(act_item.get(FOLDED_DIRECTIVE_KEY))
             if folded is not None:
                 base = folded

@@ -1976,6 +1976,11 @@ _GATE_FILES = {
     # Today" button is offered). A wrong call offers a sell button for a name Act Today does not
     # sell, or hides the sale it does make.
     "stock_analyzer/signals_card_decision.py",
+    # SellSignalEitherOr (2026-12-22): decides the Act Today Sell-signal call: one sized trim
+    # (SELL_SIGNAL_TRIM_PCT) netted against sales since the last material buy, the 50% pre-report
+    # trim or a Strong Sell's full exit inside the earnings window, and the Playbook relay. A wrong
+    # call sizes the wrong sale, exits a name the rule only trims, or holds one through its report.
+    "stock_analyzer/sell_signal_trim.py",
 }
 
 

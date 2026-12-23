@@ -69,10 +69,12 @@ UNREAD = "unread"
 
 KIND_DETERIORATION = "deterioration"
 KIND_PROFIT_LOCK = "profit_lock"
-_LABEL = {KIND_DETERIORATION: "Deterioration trim", KIND_PROFIT_LOCK: "Profit-lock trim"}
+KIND_SELL_SIGNAL = "sell_signal"      # SellSignalEitherOr: the composite Sell-signal trim (`sell_signal_trim`)
+_LABEL = {KIND_DETERIORATION: "Deterioration trim", KIND_PROFIT_LOCK: "Profit-lock trim",
+          KIND_SELL_SIGNAL: "Sell-signal trim"}
 
 _EPS = 1e-9   # float noise guard on the remaining-shares floor; not a policy value
-_HOLD_TAIL = "Hold the rest."
+_HOLD_TAIL = risk_off_session.HOLD_TAIL
 
 
 def _norm(t) -> str:
@@ -95,7 +97,8 @@ class Ctx:
     """One build's view of today's sales. `done` collects the names the netting finished
     (`record`); `fork()` is a copy with its own empty list (the breach-alternate pass, which
     re-runs the card builders and must not record twice)."""
-    __slots__ = ("sold", "unread", "when", "wired", "done", "pace", "win_first", "rest")
+    __slots__ = ("sold", "unread", "when", "wired", "done", "pace", "win_first", "rest",
+                 "sell_lines", "sell_outcomes")
 
     def __init__(self, sold=None, unread=False, when=risk_off_session.TODAY, wired=False,
                  pace=None, win_first=None):
@@ -107,13 +110,23 @@ class Ctx:
         self.win_first = win_first   # first session of today's sale window (C2's unread rider)
         self.done: list = []
         self.rest: dict = {}      # {TICKER: k}: the cards sized to "k more" this build (the email box)
+        # SellSignalEitherOr: the visible "no card, and why" lines of the Sell-signal trim (a sub-share
+        # hold, an unreadable share count) for the Brief's `sell_signal_subshare`; a fork has its own
+        self.sell_lines: list = []
+        # SellSignalEitherOr fix round 1 (B1): {TICKER: outcome} for every Sell name that reached
+        # `sell_signal_trim.decide` (the Brief's `sell_signal_outcomes`, the Playbook relay's source);
+        # None = the recording failed (couldn't build), {} = no Sell name decided
+        self.sell_outcomes: "dict | None" = {}
 
     def fork(self) -> "Ctx":
         return Ctx(self.sold, self.unread, self.when, self.wired, self.pace, self.win_first)
 
-    def record(self, kind: str, ticker, sold, pct, when=None, payload=None) -> None:
+    def record(self, kind: str, ticker, sold, pct, when=None, payload=None,
+               last_sold_on=None) -> None:
+        """`last_sold_on`: the date of the latest counted sale; only the Sell-signal line prints it
+        ("(last on Thu Dec 10)")."""
         self.done.append({"kind": kind, "ticker": _norm(ticker), "sold": sold, "pct": pct,
-                          "when": when, "payload": payload})
+                          "when": when, "payload": payload, "last_sold_on": last_sold_on})
 
     def record_rest(self, ticker, k, kind) -> None:
         """A card sized to the REST of a trim ("k more shares"): the Brief's `fixed_trim_rest`
@@ -234,6 +247,9 @@ def lock_done_text(t: str, s, pct: float, when: str) -> str:
 _RESET_DET = (f"A new high, or an add of {MATERIAL_ADD_RESET_THRESHOLD:.0f}% or more of the "
               "position, resets this trim.")
 _RESET_LOCK = "A new high close or a buy of {t} resets this trim."
+# the Sell-signal trim re-arms only on a material add (`exit_advisor.peak_since_date` moves the anchor)
+_RESET_SELL = (f"A buy of {MATERIAL_ADD_RESET_THRESHOLD:.0f}% or more of the position resets "
+               "this trim.")
 # a logged trade's share count can't be edited in place, only deleted (📒 Trade Journal → 📋 Trade
 # History, app.py "🗑️ Delete selected trade(s)") and logged again
 _COUNT_ASK = ("Delete that sale under 📒 Trade Journal → 📋 Trade History and log it again with its "
@@ -241,6 +257,8 @@ _COUNT_ASK = ("Delete that sale under 📒 Trade Journal → 📋 Trade History 
 
 
 def _reset(t: str, kind) -> str:
+    if kind == KIND_SELL_SIGNAL:
+        return _RESET_SELL
     return _RESET_LOCK.format(t=t) if kind == KIND_PROFIT_LOCK else _RESET_DET
 
 
@@ -250,7 +268,18 @@ def _since(when) -> bool:
             and when not in (risk_off_session.TODAY, risk_off_session.SINCE_LAST_SESSION))
 
 
-def _sentence(t: str, s, pct: float, when: str, own=None, kind=None) -> str:
+def _last_on(kind, last_on) -> str:
+    """" (last on Thu Dec 10)" for the Sell-signal kind when the latest counted sale's date is
+    known, else "" (the deterioration and profit-lock lines never print it)."""
+    if kind != KIND_SELL_SIGNAL or last_on is None:
+        return ""
+    try:
+        return f" (last on {risk_off_session._fmt_date(last_on)})"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _sentence(t: str, s, pct: float, when: str, own=None, kind=None, last_on=None) -> str:
     """One name's "no further trim" sentence, without the kind label. `own` is the entry's own
     window phrase (C2); it wins over `when` (C1's per-build word) when set. `kind` picks the
     since-variant's reset sentence."""
@@ -262,7 +291,7 @@ def _sentence(t: str, s, pct: float, when: str, own=None, kind=None) -> str:
                     f"(the share count couldn't be read). {_HOLD_TAIL} {_COUNT_ASK} "
                     f"{_reset(t, kind)}")
         return (f"no further trim on {t}: the {fmt_shares(s)} "
-                f"{_plural(s, 'share you sold', 'shares you sold')} {when} "
+                f"{_plural(s, 'share you sold', 'shares you sold')} {when}{_last_on(kind, last_on)} "
                 f"{_plural(s, 'covers', 'cover')} the {pct:.0f}% trim. {_HOLD_TAIL} "
                 f"{_reset(t, kind)}")
     if when != risk_off_session.TODAY:
@@ -289,16 +318,21 @@ def _valid(done, kind=None) -> list:
             and (kind is None or d.get("kind") == kind)]
 
 
-def done_text(done, when: str = risk_off_session.TODAY, other_sale=()) -> "str | None":
-    """The visible deterioration "no further trim" line (the profit-lock card explains itself),
-    or None. One "Deterioration trim:" prefix, the one-name sentences joined after it. A name in
-    `other_sale` (another Act sell card on it) says that sale stands instead of "Hold the rest.".
-    Never raises."""
+def done_text(done, when: str = risk_off_session.TODAY, other_sale=(),
+              kind=KIND_DETERIORATION, *, conditional=()) -> "str | None":
+    """The visible "no further trim" line of one kind (default deterioration; the profit-lock card
+    explains itself), or None. One "Deterioration trim:" prefix, the one-name sentences joined
+    after it. A name in `other_sale` (another Act sell card on it) says that sale stands instead
+    of "Hold the rest.". `kind=KIND_SELL_SIGNAL` builds the Sell-signal line (the Brief's
+    `sell_signal_done`). A name in `conditional` (its final Act Today card carries an "if it hasn't
+    reported yet, sell ..." leg) points at that card instead of "Hold the rest." (after the
+    stands variant, appended). Never raises."""
     try:
-        items = _valid(done, KIND_DETERIORATION)
+        items = _valid(done, kind)
         if not items:
             return None
         other = frozenset(_norm(t) for t in (other_sale or ()))
+        cond = frozenset(_norm(t) for t in (conditional or ()))
         parts = []
         seen = set()
         for d in items:
@@ -307,21 +341,24 @@ def done_text(done, when: str = risk_off_session.TODAY, other_sale=()) -> "str |
                 continue
             seen.add(t)
             sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when, d.get("when"),
-                            d.get("kind"))
+                            d.get("kind"), d.get("last_sold_on"))
             sen = _stands(sen, t) if t in other else sen
+            sen = risk_off_session.point_at_card(sen, t) if t in cond else sen
             # each sentence after the first starts a new sentence, so it is capitalised
             parts.append(sen if not parts else sen[:1].upper() + sen[1:])
-        return f"{_LABEL[KIND_DETERIORATION]}: " + " ".join(parts)
+        return f"{_LABEL[kind]}: " + " ".join(parts)
     except Exception:  # noqa: BLE001
         return None
 
 
-def hold_items(done, when: str = risk_off_session.TODAY, other_sale=()) -> list:
+def hold_items(done, when: str = risk_off_session.TODAY, other_sale=(), *, conditional=()) -> list:
     """One hold entry per done name (both kinds), shaped like a `decision_bucket.
-    reduce_call_items` value. A name done under both kinds gets one entry."""
+    reduce_call_items` value. A name done under both kinds gets one entry. A name in
+    `conditional` points at its Act Today card instead of "Hold the rest."."""
     out: list = []
     try:
         other = frozenset(_norm(t) for t in (other_sale or ()))
+        cond = frozenset(_norm(t) for t in (conditional or ()))
         seen = set()
         for d in _valid(done):
             t = d["ticker"]
@@ -329,9 +366,11 @@ def hold_items(done, when: str = risk_off_session.TODAY, other_sale=()) -> list:
                 continue
             seen.add(t)
             sen = _sentence(t, _num(d.get("sold")), float(d.get("pct")), when, d.get("when"),
-                            d.get("kind"))
+                            d.get("kind"), d.get("last_sold_on"))
             if t in other:
                 sen = _stands(sen, t)
+            if t in cond:
+                sen = risk_off_session.point_at_card(sen, t)
             held = _since(d.get("when"))
             out.append({"ticker": t, "kind": HOLD_KIND,
                         "action": HELD_ACTION if held else HOLD_ACTION,
