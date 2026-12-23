@@ -9,16 +9,31 @@ holdings. `CALL_SCOPE` / `call_scope` place each Act / review / hold call at the
 `precedence` orders the reasons a page withholds. `text` is the one wording source for
 every withheld-decision sentence (OQ1, owner 2026-12-23).
 
+Part 2 (C1b): filtered_brief / build_partial / PartialRead / name_sell / reduce_read /
+blocks_add. `filtered_brief` keeps the calls that still stand after a trade and withholds the
+rest; `build_partial` reads Act Today from that filtered Brief; `name_sell` / `reduce_read`
+answer one ticker from it, and `blocks_add` says whether a read blocks an add.
+  - OQ2 (owner 2026-12-23), the narrow sibling rule: a self-contained name-level sale on an
+    untouched name stands even beside a withheld book-level card on that name. A card is
+    withheld only when it points at a withheld card: an under-reduce TIGHTEN_ONLY with no
+    standing full exit on its name, or a card that covers a book-rule trim (`covers_book`).
+  - OQ4 (owner 2026-12-23): under a CHANGED book no ticker ever reads "none", no ADD is
+    stated, and a kept partial sale reads as a floor ("at least N").
+
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
 """
 from __future__ import annotations
 
+import dataclasses
 import math
+import numbers
+from collections.abc import Mapping
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from stock_analyzer import decision_bucket
+from stock_analyzer import act_sell_cover, decision_bucket, stop_breach_timing, trim_sizing
+from stock_analyzer.act_today_view import act_today_view as _act_today_view
 from stock_analyzer.act_today_view import is_offline_brief
 from stock_analyzer.coord_freshness import FRESH
 
@@ -241,10 +256,14 @@ def call_scope(item, lane) -> str:
     "deterioration_floor": a fold whose size came from a book rule (weak_large /
     earnings / concentration) is book-sized. A WATCH is NAME only with an allow-listed
     `watch_kind`; a review card carrying `from_exposure`, `_u6_kind` or `covered_by` is BOOK;
-    a NAME call with no subject ticker is BOOK. Never raises (an exception reads BOOK)."""
+    a NAME call with no subject ticker is BOOK. A NAME call (any lane) whose `covers_book` is
+    truthy is BOOK: the C1c producers set `covers_book=True` on a card whose sale also covers
+    a book-rule candidate (weak_large / earnings / concentration / macro), so a changed book
+    can make that candidate larger than the stated sale. Never raises (an exception reads BOOK)."""
     try:
         if not isinstance(item, dict) or lane not in CALL_SCOPE:
             return BOOK
+        action = None
         if lane == "review":
             action = item.get("action")
             if not isinstance(action, dict):
@@ -260,6 +279,8 @@ def call_scope(item, lane) -> str:
         if scope == NAME and lane == "review" and (
                 any(item.get(k) is not None for k in _BOOK_ITEM_MARKERS)
                 or action.get("covered_by")):
+            return BOOK
+        if scope == NAME and item.get("covers_book"):
             return BOOK
         if scope == NAME and not subject(item):
             # Its subject can never be in `touched`, so it may not stand on its own scope.
@@ -359,3 +380,420 @@ def text(reason, *, noun=None, ticker=None, sold=False, surface="page",
     except Exception:
         return ("No decision today: 🏠 Act Today couldn't be built, so today's sales "
                 "couldn't be checked.")
+
+
+# ═══════════════ Part 2 (C1b): which calls stand after a trade ═══════════════
+_GAP_COL = "Gap to Stop (%)"
+_ALTERNATES_KEY = "breach_alternates"
+
+
+def _finite(v) -> bool:
+    """A finite real number that is not a bool."""
+    if isinstance(v, bool) or not isinstance(v, numbers.Real):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def _norm_names(names):
+    """An upper-cased frozenset of names. None, a str / bytes value or anything that is not
+    iterable returns None (every name touched / sold unknown), never a set of letters."""
+    if names is None or isinstance(names, (str, bytes, bytearray)):
+        return None
+    try:
+        return frozenset(str(x).strip().upper() for x in names)
+    except TypeError:
+        return None
+
+
+def _norm_rows(frame_rows):
+    """ticker -> row with upper-cased keys; None when `frame_rows` is not a Mapping (an
+    unread frame, never an empty one)."""
+    if not isinstance(frame_rows, Mapping):
+        return None
+    return {str(k).strip().upper(): v for k, v in frame_rows.items()}
+
+
+def _wtext(subj: str, sold) -> str:
+    if subj:
+        return text("changed", ticker=subj, sold=(sold is not None and subj in sold))
+    return text("changed")
+
+
+def _item_kind(item, lane) -> str:
+    """The kind a withheld entry reports: the Act kind, or the review action type, else ""."""
+    if not isinstance(item, dict):
+        return ""
+    if lane == "act":
+        k = item.get("kind")
+    else:
+        a = item.get("action")
+        k = a.get("type") if isinstance(a, dict) else None
+    return k if isinstance(k, str) else ""
+
+
+def _withheld(item, lane, sold, *, was_sold=False) -> dict:
+    subj = subject(item)
+    txt = text("changed", ticker=subj, sold=True) if (was_sold and subj) else _wtext(subj, sold)
+    return {"ticker": subj, "kind": _item_kind(item, lane), "text": txt}
+
+
+def _redecide_breach(card, subj, rows, current):
+    """A touched stop-breach card re-decided from the republished frame: (card_or_None,
+    was_sold). A withheld card is None; `was_sold` forces the sold wording (the frame itself
+    says no shares are left). A frame that is not current or not a mapping, or a name missing
+    from it, withholds with the generic text: a held name can drop out of a frame on a price
+    failure, so "sold" is said only when the book's sold set names it."""
+    if current is not True or rows is None:
+        return None, False
+    row = rows.get(subj)
+    if row is None:
+        return None, False
+    try:
+        gap = row[_GAP_COL]
+    except (KeyError, IndexError, TypeError):
+        gap = None
+    # `daily_briefing` fires a stop breach at gap <= 0, so 0 is the breach definition here,
+    # not a threshold: a gap above 0 means the new frame no longer shows the breach.
+    if not _finite(gap) or gap > 0:
+        return None, False
+    want = stop_breach_timing.directive(card.get("breach_timing"),
+                                        trim_sizing.fmt_shares(card.get("shares")))
+    if card.get("directive") != want:
+        return None, False                      # rewritten by a fold or a cover tail
+    shares = trim_sizing.exact_shares(row)
+    if shares <= 0:
+        return None, True
+    out = dict(card)
+    out["shares"] = shares
+    out["directive"] = stop_breach_timing.directive(card.get("breach_timing"),
+                                                    trim_sizing.fmt_shares(shares))
+    return out, False
+
+
+def _filter_lists(act, review, touched, sold, rows, current):
+    """Pass 1 (the book rule per call) and pass 2 (the narrow sibling rule) over one pair of
+    lists: (kept_act, kept_review, withheld)."""
+    kept = {"act": [], "review": []}
+    withheld: list = []
+
+    def _is_touched(t):
+        return touched is None or t in touched
+
+    for lane, items in (("act", act), ("review", review)):
+        for it in items:
+            if not isinstance(it, dict):
+                withheld.append(_withheld(it, lane, sold))
+                continue
+            subj = subject(it)
+            scope = call_scope(it, lane)
+            if scope == KEEP or (scope == NAME and not _is_touched(subj)):
+                kept[lane].append(it)
+            elif scope == NAME and lane == "act" and it.get("kind") == "stop_breach":
+                new, was_sold = _redecide_breach(it, subj, rows, current)
+                if new is None:
+                    withheld.append(_withheld(it, lane, sold, was_sold=was_sold))
+                else:
+                    kept[lane].append(new)
+            else:
+                withheld.append(_withheld(it, lane, sold))
+
+    # Pass 2: an under-reduce TIGHTEN_ONLY points at a reducer; it stands only beside a
+    # standing full exit on its name (a conditional stop breach is never one).
+    exits = set()
+    for it in kept["act"]:
+        s = subject(it)
+        if s and act_sell_cover.item_covers(it).get(s, {}).get("exit") is True:
+            exits.add(s)
+    review_kept = []
+    for it in kept["review"]:
+        a = it.get("action") if isinstance(it, dict) else None
+        if (isinstance(a, dict) and a.get("type") == "TIGHTEN_ONLY" and a.get("under_reduce")
+                and subject(it) not in exits):
+            withheld.append(_withheld(it, "review", sold))
+        else:
+            review_kept.append(it)
+    return kept["act"], review_kept, withheld
+
+
+def _as_list(v):
+    """None reads []; a list stays; anything else is None (the caller fails closed)."""
+    if v is None:
+        return []
+    return v if isinstance(v, list) else None
+
+
+def filtered_brief(brief, book, *, frame_rows, frame_current):
+    """(brief_or_None, withheld_or_None): the Brief with only the calls that still stand
+    after the book changed, and the calls that were withheld.
+
+    CURRENT returns (brief, []), the SAME object. Any state other than CURRENT / CHANGED, a
+    non-dict book or brief, an `act_today` / `review_list` that is present but not a list
+    (None reads []), or any exception returns (None, None): nothing can be said.
+
+    CHANGED, per call (lane "act" for `act_today`, "review" for `review_list`): a KEEP call
+    stands; a BOOK call is withheld; a NAME call stands when its name is untouched
+    (`book["touched"]` None means every name is touched) and is withheld when touched, except
+    a touched Act `stop_breach`, which is re-decided from `frame_rows` (ticker -> port_df row;
+    keys upper-cased): it stands, re-sized to the live share count, only when `frame_current`
+    is True, the frame has the name with a finite "Gap to Stop (%)" and its directive is still
+    the plain `stop_breach_timing.directive` text (a fold or cover tail rewrote it otherwise);
+    a name missing from the frame is withheld with the generic text ("sold" only when the
+    book's sold set names it), and one with no shares left is withheld as sold. A gap above 0
+    (no longer in breach) is withheld too. Then the narrow
+    sibling rule (OQ2): an under-reduce TIGHTEN_ONLY (`action["under_reduce"]` truthy) is
+    withheld unless a kept Act item on its name is a full exit.
+
+    `breach_alternates`, when present, is rebuilt: entries for touched names (all of them when
+    `touched` is None) and non-dict entries are dropped, the rest filtered the same way. The
+    alternates DO reach the page: `act_today_view` -> `breach_recovery.augment` restores them
+    when a kept breach recovers mid-render, so a name's dropped entry reads unchecked there. An
+    entry whose "act" / "review" are not both lists of dicts is kept unchanged (never coerced
+    to empty), so it still reads unchecked. Alternates dropped or filtered here are NOT in
+    `withheld`. A non-dict value becomes {}.
+    Each withheld entry is {"ticker", "kind", "text"} (`text("changed", ...)`).
+
+    The result is a NEW dict: every other key passes through unchanged and `act_today`,
+    `review_list` and `breach_alternates` are new lists. The act_today view and
+    `breach_recovery.augment` read only these three keys, so the Home-only keys (done lines,
+    hold items) pass through; Home rebuilds them itself. Never mutates its inputs."""
+    try:
+        if not isinstance(book, dict) or not isinstance(brief, dict):
+            return None, None
+        state = book.get("state")
+        if state == CURRENT:
+            return brief, []
+        if state != CHANGED:
+            return None, None
+        act = _as_list(brief.get("act_today"))
+        review = _as_list(brief.get("review_list"))
+        if act is None or review is None:
+            return None, None
+        touched = _norm_names(book.get("touched"))
+        sold = _norm_names(book.get("sold"))
+        rows = _norm_rows(frame_rows)
+        kept_act, kept_review, withheld = _filter_lists(
+            act, review, touched, sold, rows, frame_current)
+        out = dict(brief)
+        out["act_today"] = kept_act
+        out["review_list"] = kept_review
+        if _ALTERNATES_KEY in brief:
+            alts = brief.get(_ALTERNATES_KEY)
+            new_alts: dict = {}
+            if isinstance(alts, dict):
+                for k, v in alts.items():
+                    if not isinstance(v, dict):
+                        continue
+                    if touched is None or str(k).strip().upper() in touched:
+                        continue
+                    a_list, r_list = v.get("act"), v.get("review")
+                    if not (isinstance(a_list, list) and isinstance(r_list, list)
+                            and all(isinstance(x, dict) for x in a_list)
+                            and all(isinstance(x, dict) for x in r_list)):
+                        # malformed: keep it so `breach_recovery` still reads it unchecked
+                        new_alts[k] = dict(v)
+                        continue
+                    ka, kr, _ = _filter_lists(a_list, r_list, touched, sold, rows,
+                                              frame_current)
+                    nv = dict(v)
+                    nv["act"], nv["review"] = ka, kr
+                    new_alts[k] = nv
+            out[_ALTERNATES_KEY] = new_alts
+        return out, withheld
+    except Exception:
+        return None, None
+
+
+@dataclasses.dataclass(frozen=True)
+class PartialRead:
+    """Act Today read from the filtered Brief of a CHANGED book: `kept` (the act_today_view
+    of the filtered Brief), `withheld` (tuple of the withheld entries), `n_kept` (the view's
+    `n_active`, 0 when that is not an int), `n_withheld` and `book` (the book state dict).
+
+    It is NOT a dict on purpose: `act_sell_cover.view_sell_cover` treats any dict not marked
+    "offline" as a checked view, so a partial read handed out as a view would read a withheld
+    name as "not sold" (fail open). Read it only through `name_sell` / `reduce_read`."""
+    kept: dict
+    withheld: tuple
+    n_kept: int
+    n_withheld: int
+    book: dict
+
+
+def build_partial(brief, book, *, frame_rows, frame_current, view_kwargs):
+    """A `PartialRead` for a CHANGED book, else None (CURRENT / UNREAD / OFFLINE need none,
+    and an unfilterable Brief, an offline view or any exception, including a bad
+    `view_kwargs` key, reads None). `view_kwargs` are the `act_today_view` arguments other
+    than `daily_brief` / `brief_offline` (port_df_enriched, live_prices, margin_pct, now)."""
+    try:
+        if not isinstance(book, dict) or book.get("state") != CHANGED:
+            return None
+        filtered, withheld = filtered_brief(brief, book, frame_rows=frame_rows,
+                                            frame_current=frame_current)
+        if filtered is None or withheld is None:
+            return None
+        kept = _act_today_view(daily_brief=filtered, brief_offline=False, **view_kwargs)
+        if not isinstance(kept, dict) or kept.get("state") == "offline":
+            return None
+        n = kept.get("n_active")
+        n_kept = n if isinstance(n, int) and not isinstance(n, bool) else 0
+        return PartialRead(kept=kept, withheld=tuple(withheld), n_kept=n_kept,
+                           n_withheld=len(withheld), book=dict(book))
+    except Exception:
+        return None
+
+
+def _answer(state, entry=None, txt=None, refresh=False) -> dict:
+    return {"state": state, "entry": entry, "text": txt, "refresh": refresh}
+
+
+def _offline_answer() -> dict:
+    return _answer("offline", txt=text("offline"))
+
+
+def _unread_answer(t) -> dict:
+    return _answer("unread", txt=text("unread", ticker=t or None), refresh=True)
+
+
+def _withheld_answer(t, sold) -> dict:
+    return _answer("withheld",
+                   txt=text("changed", ticker=t or None, sold=bool(t and sold is not None
+                                                                   and t in sold)),
+                   refresh=True)
+
+
+def _norm_t(ticker) -> str:
+    return str(ticker).strip().upper() if ticker is not None else ""
+
+
+def name_sell(read, ticker) -> dict:
+    """What today's Act Today says about selling one name: {"state", "entry", "text",
+    "refresh"}. `read` is {"view", "book", "partial"} (the verified Act Today read);
+    `ticker` is stripped and upper-cased.
+
+    "offline": a bad read, an unknown book state, OFFLINE, or a CURRENT view that is offline.
+    "unread": UNREAD (refresh True). CURRENT: "sells" with the cover entry
+    (`act_sell_cover.cover_for` over `view_sell_cover(view)`) or "none". CHANGED (OQ4: never
+    "none"): "withheld" (refresh True) unless `partial` is a `PartialRead` built on this book (its
+    book's touched set equals the read book's), the name is non-empty and the partial read's
+    cover has an entry for it. A touched name stands only as a full exit (the re-decided stop
+    breach `filtered_brief` keeps; a conditional "watch the close" breach is never one),
+    anything else on it is withheld. On an untouched name a full exit is "sells" as is; a partial sale is "sells" with `floor` True, refresh True and a text "Act
+    Today sells at least N shares of T; the rest of today's call on T: No decision." (the
+    count is a floor, and the rest is undecided). Never raises (an exception reads offline)."""
+    try:
+        if not isinstance(read, dict) or not isinstance(read.get("book"), dict):
+            return _offline_answer()
+        book = read["book"]
+        state = book.get("state")
+        t = _norm_t(ticker)
+        if state == OFFLINE:
+            return _offline_answer()
+        if state == UNREAD:
+            return _unread_answer(t)
+        if state == CURRENT:
+            cover = act_sell_cover.view_sell_cover(read.get("view"))
+            if cover is None:
+                return _offline_answer()
+            entry = act_sell_cover.cover_for(cover, t)
+            if entry is not None:
+                return _answer("sells", entry=entry)
+            return _answer("none")
+        if state != CHANGED:
+            return _offline_answer()
+        sold = _norm_names(book.get("sold"))
+        touched = _norm_names(book.get("touched"))
+        partial = read.get("partial")
+        if not isinstance(partial, PartialRead) or not t or not isinstance(partial.book, dict):
+            return _withheld_answer(t, sold)
+        # The partial read must have been built on this book (None == None counts as equal).
+        p_touched = _norm_names(partial.book.get("touched"))
+        if p_touched != touched:
+            return _withheld_answer(t, sold)
+        cover = act_sell_cover.view_sell_cover(partial.kept)
+        entry = act_sell_cover.cover_for(cover, t) if cover is not None else None
+        if entry is None:
+            return _withheld_answer(t, sold)
+        if p_touched is None or t in p_touched:
+            # A touched name's only kept card is a re-decided stop breach (pass 1 withholds
+            # every other touched NAME card): a full exit stands, anything else is withheld.
+            if entry.get("exit") is True:
+                return _answer("sells", entry=dict(entry))
+            return _withheld_answer(t, sold)
+        if entry.get("exit") is True:
+            return _answer("sells", entry=dict(entry))
+        n = act_sell_cover.valid_shares(entry.get("shares"))
+        if n is not None:
+            txt = (f"🏠 Act Today sells at least {trim_sizing.fmt_shares(n)} "
+                   f"{'share' if n == 1 else 'shares'} of {t}; the rest of today's call on "
+                   f"{t}: No decision. {_TAILS['page']}")
+        else:
+            txt = (f"🏠 Act Today sells part of {t}; the rest of today's call on {t}: "
+                   f"No decision. {_TAILS['page']}")
+        return _answer("sells", entry={**entry, "floor": True}, txt=txt, refresh=True)
+    except Exception:
+        return _offline_answer()
+
+
+def _reduce_kind(entry) -> str:
+    """"hold" for a hold item (`CALL_SCOPE["hold"]` kind), else "call" (any other entry)."""
+    if isinstance(entry, dict) and entry.get("kind") in CALL_SCOPE["hold"]:
+        return "hold"
+    return "call"
+
+
+def reduce_read(reduce_calls, book, ticker) -> dict:
+    """What the `_reduce_calls` cache ({TICKER: item}; None = offline) says about one name:
+    {"state", "entry", "text", "refresh"}. Keys and `ticker` are upper-cased.
+
+    "offline": the book is not a dict / unknown / OFFLINE, or `reduce_calls` is not a dict.
+    "unread": UNREAD. CURRENT: "call" or "hold" with the entry (a hold item is one whose
+    kind is in `CALL_SCOPE["hold"]`; a non-dict entry reads "call"), or "none". CHANGED (OQ4:
+    never "none"): the entry stands, with its state, only when the name is non-empty and
+    untouched and its call is NAME-level (`call_scope`, lane "hold" for a hold kind, "act"
+    for an item with a "kind", else "review"); anything else is "withheld" (refresh True).
+    An exception reads "withheld" on a CHANGED book, else "offline"."""
+    t = _norm_t(ticker)
+    try:
+        if not isinstance(book, dict) or book.get("state") not in (CURRENT, CHANGED, UNREAD,
+                                                                   OFFLINE):
+            return _offline_answer()
+        state = book.get("state")
+        if state == OFFLINE or not isinstance(reduce_calls, dict):
+            return _offline_answer()
+        if state == UNREAD:
+            return _unread_answer(t)
+        calls = {str(k).strip().upper(): v for k, v in reduce_calls.items()}
+        entry = calls.get(t) if t else None
+        if state == CURRENT:
+            if t and t in calls:
+                return _answer(_reduce_kind(entry), entry=entry)
+            return _answer("none")
+        sold = _norm_names(book.get("sold"))
+        touched = _norm_names(book.get("touched"))
+        if t and t in calls and touched is not None and t not in touched:
+            if isinstance(entry, dict):
+                kind = entry.get("kind")
+                lane = "hold" if kind in CALL_SCOPE["hold"] else ("act" if "kind" in entry
+                                                                    else "review")
+                if call_scope(entry, lane) == NAME:
+                    return _answer(_reduce_kind(entry), entry=entry)
+        return _withheld_answer(t, sold)
+    except Exception:
+        try:
+            if isinstance(book, dict) and book.get("state") == CHANGED:
+                return _withheld_answer(t, None)
+        except Exception:
+            pass
+        return _offline_answer()
+
+
+def blocks_add(r) -> bool:
+    """Does a `reduce_read` / `name_sell` answer block an ADD? False only for a dict whose
+    state is "none" (checked and clean); True for everything else, including a non-dict."""
+    try:
+        return not (isinstance(r, dict) and r.get("state") == "none")
+    except Exception:
+        return True

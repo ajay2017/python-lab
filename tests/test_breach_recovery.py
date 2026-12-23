@@ -660,7 +660,9 @@ def test_only_the_view_reads_the_alternates_key():
         src = (ROOT / name).read_text(encoding="utf-8")
         assert "ALTERNATES_KEY" not in src, name
         assert "breach_alternates" not in _string_constants(ROOT / name), name
-    allowed = {"daily_briefing.py", "breach_recovery.py"}
+    # stale_withhold.filtered_brief (A6 C1b) rebuilds the key on a filtered COPY of the Brief
+    # that it hands to the unchanged view; it never reads the alternates for a decision.
+    allowed = {"daily_briefing.py", "breach_recovery.py", "stale_withhold.py"}
     for p in (ROOT / "stock_analyzer").glob("*.py"):
         if p.name in allowed:
             continue
