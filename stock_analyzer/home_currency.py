@@ -255,13 +255,15 @@ def not_loaded_reason(expired_from, now):
 
 
 # ═════════════ R3 C4: memo currency on the all-clear and DB-write surfaces ═════
-def memo_state(memo, today_iso, epoch) -> str:
+def memo_state(memo, today_iso, epoch, *, live_sig=None) -> str:
     """Is Home's Brief memo (`_home_synth_cache`) still the Brief for today's book?
     "absent": no memo (None / not a dict). "other_day": its "date" is missing or not
     `today_iso`. "book_changed": its "epoch" is missing, not an int (a bool is not one) or
     not `epoch`, so a trade / import / rebaseline was published after it was built.
     "current": built today at the current epoch. The date is checked first, so a dated
-    memo with no epoch is "book_changed", never "current"."""
+    memo with no epoch is "book_changed", never "current". A6: when `live_sig` (the live
+    `holdings_signature`) is passed and the epoch matches, a memo whose "book_sig" is not a
+    frozenset or differs from it is also "book_changed"; `live_sig=None` skips that leg."""
     if not isinstance(memo, dict):
         return "absent"
     if memo.get("date") != today_iso:
@@ -269,6 +271,10 @@ def memo_state(memo, today_iso, epoch) -> str:
     e = memo.get("epoch")
     if isinstance(e, bool) or not isinstance(e, int) or e != epoch:
         return "book_changed"
+    if live_sig is not None:
+        bs = memo.get("book_sig")
+        if not isinstance(bs, frozenset) or bs != live_sig:
+            return "book_changed"
     return "current"
 
 

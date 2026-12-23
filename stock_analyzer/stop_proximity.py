@@ -84,6 +84,11 @@ def _why(reason: str) -> str:
     )
 
 
+# The item's `watch_kind`: marks this WATCH as decided from the name's own stop (A6
+# `stale_withhold`, which reads every other WATCH as book-level after a trade).
+WATCH_KIND = "stop_proximity"
+
+
 def awareness_item(ticker, gap, stop, stop_type, weight, pnl_pct, *, reason,
                    lifecycle: str = "") -> dict:
     """The Brief Review item for an at-risk name with no stop-tightening card.
@@ -98,6 +103,7 @@ def awareness_item(ticker, gap, stop, stop_type, weight, pnl_pct, *, reason,
         "ticker":   ticker,
         "headline": f"within {gap:.1f}% of its {stop_noun(stop_type)} ${stop:.2f}",
         "action":   {"type": "WATCH"},
+        "watch_kind": WATCH_KIND,
         "why":      _why(reason),
         "trigger":  TRIGGER_TEXT,
         "weight":   weight,

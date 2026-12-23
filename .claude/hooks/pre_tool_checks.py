@@ -1981,6 +1981,11 @@ _GATE_FILES = {
     # trim or a Strong Sell's full exit inside the earnings window, and the Playbook relay. A wrong
     # call sizes the wrong sale, exits a name the rule only trims, or holds one through its report.
     "stock_analyzer/sell_signal_trim.py",
+    # A6 StaleAfterTradeShowsDecisions C1a (2026-12-23): decides whether Home's Brief memo is still
+    # the Brief for today's book (current / changed / unread / offline), which names a trade touched
+    # or sold, and whether each Act / review call is name-level (it may stand) or book-level (it is
+    # withheld). A wrong call lets a pre-trade sale, trim or add stand after the book changed.
+    "stock_analyzer/stale_withhold.py",
 }
 
 
