@@ -187,9 +187,10 @@ def broker_frame(snapshot, cash_rec, holdings_df, price_map, now, *,
         cash record are one broker sync only when their stamps are within this
         many minutes of each other, either direction, inclusive.
     exclude_tickers : tickers left out of `adjust` / `rows` even when the books
-        differ on them (a SPLIT logged after, or at an unknown time relative to,
-        the sync: the journal's share count and the snapshot's are on different
-        sides of the split). They are listed in `excluded` instead.
+        differ on them (a SPLIT logged after, or at an unknown or unreadable
+        time relative to, the sync: the journal's share count and the
+        snapshot's may be on different sides of the split). They are listed
+        in `excluded` instead.
 
     Returns {state, adjust, rows, unpriced, captured_at, age_hours, excluded}.
     `state` "ok" carries `adjust` (signed dollars: positive = the journal holds

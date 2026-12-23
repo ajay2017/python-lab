@@ -282,6 +282,60 @@ def test_split_tickers_since_edges():
     assert isinstance(ec.split_tickers_since(df, snap_at), frozenset)
 
 
+@pytest.mark.parametrize("when", ["garbage", None])
+def test_split_with_an_unreadable_time_is_excluded_like_unknown(when):
+    """U7-Split: a SPLIT row whose `traded_at` can't be read may sit on either
+    side of the snapshot, exactly like an UNKNOWN one, so its ticker leaves the
+    frame adjust. Counting it as BEFORE would multiply the pre-split snapshot's
+    shares into the adjust (a forward split over-tightens the basis, a reverse
+    split under-tightens it)."""
+    snap_at = "2026-11-16T16:14:00Z"
+    df = _trades([
+        (when, "SPLIT 4:1", "NVDA", 40, 0.0, "fill"),
+        ("2026-11-16T15:00:00Z", "SPLIT", "OLD", 5, 0.0, "fill"),
+    ])
+    assert ec.split_tickers_since(df, snap_at) == frozenset({"NVDA"})
+    eff = _split_world("fill", when)
+    f = eff["frame"]
+    assert f["state"] == "ok"
+    assert [e["ticker"] for e in f["excluded"]] == ["NVDA"]
+    assert f["adjust"] == 0.0 and f["rows"] == []
+    # The consumer: read as BEFORE, the frame adjust would be +3,000 (40 - 10
+    # shares at 100) and the basis would fall to 1,500. Excluded, it stays the
+    # journal's 4,500.
+    assert eff["rec"]["net"] == pytest.approx(4500.0)
+    assert eff["rec"]["source"] == "journal" and eff["state"] == "levered"
+
+
+def _reverse_split_world(when):
+    # NVDA reverse split 1:4 logged: the journal holds the post-split 10, the
+    # pre-split snapshot still says 40. AAA has a real +2-share drift (journal 12,
+    # Robinhood 10) that must still tighten the basis.
+    rows = [(when, "SPLIT 1:4", "NVDA", 10, 0.0, "fill")]
+    hold = pd.DataFrame([("AAA", 12), ("NVDA", 10)], columns=["Ticker", "Shares"])
+    snap = {"positions": {"AAA": 10, "NVDA": 40}, "captured_at": "2026-11-16T16:14:00Z"}
+    cash = {"cash_balance": -500.0, "note": bf.BROKER_CASH_NOTE,
+            "updated_at": "2026-11-16T16:15:00Z"}
+    return ec.resolve(5000.0, cash, 4500.0, "levered", snap, hold,
+                      {"AAA": 100.0, "NVDA": 100.0}, _utc("2026-11-16T18:00:00Z"),
+                      trades_df=_trades(rows))
+
+
+@pytest.mark.parametrize("when", ["garbage", None])
+def test_reverse_split_with_an_unreadable_time_keeps_other_drift_tightening(when):
+    """U7-Split, reverse direction: read as BEFORE, the split's -3,000 would
+    cancel AAA's real +200 and leave the journal's 4,500; excluded, AAA still
+    tightens the basis to 4,300."""
+    eff = _reverse_split_world(when)
+    assert eff["frame"]["adjust"] == pytest.approx(200.0)
+    assert [e["ticker"] for e in eff["frame"]["excluded"]] == ["NVDA"]
+    assert eff["rec"]["net"] == pytest.approx(4300.0)
+    assert eff["rec"]["source"] == "broker"
+    before = _reverse_split_world("2026-11-16T15:00:00Z")
+    assert before["frame"]["adjust"] == pytest.approx(-2800.0)
+    assert before["rec"]["net"] == pytest.approx(4500.0)
+
+
 def test_split_lookup_is_positional_with_duplicate_index_labels():
     df = _trades([
         ("2026-11-16T15:00:00Z", "SPLIT", "OLD", 5, 0.0, "fill"),

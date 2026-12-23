@@ -72,12 +72,16 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
 
 
 def split_tickers_since(trades_df, captured_at) -> frozenset:
-    """Upper-cased tickers with a SPLIT row logged AFTER, or at an UNKNOWN time
-    relative to, the snapshot at `captured_at`. Their journal share count and the
-    snapshot's sit on different sides of the split, so `broker_frame` leaves them
-    out of its adjust. Rows are looked up by POSITION (`sync_timing.row_codes`),
-    as `broker_sync.drift_excuses` does, so duplicate index labels can't pull in
-    a split from before the sync. frozenset() on None or any failure."""
+    """Upper-cased tickers with a SPLIT row logged AFTER, or at an UNKNOWN or
+    UNREADABLE time relative to, the snapshot at `captured_at`. Their journal
+    share count and the snapshot's may sit on different sides of the split, so
+    `broker_frame` leaves them out of its adjust (U7-Split: a split the app
+    can't place counted as BEFORE would multiply the pre-split shares into the
+    adjust). `broker_sync.drift_excuses` does NOT excuse an unreadable split:
+    the drift line stays visible as this exclusion's backstop. Rows are looked
+    up by POSITION (`sync_timing.row_codes`), as `broker_sync.drift_excuses`
+    does, so duplicate index labels can't pull in a split from before the sync.
+    frozenset() on None or any failure."""
     try:
         if trades_df is None or captured_at is None:
             return frozenset()
@@ -86,7 +90,10 @@ def split_tickers_since(trades_df, captured_at) -> frozenset:
         codes = sync_timing.row_codes(trades_df, captured_at)
         if codes is None or not len(codes):
             return frozenset()
-        pos = np.flatnonzero(np.isin(codes, (sync_timing.AFTER, sync_timing.UNKNOWN)))
+        # UNREADABLE (a `traded_at` that can't be parsed) may be on either side,
+        # like UNKNOWN (U7-Split).
+        pos = np.flatnonzero(np.isin(
+            codes, (sync_timing.AFTER, sync_timing.UNKNOWN, sync_timing.UNREADABLE)))
         sub = trades_df.iloc[pos]
         out = set()
         for tk, act in zip(sub["ticker"], sub["action"]):

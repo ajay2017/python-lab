@@ -247,6 +247,22 @@ def test_a_split_before_the_sync_excuses_nothing():
     assert _verdict(df, {"AAA": 10.0}, [("AAA", 40.0)])["state"] == "drift"
 
 
+@pytest.mark.parametrize("when", ["garbage", None])
+def test_a_split_with_an_unreadable_time_excuses_nothing(when):
+    """U7-Split keeps the drift site fail-visible (Opus review 2026-12-23). An
+    UNKNOWN split stops excusing once a sync lands on a later ET date (it then
+    reads BEFORE); an UNREADABLE one has no date and would excuse its ticker's
+    drift on every sync for good, hiding the very share-count error a NaT split
+    causes (it sorts last in the replay). So it excuses nothing, like any
+    unreadable row. The basis site (`effective_capital.split_tickers_since`)
+    does exclude it; this drift line is that exclusion's backstop."""
+    df = _trades([("AAA", "SPLIT", 40, when, "recorded"),
+                  ("BBB", "BUY", 5, when, "recorded")])
+    assert bs.drift_excuses(df, SYNC) == EMPTY
+    assert _verdict(df, {"AAA": 10.0}, [("AAA", 40.0)])["state"] == "drift"
+    assert _verdict(df, {"BBB": 10.0}, [("BBB", 15.0)])["state"] == "drift"
+
+
 def test_a_split_row_adds_no_untimed_shares():
     df = _trades([
         ("AAA", "SPLIT", 40, "2026-11-13T14:00:00.5-05:00", "recorded"),
