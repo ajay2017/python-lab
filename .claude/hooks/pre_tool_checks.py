@@ -1996,6 +1996,10 @@ _GATE_FILES = {
     # count after a trading day missing from the price history, and whether a held stop may be
     # stored; a wrong call lets a gapped (too high) stop sell or be saved for good.
     "stock_analyzer/history_holes.py",
+    # Added 2026-12-23 (YahooCloseLagNoFallback C2): states, per name, the stop the stop check
+    # is using when Yahoo's history lacks a day (behind / gap) and which email footer lines
+    # print; a wrong call tells the owner a limited stop is a full one, or the reverse.
+    "stock_analyzer/behind_stop_line.py",
 }
 
 

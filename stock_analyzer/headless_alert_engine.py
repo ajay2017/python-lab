@@ -54,6 +54,7 @@ from stock_analyzer import held_stop as _held_stop
 from stock_analyzer import held_stop_carry as _held_stop_carry
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import young_holding_stop as _young_holding_stop
+from stock_analyzer import behind_stop_line as _behind_stop_line   # YahooCloseLagNoFallback C2
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import news_feed
 from stock_analyzer import macro_read
@@ -436,6 +437,11 @@ def _build_context(today: date) -> dict:
         held_stops, None if manual_stops_unreadable else manual_stops)
     for _line in held_stop_notes:
         errors.append(f"held stop on a limited basis: {_line}")
+    # YahooCloseLagNoFallback C2: the email footer's own lines (a holding built without
+    # Yahoo's last bar, or at a missing day, gets one per-name statement). Additive: the
+    # fingerprint and subject still read `held_stop_notes`, so they never change.
+    held_stop_footer_lines = _behind_stop_line.email_footer_lines(
+        held_stops, None if manual_stops_unreadable else manual_stops, today)
     # Every name on a prior-close / unavailable stop = the held-stop engine is not
     # working (journal unreadable, or no long history for anyone): the lane fails.
     # A buy-day name (bought today) is built by design from a prior-close value
@@ -562,6 +568,7 @@ def _build_context(today: date) -> dict:
             # prior-close / unavailable stop (None = fine). The premarket lane
             # turns the latter into a failure and the former into an email footer.
             "held_stop_notes": held_stop_notes,
+            "held_stop_footer_lines": held_stop_footer_lines,
             "manual_stop_split_lines": manual_stop_split_lines,
             "held_stops_failed": held_stops_failed,
             # Additive (#26 C3c): the EFFECTIVE (already floored) AUTO result per
@@ -1109,6 +1116,10 @@ def compute_protective_alerts(today: date | None = None, ctx: dict | None = None
         "broker_unchecked_line": broker_qty_check.unchecked_line(broker_map, alerts),
         "manual_stops_unreadable": bool(ctx.get("manual_stops_unreadable")),
         "held_stop_notes": list(ctx.get("held_stop_notes", [])),
+        # Additive (YahooCloseLagNoFallback C2): the email footer's own lines; copied only when
+        # the ctx has them, so a hand-built ctx falls back to `held_stop_notes` in the lane.
+        **({"held_stop_footer_lines": list(ctx["held_stop_footer_lines"])}
+           if isinstance(ctx.get("held_stop_footer_lines"), list) else {}),
         # Additive (R5 C9b): the split-screen lines for the email footer; a ctx built by hand
         # without the key reads as [].
         "manual_stop_split_lines": list(ctx.get("manual_stop_split_lines", [])),

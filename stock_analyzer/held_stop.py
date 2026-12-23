@@ -308,7 +308,7 @@ def _tier(gain_pct: float, ratchet_levels) -> tuple[float, str] | None:
 def _result(stop, basis, binding, reason, since=None, last_session=None,
             hw_close=None, hw_session=None, components=None, ratchet_label=None,
             atr_last=None, last_close=None, bind_session=None, bind_close=None,
-            history_gaps=None, gap_held=False, gap_sessions_left=None):
+            history_gaps=None, gap_held=False, gap_sessions_left=None, gap_days=()):
     return {
         "stop": stop, "basis": basis, "binding": binding, "reason": reason,
         "since": since, "last_session": last_session,
@@ -332,6 +332,9 @@ def _result(stop, basis, binding, reason, since=None, last_session=None,
         "history_gaps": history_gaps,
         "gap_held": gap_held,
         "gap_sessions_left": gap_sessions_left,
+        # Additive (YahooCloseLagNoFallback C2): the live gap days `gap_held` is held at
+        # (the dates `_gap_note` names); () when not held. Home's per-name stop line names them.
+        "gap_days": tuple(gap_days),
     }
 
 
@@ -389,7 +392,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     prior_session / unavailable), binding, reason, since, last_session,
     hw_close, hw_session, components {entry, trailing, ratchet}, ratchet_label,
     atr_last, last_close, bind_session, bind_close, history_gaps, gap_held,
-    gap_sessions_left. The "unavailable" result for too few bars also carries `bars`
+    gap_sessions_left, gap_days. The "unavailable" result for too few bars also carries `bars`
     (completed bars seen) and `need` (min_bars).
 
     HistoryHoleInvisible (owner 2026-12-23): a trading day missing from the middle of
@@ -423,7 +426,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                        f"episode {status}: {(episode or {}).get('reason', '')}".rstrip(": "),
                        last_session=last_date, atr_last=float(atr_all.iloc[-1]),
                        last_close=float(close_all.iloc[-1]), history_gaps=gaps,
-                       gap_held=bool(live_p), gap_sessions_left=left_p)
+                       gap_held=bool(live_p), gap_sessions_left=left_p, gap_days=live_p)
 
     E = pd.Timestamp(episode["start"])
     since = E.date()
@@ -518,7 +521,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                        hw_session=hw_session, components=comps,
                        atr_last=float(atr_all.iloc[-1]),
                        last_close=float(close_all.iloc[-1]), history_gaps=gaps,
-                       gap_held=bool(live), gap_sessions_left=left)
+                       gap_held=bool(live), gap_sessions_left=left, gap_days=live)
     best = max(avail.values())
     binding = next(k for k in ("ratchet", "trailing", "entry")
                    if avail.get(k) == best)
@@ -548,7 +551,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                    components=comps, ratchet_label=label,
                    atr_last=float(atr.iloc[-1]), last_close=float(close_all.iloc[-1]),
                    bind_session=bind[0], bind_close=bind[1], history_gaps=gaps,
-                   gap_held=gap_held, gap_sessions_left=left if gap_held else None)
+                   gap_held=gap_held, gap_sessions_left=left if gap_held else None,
+                   gap_days=live if gap_held else ())
 
 
 # ── manual override ──────────────────────────────────────────────────────────

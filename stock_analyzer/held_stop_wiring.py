@@ -216,6 +216,12 @@ def _episode_view(ep) -> dict | None:
             "split_ratio": ep.get("split_ratio") or 1.0, "last_buy": ep.get("last_buy")}
 
 
+def _gap_days(res) -> tuple:
+    """The live gap days of a builder result as a tuple (() when it carries none)."""
+    v = res.get("gap_days")
+    return tuple(v) if isinstance(v, (tuple, list)) else ()
+
+
 def _wrap(ticker: str, res: dict, note: str, avg_cost: float, *, fell_back: bool = False,
           ep: dict | None = None) -> dict:
     basis = res["basis"]
@@ -248,6 +254,7 @@ def _wrap(ticker: str, res: dict, note: str, avg_cost: float, *, fell_back: bool
         "history_gaps": res.get("history_gaps"),
         "gap_held": bool(res.get("gap_held")),
         "gap_sessions_left": res.get("gap_sessions_left"),
+        "gap_days": _gap_days(res),
         # additive: completed bars seen / needed, set only on a too-few-bars
         # "unavailable" result (None otherwise)
         "bars": res.get("bars"),

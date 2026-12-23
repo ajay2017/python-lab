@@ -4,13 +4,16 @@ render functions are cut out of its AST and run against a recording stand-in for
 `st` / `db`: what is refused is `young_holding_stop.validate_manual_stop`'s job
 (tested in test_young_holding_stop.py); here we pin the wiring."""
 import ast
+import time
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
+from stock_analyzer import behind_stop_line as bsl
 from stock_analyzer import held_stop_wiring as hw
 from stock_analyzer import young_holding_stop as y
 from tests._ast_cache import shared_tree, source_segment
@@ -109,7 +112,10 @@ class _FakeDb:
 
 def _ns(st, db, **extra):
     ns = {"st": st, "db": db, "pd": pd, "_young_holding_stop": y,
-          "_f": lambda v, default=0.0: _safe(v, default), **extra}
+          "_f": lambda v, default=0.0: _safe(v, default),
+          # YahooCloseLagNoFallback C2: what `_render_held_stop_notices` now reads
+          "_behind_stop_line": bsl, "_today_et": lambda: date(2026, 12, 23),
+          "_unadj_refetch_state": lambda: {}, "time": time, **extra}
     return ns
 
 

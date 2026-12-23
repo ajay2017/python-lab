@@ -1240,8 +1240,14 @@ def _run_premarket(now_et, force: bool) -> int:
     # Per-name degradation is logged above ("engine note: held stop on a limited
     # basis ...") and rides in the email footer below.
     # held-stop notes escape "$" for Streamlit markdown; the email footer is plain text
+    # YahooCloseLagNoFallback C2: the footer prints `held_stop_footer_lines` when the payload
+    # has it (a per-name statement for a behind / gap stop), else `held_stop_notes`. The
+    # fingerprint items below still come from `held_stop_notes`, so a change in the footer's
+    # words never re-sends the email.
     _footer_lines = [_held_stop_wiring.plain_text_note(_n)
-                     for _n in payload.get("held_stop_notes", [])]
+                     for _n in (payload["held_stop_footer_lines"]
+                                if isinstance(payload.get("held_stop_footer_lines"), list)
+                                else payload.get("held_stop_notes", []))]
     _footer_items = [{"kind": "footer", "ticker": _protective_resend.footer_key(_n)}
                      for _n in payload.get("held_stop_notes", [])]
     _recalc_line = _held_stop_view.email_notice_line(now_et.date())

@@ -106,6 +106,7 @@ from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / ma
 from stock_analyzer import cluster_watch   # N1 C6: the largest correlated group, read for the Home Notices line
 from stock_analyzer import leverage_decision_text   # batch 1d: the leverage limit's decision in words (Home caption, 🔗 Risk Analysis banner)
 from stock_analyzer import young_holding_stop as _young_holding_stop
+from stock_analyzer import behind_stop_line as _behind_stop_line   # YahooCloseLagNoFallback C2: the per-name behind / gap stop line
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
 from stock_analyzer import split_basis as _split_basis   # B3 C1: ratio basis + the Apply guard
@@ -3321,8 +3322,8 @@ def _held_stops_banner_text(approx_rows) -> str | None:
     if not approx_rows:
         return None
     _lines = [f"- **{_t}** ({_lbl}): {_note}" for _t, _lbl, _note in approx_rows]
-    return ("⚠️ **Some stops are not on a full price history.** Treat these stops as "
-            "approximate and check them against your broker:\n\n" + "\n".join(_lines))
+    return ("⚠️ **These holdings' stops are in force today on a limited basis.** "
+            "Why, per holding:\n\n" + "\n".join(_lines))
 
 
 @st.fragment
@@ -3411,7 +3412,14 @@ def _render_held_stop_notices(held_stops, manual_stops, port_df) -> None:
                 else:
                     st.error(f"The stop for {_row['ticker']} wasn't cleared (no database "
                              "connection, or the write failed; see Data Health). Nothing changed.")
-    _approx_text = _held_stops_banner_text(_parts["approx"])
+    # YahooCloseLagNoFallback C2: a name whose stop is built without Yahoo's bar for the last
+    # session, or at a missing day, gets one per-name line; the rest keep the per-row banner
+    _lag = _behind_stop_line.split(held_stops, manual_stops, _today_et())
+    _lag_text = _behind_stop_line.home_markdown(_lag, read_times=_behind_stop_line.read_times(
+        _unadj_refetch_state(), _lag["tickers"], _today_et(), time.time()))
+    if _lag_text:
+        (st.info if _lag["tier"] == _behind_stop_line.TIER_INFO else st.warning)(_lag_text)
+    _approx_text = _held_stops_banner_text(_lag["rest"])
     if _approx_text:
         st.warning(_approx_text)
 
@@ -51337,7 +51345,7 @@ Your protective stop is the **highest** of up to three automatic parts, and it i
 
 **New listings.** A stop needs **{_TIP_STOP_MIN_BARS} sessions** of price history and the composite score needs **{_TIP_TECH_MIN_BARS}**. A stock that listed recently (an IPO, a spin-off, a direct listing) has no automatic stop for its first sessions, however long you have held it, and the app says so on 🏠 Home ("No stop yet") instead of implying one protects it. Under that warning, open **"✋ Set your own stop for …"**, enter the stop you placed at your broker (or want the app to watch) and save it. The app then treats it like any manual stop (Brief, Analysis, the pre-market email) and builds its own stop once the history is long enough; yours stays in force only while it is the higher of the two. While the app has no stop of its own for that holding, **↩️ Clear my stop** removes yours after you confirm.
 
-**A saved stop for days the long history can't load.** Each evening after the close, the app saves the stop of every position whose stop was built from the full price history that day. On a day when the longer history can't be loaded and the app has to use its shorter 6-month history, today's figure is compared with that saved stop and the higher of the two is used. The saved stop counts only while you haven't bought more or changed a buy since it was saved (an add, a split entry or an edited buy price ends it; selling part of the position doesn't), and the closing prices it was built from still match today's price history (a stock split or a corrected price would make them differ). When it matters, the ⚠️ note on 🏠 Home and 📈 Analysis says either that the stop is held at the saved amount (with the date it was saved and today's lower figure from the shorter history), or that the saved stop wasn't used and why: your trades changed, the price history no longer matches, or the stop rules changed. If the saved stop can't be read at all, the note says this stop may be lower than on earlier days. On a normal day with complete history there is no note. Your manual stop still wins whenever it is at least as tight as the stop in force. The app reads the saved stops once a day, so a stop saved this evening can show up the next day.
+**A saved stop for days the long history can't load.** Each evening after the close, the app saves the stop of every position whose stop was built from the full price history that day. On a day when the longer history can't be loaded and the app has to use its shorter 6-month history, today's figure is compared with that saved stop and the higher of the two is used. The saved stop counts only while you haven't bought more or changed a buy since it was saved (an add, a split entry or an edited buy price ends it; selling part of the position doesn't), and the closing prices it was built from still match today's price history (a stock split or a corrected price would make them differ). When it matters, the ⚠️ note on 🏠 Home and 📈 Analysis says either that the stop is held at the saved amount (with the date it was saved and today's lower figure from the shorter history), or that the saved stop wasn't used and why: your trades changed, the price history no longer matches, or the stop rules changed. If the saved stop can't be read at all, the note says this stop may be lower than on earlier days. On a normal day with complete history there is no note. Your manual stop still wins whenever it is at least as tight as the stop in force. The app reads the saved stops once a day, so a stop saved this evening can show up the next day. When Yahoo's price history is missing a trading day (or hasn't got yesterday's), one 🕒 line on 🏠 Home names each affected holding's stop in force today and whether it is at or above the stop the app last saved; the 🔴 Act Today stop check and the 08:00 email use those same stops.
 
 **A carried stop when the trade journal can't date the position.** Each evening after the close the app also saves every holding's automatic stop. On a later day when a holding's stop has to fall back to *Prior-close ATR* (the journal's share count doesn't match your holdings, there is no trade history, the journal can't be read, or a new listing doesn't yet have enough history for the full stop) or to the shorter 6-month history, that saved stop acts as a floor: the stop is the highest of today's figure, the saved stop and each later day's close minus {_UG_PRIOR_MULT:g} × ATR, so it no longer slides down while the price falls slowly. It reads *Carried Stop* while it is the one in force. It counts only while your average cost and your buys for that holding haven't changed since it was saved (selling part of the position doesn't end it), the closing prices it was saved from still match today's price history, and the stop rules are unchanged; if the trade journal can't be read, only a stop saved the session before (or that evening) is used. A new carried stop is never started at a level that day's close is already below. Once the full stop can be built again it takes over, even if it is lower, and 🏠 Home's ⚠️ Notices tab says so that day. When a trade-journal problem leaves a holding on a prior-close stop, the Notices tab shows **Stop basis** with the cause and a pointer to 📒 Trade Journal → ⚠️ Fix drift between trades and holdings: red when no carried stop holds it (a slow decline won't trigger it), amber when one does. In the red case the pre-market run also goes red and sends its failure email (alerts are still sent), and the alert email's footer names the holdings to fix. These are data warnings, not trades: nothing is added to Act Today. **On the day you buy**, if the journal doesn't match your holdings, the stop is set from your fill instead: the lower of the prior-close stop and your fill price minus {_TIP_ATR_MULT:g} × ATR, so a fill below yesterday's level doesn't read as an instant sell; it isn't carried, and the Stop basis line says it is set from today's fill. If the only price history the app can get ends before the last trading day, the stop's note starts "The price history ends on <date>".
 

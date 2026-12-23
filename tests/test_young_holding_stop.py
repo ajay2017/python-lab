@@ -559,6 +559,8 @@ def test_app_banner_helpers_do_not_decide_the_split_themselves():
         assert "degraded_notes" not in code and "unavailable" not in code.lower(), name
         assert not re.search(r"""["']basis["']""", code), name
     assert "split_stop_rows(" in _fn_src("_render_held_stop_notices")
+    # YahooCloseLagNoFallback C2: the behind / gap names are split off by `behind_stop_line`
+    assert "_behind_stop_line.split(" in _fn_src("_render_held_stop_notices")
 
 
 def test_home_passes_none_to_the_split_when_manual_stops_are_unreadable():
