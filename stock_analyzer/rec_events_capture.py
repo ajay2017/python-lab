@@ -156,8 +156,10 @@ def _build_rebal_trim_rows(
 
     A trim action counts only when it meets the PRE-EXISTING trigger (weight >
     SINGLE_NAME_TRIM_TRIGGER and P&L > REBALANCE_TRIM_PNL_PCT): since EW C2 an
-    earnings-week trim also fires at any P&L, and counting those would change
-    this history table's meaning (DoD #8). Such an action emits no row and joins
+    earnings-week trim also fires at any P&L, and since A4 C3a-ii (2026-12-22) the
+    standing trim card does too; the capture keeps the pre-existing gain filter, so
+    the row's meaning is unchanged and counting those would change this history
+    table's meaning (DoD #8). Such an action emits no row and joins
     neither `skipped_out` nor any other dedup set.
     """
     if port_df is None or getattr(port_df, "empty", True):

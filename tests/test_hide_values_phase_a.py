@@ -133,7 +133,9 @@ _MONEY_SITES = [
     ("Home Rebalance plan", "_m_dol(_row['cut_dollar'], md=True)"),
     ("Evening Debrief", "_m_dol(_ed_sum['deployed'])"),
     ("Cold-load snapshot", '_sc[0].metric("Portfolio Value", _m_dol(_s_total))'),
-    ("Signals", "_m_dol(half_val, md=True)"),
+    # A4 C3a-ii (2026-12-22): the 📡 Signals card prints no money any more (it relays Act
+    # Today's decision; no half-sale or trim dollars), so it has no money site to mask; see
+    # test_signals_prints_no_money below.
     ("Diversification", '"≈" + _m_dol(rec[\'add_dollars\'])'),
     ("Risk Analysis VaR", '"≈ " + _m_dol(_var_dollar) + " / day"'),
     ("Risk Analysis stress", '_st_df["Est. P&L ($)"] = "••••••"'),
@@ -154,6 +156,15 @@ _MONEY_SITES = [
 @pytest.mark.parametrize("page,fragment", _MONEY_SITES, ids=[p for p, _ in _MONEY_SITES])
 def test_money_site_is_masked(page, fragment):
     assert fragment in _src(), f"{page}: expected the masked money site `{fragment}`"
+
+
+def test_signals_prints_no_money():
+    # A4 C3a-ii: the Signals card relays Act Today's decision and sizes no sale, so nothing in
+    # its action block formats a dollar figure (masked or not).
+    src = _src()
+    start = src.index('st.subheader("💡 Signal-Driven Actions")')
+    block = src[start:src.index("with _sa_tab2:", start)]
+    assert "_m_dol(" not in block
 
 
 def test_prices_beside_masked_money_stay_visible():

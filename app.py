@@ -425,7 +425,7 @@ from stock_analyzer.rr_readout import fmt_ratio_vs, rank_add_candidates, rr_qual
 from stock_analyzer import entry_posture as _entry_posture
 from stock_analyzer import entry_rr as _entry_rr
 from stock_analyzer import entry_rr_hold   # Batch 1e C1: the entry R:R leg's R/R tile state on 📈 Analysis
-from stock_analyzer.signal_driver import driver_diagnosis, DRIVER_TEXT, bq_weak, show_driver_box
+from stock_analyzer.signal_driver import driver_diagnosis, DRIVER_TEXT, show_driver_box
 from stock_analyzer.concentration import assess_add_concentration
 from stock_analyzer.scanner import (
     scan_sectors, scan_movers_checked,
@@ -464,6 +464,7 @@ from stock_analyzer import tuneup_cover
 from stock_analyzer import tuneup_decision
 from stock_analyzer import risk_card_decision   # A4 C2: Sharpe / volatility / drawdown / tail cards state a decision, not advice
 from stock_analyzer import single_name_decision  # A4 C3a-i: the single-name card states a decision, not a sale
+from stock_analyzer import signals_card_decision  # A4 C3a-ii: the Signals trim / review card relays Act Today
 from stock_analyzer import standing_trim_settle
 from stock_analyzer import brief_trim_merge
 from stock_analyzer import home_risk_synthesis
@@ -20700,8 +20701,18 @@ elif page == "📡 Signals & Advice":
         _sa_bstate, _sa_active_br, _sa_resolved = "not_built", frozenset(), frozenset()
         _sa_sc_items = None      # 3C C6: sell_check_notice.items(Brief); one read, two uses
         # U6b: the Act Today sells, verified for today's book. None = couldn't check
-        # (never an empty set); computed once, independent of `_sa_offline`.
-        _sa_sells = _verified_act_today_sells()
+        # (never an empty set); computed once, independent of `_sa_offline`. A4 C3a-ii: the ONE
+        # Act Today read of this page run (the card decisions below reuse it, as 🔗 Risk
+        # Analysis does): the sells set, the cover, the conditional sales and the stale flag.
+        _sa_read = _verified_act_today_read()
+        _sa_dview = None if _sa_read is None else _sa_read["view"]
+        _sa_cover = act_sell_cover.view_sell_cover(_sa_dview)
+        _sa_sells = None if _sa_cover is None else set(_sa_cover)
+        _sa_cond = act_sell_cover.conditional_trim_tickers(_sa_dview)
+        _sa_unread = _sa_read is not None and _sa_read["why"] == "stale"
+        _sa_active = _sa_dview.get("active") if isinstance(_sa_dview, dict) else None
+        _sa_wclose = (conditional_exit.conditional_tickers(_sa_active)
+                      if isinstance(_sa_active, list) else None)
         if _sa_offline:
             st.warning(
                 "⚠ **Risk analysis offline** — the gates that compute alerts and "
@@ -20987,16 +20998,8 @@ elif page == "📡 Signals & Advice":
         # Signal-driven action cards — flat (no extra expander)
         if actions:
             st.subheader("💡 Signal-Driven Actions")
-            st.caption(
-                "Each recommendation shows exactly what triggered it, the score breakdown, "
-                "and a pre-evaluated decision checklist — so you decide, not an algorithm."
-            )
-            # R7 C5 (BrokerLineStandingSurfaces): Robinhood's dated count beside a sell / trim
-            # size printed from the journal's shares (from the verdict Home published; None =
-            # not checked = no line, never an all-clear).
-            _sa_bq_map = broker_qty_check.standing_map(
-                _get_or_offline(st.session_state, "_broker_drift_cache"),
-                st.session_state.get("_broker_drift_epoch"), _coord_epoch())
+            # A4 C3a-ii: each trim / review card below relays Act Today's decision from the
+            # page's one read (above) and sizes no sale.
             for act in actions:
                 ticker  = act["ticker"]
                 urgency = act["urgency"]
@@ -21021,11 +21024,25 @@ elif page == "📡 Signals & Advice":
 
                 urgency_badge = {"high": "🔴 HIGH", "medium": "🟡 MEDIUM", "low": "🟢 LOW"}.get(urgency, "")
                 icon = {"review": "📉", "trim": "✂️", "add": "➕"}.get(act["type"], "💡")
+                # A trim / review card states Act Today's decision, not an urgency of a sale it
+                # no longer sizes: decided BEFORE the header so the header and the open state read
+                # it (the add card keeps its own badge and open rule).
+                _sg_dec = None
+                if act["type"] in ("trim", "review"):
+                    _sg_dec = signals_card_decision.decide(
+                        act, _sa_cover, conditional=_sa_cond, watch_close=_sa_wclose,
+                        unread=_sa_unread)
+                    _sg_open = _sg_dec is not None and (
+                        _sg_dec["state"] in ("act_sells", "conditional") or _sg_dec["refresh"])
+                    _sg_badge = ""
+                else:
+                    _sg_open = (urgency == "high")
+                    _sg_badge = f"  ·  {urgency_badge}"
 
                 with st.expander(
-                    f"{icon} **{ticker}** — {act['title']}  ·  {urgency_badge}"
+                    f"{icon} **{ticker}** — {act['title']}{_sg_badge}"
                     f"{act_sell_mention.card_tag(ticker, _sa_sells)}",
-                    expanded=(urgency == "high"),
+                    expanded=_sg_open,
                 ):
                     # ── Trigger ──────────────────────────────────────────────
                     st.markdown(
@@ -21035,12 +21052,6 @@ elif page == "📡 Signals & Advice":
                         f"<span style='color:#eee'>{act['trigger']}</span></div>",
                         unsafe_allow_html=True,
                     )
-                    # U6b: a name today's Act Today call sells -> follow that call first
-                    # (display only; this card keeps its own size and Log button).
-                    _sa_card_line = act_sell_mention.signals_card_line(
-                        ticker, act["type"], _sa_sells)
-                    if _sa_card_line:
-                        st.info(_sa_card_line)
 
                     ev_col, check_col = st.columns([1, 1])
 
@@ -21101,9 +21112,9 @@ elif page == "📡 Signals & Advice":
                                     st.info(DRIVER_TEXT[_kind])
                             elif _rbc_etf_ok and show_driver_box(act["type"]):
                                 if etf_scoring.cost_urgency_high(_rbc_cost):
-                                    st.info("🔴 **High expense ratio is a structural drag** — the fund's ongoing cost weakens the case for holding through this technical rough patch.")
+                                    st.info("🔴 **High expense ratio** — the fund's ongoing cost is a structural drag on its returns.")
                                 else:
-                                    st.info("🟡 **Technical weakness only** — this is a low-cost fund, so your stop may handle it without a full exit.")
+                                    st.info("🟡 **Technical weakness only** — this is a low-cost fund.")
 
                         # Specific bearish signals from t_signals
                         # Only when the technical pillar was actually measured: below
@@ -21151,7 +21162,6 @@ elif page == "📡 Signals & Advice":
                                 _check("⚪", "No stop level available for this name.", "#9ca3af")
 
                         # Earnings proximity
-                        earn_flag = False
                         _rw_sg = None     # #25: the report-day Signals wording (None unless the name reports today or a session ahead)
                         if not earn:
                             # Buy-check C3c: no next date -> say why (a failed read /
@@ -21172,21 +21182,18 @@ elif page == "📡 Signals & Advice":
                                 if _rw_sg is not None:
                                     # A name reporting today, or a session or more ahead
                                     # (ReportDayAhead): the report-day line (the phrase, never
-                                    # "Earnings in 0d"); a name with no pre-report call left sets no flag.
+                                    # "Earnings in 0d").
                                     _check(_rw_sg["icon"], _rw_sg["text"], _rw_sg["color"])
-                                    earn_flag = _rw_sg["earn_flag"]
                                 elif 0 <= days_to_earn <= 14:
                                     # EWSiblings (2): a fact, not "reduce now" (this checklist
                                     # sits on add / Hold cards too; the card's own call sizes it).
-                                    _check("🔴", f"Earnings in {days_to_earn}d ({earn}) — a report this close can move the price sharply in one session. Weigh it before acting on this card.", "#ff4444")
-                                    earn_flag = True
+                                    _check("🔴", f"Earnings in {days_to_earn}d ({earn}) — a report this close can move the price sharply in one session.", "#ff4444")
                                 elif days_to_earn < 0:
                                     # The date passed since the data loaded: not an upcoming
                                     # report, never "earnings in -20d" (buy-check C3c).
                                     _check("🟡", f"Next earnings date unconfirmed: the date on file ({earn}) has passed. Check the company's investor-relations page before acting.", "#ffbb33")
                                 elif days_to_earn <= 30:
                                     _check("🟡", f"Earnings in {days_to_earn}d ({earn}) — the report lands within a month.", "#ffbb33")
-                                    earn_flag = True
                                 else:
                                     _check("✅", f"Next earnings: {days_to_earn}d away — no immediate catalyst pressure.")
                             except Exception:
@@ -21203,7 +21210,7 @@ elif page == "📡 Signals & Advice":
                         short_pct = fin.get("short_pct_float")
                         if short_pct is not None:
                             if short_pct > 15:
-                                _check("⚠️", f"Short interest {short_pct:.1f}% — elevated bearish positioning. Confirms the sell signal.")
+                                _check("⚠️", f"Short interest {short_pct:.1f}% — elevated bearish positioning.")
                             else:
                                 _check("✅", f"Short interest {short_pct:.1f}% — not heavily shorted. Bears haven't piled in.")
 
@@ -21219,23 +21226,18 @@ elif page == "📡 Signals & Advice":
                         fcf_y = fin.get("fcf_yield")
                         if fcf_y is not None:
                             if fcf_y >= 3:
-                                _check("✅", f"FCF Yield {fcf_y:.1f}% — business generating real cash. Fundamentals back the hold.")
+                                _check("✅", f"FCF Yield {fcf_y:.1f}% — business generating real cash.")
                             elif fcf_y < 0:
-                                _check("🔴", f"FCF Yield {fcf_y:.1f}% — company burning cash. Adds urgency to the sell signal.", "#ff4444")
+                                _check("🔴", f"FCF Yield {fcf_y:.1f}% — company burning cash.", "#ff4444")
 
-                        # Position sizing
-                        if act["weight"] > SINGLE_NAME_CEILING:
-                            _check("⚠️", f"Position is {act['weight']:.0f}% of portfolio — above {SINGLE_NAME_CEILING:.0f}% threshold. Size alone justifies trimming.")
+                        # A4 C3a-ii: no "Position sizing" line here. The card's "Today's decision"
+                        # box states the single-name decision (the >18% trim is 🏠 Act Today's) and
+                        # the G-04 add hold; a "size alone justifies trimming" line beside it was a
+                        # second voice that contradicted a name Act Today doesn't trim.
 
                     # ── Evidence & Sources — verify every data point ─────────
                     st.markdown("---")
-                    st.markdown(
-                        "**Evidence & Sources — Double-Check Before Acting**  \n"
-                        "<span style='font-size:0.8em;color:#666'>"
-                        "AI can make mistakes. Every data point below links to its original source "
-                        "so you can verify independently before making any decision.</span>",
-                        unsafe_allow_html=True,
-                    )
+                    st.markdown("**Evidence & Sources**")
 
                     src_col1, src_col2 = st.columns(2)
 
@@ -21407,177 +21409,38 @@ elif page == "📡 Signals & Advice":
                             unsafe_allow_html=True,
                         )
 
-                    # ── Suggested action ──────────────────────────────────────
+                    # ── Today's decision (A4 C3a-ii: Signals relays 🏠 Act Today) ──────
+                    # Render-only: a trim / review card states one decision from Act Today's own
+                    # read (`signals_card_decision`); it sizes no sale of its own, and the sell
+                    # button below exists only when Act Today sells the name.
                     st.markdown("---")
-                    st.markdown("**Recommended Action**")
-                    if act["type"] == "review":
-                        half = act["half_shares"]
-                        half_val = half * act["price"]
-                        full_val = act["shares"] * act["price"]
-                        # Whole-share half of a fractional holding isn't 50%: say the real share.
-                        _half_txt = (
-                            f"about {half / act['shares'] * 100:.0f}% of the position"
-                            if act["shares"] > 0 else "part of the position"
+                    if act["type"] in ("trim", "review"):
+                        _sg_text = "\n".join(
+                            _x for _x in (
+                                (_sg_dec["text"], _sg_dec["hold_line"]) if _sg_dec is not None
+                                else (single_name_decision.ERROR_TEXT,)) if _x)
+                        st.markdown(
+                            f"<div style='padding:10px 14px;background:#0d2137;border-radius:6px;"
+                            f"border-left:4px solid #4a9eff;margin-bottom:10px'>"
+                            f"<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
+                            f"letter-spacing:0.09em;text-transform:uppercase'>Today's decision</span><br>"
+                            f"<span style='color:#eee;font-size:0.9em;white-space:pre-line'>"
+                            f"{_safe_html(_sg_text)}</span></div>",
+                            unsafe_allow_html=True,
                         )
-                        # Floored half is 0 for a 1-share / sub-1-share holding:
-                        # never print "Sell 0 shares"; say the real choices.
-                        _no_half = half < 1
-                        _no_half_line = (
-                            f"Half this position is under one share — "
-                            f"the real choices are hold with the stop, or exit.  \n"
-                            f"Stop at **\\${act['stop']:.2f}** ({act['stop_type']})."
-                        )
-                        _rbc_bq = r_data.get("bq_score", f_score)
-                        # 2026-09-22 app-review follow-up: `_rbc_bq` can be a
-                        # FABRICATED neutral 50 when business quality was never
-                        # measured (`fundamentals.py`'s documented withhold-to-50
-                        # design). Comparing that placeholder against
-                        # COMPOSITE_HOLD below picked "fundamentals are intact"
-                        # for any ticker whose fabricated 50 happened to clear
-                        # the threshold — an AFFIRMATIVE false claim, not a
-                        # silent gap, on data that was never actually measured.
-                        # Gate on availability so an unmeasured case falls
-                        # through to the existing generic fallback instead.
-                        _rbc_bq_available = r_data.get(
-                            "bq_available", r_data.get("fundamentals_available", True)
-                        )
-                        if _rbc_etf_ok and _rbc_cost is not None and t_score is not None:
-                            if etf_scoring.cost_urgency_high(_rbc_cost):
-                                action_text = (
-                                    f"**High fund cost compounds a weakening trend — act with urgency.**  \n"
-                                    f"This fund's expense ratio is a permanent drag, so there's less "
-                                    f"reason to hold through a technical rough patch.  \n"
-                                ) + (_no_half_line if _no_half else (
-                                    f"Sell **{half} {_share_word(half)}** (~{_m_dol(half_val, md=True)}) at market now to bank "
-                                    f"the {act['pnl']:.0f}% gain on {_half_txt}.  \n"
-                                    f"Hold remaining {_trim_sizing.fmt_shares(act['shares'] - half)} {_share_word(_trim_sizing.fmt_shares(act['shares'] - half))} with stop at "
-                                    f"**\\${act['stop']:.2f}** ({act['stop_type']})."
-                                ))
-                            else:
-                                action_text = (
-                                    f"**Technical-only weakness — the fund's cost profile is fine.**  \n"
-                                    f"Option A (conservative): let your stop at **\\${act['stop']:.2f}** "
-                                    f"do the work.  \n"
-                                ) + (
-                                    "Half this position is under one share, so there is no "
-                                    "partial trim — hold with the stop.  \n"
-                                    if _no_half else
-                                    f"Option B (active): sell **{half} {_share_word(half)}** (~{_m_dol(half_val, md=True)}) to "
-                                    f"reduce exposure, trail the remainder with the existing stop.  \n"
-                                ) + (
-                                    f"A low-cost fund on a technical signal alone doesn't warrant a full exit."
-                                )
-                        elif _rbc_bq is not None and t_score is not None and _rbc_bq_available:
-                            if bq_weak(_rbc_bq):
-                                action_text = (
-                                    f"**Business quality weakness — act with urgency.**  \n"
-                                ) + (_no_half_line if _no_half else (
-                                    f"Sell **{half} {_share_word(half)}** (~{_m_dol(half_val, md=True)}) at market now to bank the "
-                                    f"{act['pnl']:.0f}% gain on {_half_txt}.  \n"
-                                    f"Hold remaining {_trim_sizing.fmt_shares(act['shares'] - half)} {_share_word(_trim_sizing.fmt_shares(act['shares'] - half))} with stop at "
-                                    f"**\\${act['stop']:.2f}** ({act['stop_type']})."
-                                )) + (
-                                    f"  \nRevisit full exit if stop is breached or next earnings disappoint."
-                                )
-                            else:
-                                action_text = (
-                                    f"**Technical-only weakness — fundamentals are intact.**  \n"
-                                    f"Option A (conservative): Let your stop at **\\${act['stop']:.2f}** "
-                                    f"do the work.  \n"
-                                ) + (
-                                    "Half this position is under one share, so there is no "
-                                    "partial trim — hold with the stop.  \n"
-                                    if _no_half else
-                                    f"Option B (active): Sell **{half} {_share_word(half)}** (~{_m_dol(half_val, md=True)}) to reduce "
-                                    f"exposure, trail remainder with the existing stop.  \n"
-                                ) + (
-                                    ("Do NOT sell the whole position on a technical signal alone "
-                                     if _no_half else
-                                     f"Do NOT sell all {_trim_sizing.fmt_shares(act['shares'])} {_share_word(_trim_sizing.fmt_shares(act['shares']))} on a technical signal alone ")
-                                    + "when fundamentals are solid."
-                                )
-                                if earn_flag:
-                                    # #25: OPEN reads "before today's close"; MAYBE puts the condition first.
-                                    _tip_dl = _rw_sg["deadline"] if _rw_sg is not None else "before the report"
-                                    if _no_half:
-                                        action_text += (
-                                            "  \n⚠️ Earnings are close — at this size there is no "
-                                            f"partial trim {_tip_dl}; the stop at "
-                                            f"**\\${act['stop']:.2f}** is your protection through it."
-                                        )
-                                    elif _rw_sg is not None and _rw_sg["conditional"]:
-                                        action_text += (
-                                            "  \n⚠️ Earnings proximity tips toward Option B — if it hasn't "
-                                            f"reported yet, reduce {_tip_dl}."
-                                        )
-                                    else:
-                                        action_text += f"  \n⚠️ Earnings proximity tips toward Option B — reduce {_tip_dl}."
-                        else:
-                            action_text = _no_half_line if _no_half else (
-                                f"Sell **{half} {_share_word(half)}** (~{_m_dol(half_val, md=True)}) to bank gain on {_half_txt}.  \n"
-                                f"Hold remainder with stop at **\\${act['stop']:.2f}**."
-                            )
-                            if _rbc_bq is not None and t_score is not None and not _rbc_bq_available:
-                                action_text += (
-                                    "  \n❔ Business quality couldn't be measured for this "
-                                    "ticker (no fundamentals data available) — can't tell "
-                                    "whether this is a business-quality or technical-only "
-                                    "signal, so "
-                                    + ("the card offers both choices above." if _no_half
-                                       else "this defaults to the even split above.")
-                                )
-                        st.markdown(action_text)
-
-                    elif act["type"] == "trim":
-                        ts = act["trim_shares"]
-                        tv = act["trim_val"]
-                        # The target the trim was sized to: SINGLE_NAME_CEILING, or
-                        # EARNINGS_OVERWEIGHT_TRIM_TO_PCT in earnings week (trim_sizing).
-                        _tw = act.get("target_weight", SINGLE_NAME_CEILING)
-                        if ts >= 1:
-                            # R4 C8: the whole-share trim lands at or above the target, so
-                            # print the landing and name the target when they differ.
-                            _sg_mv, _sg_note = trim_landing.move_parts(
-                                act['weight'], _tw,
-                                trim_landing.landing_weight(act.get("shares"), act['weight'], ts))
-                            action_text = (
-                                f"Sell **{ts} share{'s' if ts != 1 else ''}** (≈{_m_dol(ts * act['price'], md=True)}) to reduce from "
-                                f"{_sg_mv} portfolio weight"
-                                f"{' (' + _sg_note + ')' if _sg_note else ''}."
-                            )
-                            # The gain sentence is only true of the standing ceiling
-                            # trim: an earnings-week trim fires at any P&L (EW C2, U1b).
-                            if act.get("basis") == "ceiling":
-                                action_text += (
-                                    f"  \nThis locks in a portion of the {act['pnl']:.0f}% gain "
-                                    f"while keeping the core position."
-                                )
-                        else:
-                            action_text = (
-                                f"The excess over {_tw:.0f}% (~{_m_dol(tv, md=True)}) is less than "
-                                f"one share at the current price, so no trim is sized."
-                            )
-                        # The earnings line is built per basis in
-                        # portfolio.rebalance_actions; None outside earnings week.
-                        _earn_note = act.get("earnings_note")
-                        if isinstance(_earn_note, str) and _earn_note.strip():
-                            if act.get("report_window") == _report_window.MAYBE:
-                                # SignalsTrimCardConditionLast (W1): a report of unknown timing
-                                # makes the trim a condition, and `report_day.rebalance_note`
-                                # already words it ("If it hasn't reported yet, sell N shares
-                                # before the report; …"). Lead with that note, as the 🏠 Brief
-                                # card leads with its condition, so it is said once and first.
-                                action_text = f"{_earn_note}  \n{action_text}"
-                            else:
-                                action_text += f"  \n{_earn_note}"
+                        if _sg_dec is not None and _sg_dec["refresh"]:
+                            if st.button("🔄 Refresh from Home",
+                                         key=f"_sa_sg_unread_refresh_{ticker}_{act['type']}"):
+                                st.session_state["_pending_page"] = "🏠 Home"
+                                st.rerun()
+                        if act["type"] == "trim" and act.get("earnings_days") is not None:
                             # Buy-check C3c (c): say so when Yahoo and the FMP calendar
-                            # disagree on the report date this trim is sized against.
+                            # disagree on the report date this card is checked against.
                             _sg_dn = earnings_date.disagree_note(r_data, _today_et())
                             if _sg_dn:
-                                action_text += f"  \n{_sg_dn}"
-                        st.markdown(action_text)
-
+                                st.caption(_sg_dn)
                     elif act["type"] == "add":
+                        st.markdown("**Grow Today's add call**")
                         action_text = (
                             f"Score is **{_score_text.composite_score_text(act['score'])}/100** ({act['signal']}) but weight is only "
                             f"{act['weight']:.1f}%.  \n"
@@ -21588,95 +21451,31 @@ elif page == "📡 Signals & Advice":
                         )
                         st.markdown(action_text)
 
-                    # R7 C5: a "review" (half) or "trim" size is the journal's share count;
-                    # say when Robinhood's last snapshot differs. The size is unchanged. The
-                    # page prints shares unmasked, so no formatter.
-                    if act["type"] in ("review", "trim"):
-                        try:
-                            _sa_bq_line = broker_qty_check.standing_line(
-                                _sa_bq_map, ticker,
-                                trim_shares=(act.get("half_shares") if act["type"] == "review"
-                                             else act.get("trim_shares")))
-                        except Exception:   # a raising line must never drop the card
-                            _sa_bq_line = None
-                        if _sa_bq_line:
-                            st.caption(_sa_bq_line)
-
-                    # ── Quick log button ──────────────────────────────────────
+                    # ── Journal button ────────────────────────────────────────
                     st.markdown("---")
-                    log_col, note_col = st.columns([1, 2])
                     if act["type"] == "add":
                         # An ADD is a new buy: its size must come from the sized
                         # path (F-255 cap, daily budget, entry checks) on 📈
                         # Analysis. The old Log button pre-filled the CURRENT
                         # holding's share count — one click doubled the position
                         # with no cap. Route to Analysis instead; no prefill.
-                        with log_col:
-                            if st.button(
-                                f"▶ Analyze {ticker}: today's add call",
-                                key=f"an_btn_{ticker}_{act['type']}",
-                                width="stretch",
-                                type="primary",
-                            ):
-                                st.session_state["_pending_page"]    = "📈 Analysis"
-                                st.session_state["_analysis_ticker"] = ticker
-                                st.session_state["_nav_origin"]      = "📡 Signals & Advice"
-                                st.rerun()
-                    elif act["type"] == "trim" and not act.get("trim_shares"):
-                        # Sub-one-share trim sizes 0 shares: a 0-share SELL
-                        # prefill is meaningless, so no Log button.
-                        with log_col:
-                            st.caption("Under one share — nothing to log.")
-                    elif act["type"] == "review" and not act.get("half_shares"):
-                        # Half of a 1-share / sub-1-share holding sizes 0
-                        # shares: a 0-share SELL prefill is meaningless.
-                        with log_col:
-                            st.caption("Half the position is under one share — nothing to log.")
-                    else:
-                        with log_col:
-                            _default_shares = (
-                                act.get("half_shares", act.get("trim_shares", act.get("shares", 1)))
-                            )
-                            _default_action = "SELL" if act["type"] in ("review", "trim") else "BUY"
-                            # "trim" is the weight/concentration-driven reduction
-                            # (SINGLE_NAME_TRIM_TRIGGER) — the specific beta/concentration
-                            # call the outcome-measurement feature tracks. "review" is a
-                            # bearish-composite-signal call (a different, Exit-Advisor-
-                            # adjacent judgment), so it stays RECOMMENDATION.
-                            _default_trigger = "REBAL_TRIM" if act["type"] == "trim" else "RECOMMENDATION"
-                            if st.button(
-                                f"📝 Log trade for {ticker}",
-                                key=f"log_btn_{ticker}_{act['type']}",
-                                width="stretch",
-                                type="primary",
-                            ):
-                                st.session_state["_tj_prefill"] = {
-                                    "ticker":  ticker,
-                                    "action":  _default_action,
-                                    "shares":  _default_shares,
-                                    "price":   act["price"],
-                                    "trigger": _default_trigger,
-                                    "notes":   f"Based on advisor recommendation: {act['title']}",
-                                }
-                                st.session_state["_pending_page"] = "📒 Trade Journal"
-                                st.rerun()
-                            # R7 C5: the SELL prefill above is the journal's count; when
-                            # Robinhood showed none / fewer, say what to log instead (the
-                            # prefilled number is unchanged).
-                            if _default_action == "SELL":
-                                try:
-                                    _sa_pf_note = broker_qty_check.prefill_note(
-                                        broker_qty_check.entry_for(_sa_bq_map, ticker),
-                                        ticker, _default_shares)
-                                except Exception:   # a raising note must never drop the button
-                                    _sa_pf_note = None
-                                if _sa_pf_note:
-                                    st.caption(_sa_pf_note)
-                    with note_col:
-                        st.caption(
-                            "⚠️ Algorithmic analysis — not personal financial advice. "
-                            "Verify all data at the sources above before acting."
-                        )
+                        if st.button(
+                            f"▶ Analyze {ticker}: today's add call",
+                            key=f"an_btn_{ticker}_{act['type']}",
+                            width="stretch",
+                            type="primary",
+                        ):
+                            st.session_state["_pending_page"]    = "📈 Analysis"
+                            st.session_state["_analysis_ticker"] = ticker
+                            st.session_state["_nav_origin"]      = "📡 Signals & Advice"
+                            st.rerun()
+                    elif _sg_dec is not None and _sg_dec["sell_button"]["show"]:
+                        # Act Today sells this name: the one sell button (its count, its label).
+                        _render_sell_per_act_today(
+                            ticker,
+                            {"show": True, "shares": _sg_dec["sell_button"]["shares"],
+                             "caption": None},
+                            price=act["price"], key_suffix=f"sig_{act['type']}")
 
     with _sa_tab2:
 
@@ -51184,7 +50983,7 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 
 **One name above 18% of your book (since 2026-12-22).** A held name above 18% of your book is trimmed back to 15% on 🏠 Act Today outside earnings week, whatever its gain or score; inside earnings week the earnings rule sizes it. The trim is sized from what you hold now, so a sale you already logged today counts and only the rest is shown; when the excess over 15% is less than one share at today's price the card says *"No trim today"*. If the name already has a larger sale on Act Today (a low-score trim, a profit-lock trim, a macro pre-event trim), that sale stands and this one reads *"covered by today's Act Today trim of X"*; if Act Today reduces the name on a deterioration trim or a Sell, that card sells the larger of the two sizes, so it stays one sale. While the name is at or above 15%, 📈 Grow Today adds nothing to it. The 🔧 Tune-up and 🔗 Risk Analysis single-name card no longer sizes a sale of its own: it states today's decision — the Act Today sale it relays, or why there is no trim today (at or under 18%, under one share, or inside earnings week under the earnings line). If it can't check, it says *"No single-name decision today"* and why.
 
-**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief, 📡 Signals and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The ⚖️ Rebalancer doesn't add a second sell on a name Act Today already sells when that sell is at least as big as its own; it says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), it keeps its own trim and adds a line: do the Act Today sale first; its trim is re-sized after it, not a second sale on top. The 🔧 Tune-up and 🔗 Risk Analysis single-name card sizes no sale of its own: it relays Act Today's sale or says why there is no trim today. The 🔧 Tune-up beta card sells nothing (see 🔧 Portfolio Tune-up above); the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
+**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one; 📡 Signals states Act Today's decision on the name and sizes none. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The ⚖️ Rebalancer doesn't add a second sell on a name Act Today already sells when that sell is at least as big as its own; it says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), it keeps its own trim and adds a line: do the Act Today sale first; its trim is re-sized after it, not a second sale on top. The 🔧 Tune-up and 🔗 Risk Analysis single-name card sizes no sale of its own: it relays Act Today's sale or says why there is no trim today. The 🔧 Tune-up beta card sells nothing (see 🔧 Portfolio Tune-up above); the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
 
 **Position badges:** 🌱 Settling (recently opened — given room before routine nudges), 📈 Winning (meaningful unrealised gain), ⚠️ At Risk (close to its stop), ⛔ Exit (a stop card on a name Act Today already says to sell). A name gets one Act Today card: when an Act Today Sell or deterioration trim on a holding sells less than one of its Review trims (earnings week, a low score, a profit-lock) or, for a Sell, than the deterioration trim's 25% floor, the Act card carries the larger size as an "At minimum, …" line and says what it also covers; and when two Review trims would hit the same holding (earnings week, a low score, a profit-lock, a pre-event macro trim), the one that sells the most shares stays in Act Today, and the others move to Monitoring reading "covered by today's Act Today trim of X; no separate trade" (the Act card says what it also covers); an early-deterioration 👁️ Watch on that holding reads the same, keeping its Why and Trigger for the shares you keep. A raise-stop card shows only when the new stop is at least 1% of price above your current one. A **↔ Steady vs yesterday** chip means the signal is unchanged from yesterday — continuity, not a fresh call.
 
@@ -51677,7 +51476,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🎯 My Edge** — six retrospective-only tabs, no recommendations or gates: **📐 Benchmark Mirror** (money-weighted return vs. a shadow SPY/QQQ portfolio using your real cash flows), **🔬 Workflow ROI**, **📅 Decision Quality**, **🧬 Behavioral Fingerprint** (sample-gated Buy-side and Exit Signal Response patterns), **🪞 Investor Mirror** (conviction alignment, disposition-effect checks, Sizing Alpha, and Premature-Exit Cost), and **🧭 Self vs Engine** (Buy-side and Sell-side alpha comparing your own calls to the engine's). Answers "am I beating passive," "does prep pay off," "am I improving" — never scores anything that feeds a recommendation elsewhere. The Benchmark Mirror's figures are live (current prices); the close-based answer to "am I ahead of SPY" is on 🧾 Summary.
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the app's decision about today's beta sale (🏠 Act Today's risk-off trim) and the names 📈 Grow Today holds adds to, with no trade size of its own. The banner under the dashboard metrics states each flagged card's decision (and names any metric that couldn't be measured, never a green check), and the Sharpe, volatility, drawdown and tail-risk cards state theirs the same way as the Tune-up lane does.
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
-- **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions; the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a card for each danger-tier correlated pair you hold (when both names are scored) stating no trim on the pair and the add pause on both names). If the correlation sample behind a pair is too thin or couldn't be confirmed, the pair appears under **Correlated pairs — sample too thin or unconfirmed** instead. The app never trims either name of such a pair; Grow Today pauses adds on both. Each correlated-pair line on 🔗 Risk Analysis and each danger-pair card on 📡 Signals (not the thin-sample section) states today's add decision for both names: paused (by the standing pair gate, or by a new link since your last Structural Scan), paused until the link can be measured, held until the correlation check can run, not paused by correlation, or no add decision until 🏠 Home has loaded today. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
+- **📡 Signals & Advice** — two tabs: **📡 Active Signals** (active alerts by category — stops, signals, concentration, earnings, revisions; custom price alerts; signal-driven actions (since 2026-12-22 each trim or bearish-signal card states today's decision from 🏠 Act Today — the sale Act Today makes, or why there is none — and offers "📒 Sell per Act Today" only when Act Today sells the name; it sizes no sale of its own); the headline at the top states what to do: a red **⛔ Act first** when a stop is breached, naming Today's Brief only when the Brief lists that breach (otherwise "the stop rule says …"), and saying when to sell: now, at today's open or at the next open; it reads **⛔ Watch the close** when every breached name is below its stop only during the day; an ℹ️ note, a 🟢 alert line and no danger count when the live price has recovered above the stop; an amber **🔴 danger alerts below — review each** for other danger alerts; and the green all-clear only when there is nothing to act on and no warning; on a day a sell check couldn't fully run or read old data the all-clear turns amber, **"⚠️ No signal-driven actions, but this is not an all-clear: …"**, and the "No active alerts" line turns blue) and **🧩 Diversification** (sector reduce/rebalance and add-for-diversification recommendations, plus a card for each danger-tier correlated pair you hold (when both names are scored) stating no trim on the pair and the add pause on both names). If the correlation sample behind a pair is too thin or couldn't be confirmed, the pair appears under **Correlated pairs — sample too thin or unconfirmed** instead. The app never trims either name of such a pair; Grow Today pauses adds on both. Each correlated-pair line on 🔗 Risk Analysis and each danger-pair card on 📡 Signals (not the thin-sample section) states today's add decision for both names: paused (by the standing pair gate, or by a new link since your last Structural Scan), paused until the link can be measured, held until the correlation check can run, not paused by correlation, or no add decision until 🏠 Home has loaded today. Likewise the green "well balanced" line only shows when the correlation check behind it is verified. Custom Price Alerts (user-set take-profit and floor triggers) live in a collapsed ⚙️ expander on the Active Signals tab — fired alerts surface above it, each dismissible for the session (a dismissed alert reappears if the target/floor changes or a new one fires, so nothing is silently suppressed permanently). Note: weight-*target* rebalancing (drift vs. a target allocation %) lives on 🥧 Portfolio Overview's ⚖️ Rebalancing tab — a different feature from this page's score-driven actions.
 - **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
 - **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a facts line (your app-followed, deviated and discretionary buy counts, net P&L and, with 3+ closed trades, how many beat SPY), concrete findings, and one next move. It gives no coloured verdict (in a small sample one trade flips the rate, and stop-out sells count as losses), its tiles stay grey until 3 trades are judged, and a next move never tells you to pause entries: that is 📈 Grow Today's call. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail). When the S&P 500 trend hold held names back during the chosen range, a note says how many (there was no buy call on those days), so a quiet stretch isn't read as the app having no view.

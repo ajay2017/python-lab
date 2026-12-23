@@ -154,4 +154,4 @@ def signals_view(earn, rw) -> "dict | None":
     return {"icon": "🔴", "color": "#ff4444", "earn_flag": True,
             "deadline": _rw.deadline_text(rw), "conditional": st == _rw.MAYBE,
             "text": (f"{lead}{ph} — a report this close can move the price "
-                     "sharply in one session. Weigh it before acting on this card.")}
+                     "sharply in one session.")}

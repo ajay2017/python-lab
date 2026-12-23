@@ -3,12 +3,13 @@ import pandas as pd
 import numbers
 import numpy as np
 
-from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_SELL, DIVERSIFY_SCAN_CAP, UNCLASSIFIED_SECTOR, SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER, SECTOR_CEILING, SECTOR_REDUCE_TRIGGER, ATR_STOP_MULT, GAP_TO_STOP_ROUND_DECIMALS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD, APPROACHING_STOP_GAP_PCT, ALERT_PNL_PROFIT_TAKE_PCT, ALERT_PNL_STOP_LOSS_PCT, REBALANCE_TRIM_PNL_PCT, REBALANCE_ADD_MIN_SCORE, REBALANCE_ADD_UNDERSIZED_PCT, REBALANCE_REVIEW_GAP_PCT, DIVERSIFY_REDUCE_HIGH_URGENCY_PCT, DIVERSIFY_ADD_SKIP_PCT, DIVERSIFY_ADD_TARGET_PCT, PT_TARGET_LOOKBACK_DAYS, STOP_RATCHET_LEVELS, EARNINGS_IMMINENT_DAYS, EARNINGS_CRITICAL_DAYS, REDEPLOY_CORR_DIVERSIFIER_MAX, REDEPLOY_CORR_CORRELATED_MIN, CORR_MIN_OBS_TRUSTED, BETA_MIN_RETURNS
+from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_SELL, DIVERSIFY_SCAN_CAP, UNCLASSIFIED_SECTOR, SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER, SECTOR_CEILING, SECTOR_REDUCE_TRIGGER, ATR_STOP_MULT, GAP_TO_STOP_ROUND_DECIMALS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD, APPROACHING_STOP_GAP_PCT, ALERT_PNL_PROFIT_TAKE_PCT, ALERT_PNL_STOP_LOSS_PCT, REBALANCE_ADD_MIN_SCORE, REBALANCE_ADD_UNDERSIZED_PCT, REBALANCE_REVIEW_GAP_PCT, DIVERSIFY_REDUCE_HIGH_URGENCY_PCT, DIVERSIFY_ADD_SKIP_PCT, DIVERSIFY_ADD_TARGET_PCT, PT_TARGET_LOOKBACK_DAYS, STOP_RATCHET_LEVELS, EARNINGS_IMMINENT_DAYS, EARNINGS_CRITICAL_DAYS, REDEPLOY_CORR_DIVERSIFIER_MAX, REDEPLOY_CORR_CORRELATED_MIN, CORR_MIN_OBS_TRUSTED, BETA_MIN_RETURNS
 from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer import asset_type
 from stock_analyzer import owner_sectors
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import trim_sizing as _trim_sizing
+from stock_analyzer import concentration_trim   # A4 C3a-ii: the shared single-name trim rule
 from stock_analyzer import report_day as _report_day   # #25: report-day earnings wording
 from stock_analyzer import market_time as _market_time
 from stock_analyzer import stop_breach_timing
@@ -1068,9 +1069,12 @@ def rebalance_actions(
 
         # EW C2: inside earnings week the ONE shared decision
         # (trim_sizing.earnings_week_decision) sizes the trim regardless of P&L
-        # (U1b); outside it, and for a None decision, the standing ceiling rule
-        # (w > trigger AND a strong gain) is unchanged. In the window a None
-        # decision implies w <= SINGLE_NAME_TRIM_TRIGGER, so the elif can't fire there.
+        # (U1b). A4 C3a-ii: outside it, and for a None decision, the standing card now fires
+        # on the SHARED rule (concentration_trim: strictly above SINGLE_NAME_TRIM_TRIGGER, no
+        # gain condition; owner Q4 2026-12-22). The `rebal_trim` history capture still
+        # re-filters on the gain (rec_events_capture._build_rebal_trim_rows), so no row
+        # is written for a no-gain card. In the window a None decision implies
+        # w <= SINGLE_NAME_TRIM_TRIGGER, so concentration_trim reads "in_window" there.
         _ed = (earnings_days or {}).get(str(ticker).upper())
         _dec = (
             _trim_sizing.earnings_week_decision(w, len(portfolio_df), shares)
@@ -1078,7 +1082,7 @@ def rebalance_actions(
         )
         _floor_pct = None
         _earn_note = None
-        if _dec is not None or (w > SINGLE_NAME_TRIM_TRIGGER and pnl > REBALANCE_TRIM_PNL_PCT):
+        if _dec is not None or concentration_trim.decide(w, shares, _ed).get("state") in ("trim", "subshare"):
             # Trim to the target: sell (w - target)% of the BOOK, i.e. the
             # fraction (w - target)/w of this position. (Pre-2026-10-23 this
             # divided by 100, understating the trim by w/100.) Floor the share
@@ -1114,8 +1118,9 @@ def rebalance_actions(
                     )
             else:
                 _target, _basis = SINGLE_NAME_CEILING, "ceiling"
-                _title = "Oversized Position with Strong Gain"
-                _trigger = f"Weight {w:.0f}% exceeds {SINGLE_NAME_TRIM_TRIGGER:.0f}% threshold with +{pnl:.0f}% profit"
+                _title = "Over the Single-Name Trim Trigger"
+                _trigger = (f"Weight {w:.1f}% is over the {SINGLE_NAME_TRIM_TRIGGER:.0f}% "
+                            f"single-name trim trigger")
             trim_val    = mval * (w - _target) / w if w > 0 else 0.0
             trim_shares = _trim_sizing.shares_to_trim(shares, w, _target)
             _rw_rb = (report_states or {}).get(str(ticker).upper()) if _ed is not None else None
@@ -1133,6 +1138,7 @@ def rebalance_actions(
                 "floor_pct": _floor_pct,
                 "earnings_note": _earn_note,
                 "earnings_days": _ed,
+                "n_positions": len(portfolio_df),
                 **({"report_window": _rw_rb["state"]} if _rw_rb is not None else {}),
                 "trim_shares": trim_shares,
                 "trim_val":    trim_val,

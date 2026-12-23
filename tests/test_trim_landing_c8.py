@@ -244,12 +244,15 @@ def test_home_card_legacy_action_is_byte_identical_to_the_old_text(landing):
         "E", "ACT", "Trim 12.4% → 8.0% (2 shares ≈ $590).")
 
 
-def test_signals_trim_branch_uses_the_same_landing_decision():
-    start = _APP.index('elif act["type"] == "trim":')
-    branch = _APP[start:_APP.index('elif act["type"] == "add":', start)]
-    assert "trim_landing.landing_weight(act.get(\"shares\"), act['weight'], ts)" in branch
-    assert "trim_landing.move_parts(" in branch
-    assert "→ ≈{_tw:.0f}%" not in branch
+def test_signals_trim_card_sizes_no_landing_of_its_own():
+    # A4 C3a-ii (2026-12-22): the 📡 Signals trim card relays 🏠 Act Today's decision
+    # (`signals_card_decision`) and prints no sale size, so it no longer computes a landing
+    # weight; Act Today's own trim (the Brief) keeps the landing decision tested above.
+    start = _APP.index('st.subheader("💡 Signal-Driven Actions")')
+    block = _APP[start:_APP.index("with _sa_tab2:", start)]
+    assert "signals_card_decision.decide(" in block
+    assert "trim_landing." not in block
+    assert "→ ≈{_tw:.0f}%" not in block
 
 
 def test_synth_schema_is_bumped_for_landing_weight():

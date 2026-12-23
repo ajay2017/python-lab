@@ -126,8 +126,9 @@ def test_cross_surface_matrix_equals_the_decision(n):
                     assert w <= SINGLE_NAME_TRIM_TRIGGER, where
                     assert s3 is None, where
                 else:
-                    # outside the window: the standing ceiling rule, unchanged
-                    if w > SINGLE_NAME_TRIM_TRIGGER and pnl > REBALANCE_TRIM_PNL_PCT:
+                    # outside the window: the standing ceiling rule (A4 C3a-ii: the shared
+                    # rule, strictly above the trigger, no gain condition; owner Q4 2026-12-22)
+                    if w > SINGLE_NAME_TRIM_TRIGGER:
                         assert s3 is not None and s3["basis"] == "ceiling", where
                         assert s3["target_weight"] == SINGLE_NAME_CEILING, where
                     else:
@@ -259,12 +260,12 @@ def test_signals_text_per_basis():
             f"Earnings in 3d: at or under the {floor:.1f}% earnings-week line, so the standing "
             f"{SINGLE_NAME_CEILING:.0f}% ceiling trim applies before the report (the same "
             f"earnings-week rule the 🏠 Brief and 🔔 Catalyst Watch use).")
-    # ceiling (outside the window): unchanged text, no note
+    # ceiling (outside the window): A4 C3a-ii text (no gain in it), no note
     a = _s3(_book(19.0, 8, _PNLS[1]), EARNINGS_IMMINENT_DAYS + 1)
-    assert a["basis"] == "ceiling" and a["title"] == "Oversized Position with Strong Gain"
+    assert a["basis"] == "ceiling" and a["title"] == "Over the Single-Name Trim Trigger"
     assert a["earnings_note"] is None and a["floor_pct"] is None
-    assert a["trigger"] == (f"Weight 19% exceeds {SINGLE_NAME_TRIM_TRIGGER:.0f}% threshold "
-                            f"with +{_PNLS[1]:.0f}% profit")
+    assert a["trigger"] == (f"Weight 19.0% is over the {SINGLE_NAME_TRIM_TRIGGER:.0f}% "
+                            f"single-name trim trigger")
 
 
 def test_s4_standing_basis_text():
@@ -457,15 +458,17 @@ def test_s2_boundary_n10_w15_keeps_the_card_with_a_note_w15_1_defers():
 
 # -- app.py render branch (app.py has no unit tests) ----------------------------------------
 
-def test_signals_trim_branch_reads_the_note_and_gates_the_gain_sentence():
+def test_signals_trim_card_states_the_decision_and_keeps_the_date_disagree_note():
+    # A4 C3a-ii: the Signals trim card no longer words its own earnings line or gain sentence; it
+    # relays the decision, and the C3c date-disagree line stays on an in-window trim only.
     src = Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
-    start = src.index('elif act["type"] == "trim":')
-    branch = src[start:src.index('elif act["type"] == "add":', start)]
-    assert 'act.get("earnings_note")' in branch
-    assert 'act.get("basis") == "ceiling"' in branch
-    gain = branch.index("This locks in a portion of")
-    assert branch.rindex('act.get("basis") == "ceiling"', 0, gain) > branch.index("if ts >= 1:")
-    assert 'act.get("basis") == "earnings_week"' not in branch
+    start = src.index('st.subheader("💡 Signal-Driven Actions")')
+    blk = src[start:src.index("with _sa_tab2:", start)]
+    assert "signals_card_decision.decide(" in blk
+    assert 'act.get("earnings_note")' not in blk
+    assert "This locks in a portion of" not in blk
+    gate = blk.index('act["type"] == "trim" and act.get("earnings_days") is not None')
+    assert "earnings_date.disagree_note(r_data, _today_et())" in blk[gate:gate + 400]
 
 
 def _app_src():

@@ -1971,6 +1971,11 @@ _GATE_FILES = {
     # against the shares sold since the name's last high (earlier buys floor the count, an unreadable
     # count holds with a line). A wrong count proposes a trim already followed, or hides one still owed.
     "stock_analyzer/fixed_trim_pace.py",
+    # A4 C3a-ii (2026-12-22): decides what a 📡 Signals trim / review card tells the owner today
+    # (relays Act Today's sale of the name or why there is none, and whether the "Sell per Act
+    # Today" button is offered). A wrong call offers a sell button for a name Act Today does not
+    # sell, or hides the sale it does make.
+    "stock_analyzer/signals_card_decision.py",
 }
 
 

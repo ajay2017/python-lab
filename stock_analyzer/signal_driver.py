@@ -51,12 +51,12 @@ def driver_diagnosis(t_score, bq_score, *, action_type="review", t_available=Tru
 
 
 DRIVER_TEXT = {
-    "bq": "🔴 **Business quality weakness** is the primary driver — this is a thesis-change signal, act with more urgency.",
-    "technical": "🟡 **Technical weakness only** — business quality remains solid. Likely a timing/momentum signal; the ratchet stop may handle it.",
+    "bq": "🔴 **Business quality weakness** is the primary driver of this signal.",
+    "technical": "🟡 **Technical weakness only** — business quality remains solid.",
     # A gap inside the band can mean both pillars are weak OR both strong (the
     # Sell then comes from Valuation / Sentiment), so this says only what the
     # gap shows (2026-10-27; the old text claimed both were weak).
     "both": (f"⚠️ **No single driver** — Technical and Business Quality are within "
              f"{constants.SIGNAL_DRIVER_GAP_PTS:.0f} points of each other, so neither pillar "
-             "alone explains the signal; check every pillar above before acting."),
+             "alone explains the signal."),
 }

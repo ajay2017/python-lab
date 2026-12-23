@@ -1997,8 +1997,10 @@ def test_trim_boundaries_unchanged():
     from stock_analyzer.constants import REBALANCE_TRIM_PNL_PCT, SINGLE_NAME_TRIM_TRIGGER
     df, _ = _trim_book(SINGLE_NAME_TRIM_TRIGGER)
     assert _trim_act(df) is None
+    # A4 C3a-ii (owner Q4 2026-12-22): no gain condition any more; the card fires on the shared
+    # rule (strictly above the trigger), whatever the gain.
     df, _ = _trim_book(20.0, pnl=REBALANCE_TRIM_PNL_PCT)
-    assert _trim_act(df) is None
+    assert _trim_act(df) is not None
 
 
 # ── alerts() — U8: rating-change flag is one shared watch-only warning ───────

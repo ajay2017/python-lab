@@ -436,19 +436,19 @@ def test_rebal_trim_row_target_follows_basis():
 
 # -- review round 1 (Opus FIX-FIRST, 2026-10-25) ------------------------------
 
-def test_signals_trim_card_renders_the_sized_target_not_the_ceiling():
-    # app.py has no unit tests: pin the Signals trim card's render branch to the
-    # action's target_weight, so an earnings-week trim never reads "-> ~15%".
+def test_signals_trim_card_renders_no_target_or_size_of_its_own():
+    # app.py has no unit tests. A4 C3a-ii: the Signals trim card used to print its own sized
+    # target ("-> ~15%"); it now relays Act Today's decision (`signals_card_decision`), so no
+    # target weight, ceiling or share count is rendered in the card's block.
     from pathlib import Path
     src = Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
-    start = src.index('elif act["type"] == "trim":')
-    branch = src[start:src.index('elif act["type"] == "add":', start)]
-    assert 'act.get("target_weight", SINGLE_NAME_CEILING)' in branch
-    assert "{SINGLE_NAME_CEILING:.0f}%" not in branch
-    # EW C2: the per-basis earnings line is built in portfolio.rebalance_actions and
-    # rendered from the action; the gain sentence is only for the standing ceiling trim.
-    assert 'act.get("earnings_note")' in branch
-    assert 'act.get("basis") == "ceiling"' in branch
+    start = src.index('st.subheader("💡 Signal-Driven Actions")')
+    blk = src[start:src.index("with _sa_tab2:", start)]
+    assert "signals_card_decision.decide(" in blk
+    assert 'act.get("target_weight", SINGLE_NAME_CEILING)' not in blk
+    # (the Decision Checklist's old "Position sizing" line is gone, so the whole card block is clean)
+    assert "{SINGLE_NAME_CEILING:.0f}%" not in blk
+    assert 'act.get("earnings_note")' not in blk
 
 
 @pytest.mark.parametrize("days,basis", [

@@ -209,18 +209,22 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")
-    # Signals + Catalyst (they only NAME a sell) + 📈 Analysis (AnalysisHoldVsActTrim, 2026-11-30:
+    # Catalyst (it only NAMES a sell; 📡 Signals reads `_verified_act_today_read` once since
+    # A4 C3a-ii and derives its sells set from the cover) + 📈 Analysis (AnalysisHoldVsActTrim, 2026-11-30:
     # a conditional read, `_an_act_sells = _verified_act_today_sells() if _sa_holding else None`)
     # + `_decision_view_inputs` (batch 1b C1a: `_vi_sells`, the one read 🏠 Research a Stock and
     # the 📈 Analysis decision line share; it was Research's own `_qr_sells` before)
-    assert src.count("= _verified_act_today_sells()") == 4
+    assert src.count("= _verified_act_today_sells()") == 3
     assert all(src.index(f"{v} = _verified_act_today_sells()") > def_at
-               for v in ("_sa_sells", "_pb_sells", "_an_act_sells", "_vi_sells"))
+               for v in ("_pb_sells", "_an_act_sells", "_vi_sells"))
 
 
 def test_the_four_surfaces_call_the_shared_helper():
     src = _src()
-    assert "_sa_sells = _verified_act_today_sells()" in src
+    # A4 C3a-ii: 📡 Signals reads the verified Act Today once and derives its sells set (None =
+    # couldn't check, never an empty set) from the cover it states its card decisions over
+    assert "_sa_read = _verified_act_today_read()" in src
+    assert "_sa_sells = None if _sa_cover is None else set(_sa_cover)" in src
     assert "_pb_sells = _verified_act_today_sells()" in src
     # A4 C3a-i: the Risk Analysis single-name card states its decision over the page's one
     # verified read (`_ra_read` -> `_ra_cover`), not its own `_verified_act_today_sell_cover()` call
@@ -237,8 +241,10 @@ def _signals_tab_segment() -> str:
 
 def test_signals_computes_the_sells_once_before_and_independent_of_the_offline_branch():
     seg = _signals_tab_segment()
-    assert seg.count("_verified_act_today_sells()") == 1
-    assert seg.index("_sa_sells = _verified_act_today_sells()") < seg.index("if _sa_offline:")
+    # A4 C3a-ii: one `_verified_act_today_read()` (the sells set is its cover's key set)
+    assert seg.count("_verified_act_today_read()") == 1
+    assert "_verified_act_today_sells()" not in seg
+    assert seg.index("_sa_sells = None if _sa_cover is None else set(_sa_cover)") < seg.index("if _sa_offline:")
     # the unverified caption shows when the sells are None; offline pages still name the sells
     assert "if _sa_sells is None:" in seg
     assert 'st.caption(act_sell_mention.unverified_caption("signals"))' in seg
@@ -267,14 +273,17 @@ def test_act_elsewhere_is_rendered_with_st_info_and_the_line_with_st_caption():
     assert "st.caption(_sa_off_line)" in seg
 
 
-def test_signals_cards_carry_the_tag_and_the_line_under_what_triggered_this():
+def test_signals_cards_carry_the_tag_and_state_the_decision_not_a_follow_up_line():
+    # A4 C3a-ii: the U6b "follow Act Today first" st.info under "WHAT TRIGGERED THIS" is gone; a
+    # trim / review card states today's decision (`signals_card_decision`) instead, and the
+    # expander title keeps the "Act Today sell" tag (it also covers the add card).
     seg = _signals_tab_segment()
     assert "{act_sell_mention.card_tag(ticker, _sa_sells)}" in seg
-    trig = seg.index("WHAT TRIGGERED THIS")
-    line_at = seg.index("act_sell_mention.signals_card_line(")
-    assert trig < line_at < seg.index("ev_col, check_col = st.columns")
-    assert 'ticker, act["type"], _sa_sells)' in seg
-    assert "st.info(_sa_card_line)" in seg
+    assert "act_sell_mention.signals_card_line(" not in seg
+    assert "_sa_card_line" not in seg
+    # the decision is made BEFORE the card's expander (its header and open state read it)
+    card_exp = seg.index("with st.expander(", seg.index("for act in actions:"))
+    assert seg.index("signals_card_decision.decide(") < card_exp < seg.index("WHAT TRIGGERED THIS")
 
 
 def _catalyst_segment() -> str:
@@ -449,6 +458,7 @@ def test_signals_checklist_never_says_reduce_now():
     src = _src()
     assert "= reduce now" not in src
     assert "consider reducing before report" not in src
-    assert ("a report this close can move the price sharply in one session. "
-            "Weigh it before acting on this card.") in src
+    # A4 C3a-ii: the line states the fact only; the card's "Today's decision" box is the call.
+    assert "a report this close can move the price sharply in one session.\", " in src
+    assert "Weigh it before acting on this card." not in src
     assert "— the report lands within a month." in src

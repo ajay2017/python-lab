@@ -131,6 +131,8 @@ def build_snapshot(
     # trim_shares is a number < 1 made no sell call, so it isn't counted.
     # 2026-10-23: act_today_n excludes oversized-trim actions that size 0
     # shares; earlier rows counted them.
+    # 2026-12-22 (A4 C3a-ii): also counts a sized >18% trim whatever its gain (Act Today
+    # trims it since C3b); earlier rows counted it only above REBALANCE_TRIM_PNL_PCT.
     _unsized_trim = is_unsized_trim
 
     act_today_n = None
