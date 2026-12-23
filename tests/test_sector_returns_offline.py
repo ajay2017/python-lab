@@ -94,7 +94,9 @@ def test_fetch_sector_returns_is_the_five_minute_none_wrapper():
 # -- Home ---------------------------------------------------------------------
 
 def test_market_context_carries_leading_checked_on_every_dict():
-    ctxs = [d for d in _dicts_with_key("leading_sectors") if "tone_available" in _str_keys(d)]
+    # IndexReadMissingSession C3: the build is two independent reads, so the leading keys sit in
+    # the success `_lead_ctx`, its except fallback and the brief-crash sibling's full dict
+    ctxs = [d for d in _dicts_with_key("leading_sectors") if "leading_checked" in _str_keys(d)]
     assert len(ctxs) == 3, "expected the success dict and both fallback dicts"
     fallbacks = 0
     for d in ctxs:

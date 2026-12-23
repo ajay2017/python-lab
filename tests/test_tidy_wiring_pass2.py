@@ -214,7 +214,9 @@ def _except_fallback_dicts():
     found = []
     for n in ast.walk(_tree()):
         if (isinstance(n, ast.Assign) and len(n.targets) == 1
-                and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "_market_context"
+                and isinstance(n.targets[0], ast.Name)
+                # IndexReadMissingSession C3: the build's index read assigns `_tone_ctx`
+                and n.targets[0].id in ("_market_context", "_tone_ctx")
                 and isinstance(n.value, ast.Dict)):
             keys = {k.value: v for k, v in zip(n.value.keys, n.value.values)
                     if isinstance(k, ast.Constant)}

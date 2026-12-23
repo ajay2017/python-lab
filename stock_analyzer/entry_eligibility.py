@@ -59,7 +59,7 @@ def _finite(x) -> bool:
 
 
 def resolve_tone_state(home_ctx, home_is_today, home_built_at, live_pct, live_ok,
-                      *, now_et=None, live_read_at=None) -> dict:
+                      *, now_et=None, live_read_at=None, live_cause=None) -> dict:
     """Today's Home market context first, else the live read, else unavailable.
 
     A NaN / inf S&P change reads as unavailable on both legs (never classified).
@@ -74,7 +74,10 @@ def resolve_tone_state(home_ctx, home_is_today, home_built_at, live_pct, live_ok
     ``home_unreadable``, or ``live_failed`` when nothing was readable and Home
     can't be blamed) and ``home_read_at`` (Home's aware read time when known).
     ``as_of`` is Home's read time on the Home leg and ``live_read_at`` on the
-    live leg."""
+    live leg. ``live_cause`` (IndexReadMissingSession C4: why the live S&P 500 read failed,
+    e.g. "Yahoo has no S&P 500 close for Tue Dec 22") rides on an UNAVAILABLE state as the
+    additive key ``cause``, read only by ``tone_freshness.unread_detail``; a non-str or
+    empty cause adds nothing."""
     why = None
     home_read_at = None
     if now_et is None:
@@ -113,8 +116,11 @@ def resolve_tone_state(home_ctx, home_is_today, home_built_at, live_pct, live_ok
     # Nothing readable: blame Home only when it had a read that couldn't be used.
     if why in (None, _tf.WHY_HOME_NOT_TODAY):
         why = _tf.WHY_LIVE_FAILED
-    return {"tone": None, "sp500_pct": None, "available": False, "source": None,
-            "as_of": None, "why": why, "home_read_at": home_read_at}
+    out = {"tone": None, "sp500_pct": None, "available": False, "source": None,
+           "as_of": None, "why": why, "home_read_at": home_read_at}
+    if isinstance(live_cause, str) and live_cause.strip():
+        out["cause"] = live_cause.strip()
+    return out
 
 
 # ── Macro (G-07) ─────────────────────────────────────────────────────────────

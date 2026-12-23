@@ -182,7 +182,9 @@ def test_provider_values_and_order_unchanged():
     assert [r["short"] for r in rows] == [s for t, s, _ in yp._INDICES if t in _CLOSES]
     sp = next(r for r in rows if r["short"] == "S&P 500")
     assert sp["price"] == 5050.0 and sp["change"] == 50.0 and sp["change_pct"] == 1.0
-    assert set(sp) == {"short", "full", "price", "change", "change_pct", "fetched_at", "bar_session"}
+    # + prev_bar_session: additive (IndexReadMissingSession C2)
+    assert set(sp) == {"short", "full", "price", "change", "change_pct", "fetched_at", "bar_session",
+                       "prev_bar_session"}
 
 
 def test_provider_prints_lag_line_when_last_bar_is_behind(capsys):

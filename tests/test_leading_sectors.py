@@ -319,8 +319,11 @@ def _str_keys(d: ast.Dict) -> set:
 
 
 def _ctx_dicts():
+    # IndexReadMissingSession C3 split the Brief's market-context build into two independent
+    # reads (index / leading), so the leading keys now sit in the success `_lead_ctx`, its
+    # except fallback and the brief-crash sibling's full dict (still carrying tone_available).
     return [n for n in ast.walk(_TREE) if isinstance(n, ast.Dict)
-            and {"leading_sectors", "tone_available"} <= _str_keys(n)]
+            and {"leading_sectors", "leading_checked"} <= _str_keys(n)]
 
 
 def test_producer_builds_the_context_from_the_pure_decision_and_no_head_is_left():
@@ -338,11 +341,24 @@ def test_producer_builds_the_context_from_the_pure_decision_and_no_head_is_left(
     assert heads == [], "no hand-rolled .head(N) ranking is left in the market-context block"
     ctxs = _ctx_dicts()
     assert len(ctxs) == 3
-    success = [d for d in ctxs if "tone_read_at" in _str_keys(d)
-               and any(isinstance(v, ast.Name) and v.id == "_lead_sectors" for v in d.values)]
+    success = [d for d in ctxs
+               if any(isinstance(v, ast.Name) and v.id == "_lead_sectors" for v in d.values)]
     assert len(success) == 1
     lead_src = ast.unparse(success[0])
     assert "_lead['state']" in lead_src and "_lead['unread_funds']" in lead_src
+    # IndexReadMissingSession C3: the leading read is its OWN try, apart from the index read, so
+    # a failed index read never marks the sector funds unread and a leading crash never wipes a
+    # good tone
+    assert not any(isinstance(c, ast.Call) and ast.unparse(c.func) == "fetch_market_indices"
+                   for b in block.body for c in ast.walk(b))
+    idx_tries = [n for n in ast.walk(_TREE) if isinstance(n, ast.Try)
+                 and any(isinstance(c, ast.Call) and ast.unparse(c.func) == "fetch_market_indices"
+                         for b in n.body for c in ast.walk(b))
+                 and any(isinstance(c, ast.Call) and ast.unparse(c.func) == "_classify_tone"
+                         for b in n.body for c in ast.walk(b))]
+    assert len(idx_tries) == 1
+    assert not any(isinstance(c, ast.Call) and ast.unparse(c.func) == "leading_sectors.decide"
+                   for b in idx_tries[0].body for c in ast.walk(b))
 
 
 def test_every_market_context_dict_carries_leading_state():

@@ -267,8 +267,11 @@ def _morning(trend_fn, brief=None, extra_ctx=None):
         st.enter_context(P("stock_analyzer.headless_alert_engine.load_bundle", return_value={}))
         st.enter_context(P("stock_analyzer.data.curate_news_items", return_value=[]))
         st.enter_context(P("stock_analyzer.macro_calendar.build_macro_calendar", return_value=[]))
+        # the engine reads the trend through `fetch_read` (IndexReadMissingSession C4: it carries
+        # the cause); a trend_fn that raises propagates into `_read_trend_state`'s own try
         fetch = st.enter_context(P(
-            "stock_analyzer.market_trend_fetch.fetch_or_none", side_effect=trend_fn))
+            "stock_analyzer.market_trend_fetch.fetch_read",
+            side_effect=lambda as_of: {"result": trend_fn(as_of), "cause": None}))
         if brief is not None:
             st.enter_context(P("stock_analyzer.headless_alert_engine.build_daily_briefing", brief))
         out = hae.compute_morning_picks(date(2026, 10, 16), scanner_results=scanner)
@@ -327,8 +330,8 @@ def test_morning_picks_failed_brief_still_carries_the_trend_in_the_entry_context
 
 
 def test_live_entry_context_carries_a_trend_state(monkeypatch):
-    monkeypatch.setattr("stock_analyzer.market_trend_fetch.fetch_or_none",
-                        lambda as_of: _result(as_of, "weakening"))
+    monkeypatch.setattr("stock_analyzer.market_trend_fetch.fetch_read",
+                        lambda as_of: {"result": _result(as_of, "weakening"), "cause": None})
     with mock.patch.object(hae, "_read_market_context", return_value={"tone_available": False}), \
             mock.patch("stock_analyzer.macro_calendar.build_macro_calendar", return_value=[]):
         ec = hae._live_entry_context(date(2026, 10, 16), None)
@@ -403,7 +406,11 @@ def test_pin_app_brief_trend_state_is_state_from_the_cached_read():
     # one clock read feeds both the as-of and state_from (Opus review A1: two reads
     # could straddle midnight and give one spurious unknown)
     assert "_now = _now_et()" in seg and seg.count("_now_et()") == 1
-    assert "as_of_session(_now).isoformat()" in seg and "isoformat()), _now)" in seg
+    # IndexReadMissingSession C4: the cached read is held in `_res` so the cause is looked up
+    # only for an unread trend; the as-of string and the clock are still the ONE `_now`
+    assert "as_of_session(_now).isoformat()" in seg
+    assert "_res = _cached_market_trend(_as_of_iso)" in seg
+    assert "trend_hold.state_from(_res, _now, cause=" in seg
     for c in _calls(shared_tree(ROOT / "app.py"), "build_daily_briefing"):
         v = _kw(c)["trend_state"]
         assert isinstance(v, ast.Name) and v.id == "_brief_trend_state"
@@ -434,9 +441,9 @@ def test_pin_every_production_entry_check_caller_without_an_explicit_list_passes
 def test_pin_trend_fetch_is_one_call_site_per_run_in_the_engine():
     tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
     fetches = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
-               and getattr(c.func, "attr", None) == "fetch_or_none"]
+               and getattr(c.func, "attr", None) == "fetch_read"]
     assert len(fetches) == 1            # one helper, called from the three entry points
-    assert 'market_trend_fetch.fetch_or_none(' in (
+    assert 'market_trend_fetch.fetch_read(' in (
         ROOT / "stock_analyzer" / "headless_alert_engine.py").read_text(encoding="utf-8")
     morning = _fn(tree, "compute_morning_picks")
     assert _calls(morning, "_read_trend_state")

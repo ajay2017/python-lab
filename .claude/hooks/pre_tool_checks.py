@@ -2000,6 +2000,10 @@ _GATE_FILES = {
     # is using when Yahoo's history lacks a day (behind / gap) and which email footer lines
     # print; a wrong call tells the owner a limited stop is a full one, or the reverse.
     "stock_analyzer/behind_stop_line.py",
+    # Added 2026-12-23 (IndexReadMissingSession C1): decides whether the last two index bars are
+    # ONE session apart (a day move) or a gap, and words the missing day; a wrong call labels a
+    # multi-day move as today's tone, so Grow Today buys on a down day or holds on a bull one.
+    "stock_analyzer/index_move.py",
 }
 
 

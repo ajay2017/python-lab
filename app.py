@@ -5900,14 +5900,56 @@ def _cached_market_trend(as_of_iso: str) -> dict | None:
         return None
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_market_trend_read(as_of_iso: str) -> dict:
+    """`{"result", "cause"}` beside `_cached_market_trend` (IndexReadMissingSession C4): the
+    same `_trend_result_ok` read with a failure turned into `result` None plus the cause the
+    fetch could prove (`market_trend_fetch.TrendUnread.cause`: the S&P 500 has no close on the
+    as-of session), else None. Cached 5 min only, so a bad fetch retries soon. Used ONLY where
+    the cause is shown (`_trend_cause`); every other reader keeps `_cached_market_trend`."""
+    try:
+        return {"result": _trend_result_ok(as_of_iso), "cause": None}
+    except Exception as _e:
+        print(f"[market_trend] trend read failed for {as_of_iso}: {type(_e).__name__}: {_e}")
+        _c = _e.cause if isinstance(_e, market_trend_fetch.TrendUnread) else None
+        return {"result": None, "cause": _c}
+
+
+def _trend_cause(result, as_of_iso=None):
+    """The proven cause dict of an UNREAD trend (`result` None) for the as-of session, else
+    None (the trend read, or no cause could be proven). Display plumbing only: never decides.
+    `as_of_iso` None reads the clock."""
+    if result is not None:
+        return None
+    try:
+        _iso = as_of_iso
+        if _iso is None:
+            _iso = market_trend.as_of_session(_now_et()).isoformat()
+        _c = _cached_market_trend_read(_iso)["cause"]
+        return _c if isinstance(_c, dict) else None
+    except Exception:
+        return None
+
+
+def _trend_cause_text(result):
+    """"Yahoo has no S&P 500 close for Tue Dec 22" for an unread trend `result`, else None."""
+    try:
+        from stock_analyzer import index_move
+        return index_move.trend_cause_text(_trend_cause(result))
+    except Exception:
+        return None
+
+
 def _trend_state_now() -> dict:
     """The S&P 500 trend state every entry surface reads (entry-holds Batch A1):
     `trend_hold.state_from` over the cached trend of the last completed session. No cache
     of its own (`_cached_market_trend` is the one); a failed read is the `unknown` state,
-    never a clear. Render-only plumbing: the decision is `stock_analyzer/trend_hold.py`."""
+    never a clear, carrying the display-only cause when one was proven (`_trend_cause`).
+    Render-only plumbing: the decision is `stock_analyzer/trend_hold.py`."""
     _now = _now_et()   # one clock read: two could straddle midnight (Opus review A1)
-    return trend_hold.state_from(
-        _cached_market_trend(market_trend.as_of_session(_now).isoformat()), _now)
+    _as_of_iso = market_trend.as_of_session(_now).isoformat()
+    _res = _cached_market_trend(_as_of_iso)
+    return trend_hold.state_from(_res, _now, cause=_trend_cause(_res, _as_of_iso))
 
 
 def _buy_book_inputs() -> dict:
@@ -6021,16 +6063,18 @@ def _buy_check_run_ctx(need_ctx, pdf) -> dict:
                 # unavailable and the check HOLDS the entry.
                 _an_live_pct = None
                 _an_live_at = None
+                _an_live_cause = None
                 try:
                     _an_live = _cached_sp500_read()
                     _an_live_pct = _an_live["pct"]
                     _an_live_at = _an_live["read_at"]
-                except Exception:
+                except Exception as _an_le:
                     _an_live_pct = None
+                    _an_live_cause = getattr(_an_le, "cause_text", None)   # IndexMoveGap
                 _an_tone_state = _entry_elig.resolve_tone_state(
                     _an_home_mc, _an_home_is_today, _an_read_at,
                     _an_live_pct, _an_live_pct is not None,
-                    now_et=_an_now, live_read_at=_an_live_at)
+                    now_et=_an_now, live_read_at=_an_live_at, live_cause=_an_live_cause)
         except Exception:
             _an_tone_state = {"tone": None, "sp500_pct": None, "available": False,
                               "source": None, "as_of": None, "why": "live_failed",
@@ -6405,7 +6449,14 @@ def _index_strip(trend_lines: dict | None = None, trend_note: str = ""):
         indices = _cached_market_indices()
     except Exception as _ix_err:
         print(f"[index_strip] market indices unavailable: {type(_ix_err).__name__}: {_ix_err}")
-        st.caption("Market indices unavailable — retrying every minute.")
+        # IndexReadMissingSession C3: an IndexMoveGap names the missing session ("Yahoo has no
+        # S&P 500 close for Tue Dec 22"); any other failure keeps the generic line. The tile
+        # strip says nothing about buys: it reads at a different minute than Home's build.
+        _ix_cause = getattr(_ix_err, "cause_text", None)
+        if isinstance(_ix_cause, str) and _ix_cause:
+            st.caption(f"Index moves not shown: {_ix_cause} · retrying every minute.")
+        else:
+            st.caption("Market indices unavailable — retrying every minute.")
         return
     # M2 C1 (IndexTileVanishes): a tile the provider dropped (no usable last close) is
     # named, never silently omitted. Pure text from home_dock; no download here.
@@ -6511,16 +6562,22 @@ def _trend_note(result) -> str:
     return f"trend at {market_trend.fmt_session(result['as_of'])} close"
 
 
-def _render_trend_chip_text(result) -> bool:
+def _render_trend_chip_text(result, cause_text=None) -> bool:
     """The dock's Falling / Weakening / Rising sector chips (Streamlit badges), the
     dated caption and a not-checked caption: text only, NO widget, so it can be drawn
     into an st.empty() slot twice in one run (Home's first run draws the dock before
     the book is published, then redraws the slot once it is). None = the prices
     couldn't be loaded: one caption and nothing else (never a calm-looking empty
-    list). Returns True when the book's weights were available for this draw."""
+    list). Returns True when the book's weights were available for this draw.
+    `cause_text` (IndexReadMissingSession C4): why the trend isn't read, when proven."""
     if result is None:
-        st.caption("Trend not checked: the index and sector-fund prices couldn't be loaded. "
-                   "It's checked again on your next page load after 5 minutes.")
+        if cause_text:
+            st.caption(f"Trend not checked: {cause_text}, so new entries are held. "
+                       "It's checked again on your next page load after 5 minutes.")
+        else:
+            st.caption("Trend not checked: the index and sector-fund prices couldn't be loaded, "
+                       "so new entries are held. "
+                       "It's checked again on your next page load after 5 minutes.")
         return False
     _trend_pdf = _get_or_offline(st.session_state, "_port_df_enriched")
     _trend_book_empty = _trend_pdf is not None and getattr(_trend_pdf, "empty", False)
@@ -6984,13 +7041,14 @@ with st.container(key=home_dock.DOCK_KEY):
                 # like the sector download did. The fragment gets the lines as arguments.
                 # A bug in the trend pieces must not take every page down: the tiles
                 # still draw (without lines), the chips fall back to one caption.
-                _dock_trend, _dock_lines, _dock_note = None, None, ""
+                _dock_trend, _dock_lines, _dock_note, _dock_cause = None, None, "", None
                 try:
                     _dock_trend = _cached_market_trend(market_trend.as_of_session(_now_et()).isoformat())
                     _dock_lines, _dock_note = _trend_tile_lines(_dock_trend), _trend_note(_dock_trend)
+                    _dock_cause = _trend_cause_text(_dock_trend)
                 except Exception as _dk_te:
                     print(f"[market_trend] dock lines failed: {type(_dk_te).__name__}: {_dk_te}")
-                    _dock_trend, _dock_lines, _dock_note = None, None, ""
+                    _dock_trend, _dock_lines, _dock_note, _dock_cause = None, None, "", None
                 _index_strip(_dock_lines, _dock_note)
                 # The chip text lives in a slot so 🏠 Home can redraw it once it has
                 # published the book later in this same run (the "you N%" shares);
@@ -6999,7 +7057,7 @@ with st.container(key=home_dock.DOCK_KEY):
                 _dock_chips_had_weights = False
                 try:
                     with _dock_trend_chips_slot.container():
-                        _dock_chips_had_weights = _render_trend_chip_text(_dock_trend)
+                        _dock_chips_had_weights = _render_trend_chip_text(_dock_trend, _dock_cause)
                     _render_trend_table_button(_dock_trend)
                 except Exception as _dk_ce:
                     print(f"[market_trend] dock chips failed: {type(_dk_ce).__name__}: {_dk_ce}")
@@ -8460,7 +8518,7 @@ if page == "🏠 Home":
     try:  # the check sits inside the try too: a missing dock name must never stop Home
         if not _dock_chips_had_weights:
             with _dock_trend_chips_slot.container():
-                _render_trend_chip_text(_dock_trend)
+                _render_trend_chip_text(_dock_trend, _dock_cause)
     except Exception as _dk_re:
         print(f"[market_trend] dock chips redraw failed: {type(_dk_re).__name__}: {_dk_re}")
     st.session_state.pop("_home_data_outage_at", None)  # this load succeeded — clear any outage flag
@@ -10056,6 +10114,12 @@ if page == "🏠 Home":
         _sell_inputs["macro_unread"] = _macro_events is None
 
         # Market context — drives Daily Briefing tone (bull / bear / flat)
+        # IndexReadMissingSession C3: TWO INDEPENDENT reads. A failed index read must not mark
+        # the sector funds unread (the 12-23 Brief said "Leading sectors not checked" although
+        # the funds were readable), and a crash in the leading read must not wipe a good tone.
+        # The index read's fallback keeps today's tone values (tone_available False holds the
+        # day); an IndexMoveGap adds the named cause (`tone_unread_cause`, additive).
+        _tone_ctx = {}
         try:
             _mkt_indices = fetch_market_indices()
             _sp_row      = next((i for i in _mkt_indices if i["short"] == "S&P 500"), None)
@@ -10064,17 +10128,7 @@ if page == "🏠 Home":
             _nq_pct      = float(_nq_row["change_pct"]) if _nq_row else 0.0
             from stock_analyzer.entry_eligibility import classify_tone as _classify_tone
             _mkt_tone    = _classify_tone(_sp_pct)
-
-            # Leading sectors from 1-week returns: only CONFIRMED leaders (YfBatchDropsTicker
-            # C1, owner D1). With m sector funds unread, only the top (N - m) read funds lead;
-            # a failed or unreadable frame is UNREAD, so the Brief's _sector_bonus can't apply
-            # to any candidate and the card / _leading_sectors_cache say so instead of
-            # "none leading". Each entry carries every SECTOR_ETF alias of its fund.
-            _lead = leading_sectors.decide(_fetch_sector_returns())
-            _lead_sectors = _lead["leading"]
-            _lead_checked = _lead["state"] != leading_sectors.UNREAD
-
-            _market_context = {
+            _tone_ctx = {
                 "tone":            _mkt_tone,
                 "sp500_pct":       _sp_pct,
                 "nasdaq_pct":      _nq_pct,
@@ -10082,6 +10136,34 @@ if page == "🏠 Home":
                 # _nq_pct at 0.0); the tone card says "Nasdaq — not read". Additive; absent on
                 # old bundles, read with .get(..., True).
                 "nasdaq_available": _nq_row is not None,
+                # S&P row actually read (a missing row left _sp_pct at 0.0).
+                "tone_available":  _sp_row is not None,
+                # When this read happened (ET): the Watchlist's Protect banner
+                # prints it as the source time. Additive; absent on old bundles.
+                "tone_read_at":    _now_et(),
+            }
+        except Exception as _tone_err:
+            _tone_ctx = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "nasdaq_available": False, "tone_available": False,
+                         # ToneExceptNoReadAt: the read time of this FAILED read, so the
+                         # tone_unread hold can merge the time clears; the failed
+                         # tone_available still reads as unread everywhere.
+                         "tone_read_at": _now_et()}
+            # IndexReadMissingSession C3: the named cause (Yahoo has no close for a session);
+            # absent for every other failure, so the generic wording shows.
+            _tone_cause = getattr(_tone_err, "cause_text", None)
+            if isinstance(_tone_cause, str) and _tone_cause:
+                _tone_ctx["tone_unread_cause"] = _tone_cause
+
+        # Leading sectors from 1-week returns: only CONFIRMED leaders (YfBatchDropsTicker
+        # C1, owner D1). With m sector funds unread, only the top (N - m) read funds lead;
+        # a failed or unreadable frame is UNREAD, so the Brief's _sector_bonus can't apply
+        # to any candidate and the card / _leading_sectors_cache say so instead of
+        # "none leading". Each entry carries every SECTOR_ETF alias of its fund.
+        try:
+            _lead = leading_sectors.decide(_fetch_sector_returns())
+            _lead_sectors = _lead["leading"]
+            _lead_checked = _lead["state"] != leading_sectors.UNREAD
+            _lead_ctx = {
                 "leading_sectors": _lead_sectors,
                 # False = the sector-fund read failed (additive; absent on old
                 # bundles, read with .get(..., True)).
@@ -10090,18 +10172,11 @@ if page == "🏠 Home":
                 # old bundles, read with `leading_sectors.lead_text`'s derived default).
                 "leading_state":   _lead["state"],
                 "leading_unread_funds": _lead["unread_funds"],
-                # S&P row actually read (a missing row left _sp_pct at 0.0).
-                "tone_available":  _sp_row is not None,
-                # When this read happened (ET): the Watchlist's Protect banner
-                # prints it as the source time. Additive; absent on old bundles.
-                "tone_read_at":    _now_et(),
             }
         except Exception:
-            _market_context = {"tone": "flat", "sp500_pct": 0.0, "nasdaq_pct": 0.0, "nasdaq_available": False, "leading_sectors": [], "leading_checked": False, "leading_state": "unread", "leading_unread_funds": [], "tone_available": False,
-                               # ToneExceptNoReadAt: the read time of this FAILED read, so the
-                               # tone_unread hold can merge the time clears; the failed
-                               # tone_available still reads as unread everywhere.
-                               "tone_read_at": _now_et()}
+            _lead_ctx = {"leading_sectors": [], "leading_checked": False, "leading_state": "unread",
+                         "leading_unread_funds": []}
+        _market_context = {**_tone_ctx, **_lead_ctx}
 
         # Auto-fetch composite scores for top scanner picks so Grow Today conviction
         # labels are accurate without requiring a manual Refresh Signals click.
@@ -10374,10 +10449,13 @@ if page == "🏠 Home":
             # _sector_bonus -- a known, separate, NOT-yet-fixed naming gap.
             # None (not []) when the sector-fund read failed: "couldn't check",
             # not "checked, nothing leading" (SectorRetsEmptyCached).
+            # Read from _market_context: a held / bear Brief's grow_today carries no
+            # leading_sectors key, so publishing from it read "checked, none leading" there.
             st.session_state["_leading_sectors_cache"] = (
                 sorted({
                     alias
-                    for ls in (_gt_today.get("leading_sectors") or [])
+                    for ls in ([] if _market_context.get("leading_sectors") is None
+                               else _market_context["leading_sectors"])
                     for alias in (ls.get("aliases") or [ls.get("sector", "")])
                 })
                 if _market_context.get("leading_checked", True) else None
@@ -29259,8 +29337,12 @@ elif page == "🌐 Macro":
             _trend_res = _cached_market_trend(market_trend.as_of_session(_now_et()).isoformat())
         _trend_w = None  # the 📡 tab below reuses this; stays None when the trend couldn't be read
         if _trend_res is None:
+            # IndexReadMissingSession C4: name the proven cause and the decision it carries.
+            _mac_cause = _trend_cause_text(_trend_res)
+            _mac_why = (_mac_cause if _mac_cause
+                        else "the index and sector-fund prices couldn't be loaded")
             st.info(
-                "ℹ️ Trend unavailable: the index and sector-fund prices couldn't be loaded. "
+                f"ℹ️ Trend unavailable: {_mac_why}, so new entries are held. "
                 "No reading is shown rather than a calm-looking one. It's checked again on your next page load after 5 minutes."
             )
         else:
@@ -34299,16 +34381,18 @@ elif page == "📋 Watchlist":
             # unavailable and the check HOLDS every new entry.
             _wl_live_pct = None
             _wl_live_at = None
+            _wl_live_cause = None
             try:
                 _wl_live = _cached_sp500_read()
                 _wl_live_pct = _wl_live["pct"]
                 _wl_live_at = _wl_live["read_at"]
-            except Exception:
+            except Exception as _wl_le:
                 _wl_live_pct = None
+                _wl_live_cause = getattr(_wl_le, "cause_text", None)   # IndexMoveGap
             _wl_tone_state = _entry_elig.resolve_tone_state(
                 _wl_home_mc, _wl_home_is_today, _wl_read_at,
                 _wl_live_pct, _wl_live_pct is not None,
-                now_et=_wl_now, live_read_at=_wl_live_at)
+                now_et=_wl_now, live_read_at=_wl_live_at, live_cause=_wl_live_cause)
     except Exception:
         _wl_tone_state = {"tone": None, "sp500_pct": None, "available": False,
                           "source": None, "as_of": None, "why": "live_failed",

@@ -404,7 +404,12 @@ class YFinanceProvider(DataProvider):
             from stock_analyzer import index_bar  # an import failure never breaks the read
         except Exception:
             index_bar = None
+        try:                                    # lazy (data imports the providers): the
+            from stock_analyzer import index_move  # one-session guard (IndexReadMissingSession)
+        except Exception:
+            index_move = None
         results = []
+        gapped: dict = {}                       # short -> missing sessions, for the raise below
         try:
             tickers = [t for t, _, _ in _INDICES]
             raw = _retry(
@@ -412,6 +417,8 @@ class YFinanceProvider(DataProvider):
                 period="2d", auto_adjust=True, progress=False, threads=True,
             )
             close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
+            _now = datetime.now(_ET)
+            _expected = index_bar.expected_session(_now) if index_bar else None
             for ticker, short, full in _INDICES:
                 try:
                     if ticker not in close.columns:
@@ -422,17 +429,26 @@ class YFinanceProvider(DataProvider):
                         # the circuit-breaker counters (M7).
                         continue
                     col = close[ticker].dropna()
-                    # A one-bar series has no previous close: omit the row rather
-                    # than make up a 0.0% move (a missing S&P row reads as
-                    # tone_available False, which holds new buys -- buy-check C4b).
-                    if len(col) < 2:
+                    # A day move is exactly ONE session: the last two valid bars must be
+                    # adjacent NYSE sessions (index_move.one_session_move). A one-bar series
+                    # or a pair with a session missing between them has no move: omit the row
+                    # rather than make up a 0.0% move or label a multi-day move as today's (a
+                    # missing S&P row reads as tone_available False, which holds new buys --
+                    # buy-check C4b). The same module failing to import fails the row closed.
+                    if index_move is None:
                         continue
-                    price  = float(col.iloc[-1])
-                    prev   = float(col.iloc[-2])
+                    mv = index_move.one_session_move(col.index, col.values, _expected,
+                                                     today=_now.date())
+                    if not mv["ok"]:
+                        gapped[short] = mv["missing"]
+                        continue
+                    price  = mv["price"]
+                    prev   = mv["prev"]
                     change = price - prev
                     change_pct = change / prev * 100 if prev else 0.0
-                    _bar = index_bar.bar_session(col.index[-1]) if index_bar else None
+                    _bar = mv["bar_session"]
                     _bar_iso = _bar.isoformat() if _bar is not None else None
+                    _prev_bar = mv["prev_session"]
                     results.append({
                         "short":      short,
                         "full":       full,
@@ -442,6 +458,8 @@ class YFinanceProvider(DataProvider):
                         "fetched_at": datetime.now(_ET).strftime("%H:%M ET"),
                         # ET session date of the last bar (IndexBarLag, measurement only)
                         "bar_session": _bar_iso,
+                        # ET session date of the bar the move is measured from (additive)
+                        "prev_bar_session": _prev_bar.isoformat() if _prev_bar is not None else None,
                     })
                 except Exception:
                     continue
@@ -458,6 +476,12 @@ class YFinanceProvider(DataProvider):
             _ah.record("yahoo_finance", "success")
         else:
             _ah.record("yahoo_finance", "empty")
+        # AFTER the try/except above (its own `except Exception` would swallow this raise and
+        # record "error"): no row at all and at least one index skipped for a gap raises the
+        # typed cause, a ProviderUnavailable, so the orchestrator and every consumer treat it
+        # exactly like any other failed index read.
+        if not results and gapped and index_move is not None:
+            raise index_move.IndexMoveGap(gapped)
         return results
 
     # ── Live prices (batch) ─────────────────────────────────────────────────

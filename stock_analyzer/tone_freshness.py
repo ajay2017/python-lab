@@ -148,18 +148,33 @@ def unread_detail(ts) -> str:
     clock = _clock(ts.get("home_read_at"))
     home = f"Home's read from {clock} ET" if clock else "Home's read"
     n = TONE_HOME_READ_MAX_AGE_MINUTES
+    # IndexReadMissingSession C4: the live read's own cause (additive `cause` key, a non-empty
+    # str only) turns "...read failed." into "...read failed: Yahoo has no S&P 500 close for
+    # Tue Dec 22." Home's own failure keeps its sentence (the cause is the live read's).
+    cause = ts.get("cause")
+    tail = f": {cause}." if isinstance(cause, str) and cause.strip() else "."
     if why == WHY_HOME_AGED:
-        return f"{home} is more than {n:g} minutes old and a fresh S&P 500 read failed."
+        return f"{home} is more than {n:g} minutes old and a fresh S&P 500 read failed{tail}"
     if why == WHY_HOME_OTHER_SESSION:
-        return f"{home} is from an earlier session and a fresh S&P 500 read failed."
+        return f"{home} is from an earlier session and a fresh S&P 500 read failed{tail}"
     if why == WHY_HOME_UNREADABLE:
-        return f"{home} has no readable time and a fresh S&P 500 read failed."
+        return f"{home} has no readable time and a fresh S&P 500 read failed{tail}"
     if why == WHY_HOME_FAILED:
         return ("🏠 Home's Brief couldn't read the S&P 500 this run, so its new "
                 "picks are held too.")
     if why == WHY_HOME_NOT_TODAY:
-        return "🏠 Home's Brief isn't built today and the S&P 500 read failed."
-    return "The S&P 500 read failed."
+        return f"🏠 Home's Brief isn't built today and the S&P 500 read failed{tail}"
+    return f"The S&P 500 read failed{tail}"
+
+
+def unread_cause(market_context) -> "str | None":
+    """The Brief's own cause for an unread market move (``tone_unread_cause``: a non-empty
+    str, e.g. "Yahoo has no S&P 500 close for Tue Dec 22"), else None. Never raises."""
+    try:
+        c = market_context.get("tone_unread_cause") if isinstance(market_context, dict) else None
+        return c.strip() if isinstance(c, str) and c.strip() else None
+    except Exception:
+        return None
 
 
 def session_phrase(ts) -> "str | None":
@@ -226,7 +241,7 @@ def tone_unread(market_context) -> bool:
     return False
 
 
-def _unread_hold(also=None) -> dict:
+def _unread_hold(also=None, cause=None) -> dict:
     """The `tone_unread` hold.  ``also`` is the time hold (`_not_today_hold`) that would
     ALSO hold the day (before the open, on a closed day, or after the close): its clears
     are merged ("once the S&P 500 read succeeds, and on Wed Dec 2 after the open") so the
@@ -239,6 +254,25 @@ def _unread_hold(also=None) -> dict:
             and also.get("phase") in _MERGED_PHASES and also.get("clears_when")):
         clears = f"{clears}, and {also['clears_when']}"
         extra = {"phase": also["phase"]}
+    if isinstance(cause, str) and cause.strip():
+        # IndexReadMissingSession C3: the cause is named and the banner states when the move
+        # is re-read (only when a time hold was merged), never that buys return (the trend
+        # hold may also bind, so "once the read succeeds" would over-promise). Only the
+        # banner and the additive `cause` key change; check / reason / clears_when don't.
+        cause = cause.strip()
+        banner = (f"⏸ New picks, ETF picks and adds are held: {cause}, so Grow "
+                  f"Today can't tell a flat day from a falling one.")
+        if extra:
+            banner += f" The market move is read again {also['clears_when']}."
+        return {
+            "check": CHECK_UNREAD,
+            "reason": reason,
+            "clears_when": clears,
+            "banner": banner,
+            "session": None,
+            "cause": cause,
+            **extra,
+        }
     return {
         "check": CHECK_UNREAD,
         "reason": reason,
@@ -367,7 +401,8 @@ def grow_entry_hold(market_context, today, now_et=None) -> "dict | None":
     """``None`` when Grow Today may call new entries, else a JSON-safe dict of
     strings ``{"check", "reason", "clears_when", "banner", "session"}`` (a
     ``tone_not_today`` hold, or an unread one that merged a time hold's clears, also
-    carries ``"phase"``).
+    carries ``"phase"``; an unread one whose context carries ``tone_unread_cause`` also
+    carries ``"cause"`` and a banner that names it).
 
     ``tone_unread``: the S&P 500 read failed (or is unusable): never a flat day.
     ``tone_not_today`` (owner U2, 2026-11-27): the read's price-move session is
@@ -383,7 +418,8 @@ def grow_entry_hold(market_context, today, now_et=None) -> "dict | None":
     try:
         today_d = today.date() if isinstance(today, datetime) else today
         if tone_unread(market_context):
-            return _unread_hold(also=_time_hold_for_unread(market_context, today_d, now_et))
+            return _unread_hold(also=_time_hold_for_unread(market_context, today_d, now_et),
+                                cause=unread_cause(market_context))
         if "tone_read_at" not in market_context:
             return None            # legacy context: no read time to judge
         return _not_today_hold(market_context["tone_read_at"].astimezone(_ET), today_d, now_et)
@@ -494,10 +530,13 @@ def tone_card_view(market_context, now_et, *, day_state=None) -> dict:
         date_text += f" · data as of {last_text}"
     base = {"is_stale": stale, "last_close_text": last_text, "date_text": date_text}
     if tone_unread(market_context):
+        _cause = unread_cause(market_context)
         return {**base, "tone_key": "unread", "card_tone": "unread",
                 "label": "⚠️ Market Move Not Read",
                 "sp_line": "S&P 500 — not read", "nq_line": None,
-                "note": ("Market move couldn't be read this run — new picks, ETF picks "
+                "note": (f"{_cause}, so new picks, ETF picks and adds are held."
+                         if _cause else
+                         "Market move couldn't be read this run — new picks, ETF picks "
                          "and adds are held until it can be.")}
     tone = ctx.get("tone", "flat")
     tone = tone if tone in ("bull", "bear") else "flat"

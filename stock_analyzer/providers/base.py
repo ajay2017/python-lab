@@ -31,7 +31,13 @@ Canonical return shapes (every provider must conform so consumers above
                                      "not configured")
     bundle(ticker, period) -> {"history": DataFrame, "info": dict, "news": list,
                                "earnings": str|None, "revisions": dict}
-    market_indices() -> [{"short","full","price","change","change_pct","fetched_at","bar_session"}, ...]
+    market_indices() -> [{"short","full","price","change","change_pct","fetched_at","bar_session",
+                          "prev_bar_session"}, ...]
+                                     a row's move is exactly ONE NYSE session (prev_bar_session
+                                     is the adjacent earlier session); an index whose last two
+                                     bars aren't adjacent is omitted, and when EVERY index was
+                                     omitted for a missing session it raises
+                                     index_move.IndexMoveGap (a ProviderUnavailable)
     risk_free_rate() -> float   (annualised decimal, e.g. 0.045)
 """
 

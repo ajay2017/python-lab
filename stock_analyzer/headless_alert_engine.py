@@ -1215,17 +1215,20 @@ def _read_market_context() -> dict:
 
 def _read_trend_state() -> dict:
     """ONE S&P 500 trend read for a run (entry-holds Batch A1): the shared network fetch
-    (`market_trend_fetch.fetch_or_none`) for the last completed session before now, run
-    through `trend_hold.state_from`. Its own try: a fetch that raises or returns None is
+    (`market_trend_fetch.fetch_read`, which never raises) for the last completed session before
+    now, run through `trend_hold.state_from`. Its own try: a fetch that raises or returns None is
     the `unknown` state (a `trend_unread` hold and a red lane), never a crash and never
-    a clear. The state's values are strings / None, so it rides in `diag` and the
-    entry context as is. Never raises."""
+    a clear. When the S&P 500 has no close ON the as-of session the state also carries the
+    display-only `cause_text` (IndexReadMissingSession C4; the failure line names it). The
+    state's values are strings / None, so it rides in `diag` and the entry context as is.
+    Never raises."""
     now = datetime.now(_ET)
     try:
-        result = market_trend_fetch.fetch_or_none(market_trend.as_of_session(now))
+        read = market_trend_fetch.fetch_read(market_trend.as_of_session(now))
+        result, cause = read["result"], read["cause"]
     except Exception:
-        result = None
-    return trend_hold.state_from(result, now)
+        result, cause = None, None
+    return trend_hold.state_from(result, now, cause=cause)
 
 
 def compute_morning_picks(today: date | None = None, scanner_results=None,

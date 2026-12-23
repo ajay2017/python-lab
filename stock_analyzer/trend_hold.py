@@ -84,9 +84,10 @@ def _close_text_of(as_of_iso) -> "str | None":
         return None
 
 
-def state_from(trend_result, now_et) -> dict:
+def state_from(trend_result, now_et, cause=None) -> dict:
     """``{"state", "as_of", "spx_label", "spx_reason", "rule_version", "label_text",
-    "close_text"}`` for the S&P 500 trend as of the last completed session before
+    "close_text"}`` (plus ``"cause_text"`` on an unknown state that has a matching cause)
+    for the S&P 500 trend as of the last completed session before
     ``now_et`` (``market_trend.as_of_session``: Sat / Sun / Mon -> Friday, Thanksgiving
     Thursday and Friday -> Wednesday; a tz-aware clock is read in ET first).
 
@@ -94,7 +95,28 @@ def state_from(trend_result, now_et) -> dict:
     live). A ``trend_result`` of None, one computed for another session, or one with no
     S&P 500 label is ``"unknown"``, never ``"clear"``. ``as_of`` is an ISO string (JSON
     safe); every value is a string or None. Never raises: a clock it can't read is an
-    unknown state with no as-of."""
+    unknown state with no as-of.
+
+    ``cause`` (IndexReadMissingSession C4: ``index_move.trend_cause``'s dict, from
+    ``market_trend_fetch.fetch_read``) is used ONLY when the state is unknown AND the cause
+    is about this as-of session: it adds the display-only key ``cause_text`` ("Yahoo has no
+    S&P 500 close for Tue Dec 22"). ``state``, ``reason`` strings, ``signature`` and every
+    persisted field are exactly what they are without it."""
+    out = _state_core(trend_result, now_et)
+    try:
+        if (out.get("state") == STATE_UNKNOWN and isinstance(cause, dict)
+                and cause.get("session") is not None
+                and cause["session"].isoformat() == out.get("as_of")):
+            from stock_analyzer import index_move           # lazy: pulls in the provider package
+            text = index_move.trend_cause_text(cause)
+            if text:
+                out["cause_text"] = text
+    except Exception:
+        pass
+    return out
+
+
+def _state_core(trend_result, now_et) -> dict:
     try:
         as_of = market_trend.as_of_session(now_et)
     except Exception:
@@ -148,6 +170,16 @@ def _unread_reason_long() -> str:
     return (f"{_UNREAD_REASON}, so the app can't tell whether it is {_HOLD_TEXT}")
 
 
+def _cause(ts) -> "str | None":
+    """The display-only cause of an UNKNOWN trend state (``cause_text``: "Yahoo has no
+    S&P 500 close for Tue Dec 22"), else None. Used only in banner / detail wording, never in
+    a reason, a clears-when or the signature (those can reach ledger rows)."""
+    if not isinstance(ts, dict) or _state_of(ts) != STATE_UNKNOWN:
+        return None
+    c = ts.get("cause_text")
+    return c.strip() if isinstance(c, str) and c.strip() else None
+
+
 # ── per-name hold (the shared entry check) ───────────────────────────────────
 
 def entry_hold(trend_state) -> "dict | None":
@@ -161,9 +193,12 @@ def entry_hold(trend_state) -> "dict | None":
                 "reason": _hold_reason(trend_state), "clears_when": _CLEARS_HOLD,
                 "gate_value": None, "gate_threshold": None}
     if st == STATE_UNKNOWN:
-        return {"kind": "hold", "check": CHECK_UNREAD, "gate_id": None,
-                "reason": _unread_reason_long(), "clears_when": _CLEARS_UNREAD,
-                "gate_value": None, "gate_threshold": None}
+        out = {"kind": "hold", "check": CHECK_UNREAD, "gate_id": None,
+               "reason": _unread_reason_long(), "clears_when": _CLEARS_UNREAD,
+               "gate_value": None, "gate_threshold": None}
+        if _cause(trend_state):
+            out["cause"] = _cause(trend_state)      # additive, display only
+        return out
     return None
 
 
@@ -173,7 +208,8 @@ def source_line(trend_state) -> "str | None":
     if st is None:
         return None
     if st == STATE_UNKNOWN:
-        return "The S&P 500 trend couldn't be read."
+        c = _cause(trend_state)
+        return f"The S&P 500 trend couldn't be read: {c}." if c else "The S&P 500 trend couldn't be read."
     return f"S&P 500 trend read as of the {_close(trend_state)} ({_label(trend_state)})."
 
 
@@ -196,6 +232,18 @@ def grow_hold(trend_state) -> "dict | None":
             "session": None,
         }
     if st == STATE_UNKNOWN:
+        c = _cause(trend_state)
+        if c:
+            # IndexReadMissingSession C4: the cause is named and no return is promised (the
+            # S&P 500 close for the as-of session is the same all day). `cause` is additive.
+            return {
+                "check": CHECK_UNREAD, "reason": _UNREAD_REASON, "clears_when": _CLEARS_UNREAD,
+                "banner": (f"⏸ New picks, ETF picks and adds are held: {c}, so the "
+                           f"S&P 500 trend couldn't be read and Grow Today can't tell "
+                           f"whether it is {_HOLD_TEXT}."),
+                "session": None,
+                "cause": c,
+            }
         return {
             "check": CHECK_UNREAD, "reason": _UNREAD_REASON, "clears_when": _CLEARS_UNREAD,
             "banner": (f"⏸ New picks, ETF picks and adds are held: {_UNREAD_REASON}, so "
@@ -225,6 +273,10 @@ def also_clause(trend_state, after_close: bool = False) -> "str | None":
                 f"(as of {_close(trend_state)}), so new entries stay held after this "
                 f"clears, until an S&P 500 close reads {_CLEAR_TEXT}.")
     if st == STATE_UNKNOWN:
+        c = _cause(trend_state)
+        if c:
+            return (f"Also held: the S&P 500 trend couldn't be read ({c}), so new "
+                    "entries stay held.")
         return ("Also held: the S&P 500 trend couldn't be read, so new entries stay "
                 "held until it can be.")
     return None
@@ -540,6 +592,20 @@ def _unknown(v) -> bool:
     return v == STATE_UNKNOWN
 
 
+def _failure_cause(payload, entry_run) -> "str | None":
+    """The cause text of the unknown trend state a cron run carries (display only)."""
+    try:
+        diag = payload.get("diag") if isinstance(payload, dict) else None
+        for v in ((diag.get("trend_hold") if isinstance(diag, dict) else None),
+                  (entry_run.get("trend_state") if isinstance(entry_run, dict) else None)):
+            c = _cause(v)
+            if c:
+                return c
+    except Exception:
+        pass
+    return None
+
+
 def failure_line(payload=None, entry_run=None) -> "str | None":
     """The cron failure line when this run's S&P 500 trend was unreadable, else None.
 
@@ -552,8 +618,10 @@ def failure_line(payload=None, entry_run=None) -> "str | None":
         if not unread and isinstance(entry_run, dict):
             unread = _unknown(entry_run.get("trend_state"))
         if unread:
-            return ("trend_unread: the S&P 500 trend couldn't be read — no buy-list, "
-                    "intraday pick or Watchlist Enter Now this run")
+            c = _failure_cause(payload, entry_run)
+            return ("trend_unread: the S&P 500 trend couldn't be read"
+                    + (f" ({c})" if c else "")
+                    + " — no buy-list, intraday pick or Watchlist Enter Now this run")
         return None
     except Exception:
         return None
@@ -580,6 +648,13 @@ def banner(trend_state, held_names, after_close: bool = False) -> "dict | None":
                      f"(as of {_close(trend_state)})",
             "body": (f"New entries are held while the S&P 500's trend label is "
                      f"{_HOLD_TEXT}{why}. {lead}{late}Clears {_CLEARS_HOLD}."),
+        }
+    c = _cause(trend_state)
+    if c:
+        return {
+            "title": "Market trend couldn't be read — new entries held",
+            "body": (f"{lead}{c}, so the app can't tell whether the S&P 500's trend label is "
+                     f"{_HOLD_TEXT} and holds new entries rather than assume it isn't."),
         }
     return {
         "title": "Market trend couldn't be read — new entries held",
