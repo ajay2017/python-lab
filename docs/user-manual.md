@@ -158,7 +158,7 @@ Check leverage before and after. If the email and Home disagree on an add or a s
 
 ### Group: PORTFOLIO
 
-**🥧 Portfolio Overview** — *Composition & rebalancing.* Tabs: 📊 Overview (sector pie, P&L bar, Composition Sankey F-06a) | ⚖️ Rebalancing (target weights, trim/add, F-13) | 💰 Tax (per-lot analysis + HARVEST, F-16/F-186) | 📈 Performance (attribution, F-10) | 📈 Analytics (Relative Strength F-171, 🔥 Sector Heatmap = a pointer to 🌐 Macro's trend table since 2026-11-22 (F-172 retired → F-319), Rankings F-173, Portfolio vs S&P 500 real-sector tilt F-223).
+**🥧 Portfolio Overview** — *Composition & rebalancing.* Tabs: 📊 Overview (sector pie, P&L bar, Composition Sankey F-06a) | ⚖️ Rebalancing (target weights and drift, F-13; since 2026-12-22, F-371, it sizes no sale: each name over target, above the 18% trigger or sold by 🏠 Act Today states Act Today's decision, and adds are Grow Today's call) | 💰 Tax (per-lot analysis + HARVEST, F-16/F-186) | 📈 Performance (attribution, F-10) | 📈 Analytics (Relative Strength F-171, 🔥 Sector Heatmap = a pointer to 🌐 Macro's trend table since 2026-11-22 (F-172 retired → F-319), Rankings F-173, Portfolio vs S&P 500 real-sector tilt F-223).
 
 **🏆 Health** (F-182) — *Portfolio Construction Health Score.* A single graded read on how well-built the book is (diversification, sizing, concentration). Diversification is left unscored when the holdings share too few trading days for the correlation to be trusted; the grade then averages the dimensions that were scored and says which one is missing and why.
 

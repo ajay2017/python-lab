@@ -1,6 +1,8 @@
 # TuneupSellNotDecided: Tune-up never sells (lane A step A4)
 
-**Status:** 2026-12-22 (night): **C3a-ii SHIPPED** (`0690b3d2`, F-369; Opus FIX-FIRST (3) then SHIP): 📡 Signals relays Act Today's decision and sizes no sale; next C3a-iii (⚖️ Rebalancer). New rows PlaybookCeilingTrimOutsideAct (M), SingleNameWatchCloseGap, SignalsChecklistNudges, BetaHeldBesideOtherSale (L).
+**Status:** 2026-12-22 (late night): **C3a-iii SHIPPED** (`48bcd1e2`, F-371; Opus SHIP, follow-ups confirmed SHIP): the ⚖️ Rebalancer relays Act Today's decision on every row over target, above the 18% trigger or sold by Act Today, and sizes no sale. C3 complete. C5 dead code added: `held_trim_owner.rebalancer_trim_disposition` (test callers only) and the `act_sell_mention.unverified_caption("rebalancer")` branch / `_REBALANCER_CAPTION` (plus its pins in tests/test_act_sell_mention.py and the last line of test_act_sell_mention_wiring.test_a_day_old_memo_relays_no_rebalancer_decision). New rows G09DriftHoldNoTrim, RebalancerReduceBannerRawKeys (M), SingleNameCoverMasksMissingConcTrim, RebalancerTrimLabels, RebalancerAddSideLiterals (L).
+
+2026-12-22 (night): **C3a-ii SHIPPED** (`0690b3d2`, F-369; Opus FIX-FIRST (3) then SHIP): 📡 Signals relays Act Today's decision and sizes no sale; next C3a-iii (⚖️ Rebalancer). New rows PlaybookCeilingTrimOutsideAct (M), SingleNameWatchCloseGap, SignalsChecklistNudges, BetaHeldBesideOtherSale (L).
 
 2026-12-22 (late night): **C3a-i SHIPPED** (`547348c8`, F-368; Opus FIX-FIRST then SHIP; lane B's FixedPct C2 push carried it). The single-name card now states a decision; 📡 Signals (C3a-ii, next) and ⚖️ Rebalancer (C3a-iii) still size their own sale. New M row ConcTrimSkippedUnderDemotedBreach.
 
