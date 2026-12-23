@@ -581,7 +581,8 @@ def test_trades_after_keeps_its_two_tuple_contract_and_excludes_unknown_rows():
     assert dbud.trades_after(df, DAY, "garbage") is None
     split = dbud.trades_after_split(df, DAY, SYNC_UTC)
     assert split == {"buy": 750.0, "sell": 20.0, "unknown_buy": 750.0,
-                     "unknown_sell": 0.0, "unknown_tickers": ["MRVL"]}
+                     "unknown_sell": 0.0, "unknown_tickers": ["MRVL"],
+                     "sell_by_ticker": {"S": 20.0}}
 
 
 def test_budget_weekend_visit_friday_blank_row_after_a_saturday_cash_record_is_before():
@@ -643,8 +644,10 @@ def test_lag_text_says_nothing_without_a_real_uncertainty(cache):
 
 
 def _inputs():
-    return {"gross_book": 20000.0, "net_capital": 8000.0, "basis_state": "levered",
-            "cash_balance": -12000.0, "cash_as_of": SYNC_UTC}
+    # gross 15,000 (not 20,000): the basis is 7,250 after the lag, and a gross of 20,000 is 2.76x,
+    # which the 2.25x leverage limit now calls (state "called"); 15,000 is 2.07x, sized.
+    return {"gross_book": 15000.0, "net_capital": 8000.0, "basis_state": "levered",
+            "cash_balance": -7000.0, "cash_as_of": SYNC_UTC}
 
 
 _BRIEF = {"act_today": [], "review_list": [],

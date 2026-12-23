@@ -10,7 +10,7 @@ from stock_analyzer import budget_view as bv
 from stock_analyzer import daily_budget
 from stock_analyzer import entry_day_view
 from stock_analyzer import hold_reasons as hr
-from stock_analyzer import leverage_stopgap
+from stock_analyzer import leverage_limits
 from stock_analyzer.constants import BUDGET_PARTIAL_MIN_FRACTION
 
 pytestmark = pytest.mark.fast
@@ -100,8 +100,8 @@ def test_scorecard_cell_reads_the_floor_and_old_branches_still_win():
         ex, True, exhausted_by="remainder_floor") == \
         f"— (no size today: {daily_budget.CALLED_REASON})"
     assert entry_day_view.scorecard_no_size_text(
-        ex, True, leverage_stopgap.CALLED_BY, "remainder_floor") == \
-        f"— (no size today: {hr.leverage_unsized_why()})"
+        ex, True, leverage_limits.CALLED_BY, "remainder_floor") == \
+        f"— (not buying today: {hr.leverage_unsized_why()})"
     # the floor never leaks onto another status
     assert entry_day_view.scorecard_no_size_text(
         daily_budget.BUDGET_UNKNOWN, False, exhausted_by="remainder_floor") == \

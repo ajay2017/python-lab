@@ -330,9 +330,10 @@ _GATE_MODULES = [
     "stock_analyzer.session_phase",
     # round (b) C2 (2026-12-01): the statement layer over Grow Today's sizes
     "stock_analyzer.entry_day_view",
-    # entry-holds Batch A2 (2026-12-01): the 3.0x leverage stopgap (decision-bearing, pure)
-    "stock_analyzer.leverage_stopgap",
-    # batch 1d (2026-12-20): the stopgap's decision stated in words (decision-bearing, pure)
+    # LeverageLimits B-core (2026-12-23): the account-leverage limit (decision-bearing, pure);
+    # replaced the entry-holds A2 3.0x stopgap module
+    "stock_analyzer.leverage_limits",
+    # batch 1d (2026-12-20): the leverage limit's decision stated in words (decision-bearing, pure)
     "stock_analyzer.leverage_decision_text",
 ]
 

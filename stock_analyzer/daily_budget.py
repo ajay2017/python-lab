@@ -33,6 +33,12 @@ An allocation dict may carry `released_at` (BuyWindowSplit 1b: truthy = the owne
 tapped "Not buying today"): a released allocation consumes no room and its ticker
 gets no size today (status budget_exhausted, `exhausted_by` "released").
 Logged buys: {ticker: dollars} from `buys_on_et_day`.
+Leverage room (LeverageLimits B-core): an ok basis from `effective_capital.reconciled_basis`
+carries `leverage_room` (`LEVERAGE_LIMIT_X` x basis - gross, `leverage_limits.apply`);
+`allocate` sizes each candidate from the SMALLER of that and the day budget's `left`.
+The day budget is a FLOW (a logged buy is charged through `used_logged`); the leverage
+room is a STOCK (a logged buy is already in the gross, so it is never subtracted again;
+only emailed-unlogged allocations and the caller's `committed` are).
 """
 from __future__ import annotations
 
@@ -45,7 +51,7 @@ from stock_analyzer.constants import (
     BUDGET_PARTIAL_MIN_FRACTION,
     DAILY_NEW_POSITION_BUDGET_PCT,
 )
-from stock_analyzer import leverage_stopgap, sync_timing
+from stock_analyzer import leverage_limits, sync_timing
 from stock_analyzer.sold_today import _et_trade_dates
 
 # Stamped on every budget-processed sizing (version 4 = adds the daily budget;
@@ -59,7 +65,9 @@ from stock_analyzer.sold_today import _et_trade_dates
 # Version 7 (BuyWindowSplit 1a, 2026-12-03): a budget-cut size under BUDGET_PARTIAL_MIN_FRACTION
 # of its F-255 size is no size, and its room passes to the next candidate, so a stored
 # rec_shares can be None where v6 stored a sliver and a later name can be larger.
-BUDGET_SIZING_VERSION = 7
+# Version 8 (LeverageLimits B-core): every size also fits under LEVERAGE_LIMIT_X x basis - gross;
+# a stored rec_shares can be smaller or None where v7 sized it.
+BUDGET_SIZING_VERSION = 8
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"
@@ -70,6 +78,14 @@ BUDGET_UNKNOWN = "budget_unknown"
 EXHAUSTED_BY_FLOOR = "remainder_floor"
 # `exhausted_by` value on a budget_exhausted entry the owner released (1b).
 EXHAUSTED_BY_RELEASED = "released"
+# `exhausted_by` values on a budget_exhausted entry the LEVERAGE room left no size for: under one
+# share (`leverage_room`), or a sliver under BUDGET_PARTIAL_MIN_FRACTION of its F-255 size
+# (`leverage_floor`, spends nothing). `cut_by` "leverage" marks a budget_partial the room cut.
+EXHAUSTED_BY_LEVERAGE = "leverage_room"
+EXHAUSTED_BY_LEVERAGE_FLOOR = "leverage_floor"
+CUT_BY_LEVERAGE = "leverage"
+# Which room binds a tie: the first wins (group room, cluster-weight-b-c.md C5, goes after "leverage").
+_ROOM_TIE_ORDER = ("leverage", "day")
 PASSTHROUGH = "passthrough"
 
 CALLED_REASON = "net capital is at or below zero"
@@ -142,7 +158,7 @@ def buys_on_et_day(trades_df, day) -> "dict[str, float] | None":
     return out
 
 
-def trades_after_split(trades_df, day, after_ts) -> "dict | None":
+def trades_after_split(trades_df, day, after_ts, *, skip_tickers=()) -> "dict | None":
     """Every BUY/SELL logged after `after_ts`, split by how sure we are
     (RecTime C3, `docs/plans/fill-time-typed.md`); None = can't read.
 
@@ -151,10 +167,13 @@ def trades_after_split(trades_df, day, after_ts) -> "dict | None":
     record's own day: the record may already include it). A row certainly at or
     before the record is in neither. Returns
     {"buy", "sell"}                 $ of the CERTAIN-after BUYs / SELLs,
+    {"sell_by_ticker"}              {TICKER: $} of the CERTAIN-after SELLs (sums to "sell"),
     {"unknown_buy", "unknown_sell"} $ of the UNKNOWN BUYs / SELLs,
     {"unknown_tickers"}             sorted tickers of the UNKNOWN rows.
     Same unreadable rules as before: a BUY/SELL with no readable time, or a
-    certain / unknown row that can't be valued, makes the whole answer None."""
+    certain / unknown row that can't be valued, makes the whole answer None.
+    `skip_tickers`: rows of these (upper-case) tickers are dropped after the log is read
+    (`effective_capital.broker_post_sync`); the default changes nothing."""
     try:
         cut = pd.to_datetime(after_ts, utc=True)
     except Exception:
@@ -165,14 +184,19 @@ def trades_after_split(trades_df, day, after_ts) -> "dict | None":
         trades_df, lambda d, ts, c: c in (sync_timing.AFTER, sync_timing.UNKNOWN), cut)
     if rows is None:
         return None
+    skip = {str(t).strip().upper() for t in (skip_tickers or ())}
+    if skip:
+        rows = [r for r in rows if r[0] not in skip]
     buy = sell = u_buy = u_sell = 0.0
     u_tickers: set = set()
+    sell_by_tk: dict = {}
     for tk, act, usd, _, code in rows:
         if code == sync_timing.AFTER:
             if act == "BUY":
                 buy += usd
             else:
                 sell += usd
+                sell_by_tk[tk] = sell_by_tk.get(tk, 0.0) + usd
         else:
             u_tickers.add(tk)
             if act == "BUY":
@@ -180,7 +204,8 @@ def trades_after_split(trades_df, day, after_ts) -> "dict | None":
             else:
                 u_sell += usd
     return {"buy": buy, "sell": sell, "unknown_buy": u_buy,
-            "unknown_sell": u_sell, "unknown_tickers": sorted(u_tickers)}
+            "unknown_sell": u_sell, "unknown_tickers": sorted(u_tickers),
+            "sell_by_ticker": sell_by_tk}
 
 
 def trades_after(trades_df, day, after_ts) -> "tuple[float, float] | None":
@@ -276,14 +301,19 @@ def _is_marker(sizing) -> bool:
     return not isinstance(sizing, dict) or "shares" not in sizing
 
 
-def allocate(basis_result, logged, allocations, candidates) -> dict:
-    """Size `candidates` against what is left of today's budget. See module
-    docstring for input shapes. Returns
+def allocate(basis_result, logged, allocations, candidates, *, committed=0.0) -> dict:
+    """Size `candidates` against what is left of today's budget AND the room under the
+    leverage limit (the smaller binds; a tie names leverage). See module docstring for
+    input shapes. `committed` (default 0.0, a finite number >= 0 or the state is unknown)
+    is dollars already sized this run but in neither `logged` nor `allocations` (the cron's
+    pass 2 charges pass 1's size here); it reduces the leverage room only, because the day
+    budget sees it through `logged`. An ok `basis_result` must carry `leverage_room` (it
+    came through `effective_capital.reconciled_basis`) or the state is unknown. Returns
     {"state", "budget", "used_logged", "used_allocated", "used_list", "left",
-     "pct_used", "per_ticker": {ticker: {"status", "shares", "dollars",
-     "uncapped_shares", "reason"}}}.
+     "leverage_room", "leverage_left", "pct_used", "per_ticker": {ticker: {"status",
+     "shares", "dollars", "uncapped_shares", "reason"}}}; `left` stays the DAY budget's.
     `state`: "ok" | "unknown" | "called". A "called" state names its cause in
-    `called_by` ("leverage" = the 3.0x stopgap, `leverage_stopgap`; None = net
+    `called_by` ("leverage" = at or above `LEVERAGE_LIMIT_X`, `leverage_limits`; None = net
     capital at or below zero); each per_ticker entry of a called state copies it.
     An allocation carrying a truthy `released_at` (the owner's "Not buying today")
     consumes nothing, and a candidate with one is budget_exhausted with
@@ -312,6 +342,11 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
         state, reason = "unknown", "today's emailed sizes couldn't be read"
     elif state == "ok" and not (_num(br.get("basis")) and _num(br.get("basis")) > 0):
         state, reason = "unknown", "net capital couldn't be determined"
+    elif state == "ok" and not (_num(committed) is not None and _num(committed) >= 0):
+        state, reason = "unknown", "a required input was unavailable"
+    elif state == "ok" and _num(br.get("leverage_room")) is None:
+        # fails closed: a basis that never passed `reconciled_basis` sizes nothing
+        state, reason = "unknown", leverage_limits.UNMEASURED_REASON
     elif state == "ok" and any(
             not isinstance(v, dict) or not (_num(v.get("dollars")) or 0) > 0
             for v in allocations.values()):
@@ -341,11 +376,14 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
             elif state == "called":
                 per[tk] = _entry(BUDGET_EXHAUSTED, why=reason or CALLED_REASON,
                                  called_by=called_by)
+                if br.get("leverage_max") is not None:
+                    per[tk]["leverage_max"] = br.get("leverage_max")
             else:
                 per[tk] = _entry(BUDGET_UNKNOWN, why=reason)
         out = {"state": state, "budget": 0.0 if state == "called" else None,
                "used_logged": 0.0, "used_allocated": 0.0, "used_list": 0.0,
                "left": 0.0 if state == "called" else None, "pct_used": None,
+               "leverage_left": 0.0 if state == "called" else None,
                "reason": reason, "per_ticker": per}
         if called_by is not None:
             out["called_by"] = called_by
@@ -364,6 +402,12 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
                      for k, v in alloc_n.items()
                      if k not in logged_n and k not in released)
     left = max(0.0, budget - used_logged - used_alloc)
+    # The leverage room is a STOCK: a logged buy is already in the gross (never subtracted
+    # here); `used_alloc` is the set the day budget charges (unlogged, unreleased allocations
+    # plus `plan_downstream`'s pseudo-allocations); `committed` is the caller's flow side.
+    lev_room = float(br["leverage_room"])
+    lim = br.get("leverage_max")
+    lev_left = max(0.0, lev_room - used_alloc - float(committed))
     used_list = 0.0
 
     for c in cands:
@@ -399,30 +443,43 @@ def allocate(basis_result, logged, allocations, candidates) -> dict:
                 per[tk] = _entry(BUDGET_RESERVED, sh, round(sh * price, 2), f255_sh)
             continue
         f255_usd = f255_sh * price  # ONE dollar figure for check and charge
-        if f255_usd <= left + 1e-9:
+        rooms = {"leverage": lev_left, "day": left}
+        room = min(rooms.values())
+        # Which room binds (a tie names the first of _ROOM_TIE_ORDER: leverage).
+        binding = min(_ROOM_TIE_ORDER, key=lambda k: (rooms[k], _ROOM_TIE_ORDER.index(k)))
+        if f255_usd <= room + 1e-9:
             sh = f255_sh
         else:
-            # min() is a free safeguard: floor(left/price) < f255_sh here.
-            sh = min(f255_sh, int(math.floor(left / price + 1e-9)))
+            # min() is a free safeguard: floor(room/price) < f255_sh here.
+            sh = min(f255_sh, int(math.floor(room / price + 1e-9)))
         if sh < 1:
             per[tk] = _entry(BUDGET_EXHAUSTED)
+            if binding == "leverage":
+                per[tk].update(exhausted_by=EXHAUSTED_BY_LEVERAGE, leverage_max=lim)
             continue
         if sh < f255_sh and sh + 1e-9 < BUDGET_PARTIAL_MIN_FRACTION * f255_sh:
             # Remainder floor (BuyWindowSplit 1a): too small a sliver to offer.
             # Spends nothing, so the room stays in `left` for the next candidate.
             per[tk] = _entry(BUDGET_EXHAUSTED, uncapped=f255_sh)
-            per[tk]["exhausted_by"] = EXHAUSTED_BY_FLOOR
+            per[tk]["exhausted_by"] = (EXHAUSTED_BY_LEVERAGE_FLOOR if binding == "leverage"
+                                       else EXHAUSTED_BY_FLOOR)
             per[tk]["floor_shares"] = sh
+            if binding == "leverage":
+                per[tk]["leverage_max"] = lim
             continue
         spent = sh * price
         left = max(0.0, left - spent)
+        lev_left = max(0.0, lev_left - spent)
         used_list += spent
         per[tk] = _entry(SIZED if sh == f255_sh else BUDGET_PARTIAL,
                          sh, round(spent, 2), f255_sh)
+        if sh < f255_sh and binding == "leverage":
+            per[tk].update(cut_by=CUT_BY_LEVERAGE, leverage_max=lim)
 
     pct_used = (used_logged + used_alloc + used_list) / basis * 100.0
     return {"state": "ok", "budget": budget, "used_logged": used_logged,
             "used_allocated": used_alloc, "used_list": used_list, "left": left,
+            "leverage_room": lev_room, "leverage_left": lev_left,
             "pct_used": pct_used, "per_ticker": per,
             "over_budget": used_logged + used_alloc > budget + 1e-9}
 
@@ -438,10 +495,13 @@ def apply_to_sizing(sizing, entry) -> dict:
     """New sizing dict reflecting an `allocate` per_ticker entry (input never
     mutated). Existing no-size marker convention: exhausted/unknown carry NO
     `shares` key; partial carries budget_capped + budget_uncapped_shares
-    (mirroring ceiling_capped). A budget_exhausted entry the leverage stopgap
-    called (`called_by` "leverage") also carries `budget_leverage_held` and the
-    entry's reason as `budget_reason`, so every wording site can say leverage
-    (entry-holds A2); `budget_exhausted` stays set so no consumer re-branches.
+    (mirroring ceiling_capped). A budget_exhausted entry held by the leverage limit
+    (`called_by` "leverage", or `exhausted_by` "leverage_room" / "leverage_floor") also
+    carries `budget_leverage_held`, `budget_leverage_by` ("limit" / "room" / "floor"),
+    `budget_leverage_max` and the entry's reason as `budget_reason` (the floor kind also
+    `budget_floor_shares` / `budget_full_shares`), so every wording site can say leverage;
+    `budget_exhausted` stays set so no consumer re-branches. A partial the leverage room
+    cut (`cut_by` "leverage") also carries `budget_leverage_capped` and `budget_leverage_max`.
     A budget_exhausted entry cut by the remainder floor (`exhausted_by`
     "remainder_floor") likewise carries `budget_floor_held`, `budget_floor_shares`
     (what the room would have bought) and `budget_full_shares` (its F-255 size).
@@ -456,11 +516,19 @@ def apply_to_sizing(sizing, entry) -> dict:
     if status in (BUDGET_EXHAUSTED, BUDGET_UNKNOWN):
         out = {k: v for k, v in base.items() if k not in _SIZE_KEYS}
         out[status] = True
+        kind = ("limit" if entry.get("called_by") == leverage_limits.CALLED_BY else
+                "room" if entry.get("exhausted_by") == EXHAUSTED_BY_LEVERAGE else
+                "floor" if entry.get("exhausted_by") == EXHAUSTED_BY_LEVERAGE_FLOOR else None)
         if status == BUDGET_UNKNOWN:
             out["budget_reason"] = entry.get("reason")
-        elif entry.get("called_by") == leverage_stopgap.CALLED_BY:
+        elif kind:
             out["budget_leverage_held"] = True
+            out["budget_leverage_by"] = kind
+            out["budget_leverage_max"] = entry.get("leverage_max")
             out["budget_reason"] = entry.get("reason")
+            if kind == "floor":
+                out["budget_floor_shares"] = entry.get("floor_shares")
+                out["budget_full_shares"] = entry.get("uncapped_shares")
         elif entry.get("exhausted_by") == EXHAUSTED_BY_FLOOR:
             out["budget_floor_held"] = True
             out["budget_floor_shares"] = entry.get("floor_shares")
@@ -503,6 +571,9 @@ def apply_to_sizing(sizing, entry) -> dict:
     if status == BUDGET_PARTIAL:
         out["budget_capped"] = True
         out["budget_uncapped_shares"] = entry.get("uncapped_shares", old)
+        if entry.get("cut_by") == CUT_BY_LEVERAGE:
+            out["budget_leverage_capped"] = True
+            out["budget_leverage_max"] = entry.get("leverage_max")
     elif status == BUDGET_RESERVED:
         out["budget_reserved"] = True
     return out

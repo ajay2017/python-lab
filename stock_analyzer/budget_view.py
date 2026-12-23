@@ -44,7 +44,7 @@ import pandas as pd
 
 from stock_analyzer import (
     act_today_view, broker_frame, budget_room, daily_budget, effective_capital,
-    hold_reasons, leverage_stopgap,
+    hold_reasons, leverage_limits,
 )
 from stock_analyzer.constants import (
     DAILY_NEW_POSITION_BUDGET_PCT,
@@ -78,6 +78,7 @@ def rec_budget_state(sz) -> "str | None":
     for flag, code in (("budget_unknown", hold_reasons.BUDGET_UNKNOWN),
                        ("budget_leverage_held", hold_reasons.BUDGET_LEVERAGE_HELD),
                        ("budget_exhausted", hold_reasons.BUDGET_EXHAUSTED),
+                       ("budget_leverage_capped", hold_reasons.BUDGET_LEVERAGE_CAPPED),
                        ("budget_capped", hold_reasons.BUDGET_PARTIAL),
                        ("budget_reserved", hold_reasons.BUDGET_RESERVED)):
         if sz.get(flag):
@@ -228,6 +229,7 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> di
             "used_allocated": res.get("used_allocated"),
             "used_list": res.get("used_list"),
             "left": res.get("left"),
+            "leverage_left": res.get("leverage_left"),
             "pct_used": res.get("pct_used"),
             "over_budget": bool(res.get("over_budget")),
             "over_line_pct": _over_line_pct(res, basis),
@@ -268,8 +270,10 @@ def card_note(sz, kind, called=False) -> "str | None":
     left it alone. `kind` is "pick" (a new-position card: an exhausted pick
     reads "One of today's picks -- not sized...") or "add" (an add-to-winner:
     plain "Not sized..."); `called` is the cache's margin-called state. A sizing the
-    3.0x leverage stopgap held (`budget_leverage_held`) reads as leverage whatever
-    `called` says (entry-holds A2). A sizing the remainder floor cut
+    leverage limit held (`budget_leverage_held`: at the limit, or the room under it buys
+    no size) reads as leverage whatever `called` says; one the leverage room cut
+    (`budget_leverage_capped`) reads "Sized from the room left under your X× leverage
+    limit — n of m shares". A sizing the remainder floor cut
     (`budget_floor_held`, BuyWindowSplit 1a) reads "buys only n of its m shares". A
     sizing the owner released (`budget_released`, BuyWindowSplit 1b) reads "You marked
     this 'Not buying today' at 10:12 AM." whatever `kind` says."""
@@ -277,7 +281,10 @@ def card_note(sz, kind, called=False) -> "str | None":
         return None
     if sz.get("budget_leverage_held"):
         return hold_reasons.budget_note(
-            hold_reasons.BUDGET_LEVERAGE_HELD, {"why": sz.get("budget_reason")})
+            hold_reasons.BUDGET_LEVERAGE_HELD,
+            {"why": sz.get("budget_reason"), "kind": sz.get("budget_leverage_by"),
+             "limit": sz.get("budget_leverage_max"), "n": sz.get("budget_floor_shares"),
+             "m": sz.get("budget_full_shares")})
     if sz.get("budget_unknown"):
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_UNKNOWN, {"why": sz.get("budget_reason")})
@@ -295,6 +302,11 @@ def card_note(sz, kind, called=False) -> "str | None":
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_EXHAUSTED,
             {"is_pick": kind == "pick", "called": bool(called)})
+    if sz.get("budget_capped") and sz.get("budget_leverage_capped"):
+        return hold_reasons.budget_note(
+            hold_reasons.BUDGET_LEVERAGE_CAPPED,
+            {"n": sz.get("shares"), "m": sz.get("budget_uncapped_shares"),
+             "limit": sz.get("budget_leverage_max")})
     if sz.get("budget_capped"):
         return hold_reasons.budget_note(
             hold_reasons.BUDGET_PARTIAL,
@@ -305,13 +317,13 @@ def card_note(sz, kind, called=False) -> "str | None":
 
 
 def leverage_banner(cache) -> "str | None":
-    """The "⛔ New-position sizes held: account leverage is ..." banner when the 3.0x
-    leverage stopgap holds today's sizes (`cache` = the Home budget cache or a
+    """The "⛔ Not buying today: account leverage is ..." banner when the leverage
+    limit holds today's sizes (`cache` = the Home budget cache or a
     `plan_downstream` summary, both carrying `called_by` / `leverage` /
     `leverage_max` / `basis_source`); None for anything else (a clear book, a net
     capital at or below zero, an unknown or missing cache). No dollar amounts."""
     if (not isinstance(cache, dict) or cache.get("state") != "called"
-            or cache.get("called_by") != leverage_stopgap.CALLED_BY):
+            or cache.get("called_by") != leverage_limits.CALLED_BY):
         return None
     return hold_reasons.leverage_banner_text(
         cache.get("leverage"), cache.get("basis_source"), cache.get("leverage_max"))
@@ -328,6 +340,10 @@ def status_line_text(cache, mask=False, list_label="this list") -> "str | None":
         cache.get("pct_used"), cache.get("used_logged"),
         cache.get("used_allocated"), cache.get("used_list"), cache.get("left"),
         list_label=list_label)
+    # LeverageLimits B: leverage against the limit and the room under it (masked with the
+    # rest; a missing figure says nothing).
+    line += hold_reasons.leverage_status_suffix(
+        cache.get("leverage"), cache.get("leverage_max"), cache.get("leverage_left"))
     # U7 C3: the Robinhood check's disclosure rides the status line, masked with
     # it (a missing `broker_rec` says nothing).
     line += broker_frame.disclosure_text(
@@ -405,9 +421,10 @@ _ACT_RISK_PREFIX = "⚠️ Resolve Act Today risk alerts before acting. "
 
 def _unsized_why(sz, called=False) -> str:
     if isinstance(sz, dict):
-        # entry-holds A2: a leverage hold is never "net capital is at or below zero".
+        # A leverage hold is never "net capital is at or below zero" (nor "budget used up").
         if sz.get("budget_leverage_held"):
-            return hold_reasons.leverage_unsized_why()
+            return hold_reasons.leverage_unsized_why(
+                sz.get("budget_leverage_by"), sz.get("budget_leverage_max"))
         # Same wording logic as the cards: a margin-called budget exhaustion and
         # a capital_infeasible with no one-share % both mean net capital <= 0.
         if sz.get("capital_infeasible") and sz.get("one_share_capital_pct") is None:
@@ -428,17 +445,47 @@ def unsized_reason(sz, called=False) -> str:
     return _unsized_why(sz, called)
 
 
-def no_room_left(cache) -> bool:
-    """True when the Home budget cache is state "ok" and its `left` is a real number at or
-    below zero (today's whole budget is spent). A missing / NaN / boolean `left`, any other
-    state or a non-dict cache is False: nothing is claimed about a budget that wasn't read."""
+def _room_num(v):
+    """A room figure as a finite float, None for a missing / NaN / boolean one."""
+    return None if isinstance(v, bool) else _num(v)
+
+
+def room_left(cache) -> "float | None":
+    """The smaller of the day budget's `left` and the leverage room's `leverage_left` (a
+    figure that is missing or unreadable is ignored); None when neither is readable."""
+    if not isinstance(cache, dict):
+        return None
+    vals = [v for v in (_room_num(cache.get("left")), _room_num(cache.get("leverage_left")))
+            if v is not None]
+    return min(vals) if vals else None
+
+
+def no_room_why(cache, today=None) -> "str | None":
+    """Why no new position has room left today, or None. The Home budget cache must be
+    state "ok" (any other state or a non-dict cache says nothing: nothing is claimed about a
+    budget that wasn't read); with `today` given, a cache built on another ET day says
+    nothing here (the caller's gate states "no decision"). The leverage room is checked
+    first, so a tie names leverage: a real `leverage_left` at or below zero reads
+    `leverage_unsized_why("room", leverage_max)`; else a real `left` at or below zero reads
+    "today's new-position budget is used up". A missing / NaN / boolean figure is no claim."""
     if not isinstance(cache, dict) or cache.get("state") != "ok":
-        return False
-    left = cache.get("left")
-    if isinstance(left, bool):
-        return False
-    v = _num(left)
-    return v is not None and v <= 0
+        return None
+    if today is not None and cache.get("day") != (
+            today.isoformat() if hasattr(today, "isoformat") else str(today)):
+        return None
+    lev = _room_num(cache.get("leverage_left"))
+    if lev is not None and lev <= 0:
+        return hold_reasons.leverage_unsized_why("room", cache.get("leverage_max"))
+    left = _room_num(cache.get("left"))
+    if left is not None and left <= 0:
+        return unsized_reason({"budget_exhausted": True})
+    return None
+
+
+def no_room_left(cache) -> bool:
+    """True when `no_room_why(cache)` has a reason: the Home budget cache is state "ok" and
+    its `left` or `leverage_left` is a real number at or below zero."""
+    return no_room_why(cache) is not None
 
 
 def risk_footer(grow, mask=False, called=False) -> "dict | None":
@@ -592,14 +639,29 @@ def scale_ps(ps, new_shares) -> dict:
     return out
 
 
+_LEVERAGE_EXHAUSTED_BY = (daily_budget.EXHAUSTED_BY_LEVERAGE,
+                          daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR)
+
+
 def _ps_result(status, ps=None, note=None, entry=None):
     """One result dict. A result with no floor keeps exactly {status, ps, note}; when
     the source `entry` was cut by the remainder floor (BuyWindowSplit 1a) the result
     also carries `exhausted_by`, `floor_shares` and `uncapped_shares` from it, so a
     consumer one step downstream (Analysis mirroring the Watchlist, the scorecard
     cell) can still say the floor. An entry the owner released (BuyWindowSplit 1b) carries
-    `exhausted_by` "released" and `released_at` the same way."""
+    `exhausted_by` "released" and `released_at` the same way. The two leverage
+    `exhausted_by` values (LeverageLimits B) carry `exhausted_by`, `floor_shares`,
+    `uncapped_shares` and `leverage_max`; a partial the leverage room cut carries `cut_by`
+    and `leverage_max`."""
     out = {"status": status, "ps": ps, "note": note}
+    if isinstance(entry, dict) and entry.get("exhausted_by") in _LEVERAGE_EXHAUSTED_BY:
+        out["exhausted_by"] = entry.get("exhausted_by")
+        out["floor_shares"] = entry.get("floor_shares")
+        out["uncapped_shares"] = entry.get("uncapped_shares")
+        out["leverage_max"] = entry.get("leverage_max")
+    if isinstance(entry, dict) and entry.get("cut_by"):
+        out["cut_by"] = entry.get("cut_by")
+        out["leverage_max"] = entry.get("leverage_max")
     if isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
         out["exhausted_by"] = daily_budget.EXHAUSTED_BY_RELEASED
         out["released_at"] = entry.get("released_at")
@@ -613,13 +675,20 @@ def _ps_result(status, ps=None, note=None, entry=None):
 def _exhausted_note(called, entry=None):
     """`entry` = the `allocate` per_ticker entry (or the Watchlist's copy of it): a
     `called_by` "leverage" on it makes the note read as the leverage hold, with the
-    budget's own reason (entry-holds A2); an `exhausted_by` "remainder_floor" makes it
+    budget's own reason; an `exhausted_by` "leverage_room" / "leverage_floor" reads as the
+    leverage room's hold (LeverageLimits B); an `exhausted_by` "remainder_floor" makes it
     read as the floor, with the shares the room would have bought (BuyWindowSplit 1a);
     an `exhausted_by` "released" reads as the owner's "Not buying today" (1b)."""
     ctx = {"is_pick": False, "called": bool(called)}
     if isinstance(entry, dict) and entry.get("called_by"):
         ctx["called_by"] = entry.get("called_by")
         ctx["why"] = entry.get("reason")
+    elif isinstance(entry, dict) and entry.get("exhausted_by") in _LEVERAGE_EXHAUSTED_BY:
+        return hold_reasons.budget_note(hold_reasons.BUDGET_LEVERAGE_HELD, {
+            "kind": ("room" if entry["exhausted_by"] == daily_budget.EXHAUSTED_BY_LEVERAGE
+                     else "floor"),
+            "limit": entry.get("leverage_max"), "n": entry.get("floor_shares"),
+            "m": entry.get("uncapped_shares")})
     elif isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
         ctx["released"] = True
         ctx["clock"] = budget_room.released_clock(entry.get("released_at"))
@@ -656,6 +725,11 @@ def _from_entry(ps, entry, called):
         f255 = int(ps["shares"])
         out["budget_capped"] = True
         out["budget_uncapped_shares"] = f255
+        if entry.get("cut_by") == daily_budget.CUT_BY_LEVERAGE:
+            out["budget_leverage_capped"] = True
+            return _ps_result(status, out, hold_reasons.budget_note(
+                hold_reasons.BUDGET_LEVERAGE_CAPPED,
+                {"n": sh, "m": f255, "limit": entry.get("leverage_max")}), entry)
         return _ps_result(status, out, hold_reasons.budget_note(
             hold_reasons.BUDGET_PARTIAL, {"n": sh, "m": f255}))
     out["budget_reserved"] = True
@@ -843,7 +917,8 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
         if isinstance(base.get("summary"), dict):
             # the base run had no asks; `limited` is about THESE asks' results
             base["summary"]["limited"] = any(
-                budget_room.limited_status(r.get("status"), r.get("exhausted_by"))
+                budget_room.limited_status(r.get("status"), r.get("exhausted_by"),
+                                           r.get("cut_by"))
                 for r in results.values())
         return base
     try:
@@ -895,10 +970,19 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
                                        floor_shares=r.get("floor_shares"),
                                        uncapped_shares=r.get("uncapped_shares"))
+                elif r.get("exhausted_by") in _LEVERAGE_EXHAUSTED_BY:
+                    # LeverageLimits B: ... and says the leverage room for a name it held.
+                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
+                                       floor_shares=r.get("floor_shares"),
+                                       uncapped_shares=r.get("uncapped_shares"),
+                                       leverage_max=r.get("leverage_max"))
                 elif r.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
                     # BuyWindowSplit 1b: ... and says "Not buying today" for a released one.
                     per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
                                        released_at=r.get("released_at"))
+                if r.get("cut_by"):
+                    per_wl[wtk].update(cut_by=r.get("cut_by"),
+                                       leverage_max=r.get("leverage_max"))
     # Real emailed allocation + no logged buy: its size is the locked one, even
     # for a Grow Today ticker (the email may have landed after Home rendered).
     real_alloc = {str(k).upper() for k in (allocs or {})}
@@ -987,6 +1071,7 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         "used_allocated": max(0.0, (res.get("used_allocated") or 0.0) - pseudo_total),
         "used_list": (res.get("used_list") or 0.0) + pseudo_total,
         "left": res.get("left"),
+        "leverage_left": res.get("leverage_left"),
         "budget": res.get("budget"),
         "over_line_pct": _over_line_pct(res, basis),
         "lag_uncertain": basis.get("lag_uncertain"),
@@ -996,7 +1081,8 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         # not Grow Today's pseudo-allocations) and whether THIS call's own asks
         # were cut by it.
         "holders": budget_room.holders(allocs, logged),
-        "limited": any(budget_room.limited_status(r.get("status"), r.get("exhausted_by"))
+        "limited": any(budget_room.limited_status(r.get("status"), r.get("exhausted_by"),
+                                                  r.get("cut_by"))
                        for r in results.values()),
     }
     if res["state"] == "unknown":
@@ -1039,9 +1125,11 @@ def _et_date_of(ts):
 def buy_preview(inputs, trades_df, pending_dollars, today, now,
                 pending_traded_at=None) -> dict:
     """Trade Journal BUY-confirm line: today's logged BUYs PLUS the buy being
-    confirmed, as a % of the lag-corrected net-capital basis. Awareness only --
-    never blocks, never sizes. {"state": "ok", "pct", "budget_pct", "over",
-    "text"} or {"state": "unknown", "text"}; never raises. A buy back-dated to
+    confirmed, as a % of the lag-corrected net-capital basis, then the account leverage
+    after this buy against the limit (`leverage_limits.after_buy`). Never blocks.
+    {"state": "ok", "pct", "budget_pct", "over", "leverage_after", "at_limit", "text"},
+    {"state": "leverage", "text"} (leverage already at the limit) or
+    {"state": "unknown", "text"}; never raises. A buy back-dated to
     another ET day (`pending_traded_at`) is not one of TODAY's new buys:
     {"state": "not_today", "text": None} (the caller says nothing)."""
     why = None
@@ -1054,9 +1142,9 @@ def buy_preview(inputs, trades_df, pending_dollars, today, now,
         basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
         b = _num(basis.get("basis"))
         if (basis.get("state") == "called"
-                and basis.get("called_by") == leverage_stopgap.CALLED_BY):
-            # entry-holds A2: sizes are held by the leverage stopgap -- say so (never
-            # "couldn't be checked": the figure is known); the entry itself is not blocked.
+                and basis.get("called_by") == leverage_limits.CALLED_BY):
+            # sizes are held by the leverage limit -- say so (never "couldn't be
+            # checked": the figure is known); the entry itself is not blocked.
             return {"state": "leverage",
                     "text": hold_reasons.leverage_preview_text(
                         basis.get("leverage"), basis.get("source"),
@@ -1078,9 +1166,16 @@ def buy_preview(inputs, trades_df, pending_dollars, today, now,
                     f"capital (daily budget {DAILY_NEW_POSITION_BUDGET_PCT:g}%)"
                     + (" — above the budget; nothing further is sized today."
                        if over else "."))
+            ab = leverage_limits.after_buy(basis, pend)
+            if ab is not None:
+                text += hold_reasons.leverage_after_buy_text(
+                    ab["leverage"], basis.get("source"), ab["limit"], ab["at_limit"])
             return {"state": "ok", "pct": pct,
                     "budget_pct": DAILY_NEW_POSITION_BUDGET_PCT,
-                    "over": over, "text": text}
+                    "over": over,
+                    "leverage_after": None if ab is None else ab["leverage"],
+                    "at_limit": None if ab is None else ab["at_limit"],
+                    "text": text}
     except Exception:
         why = _WHY_CRASH
     return {"state": "unknown",

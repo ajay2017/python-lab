@@ -205,8 +205,9 @@ def _ledger_composite(composites, ticker):
 #   5 = S-D: SINGLE_NAME_CEILING / NET_CAPITAL_POSITION_CAP_PCT bind on the whole position after an add (existing holding value counted); add_winner rec_shares change meaning.
 #   6 = U7 C3: F-255 net capital and the F-306 budget basis are the LOWER of the journal figure and Robinhood's positions snapshot (broker_frame); rec_shares and budget_allocations.basis_dollars can be lower than the journal alone gives.
 #   7 = BuyWindowSplit 1a (2026-12-03): a budget-cut size under BUDGET_PARTIAL_MIN_FRACTION of its F-255 size is no size, and its room passes to the next candidate, so a stored rec_shares can be None where v6 stored a sliver and a later name can be larger.
+#   8 = LeverageLimits B-core (2026-12-23): sizes also fit the leverage room (`LEVERAGE_LIMIT_X` x the budget's net-capital basis - gross), so a stored rec_shares can be smaller or None where v7 sized it.
 # Bump this whenever the formula changes; do NOT reuse a number.
-SIZING_FORMULA_VERSION = 7
+SIZING_FORMULA_VERSION = 8
 
 
 def _position_size_for_render(

@@ -287,9 +287,9 @@ def test_synth_sig_carries_both_stamps_and_the_schema_is_22():
     assert re.search(r"_SYNTH_SCHEMA_VER = 79\b", _APP)  # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
-def test_sizing_versions_are_7():
-    assert daily_budget.BUDGET_SIZING_VERSION == 7
-    assert daily_briefing.SIZING_FORMULA_VERSION == 7
+def test_sizing_versions_are_8():
+    assert daily_budget.BUDGET_SIZING_VERSION == 8
+    assert daily_briefing.SIZING_FORMULA_VERSION == 8
 
 
 # ---------------------------------------------------------------- account page

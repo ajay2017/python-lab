@@ -606,12 +606,13 @@ class TestSizingProvenance:
 
 class TestNetCapitalCap:
 
-    def test_sizing_formula_version_is_7(self):
+    def test_sizing_formula_version_is_8(self):
         # 3 -> 4 with the daily new-position budget (daily_budget.BUDGET_SIZING_VERSION);
         # 4 -> 5 with S-D (caps bind on the whole position after an add);
         # 5 -> 6 with U7 C3 (net capital / budget basis = lower of journal and Robinhood).
         # 6 -> 7 with BuyWindowSplit 1a (a budget-cut size under the remainder floor is no size).
-        assert SIZING_FORMULA_VERSION == 7
+        # 7 -> 8 with LeverageLimits B-core (every size also fits the leverage room).
+        assert SIZING_FORMULA_VERSION == 8
 
     def test_net_capital_none_is_byte_identical_to_pre_f255_output(self):
         """_position_size_for_render(..., net_capital=None) (the default, and

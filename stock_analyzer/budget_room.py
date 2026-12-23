@@ -41,8 +41,10 @@ from stock_analyzer.market_time import ET
 
 # Sizing flags whose cause is something other than the room: those carry their own
 # reason (a leverage hold, an unreadable budget), so the emailed-not-logged line stays out.
-# A released card (the owner's "Not buying today", 1b) was not cut by the room either.
-_NOT_THE_ROOM = ("budget_leverage_held", "budget_unknown", "budget_released")
+# A released card (the owner's "Not buying today", 1b) was not cut by the room either, and a
+# size the LEVERAGE room cut (`budget_leverage_capped`) is not the emailed sizes' doing.
+_NOT_THE_ROOM = ("budget_leverage_held", "budget_leverage_capped", "budget_unknown",
+                 "budget_released")
 _THE_ROOM = ("budget_floor_held", "budget_capped", "budget_exhausted")
 
 _UNTIMED = None   # group key of a holder whose email time is missing / unreadable
@@ -125,12 +127,19 @@ def holders(allocs, logged, released=None) -> "list[dict] | None":
         return None
 
 
-def limited_status(status, exhausted_by=None) -> bool:
+def limited_status(status, exhausted_by=None, cut_by=None) -> bool:
     """True when an `allocate` per_ticker status (or a `budget_view` plan result's)
     means the room cut or withheld the size: budget_exhausted / budget_partial.
     False for an entry the owner released (`exhausted_by` "released"): that name has
-    no size because they said so, not because the room ran out."""
-    if exhausted_by == daily_budget.EXHAUSTED_BY_RELEASED:
+    no size because they said so, not because the room ran out. Also False for a size
+    the LEVERAGE room held (`exhausted_by` "leverage_room" / "leverage_floor") or cut
+    (`cut_by` "leverage"): the line "Today's used budget includes the 9:50 email" never
+    claims a leverage cut."""
+    if exhausted_by in (daily_budget.EXHAUSTED_BY_RELEASED,
+                        daily_budget.EXHAUSTED_BY_LEVERAGE,
+                        daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR):
+        return False
+    if cut_by == daily_budget.CUT_BY_LEVERAGE:
         return False
     return status in (daily_budget.BUDGET_EXHAUSTED, daily_budget.BUDGET_PARTIAL)
 
@@ -140,7 +149,8 @@ def limited_sizing(sz) -> bool:
     withheld by the room: it carries budget_floor_held, budget_capped or
     budget_exhausted. A leverage hold, an unknown budget or an owner release
     (`budget_released`) carries its own reason (the room is not the cause), so those
-    read False even though a leverage hold and a release also set budget_exhausted."""
+    read False even though a leverage hold and a release also set budget_exhausted; a
+    size the leverage room cut (`budget_leverage_capped`) also reads False."""
     if not isinstance(sz, dict):
         return False
     if any(sz.get(f) for f in _NOT_THE_ROOM):

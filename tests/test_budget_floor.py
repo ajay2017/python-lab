@@ -11,13 +11,14 @@ from stock_analyzer import budget_view as bv
 from stock_analyzer import daily_budget as db
 from stock_analyzer import daily_briefing
 from stock_analyzer import hold_reasons as hr
-from stock_analyzer import leverage_stopgap
+from stock_analyzer import leverage_limits
 from stock_analyzer import notify
 from stock_analyzer.constants import BUDGET_PARTIAL_MIN_FRACTION
 
 pytestmark = pytest.mark.fast
 
-OK = {"state": "ok", "basis": 10000.0, "reason": None, "lag_adjustment": 0.0}  # budget 4,000
+OK = {"state": "ok", "basis": 10000.0, "reason": None, "lag_adjustment": 0.0,
+      "leverage_room": 1e9}  # budget 4,000; the leverage room never binds here
 PCT = f"{BUDGET_PARTIAL_MIN_FRACTION * 100:g}"
 
 
@@ -105,7 +106,7 @@ def test_locked_allocation_under_the_floor_is_honoured():
 
 
 def test_leverage_called_day_never_reads_as_the_floor():
-    called = {"state": "called", "basis": 0.0, "called_by": leverage_stopgap.CALLED_BY,
+    called = {"state": "called", "basis": 0.0, "called_by": leverage_limits.CALLED_BY,
               "reason": "account leverage is 3.4x"}
     r = db.allocate(called, _left(100.0), {}, [_c("AAA", 80, 8, 100)])
     e = r["per_ticker"]["AAA"]
@@ -135,8 +136,8 @@ def test_apply_floor_flags_and_no_size_keys():
     assert base["shares"] == 8   # input never mutated
 
 
-def test_sizing_version_bumped_to_seven_in_both_places():
-    assert db.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 7
+def test_sizing_version_bumped_to_eight_in_both_places():
+    assert db.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 8
 
 
 def test_rec_budget_state_unchanged_for_a_floor_cut_name():
@@ -183,7 +184,7 @@ def test_card_note_reads_the_floor():
 def test_card_note_leverage_still_wins():
     sz, _ = _floor_sz()
     sz = dict(sz, budget_leverage_held=True, budget_reason="account leverage is 3.4x")
-    assert bv.card_note(sz, "pick") == "Not sized: account leverage is 3.4x."
+    assert bv.card_note(sz, "pick") == "Not buying today: account leverage is 3.4x."
 
 
 def test_unsized_reason_reads_the_floor():

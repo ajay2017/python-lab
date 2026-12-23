@@ -103,7 +103,7 @@ from stock_analyzer import login_throttle   # N1 C3: login failures counted per 
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import cluster_watch   # N1 C6: the largest correlated group, read for the Home Notices line
-from stock_analyzer import leverage_decision_text   # batch 1d: the leverage stopgap's decision in words (Home caption, 🔗 Risk Analysis banner)
+from stock_analyzer import leverage_decision_text   # batch 1d: the leverage limit's decision in words (Home caption, 🔗 Risk Analysis banner)
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import manual_stop_split as _manual_stop_split
 from stock_analyzer import split_row_notice as _split_row_notice
@@ -11387,7 +11387,7 @@ if page == "🏠 Home":
 
     # Leverage caption (option (c) was parked 2026-08-25). Reads the cache published earlier
     # this render; stale debit is worse than no claim, so suppress on stale too. Batch 1d: it
-    # also states the leverage stopgap's decision on new-position sizes today
+    # also states the leverage limit's decision on new-position sizes today
     # (`leverage_decision_text`, from the budget cache), never "awareness only".
     _lev_h = st.session_state.get("_leverage_cache")
     if _lev_h is not None and _lev_h.get("levered") and not _lev_h.get("stale"):
@@ -11402,11 +11402,13 @@ if page == "🏠 Home":
         # shipped without it, which is the sibling-regression class again.
         _lev_debit = _m(f"\\${_lev_h['margin_debit']:,.0f}")
         _lev_net   = _m(f"\\${_lev_h['net_capital']:,.0f}")
-        # The decision text carries no `$` (the module emits none); escaped anyway so a future
-        # edit can't turn it into a LaTeX run (st.caption renders `$...$`).
+        # The decision text can carry a room figure ("room for about $X"), so `mask=` hides it
+        # in privacy mode (same "_privacy" key and default as every other masked Home figure);
+        # `$` is escaped so it can't turn into a LaTeX run (st.caption renders `$...$`).
         _lev_decision = leverage_decision_text.decision_text(
             _get_or_offline(st.session_state, "_new_position_budget_cache"),
-            _today_et().isoformat()).replace("$", "\\$")
+            _today_et().isoformat(),
+            mask=bool(st.session_state.get("_privacy", True))).replace("$", "\\$")
         with _alert_ph_leverage.container():
             st.caption(
                 f"📐 Leveraged {_lev_h['ratio']:.2f}× — {_lev_debit} of margin debit against "
@@ -12751,7 +12753,8 @@ if page == "🏠 Home":
                     # be checked), the cache Grow Today's cards are sized from: it gates a
                     # held add. A not-held Buy reads `size` (Analysis's own plan) instead.
                     budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-                    stop_breached=_qr_vi["stop_breached"], size=_qr_size)
+                    stop_breached=_qr_vi["stop_breached"], size=_qr_size,
+                    today=_today_et())
                 # sector_gate_context (sector_gate_spec.md, 2026-09-30, Hole 1
                 # fix) — same helper Watchlist/cron use, so a curated-mapped
                 # ticker's weight is summed against its real bucket, not
@@ -13894,7 +13897,7 @@ if page == "🏠 Home":
         _bud_called = isinstance(_bud_cache, dict) and _bud_cache.get("state") == "called"
 
         def _budget_status_captions():
-            # Entry-holds A2: the 3.0x leverage stopgap holds every new-position size;
+            # Entry-holds A2: the leverage limit holds every new-position size at or above it;
             # say so once, above the cards (the per-card notes carry the same reason).
             _lvb = _budget_view.leverage_banner(_bud_cache)
             if _lvb is not None:
@@ -22141,8 +22144,8 @@ elif page == "🔗 Risk Analysis":
 
         # ── Leverage / margin line (text only) ─────────────────────────────────
         # Concentration gates are equity-basis (2026-07-09 policy), so a transient margin
-        # balance can't force a trim; the one leverage rule is the 3.0× new-position-size
-        # stopgap, and this banner states its decision (batch 1d, `leverage_decision_text`).
+        # balance can't force a trim; the one leverage rule is the new-position-size leverage
+        # limit, and this banner states its decision (batch 1d, `leverage_decision_text`).
         # Renders only when the seeded cash shows a real, fresh margin debit (see
         # _leverage_cache). "$" escaped as "\$" — Streamlit renders a $…$ pair as LaTeX.
         _lev_c_raw = st.session_state.get("_leverage_cache")
@@ -22202,20 +22205,24 @@ elif page == "🔗 Risk Analysis":
                             )
             except Exception:
                 _lv_line = ""
-            # Batch 1d: states the leverage stopgap's decision on new-position sizes (the Home
+            # Batch 1d: states the leverage limit's decision on new-position sizes (the Home
             # budget cache, `leverage_decision_text`), read with get_or_offline; a missing or
             # not-today cache reads "couldn't be checked" / "hasn't been built yet". `$` escaped:
-            # st.warning renders markdown.
+            # st.warning / st.info render markdown. LeverageLimits B-core (U3): the banner is a
+            # warning only when the limit holds new buys today (`holds_buys`); while it gives
+            # room the line is informational. The tone is the module's decision, not a
+            # comparison here.
+            _lv_budget = _get_or_offline(st.session_state, "_new_position_budget_cache")
             _lv_decision = leverage_decision_text.decision_text(
-                _get_or_offline(st.session_state, "_new_position_budget_cache"),
-                _today_et().isoformat()).replace("$", "\\$")
-            st.warning(
+                _lv_budget, _today_et().isoformat(),
+                mask=bool(st.session_state.get("_privacy", True))).replace("$", "\\$")
+            (st.warning if leverage_decision_text.holds_buys(_lv_budget, _today_et().isoformat())
+             else st.info)(
                 f"**Leverage.** You're carrying a "
                 f"**{_m_dol(_lv_debit, md=True)} margin debit**: {_m_dol(_lv_eq, md=True)} of stock on "
                 f"**{_m_dol(_lv_nc, md=True)} of your own capital**"
-                + (f" (**{_lv_ratio:.1f}× leverage**)" if isinstance(_lv_ratio, (int, float)) else "")
-                + f".{_lv_line} Margin amplifies a drawdown against the capital you actually own. "
-                f"{_lv_decision}",
+                + (f" (**{_lv_ratio:.2f}× leverage**)" if isinstance(_lv_ratio, (int, float)) else "")
+                + f".{_lv_line} {_lv_decision}",
                 icon="⚖️",
             )
         elif _lev_safety["level"] == "unknown":
@@ -30448,7 +30455,8 @@ elif page == "📈 Analysis":
                 home_state=_an_home_state, trend_state=_an_trend_state,
                 built_at=_an_built_at,
                 budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-                stop_breached=_adl_vi["stop_breached"], size=_adl_sz)
+                stop_breached=_adl_vi["stop_breached"], size=_adl_sz,
+                today=_today_et())
             _an_dline[_t] = analysis_verdict_line.decision_line(
                 _adl_d, view=_adl_vw,
                 held_sell=(buy_decision.held_sell_line(
@@ -30547,7 +30555,7 @@ elif page == "📈 Analysis":
         if _an_bplan["summary"] is not None:
             _an_lvb = _budget_view.leverage_banner(_an_bplan["summary"])
             if _an_lvb is not None:
-                st.warning(_an_lvb)     # entry-holds A2: sizes held by the leverage stopgap
+                st.warning(_an_lvb)     # entry-holds A2: sizes held by the leverage limit
             _an_bl = _budget_view.status_line_text(
                 _an_bplan["summary"], mask=st.session_state.get("_privacy", True),
                 list_label=("Grow Today + 📋 Watchlist" if _an_bplan.get("wl_counted")
@@ -34616,7 +34624,7 @@ elif page == "📋 Watchlist":
     if _wl_budget_asks and _wl_bplan["summary"] is not None:
         _wl_lvb = _budget_view.leverage_banner(_wl_bplan["summary"])
         if _wl_lvb is not None:
-            st.warning(_wl_lvb)         # entry-holds A2: sizes held by the leverage stopgap
+            st.warning(_wl_lvb)         # entry-holds A2: sizes held by the leverage limit
         _wl_bl = _budget_view.status_line_text(
             _wl_bplan["summary"], mask=st.session_state.get("_privacy", True),
             list_label="Grow Today + this page")
@@ -51059,7 +51067,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 - **"Momentum leads — not checked today"** (collapsed) — hot names Grow Today didn't evaluate today, so they carry no verdict.
 - **"Adds paused on a flat/down day"** (collapsed) — holdings that would qualify for an add-to-winner; adds resume on the next up day. When Grow Today is holding everything because the market move couldn't be read or the market hasn't opened, it reads **"Adds held …"** and says when it clears.
 
-**Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and both emails (the morning email and the intraday entry email) each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first — Grow Today, then the Watchlist, then Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. **Since 2026-12-05**, an emailed size you won't buy today can be given back: when Grow Today shows picks or adds, its budget lines carry a *"Not buying these today?"* button listing each emailed size you haven't logged, and a 📋 Watchlist Ready to Enter card sized from the email has a *"Not buying TK today"* button. The tap frees that room for other names; the name itself gets no size again that day (its card reads *"You marked this 'Not buying today' at 10:12 AM."*) and later emails that day leave it out. Trading days only. If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day: a Grow Today pick reads *"Sized in Grow Today today — see 🏠 Home"* on the Watchlist (or *"In Grow Today today. Not sized: …"* when Grow Today itself couldn't size it), and Analysis matches the Watchlist's size once you've opened the Watchlist today (and again after logging a trade) — until then it says it doesn't yet count the Watchlist's Ready-to-Enter names. Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). Both emails use the same tightened basis and carry no such line. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. Both emails carry the same note. **Leverage stopgap (since 2026-12-01).** While your account leverage (gross book ÷ the same net capital the budget uses) is above **3.0×**, every new-position size is held: buy calls still show, without a share count, with *"⛔ New-position sizes held: account leverage is … above the 3.0× limit"*; sells, stops and calls are unchanged, and sizes return when leverage is 3.0× or lower. This leverage can differ from 🔗 Risk Analysis's figure, which isn't corrected for trades logged since the last broker sync and doesn't switch to Robinhood's positions when those are lower. It's a stopgap until permanent leverage limits are set.
+**Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and both emails (the morning email and the intraday entry email) each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first — Grow Today, then the Watchlist, then Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. **Since 2026-12-05**, an emailed size you won't buy today can be given back: when Grow Today shows picks or adds, its budget lines carry a *"Not buying these today?"* button listing each emailed size you haven't logged, and a 📋 Watchlist Ready to Enter card sized from the email has a *"Not buying TK today"* button. The tap frees that room for other names; the name itself gets no size again that day (its card reads *"You marked this 'Not buying today' at 10:12 AM."*) and later emails that day leave it out. Trading days only. If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day: a Grow Today pick reads *"Sized in Grow Today today — see 🏠 Home"* on the Watchlist (or *"In Grow Today today. Not sized: …"* when Grow Today itself couldn't size it), and Analysis matches the Watchlist's size once you've opened the Watchlist today (and again after logging a trade) — until then it says it doesn't yet count the Watchlist's Ready-to-Enter names. Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). Both emails use the same tightened basis and carry no such line. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. Both emails carry the same note. **Leverage limit (since 2026-12-23).** New buys also stay under your 2.25× account-leverage limit (gross holdings ÷ the budget's net capital): every surface sizes from the smaller of what's left of the day budget and the room under the limit. A size the leverage room cuts reads "Sized from the room left under your 2.25× leverage limit — n of m shares"; at or above 2.25× nothing is sized and every buy card reads "Not buying today: account leverage is …, at or above your 2.25× limit". The status line ends "· leverage X× of your 2.25× limit, \\$R of room under it". The Trade Journal BUY preview shows leverage after the buy; it never blocks a trade. The leverage the limit uses can differ from 🔗 Risk Analysis's figure, which isn't corrected for trades logged since the last broker sync and doesn't switch to Robinhood's positions when those are lower.
 
 **Shared new-entry check (since 2026-10-16).** 📋 Watchlist, the morning email's 📋 Watchlist section and 📈 Analysis now apply the same entry checks Grow Today uses: no new entry on a bear day, ahead of a HIGH-impact macro release in the stock's sector, on negative news, or on stale data (Analysis also holds off with earnings within 7 days). A Watchlist name that would be READY TO ENTER but fails one shows as **⏸ HELD TODAY**, right under Enter Now, with the reason and what would clear it — but no share size and no Log BUY. On a bear day a Protect Mode banner explains it and says where the market read came from. The email never sends or budgets a held name, and its footer states the market tone it used. On Analysis, a held-back Buy keeps its verdict but shows *Not an entry today* and no size; Hold and Sell verdicts never show a share count. If a check couldn't run, the page says so. **Where the market read comes from (since 2026-11-27).** These pages reuse 🏠 Home's read of the S&P 500 only while it is under 30 minutes old and from the same session (a read taken before the 9:30 AM ET open stops counting at the open); otherwise they read the S&P 500 live and say so. If the macro-event calendar can't be read, the same three hold every new entry as **Held: macro calendar couldn't be read** (a banner on the Watchlist, no size on Analysis, a footer line in the email); a FRED outage alone does not count. If neither read works, 📋 Watchlist, 📈 Analysis and the 09:45 morning email's Watchlist section hold every new entry as **Held: market move couldn't be read** (they never treat a market that can't be read as a flat day), the Watchlist shows a banner naming the names that would otherwise be Ready, and Analysis offers no size; both re-check every time you open the page. 🏠 Grow Today and the 9:45 / 11:30 pick emails hold the same way (since 2026-11-27, see below). On a bull or flat day a line under the summary shows the tone and when it was read. A name whose sector the app can't map (since 2026-11-04) is held as **Held: sector unknown (macro check)** while a sector-specific release is near, and clears when the release is out or the ticker gets a sector on the app's curated map that the event doesn't affect; an ETF is held on any sector-specific release, the same rule Grow Today uses for ETF picks. Since 2026-11-26 a name is also held when the sector-concentration or portfolio-beta check couldn't run. If 🏠 Home hasn't built your holdings this session (or you've logged a trade since it did), the Watchlist builds them itself from your current holdings at the last loaded prices and says so in a blue line; if that build fails, every Enter Now on the page is held with one warning. If a holding couldn't be priced (on 🏠 Home's frame or this page's own), an amber line names it and every Enter Now in its sector is held, because the sector's weight reads low until it can be priced (if the app can't tell its sector, every sector is held); it re-checks each time the page loads. When your portfolio's beta couldn't be computed, only a name whose own beta is above the limit or couldn't be read is held.
 
@@ -51406,7 +51414,7 @@ Under the cash figures, a **🧪 Net capital check** line shows your net capital
 
 Once set, the page shows **Total Account Value** (equity + net cash), **Cash %**, and **true concentration** — each holding as a % of your *whole account*, not just your invested stocks (so a name looks as big as it really is relative to all your money).
 
-**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and above 3.0× account leverage it holds new-position sizes:** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner each say whether new-position sizes are held today: above 3.0× (the stopgap, measured on the budget's own basis, which the line names) every new-position size is held and the BUY call still shows without a size; at or under it they say sizes are not held; sizes are also held, and the line says so with the reason, when your net capital is at or below zero; if today's budget or the leverage couldn't be read, or the budget isn't built yet today (open 🏠 Home), they say that instead. There is no leverage trim rule yet, and both lines say so. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, the 3.0× new-position-size hold, and no leverage trim rule yet. **Groups that move together are capped at 35% for buys:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the group cap's decision for the largest group of your holdings whose prices move closely together (linked by a correlation of 0.65 or more in any correlation window ending on one of the last 5 completed sessions): its members, their combined weight and whether it is at or above your 35% group cap. At or above the cap, the app holds every add to the group and every new buy that moves with it; under it, adds aren't held for group weight, and a new buy is held only when the holdings it moves with together reach 35% or its links can't be measured. There is no group trim. While a holding can't be measured yet, or the check can't run, the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk Analysis state "No trim on this pair" on each correlated pair.
+**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and your 2.25× leverage limit caps new buys:** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner state the limit's decision today: under 2.25× (measured on the budget's own basis, which the line names) buys aren't held for leverage and the line gives the room left under it; at or above it no new buy is sized; net capital at or below zero also holds every size; an unread budget says so. No trim for leverage today. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, your 2.25× new-buy leverage limit, and no leverage trim today. **Groups that move together are capped at 35% for buys:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the group cap's decision for the largest group of your holdings whose prices move closely together (linked by a correlation of 0.65 or more in any correlation window ending on one of the last 5 completed sessions): its members, their combined weight and whether it is at or above your 35% group cap. At or above the cap, the app holds every add to the group and every new buy that moves with it; under it, adds aren't held for group weight, and a new buy is held only when the holdings it moves with together reach 35% or its links can't be measured. There is no group trim. While a holding can't be measured yet, or the check can't run, the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk Analysis state "No trim on this pair" on each correlated pair.
 
 **2. Set a baseline + log deposits/withdrawals (to see real growth).**
 Under **Growth & Contributions**, set a **baseline** (your contributed capital — default = today's total, which tracks growth from today; or enter your lifetime net deposits for all-time gain). Then log **deposits** and **withdrawals** as they happen. The app computes:

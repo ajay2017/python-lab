@@ -14,7 +14,8 @@ pytestmark = pytest.mark.fast
 DAY = date(2026, 10, 15)
 NOW = pd.Timestamp("2026-10-15T18:00:00Z")
 CASH_TS = "2026-10-15T12:00:00+00:00"
-OK = {"state": "ok", "basis": 10000.0, "reason": None, "lag_adjustment": 0.0}  # budget 4,000
+OK = {"state": "ok", "basis": 10000.0, "reason": None, "lag_adjustment": 0.0,
+      "leverage_room": 1e9}  # budget 4,000; the leverage room never binds here
 
 
 def _sz(shares, price):

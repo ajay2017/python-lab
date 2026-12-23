@@ -604,8 +604,8 @@ def test_render_adapter_sized_add_copies_the_room_fields():
 
 # ── 10. budget ────────────────────────────────────────────────────────────────
 
-def test_versions_are_six_and_equal():
-    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 7
+def test_versions_are_eight_and_equal():
+    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 8
 
 
 @pytest.mark.parametrize("marker", [
@@ -614,7 +614,7 @@ def test_versions_are_six_and_equal():
 ])
 def test_room_and_holding_markers_are_budget_passthrough_consuming_zero(marker):
     assert daily_budget._is_marker(marker) is True
-    basis = {"state": "ok", "basis": 10_000.0}
+    basis = {"state": "ok", "basis": 10_000.0, "leverage_room": 1e9}
     r = daily_budget.allocate(
         basis, {}, {},
         [{"ticker": "AAA", "composite": 90, "price": 100.0, "sizing": marker},

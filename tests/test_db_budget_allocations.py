@@ -228,7 +228,7 @@ def test_loader_output_feeds_allocate_directly():
     allocs = db.load_budget_allocations_or_none(TRADING_DAY)
     cand = {"ticker": "AAA", "composite": 80, "momentum": 50, "is_etf": False,
             "price": 100.0, "sizing": {"shares": 10, "total_cost": 1000.0}}
-    r = daily_budget.allocate({"state": "ok", "basis": 8000.0}, {}, allocs, [cand])
+    r = daily_budget.allocate({"state": "ok", "basis": 8000.0, "leverage_room": 1e9}, {}, allocs, [cand])
     assert r["state"] == "ok"
     assert r["per_ticker"]["AAA"]["shares"] == 5   # locked at the emailed size
 

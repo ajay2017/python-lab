@@ -319,8 +319,10 @@ def test_the_user_guide_matches_the_new_behaviour():
     assert "the trim only" in g and "gets no card" in g and "under one whole share" in g
     assert "Tax note on exit cards" not in g
     assert "awareness (never a gate)" not in g and "pure awareness, never a gate" not in g
-    assert "above 3.0× account leverage it holds new-position sizes" in g
-    assert "There is no leverage trim rule yet" in g
+    assert "and your 2.25× leverage limit caps new buys" in g
+    assert "above 3.0× account leverage it holds new-position sizes" not in g
+    assert "No trim for leverage today." in g
+    assert "There is no leverage trim rule yet" not in g
     assert "No group decision: the app has no cap on correlated groups yet." not in g
     assert "**Groups that move together are capped at 35% for buys:**" in g
     assert "There is no group trim." in g

@@ -1,11 +1,15 @@
-"""Entry holds, batch A2a -- the 3.0x leverage stopgap
-(docs/plans/entry-holds-batch-a.md "Commit A2" items A2-1 / A2-2).
+"""LeverageLimits B -- the account-leverage limit (the A2 stopgap's suite, ported:
+docs/plans/entry-holds-batch-a.md "Commit A2" items A2-1 / A2-2, then
+docs/plans/leverage-limits-b-core-spec.md C.17).
 
-Above `NEW_BUY_LEVERAGE_STOPGAP_X` account leverage (gross book / the budget's
-net-capital basis, strict `>`) every new-position SIZE is held: the daily budget's
-existing "called" state carries `called_by: "leverage"`, the BUY call itself is
-untouched (Q6: sizes only). `leverage_stopgap.apply` is the one decision, wired as
-the last line of `effective_capital.reconciled_basis`, so the app and the cron agree.
+At or above `LEVERAGE_LIMIT_X` account leverage (gross book / the budget's net-capital
+basis, INCLUSIVE) every new-position SIZE is held: the daily budget's existing "called"
+state carries `called_by: "leverage"`, the BUY call itself is untouched (sizes only).
+`leverage_limits.apply` is the one decision, wired as the last line of
+`effective_capital.reconciled_basis`, so the app and the cron agree. The boundary and
+time-context tests keep the A2 shapes with the numbers moved from 3.0x to 2.25x; the new
+room / floor / property / flow tests are in tests/test_leverage_limits_core.py and
+tests/test_leverage_limits_flow.py.
 
 Scenario world: tickers AAA / BBB priced $100; a Robinhood sync = the pair of a
 positions snapshot and a broker-note cash record (same helper shape as
@@ -27,12 +31,12 @@ from stock_analyzer import effective_capital as ec
 from stock_analyzer import entry_day_view as edv
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer import hold_reasons as hr
-from stock_analyzer import leverage_stopgap as ls
+from stock_analyzer import leverage_limits as ls
 from stock_analyzer import margin
 from stock_analyzer import notify
 from stock_analyzer.constants import (
     ACCOUNT_CASH_STALE_DAYS,
-    NEW_BUY_LEVERAGE_STOPGAP_X,
+    LEVERAGE_LIMIT_X,
 )
 
 pytestmark = pytest.mark.fast
@@ -41,7 +45,10 @@ ROOT = Path(__file__).resolve().parent.parent
 PX = {"AAA": 100.0, "BBB": 100.0}
 _TRADE_COLS = ["traded_at", "action", "ticker", "shares", "price", "traded_at_time_kind"]
 MON = datetime.date(2026, 11, 16)           # a Monday; EST (UTC-5)
-LIMIT = NEW_BUY_LEVERAGE_STOPGAP_X
+LIMIT = LEVERAGE_LIMIT_X
+# the broker source needs a post-sync record (`effective_capital.broker_post_sync`)
+ZERO_POST = {"buy": 0.0, "sell": 0.0, "unknown_buy": 0.0, "unknown_sell": 0.0,
+             "unknown_tickers": []}
 
 
 # ------------------------------------------------------------------ helpers
@@ -104,7 +111,7 @@ HOT = dict(holdings=[("AAA", 20), ("BBB", 80)], cash=-6900.0,
            cash_at="2026-11-16T16:15:00Z", snap={"AAA": 20, "BBB": 80},
            snap_at="2026-11-16T16:14:00Z", rows=[], now_iso="2026-11-16T18:00:00Z")
 HOT_X = 10000.0 / 3100.0
-# The same book at 10,000 gross / 4,000 debit: net 6,000 -> 1.67x (clear).
+# The same book at 10,000 gross / 4,000 debit: net 6,000 -> 1.67x (clear: room 3,500 under 2.25x).
 COOL = dict(HOT, cash=-4000.0)
 
 
@@ -114,18 +121,19 @@ def _hot_called():
 
 
 # ============================================================ the pure decision
-def test_the_constant_is_the_owners_three():
-    assert LIMIT == 3.0
+def test_the_constant_is_the_owners_2_25():
+    assert LIMIT == 2.25
 
 
 @pytest.mark.parametrize("gross, expect", [
-    (3000.0, "ok"),                 # exactly 3.0x: strict > means clear
-    (3000.000001, "called"),        # 3.0 + 1e-9: called
-    (2999.0, "ok"),
+    (2250.0, "called"),             # exactly 2.25x: INCLUSIVE, at the limit is held
+    (2250.000001, "called"),
+    (2249.999999, "ok"),            # a hair under: sized again
+    (2249.0, "ok"),
     (1000.0, "ok"),                 # 1.0x
     (500.0, "ok"),                  # below 1x
 ])
-def test_boundary_is_strict_greater_than(gross, expect):
+def test_boundary_is_inclusive_at_the_limit(gross, expect):
     out = ls.apply(_ok(1000.0), gross)
     assert out["state"] == expect
 
@@ -136,24 +144,26 @@ def test_a_called_result_carries_the_leverage_fields_and_a_reason_from_the_const
     assert out["leverage"] == pytest.approx(HOT_X)
     assert out["leverage_max"] == LIMIT
     r = out["reason"]
-    assert f"{HOT_X:.2f}×" in r and "3.0×" in r
-    assert "above the" in r and "until leverage limits are set" in r
+    assert f"{HOT_X:.2f}×" in r and "2.25×" in r
+    assert "at or above your" in r and "until leverage limits are set" not in r
     # the basis is untouched; only the state / reason / called fields move
     assert out["basis"] == 3100.0 and out["source"] == "journal"
 
 
 def test_the_limit_in_the_reason_comes_from_the_constant_not_a_literal(monkeypatch):
-    monkeypatch.setattr(ls, "NEW_BUY_LEVERAGE_STOPGAP_X", 2.0)
+    monkeypatch.setattr(ls, "LEVERAGE_LIMIT_X", 2.0)
     assert ls.apply(_ok(1000.0), 2500.0)["state"] == "called"
     assert ls.apply(_ok(1000.0), 2500.0)["leverage_max"] == 2.0
     assert "2.0×" in ls.apply(_ok(1000.0), 2500.0)["reason"]
-    assert ls.apply(_ok(1000.0), 2000.0)["state"] == "ok"
+    assert ls.apply(_ok(1000.0), 1999.0)["state"] == "ok"
+    assert ls.apply(_ok(1000.0), 2000.0)["state"] == "called"        # inclusive
 
 
 def test_a_clear_result_keeps_the_basis_and_records_the_measured_leverage():
     out = ls.apply(_ok(6000.0), 10000.0)
     assert out["state"] == "ok" and out["basis"] == 6000.0
     assert out["leverage"] == pytest.approx(10000.0 / 6000.0)
+    assert out["leverage_room"] == pytest.approx(3500.0)             # 2.25 x 6,000 - 10,000
     assert out.get("called_by") is None
 
 
@@ -166,18 +176,20 @@ def test_a_clear_result_keeps_the_basis_and_records_the_measured_leverage():
 def test_unknown_and_net_zero_called_pass_through_unchanged(res):
     for gross in (10000.0, None, 5.0):
         assert ls.apply(res, gross) == res
+        assert ls.apply(res, gross, post_sync=ZERO_POST) == res
     assert ls.apply(res, 10000.0) is not res          # a copy, never the input
 
 
 def test_journal_source_uses_the_gross_book_and_broker_source_nets_the_frame_adjust():
-    # basis 1,000; book 3,600; the broker holds 700 less than the journal.
-    j = ls.apply(_ok(1000.0, source="journal", adj=700.0), 3600.0)
-    assert j["state"] == "called" and j["leverage"] == pytest.approx(3.6)
-    b = ls.apply(_ok(1000.0, source="broker", adj=700.0), 3600.0)
-    assert b["state"] == "ok" and b["leverage"] == pytest.approx(2.9)
+    # basis 1,000; book 2,600; the broker holds 700 less than the journal (nothing logged
+    # after the sync: ZERO_POST).
+    j = ls.apply(_ok(1000.0, source="journal", adj=700.0), 2600.0, post_sync=ZERO_POST)
+    assert j["state"] == "called" and j["leverage"] == pytest.approx(2.6)
+    b = ls.apply(_ok(1000.0, source="broker", adj=700.0), 2600.0, post_sync=ZERO_POST)
+    assert b["state"] == "ok" and b["leverage"] == pytest.approx(1.9)
     # a broker book that is still over the line is called, on the broker's gross
-    b2 = ls.apply(_ok(1000.0, source="broker", adj=500.0), 3600.0)
-    assert b2["state"] == "called" and b2["leverage"] == pytest.approx(3.1)
+    b2 = ls.apply(_ok(1000.0, source="broker", adj=200.0), 2600.0, post_sync=ZERO_POST)
+    assert b2["state"] == "called" and b2["leverage"] == pytest.approx(2.4)
     assert b2["source"] == "broker"
 
 
@@ -189,12 +201,14 @@ def test_journal_source_uses_the_gross_book_and_broker_source_nets_the_frame_adj
     ({}, -5.0),
     ({"source": "broker", "adj": None}, 3000.0),   # broker source, no adjust
     ({"source": "broker", "adj": 3000.0}, 3000.0), # broker gross nets to zero
+    ({"source": "broker", "adj": 0.0, "post": None}, 3000.0),   # no post-sync record
 ])
 def test_a_gross_that_cannot_be_measured_is_unknown_never_clear(res_kw, gross):
     res = _ok(1000.0, source=res_kw.get("source", "journal"), adj=res_kw.get("adj"))
     if res_kw.get("source") == "broker":
         res["frame_adjust"] = res_kw.get("adj")
-    out = ls.apply(res, gross)
+    post = res_kw["post"] if "post" in res_kw else ZERO_POST
+    out = ls.apply(res, gross, post_sync=post)
     assert out["state"] == "unknown"
     assert out["reason"] == "account leverage couldn't be measured"
     assert out.get("called_by") is None
@@ -220,7 +234,7 @@ def test_apply_never_raises_and_never_mutates():
 
 
 def test_no_margin_import_and_no_numeric_threshold_literal():
-    text = (ROOT / "stock_analyzer" / "leverage_stopgap.py").read_text(encoding="utf-8")
+    text = (ROOT / "stock_analyzer" / "leverage_limits.py").read_text(encoding="utf-8")
     tree = ast.parse(text)
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
@@ -229,31 +243,31 @@ def test_no_margin_import_and_no_numeric_threshold_literal():
             assert "margin" not in (n.module or "").split(".")[-1]
             assert not any(a.name == "margin" for a in n.names)
     # the limit is imported, never typed (the only literals allowed are 0 / 1 / 2 style
-    # plumbing; 3.0 must not appear)
+    # plumbing; 2.25 must not appear)
     for n in ast.walk(tree):
         if isinstance(n, ast.Constant) and isinstance(n.value, float):
-            assert n.value != 3.0, "the 3.0x limit must come from constants.py"
-    assert "NEW_BUY_LEVERAGE_STOPGAP_X" in text
+            assert n.value != 2.25, "the 2.25x limit must come from constants.py"
+    assert "LEVERAGE_LIMIT_X" in text
 
 
 def test_gate_membership():
     import sys
     sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
     import pre_tool_checks as p
-    assert "stock_analyzer/leverage_stopgap.py" in p._GATE_FILES
+    assert "stock_analyzer/leverage_limits.py" in p._GATE_FILES
     margin_tests = (ROOT / "tests" / "test_margin.py").read_text(encoding="utf-8")
-    assert '"stock_analyzer.leverage_stopgap"' in margin_tests
+    assert '"stock_analyzer.leverage_limits"' in margin_tests
 
 
 # =========================================== through reconciled_basis (app + cron)
-def test_reconciled_basis_is_where_the_stopgap_is_wired():
+def test_reconciled_basis_is_where_the_limit_is_wired():
     tree = ast.parse((ROOT / "stock_analyzer" / "effective_capital.py")
                      .read_text(encoding="utf-8-sig"))
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.FunctionDef) and n.name == "reconciled_basis")
     src = ast.unparse(fn)
-    assert "leverage_stopgap.apply" in src
-    assert src.strip().splitlines()[-1].lstrip().startswith("return leverage_stopgap.apply")
+    assert "leverage_limits.apply" in src
+    assert src.strip().splitlines()[-1].lstrip().startswith("return leverage_limits.apply")
 
 
 def test_hot_journal_book_is_called_by_leverage_through_the_real_pipeline():
@@ -292,44 +306,44 @@ def test_a_net_zero_called_book_keeps_its_own_reason_and_no_leverage_tag():
 
 
 def test_late_buy_raises_leverage_across_the_line():
-    # Cash record -6,500 at 16:15Z; the snapshot is AAA 20 / BBB 80 (10,000 gross).
-    # Without the late BUY: 10,000 / 3,500 = 2.86x. A BUY of AAA 10 @ $100 filled at
+    # Cash record -5,300 at 16:15Z; the snapshot is AAA 20 / BBB 80 (10,000 gross).
+    # Without the late BUY: 10,000 / 4,700 = 2.13x. A BUY of AAA 10 @ $100 filled at
     # 17:00Z (after the sync) is logged: the journal book is 11,000, the basis stays
-    # 3,500 (the lag correction subtracts the BUY): 3.14x -> called.
-    base = dict(cash=-6500.0, cash_at="2026-11-16T16:15:00Z",
+    # 4,700 (the lag correction subtracts the BUY): 2.34x -> called.
+    base = dict(cash=-5300.0, cash_at="2026-11-16T16:15:00Z",
                 snap={"AAA": 20, "BBB": 80}, snap_at="2026-11-16T16:14:00Z",
                 now_iso="2026-11-16T18:00:00Z")
     _e, before, _t, _n = _world(holdings=[("AAA", 20), ("BBB", 80)], rows=[], **base)
     assert before["cache"]["state"] == "ok"
-    assert before["cache"]["leverage"] == pytest.approx(10000.0 / 3500.0)
+    assert before["cache"]["leverage"] == pytest.approx(10000.0 / 4700.0)
     _e, after, _t, _n = _world(
         holdings=[("AAA", 30), ("BBB", 80)],
         rows=[("2026-11-16T17:00:00Z", "BUY", "AAA", 10, 100.0, "fill")], **base)
     c = after["cache"]
     assert c["state"] == "called" and c["called_by"] == "leverage"
-    assert c["leverage"] == pytest.approx(11000.0 / 3500.0)
-    assert c["basis"] == pytest.approx(3500.0)
+    assert c["leverage"] == pytest.approx(11000.0 / 4700.0)
+    assert c["basis"] == pytest.approx(4700.0)
 
 
 def test_late_no_time_sell_is_overstated_never_understated_and_flags_lag_uncertain():
     # Book 9,000 after a SELL of BBB 10 logged with NO fill time on the sync day; cash
-    # record -6,200; the pair snapshot is the pre-sell book (BBB 80). A sell logged
-    # with a real fill time after the sync adds its proceeds (basis 3,800, 2.37x, clear);
+    # record -5,500; the pair snapshot is the pre-sell book (BBB 80). A sell logged
+    # with a real fill time after the sync adds its proceeds (basis 4,500, 2.0x, clear);
     # the no-time sell may already be in the cash figure so its proceeds are NOT added
-    # (basis 2,800, 3.21x, called): tightening-only, flagged by lag_uncertain.
-    args = dict(holdings=[("AAA", 20), ("BBB", 70)], cash=-6200.0,
+    # (basis 3,500, 2.57x, called): tightening-only, flagged by lag_uncertain.
+    args = dict(holdings=[("AAA", 20), ("BBB", 70)], cash=-5500.0,
                 cash_at="2026-11-16T16:15:00Z", snap={"AAA": 20, "BBB": 80},
                 snap_at="2026-11-16T16:14:00Z", now_iso="2026-11-16T18:00:00Z")
     _e, certain, _t, _n = _world(
         rows=[("2026-11-16T17:00:00Z", "SELL", "BBB", 10, 100.0, "fill")], **args)
     assert certain["cache"]["state"] == "ok"
-    assert certain["cache"]["leverage"] == pytest.approx(9000.0 / 3800.0)
+    assert certain["cache"]["leverage"] == pytest.approx(9000.0 / 4500.0)
     _e, unsure, _t, _n = _world(
         rows=[("2026-11-16T17:00:00Z", "SELL", "BBB", 10, 100.0, "recorded")], **args)
     c = unsure["cache"]
     assert c["state"] == "called" and c["called_by"] == "leverage"
-    assert c["leverage"] == pytest.approx(9000.0 / 2800.0)
-    assert c["leverage"] > 9000.0 / 3800.0                         # overstated, not under
+    assert c["leverage"] == pytest.approx(9000.0 / 3500.0)
+    assert c["leverage"] > 9000.0 / 4500.0                         # overstated, not under
     assert c["lag_uncertain"] == pytest.approx(1000.0) and c["lag_uncertain_tickers"] == ["BBB"]
     assert bv.lag_uncertain_text(c) is not None                    # said even when called
 
@@ -391,13 +405,14 @@ def test_a_sell_logged_a_day_late_with_a_real_fill_time_before_the_sync_changes_
 
 
 # ======================================================== the plumbing end to end
-def test_broker_fields_carry_the_three_new_keys():
+def test_broker_fields_carry_the_leverage_keys():
     called = ls.apply(_ok(3100.0), 10000.0)
     f = ec.broker_fields(called)
     assert f["called_by"] == "leverage" and f["leverage_max"] == LIMIT
-    assert f["leverage"] == pytest.approx(HOT_X)
+    assert f["leverage"] == pytest.approx(HOT_X) and f["leverage_room"] == 0.0
     plain = ec.broker_fields(_ok(3100.0))
     assert plain["called_by"] is None and plain["leverage"] is None
+    assert plain["leverage_room"] is None
     json.dumps(f)
 
 
@@ -448,7 +463,7 @@ def _says_leverage(text):
     assert text and "leverage" in text.lower()
     assert NET_ZERO not in text and "no new-position budget today" not in text
     assert "couldn't be checked" not in text
-    assert "3.0×" in text
+    assert "2.25×" in text
 
 
 def test_hold_reasons_budget_note_leverage_text_and_code():
@@ -456,7 +471,7 @@ def test_hold_reasons_budget_note_leverage_text_and_code():
     t = hr.budget_note(hr.BUDGET_EXHAUSTED, {"called": True, "called_by": "leverage",
                                              "why": LEV_REASON})
     _says_leverage(t)
-    assert t.startswith("Not sized: ") and f"{HOT_X:.2f}×" in t
+    assert t.startswith("Not buying today: ") and f"{HOT_X:.2f}×" in t
     # no reason text -> a generic leverage sentence from the constant
     _says_leverage(hr.budget_note(hr.BUDGET_EXHAUSTED, {"called": True, "called_by": "leverage"}))
     _says_leverage(hr.budget_note(hr.BUDGET_LEVERAGE_HELD))
@@ -468,15 +483,15 @@ def test_hold_reasons_budget_note_leverage_text_and_code():
 
 def test_leverage_banner_text_exact_and_free_of_dollars():
     t = hr.leverage_banner_text(HOT_X, "journal", LIMIT)
-    assert t == (f"⛔ New-position sizes held: account leverage is {HOT_X:.2f}× "
-                 f"({ls.basis_text('journal')}), above the 3.0× limit. Buy calls still "
-                 "show, without a size. Sizes return when leverage is 3.0× or lower.")
+    assert t == (f"⛔ Not buying today: account leverage is {HOT_X:.2f}× "
+                 f"({ls.basis_text('journal')}), at or above your 2.25× limit. New buys "
+                 "are sized again when leverage is under 2.25×.")
     assert "$" not in t
     assert ls.basis_text("broker") != ls.basis_text("journal")
     assert "Robinhood" in ls.basis_text("broker")
     # a missing figure never invents one
     g = hr.leverage_banner_text(None, None, None)
-    assert "3.0×" in g and "account leverage is above the 3.0× limit" in g
+    assert "2.25×" in g and "account leverage is at or above your 2.25× limit" in g
     assert "None" not in g and "nan" not in g.lower()
 
 
@@ -524,7 +539,7 @@ def test_entry_day_view_reason_and_scorecard_text_never_mislabel_a_leverage_hold
     assert "leverage" in day["unsized_reason"] and NET_ZERO not in day["unsized_reason"]
     # the Analysis scorecard cell
     t = edv.scorecard_no_size_text(dbud.BUDGET_EXHAUSTED, True, called_by="leverage")
-    assert "leverage" in t and "3.0×" in t and NET_ZERO not in t
+    assert "leverage" in t and "2.25×" in t and NET_ZERO not in t
     assert NET_ZERO in edv.scorecard_no_size_text(dbud.BUDGET_EXHAUSTED, True)
     assert "budget used" in edv.scorecard_no_size_text(dbud.BUDGET_EXHAUSTED, False)
     assert edv.scorecard_no_size_text(dbud.BUDGET_EXHAUSTED, False,
@@ -564,7 +579,7 @@ def test_buy_preview_leverage_branch_says_not_blocked_and_never_couldnt_be_check
     p = bv.buy_preview(eff["budget_inputs"], trades, 1000.0, MON, now)
     assert p["state"] == "leverage"
     t = p["text"]
-    assert "leverage" in t.lower() and "3.0×" in t and f"{HOT_X:.2f}×" in t
+    assert "leverage" in t.lower() and "2.25×" in t and f"{HOT_X:.2f}×" in t
     assert t.endswith("This entry is not blocked.")
     assert "couldn't be checked" not in t and NET_ZERO not in t
     # a cool book still shows the budget figure (control)
@@ -582,7 +597,7 @@ def test_leverage_banner_in_budget_view():
     c = out["cache"]
     assert bv.leverage_banner(c) == hr.leverage_banner_text(
         c["leverage"], c["basis_source"], c["leverage_max"])
-    assert bv.leverage_banner(c).startswith("⛔ New-position sizes held: account leverage is ")
+    assert bv.leverage_banner(c).startswith("⛔ Not buying today: account leverage is ")
     assert bv.leverage_banner(_plan(None, [])[0]["summary"]) is not None   # Watchlist / Analysis
     # nothing for a clear, a net-zero called, an unknown or no cache
     assert bv.leverage_banner(_world(**COOL)[1]["cache"]) is None
@@ -598,7 +613,7 @@ def test_notify_notes_and_banner_say_leverage():
     budget = {"state": "called", "reason": LEV_REASON, "called_by": "leverage",
               "leverage": HOT_X, "leverage_max": LIMIT, "basis_source": "journal"}
     html = notify._budget_notes(sz, budget, is_pick=True)
-    assert "leverage" in html and (_html.escape("3.0×") in html or "3.0×" in html)
+    assert "leverage" in html and (_html.escape("2.25×") in html or "2.25×" in html)
     assert NET_ZERO not in html
     banner = notify._budget_banner(budget, "this list")
     assert "leverage" in banner and NET_ZERO not in banner
@@ -669,20 +684,23 @@ def _app_src():
 def test_app_renders_the_leverage_banner_on_grow_today_watchlist_and_analysis():
     src = _app_src()
     assert src.count("_budget_view.leverage_banner(") >= 3
-    # no new comparison against the constant in app.py / cron_runner.py
-    assert "NEW_BUY_LEVERAGE_STOPGAP_X" not in src
-    assert "NEW_BUY_LEVERAGE_STOPGAP_X" not in (ROOT / "cron_runner.py").read_text(encoding="utf-8")
+    # the retired constant is not read in app.py / cron_runner.py (the name is split so
+    # this file never carries it)
+    old = "NEW_BUY_LEVERAGE_" + "STOPGAP_X"
+    assert old not in src
+    assert old not in (ROOT / "cron_runner.py").read_text(encoding="utf-8")
     # the Analysis scorecard passes the cache's called_by
     assert "called_by=" in src
 
 
-def test_shown_text_never_prints_a_held_figure_at_the_limit():
-    from stock_analyzer import leverage_stopgap as ls
-    assert ls.shown_text(3.24) == "3.24"
+def test_shown_text_never_prints_a_held_figure_below_the_limit():
+    assert ls.shown_text(2.24) == "2.24"
     assert ls.shown_text(2.5) == "2.50"
-    assert ls.shown_text(3.0) == "3.00"
-    assert ls.shown_text(3.004) == "3.004"
-    assert ls.shown_text(3.0004) == "3.0004"
-    assert ls.shown_text(3.004, 3.0) == "3.004"
-    banner = __import__("stock_analyzer.hold_reasons", fromlist=["x"]).leverage_banner_text(3.004, "journal")
-    assert "3.004×" in banner and "3.00×" not in banner
+    assert ls.shown_text(2.25) == "2.25"
+    # not held (under the limit): never rounded up to the limit
+    assert ls.shown_text(2.2496, held=False) == "2.2496"
+    assert ls.shown_text(2.2496, 2.25) == "2.2496"           # held None: decided by the figure
+    # held: never printed under the limit
+    assert float(ls.shown_text(2.2499999, 2.25, held=True)) >= 2.25
+    banner = hr.leverage_banner_text(2.2504, "journal")
+    assert "2.25×" in banner and "at or above" in banner

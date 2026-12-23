@@ -34,7 +34,7 @@ from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import entry_eligibility as _entry_elig
 from stock_analyzer import entry_rr_hold
 from stock_analyzer import hold_reasons as _hold_reasons
-from stock_analyzer import leverage_stopgap as _leverage_stopgap
+from stock_analyzer import leverage_limits as _leverage_limits
 from stock_analyzer import journal_read
 from stock_analyzer import sector_fit
 from stock_analyzer import sizing_path as _sizing_path
@@ -204,6 +204,7 @@ _HOLD_ADD_SIZE_TEXT = "The size is on its 🏠 Grow Today card on Home."
 _NO_ADD_STOP_BREACHED = "No add today — the stop is breached"
 _ADD_BADGES = {"add": "Add today", "paused": "Add paused", "not_called": "No add today"}
 _BUDGET_UNCHECKED = "today's new-position budget couldn't be checked"
+_BUDGET_NOT_BUILT = "today's budget hasn't been built yet (open 🏠 Home)"
 
 
 def not_a_buy_line(label) -> str:
@@ -346,13 +347,14 @@ def _crash_view() -> dict:
     return _view("No decision", "grey", _CRASH_TITLE, _CRASH_BODY)
 
 
-def _budget_gate(budget, held, t) -> "dict | None":
+def _budget_gate(budget, held, t, today=None) -> "dict | None":
     """The view that replaces "Buy today" / "Add today" when today's new-position budget
     (Home's ``_new_position_budget_cache``) leaves no room for ``t``, or None when it does.
     In order: ``budget`` None / not a dict / a state other than ok or called = couldn't be
-    checked (grey, no decision); state "called" = no new-position size today (amber), worded
-    from the cache's own reason, or from the leverage stopgap's own text when ``called_by``
-    names it; then the name's OWN entry (``per_ticker[T]``, the status Home's post-pass wrote
+    checked (grey, no decision); with ``today`` given, a cache built on another ET day is
+    grey "No decision" too (today's budget hasn't been built yet); state "called" = no
+    new-position size today (amber), worded from the cache's own reason, or from the
+    leverage limit's own text when ``called_by`` names it; then the name's OWN entry (``per_ticker[T]``, the status Home's post-pass wrote
     on its Grow Today card): exhausted (the room, the remainder floor or the owner's "Not
     buying today") reads amber with the card's own short reason, unknown reads grey; then a
     whole budget with nothing left. A name with its own sized / partial / reserved entry has
@@ -361,9 +363,11 @@ def _budget_gate(budget, held, t) -> "dict | None":
     unsure = "No add decision" if held else "No decision"
     if not isinstance(budget, dict) or budget.get("state") not in ("ok", "called"):
         return _view(unsure, "grey", "No decision — " + _BUDGET_UNCHECKED)
+    if today is not None and budget.get("day") != today.isoformat():
+        return _view(unsure, "grey", "No decision — " + _BUDGET_NOT_BUILT)
     if budget.get("state") != "ok":
-        if budget.get("called_by") == _leverage_stopgap.CALLED_BY:
-            why = _hold_reasons.leverage_unsized_why()
+        if budget.get("called_by") == _leverage_limits.CALLED_BY:
+            why = _hold_reasons.leverage_unsized_why(None, budget.get("leverage_max"))
         else:
             why = str(budget.get("reason") or _daily_budget.CALLED_REASON)
         return _view(badge, "amber", f"{badge} — {why}")
@@ -380,15 +384,16 @@ def _budget_gate(budget, held, t) -> "dict | None":
     if status in (_daily_budget.SIZED, _daily_budget.BUDGET_PARTIAL,
                   _daily_budget.BUDGET_RESERVED):
         return None
-    if _budget_view.no_room_left(budget):
-        return _view(badge, "amber", f"{badge} — "
-                     + _budget_view.unsized_reason({"budget_exhausted": True}))
+    why = _budget_view.no_room_why(budget)
+    if why is not None:
+        # whichever room is spent; a tie of two spent rooms names leverage
+        return _view(badge, "amber", f"{badge} — {why}")
     return None
 
 
 def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                   tone_state, home_state, trend_state, built_at, budget,
-                  stop_breached, size) -> dict:
+                  stop_breached, size, today=None) -> dict:
     """``{badge, tone, title, body, source, caption}`` for the banner on top of the
     🏠 Research a Stock box: the app's buy call (not held) or add call (held) for the
     ticker, from ``decide``'s dict. ``tone`` is green / amber / grey / red. ``act_note`` is
@@ -402,21 +407,23 @@ def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
     ``size`` a not-held Buy. ``size`` is Research's own sizing for a not-held Buy
     (batch 1e C2, ``buy_size``: ``{"ask", "plan", "portfolio_value", "net_capital"}``, the
     ask and plan 📈 Analysis runs; None when the caller didn't size it, which reads "couldn't
-    be checked"). It is REQUIRED, so a caller that forgets it fails loudly. Never raises: any
+    be checked"). It is REQUIRED, so a caller that forgets it fails loudly. ``today`` (an ET
+    date, optional) makes a ``budget`` cache from another day read "No decision — today's
+    budget hasn't been built yet"; None skips that check. Never raises: any
     failure is the "No decision — the buy check couldn't run" view."""
     try:
         return _research_view(
             decision, ticker=ticker, act_note=act_note, sells_checked=sells_checked,
             reduce_call=reduce_call, tone_state=tone_state, home_state=home_state,
             trend_state=trend_state, built_at=built_at, budget=budget,
-            stop_breached=stop_breached, size=size)
+            stop_breached=stop_breached, size=size, today=today)
     except Exception:
         return _crash_view()
 
 
 def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                    tone_state, home_state, trend_state, built_at, budget,
-                   stop_breached, size) -> dict:
+                   stop_breached, size, today=None) -> dict:
     d = decision
     if not isinstance(d, dict) or d.get("decide_crashed") is True:
         return _crash_view()
@@ -463,7 +470,7 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
             va, ps=None, size_text=_ADD_SIZE_TEXT, built_at=built_at)
         state = va.get("state") if isinstance(va, dict) else None
         if state == "add":
-            gate = _budget_gate(budget, True, t)
+            gate = _budget_gate(budget, True, t, today)
             if gate is not None:
                 gate["caption"] = caption
                 return gate

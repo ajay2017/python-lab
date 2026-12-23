@@ -629,7 +629,7 @@ def test_morning_card_exhausted_keeps_the_pick_wording():
 # ── 10. versioning + row hygiene + crash fallback ───────────────────────────
 
 def test_sizing_formula_version_matches_the_budget_version():
-    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 7
+    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 8
 
 
 def test_non_budget_row_keeps_its_pre_budget_key_set():
@@ -777,7 +777,7 @@ class TestMorningPicksBudgetInputs:
 
 
 def test_allocate_unknown_result_carries_its_top_level_reason():
-    ok = {"state": "ok", "basis": 10000.0, "reason": None}
+    ok = {"state": "ok", "basis": 10000.0, "reason": None, "leverage_room": 1e9}
     res = daily_budget.allocate(ok, {}, None, [])
     assert res["state"] == "unknown" and res["reason"] == "today's emailed sizes couldn't be read"
     res = daily_budget.allocate(ok, None, {}, [])

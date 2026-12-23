@@ -613,8 +613,8 @@ SIZE_OK = {"ask": {"held": False, "ps": {"shares": 5}, "size_res": None, "no_siz
            "portfolio_value": 14000.0, "net_capital": 10000.0}
 ROOM = {"state": "ok", "reason": None, "called_by": None}
 CALLED = {"state": "called", "reason": "net capital is at or below zero", "called_by": None}
-LEVERAGE = {"state": "called", "reason": "account leverage is above the limit",
-            "called_by": "leverage", "leverage": 3.4, "leverage_max": 3.0,
+LEVERAGE = {"state": "called", "reason": "account leverage is at or above your limit",
+            "called_by": "leverage", "leverage": 2.6, "leverage_max": 2.25,
             "basis_source": "journal"}
 
 
@@ -850,7 +850,7 @@ def test_view_held_back_with_no_banner_is_no_decision_with_the_reason():
 
 
 # ── Option B C1b review: today's new-position budget gates "Buy today" / "Add today" ──
-LEVERAGE_WHY = "account leverage is above the 3.0× limit"
+LEVERAGE_WHY = "account leverage is at or above your 2.25× limit"
 
 
 def test_budget_fixtures_match_the_published_cache_shape():
@@ -893,7 +893,7 @@ def test_budget_called_without_a_reason_reads_the_budgets_own_called_reason():
         f"No add today — {db_.CALLED_REASON}")
 
 
-def test_budget_leverage_stopgap_reads_the_leverage_text_not_net_capital():
+def test_budget_leverage_limit_reads_the_leverage_text_not_net_capital():
     h = _keys(_rv(_decide(book=_held_book()), budget=LEVERAGE))
     assert (h["badge"], h["tone"]) == ("No add today", "amber")
     assert h["title"] == f"No add today — {LEVERAGE_WHY}"
@@ -1109,20 +1109,20 @@ def test_per_ticker_gate_reads_only_the_buy_and_add_branches():
 def test_real_allocate_output_gates_the_box():
     """The shapes `daily_budget.allocate` really writes, end to end."""
     cand = {"ticker": TICKER, "sizing": {"shares": 10}, "price": 50.0, "composite": 80}
-    ok = {"state": "ok", "basis": 100.0}
+    ok = {"state": "ok", "basis": 100.0, "leverage_room": 1e9}
     held = _decide(book=_held_book())
     tiny = _db.allocate(ok, {}, {}, [cand])            # a share doesn't fit the budget
     assert _rv(held, budget=tiny)["title"] == f"No add today — {_USED_UP}"
-    rel = _db.allocate({"state": "ok", "basis": 1000.0}, {},
+    rel = _db.allocate({"state": "ok", "basis": 1000.0, "leverage_room": 1e9}, {},
                        {TICKER: {"dollars": 100, "released_at": "2026-12-18T15:00:00+00:00"}},
                        [cand])
     assert _rv(held, budget=rel)["title"].endswith(
         "you marked it Not buying today")
-    flo = _db.allocate({"state": "ok", "basis": 1000.0}, {"ZZZ": 300.0}, {}, [cand])
+    flo = _db.allocate({"state": "ok", "basis": 1000.0, "leverage_room": 1e9}, {"ZZZ": 300.0}, {}, [cand])
     assert flo["per_ticker"][TICKER]["exhausted_by"] == _db.EXHAUSTED_BY_FLOOR
     assert _rv(held, budget=flo)["title"].startswith("No add today — what's left")
     c2 = [dict(cand, ticker="BBB", composite=70), dict(cand, composite=80)]
-    two = _db.allocate({"state": "ok", "basis": 1000.0}, {}, {}, c2)
+    two = _db.allocate({"state": "ok", "basis": 1000.0, "leverage_room": 1e9}, {}, {}, c2)
     assert two["left"] == 0.0 and two["per_ticker"][TICKER]["status"] == _db.BUDGET_PARTIAL
     assert _rv(held, budget=two)["badge"] == "Add today"
     assert _rv(held, budget=two, ticker="BBB")["badge"] == "No add today"

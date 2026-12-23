@@ -611,7 +611,7 @@ SURFACE_KEYS: dict[str, tuple] = {
               "_port_risk_cache", "_reduce_calls", "_risk_advisor_recs_cache",
               "_risk_pairs_cache", "_corr_unchecked_cache", "_concentration_recs_cache",
               "_home_synth_cache",
-              # batch 1d: the 🔗 Risk Analysis leverage banner states the stopgap's decision from it
+              # batch 1d: the 🔗 Risk Analysis leverage banner states the leverage limit's decision from it
               "_new_position_budget_cache",
               # C4c: each correlated-pair line states today's add pause from Home's maps
               "_corr_add_blocks_cache"),

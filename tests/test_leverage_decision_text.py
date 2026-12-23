@@ -1,10 +1,12 @@
-"""Batch 1d Part C: `leverage_decision_text.decision_text` states the leverage stopgap's
-decision (docs/plans/batch-1d-sell-card-text.md, owner Q3 2026-12-20).
+"""Batch 1d Part C, re-pointed for LeverageLimits B-core (spec C.15, owner U1 2026-12-23):
+`leverage_decision_text.decision_text` states the leverage limit's decision
+(docs/plans/batch-1d-sell-card-text.md, owner Q3 2026-12-20).
 
 One pure function over the Home budget cache (`budget_view.postpass`'s `cache`): held, not
-held, or couldn't be decided, always ending with "No trim for leverage: the app has no
-leverage sell rule yet." The comparison against the limit stays inside `leverage_stopgap`
-(`called_by`); this module never compares against `NEW_BUY_LEVERAGE_STOPGAP_X`.
+held, or couldn't be decided, always ending with "No trim for leverage today." The
+comparison against the limit stays inside `leverage_limits` (`called_by`, `leverage_room`);
+this module never compares against `LEVERAGE_LIMIT_X`. The room clause, the masking and
+`holds_buys` are pinned in tests/test_leverage_limits_core.py.
 """
 import ast
 import math
@@ -16,49 +18,50 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import (broker_frame, budget_view, daily_budget, hold_reasons,
-                            leverage_decision_text as ldt, leverage_stopgap)
-from stock_analyzer.constants import NEW_BUY_LEVERAGE_STOPGAP_X
+                            leverage_decision_text as ldt, leverage_limits)
+from stock_analyzer.constants import LEVERAGE_LIMIT_X
 
 pytestmark = pytest.mark.fast
 
 ROOT = Path(__file__).resolve().parent.parent
 _TODAY = "2026-12-21"
-_TAIL = " No trim for leverage: the app has no leverage sell rule yet."
+_TAIL = " No trim for leverage today."
 
 
 def _cache(**kw):
     base = {"state": "ok", "day": _TODAY, "called_by": None, "leverage": 2.02,
-            "leverage_max": NEW_BUY_LEVERAGE_STOPGAP_X, "basis_source": "journal"}
+            "leverage_max": LEVERAGE_LIMIT_X, "basis_source": "journal"}
     base.update(kw)
     return base
 
 
 def test_the_held_state_reuses_the_budget_banner_text_and_adds_the_tail():
-    c = _cache(state="called", called_by=leverage_stopgap.CALLED_BY, leverage=3.14,
+    c = _cache(state="called", called_by=leverage_limits.CALLED_BY, leverage=3.14,
                basis_source="broker")
-    banner = hold_reasons.leverage_banner_text(3.14, "broker", NEW_BUY_LEVERAGE_STOPGAP_X)
+    banner = hold_reasons.leverage_banner_text(3.14, "broker", LEVERAGE_LIMIT_X)
     assert ldt.decision_text(c, _TODAY) == banner + _TAIL
 
 
 def test_not_held_names_the_figure_basis_and_limit():
     got = ldt.decision_text(_cache(), _TODAY)
-    lim = leverage_stopgap.limit_text(NEW_BUY_LEVERAGE_STOPGAP_X)
+    lim = leverage_limits.limit_text(LEVERAGE_LIMIT_X)
     assert got == (
-        f"New-position sizes are not held for leverage: account leverage is 2.02× "
-        f"({leverage_stopgap.basis_text('journal')}), at or under the {lim}× limit." + _TAIL)
+        f"New buys aren't held for leverage today: account leverage is 2.02× "
+        f"({leverage_limits.basis_text('journal')}), under your {lim}× limit." + _TAIL)
 
 
-def test_leverage_exactly_at_the_limit_with_state_ok_reads_not_held():
-    # the stopgap is a strict ">": a cache at the limit is not called
-    got = ldt.decision_text(_cache(leverage=NEW_BUY_LEVERAGE_STOPGAP_X), _TODAY)
-    assert got.startswith("New-position sizes are not held for leverage")
-    assert "at or under the" in got
+def test_the_module_reads_state_ok_as_not_held_it_never_compares_the_limit_itself():
+    # `leverage_limits.apply` (INCLUSIVE) decides: a real cache at the limit is "called". This
+    # module never compares, so a fabricated state "ok" cache is still read as not held.
+    got = ldt.decision_text(_cache(leverage=LEVERAGE_LIMIT_X), _TODAY)
+    assert got.startswith("New buys aren't held for leverage today")
 
 
 @pytest.mark.parametrize("bad", [None, "x", 5, [], ()])
 def test_a_missing_or_non_dict_cache_couldnt_be_checked(bad):
     assert ldt.decision_text(bad, _TODAY) == (
-        "No leverage decision on new-position sizes: today's budget couldn't be checked." + _TAIL)
+        "No new-position sizes today: today's budget couldn't be checked, so the leverage "
+        "limit couldn't be applied." + _TAIL)
 
 
 @pytest.mark.parametrize("day", ["2026-12-19", "", None, 20261221])
@@ -87,7 +90,7 @@ def test_a_budget_with_no_measured_leverage_couldnt_be_measured(kw):
 
 def test_a_called_state_for_another_reason_is_never_read_as_not_held():
     c = _cache(state="called", called_by="something_else", leverage=9.0)
-    assert "not held" not in ldt.decision_text(c, _TODAY)
+    assert "aren't held" not in ldt.decision_text(c, _TODAY)
 
 
 @pytest.mark.parametrize("cache,today", [
@@ -113,7 +116,7 @@ def test_no_output_carries_a_dollar_sign_bold_or_html():
         assert "$" not in o and "**" not in o and "<" not in o and ">" not in o
 
 
-def test_the_module_does_not_import_margin_or_compare_against_the_stopgap_constant():
+def test_the_module_does_not_import_margin_or_compare_against_the_limit_constant():
     src = (ROOT / "stock_analyzer" / "leverage_decision_text.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     for n in ast.walk(tree):
@@ -125,7 +128,7 @@ def test_the_module_does_not_import_margin_or_compare_against_the_stopgap_consta
             assert not (mod == "stock_analyzer" and any(a.name == "margin" for a in n.names))
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {
         a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
-    assert "NEW_BUY_LEVERAGE_STOPGAP_X" not in names        # (the docstring may name it)
+    assert "LEVERAGE_LIMIT_X" not in names                  # (the docstring may name it)
     assert not re.search(r"\bimport margin\b", src)
 
 
@@ -135,14 +138,14 @@ def test_a_net_capital_called_cache_says_sizes_are_held_with_the_budgets_reason(
     c = _cache(state="called", called_by=None, leverage=None, leverage_max=None,
                reason=daily_budget.CALLED_REASON)
     assert ldt.decision_text(c, _TODAY) == (
-        "⛔ New-position sizes held: net capital is at or below zero." + _TAIL)
+        "⛔ Not buying today: net capital is at or below zero." + _TAIL)
 
 
 def test_the_robinhood_basis_reason_is_used_verbatim():
     why = broker_frame.CALLED_BY_BROKER_REASON
     c = _cache(state="called", called_by=None, leverage=None, reason=why)
     got = ldt.decision_text(c, _TODAY)
-    assert got == "⛔ New-position sizes held: " + why.rstrip(".") + "." + _TAIL
+    assert got == "⛔ Not buying today: " + why.rstrip(".") + "." + _TAIL
     assert "couldn't be measured" not in got and "$" not in got
 
 
@@ -150,7 +153,7 @@ def test_the_robinhood_basis_reason_is_used_verbatim():
 def test_a_called_cache_without_a_readable_reason_falls_back_to_the_journal_one(reason):
     c = _cache(state="called", called_by=None, leverage=None, reason=reason)
     assert ldt.decision_text(c, _TODAY) == (
-        "⛔ New-position sizes held: " + daily_budget.CALLED_REASON + "." + _TAIL)
+        "⛔ Not buying today: " + daily_budget.CALLED_REASON + "." + _TAIL)
 
 
 def test_a_dollar_sign_in_a_reason_is_dropped():
@@ -175,29 +178,37 @@ def _real_cache(**inputs):
     return out["cache"], day.isoformat()
 
 
-def test_pipeline_leverage_over_the_limit_reads_held_by_the_stopgap():
+def test_pipeline_leverage_over_the_limit_reads_held_by_the_limit():
     cache, today = _real_cache(gross_book=40000.0)             # 4.0x net capital
-    assert cache["state"] == "called" and cache["called_by"] == leverage_stopgap.CALLED_BY
+    assert cache["state"] == "called" and cache["called_by"] == leverage_limits.CALLED_BY
     got = ldt.decision_text(cache, today)
     assert got == hold_reasons.leverage_banner_text(
         cache["leverage"], cache["basis_source"], cache["leverage_max"]) + _TAIL
-    assert got.startswith("⛔ New-position sizes held: account leverage is 4.00×")
+    assert got.startswith("⛔ Not buying today: account leverage is 4.00×")
 
 
 def test_pipeline_net_capital_at_or_below_zero_reads_held_not_unmeasured():
     cache, today = _real_cache(net_capital=-500.0, basis_state="called")
     assert cache["state"] == "called" and cache["called_by"] is None
     got = ldt.decision_text(cache, today)
-    assert got.startswith("⛔ New-position sizes held: net capital is at or below zero")
-    assert "couldn't be measured" not in got and "not held" not in got and "$" not in got
+    assert got.startswith("⛔ Not buying today: net capital is at or below zero")
+    assert "couldn't be measured" not in got and "aren't held" not in got and "$" not in got
 
 
-def test_pipeline_leverage_exactly_at_the_limit_reads_not_held():
-    cache, today = _real_cache(gross_book=30000.0)             # exactly 3.0x
+def test_pipeline_leverage_exactly_at_the_limit_reads_held():
+    cache, today = _real_cache(gross_book=22500.0)             # exactly 2.25x: INCLUSIVE
+    assert cache["state"] == "called" and cache["called_by"] == leverage_limits.CALLED_BY
+    got = ldt.decision_text(cache, today)
+    assert got.startswith("⛔ Not buying today: account leverage is 2.25×")
+    assert "at or above your 2.25× limit" in got
+
+
+def test_pipeline_leverage_under_the_limit_states_the_room_left():
+    cache, today = _real_cache()                                # 1.4x: room 22,500 - 14,000
     assert cache["state"] == "ok" and not cache.get("called_by")
     got = ldt.decision_text(cache, today)
-    assert got.startswith("New-position sizes are not held for leverage: account leverage is 3.00×")
-    assert "at or under the 3.0× limit" in got
+    assert got.startswith("New buys aren't held for leverage today: account leverage is 1.40×")
+    assert "under your 2.25× limit, with room for about $8,500 of new buys under it." in got
 
 
 def test_pipeline_a_cache_from_another_day_says_not_built_yet():

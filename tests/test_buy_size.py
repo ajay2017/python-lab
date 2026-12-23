@@ -239,7 +239,7 @@ def test_a_spent_budget_is_used_up():
     assert v["title"] == f"{BADGE_NO} — today's new-position budget is used up"
 
 
-def test_the_leverage_stopgap_reads_the_leverage_text():
+def test_the_leverage_limit_reads_the_leverage_text():
     size = _size(_ask_out(5, 100.0), cache=_cache([], inputs=HOT), inputs=HOT)
     assert size["plan"]["state"] == "called" and size["plan"]["summary"]["called_by"] == "leverage"
     v = bs.research_gate(size, TICKER)
@@ -538,8 +538,8 @@ def test_the_research_block_runs_one_downstream_plan_and_only_for_a_not_held_buy
 def test_the_research_view_call_passes_size():
     src = _app_src()
     i = src.index("buy_decision.research_view(")
-    call = src[i:src.index("size=_qr_size)", i) + len("size=_qr_size)")]
-    assert 'stop_breached=_qr_vi["stop_breached"], size=_qr_size)' in call
+    call = src[i:src.index("today=_today_et())", i) + len("today=_today_et())")]
+    assert 'stop_breached=_qr_vi["stop_breached"], size=_qr_size,' in call
 
 
 def test_the_analysis_loop_calls_ask_for_and_keeps_the_size_res_key_presence():

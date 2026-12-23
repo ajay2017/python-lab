@@ -2543,7 +2543,8 @@ def run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
                     sz, {"status": _daily_budget.BUDGET_UNKNOWN, "reason": why})
         return {"budget": {"state": "unknown", "reason": why, "pct_used": None,
                            "used_logged": None, "used_allocated": None,
-                           "used_list": None, "left": None, "over_line_pct": None,
+                           "used_list": None, "left": None, "leverage_left": None,
+                           "over_line_pct": None,
                            "save_failed": False,
                            "basis_source": None, "broker_gap": None,
                            "broker_rec": None},
@@ -2612,18 +2613,23 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
     # Pass 2 sees pass 1's NEW consumption as if already allocated (or, for a
     # ticker the owner already bought today, as logged $ -- allocate() never
     # counts an allocation for a logged ticker, so carry it on the other side).
+    # The day budget is a FLOW and sees `logged2`; the leverage room is a STOCK, and a
+    # logged ticker's pass-1 size is not in gross yet, so it is passed as `committed`
+    # (an alloc2 entry is already counted by both rooms, so it is never also committed).
     alloc2 = None if allocs is None else dict(allocs)
     logged2 = None if logged is None else dict(logged)
+    committed2 = 0.0
     if res1["state"] == "ok" and alloc2 is not None and logged2 is not None:
         for tk, ent in res1["per_ticker"].items():
             if ent["status"] in (_daily_budget.SIZED, _daily_budget.BUDGET_PARTIAL):
                 if tk in logged2:
                     logged2[tk] = logged2[tk] + ent["dollars"]
+                    committed2 += ent["dollars"]
                 else:
                     alloc2[tk] = {"shares": ent["shares"], "dollars": ent["dollars"]}
     res2 = _daily_budget.allocate(
         basis, logged2, alloc2,
-        [_budget_candidate(it, k) for k, it in others])
+        [_budget_candidate(it, k) for k, it in others], committed=committed2)
 
     per = dict(res2["per_ticker"])
     per.update(res1["per_ticker"])  # emailed wins on any (never expected) overlap
@@ -2695,13 +2701,15 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
         "used_allocated": res1.get("used_allocated"),
         "used_list": res1.get("used_list"),
         "left": res1.get("left"),
+        "leverage_left": res1.get("leverage_left"),
         "over_line_pct": over_pct,
         "save_failed": save_failed,
         # BuyWindowSplit 1a-ii: `allocs` / `logged` are this run's reads from BEFORE
         # save_budget_allocations, so a name this run just wrote is not a holder.
         # `limited` looks at the EMAILED set only (the others are rec-log only).
         "holders": _budget_room.holders(allocs, logged),
-        "limited": any(_budget_room.limited_status(e.get("status"), e.get("exhausted_by"))
+        "limited": any(_budget_room.limited_status(e.get("status"), e.get("exhausted_by"),
+                                                   e.get("cut_by"))
                        for e in res1["per_ticker"].values()),
         **_effective_capital.broker_fields(basis),
     }

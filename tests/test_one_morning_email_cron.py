@@ -277,7 +277,8 @@ def test_leverage_held_day_one_email_no_sizes_no_allocation_rows(monkeypatch):
     assert r.subject.endswith(" · no sizes"), r.subject
     assert "Suggested size" not in r.html and "~10 shares" not in r.html
     assert "Buy $99.00" in r.html                              # the call itself stands
-    assert r.html.count("New-position sizes held") == 1        # one leverage banner
+    # one leverage banner (the card notes also read "Not buying today", without the ⛔)
+    assert r.html.count("⛔ Not buying today") == 1
     assert "shares" not in r.payload["picks"][0]["sizing"]      # the pick's size was withheld
     assert r.alloc_saved == []                                 # no allocation rows written
 

@@ -10,7 +10,7 @@ Pacing text must never say "sized": "not sized" is reserved for the budget.
 """
 from __future__ import annotations
 
-from stock_analyzer import leverage_stopgap
+from stock_analyzer import leverage_limits
 from stock_analyzer.journal_read import CHECK_UNREAD as _TRADES_UNREAD
 from stock_analyzer.macro_read import CHECK_UNREAD as _MACRO_UNREAD
 from stock_analyzer.tone_freshness import CLEARS_READ_AGAIN
@@ -140,13 +140,16 @@ BUDGET_PARTIAL = "budget_partial"
 BUDGET_EXHAUSTED = "budget_exhausted"
 BUDGET_RESERVED = "budget_reserved"
 BUDGET_UNKNOWN = "budget_unknown"
-# entry-holds A2: sizes held by the 3.0x leverage stopgap (`leverage_stopgap`). On a
-# sizing dict it rides beside `budget_exhausted` (flag `budget_leverage_held`); as a
-# `recommendations.rec_budget_state` code it is its own value.
+# Sizes held by the leverage limit (`leverage_limits`: at the limit, or the room under it
+# buys no size). On a sizing dict it rides beside `budget_exhausted` (flag
+# `budget_leverage_held`); as a `recommendations.rec_budget_state` code it is its own value.
 BUDGET_LEVERAGE_HELD = "budget_leverage_held"
+# A size the leverage room cut (a budget_partial whose binding room was the leverage room);
+# a free-text `rec_budget_state` value, so no DDL.
+BUDGET_LEVERAGE_CAPPED = "budget_leverage_capped"
 
 BUDGET_CODES = (BUDGET_PARTIAL, BUDGET_EXHAUSTED, BUDGET_RESERVED, BUDGET_UNKNOWN,
-                BUDGET_LEVERAGE_HELD)
+                BUDGET_LEVERAGE_HELD, BUDGET_LEVERAGE_CAPPED)
 
 
 def _usd(x) -> str:
@@ -174,48 +177,108 @@ def budget_status_line(pct_used, logged, allocated, listed, left,
             f"{DAILY_NEW_POSITION_BUDGET_PCT:g}%, {_usd(left)} left")
 
 
-def leverage_unsized_why() -> str:
-    """The short no-size reason for a leverage hold (risk footer, day view, scorecard
-    cell): the limit from the constant, never typed."""
-    return f"account leverage is above the {leverage_stopgap.limit_text()}× limit"
+def _lev_x(leverage, limit, held):
+    """The measured leverage printed against the limit (`leverage_limits.shown_text`), or
+    None when it isn't a finite number (the sentence then names only the limit: a missing
+    figure is never invented)."""
+    try:
+        x = float(leverage)
+    except (TypeError, ValueError):
+        return None
+    if x != x or abs(x) == float("inf"):
+        return None
+    return leverage_limits.shown_text(x, limit, held=held)
+
+
+def leverage_why(kind=None, *, limit=None, n=None, m=None) -> str:
+    """The card-length reason a leverage hold gives (no prefix; the callers add "Not
+    buying today: "). `kind` "room" = what is left of the room under the limit buys less
+    than one share; "floor" = it buys only `n` of the name's `m` shares, under the
+    remainder floor; anything else = account leverage is at the limit or over it. The limit
+    and the floor percentage come from the constants, never typed."""
+    lim = leverage_limits.limit_text(limit)
+    if kind == "room":
+        return (f"what's left of the room under your {lim}× leverage limit buys less "
+                "than one share")
+    if kind == "floor":
+        n = "?" if n is None else n
+        m = "?" if m is None else m
+        return (f"the room left under your {lim}× leverage limit buys only {n} of its "
+                f"{m} shares, under {_floor_pct()}% of its full size")
+    return f"account leverage is at or above your {lim}× limit"
+
+
+def leverage_unsized_why(kind=None, limit=None) -> str:
+    """The short no-size reason for a leverage hold (risk footer, day view, scorecard cell,
+    Research box): same three kinds as `leverage_why`; the limit from the constant."""
+    lim = leverage_limits.limit_text(limit)
+    if kind == "room":
+        return f"the room left under your {lim}× leverage limit is under one share"
+    if kind == "floor":
+        return (f"the room left under your {lim}× leverage limit buys under "
+                f"{_floor_pct()}% of its full size")
+    return f"account leverage is at or above your {lim}× limit"
 
 
 def leverage_banner_text(leverage, basis_source, leverage_max=None) -> str:
-    """The banner shown above sizes when the 3.0x leverage stopgap holds them (no $:
-    nothing to mask). `leverage` / `leverage_max` come from the budget cache; a missing
-    figure is never invented (the sentence then names only the limit). `basis_source`
-    ("journal" / "broker") names what the ratio was measured on: it can differ from
-    🔗 Risk Analysis's own leverage figure."""
-    lim = leverage_stopgap.limit_text(leverage_max)
-    try:
-        x = float(leverage)
-    except (TypeError, ValueError):
-        x = None
-    if x is not None and x == x and abs(x) != float("inf"):
-        head = (f"⛔ New-position sizes held: account leverage is "
-                f"{leverage_stopgap.shown_text(x, leverage_max)}× "
-                f"({leverage_stopgap.basis_text(basis_source)}), above the {lim}× limit.")
+    """The banner shown above sizes when the leverage limit holds them (no $: nothing to
+    mask). `leverage` / `leverage_max` come from the budget cache; a missing figure is
+    never invented (the sentence then names only the limit). `basis_source` ("journal" /
+    "broker") names what the ratio was measured on: it can differ from 🔗 Risk Analysis's
+    own leverage figure."""
+    lim = leverage_limits.limit_text(leverage_max)
+    x = _lev_x(leverage, leverage_max, True)
+    if x is not None:
+        head = (f"⛔ Not buying today: account leverage is {x}× "
+                f"({leverage_limits.basis_text(basis_source)}), at or above your {lim}× limit.")
     else:
-        head = f"⛔ New-position sizes held: account leverage is above the {lim}× limit."
-    return (f"{head} Buy calls still show, without a size. Sizes return when "
-            f"leverage is {lim}× or lower.")
+        head = f"⛔ Not buying today: account leverage is at or above your {lim}× limit."
+    return f"{head} New buys are sized again when leverage is under {lim}×."
 
 
 def leverage_preview_text(leverage, basis_source, leverage_max=None) -> str:
-    """The Trade Journal BUY-confirm line when the leverage stopgap holds sizes: the
-    budget figure is not shown, and the entry itself is never blocked."""
-    lim = leverage_stopgap.limit_text(leverage_max)
-    try:
-        x = float(leverage)
-    except (TypeError, ValueError):
-        x = None
-    if x is not None and x == x and abs(x) != float("inf"):
-        lead = (f"Account leverage is {leverage_stopgap.shown_text(x, leverage_max)}× "
-                f"({leverage_stopgap.basis_text(basis_source)}), above the {lim}× limit")
+    """The Trade Journal BUY-confirm line when account leverage is already at the limit:
+    the budget figure is not shown, and the entry itself is never blocked."""
+    lim = leverage_limits.limit_text(leverage_max)
+    x = _lev_x(leverage, leverage_max, True)
+    if x is not None:
+        lead = (f"Account leverage is {x}× ({leverage_limits.basis_text(basis_source)}), "
+                f"at or above your {lim}× limit")
     else:
-        lead = f"Account leverage is above the {lim}× limit"
-    return (f"{lead}, so new-position sizes are held until leverage limits are set. "
-            "This entry is not blocked.")
+        lead = f"Account leverage is at or above your {lim}× limit"
+    return f"{lead}: the app isn't buying today. This entry is not blocked."
+
+
+def leverage_after_buy_text(leverage, basis_source, limit, at_limit) -> str:
+    """The sentence the Trade Journal BUY preview appends: leverage after this buy,
+    against the limit (`leverage_limits.after_buy`). Leading space, so it joins the
+    budget sentence. A buy that reaches the limit says the app sizes no new buys until
+    leverage is back under; the entry is never blocked."""
+    lim = leverage_limits.limit_text(limit)
+    basis = leverage_limits.basis_text(basis_source)
+    if at_limit:
+        x = _lev_x(leverage, limit, True)
+        return (f" This buy takes account leverage to about {x}× ({basis}), at or above "
+                f"your {lim}× limit: the app sizes no new buys until it is back under. "
+                "This entry is not blocked.")
+    x = _lev_x(leverage, limit, False)
+    return f" Account leverage after this buy: about {x}× ({basis}), under your {lim}× limit."
+
+
+def leverage_status_suffix(leverage, limit, left) -> str:
+    """The end of the budget status line: leverage against the limit and the room left
+    under it. "" when any of the three is missing (never invented)."""
+    x = _lev_x(leverage, limit, None)
+    try:
+        room = float(left)
+        lim_v = float(limit)
+    except (TypeError, ValueError):
+        return ""
+    if x is None or room != room or abs(room) == float("inf") \
+            or lim_v != lim_v or abs(lim_v) == float("inf"):
+        return ""
+    return (f" · leverage {x}× of your {leverage_limits.limit_text(lim_v)}× limit, "
+            f"{_usd(room)} of room under it")
 
 
 def _floor_pct() -> str:
@@ -246,24 +309,31 @@ def released_note_text(clock=None) -> str:
 def _leverage_note(ctx) -> str:
     why = str(ctx.get("why") or "").strip()
     if not why:
-        why = (f"account leverage is above the {leverage_stopgap.limit_text()}× limit "
-               "that holds new-position sizes until leverage limits are set")
-    return f"Not sized: {why}."
+        why = leverage_why(ctx.get("kind"), limit=ctx.get("limit"),
+                           n=ctx.get("n"), m=ctx.get("m"))
+    return f"Not buying today: {why}."
 
 
 def budget_note(status, ctx=None) -> str:
     """Per-item note for a budget status; "" for any other status. A leverage hold
     (`BUDGET_LEVERAGE_HELD`, or `BUDGET_EXHAUSTED` with `called_by` "leverage") reads
     as leverage, never as net capital at or below zero; `ctx["why"]` is the budget's
-    own reason sentence (with the measured figure) when the caller has it. A
+    own reason sentence (with the measured figure) when the caller has it, else
+    `ctx["kind"]` ("room" / "floor") with `limit` / `n` / `m` (`leverage_why`). A
+    `BUDGET_LEVERAGE_CAPPED` reads "Sized from the room left under your X× leverage
+    limit — n of m shares" (X from the constant). A
     `BUDGET_EXHAUSTED` with `ctx["floor"]` (the remainder floor) reads as "buys only
     n of its m shares", after the called branch. A `BUDGET_EXHAUSTED` with
     `ctx["released"]` (the owner's "Not buying today", BuyWindowSplit 1b) reads
     `released_note_text(ctx["clock"])`, also after the called branch."""
     ctx = ctx if isinstance(ctx, dict) else {}
     if status == BUDGET_LEVERAGE_HELD or (
-            status == BUDGET_EXHAUSTED and ctx.get("called_by") == leverage_stopgap.CALLED_BY):
+            status == BUDGET_EXHAUSTED and ctx.get("called_by") == leverage_limits.CALLED_BY):
         return _leverage_note(ctx)
+    if status == BUDGET_LEVERAGE_CAPPED:
+        return (f"Sized from the room left under your "
+                f"{leverage_limits.limit_text(ctx.get('limit'))}× leverage limit — "
+                f"{ctx.get('n', '?')} of {ctx.get('m', '?')} shares.")
     if status == BUDGET_PARTIAL:
         return (f"Sized from what's left of today's budget — "
                 f"{ctx.get('n', '?')} of {ctx.get('m', '?')} shares.")

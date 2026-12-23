@@ -418,8 +418,11 @@ def test_buy_preview_includes_the_pending_buy():
     prev = bv.buy_preview(INPUTS, early, 1500.0, TODAY, NOW)
     assert prev["state"] == "ok"
     assert prev["pct"] == pytest.approx(25.0)         # (1,000 logged + 1,500) / 10,000
-    assert prev["text"] == ("Today's new buys including this one: 25.0% of net "
-                            f"capital (daily budget {DAILY_NEW_POSITION_BUDGET_PCT:g}%).")
+    # LeverageLimits B-core appends the "leverage after this buy" sentence (pinned in
+    # tests/test_leverage_limits_core.py); the budget sentence itself is unchanged
+    assert prev["text"].startswith("Today's new buys including this one: 25.0% of net "
+                                   f"capital (daily budget {DAILY_NEW_POSITION_BUDGET_PCT:g}%).")
+    assert " Account leverage after this buy: about " in prev["text"]
     assert prev["over"] is False
     # control: the pending $ is what moved it
     assert bv.buy_preview(INPUTS, early, 0.0, TODAY, NOW)["pct"] == pytest.approx(10.0)

@@ -187,10 +187,11 @@ BUDGET_PARTIAL_MIN_FRACTION = 0.25  # Owner decision 2026-11-30 (BuyWindowSplit 
 # the next candidate. Inclusive: exactly this fraction is still offered. Never applies to
 # a full size, a one-share F-255 size or a locked (already emailed) allocation.
 # docs/plans/one-buy-window.md Part 1a. Investment-policy value.
-NEW_BUY_LEVERAGE_STOPGAP_X = 3.0  # GATE, not awareness-only, unlike the LEVERAGE_* block;
-# owner 2026-11-29 posture-review Q5 (value) / batch-A Q6 (sizes only); strict >; replaced by LeverageLimits. Above this account leverage
-# (gross book / the budget's net-capital basis) every new-position SIZE is held (the BUY call
-# still shows, without a size). Binds sizes only (Q6); never touches a sell, a stop or a call.
+LEVERAGE_LIMIT_X = 2.25  # GATE (LeverageLimits buy leg B; owner 2026-12-21 Q1, docs/plans/leverage-limits-b.md).
+# Account leverage = gross book / the daily budget's net-capital basis (leverage_limits.apply). At or above
+# it (inclusive) no new-position size today; under it every app-sized buy fits in the room
+# LEVERAGE_LIMIT_X x basis - gross (daily_budget.allocate). Sizes only: never a sell, a stop or a call.
+# Sell leg C's trigger (owner intent 2.5x) must sit at or above it. Replaces the retired 3.0x stopgap.
 BROKER_FRAME_PAIR_MAX_MINUTES = 10  # Owner decision 2026-11-14 (U3,
 # docs/plans/net-capital-broker-frame.md). The broker position snapshot and the
 # account-cash record are treated as ONE broker sync only when their stamps are within

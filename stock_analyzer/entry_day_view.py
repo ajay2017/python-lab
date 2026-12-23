@@ -33,7 +33,7 @@ from __future__ import annotations
 import math
 
 from stock_analyzer import budget_view, daily_budget, grow_rr_note, hold_reasons, score_text
-from stock_analyzer import leverage_stopgap
+from stock_analyzer import leverage_limits
 from stock_analyzer import journal_read, macro_read, tone_freshness, trend_hold
 from stock_analyzer.signal_reconciliation import GO_TAIL
 
@@ -458,14 +458,19 @@ def display_grow_for_disclosures(grow):
 def scorecard_no_size_text(status, called, called_by=None, exhausted_by=None) -> str:
     """The Shares cell of a not-held Analysis scorecard row that has no size: "—", plus
     the reason when ``budget_view``'s per-ticker ``status`` says the budget is why (used up,
-    net capital at or below zero, held by the leverage stopgap (``called_by`` "leverage",
-    entry-holds A2), cut by the remainder floor (``exhausted_by`` "remainder_floor", when not
+    net capital at or below zero, held by the leverage limit (``called_by`` "leverage", or
+    ``exhausted_by`` "leverage_room" / "leverage_floor": the room under the limit buys no
+    size; LeverageLimits B; these read "not buying today: ..."), cut by the remainder floor (``exhausted_by`` "remainder_floor", when not
     called; BuyWindowSplit 1a), marked "Not buying today" by the owner (``exhausted_by``
     "released"; BuyWindowSplit 1b), or couldn't be checked).  Any other status is a bare "—"."""
     if status == daily_budget.BUDGET_EXHAUSTED:
-        if called and called_by == leverage_stopgap.CALLED_BY:
-            why = hold_reasons.leverage_unsized_why()
-        elif exhausted_by == daily_budget.EXHAUSTED_BY_RELEASED:
+        if called and called_by == leverage_limits.CALLED_BY:
+            return f"— (not buying today: {hold_reasons.leverage_unsized_why()})"
+        if exhausted_by == daily_budget.EXHAUSTED_BY_LEVERAGE:
+            return f"— (not buying today: {hold_reasons.leverage_unsized_why('room')})"
+        if exhausted_by == daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR:
+            return f"— (not buying today: {hold_reasons.leverage_unsized_why('floor')})"
+        if exhausted_by == daily_budget.EXHAUSTED_BY_RELEASED:
             # BuyWindowSplit 1b: the owner marked it "Not buying today" (never in a called state).
             why = hold_reasons.released_unsized_why()
         elif not called and exhausted_by == daily_budget.EXHAUSTED_BY_FLOOR:

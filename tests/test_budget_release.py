@@ -251,7 +251,7 @@ def test_loader_garbage_released_at_fails_the_whole_read_closed(garbage):
 
 # ── daily_budget.allocate: released rows ─────────────────────────────────────
 
-BASIS = {"state": "ok", "basis": 100000.0, "reason": None}
+BASIS = {"state": "ok", "basis": 100000.0, "reason": None, "leverage_room": 1e9}
 # DAILY_NEW_POSITION_BUDGET_PCT of 100000 is the budget; tests read it from the result.
 
 

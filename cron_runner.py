@@ -200,6 +200,7 @@ def _rec_budget_state(sz) -> "str | None":
     for _flag, _code in (("budget_unknown", hold_reasons.BUDGET_UNKNOWN),
                          ("budget_leverage_held", hold_reasons.BUDGET_LEVERAGE_HELD),
                          ("budget_exhausted", hold_reasons.BUDGET_EXHAUSTED),
+                         ("budget_leverage_capped", hold_reasons.BUDGET_LEVERAGE_CAPPED),
                          ("budget_capped", hold_reasons.BUDGET_PARTIAL),
                          ("budget_reserved", hold_reasons.BUDGET_RESERVED)):
         if sz.get(_flag):

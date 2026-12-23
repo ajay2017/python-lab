@@ -243,7 +243,7 @@ def test_an_unreadable_trade_log_says_nothing():
 def test_allocate_ignores_source_and_created_at():
     cand = {"ticker": "AAA", "composite": 80, "momentum": 50, "is_etf": False,
             "price": 100.0, "sizing": {"shares": 24, "total_cost": 2400.0}}
-    base = {"state": "ok", "basis": 10000.0}
+    base = {"state": "ok", "basis": 10000.0, "leverage_room": 1e9}
     bare = {"CVX": {"shares": 6, "dollars": 900.0}}
     rich = {"CVX": {"shares": 6, "dollars": 900.0, "source": "scan:morning",
                     "created_at": "2026-12-04T14:50:00+00:00"}}

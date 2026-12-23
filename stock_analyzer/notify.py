@@ -20,7 +20,7 @@ from stock_analyzer.constants import (
     NET_CAPITAL_POSITION_CAP_PCT,
     SINGLE_NAME_CEILING,
 )
-from stock_analyzer import broker_frame, budget_room, hold_reasons, leverage_stopgap
+from stock_analyzer import broker_frame, budget_room, hold_reasons, leverage_limits
 from stock_analyzer import morning_email
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
@@ -69,17 +69,26 @@ def _budget_notes(sz: dict, budget: "dict | None" = None, is_pick: bool = True) 
     called = isinstance(budget, dict) and budget.get("state") == "called"
     texts = []
     if sz.get("budget_capped"):
-        texts.append(hold_reasons.budget_note(hold_reasons.BUDGET_PARTIAL, {
-            "n": int(sz["shares"]) if sz.get("shares") else "?",
-            "m": (int(sz["budget_uncapped_shares"])
-                  if sz.get("budget_uncapped_shares") is not None else "?")}))
+        _n = int(sz["shares"]) if sz.get("shares") else "?"
+        _m = (int(sz["budget_uncapped_shares"])
+              if sz.get("budget_uncapped_shares") is not None else "?")
+        if sz.get("budget_leverage_capped"):
+            # LeverageLimits B: the leverage room cut it, not what's left of the day budget.
+            texts.append(hold_reasons.budget_note(hold_reasons.BUDGET_LEVERAGE_CAPPED, {
+                "n": _n, "m": _m, "limit": sz.get("budget_leverage_max")}))
+        else:
+            texts.append(hold_reasons.budget_note(
+                hold_reasons.BUDGET_PARTIAL, {"n": _n, "m": _m}))
     if sz.get("budget_reserved"):
         texts.append(hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED))
     if sz.get("budget_leverage_held"):
-        # entry-holds A2: the 3.0x leverage stopgap held the size; reads as leverage,
-        # never as net capital at or below zero (the sizing carries the reason).
+        # The leverage limit held the size; reads as leverage, never as net capital at or
+        # below zero (the sizing carries the reason; same context as budget_view.card_note).
         texts.append(hold_reasons.budget_note(
-            hold_reasons.BUDGET_LEVERAGE_HELD, {"why": sz.get("budget_reason")}))
+            hold_reasons.BUDGET_LEVERAGE_HELD,
+            {"why": sz.get("budget_reason"), "kind": sz.get("budget_leverage_by"),
+             "limit": sz.get("budget_leverage_max"), "n": sz.get("budget_floor_shares"),
+             "m": sz.get("budget_full_shares")}))
     elif sz.get("budget_released"):
         # BuyWindowSplit 1b: defensive -- cron leaves a released name out of emails, but a
         # render must never call an owner-released size "budget used up".
@@ -118,6 +127,9 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
             budget.get("pct_used"), budget.get("used_logged"),
             budget.get("used_allocated"), budget.get("used_list"),
             budget.get("left"), list_label=list_label)
+            + hold_reasons.leverage_status_suffix(
+                budget.get("leverage"), budget.get("leverage_max"),
+                budget.get("leverage_left"))
             + broker_frame.disclosure_text(
                 budget.get("broker_rec"), NET_CAPITAL_BROKER_GAP_NOTE_PCT))
         if budget.get("over_line_pct") is not None:
@@ -126,8 +138,8 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
         # by it (shares + email time, no dollars). Absent keys say nothing.
         lines.append(budget_room.held_by_text(
             budget.get("holders"), budget.get("limited"), "ok"))
-    elif state == "called" and budget.get("called_by") == leverage_stopgap.CALLED_BY:
-        # entry-holds A2: the same banner the app shows (one voice, no $ to mask).
+    elif state == "called" and budget.get("called_by") == leverage_limits.CALLED_BY:
+        # LeverageLimits B: the same banner the app shows (one voice, no $ to mask).
         lines.append(hold_reasons.leverage_banner_text(
             budget.get("leverage"), budget.get("basis_source"), budget.get("leverage_max")))
     elif state == "called":

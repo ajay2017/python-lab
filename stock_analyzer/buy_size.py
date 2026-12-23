@@ -197,7 +197,9 @@ def _why(plan, row, ask, t) -> str:
     inner = ask.get("ask")
     price = finite_or_none(inner.get("price")) if isinstance(inner, dict) else None
     if (exhausted_by not in (_daily_budget.EXHAUSTED_BY_RELEASED,
-                             _daily_budget.EXHAUSTED_BY_FLOOR)
+                             _daily_budget.EXHAUSTED_BY_FLOOR,
+                             _daily_budget.EXHAUSTED_BY_LEVERAGE,
+                             _daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR)
             and not called and left is not None and price is not None
             and price > 0 and 0 < left < price):
         return f"today's room left is less than one share of {t}"
@@ -205,8 +207,9 @@ def _why(plan, row, ask, t) -> str:
         entry = {"status": row.get("status"), "exhausted_by": exhausted_by,
                  "floor_shares": row.get("floor_shares"),
                  "uncapped_shares": row.get("uncapped_shares"),
-                 "released_at": row.get("released_at")}
-        # The leverage stopgap's called state names itself on the plan's summary; the row
+                 "released_at": row.get("released_at"),
+                 "leverage_max": row.get("leverage_max"), "cut_by": row.get("cut_by")}
+        # The leverage limit's called state names itself on the plan's summary; the row
         # carries only the status (budget_view._exhausted_note reads it off the entry).
         if called and isinstance(summary, dict) and summary.get("called_by"):
             entry["called_by"] = summary.get("called_by")

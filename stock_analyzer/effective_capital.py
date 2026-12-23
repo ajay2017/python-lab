@@ -29,7 +29,7 @@ import math
 
 import numpy as np
 
-from stock_analyzer import broker_frame, daily_budget, leverage_stopgap, sync_timing
+from stock_analyzer import broker_frame, daily_budget, leverage_limits, sync_timing
 from stock_analyzer.constants import BROKER_FRAME_PAIR_MAX_MINUTES
 from stock_analyzer.daily_pnl import _is_split
 
@@ -51,16 +51,72 @@ def budget_inputs(gross_book, net_capital, basis_state, acct_rec, frame=None) ->
     }
 
 
+def broker_post_sync(trades_df, frame) -> "dict | None":
+    """What was logged AFTER the Robinhood snapshot, for a broker-bound basis's gross
+    (`leverage_limits.apply`): `daily_budget.trades_after_split` over the trades after
+    the frame's `captured_at`, with the frame's unpriced and split-excluded tickers
+    skipped. Such a ticker is not in `gross_book - frame_adjust` the normal way, so
+    subtracting its SELL would under-read and adding its BUY would count it twice.
+    `"sell"` is capped per ticker at what the frame shows Robinhood still holding (that
+    ticker's `rows` entry with `dollars` < 0, the journal short of the broker by that
+    much): `gross_book - frame_adjust` IS Robinhood's holdings, so a SELL that filled
+    before the sync but carries a later fill time leaves no row and must not come off
+    a second time (journal AAA 20 / BBB 70 at $100 = Robinhood, a $1,000 BBB SELL timed
+    after the sync: the gross reads 9,000, not 8,000). No row, or a `dollars` that is
+    missing, not a number or >= 0, caps at 0 (nothing subtracted: tightening). The raw
+    total stays as `"sell_uncapped"`; BUYs and unknown-time rows are as
+    `daily_budget.trades_after_split` returns them. None when the frame isn't state "ok" with a `captured_at`, or the trade log can't
+    be read, or the frame lacks its `unpriced` / `excluded` lists (the caller reads None as
+    an unmeasurable leverage). Pure, never raises."""
+    try:
+        if not isinstance(frame, dict) or frame.get("state") != "ok":
+            return None
+        cap = frame.get("captured_at")
+        if cap is None:
+            return None
+        unpriced, excluded = frame.get("unpriced"), frame.get("excluded")
+        if not isinstance(unpriced, (list, tuple, set, frozenset)) \
+                or not isinstance(excluded, (list, tuple)):
+            return None                 # a state "ok" frame always carries both lists
+        skip = {str(t).strip().upper() for t in unpriced}
+        for e in excluded:
+            if isinstance(e, dict) and e.get("ticker"):
+                skip.add(str(e["ticker"]).strip().upper())
+        post = daily_budget.trades_after_split(trades_df, None, cap, skip_tickers=skip)
+        if post is None:
+            return None
+        short: dict = {}                # {TICKER: $ the broker holds beyond the journal}
+        rows = frame.get("rows")
+        for r in (rows if isinstance(rows, (list, tuple)) else ()):
+            try:
+                d = float(r["dollars"])
+                tk = str(r["ticker"]).strip().upper()
+            except (TypeError, ValueError, KeyError):
+                continue
+            if math.isfinite(d) and d < 0:
+                short[tk] = short.get(tk, 0.0) - d
+        out = dict(post)
+        out["sell_uncapped"] = post["sell"]
+        out["sell"] = sum(min(usd, short.get(tk, 0.0))
+                          for tk, usd in post["sell_by_ticker"].items())
+        return out
+    except Exception:
+        return None
+
+
 def reconciled_basis(inputs, trades_df, day, now) -> dict:
     """`daily_budget.budget_basis` fed the raw journal pair, then tightened to
     Robinhood's positions. The ONLY budget-basis entry point for `budget_view`
     (its three sites) and the cron's `_run_daily_budget`. Returns the
     `budget_basis` dict plus {source, gap, checked, journal_net, frame_state,
-    frame_adjust} (`broker_frame.reconcile_budget_basis`), then the 3.0x leverage
-    stopgap (`leverage_stopgap.apply`, entry-holds A2): a basis whose account
-    leverage is over `NEW_BUY_LEVERAGE_STOPGAP_X` comes back state "called" with
-    `called_by` "leverage" (+ `leverage`, `leverage_max`); an unmeasurable
-    leverage comes back "unknown". The app and the cron read the same result."""
+    frame_adjust} (`broker_frame.reconcile_budget_basis`), then the leverage limit
+    (`leverage_limits.apply`, LeverageLimits B): a basis whose account leverage is at
+    or above `LEVERAGE_LIMIT_X` comes back state "called" with `called_by` "leverage";
+    under it the basis carries `leverage`, `leverage_max`, `leverage_gross` and
+    `leverage_room` (the room `daily_budget.allocate` shares with the day budget); an
+    unmeasurable leverage comes back "unknown". A broker-bound basis measures its gross
+    from Robinhood's positions plus what was logged after the sync (`broker_post_sync`).
+    The app and the cron read the same result."""
     bi = inputs if isinstance(inputs, dict) else {}
     basis = daily_budget.budget_basis(
         bi.get("gross_book"), bi.get("net_capital"),
@@ -68,7 +124,9 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
         bi.get("cash_as_of"), trades_df, day, now)
     basis = broker_frame.reconcile_budget_basis(
         basis, bi.get("gross_book"), bi.get("cash_balance"), bi.get("broker_frame"))
-    return leverage_stopgap.apply(basis, bi.get("gross_book"))
+    post = (broker_post_sync(trades_df, bi.get("broker_frame"))
+            if basis.get("state") == "ok" and basis.get("source") == "broker" else None)
+    return leverage_limits.apply(basis, bi.get("gross_book"), post_sync=post)
 
 
 def split_tickers_since(trades_df, captured_at) -> frozenset:
@@ -154,8 +212,8 @@ def resolve(gross_book, cash_rec, journal_net, journal_state, snapshot,
 def broker_fields(basis) -> dict:
     """The fields the budget cache / dict / plan summary carry, from a
     `reconciled_basis` result: the Robinhood check's three, plus the leverage
-    stopgap's `called_by` ("leverage" or None) / `leverage` / `leverage_max`
-    (entry-holds A2). Primitives only (the budget dict is persisted and
+    leverage limit's `called_by` ("leverage" or None) / `leverage` / `leverage_max` /
+    `leverage_room` (LeverageLimits B). Primitives only (the budget dict is persisted and
     emailed): no Timestamp, no frame."""
     b = basis if isinstance(basis, dict) else {}
     return {
@@ -164,6 +222,7 @@ def broker_fields(basis) -> dict:
         "called_by": b.get("called_by"),
         "leverage": b.get("leverage"),
         "leverage_max": b.get("leverage_max"),
+        "leverage_room": b.get("leverage_room"),
         "broker_rec": {k: b.get(k) for k in (
             "state", "source", "gap", "checked", "journal_net", "frame_state",
             "frame_adjust")},
@@ -194,7 +253,19 @@ def log_line(eff) -> str:
 
 def budget_log_suffix(budget) -> str:
     """Suffix for the cron's budget log lines:
-    ` · basis_source=journal broker_gap=0.00` (n/a when the budget has none)."""
+    ` · basis_source=journal broker_gap=0.00 leverage=2.00 limit=2.25 lev_left=1500`
+    (n/a when the budget has none; the Railway live check for LeverageLimits B)."""
     b = budget if isinstance(budget, dict) else {}
+
+    def _fmt(v, spec):
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return "n/a"
+        return format(x, spec) if math.isfinite(x) else "n/a"
+
     return (f" · basis_source={b.get('basis_source') or 'n/a'} "
-            f"broker_gap={_fmt_gap(b.get('broker_gap'))}")
+            f"broker_gap={_fmt_gap(b.get('broker_gap'))}"
+            f" leverage={_fmt(b.get('leverage'), '.2f')}"
+            f" limit={_fmt(b.get('leverage_max'), 'g')}"
+            f" lev_left={_fmt(b.get('leverage_left'), '.0f')}")

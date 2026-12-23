@@ -139,14 +139,16 @@ def test_t2_same_sell_recorded_same_day_is_uncertain_not_bound():
 
 # ---------------------------------------------------------------- T3
 def test_t3_log_time_buy_inside_the_sync_stays_failsafe_journal():
-    args = ([("AAA", 20), ("BBB", 80)], -5000.0, "2026-11-16T16:15:00Z",
+    # cash -4,000 (was -5,000): the 2.25x leverage limit calls 10,000 / 4,000 = 2.5x; at -4,000
+    # the basis is 5,000 and leverage 2.0x, so the status line is still shown.
+    args = ([("AAA", 20), ("BBB", 80)], -4000.0, "2026-11-16T16:15:00Z",
             {"AAA": 20, "BBB": 80}, "2026-11-16T16:14:00Z")
     eff, out, _t, _n = _world(
         *args, [("2026-11-16T17:00:00Z", "BUY", "AAA", 10, 100.0, "fill")],
         "2026-11-16T18:00:00Z")
-    assert eff["net"] == pytest.approx(5000.0)
+    assert eff["net"] == pytest.approx(6000.0)
     c = out["cache"]
-    assert c["basis"] == pytest.approx(4000.0) and c["basis_source"] == "journal"
+    assert c["basis"] == pytest.approx(5000.0) and c["basis_source"] == "journal"
     assert c["broker_gap"] == 0.0
     _no_suffix(bv.status_line_text(c))
     # unknown-timed BUY: still subtracted (fail-safe), and flagged uncertain
@@ -154,7 +156,7 @@ def test_t3_log_time_buy_inside_the_sync_stays_failsafe_journal():
         *args, [("2026-11-16T17:00:00Z", "BUY", "AAA", 10, 100.0, "recorded")],
         "2026-11-16T18:00:00Z")
     c = out["cache"]
-    assert c["basis"] == pytest.approx(4000.0) and c["basis_source"] == "journal"
+    assert c["basis"] == pytest.approx(5000.0) and c["basis_source"] == "journal"
     assert c["lag_uncertain"] == pytest.approx(1000.0)
 
 
@@ -510,14 +512,20 @@ def test_log_line_formats():
 
 
 def test_budget_log_suffix_formats():
+    # LeverageLimits B-core: the suffix also carries the leverage figures (n/a when missing)
+    na = " leverage=n/a limit=n/a lev_left=n/a"
     assert ec.budget_log_suffix({"basis_source": "journal", "broker_gap": 0.0}) == (
-        " · basis_source=journal broker_gap=0.00")
+        " · basis_source=journal broker_gap=0.00" + na)
     assert ec.budget_log_suffix({"basis_source": "broker", "broker_gap": 1000}) == (
-        " · basis_source=broker broker_gap=1000.00")
-    assert ec.budget_log_suffix({}) == " · basis_source=n/a broker_gap=n/a"
-    assert ec.budget_log_suffix(None) == " · basis_source=n/a broker_gap=n/a"
+        " · basis_source=broker broker_gap=1000.00" + na)
+    assert ec.budget_log_suffix({}) == " · basis_source=n/a broker_gap=n/a" + na
+    assert ec.budget_log_suffix(None) == " · basis_source=n/a broker_gap=n/a" + na
     assert ec.budget_log_suffix({"basis_source": None, "broker_gap": float("nan")}) == (
-        " · basis_source=n/a broker_gap=n/a")
+        " · basis_source=n/a broker_gap=n/a" + na)
+    assert ec.budget_log_suffix({"basis_source": "journal", "broker_gap": 0.0,
+                                 "leverage": 2.0, "leverage_max": 2.25,
+                                 "leverage_left": 1500.0}) == (
+        " · basis_source=journal broker_gap=0.00 leverage=2.00 limit=2.25 lev_left=1500")
 
 
 # ---------------------------------------------------------------- hygiene
@@ -584,7 +592,10 @@ def test_buy_preview_uses_the_tightened_basis_and_says_nothing_extra():
     assert bp["state"] == "ok"
     # (1,000 logged + 500 pending) / frame basis 5,000
     assert bp["pct"] == pytest.approx(30.0)
-    assert "Robinhood" not in bp["text"]
+    # the budget sentence says nothing about the Robinhood check; LeverageLimits B-core's
+    # "leverage after this buy" sentence names its own basis (Robinhood's positions here)
+    assert "Robinhood" not in bp["text"].split(" Account leverage after this buy")[0]
+    assert "Robinhood's positions ÷ net capital" in bp["text"]
 
 
 def test_books_agree_is_byte_identical_to_no_frame_except_the_suffix():
