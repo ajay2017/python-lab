@@ -1983,6 +1983,9 @@ _GATE_FILES = {
     # or sold, and whether each Act / review call is name-level (it may stand) or book-level (it is
     # withheld). A wrong call lets a pre-trade sale, trim or add stand after the book changed.
     "stock_analyzer/stale_withhold.py",
+    # Added 2026-12-23 (YahooCloseLagNoFallback C1): decides which history frame (the stale
+    # one or a re-read) a held sell stop is built from; a wrong call keeps old stops all day.
+    "stock_analyzer/stale_history_refetch.py",
 }
 
 

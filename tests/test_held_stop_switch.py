@@ -103,8 +103,11 @@ def test_unadjusted_history_is_cached_per_et_day_and_failures_raise():
     dec = ast.unparse(fn.decorator_list[0])
     assert "cache_data" in dec and "86400" in dec          # ttl = 1 day
     assert "et_date" in [a.arg for a in fn.args.args]      # no leading underscore: part of the key
+    assert "refetch_n" in [a.arg for a in fn.args.args]    # YahooCloseLagNoFallback C1: part of the key
     assert "fetch_or_raise" in ast.unparse(fn)             # a failure raises, so it isn't cached
-    assert "neg_cache_active(" in ast.unparse(_func(tree, "_unadjusted_history_or_raise"))
+    # the negative cache now lives inside get_history (unit-tested in test_stale_history_refetch)
+    src = ast.unparse(_func(tree, "_unadjusted_history_or_raise"))
+    assert "_stale_history_refetch.get_history(" in src and "_unadj_refetch_state()" in src
 
 
 def test_headless_build_context_wiring():

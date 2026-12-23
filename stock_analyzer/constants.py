@@ -1737,6 +1737,10 @@ DATA_FMP_INFO_CACHE_TTL_SEC = 3600
 # remembered before the app retries it, so a Yahoo outage isn't hit on every
 # rerun. A cache lifetime, not a decision threshold (finding #26 C3).
 HELD_STOP_UNADJ_NEG_CACHE_SEC = 300
+# Seconds between re-reads of a long (unadjusted) history that lacks the previous
+# session's bar (Yahoo lag, YahooCloseLagNoFallback C1). A cache lifetime, not a
+# decision threshold. A fresh frame is still kept all ET day.
+HELD_STOP_STALE_REFETCH_SEC = 900
 
 # FMP free-tier daily budget (250 calls/day on the free plan). The soft-cap
 # pauses all FMP requests for the rest of the day, leaving a safety buffer

@@ -98,6 +98,7 @@ from stock_analyzer import report_window as _report_window   # #25: the MAYBE / 
 from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
+from stock_analyzer import stale_history_refetch as _stale_history_refetch   # YahooCloseLagNoFallback C1
 from stock_analyzer import risk_window
 from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
@@ -3112,13 +3113,17 @@ def _budget_strict_allocations():
 # ── Held-position stop (finding #26 C3) ──────────────────────────────────────
 # The automatic stop of every holding is built by held_stop_wiring from a LONG
 # split-adjusted, dividend-UNadjusted history (Yahoo only). One fetch per name
-# per ET day; a failure raises (st.cache_data never stores an exception) and is
-# remembered for HELD_STOP_UNADJ_NEG_CACHE_SEC so a Yahoo outage isn't retried on every
-# rerun. `et_date` has no leading underscore on purpose: it IS the cache key.
+# per ET day while the frame is fresh; while it lacks the previous session's bar it is
+# re-read every HELD_STOP_STALE_REFETCH_SEC (stale_history_refetch). A failure raises
+# (st.cache_data never stores an exception) and is remembered for
+# HELD_STOP_UNADJ_NEG_CACHE_SEC so a Yahoo outage isn't retried on every rerun.
+# `et_date` and `refetch_n` have no leading underscore on purpose: they ARE the cache key.
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def _cached_unadjusted_history(ticker: str, period: str, et_date: str):
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=400)
+def _cached_unadjusted_history(ticker: str, period: str, et_date: str, refetch_n: int):
+    # max_entries: each stale re-read adds a key (one per bucket) and an older one can't be
+    # deleted individually; an evicted fresh entry costs one re-fetch
     return _held_stop_wiring.fetch_or_raise(ticker, period)
 
 
@@ -3243,22 +3248,19 @@ def _screen_manual_stops_for_split(manual_stops):
 
 
 @st.cache_resource
-def _unadj_negative_cache() -> dict:
+def _unadj_refetch_state() -> dict:
     return {}
 
 
 def _unadjusted_history_or_raise(ticker: str, period: str):
-    """`fetch_history` for build_held_stops: cached per ET day; raises on failure."""
-    _neg = _unadj_negative_cache()
+    """`fetch_history` for build_held_stops: cached per ET day while fresh, re-read every
+    HELD_STOP_STALE_REFETCH_SEC while stale (the stale frame is returned meanwhile);
+    raises only when no frame from today exists."""
     _k = (str(ticker).upper(), str(period))
-    _t = _neg.get(_k)
-    if _held_stop_view.neg_cache_active(_t, time.time()):
-        raise RuntimeError("unadjusted history fetch failed recently")
-    try:
-        return _cached_unadjusted_history(_k[0], _k[1], _today_et().isoformat())
-    except Exception:
-        _neg[_k] = time.time()
-        raise
+    _d = _today_et()
+    return _stale_history_refetch.get_history(
+        _unadj_refetch_state(), _k, _d, time.time(),
+        lambda _n: _cached_unadjusted_history(_k[0], _k[1], _d.isoformat(), _n))
 
 
 def _held_stops_for(holdings, held_data) -> dict:
