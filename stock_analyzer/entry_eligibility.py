@@ -16,6 +16,7 @@ from datetime import date, time as _time
 from zoneinfo import ZoneInfo
 
 from stock_analyzer import buy_check_state as _bcs
+from stock_analyzer import entry_stretch as _es
 from stock_analyzer import journal_read as _jr
 from stock_analyzer import macro_read as _mr
 from stock_analyzer import macro_sector_gate as _msg
@@ -386,10 +387,29 @@ def check_trend(ctx):
     return h
 
 
-# stale -> tone -> macro -> news -> earnings -> journal -> trend. A future check is one
-# function above plus one entry here.
+def check_stretch(ctx):
+    """B3 / entry timing C1 (docs/plans/entry-timing.md): a not-held new entry OUTSIDE Grow
+    Today's lane is held while its price is more than ``ENTRY_STRETCH_MAX_ATR`` ATRs above its
+    20-day average, both from completed daily bars as of ``ctx["as_of"]``
+    (``entry_stretch.entry_result``). ``ctx["as_of"]`` None / absent = not wired = no hold and
+    no note (the ``check_journal`` / ``check_trend`` precedent). A wired check that can't
+    measure holds as the abstention ``stretch_unread`` (no gate id), never a pass.
+    ``ctx["grow_lane"]`` True = Grow Today's own name, decided there (a passed lane note);
+    False / None = the check applies. A ``stretch`` hold carries the calling surface's
+    ``gate_ids["stretch"]`` (G-40 on the Watchlist). Appended LAST to ``DEFAULT_CHECKS``: every
+    other hold binds first."""
+    if ctx.get("as_of") is None:
+        return None
+    r = _es.entry_result(ctx.get("bundle"), ctx["as_of"], ctx.get("grow_lane"))
+    if r.get("kind") == "hold" and r.get("check") == _es.CHECK_STRETCH:
+        r = {**r, "gate_id": _gid(ctx, "stretch")}
+    return r
+
+
+# stale -> tone -> macro -> news -> earnings -> journal -> trend -> stretch. A future check is
+# one function above plus one entry here.
 DEFAULT_CHECKS = (check_stale, check_tone, check_macro, check_news, check_earnings,
-                  check_journal, check_trend)
+                  check_journal, check_trend, check_stretch)
 
 DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 
@@ -397,7 +417,8 @@ DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 # gate. When a policy hold fires on the same name it binds instead, so the
 # ledgered gate row (G-28 etc.) is never lost behind an abstention.
 _ABSTENTION_CHECKS = frozenset({"tone_unread", _mr.CHECK_UNREAD, _jr.CHECK_UNREAD,
-                                _bcs.CHECK_EARNINGS_UNKNOWN, _th.CHECK_UNREAD})
+                                _bcs.CHECK_EARNINGS_UNKNOWN, _th.CHECK_UNREAD,
+                                _es.CHECK_UNREAD})
 
 
 def _binding_hold(holds):
@@ -412,7 +433,8 @@ def _binding_hold(holds):
 def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
                 news=None, earnings_days=None, gate_ids=None, checks=None,
                 ticker=None, news_read_failed=False, trades_read=None,
-                trend_state=None, sector_error=False) -> dict:
+                trend_state=None, sector_error=False, as_of=None,
+                grow_lane=None) -> dict:
     """Run every check; never returns None.
 
     Returns ``eligible``/``holds``/``binding`` plus ``unchecked`` (checks that
@@ -421,7 +443,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     the news note; ``news_read_failed`` True = the headline read itself raised.
 
     ``news`` is ``{"compound", "n", "headline"}`` or None. ``gate_ids`` maps
-    "tone"/"macro" to the calling surface's ledger gate id (stale/news/earnings
+    "tone"/"macro" (and "trend" / "stretch") to the calling surface's ledger gate id (stale/news/earnings
     never carry one). ``macro_map`` is ``macro_block_map``'s result (None = the
     calendar couldn't be read: a HOLD, ``macro_unread``). ``trades_read`` is False
     when the surface's strict read of the trade journal failed (a HOLD,
@@ -431,14 +453,17 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     ``unknown`` holds it as the abstention ``trend_unread``, ``clear`` and None (not
     wired) hold nothing. ``sector_error`` True (R7 C11) = the surface's sector resolution
     crashed, so an unknown-sector macro hold says "couldn't be resolved" rather than
-    "no sector label from the data provider".
+    "no sector label from the data provider". ``as_of`` (B3) is the ET date the price stretch
+    is measured as of (completed bars before it): None = the stretch check is not wired and
+    holds nothing; ``grow_lane`` True = 🏠 Grow Today's own name (the stretch check passes with a
+    lane note), False / None = the check applies.
     """
     ctx = {
         "bundle": bundle, "tone_state": tone_state, "sector": sector,
         "macro_map": macro_map, "news": news, "earnings_days": earnings_days,
         "gate_ids": gate_ids, "ticker": ticker, "news_read_failed": news_read_failed,
         "trades_read": trades_read, "trend_state": trend_state,
-        "sector_error": sector_error,
+        "sector_error": sector_error, "as_of": as_of, "grow_lane": grow_lane,
     }
     holds: list = []
     unchecked: list = []
@@ -453,7 +478,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
             unchecked.append({"check": r.get("check"), "why": r.get("why")})
         elif kind == "passed":
             note = {"check": r.get("check"), "detail": r.get("detail")}
-            for k in ("n", "compound"):
+            for k in ("n", "compound", "stretch", "lane"):
                 if k in r:
                     note[k] = r[k]
             passed.append(note)
@@ -501,22 +526,28 @@ def watchlist_run_ctx(tone_state, macro_events, today: date, now_et,
     ``trades_read`` (False when the surface's strict trade-journal read failed ->
     check_journal holds every name, ``trades_unread``; None = not wired) and
     ``trend_state`` (``trend_hold.state_from``'s result: hold / unknown hold every name,
-    ``trend`` / ``trend_unread``; None = not wired, no hold)."""
+    ``trend`` / ``trend_unread``; None = not wired, no hold). ``as_of`` (B3) is `today`: the ONE
+    production wiring point for the price-stretch check (app Watchlist, cron Watchlist, Analysis
+    and Research all build their run context here)."""
     return {"tone_state": tone_state,
             "macro_map": macro_block_map(macro_events, today, now_et),
             "trades_read": trades_read,
-            "trend_state": trend_state}
+            "trend_state": trend_state,
+            "as_of": today}
 
 
 def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items,
-                         sector_error=False) -> dict:
+                         sector_error=False, grow_lane=None) -> dict:
     """The full per-ticker ``entry_ctx``. ``sector`` is the curated
     ``sector_gate_context`` sector and is passed ONLY when ``classified`` (else
     None -> check_macro holds it as "sector unknown" while a sector-keyed event
     is imminent, and passes it when none is). ``news_items`` None means the
     headline read raised (``news_read_failed`` True -> "headlines couldn't be read");
     an empty list is a completed read with nothing usable, which check_news words
-    from the bundle's ``news_status`` (``curate_news_items`` never returns None)."""
+    from the bundle's ``news_status`` (``curate_news_items`` never returns None). ``grow_lane``
+    (B3) is the caller's ``entry_rr_hold.in_lane`` read for this ticker (the lane is computed by
+    callers: this module can't import ``entry_rr_hold``, an import cycle); True = Grow Today's
+    own name."""
     return {
         "tone_state": run_ctx.get("tone_state"),
         "macro_map": run_ctx.get("macro_map"),
@@ -526,6 +557,8 @@ def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items,
         "news_read_failed": news_items is None,
         "sector": sector if classified else None,
         "sector_error": sector_error is True,
+        "as_of": run_ctx.get("as_of"),
+        "grow_lane": grow_lane,
     }
 
 
@@ -925,6 +958,10 @@ HELD_KIND_LABELS = {
     "group": "correlated-group cap",
     "group_unmeasured": "group can't be measured",
     "group_unread": "group check couldn't run",
+    # B3 / entry timing C1: the price is more than ENTRY_STRETCH_MAX_ATR ATRs above its 20-day
+    # average (G-40 on the Watchlist), or the stretch couldn't be measured
+    "stretch": "price stretched",
+    "stretch_unread": "price stretch couldn't be measured",
 }
 
 
@@ -1059,11 +1096,13 @@ def analysis_needs_check(basis, label, held) -> bool:
 
 def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                             classified, news_items, earnings, today: date,
-                            ticker=None, sector_error=False) -> dict:
+                            ticker=None, sector_error=False, grow_lane=None) -> dict:
     """Build the per-ticker context with the Watchlist's own helpers, run
     ``entry_check`` and decide.  A crash anywhere in the check fails CLOSED
     (``reason_if_no_size`` = "entry check couldn't run"); a held name or a
-    non-Buy verdict skips the check entirely."""
+    non-Buy verdict skips the check entirely.  ``grow_lane`` (B3) is the caller's
+    ``entry_rr_hold.in_lane`` read for this ticker (True = 🏠 Grow Today's own name: the
+    price-stretch check passes); the price stretch is measured as of ``run_ctx["as_of"]``."""
     needs_check = analysis_needs_check(basis, label, held)
     entry = None
     crashed = False
@@ -1073,7 +1112,8 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
     if needs_check:
         try:
             tctx = watchlist_ticker_ctx(run_ctx, sector=sector, classified=classified,
-                                        news_items=news_items, sector_error=sector_error)
+                                        news_items=news_items, sector_error=sector_error,
+                                        grow_lane=grow_lane)
             entry = entry_check(
                 bundle=bundle, tone_state=tctx["tone_state"], sector=tctx["sector"],
                 macro_map=tctx["macro_map"], news=tctx["news"],
@@ -1082,6 +1122,7 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                 trades_read=tctx["trades_read"],
                 trend_state=tctx["trend_state"],
                 sector_error=tctx["sector_error"],
+                as_of=tctx["as_of"], grow_lane=tctx["grow_lane"],
             )
         except Exception:
             entry, crashed = None, True
@@ -1108,6 +1149,28 @@ def _trend_tile(decision, trend_state, crashed=False) -> dict:
                        else "S&P 500 trend isn't Weakening or Falling")}
 
 
+def _stretch_tile(holds, passed, crashed) -> "dict | None":
+    """The "Stretch" tile (B3): None when the check left nothing on the decision (not wired);
+    "not checked" when the entry check crashed; False on a stretch hold (its reason) or an
+    unread hold ("couldn't be measured"); None-state "Grow Today decides" for a name in the
+    lane; True with the pass note's detail on a clear."""
+    hold = next((h for h in holds if isinstance(h, dict)
+                 and h.get("check") in (_es.CHECK_STRETCH, _es.CHECK_UNREAD)), None)
+    note = next((p for p in passed if isinstance(p, dict)
+                 and p.get("check") == _es.CHECK_STRETCH), None)
+    if hold is None and note is None:
+        return None
+    if crashed:
+        return {"label": "Stretch", "state": None, "detail": "not checked"}
+    if hold is not None:
+        if hold.get("check") == _es.CHECK_UNREAD:
+            return {"label": "Stretch", "state": False, "detail": "couldn't be measured"}
+        return {"label": "Stretch", "state": False, "detail": str(hold.get("reason") or "held")}
+    if note.get("lane") is True:
+        return {"label": "Stretch", "state": None, "detail": str(note.get("detail") or "")}
+    return {"label": "Stretch", "state": True, "detail": str(note.get("detail") or "")}
+
+
 def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
     """The four extra Gate-checks tiles (Market tone / Macro / News / Data
     fresh): ``{label, state, detail}`` with state True (passed), False (held)
@@ -1115,7 +1178,9 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
 
     ``trend_state`` (``trend_hold.state_from``'s result; entry-holds Batch A1) adds a
     fifth "Market trend" tile when it is wired (not None); a held Buy whose add size the
-    trend holds (``trend_held``) shows that tile alone."""
+    trend holds (``trend_held``) shows that tile alone. B3 (entry timing C1) appends a "Stretch"
+    tile LAST (after Journal / Sold today) whenever the price-stretch check left a hold or a pass
+    note on the decision; it is absent when the check is not wired."""
     if not isinstance(decision, dict):
         return []
     if not decision.get("entry_checked"):
@@ -1179,6 +1244,11 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
         if sold is not None:
             tiles.append({"label": "Sold today", "state": False,
                           "detail": str(sold.get("reason") or "held")})
+    # B3 (entry timing C1): the price-stretch tile, LAST so every existing tile keeps its
+    # index. Shown only when the check ran (a stretch hold, an unread hold or a pass note).
+    st_tile = _stretch_tile(holds, passed, crashed)
+    if st_tile is not None:
+        tiles.append(st_tile)
     return tiles
 
 

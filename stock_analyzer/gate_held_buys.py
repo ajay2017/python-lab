@@ -66,7 +66,7 @@ HELD_CALL_GATES: dict[str, frozenset] = {
     "add_winner": frozenset({"G-37g", "G-25", "G-26", "G-30", "G-06g",
                              "G-31", "G-04", "G-16", "G-39g"}),
     # Watchlist: ENTER_NOW held (ENTRY_HELD) or downgraded to NEAR_ENTRY.
-    "downgrade": frozenset({"G-37", "G-28", "G-29", "G-05", "G-06", "G-13", "G-39"}),
+    "downgrade": frozenset({"G-37", "G-28", "G-29", "G-05", "G-06", "G-13", "G-39", "G-40"}),
 }
 HELD_CALL_IDS: frozenset = frozenset().union(*HELD_CALL_GATES.values())
 
@@ -122,6 +122,7 @@ GATE_PHRASES: dict[str, str] = {
     "G-04": "the position-size cap",
     "G-39": "the correlated-group cap",
     "G-39g": "the correlated-group cap",
+    "G-40": "the price-stretch hold",
 }
 LANE_SURFACES: dict[str, str] = {
     "new_pick": "Grow Today",
@@ -388,7 +389,7 @@ def held_by_ids(rows) -> "list | None":
 # listed sorts last. Not gate-id string order.
 _PICK_ORDER: tuple = tuple(sorted(TREND_HOLD_GATES)) + (
     "G-28", "G-07", "G-29", "G-06", "G-06g", "G-30", "G-16", "G-05", "G-39", "G-39g",
-    "G-13", "G-25", "G-26", "G-31", "G-04")
+    "G-13", "G-40", "G-25", "G-26", "G-31", "G-04")
 
 
 def _pick_rank(gate_id) -> int:

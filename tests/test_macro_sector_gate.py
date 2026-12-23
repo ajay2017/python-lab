@@ -243,9 +243,13 @@ def test_held_kind_label_and_ledger_kind():
 
 # ══════════════════════════ Watchlist path ═════════════════════════════════
 def _data():
+    # B3 (entry timing C1): a calm 60-bar frame (price stretch ~0), so the wired stretch check
+    # clears; a bundle with no `df` is held as `stretch_unread`, by design
+    idx = pd.bdate_range(end=TODAY - timedelta(days=1), periods=60)
+    df = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0}, index=idx)
     return {"total": 70.0, "rec": {"label": "Buy"}, "current_price": 100.0,
             "entry_lo": 95.0, "entry_hi": 100.0, "stop": 90.0,
-            "targets": {"base": 130.0}, "earnings": None}
+            "targets": {"base": 130.0}, "earnings": None, "df": df}
 
 
 def _wl(sector, events, now=NOW, classified=True):

@@ -52,4 +52,7 @@ GATE_IDS: dict[str, str] = {
     # new buys into it. Watchlist id and Grow Today's lettered id (the G-37 / G-37g precedent).
     "G-39": "Correlated group at or above the group cap → Watchlist ENTER_NOW downgraded to NEAR_ENTRY",
     "G-39g": "Correlated group at or above the group cap → Grow Today new pick / ETF pick / add held",
+    # B3 / entry timing C1 (2026-12): a not-held new entry outside Grow Today's lane, held while
+    # its price is more than ENTRY_STRETCH_MAX_ATR (3.5) ATRs above its 20-day average.
+    "G-40": "Price more than 3.5 ATRs above its 20-day average (completed bars) → Watchlist ENTER_NOW held",
 }

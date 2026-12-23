@@ -452,7 +452,7 @@ def gate_held_caption(lookback_days) -> str:
     """What the Bought-while-held group is, and what it can't see."""
     return (
         "Names the app held back under a gate (S&P 500 trend, macro, bear-day, "
-        "sector, beta, news, R:R, cooldown, correlation or size caps) in the "
+        "sector, beta, news, R:R, price stretch, cooldown, correlation or size caps) in the "
         f"{lookback_days} days before the buy. Holds the app couldn't check (unread "
         "data) and pacing or flat-day names aren't recorded, so a buy of one of "
         "those still counts as your own."

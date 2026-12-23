@@ -5,7 +5,8 @@ that used to sit inline in app.py's 📈 Analysis page, not a change to it. The 
 page shows for one ticker is the whole stack, in this order:
 
   1. the entry check (``entry_eligibility.analysis_entry_decision``: a not-held Buy meets
-     tone / macro / news / earnings / trades / trend; a held Buy meets the trend),
+     tone / macro / news / earnings / trades / trend / stretch (outside Grow Today's
+     lane); a held Buy meets the trend),
   2. holdings unknown / unpriced (``sizing_path.analysis_holdings_unknown``: no size),
   3. a held name's add (``sizing_path.held_add_verdict`` + ``analysis_offer_held_add``:
      Grow Today's call, never decided here),
@@ -117,12 +118,16 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
         tk = str(ticker).strip().upper()
         basis, label = basis_label(bundle)
         held = tk in book["held_set"]
+        # B3 (entry timing C1): ONE lane read per decision, shared by the price-stretch check
+        # (inside the entry check) and the R:R leg below, so the two can never disagree on
+        # whether this is Grow Today's own name. Unknown (None) applies both legs.
+        _lane = entry_rr_hold.in_lane(tk, book.get("budget"), book.get("allocs"), today)
         out = _entry_elig.analysis_entry_decision(
             bundle=bundle, basis=basis, label=label, held=held,
             run_ctx=run["run_ctx"], sector=sctx["sector"],
             classified=sctx["classified"], news_items=news_items,
             earnings=bundle.get("earnings"), today=today, ticker=ticker,
-            sector_error=sctx.get("error") is True)
+            sector_error=sctx.get("error") is True, grow_lane=_lane)
         # ── S-D C2: a HELD name's add is Grow Today's call, never decided here ──
         # Holdings state first (D4): when the book can't be read, no ticker gets a
         # size -- a held name would otherwise be sized as a fresh entry. Then, for
@@ -163,8 +168,7 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
                 # leg then applies. Before the group step: an R:R-held name has no size on offer.
                 out = entry_rr_hold.apply(
                     out, ticker=ticker, bundle=bundle,
-                    lane=entry_rr_hold.in_lane(
-                        tk, book.get("budget"), book.get("allocs"), today))
+                    lane=_lane)
                 # ClusterWeightUncapped C2b: the correlated-group cap, LAST (a no-op unless a
                 # size is still on offer). A held name's add stays Grow Today's call, which
                 # already relays group_held_adds through sizing_path. `group_read` absent from

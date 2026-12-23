@@ -395,10 +395,12 @@ def test_check_journal_holds_only_on_an_explicit_false(val, held):
 
 
 def test_check_journal_is_in_the_default_checks_last():
-    # entry-holds Batch A1 appended check_trend after it: the journal check is still
-    # the last of the checks that existed before the trend hold
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_journal
-    assert ee.DEFAULT_CHECKS[-1] is ee.check_trend
+    # entry-holds Batch A1 appended check_trend after it, and B3 (entry timing C1) appended
+    # check_stretch after that: the journal check is still the last of the checks that
+    # existed before the trend hold
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_journal
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_trend
+    assert ee.DEFAULT_CHECKS[-1] is ee.check_stretch
     assert "trades_unread" in ee._ABSTENTION_CHECKS
     assert "tone_unread" in ee._ABSTENTION_CHECKS and "macro_unread" in ee._ABSTENTION_CHECKS
 
@@ -570,9 +572,17 @@ def test_email_footer_only_on_an_explicit_false():
     _no_money_markup(*lines)
 
 
+def _calm_bundle(end):
+    """B3 (entry timing C1): a bundle whose price stretch is ~0, so the wired stretch check clears
+    (a bundle with no `df` is held as `stretch_unread`, by design)."""
+    idx = pd.bdate_range(end=end, periods=60)
+    df = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0}, index=idx)
+    return {"asset_type": None, "current_price": 100.0, "df": df}
+
+
 def _analysis(trades_read, **kw):
     return ee.analysis_entry_decision(
-        bundle={"asset_type": None}, basis="equity", label=kw.get("label", "Buy"),
+        bundle=_calm_bundle(date(2026, 11, 24)), basis="equity", label=kw.get("label", "Buy"),
         held=kw.get("held", False),
         run_ctx=ee.watchlist_run_ctx(_BULL, [], date(2026, 11, 25), _et(2026, 11, 25, 10, 0),
                                      trades_read=trades_read),
@@ -884,7 +894,7 @@ def test_cron_passes_trades_unread_to_the_brief_and_still_trades_df(extra, flag)
 
 # ═════════════════════ cron: the Watchlist lane ═══════════════════════════════
 from tests.test_watchlist_entry_cron import (   # noqa: E402  (after the fixtures above)
-    BEAR_CTX, FLAT_CTX, REAL_BUILD, SEMIS, _bundle, _ctx as _wl_ctx, _holdings,
+    BEAR_CTX, FLAT_CTX, REAL_BUILD, SEMIS, _bundle, _calm_df, _ctx as _wl_ctx, _holdings,
 )
 from tests.test_watchlist_entry_cron import TODAY as WL_TODAY   # noqa: E402
 
@@ -910,7 +920,7 @@ def _wle(*, trades=_UNSET, trades_exc=None, entry_context=FLAT_CTX, held=(), ctx
         P("db.load_holdings_or_none", return_value=_holdings(held))
         P("fetch_risk_free_rate", return_value=0.045)
         P("fetch_spy", return_value=None)
-        P("load_bundle", return_value=_bundle())
+        P("load_bundle", return_value=_bundle(df=_calm_df()))
         P("db.load_exit_signals_or_none", return_value=pd.DataFrame())
         P("db.load_trades_or_none", return_value=trades, side_effect=trades_exc)
         P("db.load_recommendations_or_none", return_value=pd.DataFrame())

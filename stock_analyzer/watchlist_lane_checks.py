@@ -15,6 +15,8 @@ payload:
     have held out); 0 means nothing could be held out, so no failure.
   - `enter_now_capture_error`: why today's Enter Now baseline did not save, so
     tomorrow's "newly Ready" list may repeat today's names.
+  - `checks_held["stretch_unread"]` (B3): not-held names whose binding hold was a price
+    stretch that couldn't be measured.
 `velocity_failure` -- premarket lane's acceleration check over WATCH names.
 """
 from __future__ import annotations
@@ -53,6 +55,16 @@ def lane_failures(wle_payload, crashed: bool) -> list[str]:
         if isinstance(err, str) and err:
             out.append(f"enter_now_capture_failed -- {err[:_CAPTURE_ERR_MAX]}; "
                        "tomorrow's newly Ready list may repeat today's names")
+        # B3 / entry timing C1 (OQ1, owner approved): a price stretch that couldn't be measured
+        # BOUND on a not-held name (`checks_held["stretch_unread"]`, counted only when it is the
+        # binding hold). On a real Buy verdict it can't come from short history, so it is a code
+        # or data fault that would otherwise hold Watchlist buys silently every day.
+        ch = wle_payload.get("checks_held")
+        su = ch.get("stretch_unread") if isinstance(ch, dict) else None
+        names = [str(t) for t in su] if isinstance(su, (list, tuple)) else []
+        if names:
+            out.append(f"watchlist_stretch_unread -- {', '.join(names)}: the price stretch "
+                       "couldn't be measured; these names were held")
         return out
     except Exception:
         return []

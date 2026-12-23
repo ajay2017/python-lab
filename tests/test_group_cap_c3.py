@@ -370,7 +370,11 @@ def test_the_early_returns_are_unchanged():
 
 # ═════════════════ (c) Watchlist card parity ══════════════════════════════════════════
 def _wle(entry_context, *, ctx=None, held=HELD, watchlist=("X",), data_drop=()):
-    bundle = _bundle(df=_x_df())
+    # B3 (entry timing C1): the wired price-stretch check reads High / Low too; the bundle's
+    # price (100) sits below this frame's average, so the stretch is negative and clears
+    _df = _x_df()
+    _df = _df.assign(High=_df["Close"] * 1.01, Low=_df["Close"] * 0.99)
+    bundle = _bundle(df=_df)
     holdings = pd.DataFrame({"Ticker": list(held)})
     with ExitStack() as st:
         P = lambda target, **kw: st.enter_context(  # noqa: E731

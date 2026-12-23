@@ -1910,6 +1910,12 @@ _GATE_FILES = {
     # in the shared Analysis / Research buy decision, and whether a name is Grow Today's own
     # call; a wrong call prints a size beside a poor entry or holds a Grow Today pick.
     "stock_analyzer/entry_rr_hold.py",
+    # B3 / entry timing C1 (2026-12, docs/plans/entry-timing.md, owner 2026-12-21): the live
+    # price-stretch entry check (G-40). Holds a not-held new entry more than
+    # ENTRY_STRETCH_MAX_ATR ATRs above its 20-day average outside Grow Today's lane; a wrong call
+    # sizes a chase, or holds a name that is fine. A stretch that can't be measured must hold
+    # as an abstention, never read as clear.
+    "stock_analyzer/entry_stretch.py",
     # Batch 1e C2 (2026-12-21, docs/plans/rr-leg-and-room.md, owner Q5 = B): the shared buy ask
     # 📈 Analysis and 🏠 Research a Stock both size, and Research's "Buy today" only on a
     # whole share; a wrong call says "Buy today" where Analysis gives no shares.

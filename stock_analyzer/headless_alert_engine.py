@@ -1724,12 +1724,27 @@ def earnings_states_summary(state_map: dict, reason_map: "dict | None" = None) -
             "no_date_tickers": sorted(no_date)}
 
 
+def _grow_lane_cache(grow, today) -> dict:
+    """The cron's copy of the budget cache 🏠 Home publishes (`budget_view.postpass`:
+    ``day`` / ``grow_tickers`` / ``per_ticker``), built from the SAME `collect_candidates` call,
+    so `entry_rr_hold.in_lane` reads the Grow Today lane identically in the app and here.
+    ``grow_tickers`` None = no usable Grow Today dict ("unknown", never "no picks"); a built
+    brief with no picks is ``[]``. Pure; imports lazily (an import cycle through
+    `entry_eligibility`)."""
+    from stock_analyzer import budget_view
+    return {"day": today.isoformat(),
+            "grow_tickers": (sorted({c["ticker"] for c in budget_view.collect_candidates(grow)})
+                             if isinstance(grow, dict) else None),
+            "per_ticker": {}}
+
+
 def compute_watchlist_entries(
     today: date | None = None,
     watchlist: "list[str] | None" = None,
     scanner_go_tickers=None,
     ctx: dict | None = None,
     entry_context: dict | None = None,
+    grow_lane: dict | None = None,
 ) -> dict:
     """Return {"entries": [...] | None, "built_at": <ET iso>, "errors": [...],
     "reason": str | None, "gate_degraded": bool,
@@ -1737,8 +1752,9 @@ def compute_watchlist_entries(
     "beta_read": bool, "fit_state": {"state", "unpriced_sectors", "unpriced"},
     "checks_held": {"fit_unknown": [...], "beta_unknown": [...], "fit_unpriced": [...],
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
-    "earnings_unknown": [...], "trend_unread": [...], "group_unread": [...],
-    "group_unmeasured": [...]},
+    "earnings_unknown": [...], "trend_unread": [...], "stretch_unread": [...],
+    "group_unread": [...], "group_unmeasured": [...]},
+    "stretch_held": [{"ticker", "stretch"}, ...],
     "group_cap": {"state", "reason", "source"}, "group_held": [...],
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
     "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
@@ -1755,6 +1771,14 @@ def compute_watchlist_entries(
     decided from ("source" "shared" = `entry_context["group_read"]`, "own" = built here from
     `ctx`) and the not-held names the cap held as a firm "group" hold (G-39). An unread read
     holds every name (`checks_held["group_unread"]`) and the cron fails the lane.
+
+    `grow_lane` (B3 / entry timing C1): ``{"grow": <the scan's grow_today dict or None>,
+    "allocs": <today's budget allocations dict or None>}`` -- the two reads `entry_rr_hold.in_lane`
+    needs to tell whether a name is 🏠 Grow Today's own call today (then the price-stretch check
+    passes; a name outside the lane, or a lane that can't be read, applies it). None (any other
+    caller) = the lane is unknown for every name: the check applies. `stretch_held` lists the
+    not-held names the stretch check firmly held (log only); `checks_held["stretch_unread"]`
+    the not-held names whose BINDING hold was a stretch that couldn't be measured (the lane fails).
 
     `entry_context` (shared-entry-check chunk 5): compute_morning_picks'
     `entry_context` -- {"market_context", "macro_events", "trend_state", "group_read"} -- so both
@@ -2022,6 +2046,19 @@ def compute_watchlist_entries(
                   "trades_available": _trades_read,
                   "trend_state": _entry_run_ctx.get("trend_state")}
 
+    # B3: Grow Today's lane, read ONCE for the run (the same `in_lane` the app's Watchlist uses).
+    # Absent / unreadable = unknown for every name: the stretch check applies.
+    _lane_cache = _lane_allocs = None
+    _entry_rr_hold = None
+    if isinstance(grow_lane, dict):
+        try:
+            from stock_analyzer import entry_rr_hold as _entry_rr_hold
+            _lane_cache = _grow_lane_cache(grow_lane.get("grow"), today)
+            _lane_allocs = grow_lane.get("allocs")
+        except Exception as e:
+            errors.append(f"entry stretch lane read failed: {e}")
+            _lane_cache = None
+
     # ── Per-ticker: bundle load → portfolio_ctx → build_watchlist_recommendation ──
     qualifying: list[dict] = []
     all_cards: list[dict] = []   # every card, for the Watchlist ledger rows
@@ -2127,9 +2164,11 @@ def compute_watchlist_entries(
                 _news_items = curate_news_items({t: data})
             except Exception:
                 _news_items = None
+            _lane = (_entry_rr_hold.in_lane(t, _lane_cache, _lane_allocs, today)
+                     if _lane_cache is not None else None)
             _entry_ctx = watchlist_ticker_ctx(
                 _entry_run_ctx, sector=_sctx["sector"],
-                classified=_sctx["classified"], news_items=_news_items)
+                classified=_sctx["classified"], news_items=_news_items, grow_lane=_lane)
             card = build_watchlist_recommendation(
                 t, data, portfolio_ctx=pctx, entry_ctx=_entry_ctx, group_read=_group_read)
         except Exception as e:
@@ -2401,9 +2440,10 @@ def compute_watchlist_entries(
     # fit_unknown); the firm holds (kind "group", G-39) are listed in `_group_held` instead.
     _checks_held = {"fit_unknown": [], "beta_unknown": [], "fit_unpriced": [],
                     "tone_unread": [], "macro_unread": [], "trades_unread": [],
-                    "earnings_unknown": [], "trend_unread": [],
+                    "earnings_unknown": [], "trend_unread": [], "stretch_unread": [],
                     group_cap.CHECK_GROUP_UNREAD: [], group_cap.CHECK_GROUP_UNMEASURED: []}
     _group_held: list = []
+    _stretch_held: list = []
     try:
         for _c in all_cards:
             _k = _c.get("suppression_kind")
@@ -2431,6 +2471,13 @@ def compute_watchlist_entries(
             elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "trend_unread"
                     and _tk and _tk not in held_set):
                 _checks_held["trend_unread"].append(_tk)
+            elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "stretch_unread"
+                    and _tk and _tk not in held_set):
+                # counts only when it BINDS (a trend / news hold binds first): the OQ1 lane failure
+                _checks_held["stretch_unread"].append(_tk)
+            elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "stretch"
+                    and _tk and _tk not in held_set):
+                _stretch_held.append({"ticker": _tk, "stretch": _c.get("gate_value")})
     except Exception as e:
         errors.append(f"held-checks summary failed ({e})")
 
@@ -2493,6 +2540,9 @@ def compute_watchlist_entries(
         "group_cap": {"state": _group_read.get("state"), "reason": _group_read.get("reason"),
                       "source": _group_source},
         "group_held": _group_held,
+        # B3: the not-held names the price-stretch check firmly held (G-40 is written only when
+        # stretch is the sole hold); log only, no email or lane effect.
+        "stretch_held": _stretch_held,
         "entry_run": _entry_run, "gate_ledger_rows": gate_ledger_rows,
         # Additive -- news_feed.feed_state over the watchlist bundles loaded.
         "news_feed": news_feed.feed_state(_news_status_map),

@@ -20,7 +20,7 @@ CLOSED on a missing / mismatched one.
 LEG ORDER (the order of `holds`): bundle_missing, grow_held, already_held,
 sold_today, the shared `entry_eligibility.entry_check` legs (stale, macro, news,
 earnings, journal, then the S&P 500 trend when `trend_state` is passed: entry-holds
-Batch A1), the correlated-group cap when `group_read` is passed (ClusterWeightUncapped C2b),
+Batch A1, then the price stretch when `as_of` is passed: B3), the correlated-group cap when `group_read` is passed (ClusterWeightUncapped C2b),
 the G-06 beta read, the unpriced-sector hold. `binding` is the
 first hold that is NOT an abstention (a check that couldn't run), else the first hold,
 so a real policy hold is never hidden behind "couldn't check". The unpriced-sector
@@ -36,6 +36,7 @@ from __future__ import annotations
 from stock_analyzer import buy_check_state, entry_eligibility, journal_read, macro_read
 from stock_analyzer import macro_sector_gate, sector_fit, sector_unpriced
 from stock_analyzer import beta_fit_gate
+from stock_analyzer import entry_stretch
 from stock_analyzer import group_cap, group_cap_surfaces
 from stock_analyzer import unpriced_share
 from stock_analyzer import trend_hold
@@ -344,12 +345,23 @@ def _entry_leg(tk, hold, sector, news_ctx, macro_map, is_etf) -> dict:
     if check == trend_hold.CHECK_UNREAD:
         return _leg(check, "The S&P 500 trend couldn't be read, so the app can't tell "
                            "whether it is Weakening or Falling.", clears, reason=reason)
+    if check == entry_stretch.CHECK_STRETCH:
+        return _leg(check, f"Its price is stretched: {reason}.", clears, reason=reason,
+                    gate_value=gv)
+    if check == entry_stretch.CHECK_UNREAD:
+        # the hold's reason already reads "the price stretch couldn't be measured (WHY)":
+        # keep only WHY inside this sentence's own parenthesis
+        why = str(reason or "")
+        if why.endswith(")") and "(" in why:
+            why = why[why.rindex("(") + 1:-1]
+        return _leg(check, f"Its price stretch couldn't be measured ({why}).", clears,
+                    reason=reason)
     return _leg(str(check), reason or "A buy check held it", clears, reason=reason)
 
 
 def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
            beta_fit, news_items, today, grow_item=None, lane="pick",
-           trend_state=None, group_read=None) -> dict:
+           trend_state=None, group_read=None, as_of=None, grow_lane=None) -> dict:
     """The one buy check for a redeploy headline's candidate.
 
     ``ticker`` the candidate; ``bundle`` its data bundle (None = not loaded: a
@@ -368,7 +380,12 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
     abstention `trend_unread`, a clear one and None (not wired) hold nothing; ``group_read``
     the correlated-group read (`group_cap.read`, or Home's published one; ClusterWeightUncapped
     C2b): a firm hold holds the name (`group`, a policy hold), a no-decision holds it as the
-    abstention `group_unmeasured` / `group_unread`, a clear one and None (not wired) hold nothing.
+    abstention `group_unmeasured` / `group_unread`, a clear one and None (not wired) hold nothing;
+    ``as_of`` (B3 / entry timing C1) the ET date the price stretch is measured as of (None = not
+    wired: no stretch hold) and ``grow_lane`` the caller's `entry_rr_hold.in_lane` read for this
+    ticker (True = 🏠 Grow Today's own name: the stretch check passes; this module can't import
+    `entry_rr_hold`, an import cycle): a stretch beyond the limit holds the name (`stretch`, a
+    policy hold), a stretch that can't be measured holds it as the abstention `stretch_unread`.
 
     Returns ``{"ticker", "state": "pass"|"held", "binding", "holds", "unchecked",
     "sentence", "clears_when"}``. Each hold / `binding` is ``{"check", "reason",
@@ -436,10 +453,11 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
             bundle=bundle if b_ok else None, tone_state=None, sector=sector,
             macro_map=macro_map, news=news_ctx, earnings_days=earn_days, ticker=tk,
             news_read_failed=news_items is None, trades_read=journal_ok,
-            trend_state=trend_state,
+            trend_state=trend_state, as_of=as_of, grow_lane=grow_lane,
             checks=(entry_eligibility.check_stale, entry_eligibility.check_macro,
                     entry_eligibility.check_news, entry_eligibility.check_earnings,
-                    entry_eligibility.check_journal, entry_eligibility.check_trend))
+                    entry_eligibility.check_journal, entry_eligibility.check_trend,
+                    entry_eligibility.check_stretch))
         is_etf = b_ok and bundle.get("asset_type") == ASSET_TYPE_ETF
         for h in res["holds"]:
             _add(_entry_leg(tk, h, sector, news_ctx, macro_map, is_etf))

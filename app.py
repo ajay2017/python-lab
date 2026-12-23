@@ -3088,7 +3088,13 @@ def _redeploy_buy_check(ticker, bundle, *, lane, held_rows, port_df, port_risk,
         # ClusterWeightUncapped C2b: Home's published group read (a stale or absent one reads
         # unread, which holds the name as "no decision", never a pass)
         group_read=group_cap_surfaces.read_from_cache(
-            _get_or_offline(st.session_state, "_group_cap_cache"), _today, _coord_epoch()))
+            _get_or_offline(st.session_state, "_group_cap_cache"), _today, _coord_epoch()),
+        # B3 (entry timing C1): the price-stretch check, with Grow Today's lane for this name
+        # (an unread lane is unknown and the check applies)
+        as_of=_today,
+        grow_lane=entry_rr_hold.in_lane(
+            ticker, _get_or_offline(st.session_state, "_new_position_budget_cache"),
+            _budget_strict_allocations(), _today))
 
 
 def _budget_strict_allocations():
@@ -34336,6 +34342,11 @@ elif page == "📋 Watchlist":
         _wl_run_ctx = {"tone_state": _wl_tone_state, "macro_map": None,
                        "trend_state": _wl_trend_state,
                        "trades_read": _wl_trades_read}
+    # B3 (entry timing C1): Grow Today's lane, read once for the page. A name that is Grow
+    # Today's own call today is never stretch-held here; an unread budget cache or allocations
+    # read leaves the lane unknown and the stretch check applies.
+    _wl_lane_budget = _get_or_offline(st.session_state, "_new_position_budget_cache")
+    _wl_lane_allocs = _budget_strict_allocations()
 
     # ── Build recommendations ─────────────────────────────────────────────────
     _wl_recs: list[dict] = []
@@ -34389,7 +34400,9 @@ elif page == "📋 Watchlist":
                 _wl_news_items = None
             _wl_entry_ctx = _entry_elig.watchlist_ticker_ctx(
                 _wl_run_ctx, sector=_wl_ctx["sector"],
-                classified=_wl_ctx["classified"], news_items=_wl_news_items)
+                classified=_wl_ctx["classified"], news_items=_wl_news_items,
+                grow_lane=entry_rr_hold.in_lane(
+                    _wt, _wl_lane_budget, _wl_lane_allocs, _today_et()))
             _wl_recs.append(build_watchlist_recommendation(
                 _wt, _wd, portfolio_ctx=_wl_pctx, entry_ctx=_wl_entry_ctx,
                 group_read=_wl_group_read))

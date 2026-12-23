@@ -424,6 +424,14 @@ PERF_ALPHA_BAND_PCT = 5.0
 # (`entry_rr_hold`, called from `buy_decision.decide`).
 RR_ENTRY_MIN = 2.0
 
+# Entry stretch (B3, docs/plans/entry-timing.md; EntryCheckNoExtension). A not-held new entry outside
+# Grow Today's lane is HELD while (price - SMA20) / ATR14, both from COMPLETED daily bars (as of the
+# last close), is strictly ABOVE this. 3.5 by the C0 pre-registered pick rule (owner 2026-12-21; the
+# readout was short of data). Fixed at ship; never moved after data is seen.
+ENTRY_STRETCH_MAX_ATR = 3.5
+ENTRY_STRETCH_SMA_BARS = 20   # the measure's average window (C0 pre-registered)
+ENTRY_STRETCH_ATR_BARS = 14   # the measure's ATR window (C0 pre-registered)
+
 # R:R DISPLAY bands only (not a gate): the Analysis Trade Plan's
 # "✅ Favourable / ⚠️ Marginal / ❌ Poor" label and the Diversification
 # Advisor card's R:R icon. Bands: ❌ below RR_MARGINAL_MIN, ⚠️ up to

@@ -895,7 +895,8 @@ def _build_watchlist_recommendation(
                     macro_map=entry_ctx.get("macro_map"),
                     news=entry_ctx.get("news"),
                     earnings_days=earn_days,
-                    gate_ids={"tone": "G-29", "macro": "G-28", "trend": "G-37"},
+                    gate_ids={"tone": "G-29", "macro": "G-28", "trend": "G-37",
+                              "stretch": "G-40"},
                     ticker=ticker,
                     news_read_failed=entry_ctx.get("news_read_failed", False),
                     # Buy-check C5 chunk B: False = the surface's strict journal read
@@ -906,6 +907,11 @@ def _build_watchlist_recommendation(
                     # sole hold; `trend_unread` is an abstention, no row). None = not
                     # wired: no hold.
                     trend_state=entry_ctx.get("trend_state"),
+                    # B3 / entry timing C1: the price-stretch hold (G-40 when it is the
+                    # sole hold; `stretch_unread` is an abstention, no row). `as_of` None =
+                    # not wired: no hold. `grow_lane` True = Grow Today's own name.
+                    as_of=entry_ctx.get("as_of"),
+                    grow_lane=entry_ctx.get("grow_lane"),
                 )
             except Exception:
                 _chk = None   # fail CLOSED: _entry_held_card builds check_failed
@@ -1386,16 +1392,21 @@ _G13_NO_RR_LENS = (
 )
 
 _HOLD_SUPPRESSION_KIND = {"tone": "entry_tone", "macro": "entry_macro",
-                          "trend": "entry_trend"}
+                          "trend": "entry_trend", "stretch": "entry_stretch"}
 
 
 def _hold_suppression_kind(kind, holds) -> "str | None":
     """The ledger kind of an ENTRY_HELD card. G-28 / G-29 follow the binding hold; the
-    trend hold (G-37) is ledgered ONLY when every hold on the card is the trend (the sole
-    hold), so the hold cell equals the would-have-been Enter Now population: a name also
-    held by an abstention or a policy hold writes no G-37 row."""
+    trend hold (G-37) is ledgered ONLY when every hold on the card is the trend, the stretch
+    or the stretch abstention (B3: a trend + stretch name still counts in the would-have-been
+    Enter Now population, so the G-37 cell is unchanged while the trend binds); a name also
+    held by another abstention or a policy hold writes no G-37 row. The stretch hold (G-40) is
+    ledgered ONLY when it is the sole hold; `stretch_unread` writes nothing."""
     sk = _HOLD_SUPPRESSION_KIND.get(kind)
-    if kind == "trend" and not all(h.get("check") == "trend" for h in holds):
+    if kind == "trend" and not all(
+            h.get("check") in ("trend", "stretch", "stretch_unread") for h in holds):
+        return None
+    if kind == "stretch" and not all(h.get("check") == "stretch" for h in holds):
         return None
     return sk
 
@@ -1549,8 +1560,9 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
         conditions_missing=[h["reason"] for h in holds],
         institutional_lens=(
             "A new entry is called only when every entry check agrees. A setup that is "
-            "right on its own numbers but held by the market, the calendar, the news or "
-            "the data is deferred, not rejected — it is re-checked every time."
+            "right on its own numbers but held by the market, the calendar, the news, the data "
+            "or how far its price has run is deferred, not rejected — it is re-checked every "
+            "time."
         ),
         suppression_kind=_hold_suppression_kind(kind, holds),
         gate_value=binding.get("gate_value"),

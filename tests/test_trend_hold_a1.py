@@ -15,6 +15,7 @@ import pathlib
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import pytest
 
 from stock_analyzer import budget_view, entry_call_action as eca
@@ -186,7 +187,10 @@ def test_check_trend_unknown_is_an_abstention_with_no_gate_id():
 
 
 def test_check_trend_is_appended_last_to_the_default_checks():
-    assert ee.DEFAULT_CHECKS[-1] is ee.check_trend
+    # B3 (entry timing C1) appended check_stretch after it: the trend check is the last of the
+    # checks that existed before the stretch leg
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_trend
+    assert ee.DEFAULT_CHECKS[-1] is ee.check_stretch
     assert ee.DEFAULT_CHECKS.index(ee.check_journal) < ee.DEFAULT_CHECKS.index(ee.check_trend)
 
 
@@ -304,9 +308,17 @@ def test_email_footer_lines_for_hold_unread_and_clear():
         assert "$" not in line and "**" not in line
 
 
+def _calm_bundle(end):
+    """B3 (entry timing C1): a bundle whose price stretch is ~0, so the wired stretch check clears
+    (a bundle with no `df` is held as `stretch_unread`, by design)."""
+    idx = pd.bdate_range(end=end, periods=60)
+    df = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0}, index=idx)
+    return {"asset_type": None, "current_price": 100.0, "df": df}
+
+
 def _analysis(trend, held=False, label="Buy"):
     return ee.analysis_entry_decision(
-        bundle={"asset_type": None}, basis="equity", label=label, held=held,
+        bundle=_calm_bundle(date(2026, 11, 23)), basis="equity", label=label, held=held,
         run_ctx=ee.watchlist_run_ctx(_FLAT, [], date(2026, 11, 24), _et(2026, 11, 24, 10, 0),
                                      trend_state=trend),
         sector="Technology", classified=True, news_items=[], earnings=None,

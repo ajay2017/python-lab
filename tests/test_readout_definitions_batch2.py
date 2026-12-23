@@ -172,7 +172,7 @@ def test_g06g_is_registered_and_g06_is_untouched():
     # append-only: G-06g keeps its place; ids added later (G-37 / G-37g, entry-holds
     # Batch A1; G-39 / G-39g, ClusterWeightUncapped C2a) come after it
     ids = list(gate_registry.GATE_IDS)
-    assert ids[ids.index("G-06g") + 1:] == ["G-37", "G-37g", "G-39", "G-39g"]
+    assert ids[ids.index("G-06g") + 1:] == ["G-37", "G-37g", "G-39", "G-39g", "G-40"]
 
 
 def _beta_item(ticker, gate_id="G-06"):

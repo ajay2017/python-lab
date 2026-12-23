@@ -14,7 +14,7 @@ compute_eod/_assess_pullback. See docs/plans/test-automation.md for scope.
 """
 import importlib
 import sys
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch, MagicMock
 
 import pandas as pd
@@ -1447,6 +1447,11 @@ def _watchlist_bundle(**overrides):
         # bucket. The pre-fix code summed THIS against port_df["Sector"].
         "sector": "Technology",
         "fundamentals_available": True, "val_available": True,
+        # B3 (entry timing C1): a calm 60-bar frame (price stretch ~0) so the wired stretch check
+        # clears; a bundle with no `df` is held as `stretch_unread`, by design
+        "df": pd.DataFrame(
+            {"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0},
+            index=pd.bdate_range(end=TODAY - timedelta(days=1), periods=60)),
     }
     base.update(overrides)
     return base

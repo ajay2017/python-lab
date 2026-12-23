@@ -71,6 +71,7 @@ credential — see stock_analyzer/snaptrade_client.py.
 """
 
 import hashlib
+import math
 import os
 import signal
 import sys
@@ -634,7 +635,8 @@ def _watchlist_checks_held_line(payload) -> "str | None":
     """The scan-log line for names the Watchlist HELD because a buy check couldn't
     run (entry-fail-closed C2a): "watchlist: N held, a check couldn't run
     (fit_unknown: X, Y; beta_unknown: Z; fit_unpriced: U; tone_unread: W; macro_unread: V;
-    trades_unread: T; earnings_unknown: E; trend_unread: R; group_unread: G; group_unmeasured: M)",
+    trades_unread: T; earnings_unknown: E; trend_unread: R; stretch_unread: S; group_unread: G;
+    group_unmeasured: M)",
     or None when there is nothing to say (no `checks_held` in the payload, or none held). Pure;
     never raises (a malformed payload reads as None)."""
     try:
@@ -644,7 +646,7 @@ def _watchlist_checks_held_line(payload) -> "str | None":
         parts, n = [], 0
         for kind in ("fit_unknown", "beta_unknown", sector_unpriced.CHECK,
                      "tone_unread", macro_read.CHECK_UNREAD, journal_read.CHECK_UNREAD,
-                     "earnings_unknown", trend_hold.CHECK_UNREAD,
+                     "earnings_unknown", trend_hold.CHECK_UNREAD, "stretch_unread",
                      group_cap.CHECK_GROUP_UNREAD, group_cap.CHECK_GROUP_UNMEASURED):
             raw = ch.get(kind)
             tickers = [str(t) for t in raw] if isinstance(raw, (list, tuple)) else []
@@ -668,6 +670,43 @@ def _log_watchlist_checks_held(payload) -> None:
     except Exception as exc:  # noqa: BLE001
         try:
             _log(f"watchlist held-checks line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
+def _watchlist_stretch_line(payload) -> "str | None":
+    """The scan-log line for the not-held Watchlist names the price-stretch check firmly held
+    (B3 / entry timing C1, `payload["stretch_held"]`: ``[{"ticker", "stretch"}]``):
+    "watchlist: N held by the price-stretch check (T 4.2, U 3.8)", or None when there are none
+    or the payload is malformed. Pure; never raises."""
+    try:
+        held = payload.get("stretch_held") if isinstance(payload, dict) else None
+        if not isinstance(held, (list, tuple)):
+            return None
+        parts = []
+        for h in held:
+            if not isinstance(h, dict) or not str(h.get("ticker") or "").strip():
+                continue
+            st = h.get("stretch")
+            ok = isinstance(st, (int, float)) and not isinstance(st, bool) and math.isfinite(st)
+            parts.append(f"{h['ticker']} {st:.1f}" if ok else str(h["ticker"]))
+        if not parts:
+            return None
+        return f"watchlist: {len(parts)} held by the price-stretch check ({', '.join(parts)})"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _log_watchlist_stretch(payload) -> None:
+    """Log `_watchlist_stretch_line` when it has something to say. Additive and
+    exception-safe: it never touches the lane's failures or exit code."""
+    try:
+        line = _watchlist_stretch_line(payload)
+        if line:
+            _log(line)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"watchlist stretch line FAILED - {str(exc)[:120]} - continuing.")
         except Exception:  # noqa: BLE001
             pass       # a broken logger must never change the lane's outcome
 
@@ -3221,6 +3260,12 @@ def _run_scan(now_et, force: bool) -> int:
             # failed before making them) -> the watchlist computation makes its
             # own live read rather than skipping the check.
             entry_context=payload.get("entry_context"),
+            # B3 (entry timing C1): the two reads `entry_rr_hold.in_lane` needs, so a name that is
+            # Grow Today's own call today is never stretch-held here (the app Watchlist reads the
+            # same lane). An allocations read that failed is None: the lane is unknown, the
+            # stretch check applies.
+            grow_lane={"grow": payload.get("grow"),
+                       "allocs": db.load_budget_allocations_or_none(now_et.date())},
         )
         if _wle_payload.get("reason") == "db_unavailable":
             _wle_outage_detail = (
@@ -3231,6 +3276,7 @@ def _run_scan(now_et, force: bool) -> int:
             _log_watchlist_earnings_read(_wle_payload)
             _log_watchlist_checks_held(_wle_payload)
             _log_watchlist_group(_wle_payload)
+            _log_watchlist_stretch(_wle_payload)
             # Explicit `is None` rather than `or []` so a genuine offline
             # sentinel can never be silently collapsed into "checked, nothing new".
             _wle_entries = _wle_payload.get("entries")

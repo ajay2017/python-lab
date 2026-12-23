@@ -381,7 +381,7 @@ def test_the_tile_ratio_matches_the_hold_reason():
 def test_default_checks_are_unchanged_for_watchlist_parity():
     assert tuple(f.__name__ for f in ee.DEFAULT_CHECKS) == (
         "check_stale", "check_tone", "check_macro", "check_news", "check_earnings",
-        "check_journal", "check_trend")
+        "check_journal", "check_trend", "check_stretch")
 
 
 def test_analysis_shares_labels_name_the_three_checks():
@@ -426,8 +426,15 @@ def test_decide_calls_the_rr_leg_between_the_fit_hold_and_the_group_cap():
     assert a < r < g
     assert _BD_SRC.count("entry_rr_hold.apply(") == 1
     leg = _BD_SRC[r:g]
-    assert "entry_rr_hold.in_lane(" in leg and 'book.get("budget")' in leg
-    assert 'book.get("allocs")' in leg and "today" in leg
+    # B3: the lane is read ONCE, before the entry check, and shared by the stretch check
+    # and this leg, so the two can never disagree on whether it is Grow Today's name.
+    assert "lane=_lane" in leg
+    assert _BD_SRC.count("entry_rr_hold.in_lane(") == 1
+    i = _BD_SRC.index("entry_rr_hold.in_lane(")
+    assert i < _BD_SRC.index("analysis_entry_decision(") < a
+    lane_line = _BD_SRC[i:_BD_SRC.index("\n", i)]
+    assert 'book.get("budget")' in lane_line and 'book.get("allocs")' in lane_line
+    assert "today" in lane_line
 
 
 def test_app_has_no_weak_entry_caption_and_reads_the_tile():
@@ -538,7 +545,14 @@ def test_fit_hold_banners_are_unchanged():
 # ═══════════════════ app.py wiring pins (Opus review N1 / N2 / N6 / N9) ═══════════════════
 def test_app_reads_the_lane_stamp_and_never_re_derives_it():
     src = _APP.read_text(encoding="utf-8")
-    assert "entry_rr_hold.in_lane(" not in src
+    # B3: app.py derives the lane only where no decide() runs: the 📋 Watchlist card loop
+    # and the redeploy check. The 📈 Analysis path still reads decide()'s stamp.
+    assert src.count("entry_rr_hold.in_lane(") == 2
+    rb = src.index("def _redeploy_buy_check(")
+    rb_end = src.index("\ndef ", rb + 1)
+    assert src.count("entry_rr_hold.in_lane(", rb, rb_end) == 1
+    wl = src.index("grow_lane=entry_rr_hold.in_lane(", rb_end)
+    assert "watchlist_ticker_ctx(" in src[wl - 1500:wl]
     assert '_da_entry.get("rr_in_lane") is True' in src
 
 

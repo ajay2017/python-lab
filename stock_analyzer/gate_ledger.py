@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from stock_analyzer.constants import MARKET_TONE_BEAR_PCT
+from stock_analyzer.constants import ENTRY_STRETCH_MAX_ATR, MARKET_TONE_BEAR_PCT
 from stock_analyzer.market_time import ET
 from stock_analyzer.trade_entry_checks import session_hours
 
@@ -277,6 +277,10 @@ _WATCHLIST_KIND: dict[str, str] = {
     # until C2b sends kind "group"). "group_unmeasured" / "group_unread" are deliberately NOT
     # here: a no-decision / couldn't-run hold writes no row.
     "group": "G-39",
+    # B3 / entry timing C1 (2026-12): the price-stretch hold, written ONLY when the stretch is
+    # the sole hold on the card (watchlist_advisor._hold_suppression_kind). `stretch_unread` is
+    # deliberately NOT here: an abstention writes no row.
+    "entry_stretch": "G-40",
 }
 
 # Short, fixed reason text per suppression_kind — the watchlist card itself
@@ -290,6 +294,8 @@ _WATCHLIST_REASON: dict[str, str] = {
     "entry_tone":  "Bear-day market tone — Watchlist ENTER_NOW deferred today.",
     "entry_trend": "S&P 500 trend Weakening or Falling — Watchlist ENTER_NOW held today.",
     "group": "Correlated group at or above the group cap — ENTER_NOW downgraded to NEAR_ENTRY.",
+    "entry_stretch": (f"Price more than {ENTRY_STRETCH_MAX_ATR:g} ATRs above its 20-day average — "
+                      "Watchlist ENTER_NOW held today."),
 }
 
 # Action each ledgered kind rides on: the three fit gates downgrade to
@@ -298,6 +304,7 @@ _WATCHLIST_ACTION: dict[str, str] = {
     "entry_macro": "ENTRY_HELD",
     "entry_tone":  "ENTRY_HELD",
     "entry_trend": "ENTRY_HELD",
+    "entry_stretch": "ENTRY_HELD",
 }
 
 # The two entry-check kinds describe a deferred NEW entry, so a ticker already in
@@ -305,7 +312,9 @@ _WATCHLIST_ACTION: dict[str, str] = {
 # `held_tickers` filters ONLY these kinds; G-05/06/13 are untouched. `entry_trend` is
 # deliberately NOT here (owner ruling 6, entry-holds Batch A1): the trend hold keeps a
 # held ticker's row so the entry-regime readout's hold cell is not thinned by it.
-_ENTRY_HOLD_KINDS = ("entry_macro", "entry_tone")
+# `entry_stretch` (B3, lead decision: measurement integrity) IS here: a held ticker is not a
+# would-be NEW entry, and the Watchlist lane of Bought-while-held counts only not-held names.
+_ENTRY_HOLD_KINDS = ("entry_macro", "entry_tone", "entry_stretch")
 
 # Short wording for the email's "(deferred yesterday — <reason>)" note, keyed by the
 # ledger gate id (derived from _WATCHLIST_KIND -- no new id literals here).
@@ -313,6 +322,7 @@ WATCHLIST_HOLD_LABELS: dict[str, str] = {
     _WATCHLIST_KIND["entry_macro"]: "macro event",
     _WATCHLIST_KIND["entry_tone"]:  "market risk-off",
     _WATCHLIST_KIND["entry_trend"]: "market trend",
+    _WATCHLIST_KIND["entry_stretch"]: "price stretched",
 }
 
 
@@ -325,7 +335,7 @@ def build_watchlist_suppression_rows(
     held_tickers: "set | list | None" = None,
     now_et: "datetime | None" = None,
 ) -> "list[dict]":
-    """Build G-05/G-06/G-13 (NEAR_ENTRY downgrades) and G-28/G-29/G-37 (ENTRY_HELD
+    """Build G-05/G-06/G-13 (NEAR_ENTRY downgrades) and G-28/G-29/G-37/G-40 (ENTRY_HELD
     holds) rows from Watchlist recommendation cards.
 
     `now_et` (tz-aware, the caller's ET clock; entry-holds Batch A1, the
