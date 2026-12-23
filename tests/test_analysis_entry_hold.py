@@ -209,7 +209,10 @@ def test_gate_tiles_empty_when_the_check_did_not_run():
 
 def test_gate_tiles_after_a_crash_are_all_unchecked():
     tiles = ee.analysis_gate_tiles(_decide(run_ctx=None))
-    assert len(tiles) == 4 and all(t["state"] is None for t in tiles)
+    # B3 C2 (review N5): the Stretch tile is the fifth, last, and reads "not checked" too
+    assert [t["label"] for t in tiles][-1] == "Stretch"
+    assert len(tiles) == 5 and all(t["state"] is None for t in tiles)
+    assert all(t["detail"] == "not checked" for t in tiles)
 
 
 def test_banner_says_home_only_when_the_tone_came_from_home():

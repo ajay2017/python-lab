@@ -654,11 +654,17 @@ def test_t12_clear_tile_is_true_with_its_detail():
     assert t == {"label": "Stretch", "state": True, "detail": note["detail"]}
 
 
-def test_t12_crashed_tile_if_shown_reads_not_checked():
-    # a crashed check has no stretch hold or note; a tile shown anyway must be "not checked"
-    t = _tile(ee.analysis_gate_tiles(_dec([_HOLD], crashed=True)))
-    assert t is not None
-    assert t["state"] is None and t["detail"] == "not checked"
+def test_t12_crashed_tile_reads_not_checked_even_with_no_stretch_hold():
+    # C2 review N5: a crashed entry check leaves NO stretch hold or note on the decision, so the
+    # tile used to vanish before its `crashed` branch; like the other tiles it reads "not checked"
+    t = _tile(ee.analysis_gate_tiles(_dec(crashed=True)))
+    assert t == {"label": "Stretch", "state": None, "detail": "not checked"}
+    # and a stray hold on a crashed decision still reads "not checked", never a false verdict
+    t2 = _tile(ee.analysis_gate_tiles(_dec([_HOLD], crashed=True)))
+    assert t2 == {"label": "Stretch", "state": None, "detail": "not checked"}
+    # placed last, after the other (all "not checked") tiles
+    labels = [x["label"] for x in ee.analysis_gate_tiles(_dec(crashed=True))]
+    assert labels[-1] == "Stretch" and labels[:4] == ["Market tone", "Macro", "News", "Data fresh"]
 
 
 def test_t12_the_tile_is_placed_last_after_the_journal_and_trend_tiles():

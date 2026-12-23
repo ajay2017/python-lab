@@ -858,7 +858,10 @@ def _thesis(ticker: str, scanner_row: dict, is_sector_leader: bool) -> str:
     elif rsi < 40:
         parts.append(f"RSI {rsi:.0f} — oversold, mean-reversion potential")
     elif rsi > 70:
-        parts.append(f"RSI {rsi:.0f} — extended, wait for pullback")
+        # round(rsi) > 70 prints whole ("RSI 75"); 70 < rsi <= 70.5 keeps a decimal so the
+        # line never reads "RSI 70 — above 70".
+        _rsi_txt = f"{rsi:.0f}" if round(rsi) > 70 else f"{rsi:.1f}"
+        parts.append(f"RSI {_rsi_txt} — above 70")
 
     if is_sector_leader:
         parts.append("sector leading the market today — institutional tailwind")

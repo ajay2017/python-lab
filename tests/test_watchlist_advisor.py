@@ -397,7 +397,6 @@ def test_near_entry_in_zone_missing_target_gets_distinct_copy_not_approaching():
     rec = build_watchlist_recommendation("XYZ", _base_data(targets={}))
     assert rec["action"] == "NEAR_ENTRY"
     assert rec["title"] == "XYZ — R:R Not Validated (No Price Target)"
-    assert "Approaching Entry Zone" not in rec["title"]
     assert "no validated price target" in rec["summary"]
 
 
@@ -432,7 +431,8 @@ def test_near_entry_generic_approaching_copy_unaffected_when_out_of_zone():
         "XYZ", _base_data(current_price=105.0, entry_lo=90.0, entry_hi=100.0)
     )
     assert rec["action"] == "NEAR_ENTRY"
-    assert "Approaching Entry Zone" in rec["title"]
+    # B3 C2: the card states the call (not an entry today), not a pullback hint
+    assert "Not an Entry Today" in rec["title"]
 
 
 def test_near_entry_when_price_moderately_above_zone():
@@ -506,7 +506,8 @@ def test_approaching_zone_near_entry_card_has_no_suppression_kind():
         "XYZ", _base_data(current_price=105.0, entry_lo=90.0, entry_hi=100.0)
     )
     assert rec["action"] == "NEAR_ENTRY"
-    assert "Approaching Entry Zone" in rec["title"]
+    # B3 C2: the card states the call (not an entry today), not a pullback hint
+    assert "Not an Entry Today" in rec["title"]
     assert rec["suppression_kind"] is None
     assert rec["gate_value"] is None
     assert rec["gate_threshold"] is None
@@ -1056,7 +1057,8 @@ def test_g13_low_rr_ok_pullback_card_text_and_key():
     assert "analyst target stays put while the stop trails" in rec["detail"]
     assert "Refresh analyst targets" not in rec["detail"]
     assert any("reaches 2:1 at about $95.00" in c for c in rec["conditions_missing"])
-    assert any("Price in today's entry zone" in c for c in rec["conditions_met"])
+    # B3 C2: the zone is no "condition met" (ZoneConditionVacuous): only score and signal
+    assert not any("entry zone" in c.lower() for c in rec["conditions_met"])
 
 
 def test_g13_tiny_pullback_pct_is_not_printed_as_zero():

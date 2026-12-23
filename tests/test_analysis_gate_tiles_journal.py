@@ -67,7 +67,9 @@ def test_a_crashed_check_shows_no_journal_or_sold_today_tile():
         sector="Technology", classified=True, news_items=GOOD_NEWS, earnings=None,
         today=TODAY)
     assert d["crashed"] is True
-    assert list(_tiles(d)) == BASE_LABELS
+    # B3 C2 (review N5): a crashed check also reads "not checked" on the Stretch tile, last
+    assert list(_tiles(d)) == BASE_LABELS + ["Stretch"]
+    assert "Journal" not in _tiles(d) and "Sold today" not in _tiles(d)
 
 
 def test_a_decision_without_the_hold_never_gets_them_even_if_it_has_other_holds():

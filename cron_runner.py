@@ -95,7 +95,7 @@ from stock_analyzer.account import compute_account_snapshot
 from stock_analyzer.constants import (
     ALERT_EMAIL_HOUR_ET, ALERT_EOD_HOUR_ET, SNAPTRADE_SYNC_MAX_TXN_LOOKBACK_DAYS,
     CRON_INTRADAY_START_HOUR_ET, MARGIN_MAINTENANCE_RATE, ACCOUNT_CASH_STALE_DAYS,
-    ACCOUNT_SNAPSHOT_REPAIR_LOOKBACK_DAYS,
+    ACCOUNT_SNAPSHOT_REPAIR_LOOKBACK_DAYS, ENTRY_STRETCH_MAX_ATR,
 )
 from stock_analyzer import account_snapshot_autorepair as _acct_autorepair
 from stock_analyzer.risk_metric_history import build_portfolio_risk_snapshot
@@ -126,6 +126,7 @@ from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the check nam
 from stock_analyzer import group_cap_surfaces
 from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane_checks
+from stock_analyzer import entry_stretch   # B3 C2: fmt_over prints a stretch past the limit as it is
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import behind_close_guard
 from stock_analyzer import protective_coverage
@@ -689,7 +690,8 @@ def _watchlist_stretch_line(payload) -> "str | None":
                 continue
             st = h.get("stretch")
             ok = isinstance(st, (int, float)) and not isinstance(st, bool) and math.isfinite(st)
-            parts.append(f"{h['ticker']} {st:.1f}" if ok else str(h["ticker"]))
+            # fmt_over: a stretch just past the limit never prints as the limit (3.52 -> "3.52", not "3.5")
+            parts.append(f"{h['ticker']} {entry_stretch.fmt_over(st, ENTRY_STRETCH_MAX_ATR)}" if ok else str(h["ticker"]))
         if not parts:
             return None
         return f"watchlist: {len(parts)} held by the price-stretch check ({', '.join(parts)})"

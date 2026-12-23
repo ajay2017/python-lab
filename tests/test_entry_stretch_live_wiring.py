@@ -281,6 +281,12 @@ def test_t15_the_log_helpers_are_pure_and_never_raise():
     assert line == "watchlist: 2 held, a check couldn't run (stretch_unread: AAA, BBB)"
     s = cr._watchlist_stretch_line({"stretch_held": [{"ticker": "TTT", "stretch": 4.2}]})
     assert s.startswith("watchlist: 1 held by the price-stretch check (") and "TTT 4.2" in s
+    # C2 review N3: a stretch just past the limit never logs as the limit (fmt_over, not .1f)
+    near = cr._watchlist_stretch_line({"stretch_held": [
+        {"ticker": "TTT", "stretch": 3.52}, {"ticker": "UUU", "stretch": 3.56},
+        {"ticker": "VVV", "stretch": 3.5001}]})
+    assert "TTT 3.52" in near and "TTT 3.5," not in near and "TTT 3.5)" not in near
+    assert "UUU 3.6" in near and "VVV just over 3.5" in near
     for bad in (None, {}, {"stretch_held": []}, {"stretch_held": None}, "junk",
                 {"stretch_held": "junk"}):
         assert cr._watchlist_stretch_line(bad) is None

@@ -40,7 +40,6 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer import exit_advisor
 from stock_analyzer.score_text import composite_score_text
-from stock_analyzer.entry_zone_text import zone_phrase, zone_word
 from stock_analyzer import entry_rr
 from stock_analyzer import rr_pullback
 from stock_analyzer.rr_readout import fmt_ratio_vs
@@ -743,7 +742,7 @@ def _build_watchlist_recommendation(
                 stop, rr, earn_days,
                 title=f"{ticker} — Setup Ready, But Sector Check Couldn't Run",
                 summary=(
-                    f"Score {_score_txt(score)}/100 and price in entry zone — the stock-level setup is a go. "
+                    f"Score {_score_txt(score)}/100 — the stock-level setup is a go. "
                     "But this ticker's sector couldn't be identified, so the sector-concentration "
                     "check couldn't run. It isn't recommended today."
                 ),
@@ -756,7 +755,6 @@ def _build_watchlist_recommendation(
                 conditions_met=[
                     f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                     f"Signal: {rec_label}",
-                    f"Price {zone_word(price, entry_lo, in_zone)} entry zone (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo else "Entry zone aligned",
                     f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "Risk/reward acceptable",
                 ],
                 conditions_missing=[
@@ -787,7 +785,7 @@ def _build_watchlist_recommendation(
                 stop, rr, earn_days,
                 title=f"{ticker} — Setup Ready, But {_cp['title']}",
                 summary=(
-                    f"Score {_score_txt(score)}/100 and price in entry zone — the stock-level setup is a go. "
+                    f"Score {_score_txt(score)}/100 — the stock-level setup is a go. "
                     f"But {_cp['summary']} It isn't recommended today."
                 ),
                 detail=(
@@ -798,7 +796,6 @@ def _build_watchlist_recommendation(
                 conditions_met=[
                     f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                     f"Signal: {rec_label}",
-                    f"Price {zone_word(price, entry_lo, in_zone)} entry zone (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo else "Entry zone aligned",
                     f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "Risk/reward acceptable",
                 ],
                 conditions_missing=[_cp["missing"]],
@@ -820,7 +817,7 @@ def _build_watchlist_recommendation(
                 stop, rr, earn_days,
                 title=f"{ticker} — Setup Ready, But Portfolio Fit Blocks Entry",
                 summary=(
-                    f"Score {_score_txt(score)}/100 and price in entry zone — the stock-level setup is a go. "
+                    f"Score {_score_txt(score)}/100 — the stock-level setup is a go. "
                     "However, opening this position now would breach a portfolio risk limit."
                 ),
                 detail=(
@@ -835,7 +832,6 @@ def _build_watchlist_recommendation(
                 conditions_met=[
                     f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                     f"Signal: {rec_label}",
-                    f"Price {zone_word(price, entry_lo, in_zone)} entry zone (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo else "Entry zone aligned",
                     f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "Risk/reward acceptable",
                 ],
                 conditions_missing=[
@@ -951,19 +947,35 @@ def _build_watchlist_recommendation(
         _earn_pass = next((p.get("detail") for p in (_entry_passed or [])
                            if isinstance(p, dict) and p.get("check") == "earnings"
                            and p.get("detail")), None)
+        # C2 (B3): a stretch check that RAN and measured says so (the in-lane note has no
+        # `stretch` figure and is skipped: Grow Today decides that name's entry).
+        _stretch_pass = next((p.get("detail") for p in (_entry_passed or [])
+                              if isinstance(p, dict) and p.get("check") == "stretch"
+                              and p.get("stretch") is not None and p.get("detail")), None)
+        # An eligible ENTER_NOW can still carry `entry_unchecked` notes (a check that could
+        # not run, e.g. news unread): the summary says "ran pass", never "every check passes".
+        _n_unchk = len(_entry_unchecked) if _entry_unchecked else 0
+        _enter_tail = (
+            f". The entry checks that ran pass ({_n_unchk} couldn't run, named below): "
+            "open the position today."
+            if _n_unchk else ". Every entry check passes: open the position today."
+        )
         _enter_card = _card(
             ticker, "ENTER_NOW", score, rec_label, price, entry_lo, entry_hi,
             stop, rr, earn_days,
             title=f"{ticker} — Ready to Enter",
             summary=(
-                f"Score {_score_txt(score)}/100 · price is {zone_word(price, entry_lo, in_zone)} the entry zone"
+                f"Score {_score_txt(score)}/100"
                 + (f" · R:R {rr:.1f}:1" if rr else "")
-                + ". All conditions align for opening a position."
+                + _enter_tail
             ),
             detail=(
                 f"The setup you were waiting for has arrived. Score {_score_txt(score)}/100 confirms "
                 f"the thesis is intact. "
-                f"Price {zone_phrase(price, entry_lo, in_zone, WATCHLIST_NEAR_ZONE_PCT, f' (${entry_lo:.2f}–${entry_hi:.2f})')}. "
+                # C2 (B3): the call is stated, not the zone as a condition; the zone stays as the
+                # range the entry is made in (ENTER_NOW needs a zone, so lo / hi are present).
+                + (f"Enter within today's range of ${entry_lo:.2f}–${entry_hi:.2f}. "
+                   if entry_lo and entry_hi else "")
                 + (f"Risk/reward is {rr:.1f}:1 — well above the {RR_ENTRY_MIN:.0f}:1 minimum. " if rr else "")
                 # Deliberately does NOT say "use the position sizing below": that
                 # panel is WITHHELD whenever the portfolio value is unknown
@@ -980,7 +992,9 @@ def _build_watchlist_recommendation(
             conditions_met=[
                 f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                 f"Signal: {rec_label}",
-                f"Price {zone_word(price, entry_lo, in_zone)} entry zone (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo else "Entry zone aligned",
+                # C2 (B3): the stretch check's own pass line when it ran and measured; nothing
+                # for a name in Grow Today's lane or an unwired check (the zone is no condition).
+                (f"Price {_stretch_pass}" if _stretch_pass else ""),
                 f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "Risk/reward acceptable",
                 (f"Earnings: {_earn_pass}" if _earn_pass else "No imminent earnings risk")
                 if not earn_soon else "",
@@ -989,7 +1003,7 @@ def _build_watchlist_recommendation(
             # `f"Portfolio fit caution: {soft_caution}"` — the same string
             # already passed to `portfolio_caution` below — so the card filed a
             # SOFT caution under the renderer's "⏳ Conditions pending" header
-            # while simultaneously saying "All conditions align for opening a
+            # while simultaneously saying its summary's old "all conditions align" line for opening a
             # position" in its own summary and "READY TO ENTER" as its action.
             # Three claims, two of them contradicting the third, from one
             # branch. A soft concern by definition is NOT an unmet condition:
@@ -1031,7 +1045,7 @@ def _build_watchlist_recommendation(
     # already IN the entry zone but that condition fails (no target price at
     # all, or a computed R:R below the minimum), pct_above is <= 0 (at/below
     # entry_hi) -- the generic "Approaching Entry Zone (+0.0% above zone)" /
-    # "watch for a small pullback" copy just below is actively wrong here:
+    # approaching-the-zone copy (a pullback is awaited) just below is actively wrong here:
     # price isn't approaching anything, it already arrived. The real blocker
     # is R:R, not price distance -- say that instead. Found 2026-07-27 while
     # writing regression tests, fixed 2026-07-28 (see project_test_automation
@@ -1056,10 +1070,7 @@ def _build_watchlist_recommendation(
                 ticker, "NEAR_ENTRY", score, rec_label, price, entry_lo, entry_hi,
                 stop, rr, earn_days,
                 title=_nt_title,
-                summary=(
-                    f"Score {_score_txt(score)}/100 and price is already inside the entry zone "
-                    f"(${entry_lo:.2f}–${entry_hi:.2f}). Entry isn't confirmed yet: {rr_reason}."
-                ),
+                summary=f"Score {_score_txt(score)}/100. Not an entry today: {rr_reason}.",
                 detail=(
                     (
                         f"The thesis is solid (score {_score_txt(score)}/100, {rec_label}), but {rr_reason}. "
@@ -1075,7 +1086,6 @@ def _build_watchlist_recommendation(
                 conditions_met=[
                     f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                     f"Signal: {rec_label}",
-                    f"Price in today's entry zone (${entry_lo:.2f}–${entry_hi:.2f})",
                 ],
                 conditions_missing=[
                     f"Risk/reward not validated — {rr_reason}"
@@ -1165,7 +1175,6 @@ def _build_watchlist_recommendation(
             conditions_met=[
                 f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                 f"Signal: {rec_label}",
-                f"Price in today's entry zone (${entry_lo:.2f}–${entry_hi:.2f})",
             ],
             conditions_missing=[
                 f"Risk/reward too low — {rr_reason}",
@@ -1185,21 +1194,17 @@ def _build_watchlist_recommendation(
         return _card(
             ticker, "NEAR_ENTRY", score, rec_label, price, entry_lo, entry_hi,
             stop, rr, earn_days,
-            title=f"{ticker} — Approaching Entry Zone ({pct_above:+.1f}% above zone)",
+            title=f"{ticker} — Not an Entry Today ({pct_above:+.1f}% above today's entry zone)",
             summary=(
-                f"Score {_score_txt(score)}/100 and strong signal. Price is {abs(pct_above):.1f}% "
-                "above the ideal entry zone — close but not yet optimal. "
-                "Set a limit order or watch for a small pullback."
+                f"Score {_score_txt(score)}/100 and a {rec_label} signal, but the price is "
+                f"{abs(pct_above):.1f}% above today's entry zone. Not an entry today."
             ),
             detail=(
                 f"The thesis is solid (score {_score_txt(score)}/100, {rec_label}). "
                 f"Price at ${price:.2f} is {abs(pct_above):.1f}% above the entry zone top "
-                f"(${entry_hi:.2f}). Chasing 5% above entry erodes your R:R meaningfully. "
-                "**Set a limit order at $"
-                + (f"{entry_hi:.2f}" if entry_hi else "entry zone top")
-                + " and monitor.** "
-                "If price keeps moving away, the entry zone will update as ATR adjusts — "
-                "do not chase. If it pulls back to the zone, you're positioned perfectly."
+                f"(${entry_hi:.2f}). The app calls an entry only inside the zone or within "
+                f"{WATCHLIST_NEAR_ZONE_PCT:g}% of its top, with R:R at or above "
+                f"{RR_ENTRY_MIN:g}:1; it re-checks every time you open this page."
             ),
             conditions_met=[
                 f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
@@ -1207,16 +1212,13 @@ def _build_watchlist_recommendation(
                 f"Thesis intact — within {WATCHLIST_APPROACHING_ZONE_PCT:g}% of entry zone",
             ],
             conditions_missing=[
-                f"Price {abs(pct_above):.1f}% above entry zone — wait for pullback or set limit",
+                f"Price {abs(pct_above):.1f}% above the entry zone — not an entry today",
                 (f"R:R {fmt_ratio_vs(rr, RR_ENTRY_MIN)}:1 — currently below {RR_ENTRY_MIN:.0f}:1 target at this price" if rr and rr < RR_ENTRY_MIN else ""),
             ],
             institutional_lens=(
-                "Entry discipline is where most retail investors give back the edge their analysis creates. "
-                "Professional trading desks rule: if a stock has moved more than 5% above its technical entry zone, "
-                "the position size is cut by 50% OR you wait for the pullback. "
-                "The reason: buying 8% above your planned entry means your stop is now 8% further from breakeven "
-                "and your R:R may no longer justify the trade. "
-                "The stock hasn't changed — your entry price has. Respect the levels."
+                "An entry is called only when price, score and R:R line up on the same day. "
+                "Above the zone the stop sits further from the entry and R:R falls, so the app "
+                "holds the call and re-checks it each visit."
             ),
         )
 
@@ -1228,9 +1230,8 @@ def _build_watchlist_recommendation(
             stop, rr, earn_days,
             title=f"{ticker} — Strong Thesis, Wrong Price ({dist_str})",
             summary=(
-                f"Score {_score_txt(score)}/100 confirms the thesis is intact. "
-                "But the price has run past the optimal entry zone. "
-                "Wait for a pullback — do not chase."
+                f"Score {_score_txt(score)}/100 confirms the thesis is intact, but the price is "
+                f"{dist_str}. Not an entry today."
             ),
             detail=(
                 f"Everything about {ticker} looks right at the fundamental and technical level "
@@ -1238,9 +1239,7 @@ def _build_watchlist_recommendation(
                 "The problem is price: the stock has moved away from the entry zone, "
                 "which means your stop would be set further from current price and "
                 "your risk/reward is now worse than when you added it to the watchlist. "
-                "**Do not chase. Hold the watchlist position and wait for a pullback to the entry zone.** "
-                "Set a price alert at $" + (f"{entry_hi:.2f}" if entry_hi else "the entry zone") + ". "
-                "Re-evaluate if the score changes materially."
+                "Not an entry today; the app re-checks every time you open this page."
             ),
             conditions_met=[
                 f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
@@ -1249,16 +1248,15 @@ def _build_watchlist_recommendation(
             ],
             conditions_missing=[
                 f"Price {dist_str} — entry R:R no longer optimal",
-                "Set a price alert at the entry zone; revisit on pullback",
             ],
             institutional_lens=(
                 "The watchlist is where patience creates alpha. Institutional PMs explicitly separate "
                 "'I like this stock' from 'I like this stock AT THIS PRICE.' "
                 "A stock with a great thesis trading 15% above your entry zone is not a buy — "
-                "it's a stock to buy when it corrects back to your level. "
+                "the app calls the entry only when the price is back at the zone, not before. "
                 "The patience to wait for the right price is what separates disciplined investors "
                 "from those who are always buying tops and selling bottoms. "
-                "Set the alert. Move on. Come back when price cooperates."
+                "The app holds the call until the price is back at the zone."
             ),
         )
 
@@ -1382,7 +1380,7 @@ _G13_LOW_RR_LENS = (
     "small for the risk to the stop. Institutional desks size off target, stop and "
     f"entry together, and here they don't line up yet. Below {RR_ENTRY_MIN:g}:1, each "
     f"dollar at risk to the stop has less than {RR_ENTRY_MIN:g} dollars of room to "
-    "the target, so the trade doesn't pay enough for being wrong. Wait for the numbers; don't chase."
+    "the target, so the trade doesn't pay enough for being wrong. The app holds the entry until they do."
 )
 
 _G13_NO_RR_LENS = (
@@ -1472,14 +1470,13 @@ def _group_held_card(ticker, data, group_read, score, rec_label, price, entry_lo
         stop, rr, earn_days,
         title=f"{ticker} — {copy_['title']}",
         summary=(
-            f"Score {_score_txt(score)}/100 and price in entry zone — the stock-level setup is a go. "
+            f"Score {_score_txt(score)}/100 — the stock-level setup is a go. "
             f"{reason}"
         ),
         detail=caution,
         conditions_met=[
             f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
             f"Signal: {rec_label}",
-            f"Price {zone_word(price, entry_lo, in_zone)} entry zone (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo else "Entry zone aligned",
             f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "Risk/reward acceptable",
         ],
         conditions_missing=[f"{copy_['missing']}: {clause}"],
@@ -1501,7 +1498,6 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
     Carries NO sizing keys: the card has no share count, dollar size or budget
     field, so nothing downstream can size, email or capture it as ENTER_NOW.
     """
-    zone_txt = (f" (${entry_lo:.2f}–${entry_hi:.2f})" if entry_lo and entry_hi else "")
     if chk is None:
         binding = {
             "check": "check_failed", "gate_id": None,
@@ -1541,20 +1537,18 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
         stop, rr, earn_days,
         title=f"{ticker} — Ready on Its Own Numbers, Held Today",
         summary=(
-            f"Score {_score_txt(score)}/100 · price is {zone_word(price, entry_lo, in_zone)} the entry zone"
+            f"Score {_score_txt(score)}/100"
             + (f" · R:R {rr:.1f}:1" if rr else "")
             + f". Held today: {reason}."
         ),
         detail=(
-            f"The stock-level setup is a go (score {_score_txt(score)}/100, {rec_label}, price "
-            f"{zone_phrase(price, entry_lo, in_zone, WATCHLIST_NEAR_ZONE_PCT, zone_txt)}). "
+            f"The stock-level setup is a go (score {_score_txt(score)}/100, {rec_label}). "
             f"A shared new-entry check holds it today: {reason}. "
             f"It clears when: {binding['clears_when']}."
         ),
         conditions_met=[
             f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
             f"Signal: {rec_label}",
-            f"Price {'in' if in_zone else 'near'} entry zone" + zone_txt,
             f"R:R {rr:.1f}:1 — above {RR_ENTRY_MIN:.0f}:1 minimum" if rr else "",
         ],
         conditions_missing=[h["reason"] for h in holds],

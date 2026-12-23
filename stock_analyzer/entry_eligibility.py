@@ -1150,18 +1150,20 @@ def _trend_tile(decision, trend_state, crashed=False) -> dict:
 
 
 def _stretch_tile(holds, passed, crashed) -> "dict | None":
-    """The "Stretch" tile (B3): None when the check left nothing on the decision (not wired);
-    "not checked" when the entry check crashed; False on a stretch hold (its reason) or an
-    unread hold ("couldn't be measured"); None-state "Grow Today decides" for a name in the
-    lane; True with the pass note's detail on a clear."""
+    """The "Stretch" tile (B3): "not checked" when the entry check crashed (a crashed check
+    leaves no hold or note, so this is read FIRST: like every other tile it reads "not
+    checked", never a silent blank); None when the check left nothing on the decision (not
+    wired); False on a stretch hold (its reason) or an unread hold ("couldn't be measured");
+    None-state "Grow Today decides" for a name in the lane; True with the pass note's detail
+    on a clear."""
+    if crashed:
+        return {"label": "Stretch", "state": None, "detail": "not checked"}
     hold = next((h for h in holds if isinstance(h, dict)
                  and h.get("check") in (_es.CHECK_STRETCH, _es.CHECK_UNREAD)), None)
     note = next((p for p in passed if isinstance(p, dict)
                  and p.get("check") == _es.CHECK_STRETCH), None)
     if hold is None and note is None:
         return None
-    if crashed:
-        return {"label": "Stretch", "state": None, "detail": "not checked"}
     if hold is not None:
         if hold.get("check") == _es.CHECK_UNREAD:
             return {"label": "Stretch", "state": False, "detail": "couldn't be measured"}
@@ -1180,7 +1182,8 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
     fifth "Market trend" tile when it is wired (not None); a held Buy whose add size the
     trend holds (``trend_held``) shows that tile alone. B3 (entry timing C1) appends a "Stretch"
     tile LAST (after Journal / Sold today) whenever the price-stretch check left a hold or a pass
-    note on the decision; it is absent when the check is not wired."""
+    note on the decision, or the entry check crashed (it then reads "not checked", like every
+    other tile, N5); it is absent when the check is not wired."""
     if not isinstance(decision, dict):
         return []
     if not decision.get("entry_checked"):
@@ -1245,7 +1248,8 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
             tiles.append({"label": "Sold today", "state": False,
                           "detail": str(sold.get("reason") or "held")})
     # B3 (entry timing C1): the price-stretch tile, LAST so every existing tile keeps its
-    # index. Shown only when the check ran (a stretch hold, an unread hold or a pass note).
+    # index. Shown when the check ran (a stretch hold, an unread hold or a pass note) and as
+    # "not checked" when the entry check crashed; absent only when it is not wired.
     st_tile = _stretch_tile(holds, passed, crashed)
     if st_tile is not None:
         tiles.append(st_tile)
