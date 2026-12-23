@@ -11,7 +11,7 @@ Owner 2026-12-22, after the lead scored each item by its effect on growing and p
 | 1 | A4 C3b-1 → C3b-2, one push | read-only: FixedPct C2 planner + **SellSignalEitherOr planner** (owner answer exit vs sized trim) |
 | 2 | A4 C3a-i → ii → iii (stop the second sale voices: Tune-up, 📡 Signals, ⚖️ Rebalancer) | FixedPct C2 build |
 | 3 | A6 StaleAfterTradeShowsDecisions | **SellSignalEitherOr build** (H · money; moved from lane A: its file is `daily_briefing.py`) |
-| 4 | A7 batch 2 app legs (buys that never surface; ready for the lift) | **LeverageLimits B core** (B5, moved up from last: ~2.0× book, only the 3.0× stopgap today, owner values set 2026-12-21; must be live before the hold lifts) |
+| 4 | A7 batch 2 app legs (buys that never surface; ready for the lift) | ~~**LeverageLimits B core**~~ DONE 2026-12-23 (`cd05ea5b`, F-373; 2.25× limit live; follow-ups U2 → C5 → C0 → C4) |
 | 5 | A8 ResearchReportPack (after B3 commits) | B3 entry timing |
 | 6 | Filler: A4 C4 (Regime Fit beta leg), C5 (tidy), A5 (1b C2 debrief wording + C3 Scanner leg) | B4 EmailRrBelowBarUnflagged (not while A5 holds `cron_runner.py` / `notify.py`) |
 
