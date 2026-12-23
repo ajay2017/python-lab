@@ -317,8 +317,9 @@ def test_the_rebalancer_rows_state_todays_decision():
     assert '_ow["icon"]' in seg and '_ow["drift_label"]' in seg and '_ow["expanded"]' in seg
     # one refresh button per page run, offered only when a row's read was stale / mismatched
     assert 'if _rb_plan["refresh"]:' in seg
-    assert seg.count('key="_rb_unread_refresh"') == 1
-    assert 'st.session_state["_pending_page"] = "🏠 Home"' in seg
+    assert seg.count('_render_stale_refresh("rb_unread")') == 1
+    # the one button, and its _pending_page routing, live in `_render_stale_refresh`
+    assert 'st.button("🔄 Refresh from Home"' not in seg
 
 
 def test_the_rebalancer_kpis_name_overweight_and_the_trigger_from_the_constants():

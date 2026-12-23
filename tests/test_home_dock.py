@@ -601,9 +601,24 @@ def test_home_publishes_before_every_st_stop_and_at_the_end():
         assert len(pubs) == 1
         assert ("no_holdings" in [kw.arg for kw in pubs[0].keywords]) == expect_no_holdings
         assert isinstance(pubs[0].args[0], ast.Constant) and pubs[0].args[0].value is None
-    last = home.body[-1]
-    assert _is_publish_call(last), "the last statement of Home's branch must publish the digest"
+    # The final publish ends Home's build. Only the A6 C2 return trip may follow it: one
+    # `_sw_dest = stale_withhold.return_page(...)` and one `if _sw_dest:` that sets `_pending_page`
+    # and reruns. It must hold no st.stop / return / raise, so nothing can skip the publish.
+    pub_idx = max(i for i, st_ in enumerate(home.body) if _is_publish_call(st_))
+    last = home.body[pub_idx]
     assert ast.unparse(last.value.args[0]) == "_act_view"
+    tail = home.body[pub_idx + 1:]
+    assert len(tail) in (0, 2), "only the A6 return-trip block may follow the final publish"
+    if tail:
+        assign, branch = tail
+        assert (isinstance(assign, ast.Assign) and ast.unparse(assign.targets[0]) == "_sw_dest"
+                and "stale_withhold.return_page(" in ast.unparse(assign.value))
+        assert (isinstance(branch, ast.If) and ast.unparse(branch.test) == "_sw_dest"
+                and not branch.orelse)
+        assert not any(isinstance(n, (ast.Return, ast.Raise)) for n in ast.walk(branch))
+        assert not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                       and n.func.attr == "stop" for n in ast.walk(branch))
+        assert ast.unparse(branch.body[-1]) == "st.rerun()"
 
 
 def test_publish_helper_is_defined_before_its_first_call_and_stamps():

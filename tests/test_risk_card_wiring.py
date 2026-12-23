@@ -194,12 +194,12 @@ def test_the_beta_explainer_has_no_authority_paragraph():
 
 def test_one_refresh_button_per_run_routes_through_pending_page():
     assert _RA.count("_ra_refresh_drawn = False") == 1
-    for key in ("_ra_beta_unread_refresh", "_ra_plan_unread_refresh", "_ra_sn_unread_refresh"):
-        i = _RA.index(f'key="{key}"')
+    for key in ("ra_beta_unread", "ra_plan_unread", "ra_sn_unread"):
+        call = f'_render_stale_refresh("{key}")'
+        assert _RA.count(call) == 1                           # each in its own segment
+        i = _RA.index(call)
         window = _RA[i - 400:i + 400]
         assert "_ra_refresh_drawn" in _RA[i - 400:i]          # the flag guards the draw
-        assert 'st.session_state["_pending_page"] = "🏠 Home"' in window
-        assert "st.rerun()" in _RA[i:i + 300]
         assert "nav_page" not in window
     # each draw sets the flag, and checks it first
     assert _RA.count("_ra_refresh_drawn = True") == 3

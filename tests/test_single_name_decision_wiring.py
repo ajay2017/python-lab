@@ -117,8 +117,9 @@ def test_risk_analysis_single_name_branch_renders_the_decision_in_the_right_colu
     assert "Today's decision" in seg and "{_safe_html(_rsd_text)}" in seg
     assert "recommendation" not in seg and "expected_outcome" not in seg and "_md_bold" not in seg
     # the shared refresh button: one per page run, routed through `_pending_page`
-    assert 'key="_ra_sn_unread_refresh"' in seg and "not _ra_refresh_drawn" in seg
-    assert 'st.session_state["_pending_page"] = "\U0001f3e0 Home"' in seg
+    assert '_render_stale_refresh("ra_sn_unread")' in seg and "not _ra_refresh_drawn" in seg
+    # the button and its `_pending_page` routing live in `_render_stale_refresh`
+    assert 'st.button("\U0001f504 Refresh from Home"' not in seg
     assert "nav_page" not in seg
     # it sits between the metric branch and the generic Recommended Action path
     assert _RA.index("elif _rtype in risk_card_decision.METRIC_TYPES:") < i

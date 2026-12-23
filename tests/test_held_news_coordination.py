@@ -218,15 +218,24 @@ def test_cache_published_via_helper_none_when_offline():
     assert "_today_et().isoformat()" in seg
 
 
-def test_miss_path_and_hit_rebuild_both_use_helper():
+def test_miss_path_and_hit_path_both_use_helper():
+    # A6 C2: the HIT path publishes ONCE, after the composite-stale rebuild (which no longer
+    # publishes on its own) and the budget post-pass, so a rebuilt Brief is never published twice.
     assert _APP.count("_publish_brief_coord_caches(_daily_brief)") == 2
     hit = _APP.index("Composite freshness rebuild failed")
-    rebuilt = _APP.rindex("_publish_brief_coord_caches(_daily_brief)", 0, hit)
-    assert _APP.rindex("_daily_brief = build_daily_briefing(", 0, rebuilt) < rebuilt
+    published = _APP.index("_publish_brief_coord_caches(_daily_brief)", hit)
+    assert _APP.index("_publish_new_position_budget(", hit) < published
+    assert _APP.rindex("_daily_brief = build_daily_briefing(", 0, hit) < hit
 
 
-def test_memo_hit_does_not_stamp_news_flags():
-    assert re.search(r'k not in \("_reduce_calls", "_brief_news_flags_cache"\)', _APP)
+def test_memo_hit_republishes_and_stamps_news_flags():
+    # A6 C2: the HIT path republishes `_reduce_calls` / `_brief_news_flags_cache` (None for an
+    # offline Brief, as the MISS branch does), so the Home stamp covers them on both paths.
+    assert not re.search(r'k not in \("_reduce_calls", "_brief_news_flags_cache"\)', _APP)
+    hit = _APP.index("Composite freshness rebuild failed")
+    seg = _APP[hit:hit + 2400]
+    assert "is_offline_brief(_daily_brief)" in seg
+    assert 'st.session_state["_brief_news_flags_cache"] = None' in seg
 
 
 def test_rebalancer_uses_dated_flags_and_fallback_caption():

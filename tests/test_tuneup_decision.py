@@ -669,6 +669,8 @@ import pandas as _pd                                 # noqa: E402
 
 from stock_analyzer import account_cash_state as _acs   # noqa: E402
 from stock_analyzer import act_today_view as _atv       # noqa: E402
+from stock_analyzer import home_currency as _hc         # noqa: E402
+from stock_analyzer import stale_withhold as _sw        # noqa: E402
 from stock_analyzer.util import get_or_offline as _goo  # noqa: E402
 from tests._ast_cache import shared_tree as _shared_tree, source_segment as _source_segment  # noqa: E402
 
@@ -704,7 +706,10 @@ def _session(*, built=_TODAY, epoch=3, stamp=3, act=None, brief_extra=None, redu
              brief_offline=False, bundle_offline=False, memo=True):
     pe = _pd.DataFrame([{"Ticker": "SNOW", "Gap to Stop (%)": 10.0, "Stop": 45.0}])
     brief = {"act_today": list(act or []), "review_list": [], **(brief_extra or {})}
+    # A6 C2: a CURRENT book: the live holdings are the ones the memo was built for.
+    hrows = [{"Ticker": "SNOW", "Shares": 10.0, "Avg Cost ($)": 50.0, "Asset Type": "Stock"}]
     s = {
+        "holdings_df": _pd.DataFrame(hrows),
         "_reduce_calls": {} if reduce_calls is None else reduce_calls,
         "_daily_brief_offline": brief_offline,
         "_coord_epoch": epoch,
@@ -715,6 +720,8 @@ def _session(*, built=_TODAY, epoch=3, stamp=3, act=None, brief_extra=None, redu
     if memo:
         s["_home_synth_cache"] = {
             "date": None if built is None else built.isoformat(),
+            "epoch": epoch,
+            "book_sig": _hc.holdings_signature(hrows),
             "bundle": {"_daily_brief": brief, "_daily_brief_offline": bundle_offline},
         }
     return s
@@ -732,6 +739,8 @@ def _ns(session, *, cash_rec=None, cash_boom=False, view_fn=None):
         "act_sell_mention": asm,
         "act_sell_cover": asc,
         "coord_freshness": cf,
+        "stale_withhold": _sw,      # A6 C2: the read now splits on the book state
+        "pd": _pd,
         "tuneup_decision": td,
         "standing_trim_settle": standing_trim_settle,
         "account_cash_state": _acs,
@@ -740,7 +749,8 @@ def _ns(session, *, cash_rec=None, cash_boom=False, view_fn=None):
         "_today_et": lambda: _TODAY,
         "_now_et": lambda: _NOW,
     }
-    for fn in ("_coord_cache_state", "_coord_epoch", "_verified_act_today_read",
+    for fn in ("_coord_cache_state", "_coord_epoch", "_holdings_pairs_sig", "_live_book_sig",
+               "_current_book_state", "_frame_current", "_verified_act_today_read",
                "_verified_act_today_sell_cover", "_beta_card_called", "_ra_beta_decision",
                "_ra_beta_card_view"):
         exec(compile(_app_func(fn), "<app.py>", "exec"), ns)
@@ -763,6 +773,9 @@ def test_read_returns_the_view_and_the_brief_when_every_leg_holds():
     ("memo from yesterday", dict(built=_TODAY - timedelta(days=1))),
     ("memo from a Friday seen on a Tuesday", dict(built=date(2026, 12, 18))),
     ("memo with no date", dict(built=None)),
+    # A6 C2: no Home build yet this session reads UNREAD (stale_withhold.book_state):
+    # "stale" with Refresh offered, so the owner is sent to Home, which builds it.
+    ("no memo at all", dict(memo=False)),
 ])
 def test_read_says_stale_for_the_freshness_and_built_date_legs(name, kw):
     s = _session(act=[_ro("OKTA", 2)], **kw)
@@ -776,7 +789,6 @@ def test_read_says_stale_for_the_freshness_and_built_date_legs(name, kw):
 @pytest.mark.parametrize("name,kw", [
     ("the session's Brief failed", dict(brief_offline=True)),
     ("the memo's bundle is the offline stub", dict(bundle_offline=True)),
-    ("no memo at all", dict(memo=False)),
 ])
 def test_read_says_offline_when_the_brief_or_view_could_not_be_built(name, kw):
     got = _ns(_session(act=[_ro("OKTA", 2)], **kw))["_verified_act_today_read"]()
@@ -784,11 +796,13 @@ def test_read_says_offline_when_the_brief_or_view_could_not_be_built(name, kw):
     assert got["brief"] is None, name
 
 
-def test_read_says_offline_when_the_reduce_cache_is_missing_or_offline():
+def test_read_unpublished_reduce_cache_is_stale_and_a_published_none_is_offline():
+    # A6 C2: a reduce cache never published this session reads UNREAD ("stale", Refresh
+    # offered); a published None means Home's producer failed: "offline", no Refresh.
     s = _session(act=[_ro("OKTA", 2)])
     del s["_reduce_calls"]
     got = _ns(s)["_verified_act_today_read"]()
-    assert got["view"] is None and got["why"] == "offline"
+    assert got["view"] is None and got["why"] == "stale"
     s = _session(act=[_ro("OKTA", 2)])
     s["_reduce_calls"] = None
     got = _ns(s)["_verified_act_today_read"]()
@@ -835,7 +849,6 @@ def test_ra_stale_read_is_the_unread_state_with_a_refresh_button():
     ("offline reduce cache", dict(reduce_calls=None)),     # replaced below with a None cache
     ("offline session Brief", dict(brief_offline=True)),
     ("offline bundle", dict(bundle_offline=True)),
-    ("no memo", dict(memo=False)),
 ])
 def test_ra_offline_read_is_unchecked_view_text_never_unread(name, kw):
     s = _session(act=[_ro("OKTA", 2)], **{k: v for k, v in kw.items() if k != "reduce_calls"})
@@ -845,6 +858,13 @@ def test_ra_offline_read_is_unchecked_view_text_never_unread(name, kw):
     assert v["state"] == td.STATE_UNCHECKED, name
     assert v["decision"] == td.UNCHECKED_VIEW_TEXT, name
     assert v["refresh"] is False, name                    # no refresh button for an offline read
+
+
+def test_ra_no_memo_is_the_unread_state_with_a_refresh_button():
+    # A6 C2: no Home build yet this session is UNREAD, not offline: Refresh sends the
+    # owner to Home, which builds the read.
+    v = _ra(_session(act=[_ro("OKTA", 2)], memo=False))
+    assert v["state"] == td.STATE_UNREAD and v["refresh"] is True
 
 
 def test_ra_a_failed_view_build_is_unchecked_view_text_never_unread():
@@ -944,12 +964,11 @@ def test_risk_analysis_loop_has_no_beta_sale_left():
 def test_risk_analysis_beta_card_renders_the_view_and_never_the_rec_sale_text():
     page = _page_block('elif page == "🔗 Risk Analysis":')
     a = page.index("_ra_beta_card_view(")
-    assert 'st.session_state["_pending_page"] = "🏠 Home"' in page
-    assert "_ra_beta_unread_refresh" in page
-    # the refresh button routes through _pending_page, never nav_page
-    i = page.index("_ra_beta_unread_refresh")
+    assert '_render_stale_refresh("ra_beta_unread")' in page
+    # the one refresh button (`_render_stale_refresh`) routes through _pending_page, never nav_page
+    i = page.index('_render_stale_refresh("ra_beta_unread")')
     assert "nav_page" not in page[i:i + 400]
-    assert page.index("st.rerun()", i) - i < 400
+    assert 'st.button("🔄 Refresh from Home"' not in page
     for needle in ('_rbv["decision"]', "_rbv['root_cause']", '_rbv["hold_line"]',
                    '_rbv["called_line"]', "_ra_beta_card_view(_ra_beta_rec, total_val)"):
         assert needle in page, needle

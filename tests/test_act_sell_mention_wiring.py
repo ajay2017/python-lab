@@ -25,6 +25,8 @@ from stock_analyzer import act_sell_mention as asm
 from stock_analyzer import act_today_view as atv
 from stock_analyzer import coord_freshness as cf
 from stock_analyzer import held_trim_owner as hto
+from stock_analyzer import home_currency
+from stock_analyzer import stale_withhold
 from stock_analyzer import rebalancer as reb
 from stock_analyzer import single_name_decision as snd
 from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
@@ -60,11 +62,15 @@ def _helper(session: dict, *, today=_TODAY, now=_NOW, view_fn=None):
         "act_sell_mention": asm,
         "act_sell_cover": asc,
         "coord_freshness": cf,
+        "stale_withhold": stale_withhold,      # A6 C2: the read now splits on the book state
+        "pd": pd,
         "_today_et": lambda: today,
         "_now_et": lambda: now,
     }
     # A4 C1: the gate + view moved into `_verified_act_today_read`; the cover helper reads it.
-    for fn in ("_coord_cache_state", "_coord_epoch", "_verified_act_today_read",
+    # A6 C2: plus the book-state helpers it calls.
+    for fn in ("_coord_cache_state", "_coord_epoch", "_holdings_pairs_sig", "_live_book_sig",
+               "_current_book_state", "_frame_current", "_verified_act_today_read",
                "_verified_act_today_sell_cover", "_verified_act_today_sells"):
         exec(compile(_func_src(fn), "<app.py>", "exec"), ns)
     ns["_cover_helper"] = ns["_verified_act_today_sell_cover"]
@@ -75,7 +81,10 @@ def _session(*, built=_TODAY, epoch=3, stamp=3, act=None, rev=None, reduce_calls
              brief_offline=False, bundle_offline=False, memo=True):
     pe = pd.DataFrame([{"Ticker": "SNOW", "Gap to Stop (%)": 10.0, "Stop": 45.0}])
     brief = {"act_today": list(act or []), "review_list": list(rev or [])}
+    # A6 C2: a CURRENT book: the live holdings are the ones the memo was built for.
+    hrows = [{"Ticker": "SNOW", "Shares": 10.0, "Avg Cost ($)": 50.0, "Asset Type": "Stock"}]
     s = {
+        "holdings_df": pd.DataFrame(hrows),
         "_reduce_calls": {} if reduce_calls is None else reduce_calls,
         "_daily_brief_offline": brief_offline,
         "_coord_epoch": epoch,
@@ -86,6 +95,8 @@ def _session(*, built=_TODAY, epoch=3, stamp=3, act=None, rev=None, reduce_calls
     if memo:
         s["_home_synth_cache"] = {
             "date": None if built is None else built.isoformat(),
+            "epoch": epoch,
+            "book_sig": home_currency.holdings_signature(hrows),
             "bundle": {"_daily_brief": brief, "_daily_brief_offline": bundle_offline},
         }
     return s

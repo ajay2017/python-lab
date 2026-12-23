@@ -129,9 +129,11 @@ def test_the_catalyst_line_is_still_read_for_the_row_and_returns_nothing_for_act
 
 def test_the_schema_is_79_with_the_sell_signal_reason_first():
     line = _schema_line()
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 79  # bumped: SellSignalEitherOr: ")
+    # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 80  # bumped: A6 C2, ")
+    assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line
-    reason = line.split("# bumped: ")[1].split("; was 78:")[0]
+    reason = line.split("; was 79: ")[1].split("; was 78:")[0]
     assert ";" not in reason
     for key in ("sell_signal_done", "sell_signal_subshare", "sell_signal_view_states",
                 "sell_signal_outcomes"):

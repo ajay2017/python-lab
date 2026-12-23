@@ -361,7 +361,7 @@ def test_header_states_no_urgency_for_a_trim_or_review_card():
 def test_refresh_button_is_per_card_not_page_wide():
     _src, blk = _signals_block()
     assert "_sa_refresh_drawn" not in blk
-    assert "_sa_sg_unread_refresh_{ticker}_{act['type']}" in blk
+    assert "_render_stale_refresh(f\"sa_sg_unread_{ticker}_{act['type']}\")" in blk
 
 
 def test_signals_page_reads_act_today_once_and_passes_watch_close():

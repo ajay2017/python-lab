@@ -20,6 +20,14 @@ answer one ticker from it, and `blocks_add` says whether a read blocks an add.
   - OQ4 (owner 2026-12-23): under a CHANGED book no ticker ever reads "none", no ADD is
     stated, and a kept partial sale reads as a floor ("at least N").
 
+Part 3 (C2): the pure decisions behind app.py's wiring.
+  - `live_book_sig`: the live holdings signature for `book_state`; None (never
+    `holdings_signature(None)`) when the holdings are unloaded or their load failed.
+  - `split_read`: the verified Act Today read {"view", "why", "book", "partial"}; the view is
+    handed out only while the book is CURRENT (forced choice 3).
+  - `return_page`: the page 🔄 Refresh from Home returns to, once Home's Brief is CURRENT.
+  - `badge_unknown`: whether the 📡 Signals & Advice nav badge reads "?".
+
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
 """
@@ -32,7 +40,9 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from stock_analyzer import act_sell_cover, decision_bucket, stop_breach_timing, trim_sizing
+from stock_analyzer import (
+    act_sell_cover, decision_bucket, home_currency, stop_breach_timing, trim_sizing,
+)
 from stock_analyzer.act_today_view import act_today_view as _act_today_view
 from stock_analyzer.act_today_view import is_offline_brief
 from stock_analyzer.coord_freshness import FRESH
@@ -795,5 +805,84 @@ def blocks_add(r) -> bool:
     state is "none" (checked and clean); True for everything else, including a non-dict."""
     try:
         return not (isinstance(r, dict) and r.get("state") == "none")
+    except Exception:
+        return True
+
+
+# ═══════════════ Part 3 (C2): the pure decisions behind app.py's wiring ═══════════════
+_BOOK_STATES = frozenset({CURRENT, CHANGED, UNREAD, OFFLINE})
+
+
+def live_book_sig(rows, *, load_failed):
+    """The live holdings signature `book_state` compares against: `home_currency.
+    holdings_signature(rows)`, or None. None when `load_failed` is truthy or `rows` is not a
+    list (None, a str, a number, a DataFrame): the holdings are unloaded or unreadable, and
+    app.py must never call `holdings_signature(None)`, which is an empty frozenset and reads
+    every memo name as sold. An empty list is a real empty book (frozenset()). Never raises."""
+    try:
+        if load_failed or not isinstance(rows, list):
+            return None
+        return home_currency.holdings_signature(rows)
+    except Exception:
+        return None
+
+
+def split_read(verified_view, why, book, partial) -> dict:
+    """The verified Act Today read {"view", "why", "book", "partial"} (forced choice 3: a
+    partial read is never handed out as a view). `view` is `verified_view` only while the book
+    is CURRENT; every other state reads view None, so the legacy readers of `["view"]`
+    (`_verified_act_today_sell_cover`, `_verified_act_today_sells`, the beta card) read "not
+    verified" whenever the book is not current. CURRENT with no verified view keeps the legacy
+    `why` ("offline" when none was given: fail closed). CHANGED: why "stale" and the
+    `partial`; UNREAD: why "stale", no partial; OFFLINE, or a `book` that is not a dict with a
+    known state: why "offline", no partial, and the book reads {"state": OFFLINE, ...}. A valid
+    `book` is returned as given. Never raises."""
+    try:
+        if not isinstance(book, dict) or book.get("state") not in _BOOK_STATES:
+            return {"view": None, "why": "offline", "partial": None,
+                    "book": _result(OFFLINE)}
+        state = book.get("state")
+        if state == CURRENT:
+            if verified_view is not None:
+                return {"view": verified_view, "why": None, "book": book, "partial": None}
+            return {"view": None, "why": why or "offline", "book": book, "partial": None}
+        if state == CHANGED:
+            return {"view": None, "why": "stale", "book": book, "partial": partial}
+        if state == UNREAD:
+            return {"view": None, "why": "stale", "book": book, "partial": None}
+        return {"view": None, "why": "offline", "book": book, "partial": None}
+    except Exception:
+        return {"view": None, "why": "offline", "partial": None, "book": _result(OFFLINE)}
+
+
+def return_page(saved, book, *, brief_offline, valid_pages):
+    """The page to go back to after 🔄 Refresh from Home: `saved` (the page the owner came
+    from) only when it is a non-empty str, not 🏠 Home, in `valid_pages` (a set, frozenset,
+    list or tuple, never a str), `book` is a dict whose state is CURRENT and `brief_offline`
+    is falsy. Anything else (including an exception) is None: the owner stays on Home, which
+    says why. Never raises."""
+    try:
+        if not isinstance(valid_pages, (set, frozenset, list, tuple)):
+            return None
+        if (not isinstance(saved, str) or not saved or saved == _HOME
+                or saved not in valid_pages):
+            return None
+        if not isinstance(book, dict) or book.get("state") != CURRENT:
+            return None
+        if brief_offline:
+            return None
+        return saved
+    except Exception:
+        return None
+
+
+def badge_unknown(danger_raw, warning_raw, danger_freshness, warning_freshness) -> bool:
+    """Does the 📡 Signals & Advice nav badge read "?" (SidebarBadgeStaleAfterTrade)? False
+    only when both counts were read (not None) and both caches classify FRESH for the current
+    book; a count from before a trade reads "?" until Home rebuilds. Never raises (an
+    exception reads True)."""
+    try:
+        return not (danger_raw is not None and warning_raw is not None
+                    and danger_freshness == FRESH and warning_freshness == FRESH)
     except Exception:
         return True
