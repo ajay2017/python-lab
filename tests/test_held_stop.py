@@ -14,7 +14,7 @@ from stock_analyzer.portfolio import manual_stop_wins
 
 P = dict(initial_mult=2.0, trail_mult=3.0, trail_start=None,
          ratchet_levels=STOP_RATCHET_LEVELS, warmup_bars=60, min_bars=15,
-         fill_tol_pct=2.0)
+         fill_tol_pct=2.0, gap_shadow_bars=30)
 
 
 def walk(n=220, seed=1, start="2025-01-02", drift=0.0005, vol=0.015, tz=None):

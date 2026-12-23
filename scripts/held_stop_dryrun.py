@@ -229,7 +229,8 @@ def _gap(price, stop):
 def _held_kwargs(mult: float, trail_start) -> dict:
     return dict(initial_mult=INITIAL_MULT, trail_mult=float(mult), trail_start=trail_start,
                 ratchet_levels=RATCHET_LEVELS, warmup_bars=WARMUP_BARS,
-                min_bars=MIN_BARS, fill_tol_pct=FILL_TOL_PCT)
+                min_bars=MIN_BARS, fill_tol_pct=FILL_TOL_PCT,
+                gap_shadow_bars=int(_C.HELD_STOP_GAP_SHADOW_BARS))
 
 
 def episode_variant(episode: dict, variant: str) -> dict:

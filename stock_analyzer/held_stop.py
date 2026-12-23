@@ -73,8 +73,10 @@ import math
 from datetime import date
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
+from stock_analyzer import history_holes as _hh
 from stock_analyzer.data import is_trading_day
 from stock_analyzer.indicators import atr as _atr_series
 from stock_analyzer.portfolio import manual_stop_wins
@@ -305,7 +307,8 @@ def _tier(gain_pct: float, ratchet_levels) -> tuple[float, str] | None:
 
 def _result(stop, basis, binding, reason, since=None, last_session=None,
             hw_close=None, hw_session=None, components=None, ratchet_label=None,
-            atr_last=None, last_close=None, bind_session=None, bind_close=None):
+            atr_last=None, last_close=None, bind_session=None, bind_close=None,
+            history_gaps=None, gap_held=False, gap_sessions_left=None):
     return {
         "stop": stop, "basis": basis, "binding": binding, "reason": reason,
         "since": since, "last_session": last_session,
@@ -321,7 +324,43 @@ def _result(stop, basis, binding, reason, since=None, last_session=None,
         "last_close": last_close,
         "bind_session": bind_session,
         "bind_close": bind_close,
+        # Additive (HistoryHoleInvisible, owner 2026-12-23): the trading days missing from
+        # the price history (a tuple of date; () = checked and clean; None = not computed,
+        # e.g. too few bars); whether the trailing part of THIS stop is held at a gap (the
+        # last bar is inside the shadow of a missing day, so the result is never stored);
+        # and how many more sessions that lasts (None when not held).
+        "history_gaps": history_gaps,
+        "gap_held": gap_held,
+        "gap_sessions_left": gap_sessions_left,
     }
+
+
+def _live_gaps(index, gaps, n: int) -> tuple[tuple[date, ...], int | None]:
+    """(the gaps whose shadow still covers the LAST bar, sessions left). Sessions left =
+    n - (bars after the latest live gap) + 1: the 1st bar after it reads n, the nth reads
+    1. ((), None) when no gap's shadow reaches the last bar."""
+    if not gaps or int(n) <= 0 or len(index) == 0:
+        return (), None
+    dates = _et_dates(index)
+    live, after_latest = [], None
+    for g in sorted(gaps):
+        after = int((dates > pd.Timestamp(g)).sum())
+        if 1 <= after <= int(n):
+            live.append(g)
+            after_latest = after
+    if not live:
+        return (), None
+    return tuple(live), int(n) - after_latest + 1
+
+
+def _gap_note(live: tuple[date, ...], left: int) -> str:
+    many = len(live) > 1
+    days = ", ".join(g.isoformat() for g in live)
+    return (f"the price history is missing {days} ({'trading days' if many else 'a trading day'}), "
+            f"so the trailing part of this stop stays at its level from before "
+            f"{'those days' if many else 'that day'}; it trails again once the price history has "
+            f"{'them' if many else 'it'} or after {left} more session{'s' if left != 1 else ''}, "
+            f"and a profit-lock level earned on a later close still applies")
 
 
 def entry_anchor_atr(bars: pd.DataFrame, episode_start, warmup_bars: int) -> float | None:
@@ -345,12 +384,19 @@ def entry_anchor_atr(bars: pd.DataFrame, episode_start, warmup_bars: int) -> flo
 def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                       as_of: date, *, initial_mult: float, trail_mult: float,
                       trail_start, ratchet_levels, warmup_bars: int,
-                      min_bars: int, fill_tol_pct: float) -> dict:
+                      min_bars: int, fill_tol_pct: float, gap_shadow_bars: int) -> dict:
     """See the module docstring. Returns a dict: stop, basis (full / partial /
     prior_session / unavailable), binding, reason, since, last_session,
     hw_close, hw_session, components {entry, trailing, ratchet}, ratchet_label,
-    atr_last, last_close, bind_session, bind_close. The "unavailable" result for
-    too few bars also carries `bars` (completed bars seen) and `need` (min_bars)."""
+    atr_last, last_close, bind_session, bind_close, history_gaps, gap_held,
+    gap_sessions_left. The "unavailable" result for too few bars also carries `bars`
+    (completed bars seen) and `need` (min_bars).
+
+    HistoryHoleInvisible (owner 2026-12-23): a trading day missing from the middle of
+    the history makes its ATR untrustworthy for `gap_shadow_bars` bars, so the trailing
+    candidates of those bars are not eligible; while the last bar is inside that shadow
+    the result is "partial" with `gap_held` True (never stored). `history_gaps` names
+    the missing days (() clean, None not computed)."""
     if int(warmup_bars) < 1:
         raise ValueError(f"warmup_bars must be >= 1 (got {warmup_bars})")
     bars = completed_bars(df, as_of)
@@ -365,15 +411,19 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     close_all = bars["Close"].astype(float)
     last_date = bars.index[-1].date()
     status = (episode or {}).get("status", "unreadable")
+    n_shadow = int(gap_shadow_bars)
+    gaps = _hh.missing_sessions(bars.index)      # on the FULL completed frame
 
     if status != "ok":
+        live_p, left_p = _live_gaps(bars.index, gaps, n_shadow)
         # Never tighter than the trailing rule: use the wider of the two mults.
         atr_all = _atr_series(bars["High"], bars["Low"], bars["Close"], _ATR_LENGTH)
         stop = float(close_all.iloc[-1]) - max(initial_mult, trail_mult) * float(atr_all.iloc[-1])
         return _result(round(stop, 2), "prior_session", "prior_session",
                        f"episode {status}: {(episode or {}).get('reason', '')}".rstrip(": "),
                        last_session=last_date, atr_last=float(atr_all.iloc[-1]),
-                       last_close=float(close_all.iloc[-1]))
+                       last_close=float(close_all.iloc[-1]), history_gaps=gaps,
+                       gap_held=bool(live_p), gap_sessions_left=left_p)
 
     E = pd.Timestamp(episode["start"])
     since = E.date()
@@ -392,6 +442,11 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
         pe = wb
     close = bars["Close"].astype(float)
     atr = _atr_series(bars["High"], bars["Low"], bars["Close"], _ATR_LENGTH)
+    # HistoryHoleInvisible: only a missing day INSIDE the ATR's own frame distorts it (the
+    # ATR is seeded at the origin), so a gap before the origin shadows nothing.
+    gaps_in = tuple(g for g in gaps if len(bars) and g > bars.index[0].date())
+    shadow = _hh.shadow_mask(bars.index, gaps_in, n_shadow)
+    live, left = _live_gaps(bars.index, gaps_in, n_shadow)
 
     # entry anchor
     entry = None
@@ -428,6 +483,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     pos = pd.Series(range(len(bars)), index=bars.index)
     since_mask = bars.index >= t0
     elig = since_mask if covered else (since_mask & (pos >= wb))
+    elig = np.asarray(elig, dtype=bool) & ~shadow     # the shadow's candidates are not eligible
+    gap_held = bool(live) and bool((since_mask & shadow).any())
     trailing = None
     trail_bar = None   # (session, Close) of the bar that sets the trailing max
     cand = (close - trail_mult * atr)[elig]
@@ -460,7 +517,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                        since=since, last_session=last_date, hw_close=hw_close,
                        hw_session=hw_session, components=comps,
                        atr_last=float(atr_all.iloc[-1]),
-                       last_close=float(close_all.iloc[-1]))
+                       last_close=float(close_all.iloc[-1]), history_gaps=gaps,
+                       gap_held=bool(live), gap_sessions_left=left)
     best = max(avail.values())
     binding = next(k for k in ("ratchet", "trailing", "entry")
                    if avail.get(k) == best)
@@ -478,6 +536,10 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
         basis, reason = "partial", "; ".join(notes + extra)
     elif last_date < prev_td:
         basis, reason = "partial", "; ".join(notes + [f"history ends {last_date}"])
+    if gap_held:
+        if basis == "full":
+            basis = "partial"
+        reason = "; ".join(x for x in (reason, _gap_note(live, left)) if x)
 
     bind = {"ratchet": (hw_session, hw_close), "trailing": trail_bar,
             "entry": entry_bar}[binding] or (None, None)
@@ -485,7 +547,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                    last_session=last_date, hw_close=hw_close, hw_session=hw_session,
                    components=comps, ratchet_label=label,
                    atr_last=float(atr.iloc[-1]), last_close=float(close_all.iloc[-1]),
-                   bind_session=bind[0], bind_close=bind[1])
+                   bind_session=bind[0], bind_close=bind[1], history_gaps=gaps,
+                   gap_held=gap_held, gap_sessions_left=left if gap_held else None)
 
 
 # ── manual override ──────────────────────────────────────────────────────────

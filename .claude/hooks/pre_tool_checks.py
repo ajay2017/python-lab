@@ -1986,6 +1986,10 @@ _GATE_FILES = {
     # Added 2026-12-23 (YahooCloseLagNoFallback C1): decides which history frame (the stale
     # one or a re-read) a held sell stop is built from; a wrong call keeps old stops all day.
     "stock_analyzer/stale_history_refetch.py",
+    # Added 2026-12-23 (HistoryHoleInvisible, option F): decides which trailing-stop candidates
+    # count after a trading day missing from the price history, and whether a held stop may be
+    # stored; a wrong call lets a gapped (too high) stop sell or be saved for good.
+    "stock_analyzer/history_holes.py",
 }
 
 

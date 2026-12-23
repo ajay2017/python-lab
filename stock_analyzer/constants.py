@@ -1741,6 +1741,12 @@ HELD_STOP_UNADJ_NEG_CACHE_SEC = 300
 # session's bar (Yahoo lag, YahooCloseLagNoFallback C1). A cache lifetime, not a
 # decision threshold. A fresh frame is still kept all ET day.
 HELD_STOP_STALE_REFETCH_SEC = 900
+# Completed bars after a trading day MISSING from the price history whose trailing
+# candidates are not eligible (HistoryHoleInvisible, owner 2026-12-23). A missing day's
+# range is unknown, so a gapped ATR can only be trusted after ~30 sessions: the residual
+# is at most 0.75 x (13/15)^30 = ~1% of that day's range. Deliberately NOT in
+# held_stop_floor.policy_sig() (adding it would invalidate every saved floor and carry row).
+HELD_STOP_GAP_SHADOW_BARS = 30
 
 # FMP free-tier daily budget (250 calls/day on the free plan). The soft-cap
 # pauses all FMP requests for the rest of the day, leaving a safety buffer

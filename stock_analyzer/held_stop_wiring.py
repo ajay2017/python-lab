@@ -140,6 +140,7 @@ def _policy() -> dict:
         warmup_bars=int(_C.HELD_STOP_WARMUP_BARS),
         min_bars=int(_C.HELD_STOP_MIN_BARS),
         fill_tol_pct=float(_C.HELD_STOP_FILL_TOL_PCT),
+        gap_shadow_bars=int(_C.HELD_STOP_GAP_SHADOW_BARS),
     )
 
 
@@ -241,6 +242,12 @@ def _wrap(ticker: str, res: dict, note: str, avg_cost: float, *, fell_back: bool
         "last_close": res.get("last_close"),
         "bind_session": res.get("bind_session"),
         "bind_close": res.get("bind_close"),
+        # additive (HistoryHoleInvisible): the trading days missing from the price history
+        # (() clean, None not computed), whether the trailing part is held at one (never
+        # stored), and the sessions that lasts
+        "history_gaps": res.get("history_gaps"),
+        "gap_held": bool(res.get("gap_held")),
+        "gap_sessions_left": res.get("gap_sessions_left"),
         # additive: completed bars seen / needed, set only on a too-few-bars
         # "unavailable" result (None otherwise)
         "bars": res.get("bars"),

@@ -25,6 +25,7 @@ from datetime import date
 
 from stock_analyzer import constants as _C
 from stock_analyzer import held_stop as _hs
+from stock_analyzer import history_holes as _hh
 from stock_analyzer.held_stop_view import neg_cache_active
 from stock_analyzer.held_stop_wiring import _fresh as _is_fresh   # one freshness rule: the stop builder's own
 
@@ -59,6 +60,20 @@ def _older(df, kept, as_of: date) -> bool:
         return len(nb) == 0 or nb.index[-1] < kb.index[-1]
     except Exception:
         return False
+
+
+def _is_fresh_frame(df, as_of: date) -> bool:
+    """The one freshness rule for the stale / fresh decision (new read AND cache hit): the
+    stop builder's own last-bar rule, AND the last completed bar is not inside the shadow of
+    a trading day missing from the history (HistoryHoleInvisible): such a frame is re-read
+    every HELD_STOP_STALE_REFETCH_SEC so a Yahoo backfill reaches Home. Never raises."""
+    if not _is_fresh(df, as_of):
+        return False
+    try:
+        return not _hh.live_gap(_hs.completed_bars(df, as_of).index,
+                                int(_C.HELD_STOP_GAP_SHADOW_BARS))
+    except Exception:
+        return True
 
 
 def get_history(state: dict, key, as_of: date, now: float, fetch):
@@ -103,7 +118,7 @@ def get_history(state: dict, key, as_of: date, now: float, fetch):
 
     kept = e.get("last_df") if e is not None else None
     if new_read:
-        fresh = _is_fresh(df, as_of)
+        fresh = _is_fresh_frame(df, as_of)
         if not fresh and kept is not None and _older(df, kept, as_of):
             df = kept.copy()                        # never swap in an older frame (still counts as a re-read)
         with _LOCK:

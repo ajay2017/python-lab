@@ -133,9 +133,15 @@ def test_replay_writes_a_row_only_on_full_days_and_keeps_them_in_memory(sc):
     rows, log = dr.replay_writer(T, df, sc.ep, sc.avg, dates, POL)
     assert len(log) == 10
     partial = [e for e in log if e["basis"] != "full"]
-    assert [e["as_of"] for e in partial] == [sc.days[k + 1]]
+    # HistoryHoleInvisible (2026-12-23): the deleted bar is a missing trading day, so every
+    # replay day whose last completed bar sits inside the gap's shadow (days[k+1] through
+    # days[k+N+1] as as_of) is held there ("partial"), not only the "history ends" day
+    from stock_analyzer.constants import HELD_STOP_GAP_SHADOW_BARS as _N
+    shadow_days = set(sc.days[k + 1:k + _N + 2])
+    assert [e["as_of"] for e in partial] == [d for d in dates if d in shadow_days]
+    assert sc.days[k + 1] in [e["as_of"] for e in partial]
     assert all(e["wrote"] == (e["basis"] == "full") for e in log)     # the writer fails closed
-    assert sum(e["wrote"] for e in log) == 9
+    assert sum(e["wrote"] for e in log) == len(log) - len(partial) > 0
     # one row per (ticker, episode), holding the LAST full day's as_of
     assert list(rows) == [sc.start]
     last_full = [e for e in log if e["wrote"]][-1]["as_of"]

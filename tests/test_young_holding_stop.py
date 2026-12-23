@@ -120,7 +120,7 @@ def test_compute_held_stop_unavailable_carries_bars_and_need():
              "split_ratio": 1.0}, 100.0, date(2026, 10, 30),
         initial_mult=2.0, trail_mult=3.0, trail_start=None,
         ratchet_levels=C.STOP_RATCHET_LEVELS, warmup_bars=60,
-        min_bars=C.HELD_STOP_MIN_BARS, fill_tol_pct=2.0)
+        min_bars=C.HELD_STOP_MIN_BARS, fill_tol_pct=2.0, gap_shadow_bars=30)
     assert r["basis"] == "unavailable" and r["bars"] == 3 and r["need"] == C.HELD_STOP_MIN_BARS
 
 

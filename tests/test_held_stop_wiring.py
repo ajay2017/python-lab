@@ -552,7 +552,8 @@ def test_entry_anchor_atr_matches_c1s_own_entry_anchor():
     ep = {"status": "ok", "start": E, "first_buy_price": fill, "split_ratio": 1.0,
           "reason": "", "last_buy": E}
     pol = dict(initial_mult=C.ATR_STOP_MULT, trail_mult=C.HELD_TRAIL_ATR_MULT, trail_start=None,
-               ratchet_levels=C.STOP_RATCHET_LEVELS, warmup_bars=60, min_bars=15, fill_tol_pct=50.0)
+               ratchet_levels=C.STOP_RATCHET_LEVELS, warmup_bars=60, min_bars=15, fill_tol_pct=50.0,
+               gap_shadow_bars=30)
     res = hs.compute_held_stop(df, ep, fill, df.index[160].date(), **pol)
     atr = hs.entry_anchor_atr(hs.completed_bars(df, df.index[160].date()), E, 60)
     assert res["components"]["entry"] == pytest.approx(fill - C.ATR_STOP_MULT * atr)

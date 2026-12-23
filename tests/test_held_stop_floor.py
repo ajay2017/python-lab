@@ -798,14 +798,17 @@ def test_corrected_bad_tick_bar_deleted_or_nan_does_not_reapply_the_floor(sc, ho
         fixed.iloc[k, fixed.columns.get_loc("Close")] = np.nan
         frame = fixed.iloc[:i]
     res = compute(frame, sc.days[i], sc.ep, sc.avg)
-    assert res["basis"] == "full"
+    # HistoryHoleInvisible (2026-12-23): a bar deleted / blanked mid-history is a missing
+    # trading day, so the result is held at the gap ("partial") rather than "full"
+    assert res["basis"] == "partial" and res["gap_held"] is True
+    assert res["history_gaps"] == (sc.days[k],)
     out = hf.apply_floor(res, {sc.start: saved}, ep=sc.ep, avg_cost=sc.avg, frame=frame,
                          as_of=sc.days[i], readable=True)
     assert out["floor"]["state"] == "invalid"
     assert "missing from the price history" in out["floor"]["reason"]
     assert out["stop"] == res["stop"] < saved["stop"]
-    new = rows_for(out, sc.ep, sc.avg, sc.days[i])[0]
-    assert new["stop"] == res["stop"] and new["stop"] < saved["stop"]   # healed, not re-certified
+    # not re-certified, and while the gap is live nothing is stored at all
+    assert rows_for(out, sc.ep, sc.avg, sc.days[i]) == []
 
 
 # ── structure ────────────────────────────────────────────────────────────────

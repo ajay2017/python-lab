@@ -351,8 +351,11 @@ def apply_floor(result: dict, ticker_rows, *, ep: dict, avg_cost, frame, as_of: 
         out["bind_close"] = _f(row.get("bind_close"))
         note = (f"The stop is held at {_money(saved)}, the full-history stop saved on "
                 f"{row_set_on}, because your trades in this position haven't changed since "
-                f"then and the saved prices still match. Today's figure from the shorter "
-                f"history was {_money(computed)}." if degraded else "")
+                f"then and the saved prices still match. "
+                + (f"Today's figure, with the trailing part held at the missing-day gap, "
+                   f"was {_money(computed)}." if out.get("gap_held") else
+                   f"Today's figure from the shorter history was {_money(computed)}.")
+                if degraded else "")
         fl = _floor_dict(APPLIED, value=saved, set_on=row_set_on, note=note,
                          row_as_of=row_as_of, computed=computed)
         # R5 C3: the floor row's OWN component label, so a later carry that rewrites
@@ -393,6 +396,8 @@ def rows_to_write(held_stops, as_of: date) -> list[dict]:
     for ticker, r in sorted(held_stops.items(), key=lambda kv: str(kv[0])):
         if not isinstance(r, dict) or r.get("basis") != "full":
             continue
+        if r.get("gap_held"):
+            continue                  # HistoryHoleInvisible: a stop held at a gap is never stored
         stop, avg_cost = _f(r.get("stop")), _f(r.get("avg_cost"))
         ep = r.get("episode") if isinstance(r.get("episode"), dict) else None
         start = _d((ep or {}).get("start"))

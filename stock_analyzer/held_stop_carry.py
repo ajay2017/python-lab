@@ -64,6 +64,7 @@ import pandas as pd
 from stock_analyzer import constants as _C
 from stock_analyzer import held_stop as hs
 from stock_analyzer import held_stop_floor as hsf
+from stock_analyzer import history_holes
 from stock_analyzer.act_today_precedence import is_stop_breached
 from stock_analyzer.data import is_trading_day, previous_trading_day
 
@@ -278,10 +279,14 @@ def _window_term(bars: pd.DataFrame, after: date, mult: float):
     min_pos = int(_C.HELD_STOP_MIN_BARS)
     atr = hs._atr_series(bars["High"], bars["Low"], bars["Close"], hs._ATR_LENGTH)
     close = bars["Close"].astype(float)
+    # HistoryHoleInvisible: a session inside the shadow of a missing trading day has an
+    # untrustworthy ATR (it can sit ABOVE the true one), so it is never the best session
+    shadow = history_holes.shadow_mask(bars.index, history_holes.missing_sessions(bars.index),
+                                       int(_C.HELD_STOP_GAP_SHADOW_BARS))
     best = None
     ts_after = pd.Timestamp(after)
     for pos, ts in enumerate(bars.index):
-        if ts <= ts_after or pos < min_pos:
+        if ts <= ts_after or pos < min_pos or shadow[pos]:
             continue
         c, a = _f(close.loc[ts]), _f(atr.loc[ts])
         if c is None or a is None:
@@ -484,6 +489,8 @@ def rows_to_write(held_stops, as_of: date, *, journal_sigs, avg_costs, prior_row
         t = str(ticker).strip().upper()
         if not t or not isinstance(r, dict) or r.get("basis") not in _WRITE_BASES:
             continue
+        if r.get("gap_held"):
+            continue                  # HistoryHoleInvisible: a stop held at a gap is never stored
         basis, binding = r["basis"], r.get("binding")
         stop = _f(r.get("stop"))
         avg = _f(avg_costs.get(t))
