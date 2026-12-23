@@ -176,7 +176,7 @@ def test_fold_matrix(names, act_kind, n_act):
     # T's tagged cards read as today's reduced-name output: one stop-only card, nothing else.
     t_items = [i for i in out if i.get("ticker") == "AAA"]
     assert len(t_items) == 1
-    assert t_items[0]["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 95.0}
+    assert t_items[0]["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 95.0, "under_reduce": True}
     assert t_items[0]["why"] == _UR_WHY
     assert [i for i in out if i.get("ticker") == "BBB"] == [_other()]
     _no_fold_keys(out)
@@ -213,7 +213,7 @@ def test_a_tagged_watch_is_dropped_and_an_untagged_item_passes_through():
 def test_a_tagged_tighten_only_card_gets_the_under_reduce_why():
     out, _ = fold_mod.fold([_stop(False)], [_act("sell_signal")])
     assert out[0]["why"] == _UR_WHY
-    assert out[0]["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 95.0}
+    assert out[0]["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 95.0, "under_reduce": True}
 
 
 # ------------------------------------------------------------------ act_item_for / apply
@@ -296,7 +296,7 @@ def test_a_raising_fold_keeps_every_card_strips_carriers_and_logs(monkeypatch, c
     def boom(*a, **k):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(fold_mod, "fold_with_riders", boom)
+    monkeypatch.setattr(fold_mod, "fold_full", boom)          # A6 C1c: the call daily_briefing makes
     with caplog.at_level(logging.WARNING):
         items = db._review_list(df, [], [], held, _TODAY, portfolio_value=pv, act_today=act)
     assert "min_trim" not in act[0]
@@ -613,7 +613,7 @@ def test_reduce_and_flagged_ticker_sets_are_unchanged_by_the_fold(monkeypatch, k
     def boom(*a, **k):
         raise RuntimeError("fold off")
 
-    monkeypatch.setattr(fold_mod, "fold_with_riders", boom)             # the keep-every-card fallback
+    monkeypatch.setattr(fold_mod, "fold_full", boom)          # the keep-every-card fallback (A6 C1c: fold_full)
     act2, _, items2 = _run(kind, w, score=WEAK_CONVICTION_SCORE - 15.0, n_trim=n, det=det)
     assert on == sets(act2, items2)
     assert "AAA" in on[0]

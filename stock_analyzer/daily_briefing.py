@@ -4252,8 +4252,10 @@ _log = logging.getLogger(__name__)
 def _under_reduce_tighten(ticker, gap, pnl_pct, new_stop) -> tuple[dict, str]:
     """The stop-only action + why for a name whose Act Today reduce call already
     covers the sale. ONE source for the in-section `_under_reduce` branch and for
-    brief_trim_merge's demoted-stop wording (U6), so the two cannot drift."""
-    action = {"type": "TIGHTEN_ONLY", "new_stop": new_stop}
+    brief_trim_merge's demoted-stop wording (U6), so the two cannot drift.
+    `under_reduce` marks a stop-only card that points at another card's sale, so
+    `stale_withhold` withholds it after a trade unless a full exit on the name still stands."""
+    action = {"type": "TIGHTEN_ONLY", "new_stop": new_stop, "under_reduce": True}
     why = (
         f"Gap {gap:.1f}% above stop; P&L {pnl_pct:+.1f}%. Today's Brief "
         f"already says to reduce {ticker}, so this only tightens the "
@@ -5056,7 +5058,7 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 **({"_fold_rest_sold": _fd_net["sold"], "_fold_rest_when": _fd_net["when"]}
                    if _fd_state == fixed_trim_session.REST else {}),
             }]
-        items, _fold_payloads, _fold_riders = act_trim_fold.fold_with_riders(
+        items, _fold_payloads, _fold_riders, _fold_covers = act_trim_fold.fold_full(
             items, act_today, extra_candidates=_fold_extra)
     except Exception as _e:  # noqa: BLE001 — fail toward showing every sell
         _log.warning("brief act-trim fold failed, keeping every Review trim: %s: %s",
@@ -5064,11 +5066,15 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         items = act_trim_fold.strip_carriers(items)
         _fold_payloads = {}
         _fold_riders = {}
+        _fold_covers = frozenset()
     for _ft, _fp in _fold_payloads.items():
         act_trim_fold.apply_payload(act_trim_fold.act_item_for(act_today, _ft), _fp)
     # R4 C7: a dropped earnings card's Trigger / rating-change line ride on the Act card.
     for _ft, _fr in _fold_riders.items():
         act_trim_fold.apply_rider(act_trim_fold.act_item_for(act_today, _ft), _fr)
+    # A6 C1c: an Act card whose sale also settles a book-rule trim is book-level after a trade.
+    for _ft in _fold_covers:
+        act_trim_fold.apply_covers_book(act_trim_fold.act_item_for(act_today, _ft))
 
     # 5 — Upcoming macro events (1–3 days)
     # Action policy:

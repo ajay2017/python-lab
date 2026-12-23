@@ -210,7 +210,7 @@ def test_score_text_never_prints_55_lt_55():
 def test_lock_loser_becomes_the_shared_stop_only_card():
     out = btm.one_trim_per_name([weak(n=40), lock(n=25, stop=48.5)])
     lk = next(i for i in out if i["icon"] == "📍")
-    assert lk["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 48.5}
+    assert lk["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 48.5, "under_reduce": True}
     assert lk["why"] == _UR_WHY
     assert lk["trigger"] == "Stop break = full exit next open."
 
@@ -218,7 +218,7 @@ def test_lock_loser_becomes_the_shared_stop_only_card():
 def test_a_tighten_only_beside_a_winner_gets_the_under_reduce_wording():
     out = btm.one_trim_per_name([earn(n=20), tighten()])
     t = next(i for i in out if i["icon"] == "📍")
-    assert t["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 48.5} and t["why"] == _UR_WHY
+    assert t["action"] == {"type": "TIGHTEN_ONLY", "new_stop": 48.5, "under_reduce": True} and t["why"] == _UR_WHY
     for bad in ("position still has room", "only the stop is tightened"):
         assert bad not in t["why"]
 

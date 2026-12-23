@@ -19,6 +19,10 @@ finished list:
       text and gains only `covered_by` in its action (its type is read by the
       exit_signals WATCH capture and the judgment opinions in app.py, so it is never
       retyped or dropped).
+      A6 C1c flags for `stale_withhold`: a demoted lock card and a TIGHTEN_ONLY card reworded
+      beside a winner carry `action["under_reduce"] = True`; the winner carries
+      `covers_book = True` when a sized trim is merged and a book rule is among its parts, the
+      winner or a sized loser (any kind but the lock).
   covered_action_text(action) -> str | None
       The render text of a Watch card whose action carries `covered_by` (app.py
       `_fmt_action` prints it instead of "no action today").
@@ -176,6 +180,9 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
 
     new_by_id: dict[int, dict] = {}
     parts: list[tuple] = []                               # (sort key, text) of sized losers
+    # A book-rule part is in the merge: the winner or a sized loser is not the lock (any kind
+    # but "lock" counts as book, which fails closed).
+    covers_book = _kind(winner) != "lock"
     for it in group:
         if it is winner:
             continue
@@ -185,12 +192,15 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
         new = dict(it)
         if k is not None:                                 # a sized Act-trim loser
             n = a["trim_shares"]
+            if k != "lock":
+                covers_book = True                        # any non-lock kind counts as book (fails closed)
             if k == "lock":
                 tg = it.get("_u6_tighten")
                 if (not isinstance(tg, dict) or not isinstance(tg.get("why"), str)
                         or "new_stop" not in tg):
                     return None
-                new["action"] = {"type": "TIGHTEN_ONLY", "new_stop": tg["new_stop"]}
+                new["action"] = {"type": "TIGHTEN_ONLY", "new_stop": tg["new_stop"],
+                                 "under_reduce": True}
                 new["why"] = tg["why"]
                 text = (f"the profit-lock trim of {STOP_PROFIT_LOCK_TRIM_PCT:.0f}% of the "
                         f"position ({_sh(n)})")
@@ -283,6 +293,7 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
         elif a.get("type") == "TIGHTEN_ONLY":
             tg = it.get("_u6_tighten")
             if isinstance(tg, dict) and isinstance(tg.get("why"), str):
+                new["action"] = {**a, "under_reduce": True}
                 new["why"] = tg["why"]
             else:
                 continue                                  # no carrier: leave it alone
@@ -298,6 +309,8 @@ def _merge_subject(group: list[dict]) -> list[dict] | None:
         base = str(winner.get("why") or "").rstrip()
         wn = dict(winner)
         wn["why"] = f"{base} {extra}" if base else extra
+        if covers_book:
+            wn["covers_book"] = True
         new_by_id[id(winner)] = wn
     if not new_by_id:
         return None

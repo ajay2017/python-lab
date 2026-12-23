@@ -13,6 +13,8 @@ this module settles them once, before the U6 merge (`brief_trim_merge`):
   apply_payload(act_item, payload)               -> grows that card's `min_trim`
   fold_with_riders(items, act_today, extra)      -> (items_out, payloads, riders)
   apply_rider(act_item, rider)                   -> writes `earnings_rider` on the Act card
+  fold_full(items, act_today, extra)             -> (items_out, payloads, riders, covers)
+  apply_covers_book(act_item)                    -> writes `covers_book = True` on the Act card
   rider_lines(act_item)                          -> (earnings line | None, flag line | None)
   strip_carriers(items)                          -> drops the `_fold_*` keys
   shows_journal_context(item)                    -> bool (app.py: 📒 journal block)
@@ -56,6 +58,13 @@ that is missing leaves the Trigger out, never the re-entry variant and never the
 variant ("no pre-event action needed" would contradict the sale). A full exit is never a
 subject, so it never gets a rider. `fold` keeps its (items, payloads) return.
 
+A6 C1c (flags `stale_withhold` reads): the two stop-card rewrites above (the lock card becoming
+the stop-only card, and a tagged TIGHTEN_ONLY reworded) carry `action["under_reduce"] = True`,
+since both now say "Today's Brief already says to reduce T". `fold_full` also returns `covers`,
+the subjects whose Act card was settled with a book-rule candidate (a `reason_key` other than
+lock / deterioration_floor) whether or not a payload was produced; `apply_covers_book` writes
+`covers_book = True` on that Act card (in place, like `apply_payload` / `apply_rider`).
+
 Pure: no streamlit, no I/O, `items` / `act_today` are never mutated by `fold` (only
 `apply_payload` / `apply_rider` write, onto the one Act dict they are handed). No `$`,
 `**` in any text.
@@ -87,6 +96,9 @@ PARTIAL_REDUCE_KINDS = frozenset({"deterioration_trim", "sell_signal"})
 # Tie order: U6's order (A4 C3b-1: the single-name concentration trim after earnings), with the
 # deterioration floor last.
 _RANK = {"lock": 0, "weak_large": 1, "earnings": 2, "concentration": 3, "deterioration_floor": 4}
+
+# Candidates sized from the name's own data; any other reason is a book rule (A6 C1c covers_book).
+_NAME_SIZED_REASONS = ("lock", "deterioration_floor")
 
 _PAYLOAD_KEYS = ("trim_shares", "trim_dollars", "from_weight", "target_weight", "reason_key")
 
@@ -347,9 +359,11 @@ def _win_key_rank(c):
 
 
 def _settle_subject(group: list, extra: list, act_item: dict | None):
-    """(payload | None,) for one subject, or None to leave the subject as built
+    """(payload | None, covers_book) for one subject, or None to leave the subject as built
     (fail-safe: see the module doc). A payload of None = the Act card already sells at
-    least the largest candidate (or there is no candidate)."""
+    least the largest candidate (or there is no candidate). `covers_book` (A6 C1c) is True
+    when a settled candidate's `reason_key` is not "lock" / "deterioration_floor", so a
+    book rule's trim now stands on the Act card's sale."""
     if act_item is None:
         return None
     cands: list[dict] = []
@@ -392,7 +406,8 @@ def _settle_subject(group: list, extra: list, act_item: dict | None):
             payload = {k: winner.get(k) for k in _PAYLOAD_KEYS}
             payload["directive_tail"] = _directive_tail(winner)
             payload["why_tail"] = _why_tail(winner, losers)
-    return (payload,)
+    covers_book = any(c.get("reason_key") not in _NAME_SIZED_REASONS for c in cands)
+    return (payload, covers_book)
 
 
 def _text(v) -> str | None:
@@ -429,6 +444,13 @@ def fold_with_riders(items, act_today, extra_candidates=None) -> tuple[list, dic
     """`fold` plus the earnings riders: (items_out, payloads, riders), riders =
     {T: {label?, trigger?, revision_flag_line?}} for each settled subject whose tagged
     earnings card was dropped (see the module doc)."""
+    return fold_full(items, act_today, extra_candidates)[:3]
+
+
+def fold_full(items, act_today, extra_candidates=None) -> tuple[list, dict, dict, frozenset]:
+    """`fold_with_riders` plus `covers` (A6 C1c): the frozenset of subjects whose Act card was
+    settled and had at least one candidate that is a book rule (a `reason_key` other than
+    "lock" / "deterioration_floor"), payload or not. A subject left as built is never in it."""
     src = list(items or [])
     extra_candidates = extra_candidates if isinstance(extra_candidates, dict) else {}
     extra_by_t = {_norm(k): v for k, v in extra_candidates.items() if _norm(k)}
@@ -440,6 +462,7 @@ def fold_with_riders(items, act_today, extra_candidates=None) -> tuple[list, dic
                 by_subject.setdefault(s, []).append(i)
     payloads: dict = {}
     riders: dict = {}
+    covers: set = set()
     dropped: set = set()
     replaced: dict[int, dict] = {}
     for t in sorted(by_subject):
@@ -453,6 +476,8 @@ def fold_with_riders(items, act_today, extra_candidates=None) -> tuple[list, dic
         payload = res[0]
         if payload is not None:
             payloads[t] = payload
+        if res[1]:
+            covers.add(t)
         for i in idxs:
             it = src[i]
             a = _action(it)
@@ -460,12 +485,14 @@ def fold_with_riders(items, act_today, extra_candidates=None) -> tuple[list, dic
             if typ == "TRIM_AND_TIGHTEN":
                 tg = _usable_tighten(it)
                 new = dict(it)
-                new["action"] = {"type": "TIGHTEN_ONLY", "new_stop": tg["new_stop"]}
+                new["action"] = {"type": "TIGHTEN_ONLY", "new_stop": tg["new_stop"],
+                                 "under_reduce": True}
                 new["why"] = tg["why"]
                 replaced[i] = new
             elif typ == "TIGHTEN_ONLY":
                 tg = _usable_tighten(it)
                 new = dict(it)
+                new["action"] = {**a, "under_reduce": True}
                 new["why"] = tg["why"]
                 replaced[i] = new
             else:                                         # earnings / weak-large trim or Watch
@@ -484,7 +511,17 @@ def fold_with_riders(items, act_today, extra_candidates=None) -> tuple[list, dic
             out.append(_strip_one(it))
         else:
             out.append(it)
-    return out, payloads, riders
+    return out, payloads, riders, frozenset(covers)
+
+
+def apply_covers_book(act_item) -> bool:
+    """Mark `act_item` (in place, like `apply_payload`) with `covers_book = True`: its sale
+    also settles a book-rule trim, so `stale_withhold` reads it as book-level after a trade.
+    Returns True for a dict; anything else returns False and changes nothing."""
+    if not isinstance(act_item, dict):
+        return False
+    act_item["covers_book"] = True
+    return True
 
 
 def apply_payload(act_item, payload) -> bool:
