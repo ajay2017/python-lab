@@ -258,8 +258,8 @@ def _slice(start, end, src=APP):
 # (name, start marker, end marker, map variable the block passes to the function)
 _STANDING_SITES = [
     # (📡 Signals left this list in A4 C3a-ii, like 🔗 Risk Analysis in A4 C3a-i: its single-name card states a decision and
-    # carries no share size, so there is nothing to compare Robinhood's count with.)
-    ("rebalancer", "with _pa_tab_rb:", '\nelif page == "', "_rb_bq_map"),
+    # carries no share size, so there is nothing to compare Robinhood's count with. The ⚖️ Rebalancer left in
+    # A4 C3a-iii for the same reason: it sizes no sale.)
     ("catalyst_watch", "def _render_holdings_earnings(", '\nif page == "🏠 Home":', "_pb_bq_map"),
 ]
 
@@ -287,6 +287,14 @@ def test_signals_carries_no_broker_line_since_the_card_sizes_no_sale():
     block = _slice('elif page == "📡 Signals & Advice":', 'elif page == "🔗 Risk Analysis":')
     assert "broker_qty_check" not in block
     assert "_sa_bq_map" not in block
+
+
+def test_rebalancer_carries_no_broker_line_since_the_rows_size_no_sale():
+    # A4 C3a-iii: an overweight row relays Act Today's decision and sizes no sale, so there is
+    # no journal count to compare Robinhood's with.
+    block = _slice("### ⚖️ Rebalancing Advisor", "# ── Sentiment Velocity")
+    assert "broker_qty_check" not in block
+    assert "_rb_bq_map" not in block
 
 
 def test_home_tuneup_cards_wire_the_line_with_the_act_card_formatter():
@@ -420,7 +428,7 @@ def test_no_standing_page_reads_the_verdict_through_ticker_map_directly():
         line_start = APP.rfind("\n", 0, m.start()) + 1
         assigned = APP[line_start:m.start()].strip()
         assert assigned.startswith(("_bq_map", "_chip_bq_map")), assigned
-    assert APP.count("broker_qty_check.standing_map(") == 2   # A4 C3a-ii: 📡 Signals left
+    assert APP.count("broker_qty_check.standing_map(") == 1   # A4 C3a-ii: 📡 Signals left; C3a-iii: ⚖️ Rebalancer left
 
 
 def test_risk_analysis_carries_no_broker_line_since_the_card_has_no_size():

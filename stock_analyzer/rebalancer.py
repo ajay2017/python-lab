@@ -1,18 +1,21 @@
 """
 Portfolio Rebalancing Advisor.
 
-Computes drift between current and target weights, ranks positions by
-rebalancing urgency, and generates specific trim/add actions with dollar
-and share amounts, priority ordering, and Institutional-style context on
-when and how to rebalance.
+Measures drift between current and target weights (A4 C3a-iii: the Rebalancer sizes no
+sale and no buy). An overweight row relays 🏠 Act Today's decision on the name, the one
+`single_name_decision.decide` states (the sale Act Today makes, or why there is no trim
+today, or "no decision" when the check couldn't run); an underweight row states drift plus
+Grow Today's add call. No share count, no dollar size, no trim totals.
 """
 
 import pandas as pd
 
 from stock_analyzer.score_text import composite_score_text
-from stock_analyzer import held_trim_owner
+from stock_analyzer import held_trim_owner, single_name_decision
+# Aliased: build_rebalance_plan's `act_sell_cover` parameter shadows the module name.
+from stock_analyzer import act_sell_cover as _asc
 from stock_analyzer.constants import (
-    COMPOSITE_HOLD, COMPOSITE_BUY, SINGLE_NAME_CEILING, TOLERANCE_OK, TOLERANCE_WATCH,
+    COMPOSITE_BUY, SINGLE_NAME_TRIM_TRIGGER, TOLERANCE_OK, TOLERANCE_WATCH,
 )
 
 
@@ -48,6 +51,10 @@ def compute_drift(
     Columns: Ticker, Sector, Current (%), Target (%), Drift (pp),
              Current Value ($), Target Value ($), Drift Value ($),
              Price ($), Shares, Score, Signal, Status
+
+    Status names the drift, never a trade (A4 C3a-iii): "OK" (within TOLERANCE_OK),
+    "DRIFTING" (past it, within TOLERANCE_WATCH), "OVERWEIGHT" / "UNDERWEIGHT" (past
+    TOLERANCE_WATCH).
     """
     rows = []
     for _, row in port_df.iterrows():
@@ -64,7 +71,7 @@ def compute_drift(
         score_available = bool(row.get("Score Available", True))
 
         target_val = target / 100 * total_val
-        drift_val  = round(mval - target_val, 0)  # positive = trim, negative = add
+        drift_val  = round(mval - target_val, 0)  # positive = over target, negative = under
 
         if abs(drift) <= TOLERANCE_OK:
             status = "OK"
@@ -74,7 +81,7 @@ def compute_drift(
             # (2026-08-04 UX audit CA2).
             status = "DRIFTING"
         else:
-            status = "TRIM" if drift > 0 else "ADD"
+            status = "OVERWEIGHT" if drift > 0 else "UNDERWEIGHT"
 
         rows.append({
             "Ticker":           ticker,
@@ -97,8 +104,8 @@ def compute_drift(
 
 
 def drift_bar_color(drift_pp: float) -> str:
-    """Bar colour for the drift chart: red = overweight past the action band,
-    amber = overweight in the watch band, blue = underweight past tolerance,
+    """Bar colour for the drift chart: red = overweight past TOLERANCE_WATCH,
+    amber = overweight between the two tolerances, blue = underweight past tolerance,
     gray = in tolerance. Decision lives here, not in app.py."""
     if drift_pp > TOLERANCE_WATCH:
         return "#ff4444"
@@ -107,6 +114,92 @@ def drift_bar_color(drift_pp: float) -> str:
     if drift_pp < -TOLERANCE_OK:
         return "#4a9eff"
     return "#888888"
+
+
+
+
+def _above_trigger(port_df) -> list | None:
+    """Sorted upper-case tickers of the whole book whose `Weight (%)` is strictly above
+    SINGLE_NAME_TRIM_TRIGGER. None (the count can't be stated) when the book is missing /
+    empty, lacks the columns, or ANY weight is missing, NaN or non-numeric."""
+    try:
+        if port_df is None or len(port_df) == 0:
+            return None
+        if "Ticker" not in port_df.columns or "Weight (%)" not in port_df.columns:
+            return None
+        out = []
+        for _, r in port_df.iterrows():
+            w = r["Weight (%)"]
+            if isinstance(w, bool) or w is None:
+                return None
+            w = float(w)
+            if w != w or w in (float("inf"), float("-inf")):
+                return None
+            if w > SINGLE_NAME_TRIM_TRIGGER:
+                out.append(str(r["Ticker"]).strip().upper())
+        return sorted(out)
+    except Exception:
+        return None
+
+
+def _overweight_row(row, inp, act_sell_cover, earnings_days, conditional, act_unread) -> dict:
+    """One overweight / drifting row: the drift measurement plus ONE decision relayed from
+    🏠 Act Today (`single_name_decision.decide`). Never a share count or a dollar size."""
+    ticker = row["Ticker"]
+    status = row["Status"]
+    drift_pp = row["Drift (pp)"]
+    current = row["Current (%)"]
+    target = row["Target (%)"]
+    score = _f(row["Score"])
+    signal = str(row["Signal"])
+    # Fail-open True: a legacy drift_df without this column is not treated as withheld.
+    _score_ok = bool(row.get("Score Available", True))
+
+    decision = single_name_decision.decide(
+        ticker, inp["weight_pct"], inp["shares"], act_sell_cover,
+        earnings_days=(earnings_days or {}).get(str(ticker).strip().upper()),
+        n_positions=inp["n_positions"], conditional=conditional, unread=act_unread,
+        surface="rebalancer")
+
+    rationale = (f"{ticker} is {current:.1f}% of your book against a {target:.1f}% target "
+                 f"({drift_pp:+.1f}pp).")
+    if _score_ok:
+        rationale += f" Score {composite_score_text(score)}/100"
+        if signal:
+            rationale += f" · {signal}"
+        rationale += "."
+    else:
+        rationale += " Score withheld: company fundamentals unavailable."
+
+    state = decision.get("state")
+    if state in (single_name_decision.STATE_ACT_SELLS, single_name_decision.STATE_CONDITIONAL):
+        icon = "🏠"
+    elif state in (single_name_decision.STATE_UNREAD, single_name_decision.STATE_UNCHECKED):
+        icon = "⚪"
+    else:
+        icon = "⚖️"
+
+    if status == "OK":
+        drift_label = f"within ±{TOLERANCE_OK:.0f}pp of target"
+    elif drift_pp > 0:
+        drift_label = f"{drift_pp:+.1f}pp over target"
+    else:
+        drift_label = f"{abs(drift_pp):.1f}pp under target"
+    return {
+        "ticker":      ticker,
+        "sector":      row["Sector"],
+        "signal":      signal,
+        "score":       score,
+        "current_pct": current,
+        "target_pct":  target,
+        "drift_pp":    drift_pp,
+        "status":      status,
+        "rationale":   rationale,
+        "decision":    decision,
+        "icon":        icon,
+        "drift_label": drift_label,
+        "expanded":    icon in ("🏠", "⚪"),
+    }
 
 
 def build_rebalance_plan(
@@ -118,90 +211,87 @@ def build_rebalance_plan(
     add_verdicts: dict | None = None,
     act_sell_cover: dict | None = None,
     earnings_days: dict | None = None,
+    *,
+    port_df: pd.DataFrame | None = None,
+    conditional=None,
+    act_unread: bool = False,
 ) -> dict:
     """
-    Generates trim actions with specific share counts and underweight (add)
-    rows as drift only (S-D C5: no share counts; Grow Today sizes every buy),
-    with urgency ordering and Institutional-style rationale.
+    A4 C3a-iii: the Rebalancer measures drift and relays 🏠 Act Today; it sizes no sale and
+    no buy. Each overweight row carries one decision (`single_name_decision.decide`); each
+    underweight row states drift plus Grow Today's add call (S-D C5: no share counts).
 
     news_flags (optional): {ticker: {"level": "critical"|"warning",
                                      "headline": str, "compound": float}}
-       — ADD actions on flagged tickers get a news_warning attached so the
-       rebalancer never tells the user to buy more of a position that News
-       Intelligence is currently flagging negative.
+       — add rows on flagged tickers get a news_warning attached so the
+       rebalancer never presents a position News Intelligence is currently
+       flagging negative without that flag.
 
     risk_trim_set (optional): set of tickers Risk Advisor is recommending the
-       user trim (beta or Sharpe drag). ADD actions on these tickers are
-       suppressed entirely — drift-driven sizing must not override an active
+       user trim (beta or Sharpe drag). Add rows on these tickers are
+       suppressed entirely — drift must not override an active
        investment-level recommendation to reduce exposure.
 
     reduce_call_set (optional): set of tickers under an active Reduce/Exit call
        from today's Daily Brief (stop breach, sell signal, deterioration exit,
-       or review-list trim). ADD actions on these tickers are suppressed
-       entirely — checked BEFORE risk_trim_set, since a Brief-driven reduce
-       call is a more specific, time-sensitive signal than the portfolio-level
-       beta/Sharpe metric.
+       or review-list trim). Add rows on these tickers are suppressed entirely,
+       checked BEFORE risk_trim_set (a Brief-driven reduce call is a more
+       specific, time-sensitive signal than the portfolio-level beta/Sharpe metric).
 
     add_verdicts (optional): {UPPERCASE ticker: verdict dict} from
        sizing_path.held_add_verdict ({"state": "add"|"paused"|"not_called"|
-       "unknown", "reason", "gate_id", "item"}). S-D C5: a held name's add is
-       Grow Today's call, not the Rebalancer's. A "paused" verdict moves the
-       row to grow_paused_adds (checked AFTER reduce_call_set and
-       risk_trim_set). Surviving add rows carry no share count: they show
-       drift plus Grow Today's verdict (grow_call / grow_call_text). None means
-       the cross-check couldn't run: every surviving add row reads "unknown".
+       "unknown", "reason", "gate_id", "item"}). A held name's add is Grow Today's
+       call, not the Rebalancer's. A "paused" verdict moves the row to
+       grow_paused_adds (checked AFTER reduce_call_set and risk_trim_set).
+       Surviving add rows carry no share count: they show drift plus Grow Today's
+       verdict (grow_call / grow_call_text). None means the cross-check couldn't
+       run: every surviving add row reads "unknown".
 
-    act_sell_cover (optional, EW C4 + DeferSizeBlind): the cover map of today's
-       live Act Today view ({UPPER ticker: {"exit": bool, "shares": int | None}},
-       `act_sell_cover.view_sell_cover(act_today_view(...))`: the sell's SIZE, not
-       just its name). A row for a name an Act sell COVERS (the sell is an exit, or at
-       least as many shares as the row, or the row sizes no trade) is a DEFERRED
-       row: an overweight row is kept out of `trims` (no share count of its own, out
-       of every trim total) and listed in `deferred_trims`; an OK row (a custom
-       target can read OK while Act Today sells the name) stays in `ok` and is also
-       listed there. A row an Act sell only PARTLY covers (fewer shares than the row)
-       or of unknown size stays in `trims` at its full size and counts in every
-       total, with `act_cover_note` (a "do that sale first" line) and
-       `act_partial` True; `act_partial_count` counts them. An underweight row is
-       untouched (the ADD gates above handle it). None means the cross-check
-       couldn't run: nothing is deferred (fail toward showing the trim).
+    act_sell_cover (optional): the cover map of today's live Act Today view
+       (`act_sell_cover.view_sell_cover(...)`). None means Act Today couldn't be
+       checked: every overweight row then states that ("no decision"), never a
+       silent "no trim".
 
-    earnings_days (optional, EW C4): {UPPER ticker: days to earnings}. An
-       overweight row that stays a trim and is in the earnings window gains an
-       "earnings_note" (a pointer to Act Today; never a size).
+    earnings_days (optional): {UPPER ticker: days to earnings}, read per row.
+
+    port_df (keyword): the enriched book the drift came from. The weight, share count
+       and holding count behind each decision come from
+       `held_trim_owner.book_inputs(port_df, ticker)`, never from the rounded drift
+       columns. None / unreadable = the weight is unread (a decision says so).
+
+    conditional (keyword): `act_sell_cover.conditional_trim_tickers(view)`.
+    act_unread (keyword): the Act Today read is stale (the row says so, a refresh is offered).
+
+    Relay rows (`overweight`): every row with Drift (pp) > 0 and Status != "OK"; plus any
+    row, in tolerance or under target, that Act Today sells (its cover, or a report-day
+    conditional trim) or whose book weight is above SINGLE_NAME_TRIM_TRIGGER (owner Q5: at
+    any weight). Such a row is in neither `ok` nor the add side.
 
     Returns dict with:
-      trims, adds, ok, total_trim_value, total_add_value, rebalance_pct,
-      news_blocked_adds, risk_blocked_adds_count, reduce_blocked_adds,
-      reduce_blocked_adds_count, grow_paused_adds, grow_paused_adds_count,
-      deferred_trims, deferred_trims_count, act_partial_count,
-      trim_pct (trims only; rebalance_pct still sums trim + add drift)
-
-    Every trim dict carries "priority" ("HIGH" | "MEDIUM") and "expanded"
-    (open its card by default): the render-side decision moved here from app.py.
-    rebalance_pct = (kept trims + adds) value / portfolio value; a deferred
-    overweight row is sized by Act Today, so it is not counted in it.
+      overweight (rows: ticker, sector, signal, score, current_pct, target_pct, drift_pp,
+        status, rationale, decision, icon, drift_label, expanded; drift_pp descending, then
+        ticker), overweight_count (rows more than TOLERANCE_OK over target), adds, ok, above_trigger (sorted
+        tickers of the whole book above SINGLE_NAME_TRIM_TRIGGER, None when a weight can't
+        be read), refresh (any row's decision offers a refresh), news_blocked_adds,
+        risk_blocked_adds, risk_blocked_adds_count, reduce_blocked_adds,
+        reduce_blocked_adds_count, grow_paused_adds, grow_paused_adds_count
     """
     if drift_df.empty:
-        return {"trims": [], "adds": [], "ok": [], "total_trim_value": 0,
-                "total_add_value": 0, "rebalance_pct": 0,
+        return {"overweight": [], "overweight_count": 0, "adds": [], "ok": [],
+                "above_trigger": None, "refresh": False,
                 "news_blocked_adds": 0, "risk_blocked_adds_count": 0,
                 "risk_blocked_adds": [],
                 "reduce_blocked_adds": [], "reduce_blocked_adds_count": 0,
-                "grow_paused_adds": [], "grow_paused_adds_count": 0,
-                "deferred_trims": [], "deferred_trims_count": 0,
-                "act_partial_count": 0,
-                "trim_pct": 0.0, "trim_action_needed": False}
+                "grow_paused_adds": [], "grow_paused_adds_count": 0}
 
     news_flags      = news_flags or {}
     risk_trim_set   = {str(t).upper() for t in (risk_trim_set or set())}
     reduce_call_set = {str(t).upper() for t in (reduce_call_set or set())}
 
-    trims, adds, ok_list = [], [], []
+    overweight, adds, ok_list = [], [], []
     risk_blocked_adds_list: list[dict] = []
     reduce_blocked_adds_list: list[dict] = []
     grow_paused_adds_list: list[dict] = []
-    deferred_list: list[dict] = []
 
     for _, row in drift_df.iterrows():
         ticker    = row["Ticker"]
@@ -209,7 +299,6 @@ def build_rebalance_plan(
         drift_pp  = row["Drift (pp)"]
         drift_val = row["Drift Value ($)"]
         price     = row["Price ($)"]
-        shares    = row["Shares"]
         score     = _f(row["Score"])
         signal    = str(row["Signal"])
         current   = row["Current (%)"]
@@ -223,162 +312,29 @@ def build_rebalance_plan(
         # score-mentioning rationale below may treat it as one.
         _score_ok = bool(row.get("Score Available", True))
 
-        # Floor, never round up: a sub-one-share drift must not become a
-        # 1-share sell that overshoots below target. 0 = no share count.
-        shares_delta = int(abs(drift_val) / price) if price > 0 else 0
-
-        # EW C4: what this row does against today's Act Today sells. Directive
-        # None: a deferred row never quotes the Brief's share count, so it can't
-        # mix the Brief's numbers with a newer book. act_sell_cover None = the
-        # cross-check couldn't run -> no deferral (fail toward showing the trim).
-        # DeferSizeBlind: the row's own size (`need`) is compared with the sell's:
-        # an OK row sizes no trade (0); no usable price = unknown size (None).
-        _need = 0 if status == "OK" else (shares_delta if price > 0 else None)
-        _disp = held_trim_owner.rebalancer_trim_disposition(
-            ticker, act_sell_cover, act_sell_cover is not None,
-            earnings_days or {}, None, _need)
-        _deferred_row = {
-            "ticker": ticker, "status": status, "current_pct": current,
-            "target_pct": target, "drift_pp": drift_pp, "text": _disp["text"],
-        }
+        # Owner Q5: a row relays 🏠 Act Today's decision whenever Act Today sells the name
+        # (a sale in its cover, or a report-day conditional trim), at any weight and on either
+        # side of the target, and whenever the book puts the name above the trim trigger (a
+        # custom target can read in tolerance, or even under target, while the name is
+        # oversized). Every other over-target row relays too; the rest stay in `ok` / the
+        # add side.
+        inp = held_trim_owner.book_inputs(port_df, ticker)
+        w = inp["weight_pct"]
+        _tu = str(ticker).strip().upper()
+        sold = ((isinstance(act_sell_cover, dict)
+                 and _asc.cover_for(act_sell_cover, _tu) is not None)
+                or single_name_decision._in_conditional(conditional, _tu))
+        if ((status != "OK" and drift_pp > 0) or sold
+                or (w is not None and w > SINGLE_NAME_TRIM_TRIGGER)):
+            overweight.append(_overweight_row(
+                row, inp, act_sell_cover, earnings_days, conditional, act_unread))
+            continue
 
         if status == "OK":
             ok_list.append(ticker)
-            if _disp["state"] == "brief_owns":
-                deferred_list.append(_deferred_row)
             continue
 
-        # Trim urgency scoring — score thresholds aligned with scoring.py
-        # signal boundaries so the rebalancer speaks the same vocabulary as
-        # the composite recommendation. Sell zone = score < COMPOSITE_HOLD.
-        if drift_pp > 0 and _disp["state"] == "brief_owns":
-            # Act Today already sells this name today (EW C4): no share
-            # count here, out of every trim total, listed under the banner.
-            deferred_list.append(_deferred_row)
-            continue
-
-        if drift_pp > 0:
-            urgency = 0
-            if "Sell" in signal or "Strong Sell" in signal:
-                urgency += 40   # broken thesis + overweight = highest priority
-            if _score_ok and score < COMPOSITE_HOLD:
-                urgency += 20
-            if abs(drift_pp) > TOLERANCE_WATCH:
-                urgency += 30
-            elif abs(drift_pp) > TOLERANCE_OK:
-                urgency += 10
-            if status == "DRIFTING":
-                urgency = max(urgency, 5)
-
-            # Rationale
-            _sell_txt = (
-                f"{shares_delta:,} share{'' if shares_delta == 1 else 's'} "
-                f"(≈${abs(drift_val):,.0f})"
-            )
-            if "Sell" in signal:
-                rationale = (
-                    f"{ticker} is {drift_pp:+.1f}pp overweight AND has a Sell signal "
-                    f"(score {score:.0f}/100). Carrying oversized exposure in a position "
-                    f"your own signals are flagging bearish is a double risk."
-                )
-                action_detail = (
-                    f"Sell {_sell_txt} to bring "
-                    f"weight from {current:.1f}% → {target:.1f}%. "
-                    "Priority: do this before considering any other trim."
-                )
-            elif not _score_ok:
-                # Fundamentals unavailable (fund/ETF or a data outage) — never
-                # assert "Sell zone" or a numeric score for a composite that
-                # was never actually measured. Drift/concentration alone
-                # drives this trim; the trim ACTION itself is unchanged.
-                rationale = (
-                    f"{ticker} is {drift_pp:+.1f}pp overweight (conviction unmeasured — "
-                    "fundamentals unavailable). Drift/concentration alone drives this trim, "
-                    "not a broken thesis."
-                )
-                action_detail = (
-                    f"Sell {_sell_txt} to bring "
-                    f"weight from {current:.1f}% → {target:.1f}%."
-                )
-            elif score < COMPOSITE_HOLD:
-                rationale = (
-                    f"{ticker} is {drift_pp:+.1f}pp overweight with a score in the Sell zone "
-                    f"({composite_score_text(score)}/100, below {COMPOSITE_HOLD}). You've drifted into a large "
-                    f"position in a name where conviction is broken."
-                )
-                action_detail = (
-                    f"Sell {_sell_txt} to reduce "
-                    f"from {current:.1f}% → {target:.1f}%. "
-                    "Recycle proceeds into higher-conviction names."
-                )
-            else:
-                rationale = (
-                    f"{ticker} has drifted {drift_pp:+.1f}pp above target weight — "
-                    f"a winner running. Score {score:.0f}/100 supports the thesis, "
-                    f"but concentration risk increases as the position grows."
-                )
-                action_detail = (
-                    f"Sell {_sell_txt} to trim "
-                    f"from {current:.1f}% → {target:.1f}%. "
-                    "Keep the core position — just cap the binary event risk from concentration."
-                )
-
-            if shares_delta < 1:
-                # No share count: sub-one-share drift, or no usable price.
-                # One `$` per string (two on a line render as LaTeX).
-                if price > 0:
-                    action_detail = (
-                        f"The drift (≈${abs(drift_val):,.0f}) is less than one share "
-                        f"at {price:,.2f}, so no trim is sized; selling one share "
-                        f"would take {ticker} below target."
-                    )
-                else:
-                    action_detail = (
-                        "Price unavailable, so no share count; the drift is "
-                        f"≈${abs(drift_val):,.0f}."
-                    )
-
-            inst_lens = (
-                f"Institutional position sizing rule: no single name above {SINGLE_NAME_CEILING:.0f}% of portfolio, "
-                "regardless of conviction — and even high-conviction names should be "
-                f"trimmed back to target when they outrun it by {TOLERANCE_WATCH:.0f}pp or more. "
-                "The reason is not that you're wrong; it's that a concentrated winner "
-                "creates asymmetric downside if conditions change. "
-                "Trim the drift, not the thesis."
-            )
-
-            trim_row = {
-                "ticker":        ticker,
-                "sector":        sector,
-                "signal":        signal,
-                "score":         score,
-                "current_pct":   current,
-                "target_pct":    target,
-                "drift_pp":      drift_pp,
-                "drift_val":     abs(drift_val),
-                "shares_delta":  shares_delta,
-                "price":         price,
-                "urgency":       urgency,
-                "status":        status,
-                "rationale":     rationale,
-                "action_detail": action_detail,
-                "institutional_lens":       inst_lens,
-                # Moved verbatim from app.py (EW C4). 40 is the urgency scale's
-                # "Sell signal" step (the `urgency += 40` above).
-                "priority": "HIGH" if (urgency >= 40 or status == "TRIM") else "MEDIUM",
-                "expanded": urgency >= 40,
-            }
-            if _disp["state"] == "earnings_note":
-                trim_row["earnings_note"] = _disp["text"]
-            elif _disp["state"] in ("partial", "unknown"):
-                # An Act sell smaller than this row (or of unknown size): the row stays
-                # at its full size, counted in the totals, beside the "do that sale
-                # first" line and the header tag (DeferSizeBlind, owner Q4 / Q5).
-                trim_row["act_cover_note"] = _disp["text"]
-                trim_row["act_partial"] = True
-            trims.append(trim_row)
-
-        else:  # underweight → ADD
+        if drift_pp <= 0:  # underweight → add side (every over-target row relays above)
             # Daily Brief reduce-call gate: suppress ADD entirely if today's
             # Brief has an active Reduce/Exit call on this ticker (stop breach,
             # sell signal, deterioration exit, review-list trim). Checked BEFORE
@@ -484,12 +440,11 @@ def build_rebalance_plan(
                     f"Score {score:.0f}/100 · {signal}."
                 )
             elif not _score_ok:
-                # Same fundamentals-withhold guard as the TRIM branch above.
-                # The urgency legs just above are already naturally dormant
-                # here (score coerced to 0.0 by _f(), signal carries no "Buy"
-                # substring), but this fallback rationale still asserted a
-                # fabricated "Score 0/100" -- fixed here, not just the leg
-                # that gates whether the add fires at all.
+                # Fundamentals unavailable: the urgency legs just above are
+                # already naturally dormant here (score coerced to 0.0 by _f(),
+                # signal carries no "Buy" substring), but this fallback
+                # rationale still asserted a fabricated "Score 0/100" -- fixed
+                # here, not just the leg that gates whether the add fires.
                 rationale = (
                     f"{ticker} is {abs(drift_pp):.1f}pp underweight vs target. "
                     "Conviction unmeasured — fundamentals unavailable for this "
@@ -500,14 +455,6 @@ def build_rebalance_plan(
                     f"{ticker} is {abs(drift_pp):.1f}pp below target weight. "
                     f"Score {score:.0f}/100 · {signal}."
                 )
-
-            inst_lens = (
-                "Drift shows where the book has moved away from its target weights. "
-                "Trims are sized here; adds are not — every buy, including an add to "
-                "something you hold, goes through Grow Today's checks (budget, "
-                "concentration, correlation cluster, pair, sector) so there is one "
-                "sizing path."
-            )
 
             # Cross-check against active News Intelligence flags. Adding to a
             # position while critical/warning news is live is a coordination bug
@@ -561,25 +508,19 @@ def build_rebalance_plan(
                 "action_detail": action_detail,
                 "grow_call":     grow_call,
                 "grow_call_text": grow_call_text,
-                "institutional_lens":       inst_lens,
                 "news_warning":  news_warning,
             })
 
-    trims.sort(key=lambda x: x["urgency"], reverse=True)
+    overweight.sort(key=lambda r: (-r["drift_pp"], str(r["ticker"])))
     adds.sort(key=lambda x: x["urgency"], reverse=True)
 
-    total_trim = sum(t["drift_val"] for t in trims)
-    total_add  = sum(a["drift_val"] for a in adds)
-    touched_val = total_trim + total_add
-    rebalance_pct = round(touched_val / total_val * 100, 1) if total_val > 0 else 0.0
-
     return {
-        "trims":                   trims,
+        "overweight":              overweight,
+        "overweight_count":        sum(1 for r in overweight if r["status"] != "OK" and r["drift_pp"] > 0),
         "adds":                    adds,
         "ok":                      ok_list,
-        "total_trim_value":        round(total_trim, 0),
-        "total_add_value":         round(total_add, 0),
-        "rebalance_pct":           rebalance_pct,
+        "above_trigger":           _above_trigger(port_df),
+        "refresh":                 any(bool(r["decision"].get("refresh")) for r in overweight),
         "news_blocked_adds":       sum(1 for a in adds if a.get("news_warning")),
         "risk_blocked_adds":       risk_blocked_adds_list,
         "risk_blocked_adds_count": len(risk_blocked_adds_list),
@@ -587,16 +528,4 @@ def build_rebalance_plan(
         "reduce_blocked_adds_count": len(reduce_blocked_adds_list),
         "grow_paused_adds":          grow_paused_adds_list,
         "grow_paused_adds_count":    len(grow_paused_adds_list),
-        "deferred_trims":            sorted(deferred_list, key=lambda r: str(r["ticker"])),
-        "deferred_trims_count":      len(deferred_list),
-        "act_partial_count":         sum(1 for t in trims if t.get("act_partial")),
-        # Only trims that size at least one share (the same shares_delta >= 1 test
-        # as trim_action_needed): a drift under one share sells nothing, so it
-        # must not count toward what the trims "would move".
-        "trim_pct": round(
-            sum(t["drift_val"] for t in trims if t["shares_delta"] >= 1) / total_val * 100, 1
-        ) if total_val > 0 else 0.0,
-        # True only when a trim is past the action band (status TRIM), not
-        # merely DRIFTING (watch).
-        "trim_action_needed": any(t["status"] == "TRIM" and t["shares_delta"] >= 1 for t in trims),
     }

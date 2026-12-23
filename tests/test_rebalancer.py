@@ -1,14 +1,16 @@
 """Regression tests for stock_analyzer/rebalancer.py — the Portfolio
-Rebalancing Advisor: per-position drift vs target weight, OK/DRIFTING/TRIM/ADD
-classification, and the trim/add action lists with urgency ordering,
-rationale branching, and the News Intelligence / Risk Advisor coordination
-gates. Pure computation, no I/O. See docs/plans/test-automation.md for scope.
+Rebalancing Advisor: per-position drift vs target weight, the
+OK/DRIFTING/OVERWEIGHT/UNDERWEIGHT classification, and the add side with urgency
+ordering, rationale branching, and the News Intelligence / Risk Advisor
+coordination gates. The overweight (relay) side lives in
+tests/test_rebalancer_relay.py (A4 C3a-iii). Pure computation, no I/O.
+See docs/plans/test-automation.md for scope.
 """
 import pandas as pd
 import pytest
 
 from stock_analyzer import rebalancer as reb
-from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_HOLD
+from stock_analyzer.constants import COMPOSITE_BUY
 
 pytestmark = pytest.mark.fast
 
@@ -68,17 +70,17 @@ def test_compute_drift_status_drifting_between_2_and_5pp():
     assert result.iloc[0]["Status"] == "DRIFTING"
 
 
-def test_compute_drift_status_trim_when_overweight_beyond_5pp():
+def test_compute_drift_status_overweight_when_beyond_5pp():
     df = pd.DataFrame([_port_row("AAPL", weight=16.0)])
     result = reb.compute_drift(df, {"AAPL": 10.0}, total_val=100_000.0)
-    assert result.iloc[0]["Status"] == "TRIM"
+    assert result.iloc[0]["Status"] == "OVERWEIGHT"
     assert result.iloc[0]["Drift (pp)"] == 6.0
 
 
-def test_compute_drift_status_add_when_underweight_beyond_5pp():
+def test_compute_drift_status_underweight_when_underweight_beyond_5pp():
     df = pd.DataFrame([_port_row("AAPL", weight=4.0)])
     result = reb.compute_drift(df, {"AAPL": 10.0}, total_val=100_000.0)
-    assert result.iloc[0]["Status"] == "ADD"
+    assert result.iloc[0]["Status"] == "UNDERWEIGHT"
     assert result.iloc[0]["Drift (pp)"] == -6.0
 
 
@@ -89,7 +91,7 @@ def test_compute_drift_missing_target_defaults_to_current_no_drift():
     assert result.iloc[0]["Status"] == "OK"
 
 
-def test_compute_drift_drift_value_positive_means_trim():
+def test_compute_drift_drift_value_positive_means_over_target():
     df = pd.DataFrame([_port_row("AAPL", weight=20.0, mval=20_000.0)])
     result = reb.compute_drift(df, {"AAPL": 10.0}, total_val=100_000.0)
     # target_val = 10% of 100k = 10k; drift_val = 20k - 10k = +10k (overweight $)
@@ -139,15 +141,12 @@ def _drift_row(ticker, status, drift_pp, drift_val, price=100.0, shares=100,
 def test_build_rebalance_plan_empty_drift_df():
     result = reb.build_rebalance_plan(pd.DataFrame(), total_val=100_000.0)
     assert result == {
-        "trims": [], "adds": [], "ok": [], "total_trim_value": 0,
-        "total_add_value": 0, "rebalance_pct": 0,
+        "overweight": [], "overweight_count": 0, "adds": [], "ok": [],
+        "above_trigger": None, "refresh": False,
         "news_blocked_adds": 0, "risk_blocked_adds_count": 0,
         "risk_blocked_adds": [],
         "reduce_blocked_adds": [], "reduce_blocked_adds_count": 0,
         "grow_paused_adds": [], "grow_paused_adds_count": 0,
-        "deferred_trims": [], "deferred_trims_count": 0,
-        "act_partial_count": 0,
-        "trim_pct": 0.0, "trim_action_needed": False,
     }
 
 
@@ -155,94 +154,8 @@ def test_build_rebalance_plan_ok_status_goes_to_ok_list_only():
     df = pd.DataFrame([_drift_row("AAPL", "OK", 1.0, 500.0)])
     result = reb.build_rebalance_plan(df, total_val=100_000.0)
     assert result["ok"] == ["AAPL"]
-    assert result["trims"] == []
+    assert result["overweight"] == []
     assert result["adds"] == []
-
-
-def test_build_rebalance_plan_trim_sell_signal_highest_urgency():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0, signal="Sell", score=30.0)])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    trim = result["trims"][0]
-    # Sell(+40) + score<HOLD(+20) + drift>WATCH(+30) = 90
-    assert trim["urgency"] == 90
-    assert "Sell signal" in trim["rationale"]
-    assert "before considering any other trim" in trim["action_detail"]
-
-
-def test_build_rebalance_plan_trim_broken_conviction_rationale():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0, signal="Hold", score=40.0)])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    trim = result["trims"][0]
-    assert "conviction is broken" in trim["rationale"]
-    assert trim["urgency"] == 20 + 30  # score<HOLD(+20) + drift>WATCH(+30), no Sell signal
-
-
-def test_build_rebalance_plan_trim_winner_running_rationale():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0, signal="Buy", score=70.0)])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    trim = result["trims"][0]
-    assert "a winner running" in trim["rationale"]
-    assert trim["urgency"] == 30  # only drift>WATCH tier, no Sell/low-score bonus
-
-
-def test_build_rebalance_plan_trim_drifting_status_urgency_floor_is_5():
-    df = pd.DataFrame([_drift_row("AAPL", "DRIFTING", 3.0, 3000.0, signal="Buy", score=70.0)])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    trim = result["trims"][0]
-    # drift 3.0 > TOLERANCE_OK(2.0) but <= TOLERANCE_WATCH(5.0) -> +10, already above floor
-    assert trim["urgency"] == 10
-
-
-def test_build_rebalance_plan_trim_drifting_status_urgency_floor_applies_when_below():
-    # Construct a DRIFTING row where the raw urgency tally would be 0, to
-    # confirm the max(urgency, 5) floor actually kicks in.
-    df = pd.DataFrame([_drift_row("AAPL", "DRIFTING", 2.5, 2500.0, signal="Hold", score=70.0)])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    trim = result["trims"][0]
-    # abs(drift_pp)=2.5 > TOLERANCE_OK(2.0) -> +10 already, so floor is moot here;
-    # still assert the value to pin behavior (urgency=10, not 5).
-    assert trim["urgency"] == 10
-
-
-def test_build_rebalance_plan_trim_price_invalid_gives_zero_shares_and_text():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0, price=0.0)])
-    trim = reb.build_rebalance_plan(df, total_val=100_000.0)["trims"][0]
-    assert trim["shares_delta"] == 0
-    assert trim["action_detail"].startswith("Price unavailable, so no share count")
-    assert trim["action_detail"].count("$") == 1
-
-
-def test_trim_shares_delta_floors_not_rounds():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 270.0, price=100.0)])
-    trim = reb.build_rebalance_plan(df, total_val=100_000.0)["trims"][0]
-    assert trim["shares_delta"] == 2  # 2.7 floors to 2
-    assert "Sell 2 shares" in trim["action_detail"]
-
-
-def test_trim_sub_one_share_has_no_share_count():
-    df = pd.DataFrame([_drift_row("META", "TRIM", 3.0, 508.0, price=700.0)])
-    trim = reb.build_rebalance_plan(df, total_val=100_000.0)["trims"][0]
-    assert trim["shares_delta"] == 0
-    assert "less than one share" in trim["action_detail"]
-    assert "below target" in trim["action_detail"]
-    assert "Sell" not in trim["action_detail"]
-    assert trim["action_detail"].count("$") == 1
-
-
-def test_trim_one_share_is_singular():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 150.0, price=100.0)])
-    trim = reb.build_rebalance_plan(df, total_val=100_000.0)["trims"][0]
-    assert trim["shares_delta"] == 1
-    assert "Sell 1 share " in trim["action_detail"]
-    assert "1 shares" not in trim["action_detail"]
-
-
-def test_trim_action_needed_only_for_trim_status_not_drifting():
-    watch = pd.DataFrame([_drift_row("AAPL", "DRIFTING", 3.0, 3000.0)])
-    act = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0)])
-    assert reb.build_rebalance_plan(watch, total_val=100_000.0)["trim_action_needed"] is False
-    assert reb.build_rebalance_plan(act, total_val=100_000.0)["trim_action_needed"] is True
-    assert reb.build_rebalance_plan(pd.DataFrame(), total_val=1.0)["trim_action_needed"] is False
 
 
 def test_no_markdown_bold_in_any_plan_text():
@@ -260,40 +173,31 @@ def test_no_markdown_bold_in_any_plan_text():
     ])
     result = reb.build_rebalance_plan(
         df, total_val=100_000.0, reduce_call_set={"H"}, risk_trim_set={"I"},
-        add_verdicts={"J": {"state": "paused", "reason": "r", "gate_id": "G-24"}})
+        add_verdicts={"J": {"state": "paused", "reason": "r", "gate_id": "G-24"}},
+        act_sell_cover={})
     texts = []
-    for row in result["trims"] + result["adds"]:
+    for row in result["overweight"]:
+        texts += [row["rationale"], row["decision"]["text"], row["drift_label"]]
+    for row in result["adds"]:
         texts += [row["rationale"], row["action_detail"]]
     for row in result["reduce_blocked_adds"] + result["risk_blocked_adds"]:
         texts.append(row["reason"])
-    assert len(texts) == 16
+    assert len(texts) == 4 * 3 + 3 * 2 + 2
     assert all("**" not in t for t in texts)
     assert any(t.startswith("A ") for t in texts)
 
 
-def test_build_rebalance_plan_trim_withheld_score_skips_urgency_bump_and_numeric_rationale():
-    # An overweight withheld holding (fundamentals unavailable -- portfolio.
-    # build_portfolio_df's "Score Available" flag) must not be told apart as
-    # a "Sell zone / conviction broken" trim from a numeric score that was
-    # never actually measured -- compare directly against the otherwise-
-    # identical non-withheld row (test_build_rebalance_plan_trim_broken_
-    # conviction_rationale above), which DOES get both.
+def test_build_rebalance_plan_overweight_withheld_score_states_no_number():
+    # A withheld holding (fundamentals unavailable; portfolio.build_portfolio_df's "Score
+    # Available" flag) never prints a score that was never measured.
     df = pd.DataFrame([{
         **_drift_row("AAPL", "TRIM", 8.0, 8000.0, signal="Hold", score=40.0),
         "Score Available": False,
     }])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    trim = result["trims"][0]
-    assert "Sell zone" not in trim["rationale"]
-    assert "conviction is broken" not in trim["rationale"]
-    assert "/100" not in trim["rationale"]
-    assert "conviction unmeasured" in trim["rationale"]
-    # score<HOLD(+20) must NOT apply -- only drift>WATCH(+30), same as the
-    # "winner running" (score >= HOLD) case's urgency, not the broken-
-    # conviction case's 50.
-    assert trim["urgency"] == 30
-    # The trim ACTION itself (whether to trim, share count) is unaffected.
-    assert result["trims"][0]["shares_delta"] == 80
+    result = reb.build_rebalance_plan(df, total_val=100_000.0, act_sell_cover={})
+    row = result["overweight"][0]
+    assert "/100" not in row["rationale"]
+    assert "Score withheld: company fundamentals unavailable." in row["rationale"]
 
 
 def test_build_rebalance_plan_add_withheld_score_avoids_numeric_rationale():
@@ -426,24 +330,13 @@ def test_build_rebalance_plan_add_no_news_flag_leaves_warning_none():
     assert result["news_blocked_adds"] == 0
 
 
-def test_build_rebalance_plan_trims_and_adds_sorted_by_urgency_desc():
+def test_build_rebalance_plan_adds_sorted_by_urgency_desc():
     df = pd.DataFrame([
-        _drift_row("LOWURG", "TRIM", 3.0, 3000.0, signal="Buy", score=70.0),   # urgency 10
-        _drift_row("HIURG", "TRIM", 8.0, 8000.0, signal="Sell", score=20.0),   # urgency 90
+        _drift_row("LOWURG", "ADD", -3.0, -3000.0, signal="Hold", score=50.0),    # urgency 10
+        _drift_row("HIURG", "ADD", -8.0, -8000.0, signal="Buy", score=70.0),      # urgency 80
     ])
     result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    assert [t["ticker"] for t in result["trims"]] == ["HIURG", "LOWURG"]
-
-
-def test_build_rebalance_plan_totals_and_rebalance_pct():
-    df = pd.DataFrame([
-        _drift_row("AAPL", "TRIM", 8.0, 8000.0),
-        _drift_row("MSFT", "ADD", -6.0, -6000.0),
-    ])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    assert result["total_trim_value"] == 8000.0
-    assert result["total_add_value"] == 6000.0
-    assert result["rebalance_pct"] == 14.0
+    assert [a["ticker"] for a in result["adds"]] == ["HIURG", "LOWURG"]
 
 
 # ── S-D C5: Grow Today owns adds ─────────────────────────────────────────────
@@ -470,8 +363,6 @@ def test_grow_paused_verdict_moves_add_to_grow_paused_bucket():
     assert p["gate_id"] == "G-25"
     assert p["reason"] == "cluster pause"
     assert p["drift_pp"] == -8.0
-    # paused row excluded from total_add_value (only MSFT's 6000)
-    assert result["total_add_value"] == 6000.0
 
 
 def test_grow_paused_default_reason_when_missing():
@@ -592,18 +483,6 @@ def test_add_rationales_have_no_buy_instruction():
         assert "below target weight" in add["rationale"]
 
 
-def test_trim_pct_counts_trims_only():
-    df = pd.DataFrame([
-        _drift_row("AAPL", "TRIM", 8.0, 8000.0),
-        _drift_row("MSFT", "ADD", -6.0, -6000.0),
-    ])
-    result = reb.build_rebalance_plan(df, total_val=100_000.0)
-    assert result["trim_pct"] == 8.0
-    assert result["rebalance_pct"] == 14.0
-    assert reb.build_rebalance_plan(df, total_val=0.0)["trim_pct"] == 0.0
-    assert reb.build_rebalance_plan(pd.DataFrame(), total_val=1.0)["trim_pct"] == 0.0
-
-
 def test_verdict_lookup_strips_whitespace_and_case():
     verdicts = {"AAPL": {"state": "paused", "reason": "r", "gate_id": "G-24"}}
     result = reb.build_rebalance_plan(_add_df(" aapl "), total_val=100_000.0,
@@ -647,63 +526,11 @@ def test_app_passes_add_verdicts_to_build_rebalance_plan():
     assert all(any(k.arg == "add_verdicts" for k in c.keywords) for c in calls)
 
 
-def test_trims_unchanged_by_add_verdicts():
+def test_overweight_rows_unchanged_by_add_verdicts():
     df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0)])
+    plain = reb.build_rebalance_plan(df, total_val=100_000.0, act_sell_cover={})
     result = reb.build_rebalance_plan(
-        df, total_val=100_000.0,
+        df, total_val=100_000.0, act_sell_cover={},
         add_verdicts={"AAPL": {"state": "paused", "reason": "r"}})
-    assert result["trims"][0]["shares_delta"] >= 1
-    assert result["trims"][0]["shares_delta"] == 80
+    assert result["overweight"] == plain["overweight"] and len(result["overweight"]) == 1
     assert result["grow_paused_adds"] == []
-
-
-def test_build_rebalance_plan_zero_total_val_rebalance_pct_is_zero():
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0)])
-    result = reb.build_rebalance_plan(df, total_val=0.0)
-    assert result["rebalance_pct"] == 0.0
-
-
-def test_trim_pct_counts_only_trims_that_size_a_share():
-    # A sub-share trim (508 of drift at a 650 price) sells nothing, so only the
-    # real trim's 8000 counts toward "Trims would move".
-    df = pd.DataFrame([
-        _drift_row("META", "TRIM", 6.0, 508.0, price=650.0),
-        _drift_row("AAPL", "TRIM", 8.0, 8000.0, price=100.0),
-    ])
-    plan = reb.build_rebalance_plan(df, total_val=100_000.0)
-    by = {t["ticker"]: t for t in plan["trims"]}
-    assert by["META"]["shares_delta"] == 0 and by["AAPL"]["shares_delta"] >= 1
-    assert plan["trim_pct"] == 8.0
-
-
-def test_trim_pct_zero_when_every_trim_is_under_one_share():
-    tiny = pd.DataFrame([_drift_row("META", "TRIM", 6.0, 508.0, price=650.0)])
-    assert reb.build_rebalance_plan(tiny, total_val=10_000.0)["trim_pct"] == 0.0
-
-
-def test_trim_action_needed_false_when_action_trim_is_under_one_share():
-    # A TRIM-status drift worth less than one share sizes no trim, so the
-    # KPI must not say "Action required" for it.
-    tiny = pd.DataFrame([_drift_row("META", "TRIM", 6.0, 508.0, price=650.0)])
-    plan = reb.build_rebalance_plan(tiny, total_val=10_000.0)
-    assert plan["trims"][0]["shares_delta"] == 0
-    assert plan["trim_action_needed"] is False
-
-
-# ── ScoreRoundSiblings: Sell-zone rationale never rounds up to the edge ──────
-
-def test_trim_sell_zone_rationale_does_not_round_up_to_hold_edge():
-    # A score just under COMPOSITE_HOLD used to print "44/100, below 44".
-    just_under = COMPOSITE_HOLD - 0.4
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0, signal="Hold", score=just_under)])
-    rationale = reb.build_rebalance_plan(df, total_val=100_000.0)["trims"][0]["rationale"]
-    assert "Sell zone" in rationale
-    assert f"({just_under:.1f}/100, below {COMPOSITE_HOLD})" in rationale
-    assert f"({COMPOSITE_HOLD}/100, below" not in rationale
-
-
-def test_trim_sell_zone_rationale_far_score_stays_whole_number():
-    far = COMPOSITE_HOLD - 9.0
-    df = pd.DataFrame([_drift_row("AAPL", "TRIM", 8.0, 8000.0, signal="Hold", score=far)])
-    rationale = reb.build_rebalance_plan(df, total_val=100_000.0)["trims"][0]["rationale"]
-    assert f"({far:.0f}/100, below {COMPOSITE_HOLD})" in rationale

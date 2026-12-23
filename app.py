@@ -216,6 +216,7 @@ from stock_analyzer.constants import (
     SECTOR_CEILING,
     SECTOR_ELEVATED,
     SINGLE_NAME_CEILING,
+    SINGLE_NAME_TRIM_TRIGGER,
     NEWS_SENTIMENT_NEGATIVE,
     CONCENTRATION_HIGHBETA_SHARE_WARN,
     JUDGMENT_EXIT_SIGNAL_MAP,
@@ -26446,8 +26447,12 @@ elif page == "🥧 Portfolio Overview":
         st.markdown("### ⚖️ Rebalancing Advisor")
         st.caption(
             "Shows how far each position has drifted from its target weight. "
-            "Set targets manually or use equal weight as the baseline. "
-            "Tolerance: ±2% = OK  ·  2–5% = Watch  ·  >5% = Action needed."
+            "Set targets manually or use equal weight as the baseline. The Rebalancer sizes "
+            "no sale and no buy: each name over target, above the "
+            f"{SINGLE_NAME_TRIM_TRIGGER:.0f}% trigger or sold by 🏠 Act Today states today's "
+            "decision from Act Today, and adds are Grow Today's call. "
+            f"Tolerance: ±{TOLERANCE_OK:.0f}pp = in tolerance  ·  {TOLERANCE_OK:.0f}–{TOLERANCE_WATCH:.0f}pp "
+            f"= drifting  ·  >{TOLERANCE_WATCH:.0f}pp = far over / under target."
         )
 
         # Target weight mode
@@ -26600,20 +26605,20 @@ elif page == "🥧 Portfolio Overview":
                     _get_or_offline(_rb_memo, "bundle"), "_market_context"),
                 now_et=_now_et())
 
-        # EW C4: a trim row for a name today's Act Today already sells is a
-        # deferred row (no share count of its own). The sells are read from the
-        # Act Today VIEW Home renders (a recovered stop breach is not a sell),
-        # built the way 🔗 Risk Analysis builds it (EW C3), never from the raw
-        # `_reduce_calls` keys (an Act `risk` card's ticker is an attribution).
-        # None = the cross-check couldn't run: nothing is deferred and a caption
-        # says so.
-        # U6b-5: the shared gate (`_verified_act_today_sells`) adds the build-date
-        # leg: a Brief built on an earlier ET day no longer defers today's trims.
-        _rb_sells = _verified_act_today_sell_cover()
+        # A4 C3a-iii: each overweight row relays 🏠 Act Today's decision for its name
+        # (`single_name_decision.decide`, surface "rebalancer"); the Rebalancer sizes
+        # no sale. The same verified read as 🔗 Risk Analysis: the Act Today VIEW Home
+        # renders (a recovered stop breach is not a sell), never the raw `_reduce_calls`
+        # keys. A None read (couldn't be built) gives a None cover = "no decision" per
+        # row; a "stale" read (the book changed since Home's check, or it isn't today's
+        # build) says so per row and offers one refresh.
+        _rb_read = _verified_act_today_read()
+        _rb_view = None if _rb_read is None else _rb_read["view"]
+        _rb_sells = act_sell_cover.view_sell_cover(_rb_view)
+        _rb_cond = act_sell_cover.conditional_trim_tickers(_rb_view)
+        _rb_unread = _rb_read is not None and _rb_read["why"] == "stale"
         _rb_earn_days = _trim_sizing.earnings_days_by_ticker(
             held_data, _today_et(), now_et=_now_et())
-        if _rb_sells is None:
-            st.caption(act_sell_mention.unverified_caption("rebalancer"))
 
         _rb_plan  = build_rebalance_plan(
             _drift_df, total_val,
@@ -26623,6 +26628,7 @@ elif page == "🥧 Portfolio Overview":
             add_verdicts=_rb_add_verdicts,
             act_sell_cover=_rb_sells,
             earnings_days=_rb_earn_days,
+            port_df=port_df, conditional=_rb_cond, act_unread=_rb_unread,
         )
 
         # ── Gate Suppression Ledger capture: G-02 (roadmap B2, 2026-09-13) ──
@@ -26648,27 +26654,26 @@ elif page == "🥧 Portfolio Overview":
 
         # KPI summary
         _rb_k1, _rb_k2, _rb_k3, _rb_k4 = st.columns(4)
-        _n_trim  = len(_rb_plan["trims"])
         _n_add   = (len(_rb_plan["adds"]) + _rb_plan["grow_paused_adds_count"]
                     + _rb_plan["reduce_blocked_adds_count"]
                     + _rb_plan["risk_blocked_adds_count"])
         _n_ok    = len(_rb_plan["ok"])
-        _rb_k1.metric("Trim needed",    _n_trim,
-                      delta=("Action required" if _rb_plan["trim_action_needed"]
-                             else ("Watch" if _n_trim else None)),
-                      delta_color="inverse" if _rb_plan["trim_action_needed"] else "off",
-                      help=("Rows today's Act Today sell fully covers aren't counted; "
-                            "a row it only partly covers, or whose size couldn't be "
-                            "compared, is counted at its own size."
-                            if (_rb_plan["deferred_trims_count"] > 0
-                                or _rb_plan["act_partial_count"] > 0) else None))
+        _rb_k1.metric("Overweight",     _rb_plan["overweight_count"],
+                      help=f"Holdings more than {TOLERANCE_OK:.0f}pp over their target weight. "
+                           "The Rebalancer sells nothing: each row below states today's "
+                           "decision from 🏠 Act Today.")
         _rb_k2.metric("Underweight",    _n_add,
                       help="Holdings below target weight by more than the tolerance. "
                            "Drift only: Grow Today decides adds.")
         _rb_k3.metric("In tolerance",   _n_ok)
-        _rb_k4.metric("Trims would move", f"{_rb_plan['trim_pct']:.1f}%",
-                      help="% of portfolio value sold if every trim above is executed. "
-                           "Underweight drift isn't included: adds are Grow Today's call.")
+        _rb_above = _rb_plan["above_trigger"]
+        _rb_k4.metric(f"Above the {SINGLE_NAME_TRIM_TRIGGER:.0f}% trigger",
+                      "—" if _rb_above is None else len(_rb_above),
+                      help=(f"Holdings above the {SINGLE_NAME_TRIM_TRIGGER:.0f}% single-name trim trigger. "
+                            "🏠 Act Today owns their sale (the trim to the "
+                            f"{SINGLE_NAME_CEILING:.0f}% ceiling, or the earnings-week trim); the rows "
+                            "below relay it." if _rb_above is not None else
+                            "A holding's weight couldn't be read, so this count isn't stated."))
 
         # Drift bar chart
         if not _drift_df.empty:
@@ -26704,10 +26709,10 @@ elif page == "🥧 Portfolio Overview":
                               annotation_text=f"−{TOLERANCE_OK:.0f}pp tolerance",
                               annotation_position="right")
             _rb_fig.add_hline(y=TOLERANCE_WATCH,  line_dash="dot", line_color="#ffbb33",
-                              annotation_text=f"+{TOLERANCE_WATCH:.0f}pp action",
+                              annotation_text=f"+{TOLERANCE_WATCH:.0f}pp overweight",
                               annotation_position="right")
             _rb_fig.add_hline(y=-TOLERANCE_WATCH, line_dash="dot", line_color="#4a9eff",
-                              annotation_text=f"−{TOLERANCE_WATCH:.0f}pp action",
+                              annotation_text=f"−{TOLERANCE_WATCH:.0f}pp underweight",
                               annotation_position="right")
             _rb_fig.update_layout(
                 title="Weight Drift vs Target (pp = percentage points)",
@@ -26717,87 +26722,41 @@ elif page == "🥧 Portfolio Overview":
             )
             st.plotly_chart(_rb_fig, width="stretch")
             st.caption(
-                f"🔴 Red = overweight >{TOLERANCE_WATCH:.0f}pp (trim)  ·  "
-                f"🟡 Amber = overweight {TOLERANCE_OK:.0f}–{TOLERANCE_WATCH:.0f}pp (watch)  ·  "
+                f"🔴 Red = overweight >{TOLERANCE_WATCH:.0f}pp  ·  "
+                f"🟡 Amber = overweight {TOLERANCE_OK:.0f}–{TOLERANCE_WATCH:.0f}pp (drifting)  ·  "
                 f"🔵 Blue = underweight >{TOLERANCE_OK:.0f}pp (drift; adds are Grow Today's call)  ·  "
                 f"⬛ Gray = within ±{TOLERANCE_OK:.0f}pp tolerance"
             )
 
-        # Trim recommendations
-        if _rb_plan["trims"] or _rb_plan["deferred_trims"]:
-            st.markdown("#### ✂️ Trim Actions (Overweight)")
-            # EW C4: names today's Act Today sells are sized there, not here.
-            if _rb_plan["deferred_trims"]:
-                st.info("  \n".join(
-                    ["🏠 Today's Act Today call already sells these names, so no trim is sized for them here today; a row comes back if it is still over target after that sell:"]
-                    + [f"• {_dt['ticker']}: {_dt['current_pct']:.1f}% vs target "
-                       f"{_dt['target_pct']:.1f}% ({_dt['drift_pp']:+.1f}pp)"
-                       for _dt in _rb_plan["deferred_trims"]]
-                ))
-            # R7 C5 (BrokerLineStandingSurfaces): Robinhood's dated count beside a trim size
-            # (the verdict Home published; None = not checked = no line, never an all-clear).
-            _rb_bq_map = broker_qty_check.standing_map(
-                _get_or_offline(st.session_state, "_broker_drift_cache"),
-                st.session_state.get("_broker_drift_epoch"), _coord_epoch())
-            for _tr in _rb_plan["trims"]:
-                _tr_pri  = _tr["priority"]
-                _tr_icon = "🔴" if _tr_pri == "HIGH" else "🟡"
-                _tr_bclr = "#ff4444" if _tr_pri == "HIGH" else "#ffbb33"
-                _tr_exp  = _tr["expanded"]
-
-                with st.expander(
-                    f"{_tr_icon} **{_tr['ticker']}** — trim {_tr['drift_pp']:+.1f}pp  "
-                    + (f"| sell ~{_tr['shares_delta']:,} share{'' if _tr['shares_delta'] == 1 else 's'} "
-                       f"≈ {_m_dol(_tr['drift_val'])}"
-                       if _tr["shares_delta"] >= 1 else
-                       f"| ≈{_m_dol(_tr['drift_val'])} drift "
-                       + ("(under one share)" if _tr["price"] > 0 else "(price unavailable)"))
-                    # DeferSizeBlind: a row an Act Today sell only partly covers (or of
-                    # unknown size) carries the same header tag as the other pages.
-                    + (act_sell_mention.card_tag(_tr["ticker"], {_tr["ticker"]})
-                       if _tr.get("act_partial") else ""),
-                    expanded=_tr_exp,
-                ):
-                    if isinstance(_tr.get("act_cover_note"), str) and _tr.get("act_cover_note"):
-                        st.info(_tr["act_cover_note"])
-                    _tr_m = st.columns(4)
-                    _tr_m[0].metric("Current Weight",  f"{_tr['current_pct']:.1f}%")
-                    _tr_m[1].metric("Target Weight",   f"{_tr['target_pct']:.1f}%")
-                    _tr_m[2].metric("Drift",           f"{_tr['drift_pp']:+.1f}pp",
-                                    delta_color="inverse")
-                    _tr_m[3].metric("$ to Trim",       _m_dol(_tr['drift_val']))
-
+        # Overweight rows: today's decision from 🏠 Act Today (A4 C3a-iii), never a size.
+        if _rb_plan["overweight"]:
+            st.markdown("#### ⚖️ Today's decision: names over target, above the "
+                        f"{SINGLE_NAME_TRIM_TRIGGER:.0f}% trigger or sold by 🏠 Act Today")
+            for _ow in _rb_plan["overweight"]:
+                _ow_lbl = _ow["icon"] + " **" + str(_ow["ticker"]) + "** — " + _ow["drift_label"]
+                with st.expander(_ow_lbl, expanded=_ow["expanded"]):
+                    _ow_m = st.columns(3)
+                    _ow_m[0].metric("Current Weight", f"{_ow['current_pct']:.1f}%")
+                    _ow_m[1].metric("Target Weight",  f"{_ow['target_pct']:.1f}%")
+                    _ow_m[2].metric("Drift",          f"{_ow['drift_pp']:+.1f}pp",
+                                    delta_color="off")
+                    st.caption(_ow["rationale"])
                     st.markdown(
-                        f"<div style='padding:10px 14px;background:#1a1a1a;"
-                        f"border-radius:6px;border-left:4px solid {_tr_bclr};margin:8px 0'>"
-                        f"<span style='color:#eee'>{_tr['rationale']}</span>"
-                        f"</div>",
+                        "<div style='padding:10px 14px;background:#0d2137;"
+                        "border-radius:6px;border-left:4px solid #4a9eff;margin:6px 0'>"
+                        "<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
+                        "letter-spacing:0.09em;text-transform:uppercase'>Today's decision</span><br>"
+                        f'<span style="color:#eee;font-size:0.9em">{_safe_html(_ow["decision"]["text"])}</span>'
+                        "</div>",
                         unsafe_allow_html=True,
                     )
-                    st.markdown(
-                        f"<div style='padding:10px 14px;background:#0d2137;"
-                        f"border-radius:6px;border-left:4px solid #4a9eff;margin:6px 0'>"
-                        f"<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
-                        f"letter-spacing:0.09em;text-transform:uppercase'>Recommended Action</span><br>"
-                        f"<span style='color:#eee;font-size:0.9em'>{_tr['action_detail']}</span>"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
-                    # R7 C5: the size above is the journal's share count; say when Robinhood's
-                    # last snapshot differs (the size is unchanged). No formatter: this page
-                    # prints shares unmasked.
-                    try:
-                        _tr_bq_line = broker_qty_check.standing_line(
-                            _rb_bq_map, _tr["ticker"], trim_shares=_tr.get("shares_delta"))
-                    except Exception:   # a raising line must never drop the row
-                        _tr_bq_line = None
-                    if _tr_bq_line:
-                        st.caption(_tr_bq_line)
-                    _tr_earn = _tr.get("earnings_note")
-                    if isinstance(_tr_earn, str) and _tr_earn:
-                        st.caption(_tr_earn)
-                    with st.expander("Why this matters"):
-                        st.markdown(_tr['institutional_lens'])
+                    if _ow["decision"]["hold_line"]:
+                        st.caption(_ow["decision"]["hold_line"])
+            # One refresh button per page run (the same Act Today read feeds every row).
+            if _rb_plan["refresh"]:
+                if st.button("🔄 Refresh from Home", key="_rb_unread_refresh"):
+                    st.session_state["_pending_page"] = "🏠 Home"
+                    st.rerun()
 
         # Daily Brief reduce-call suppression — show before the Risk Advisor
         # conflict banner, since a Brief-driven call is more specific and
@@ -26954,17 +26913,14 @@ elif page == "🥧 Portfolio Overview":
                         f"</div>",
                         unsafe_allow_html=True,
                     )
-                    with st.expander("Why this matters"):
-                        st.markdown(_ad['institutional_lens'])
 
         # In-tolerance positions
         if _rb_plan["ok"]:
             with st.expander(f"✅ {len(_rb_plan['ok'])} position(s) within tolerance", expanded=False):
                 st.caption(", ".join(_rb_plan["ok"]) + " — no rebalancing needed.")
 
-        if not (_rb_plan["trims"] or _rb_plan["adds"] or _rb_plan["grow_paused_adds"]
-                or _rb_plan["reduce_blocked_adds"] or _rb_plan["risk_blocked_adds"]
-                or _rb_plan["deferred_trims"]):
+        if not (_rb_plan["overweight"] or _rb_plan["adds"] or _rb_plan["grow_paused_adds"]
+                or _rb_plan["reduce_blocked_adds"] or _rb_plan["risk_blocked_adds"]):
             st.success(
                 "✅ All positions are within tolerance of their target weights. "
                 "No rebalancing needed."
@@ -50983,7 +50939,7 @@ The footer line beneath the cards states **risk, not capital** — "if every sto
 
 **One name above 18% of your book (since 2026-12-22).** A held name above 18% of your book is trimmed back to 15% on 🏠 Act Today outside earnings week, whatever its gain or score; inside earnings week the earnings rule sizes it. The trim is sized from what you hold now, so a sale you already logged today counts and only the rest is shown; when the excess over 15% is less than one share at today's price the card says *"No trim today"*. If the name already has a larger sale on Act Today (a low-score trim, a profit-lock trim, a macro pre-event trim), that sale stands and this one reads *"covered by today's Act Today trim of X"*; if Act Today reduces the name on a deterioration trim or a Sell, that card sells the larger of the two sizes, so it stays one sale. While the name is at or above 15%, 📈 Grow Today adds nothing to it. The 🔧 Tune-up and 🔗 Risk Analysis single-name card no longer sizes a sale of its own: it states today's decision — the Act Today sale it relays, or why there is no trim today (at or under 18%, under one share, or inside earnings week under the earnings line). If it can't check, it says *"No single-name decision today"* and why.
 
-**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one; 📡 Signals states Act Today's decision on the name and sizes none. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The ⚖️ Rebalancer doesn't add a second sell on a name Act Today already sells when that sell is at least as big as its own; it says so in a line instead. When Act Today's sell is smaller (or its size can't be compared), it keeps its own trim and adds a line: do the Act Today sale first; its trim is re-sized after it, not a second sale on top. The 🔧 Tune-up and 🔗 Risk Analysis single-name card sizes no sale of its own: it relays Act Today's sale or says why there is no trim today. The 🔧 Tune-up beta card sells nothing (see 🔧 Portfolio Tune-up above); the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
+**Earnings week (a holding reports within 7 days):** one rule sizes the trim, and the Brief and 🔔 Catalyst Watch show the same earnings-week number when the Brief sizes one; 📡 Signals states Act Today's decision on the name and sizes none. Whenever 🏠 Act Today sells that name (its own earnings-week trim, or another sell such as a low-score trim to 8%, which wins when larger), 📡 Signals and 🔔 Catalyst Watch tag the card "🏠 Act Today sell" and tell you to follow that call first (they never quote its size; on a day Act Today sells a name, Signals' green all-clear becomes a blue note naming it). Above the earnings-week line (equal weight plus 5 points, between 12% and 22%, so 17.5% with 8 holdings) the trim is to about 10%. With 7 or fewer holdings that line is above 18%, so a name between 18% and the line still gets the usual trim to 15%: earnings week never sizes looser than the week before. Under the line nothing is sized for the report, and the Brief says so. The ⚖️ Rebalancer sizes no sale of its own: each overweight row states today's decision from 🏠 Act Today (the sale it makes, or why there is no trim today). The 🔧 Tune-up and 🔗 Risk Analysis single-name card sizes no sale of its own: it relays Act Today's sale or says why there is no trim today. The 🔧 Tune-up beta card sells nothing (see 🔧 Portfolio Tune-up above); the Sharpe card goes only when every name it lists is being exited. A risk-off de-risk card never counts as covering another trim: the other card is re-sized from your new book after the risk-off sale. All of this needs 🏠 Home's Act Today from today for your current book; otherwise each page says it couldn't check.
 
 **Position badges:** 🌱 Settling (recently opened — given room before routine nudges), 📈 Winning (meaningful unrealised gain), ⚠️ At Risk (close to its stop), ⛔ Exit (a stop card on a name Act Today already says to sell). A name gets one Act Today card: when an Act Today Sell or deterioration trim on a holding sells less than one of its Review trims (earnings week, a low score, a profit-lock) or, for a Sell, than the deterioration trim's 25% floor, the Act card carries the larger size as an "At minimum, …" line and says what it also covers; and when two Review trims would hit the same holding (earnings week, a low score, a profit-lock, a pre-event macro trim), the one that sells the most shares stays in Act Today, and the others move to Monitoring reading "covered by today's Act Today trim of X; no separate trade" (the Act card says what it also covers); an early-deterioration 👁️ Watch on that holding reads the same, keeping its Why and Trigger for the shares you keep. A raise-stop card shows only when the new stop is at least 1% of price above your current one. A **↔ Steady vs yesterday** chip means the signal is unchanged from yesterday — continuity, not a fresh call.
 
@@ -51471,7 +51427,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🧵 Thesis** — read-only consolidation of five features per ticker: your saved **Thesis** (what you believed at entry), **F-1 Review** (AI verdict: Intact / Weakening / Broken), **Thesis Red Team** (erosion score + counter-evidence), **Multi-Agent Debate** (Bull/Bear/Judge verdict), **Analyst Coverage** (saved research + consensus), and **Pre-Mortem** (your stated risk case + breached triggers). Every evidence line carries a **provenance tag** (📊 fact / 🧮 derived / 🏦 analyst opinion / 🤖 AI inference / 🖊 your words) so you always know what kind of claim you're looking at. Missing data is disclosed honestly (e.g. "No debate on record," "Erosion not computed today") rather than silently omitted. A **tension banner** surfaces when the engine composite, F-1 verdict, analyst consensus, and debate verdict genuinely disagree with each other — awareness only, never a gate. **"What changed since last review"** now shows a real diff comparing your two most recent evidence snapshots, reporting material composite moves, erosion shifts, analyst price-target cuts, newly-saved research, market-regime changes, and F-1 verdict changes; when insufficient history exists or no change crossed a threshold, it discloses that honestly instead. Awareness only; never gates or recommends.
 - **🌐 Macro** — two tabs. **📈 Market and sector trend** (opens first, and works before 🏠 Home has loaded your book) labels the S&P 500, the Nasdaq and each sector fund **Rising**, **Weakening**, **Falling** or **Steady** from the closes up to the last completed trading day (the caption names that close; the index tiles elsewhere are live, this is not). A sector fund is Weakening when it is below its 50-day average or its 4-week return trails the S&P 500's by more than 3 points, and Falling when both hold for 3 trading days in a row; Rising means above a 50-day average that is itself rising, with neither Weakening sign. The S&P 500 and Nasdaq use their 200-day average in place of the S&P comparison, so they can't read Rising while below it, and say "correction" or "bear market" when 10% or 20% below their 52-week closing high. A summary line names the Falling and Rising sectors with your share in each, then two tables give the 4-week return, the gap to the S&P 500, how long it has been above or below its 50-day average, the drop from the high, the label, your weight (from Home's last build) and the 1-week / 3-month / 6-month returns. The labels describe what has happened, never a forecast, and change no pick, size or stop. 🧭 Market-Risk Posture reads SPY with dividends included, so near the 200-day line the S&P row here can read "below" for a few days while Posture is still clear; when they differ, this page is the more cautious one. **📡 Macro signals** (after Home has loaded your book; loads by itself, kept up to 30 minutes): the ETF-proxy regime read (rates from TLT, volatility from VIX, market from SPY over 3 months), the **Sector Rotation Playbook: what usually leads in this regime** (a fixed map of what tends to do well or badly in that kind of market, not a read of current prices), and how your holdings line up with it (tailwind / neutral / headwind; that is the map, not each sector's trend). Under the Playbook heading a chart, **Playbook vs what actually happened**, plots each sector fund's 4-week gap to the S&P 500 against the map's side (right = **Usually favoured**, left = **Usually lags**), with dot colour = the trend label and dot size = your weight (your share of your holdings' value in that fund's sector(s), at 🏠 Home's last build); the **Usually favoured** / **Usually lags** cards below list the same sectors with their trend chip. A card and its dot get an amber **⚠ trend disagrees** marker only when a favoured sector is Falling or a lagging sector is Rising (Weakening and Steady are never flagged, and nothing is flagged when the trend couldn't be read); the map is unchanged and the marker changes no pick, size or stop.
 - **📊 Predictive Analytics** — your personal edge map: does a higher composite score actually deliver more alpha *for you*? Six live lenses — Score Calibration, Discretion Value, Signal Breakdown, Sector Alpha, Sentiment Alignment, and Entry Timing — plus a synthesis panel ("What This Means For You") that turns the data into short **watch / caution observations** about your own history, never size-up/skip instructions (the live gates own entry and sizing). **Scope, stated on a line under the title:** only gated BUY calls (New Position / Add to Winner / Watchlist Enter Now) scored under the *current* composite weights; awareness-only Buy Candidate rows, rows scored under older weights (or with no recorded weights version), and ETFs are excluded and counted. **Every count is distinct tickers**, each at its first surfacing (your acted row if you bought it) — a name the scanner re-surfaced for 20 days counts once, not 20 times. The **personal threshold** on Score Calibration is the lowest composite floor where every band at or above it with enough tickers beat SPY *both* on average *and* in at least half of its tickers; thinner bands above it are listed as "not counted". Outcomes run from the call to today's price, and acted outcomes are marked from your fill to today, as if still held — not realized P&L. Entry Timing asks a narrower question: does momentum running far ahead of the composite score at the moment a pick fires predict a rough first few days? Its Day+1 / Day+5 / Day+20 are fixed horizons (1, 5 and 20 trading days after the call). Opt-in (click "Analyze") since it fetches forward prices per pick. Awareness only; never gates. **Read the coverage line at the top before trusting any figure on this page.** It states how many matured recommendations could actually be scored and — for those that could not — exactly why, one reason at a time: sold positions (excluded by design, since realized P&L spans a holding period no single market window can benchmark), recommendations with no current price, ones with no entry price logged, and ones the SPY benchmark couldn't cover. The missing-price bucket is the one worth watching: a failed price lookup tends to happen on delisted, acquired or renamed tickers, so those exclusions are **not random** and the names are listed so you can see them. If more matured recommendations were dropped than scored, an amber note says so — every average on the page describes only the ones that could be scored.
-- **🥧 Portfolio Overview** — allocation breakdown, P&L attribution, a **🧭 Sector Gaps** pointer (sectors you're underweight/unheld that could genuinely diversify this book, linking to the full Diversification Advisor), and Analytics (relative strength, sector rotation, rankings, and a **Portfolio vs. S&P 500** real-sector benchmark tilt — uses each holding's actual market sector, not this app's thematic groupings) for your current holdings.
+- **🥧 Portfolio Overview** — allocation breakdown, P&L attribution, a **⚖️ Rebalancing** tab (drift against equal or custom target weights; it sizes no sale and no buy: each overweight row states today's decision from 🏠 Act Today, and adds are Grow Today's call), a **🧭 Sector Gaps** pointer (sectors you're underweight/unheld that could genuinely diversify this book, linking to the full Diversification Advisor), and Analytics (relative strength, sector rotation, rankings, and a **Portfolio vs. S&P 500** real-sector benchmark tilt — uses each holding's actual market sector, not this app's thematic groupings) for your current holdings.
 - **🏆 Health** — construction health score (A–F) across five dimensions (concentration, sector balance, diversification, beta/fragility, signal integrity), plus Portfolio Dynamics: interactive scatter, tenure cohorts, engine alignment donut, and Sleeping Capital / Working Hardest efficiency panels with a Weekly/Monthly/Yearly period toggle. Awareness only — never gates.
 - **🎯 My Edge** — six retrospective-only tabs, no recommendations or gates: **📐 Benchmark Mirror** (money-weighted return vs. a shadow SPY/QQQ portfolio using your real cash flows), **🔬 Workflow ROI**, **📅 Decision Quality**, **🧬 Behavioral Fingerprint** (sample-gated Buy-side and Exit Signal Response patterns), **🪞 Investor Mirror** (conviction alignment, disposition-effect checks, Sizing Alpha, and Premature-Exit Cost), and **🧭 Self vs Engine** (Buy-side and Sell-side alpha comparing your own calls to the engine's). Answers "am I beating passive," "does prep pay off," "am I improving" — never scores anything that feeds a recommendation elsewhere. The Benchmark Mirror's figures are live (current prices); the close-based answer to "am I ahead of SPY" is on 🧾 Summary.
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the app's decision about today's beta sale (🏠 Act Today's risk-off trim) and the names 📈 Grow Today holds adds to, with no trade size of its own. The banner under the dashboard metrics states each flagged card's decision (and names any metric that couldn't be measured, never a green check), and the Sharpe, volatility, drawdown and tail-risk cards state theirs the same way as the Tune-up lane does.

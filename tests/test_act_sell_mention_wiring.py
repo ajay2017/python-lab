@@ -26,6 +26,7 @@ from stock_analyzer import act_today_view as atv
 from stock_analyzer import coord_freshness as cf
 from stock_analyzer import held_trim_owner as hto
 from stock_analyzer import rebalancer as reb
+from stock_analyzer import single_name_decision as snd
 from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT
 from stock_analyzer.util import get_or_offline
 from tests._ast_cache import shared_tree, source_segment
@@ -205,7 +206,7 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert "None if _vs_cover is None else" in keys
     cdef_at = src.index("def _verified_act_today_sell_cover():")
     ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 6        # def + the key-set helper + Risk Analysis (sector Hard Cap, B1 C6; the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + Rebalancer + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down)
+    assert len(ccalls) == 5        # def + the key-set helper + Risk Analysis (sector Hard Cap, B1 C6; the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down); the ⚖️ Rebalancer reads `_verified_act_today_read` itself since A4 C3a-iii
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")
@@ -230,7 +231,11 @@ def test_the_four_surfaces_call_the_shared_helper():
     # verified read (`_ra_read` -> `_ra_cover`), not its own `_verified_act_today_sell_cover()` call
     assert "_ra_read = _verified_act_today_read()" in src
     assert "_sn_sell = " not in src
-    assert "_rb_sells = _verified_act_today_sell_cover()" in src
+    # A4 C3a-iii: the ⚖️ Rebalancer relays Act Today over its own verified read (its rows state
+    # `single_name_decision` decisions; a stale read is said per row)
+    assert "_rb_read = _verified_act_today_read()" in src
+    assert "_rb_sells = act_sell_cover.view_sell_cover(_rb_view)" in src
+    assert "_rb_sells = _verified_act_today_sell_cover()" not in src
 
 
 def _signals_tab_segment() -> str:
@@ -322,9 +327,9 @@ def test_every_expander_label_that_takes_a_tag_is_a_card_header():
     tagged = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
               and isinstance(n.func, ast.Attribute) and n.func.attr == "expander"
               and n.args and "act_sell_mention.card_tag(" in ast.unparse(n.args[0])]
-    # Signals action cards + Catalyst playbook cards + (DeferSizeBlind) the Rebalancer's
-    # partly-covered trim rows
-    assert len(tagged) == 3
+    # Signals action cards + Catalyst playbook cards (the Rebalancer's partly-covered trim
+    # rows went with A4 C3a-iii: its rows state a decision, not a size)
+    assert len(tagged) == 2
 
 
 def test_no_act_sell_mention_text_is_rendered_through_unsafe_allow_html():
@@ -400,7 +405,7 @@ def _two_trims():
     ]
 
 
-def test_a_day_old_memo_defers_no_rebalancer_trim_and_the_shared_caption_shows():
+def test_a_day_old_memo_relays_no_rebalancer_decision():
     # a sized sale (500 shares) that covers AAA's 80-share row, on a book whose view really sells AAA
     act = [{"kind": "deterioration_trim", "ticker": "AAA", "trim_shares": 500}]
     s_ok = _session(act=act)
@@ -408,18 +413,23 @@ def test_a_day_old_memo_defers_no_rebalancer_trim_and_the_shared_caption_shows()
         [{"Ticker": "AAA", "Gap to Stop (%)": 10.0, "Stop": 45.0}])
     s_old = _session(act=act, built=_TODAY - timedelta(days=1))
     s_old["_port_df_enriched"] = s_ok["_port_df_enriched"]
+    book = pd.DataFrame([{"Ticker": "AAA", "Weight (%)": 18.0, "Shares": 180},
+                         {"Ticker": "BBB", "Weight (%)": 16.0, "Shares": 160}])
     fresh_sells = _helper(s_ok).__globals__["_cover_helper"]()
     assert set(fresh_sells) == {"AAA"}
     plan_fresh = reb.build_rebalance_plan(pd.DataFrame(_two_trims()), 100_000.0,
-                                          act_sell_cover=fresh_sells)
-    assert [d["ticker"] for d in plan_fresh["deferred_trims"]] == ["AAA"]
+                                          act_sell_cover=fresh_sells, port_df=book)
+    # A4 C3a-iii: AAA relays the sale, BBB states no trim; neither row sizes one
+    states = {r["ticker"]: r["decision"]["state"] for r in plan_fresh["overweight"]}
+    assert states == {"AAA": snd.STATE_ACT_SELLS, "BBB": snd.STATE_NONE}
 
     old_sells = _helper(s_old).__globals__["_cover_helper"]()
     assert old_sells is None
     plan_old = reb.build_rebalance_plan(pd.DataFrame(_two_trims()), 100_000.0,
-                                        act_sell_cover=old_sells)
-    assert plan_old["deferred_trims"] == [] and plan_old["deferred_trims_count"] == 0
-    assert [t["ticker"] for t in plan_old["trims"]] == ["AAA", "BBB"]
+                                        act_sell_cover=old_sells, port_df=book)
+    # a day-old memo: no row claims a sale or "no trim"; each says the check couldn't run
+    assert [(r["ticker"], r["decision"]["state"]) for r in plan_old["overweight"]] == [
+        ("AAA", snd.STATE_UNCHECKED), ("BBB", snd.STATE_UNCHECKED)]
     assert "built on an earlier day" in asm.unverified_caption("rebalancer")
 
 

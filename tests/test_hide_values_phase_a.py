@@ -140,7 +140,9 @@ _MONEY_SITES = [
     ("Risk Analysis VaR", '"≈ " + _m_dol(_var_dollar) + " / day"'),
     ("Risk Analysis stress", '_st_df["Est. P&L ($)"] = "••••••"'),
     ("Risk Analysis compare", '_cmp_df["Post Value ($)"] = "••••••"'),
-    ("Portfolio Overview Rebalancer", '_tr_m[3].metric("$ to Trim",       _m_dol(_tr[\'drift_val\']))'),
+    # A4 C3a-iii: the Rebalancer's overweight rows print no money (no $ to Trim); the underweight
+    # row's drift dollars stay masked.
+    ("Portfolio Overview Rebalancer", '_ad_m[3].metric("$ Below Target",  _m_dol(_ad[\'drift_val\']))'),
     ("Portfolio Overview Rebalancer hover", '"$ Drift: ••••<br>"'),
     ("Portfolio Overview Tax", "_m_dol(_tax['tax_today'])"),
     ("Portfolio Overview Tax table", '_tx_df[_tx_mc] = "••••••"'),

@@ -23,6 +23,7 @@ from stock_analyzer import act_sell_mention as asm
 from stock_analyzer import coord_freshness as cf
 from stock_analyzer import held_trim_owner as hto
 from stock_analyzer import rebalancer as reb
+from stock_analyzer import single_name_decision as snd
 from stock_analyzer import trim_sizing as ts
 from stock_analyzer.constants import SINGLE_NAME_CEILING
 from stock_analyzer.daily_briefing import _portfolio_tuneup
@@ -379,14 +380,14 @@ def test_defect_end_to_end_a_one_share_macro_trim_does_not_hide_the_ceiling_trim
         inp["shares"], 300)
     assert (line["state"], line["tier"]) == ("partial", "info")
 
-    # ⚖️ Rebalancer: the row stays in trims, counts in the totals, carries the note
+    # ⚖️ Rebalancer (A4 C3a-iii): the row sizes nothing; it relays Act Today's sale of the name
     rows = [_drift_row("AAA", "TRIM", 20.0, 15_000.0, price=50.0, current=30.0, target=10.0)]
-    plan = reb.build_rebalance_plan(pd.DataFrame(rows), 100_000.0, act_sell_cover=asc.view_sell_cover(view))
-    assert plan["deferred_trims"] == [] and [t["ticker"] for t in plan["trims"]] == ["AAA"]
-    assert plan["trims"][0]["shares_delta"] == 300 and plan["trims"][0]["act_partial"] is True
-    assert plan["trims"][0]["act_cover_note"] == asc.cover_note("partial", "AAA", "row")
-    assert plan["trim_pct"] == 15.0 and plan["trim_action_needed"] is True
-    assert plan["act_partial_count"] == 1 and plan["total_trim_value"] == 15_000.0
+    plan = reb.build_rebalance_plan(pd.DataFrame(rows), 100_000.0,
+                                    act_sell_cover=asc.view_sell_cover(view),
+                                    port_df=_thirty_percent_book())
+    (row,) = plan["overweight"]
+    assert row["ticker"] == "AAA" and row["decision"]["state"] == snd.STATE_ACT_SELLS
+    assert "shares_delta" not in row and "trims" not in plan
 
 
 def test_a_covering_sale_still_defers_all_three_surfaces():
@@ -401,9 +402,10 @@ def test_a_covering_sale_still_defers_all_three_surfaces():
     assert hto.risk_analysis_single_name_line(
         "AAA", cover, {}, 30.0, 8, 600, 300)["state"] == "brief_owns"
     rows = [_drift_row("AAA", "TRIM", 20.0, 15_000.0, price=50.0, current=30.0, target=10.0)]
-    plan = reb.build_rebalance_plan(pd.DataFrame(rows), 100_000.0, act_sell_cover=cover)
-    assert [d["ticker"] for d in plan["deferred_trims"]] == ["AAA"] and plan["trims"] == []
-    assert plan["act_partial_count"] == 0 and plan["trim_pct"] == 0.0
+    plan = reb.build_rebalance_plan(pd.DataFrame(rows), 100_000.0, act_sell_cover=cover,
+                                    port_df=_thirty_percent_book())
+    (row,) = plan["overweight"]
+    assert row["decision"]["state"] == snd.STATE_ACT_SELLS      # C3a-iii: relayed, never sized
 
 
 def test_a_recovered_breach_restores_the_card_with_no_note():
@@ -423,8 +425,11 @@ def test_a_none_cover_never_defers_on_any_surface():
     assert len(out) == 1 and deferred == {}
     assert hto.risk_analysis_single_name_line("AAA", None, {}, 30.0, 8, 600, 0)["state"] == "unverified"
     rows = [_drift_row("AAA", "TRIM", 20.0, 15_000.0, price=50.0, current=30.0, target=10.0)]
-    plan = reb.build_rebalance_plan(pd.DataFrame(rows), 100_000.0, act_sell_cover=None)
-    assert plan["deferred_trims"] == [] and len(plan["trims"]) == 1 and plan["act_partial_count"] == 0
+    plan = reb.build_rebalance_plan(pd.DataFrame(rows), 100_000.0, act_sell_cover=None,
+                                    port_df=_thirty_percent_book())
+    (row,) = plan["overweight"]
+    # C3a-iii: an unchecked Act Today read is "no decision" on the row, never "no trim"
+    assert (row["decision"]["state"], row["decision"]["reason"]) == (snd.STATE_UNCHECKED, "view")
     # a weekend visit with an earlier-day Brief: the verified gate returns None, nothing deferred
     assert asm.verified_sell_cover(**_vkw(_live_view(_macro_one_share_trim()),
                                           built_date="2026-11-20", today=date(2026, 11, 21))) is None
@@ -542,7 +547,7 @@ def test_app_py_does_not_decide_the_cover_state():
 def test_the_new_tuneup_note_is_escaped_html_and_the_other_lines_are_plain_text():
     src = _app()
     assert "_safe_html(_tu['act_cover_note'])" in src
-    assert 'st.info(_tr["act_cover_note"])' in src
+    assert 'st.info(_tr["act_cover_note"])' not in src     # C3a-iii: the Rebalancer has no cover note
 
 
 def test_risk_advisor_card_is_the_only_producer_of_the_card_size():
