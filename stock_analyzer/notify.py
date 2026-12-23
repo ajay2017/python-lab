@@ -20,7 +20,7 @@ from stock_analyzer.constants import (
     NET_CAPITAL_POSITION_CAP_PCT,
     SINGLE_NAME_CEILING,
 )
-from stock_analyzer import broker_frame, budget_room, hold_reasons, leverage_limits
+from stock_analyzer import broker_frame, budget_room, grow_rr_note, hold_reasons, leverage_limits
 from stock_analyzer import morning_email
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
@@ -184,6 +184,16 @@ def _wash_note_html(wash_notes: "dict[str, str] | None", ticker) -> str:
         return ""
     from stock_analyzer.util import safe_html as _sh
     return f'<div style="color:#fbbf24;font-size:12px;margin-top:4px">{_sh(text)}</div>'
+
+
+def _rr_line_html(item) -> str:
+    """Home's Grow Today entry R:R line (grow_rr_note.card_note: the same function and text)
+    for an email pick card; "" when the R:R meets the bar (EmailRrBelowBarUnflagged, B4 C1)."""
+    note = grow_rr_note.card_note(item.get("entry_rr") if isinstance(item, dict) else None)
+    if not isinstance(note, dict) or not isinstance(note.get("text"), str):
+        return ""
+    return ('<div style="color:#a8a29e;font-size:12px;margin-top:4px">'
+            + _html.escape(note["text"]) + "</div>")
 
 
 def _sizing_cap_note(sz: dict, budget: "dict | None" = None, is_pick: bool = True) -> str:
@@ -1284,7 +1294,7 @@ def render_daily_action_email(
       {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-bottom:3px">→ {act_str}</div>' if act_str else ''}
       {f'<div style="color:#fbbf24;font-size:12px;margin-bottom:4px">⚠️ {guard}</div>' if guard else ''}
       {f'<div style="color:#a8a29e;font-size:12px">{thesis}</div>' if thesis else ''}
-      {_cap_note}{_wash_note_html(wash_notes, _tp.get("ticker"))}
+      {_cap_note}{_rr_line_html(_tp)}{_wash_note_html(wash_notes, _tp.get("ticker"))}
     </div>"""
 
     # ── Section 2a: the scan's reach + where the movers are decided (B2-lite C2) ──
@@ -1526,7 +1536,7 @@ def render_intraday_entry_email(
           <div style="color:#fbbf24;font-size:12px;margin-top:3px">
             ⚠️ Price moves fast — verify live before acting.
           </div>
-          {_cap_note}{_wash_note_html(wash_notes, e.get("ticker"))}
+          {_cap_note}{_rr_line_html(e)}{_wash_note_html(wash_notes, e.get("ticker"))}
         </div>""")
 
     spy_line = ""

@@ -28,7 +28,7 @@ SIZING = {"entry_lo": 100.0, "entry_hi": 105.0, "shares": 10, "total_cost": 1020
           "stop": 95.0, "port_pct": 2.0}
 PICK = {"ticker": "AAA", "composite_score": 75.0, "score": 80.0, "sector": "Tech",
         "conviction": "High", "day_change": 4.5, "thesis": "Strong momentum",
-        "sizing": SIZING}
+        "sizing": SIZING, "entry_rr": {"state": "ok", "rr": 2.5}}   # B4 C1: clears the bar
 OTHER = dict(PICK, ticker="CCC", composite_score=70.0, sector="Energy")
 EXITS = [{"ticker": "ZZZ", "signal_type": "EXIT", "pnl_pct": -3.2, "dd_from_peak_pct": 12.0},
          {"ticker": "YYY", "signal_type": "TRIM"}]

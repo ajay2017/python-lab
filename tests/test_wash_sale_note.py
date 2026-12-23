@@ -467,6 +467,7 @@ _SIZING = {"entry_lo": 99.0, "entry_hi": 101.0, "shares": 10, "total_cost": 1000
 _PICK = {"ticker": "AAA", "composite_score": 75.0, "score": 80.0, "price": 100.0,
          "sector": "Tech", "conviction": "High", "day_change": 1.0, "thesis": "t",
          "composite_label": "Buy", "asset_type": "stock", "sizing": _SIZING,
+         "entry_rr": {"state": "ok", "rr": 2.5},      # B4 C1: clears the bar, no R:R line
          "xref": {"verdict": "go", "verdict_reconciled": {"verdict": "go"}}}
 _OTHER = dict(_PICK, ticker="CCC", composite_score=70.0)
 _ENTRY = {"ticker": "WLB", "score": 70.0, "price": 100.0, "rr": 2.5, "stop": 94.0,
