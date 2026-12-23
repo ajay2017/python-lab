@@ -18,7 +18,10 @@ the owner reads what the stop check in 🔴 Act Today is using, not a disclaimer
       rows   the "approx" names (`young_holding_stop.split_stop_rows`) on a partial basis,
              with an ok episode, not a buy-day result, and at least one cause; each carries
              ticker, stop (composed with the manual stop), is_manual, kind, causes,
-             floor_date, carry_date, last_session, reason, gap_days, gap_sessions_left.
+             floor_date, carry_date, last_session, reason, gap_days, gap_sessions_left,
+             no_trail (the result's trailing component is None, whatever the kind) and
+             history_covered (the frame reached back the warm-up; a missing value counts
+             as True).
              kind: "held" (the saved full-history stop applied / not binding and the shown
              stop is at or above it), "carried" (the carried stop applied), "notrail" (a gap
              row with no trailing part), "short" (anything else), in that precedence;
@@ -161,12 +164,17 @@ def _row(ticker: str, res: dict, ms: dict, as_of: date) -> dict | None:
     gap_days = tuple(sorted({g for g in (_d(x) for x in _seq(res.get("gap_days")))
                              if g is not None}))
     left = _yhs._count(res.get("gap_sessions_left"))
+    comps = res.get("components")
+    # no trailing part = the result's trailing component is None (independent of `kind`:
+    # a carried or held row can have none); a missing coverage value counts as covered
+    no_trail = isinstance(comps, dict) and comps.get("trailing") is None
     return {"ticker": ticker, "stop": stop, "is_manual": bool(is_manual), "kind": kind,
             "auto": None if auto is None else round(auto, 2),
             "causes": frozenset(causes), "floor_date": _d(floor.get("row_as_of")),
             "carry_date": _d(carry.get("set_on")), "last_session": _d(res.get("last_session")),
             "reason": _reason_text(floor) if kind in (KIND_CARRIED, KIND_SHORT) else "",
-            "gap_days": gap_days, "gap_sessions_left": left}
+            "gap_days": gap_days, "gap_sessions_left": left, "no_trail": bool(no_trail),
+            "history_covered": res.get("history_covered") is not False}
 
 
 def split(held_stops, manual_stops, as_of) -> dict:
@@ -253,36 +261,81 @@ def _parts(view: dict) -> dict:
     n = len(rows)
     holdings = f"{n} holding{_s(n)}"
     behind = [r["ticker"] for r in rows if CAUSE_BEHIND in r["causes"]]
-    gap = [r["ticker"] for r in rows if CAUSE_GAP in r["causes"]]
+    grows = [r for r in rows if CAUSE_GAP in r["causes"]]
+    gap = [r["ticker"] for r in grows]
+    # ONE criterion for "no trailing part": the result's trailing component is None
+    gtrail = [r for r in grows if not r["no_trail"]]
+    gnone = [r for r in grows if r["no_trail"]]
     gdays = _seq(view.get("gap_days"))
     plural = len(gdays) > 1
     m_label = _day_label(view["missing"]) if view.get("missing") is not None else "the last session"
-    lefts = [r["gap_sessions_left"] for r in rows
-             if CAUSE_GAP in r["causes"] and r["gap_sessions_left"] is not None]
-    k = max(lefts) if lefts else None
     that = "those days" if plural else "that day"
+    # a trailing part's start is promised only when every no-trailing row's frame reaches back
+    # the warm-up (a young listing waits on its own 60-bar warm-up, which the gap does not end)
+    none_covered = bool(gnone) and all(r["history_covered"] for r in gnone)
+    # "its entry level or a profit-lock level" only when no no-trailing row is held by a saved
+    # or carried stop (its bullet / the held line say what it is)
+    entry_ok = all(r["kind"] not in (KIND_HELD, KIND_CARRIED) for r in gnone)
+
+    def _k(rs):
+        lefts = [r["gap_sessions_left"] for r in rs if r["gap_sessions_left"] is not None]
+        return max(lefts) if lefts else None
+
+    k = _k(gtrail if gtrail else gnone)
+    gtxt = _days(gdays) if gdays else "A trading day"
+    nn, nt = len(gnone), len(gtrail)
+    none_line = (f"{gtxt} missing in: {_list(r['ticker'] for r in gnone)}; "
+                 f"{'these have' if nn > 1 else 'it has'} no trailing part"
+                 + (f": {'each is' if nn > 1 else 'it is'} its entry level or a profit-lock "
+                    "level." if entry_ok else "."))
+    trail_line = (f"{gtxt} missing in: {_list(r['ticker'] for r in gtrail)}; "
+                  + (f"the trailing part of each of these stays at its level from before {that}."
+                     if nt > 1 else
+                     f"its trailing part stays at its level from before {that}."))
     mix = bool(behind) and bool(gap)
+    nb = len(behind)
     causes: list[str] = []
+    gap_only_all_none = False
     if mix:
         head = f"Stops today for {holdings}: Yahoo's daily price history is incomplete."
-        causes.append(f"No daily bar for {m_label} in: {_list(behind)}; their stops are "
-                      "built without it.")
-        causes.append(f"{_days(gdays) if gdays else 'A trading day'} missing in: {_list(gap)}; "
-                      f"the trailing part of each of these stays at its level from before "
-                      f"{that}.")
+        causes.append(f"No daily bar for {m_label} in: {_list(behind)}; "
+                      f"{'their stops are' if nb > 1 else 'its stop is'} built without it.")
+        causes += ([trail_line] if gtrail else []) + ([none_line] if gnone else [])
     elif behind:
         head = (f"Stops today for {holdings}: Yahoo's price history has no daily bar for "
-                f"{m_label}, so these stops are built without it.")
+                f"{m_label}, so {'these stops are' if nb > 1 else 'this stop is'} built "
+                "without it.")
     else:
         what = (f"is missing {_days(gdays)} ({'trading days' if plural else 'a trading day'})"
                 if gdays else "has a missing trading day")
-        head = (f"Stops today for {holdings}: Yahoo's price history {what}, so the "
-                f"trailing part of these stops stays at its level from before {that}.")
+        if gtrail and gnone:
+            # both kinds of gap row: name the groups, one line each
+            head = f"Stops today for {holdings}: Yahoo's price history {what}."
+            causes += [trail_line, none_line]
+            mix = True        # renderers: head, the group lines, then the stop check
+        elif gnone:
+            gap_only_all_none = True
+            more = f" or within {k} more session{_s(k)}" if k is not None else ""
+            promise = (f"a trailing part starts once the price history has {that}{more}"
+                       if none_covered else "")
+            body = (f"{'these stops have' if nn > 1 else 'this stop has'} no trailing part"
+                    + (f": {'each is' if nn > 1 else 'it is'} its entry level or a "
+                       "profit-lock level" if entry_ok else "")
+                    + (f", and {promise}" if promise else "") + ".")
+            head = f"Stops today for {holdings}: Yahoo's price history {what}, so {body}"
+        else:
+            head = (f"Stops today for {holdings}: Yahoo's price history {what}, so the "
+                    f"trailing part of {'these stops stays' if nt > 1 else 'this stop stays'}"
+                    f" at its level from before {that}.")
     gap_sentence = ""
-    if gap:
+    # (the all-no-trailing gap-only head already says it; a no-trailing group promises a
+    # start only when every one of its rows is covered)
+    if gap and not gap_only_all_none and (gtrail or none_covered):
         tail = f" or within {k} more session{_s(k)}" if k is not None else ""
-        gap_sentence = ("A profit-lock level earned on a later close still applies, and the "
-                        f"trailing part resumes once the price history has {that}{tail}.")
+        verb = "resumes" if gtrail else "starts"
+        who = f"For {_list(r['ticker'] for r in gtrail)}, a" if (gtrail and gnone) else "A"
+        gap_sentence = (f"{who} profit-lock level earned on a later close still applies, and the "
+                        f"trailing part {verb} once the price history has {that}{tail}.")
     held = [r for r in rows if r["kind"] == KIND_HELD]
     floor_dates = {r["floor_date"] for r in held}
     held_head, newest = "", None
@@ -317,9 +370,11 @@ def _parts(view: dict) -> dict:
             more = (f" or within {r['gap_sessions_left']} more "
                     f"session{_s(r['gap_sessions_left'])}"
                     if r["gap_sessions_left"] is not None else "")
-            body = (f"no trailing part today (the price history is missing {gtext}); it gets "
-                    f"one once the history has {'those days' if len(gd) > 1 else 'that day'}"
-                    f"{more}.")
+            # a young listing's trailing part waits on its warm-up, which the gap doesn't end
+            gets = (f"; it gets one once the history has "
+                    f"{'those days' if len(gd) > 1 else 'that day'}{more}"
+                    if r["history_covered"] else "")
+            body = f"no trailing part today (the price history is missing {gtext}){gets}."
         elif CAUSE_BEHIND in r["causes"]:
             lst = _day_label(r["last_session"]) if r["last_session"] else "an earlier day"
             body = (f"built from the price history up to {lst} only; the saved full-history "

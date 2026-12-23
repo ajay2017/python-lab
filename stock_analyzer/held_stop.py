@@ -308,7 +308,8 @@ def _tier(gain_pct: float, ratchet_levels) -> tuple[float, str] | None:
 def _result(stop, basis, binding, reason, since=None, last_session=None,
             hw_close=None, hw_session=None, components=None, ratchet_label=None,
             atr_last=None, last_close=None, bind_session=None, bind_close=None,
-            history_gaps=None, gap_held=False, gap_sessions_left=None, gap_days=()):
+            history_gaps=None, gap_held=False, gap_sessions_left=None, gap_days=(),
+            history_covered=None):
     return {
         "stop": stop, "basis": basis, "binding": binding, "reason": reason,
         "since": since, "last_session": last_session,
@@ -335,6 +336,10 @@ def _result(stop, basis, binding, reason, since=None, last_session=None,
         # Additive (YahooCloseLagNoFallback C2): the live gap days `gap_held` is held at
         # (the dates `_gap_note` names); () when not held. Home's per-name stop line names them.
         "gap_days": tuple(gap_days),
+        # Additive (HistoryHoleOtherReaders leg 1): whether the frame reaches back
+        # `warmup_bars` bars before the entry (the ATR is seeded; a younger listing is not);
+        # None on the unavailable / prior-session-for-a-bad-episode results.
+        "history_covered": history_covered,
     }
 
 
@@ -356,9 +361,22 @@ def _live_gaps(index, gaps, n: int) -> tuple[tuple[date, ...], int | None]:
     return tuple(live), int(n) - after_latest + 1
 
 
-def _gap_note(live: tuple[date, ...], left: int) -> str:
+def _gap_note(live: tuple[date, ...], left: int, *, no_trail: bool = False,
+              covered: bool = True) -> str:
     many = len(live) > 1
     days = ", ".join(g.isoformat() for g in live)
+    if no_trail:
+        # one criterion with behind_stop_line: the result's trailing component is None
+        head = (f"the price history is missing {days} ({'trading days' if many else 'a trading day'}), "
+                f"so this stop is the entry level or a profit-lock level earned on a later "
+                f"close, with no trailing part")
+        if not covered:
+            # a young listing's trailing part waits on its own warm-up, which the gap does
+            # not end: promise no start
+            return head
+        return (f"{head}; a trailing part starts once the price history has "
+                f"{'those days' if many else 'that day'} or after {left} more "
+                f"session{'s' if left != 1 else ''}")
     return (f"the price history is missing {days} ({'trading days' if many else 'a trading day'}), "
             f"so the trailing part of this stop stays at its level from before "
             f"{'those days' if many else 'that day'}; it trails again once the price history has "
@@ -464,6 +482,20 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
         partial_notes.append("entry anchor dropped: not enough history before entry")
     elif pe >= len(bars):
         partial_notes.append("entry anchor dropped: entry session not in history")
+    elif bars.index[pe] != E and E.date() in gaps:
+        # HoleEntrySessionDropped (owner 2026-12-23): E is a session the history is MISSING,
+        # with bars on both sides. The seed bar pe-1 sits BEFORE the gap (exact), and the
+        # missing session's own range is unknown, so the fill is checked against the prior
+        # close alone (`fill_in_band`'s "no bar for that session" rule).
+        fill_adj = fb / ratio
+        if fill_in_band(fill_adj, None, None, float(bars["Close"].iloc[pe - 1]),
+                        fill_tol_pct):
+            entry = fill_adj - initial_mult * float(atr.iloc[pe - 1])
+            entry_bar = (bars.index[pe - 1].date(), float(close.iloc[pe - 1]))
+        else:
+            notes.append(f"entry anchor dropped: the price history is missing your entry "
+                         f"day {E.date()} and your fill is more than {fill_tol_pct:g}% from "
+                         f"the prior close")
     elif bars.index[pe] != E:  # bars exist on both sides of E: not a session
         partial_notes.append(
             f"entry anchor dropped: entry date {E.date()} is not a trading session")
@@ -521,7 +553,8 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                        hw_session=hw_session, components=comps,
                        atr_last=float(atr_all.iloc[-1]),
                        last_close=float(close_all.iloc[-1]), history_gaps=gaps,
-                       gap_held=bool(live), gap_sessions_left=left, gap_days=live)
+                       gap_held=bool(live), gap_sessions_left=left, gap_days=live,
+                       history_covered=bool(covered))
     best = max(avail.values())
     binding = next(k for k in ("ratchet", "trailing", "entry")
                    if avail.get(k) == best)
@@ -542,7 +575,9 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
     if gap_held:
         if basis == "full":
             basis = "partial"
-        reason = "; ".join(x for x in (reason, _gap_note(live, left)) if x)
+        reason = "; ".join(x for x in (reason, _gap_note(live, left,
+                                                         no_trail=trailing is None,
+                                                         covered=covered)) if x)
 
     bind = {"ratchet": (hw_session, hw_close), "trailing": trail_bar,
             "entry": entry_bar}[binding] or (None, None)
@@ -552,7 +587,7 @@ def compute_held_stop(df: pd.DataFrame, episode: dict, avg_cost: float,
                    atr_last=float(atr.iloc[-1]), last_close=float(close_all.iloc[-1]),
                    bind_session=bind[0], bind_close=bind[1], history_gaps=gaps,
                    gap_held=gap_held, gap_sessions_left=left if gap_held else None,
-                   gap_days=live if gap_held else ())
+                   gap_days=live if gap_held else (), history_covered=bool(covered))
 
 
 # ── manual override ──────────────────────────────────────────────────────────

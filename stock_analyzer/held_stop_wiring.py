@@ -255,6 +255,9 @@ def _wrap(ticker: str, res: dict, note: str, avg_cost: float, *, fell_back: bool
         "gap_held": bool(res.get("gap_held")),
         "gap_sessions_left": res.get("gap_sessions_left"),
         "gap_days": _gap_days(res),
+        # additive (HistoryHoleOtherReaders leg 1): whether the frame reached back
+        # `warmup_bars` before the entry (None when the builder did not say)
+        "history_covered": res.get("history_covered"),
         # additive: completed bars seen / needed, set only on a too-few-bars
         # "unavailable" result (None otherwise)
         "bars": res.get("bars"),
