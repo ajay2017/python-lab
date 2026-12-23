@@ -1,6 +1,8 @@
 # TuneupSellNotDecided: Tune-up never sells (lane A step A4)
 
-**Status:** 2026-12-22 (late night): **C3a-i SHIPPED** (`547348c8`, F-368; Opus FIX-FIRST then SHIP; lane B's FixedPct C2 push carried it). The single-name card now states a decision; 📡 Signals (C3a-ii, next) and ⚖️ Rebalancer (C3a-iii) still size their own sale. New M row ConcTrimSkippedUnderDemotedBreach.
+**Status:** 2026-12-22 (night): **C3a-ii SHIPPED** (`0690b3d2`, F-369; Opus FIX-FIRST (3) then SHIP): 📡 Signals relays Act Today's decision and sizes no sale; next C3a-iii (⚖️ Rebalancer). New rows PlaybookCeilingTrimOutsideAct (M), SingleNameWatchCloseGap, SignalsChecklistNudges, BetaHeldBesideOtherSale (L).
+
+2026-12-22 (late night): **C3a-i SHIPPED** (`547348c8`, F-368; Opus FIX-FIRST then SHIP; lane B's FixedPct C2 push carried it). The single-name card now states a decision; 📡 Signals (C3a-ii, next) and ⚖️ Rebalancer (C3a-iii) still size their own sale. New M row ConcTrimSkippedUnderDemotedBreach.
 
 Earlier, 2026-12-22 (night): **C3b SHIPPED** (`b21a4af8` C3b-1 Opus SHIP + confirming SHIP; `bc3cb4fa` C3b-2 Opus FIX-FIRST then SHIP; F-366). A held add above 18% now lands in Grow Today's card bucket, so it writes no G-04 ledger row: read the ~2027-01-15 gate-ledger look with that in mind. Next: C3a-i (Tune-up / Risk Analysis), C3a-ii (Signals; SellSignalEitherOr ships with or after it), C3a-iii (Rebalancer).
 
