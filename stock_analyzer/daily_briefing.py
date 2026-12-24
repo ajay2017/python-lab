@@ -207,8 +207,9 @@ def _ledger_composite(composites, ticker):
 #   7 = BuyWindowSplit 1a (2026-12-03): a budget-cut size under BUDGET_PARTIAL_MIN_FRACTION of its F-255 size is no size, and its room passes to the next candidate, so a stored rec_shares can be None where v6 stored a sliver and a later name can be larger.
 #   8 = LeverageLimits B-core (2026-12-23): sizes also fit the leverage room (`LEVERAGE_LIMIT_X` x the budget's net-capital basis - gross), so a stored rec_shares can be smaller or None where v7 sized it.
 #   9 = LeverageLimits C5 (2026-12-24): a broker cash row whose own SnapTrade refresh stamp is more than SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS before its save ages from the stamp, lowers a journal basis by the BUYs since it and raises the broker leverage gross by those Robinhood's positions are short of; a broker row with no stamp withholds every size.
+#  10 = LeverageLimits C4 (2026-12-24): drawdown tier.
 # Bump this whenever the formula changes; do NOT reuse a number.
-SIZING_FORMULA_VERSION = 9
+SIZING_FORMULA_VERSION = 10
 
 
 def _position_size_for_render(

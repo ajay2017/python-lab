@@ -178,7 +178,11 @@ def _summary_block():
 def test_app_has_no_giveback_call_left():
     assert "leverage_giveback." not in APP_SRC
     assert "disclosure_lines(" not in APP_SRC
-    assert "LEVERAGE_GIVEBACK_" not in APP_SRC
+    # LeverageLimits C4b: the Leverage tooltip is built from the live drawdown-tier constants
+    # (LEVERAGE_GIVEBACK_DRAWDOWN_PCT / _LOOKBACK_DAYS are gate inputs now), so only the two
+    # retired state-machine constants must stay out of app.py.
+    assert "LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS" not in APP_SRC
+    assert "LEVERAGE_GIVEBACK_CONFIRM_DAYS" not in APP_SRC
 
 
 def _decision_calls(tree):

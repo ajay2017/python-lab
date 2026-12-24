@@ -190,11 +190,14 @@ LEVERAGE_LIMIT_X = 2.25  # GATE (LeverageLimits buy leg B; owner 2026-12-21 Q1, 
 # LEVERAGE_LIMIT_X x basis - gross (daily_budget.allocate). Sizes only: never a sell, a stop or a call.
 # Sell leg C's trigger (owner intent 2.5x) must sit at or above it. Replaces the retired 3.0x stopgap.
 LEVERAGE_LIMIT_DRAWDOWN_X = 1.75  # GATE (LeverageLimits C4 drawdown tier; owner 2026-12-21 Q4,
-# docs/plans/leverage-limits-b.md). The new-buy leverage limit, all day, when the previous completed
-# session's account record is at or below LEVERAGE_GIVEBACK_DRAWDOWN_PCT under its flow-adjusted high
-# over the last LEVERAGE_GIVEBACK_LOOKBACK_DAYS sessions, or when that drawdown can't be read (Q5).
+# docs/plans/leverage-limits-b.md). The new-buy leverage limit, all day, when the drawdown read's
+# as-of account record (the previous completed session's, or up to LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS
+# earlier) is at or below LEVERAGE_GIVEBACK_DRAWDOWN_PCT under its flow-adjusted high over the last
+# LEVERAGE_GIVEBACK_LOOKBACK_DAYS sessions, or when that drawdown can't be read (Q5), or when fewer than
+# LEVERAGE_TIER_MIN_USABLE_ROWS records can be used.
 # Must stay below LEVERAGE_LIMIT_X (test-pinned). Sizes only: never a sell, a stop or a call.
 LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS = 1  # GATE input (owner 2026-12-24, LeverageLimits C4 Q2). When the previous completed session's account record can't be used (no record, left out because a trade was logged after it, no equity figure, or cash not read after that day's close), the drawdown read uses the latest usable record up to this many sessions earlier and names its date. A record that couldn't be checked against the trade journal never falls back (lower tier).
+LEVERAGE_TIER_MIN_USABLE_ROWS = 10  # GATE input (owner 2026-12-24, LeverageLimits C4 review item 1; planner N = 10). The drawdown read needs at least this many usable account records (the as-of record included) in its LEVERAGE_GIVEBACK_LOOKBACK_DAYS-session window, which ends at the as-of record actually used. Fewer is unread, so the lower tier applies. Must stay between 2 and LEVERAGE_GIVEBACK_LOOKBACK_DAYS (test-pinned).
 BROKER_FRAME_PAIR_MAX_MINUTES = 10  # Owner decision 2026-11-14 (U3,
 # docs/plans/net-capital-broker-frame.md). The broker position snapshot and the
 # account-cash record are treated as ONE broker sync only when their stamps are within

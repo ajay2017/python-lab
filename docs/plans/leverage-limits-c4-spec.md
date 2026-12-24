@@ -707,3 +707,29 @@ Notes on SQL B:
 **A6. Named, not fixed (lead logs it in the register):** a masked or refused row that is the window's high is dropped from the peak search, so the peak can read low (fails open). Bounded by the 21-session window sitting inside the repair lookback.
 
 **A7. Docs:** §3.8 (architecture constants rows), docs/review-policy.md and the plan Status are done by the LEAD, not the implementer.
+
+## 12. C4b AMENDMENTS (lead, 2026-12-24 ~15:00 ET, after the C4a Opus review and the owner's answer). THESE OVERRIDE §4-§5 WHERE THEY DIFFER.
+
+**B1. Minimum coverage (C4a review non-blocking item 1; planner N = 10; owner 2026-12-24 "set it to 10").**
+- New constant in `constants.py`, after `LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS`: `LEVERAGE_TIER_MIN_USABLE_ROWS = 10`, a GATE input. The drawdown read needs at least this many usable account records (the as-of record included) in its `LEVERAGE_GIVEBACK_LOOKBACK_DAYS`-session window, which ends at the as-of record actually used. Fewer is unread, so the lower tier applies. It must stay between 2 and `LEVERAGE_GIVEBACK_LOOKBACK_DAYS` (test-pinned).
+- In `equity_drawdown._read`, right after the `usable` list is built and before the `eq <= 0` check: when `len(usable) < LEVERAGE_TIER_MIN_USABLE_ROWS`, return an unread result with why = `f"only {n} of the last {lb} session records can be used (at least {N} are needed)"`, as_of = as_of0, and `rows_used` = n. The text stays plain: no `$`, no markdown.
+- "Usable" means the same as in `_classify`. Masked, unchecked, unsettled, no-equity and absent rows, and rows outside the window, never count.
+- Tests:
+  - N-1 usable rows gives unread, and `apply` gives 1.75×; N rows gives measured.
+  - When only the as-of row is usable, the read is unread.
+  - After a fallback, the window ends at the as-of record used.
+  - Masked, unsettled, absent and out-of-window rows don't count.
+  - Pin: `2 <= LEVERAGE_TIER_MIN_USABLE_ROWS <= LEVERAGE_GIVEBACK_LOOKBACK_DAYS`.
+  - The tier_clause unread wording carries the coverage reason.
+- Existing C4a tests whose fixtures have fewer than N rows get padded fixtures, using a shared helper that fills the window with flat usable rows. Do not monkeypatch the constant away, except in a test that is explicitly about something else and says so in a comment.
+
+**B2. Review to-dos carried into C4b.**
+- `constants.py` `LEVERAGE_LIMIT_DRAWDOWN_X` comment: "the previous completed session's account record" becomes "the drawdown read's as-of account record (the previous completed session's, or up to LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS earlier)". Also add "or fewer than LEVERAGE_TIER_MIN_USABLE_ROWS records can be used".
+- app.py Leverage tooltip (~:1271): after "At or above {LEVERAGE_LIMIT_X}×", add the tier in the same f-string, built from constants. The text reads "(…× while the account is …% or more below its …-session high, or when that can't be read)", followed by "no new buy is sized". Import any missing constants into app.py's existing `from stock_analyzer.constants import (` block (~:206).
+- `period_attribution.leverage_tiles` days_help (~:1047): add one sentence: "Every day is counted against the {lim}× limit, including days the drawdown tier lowered it to {LEVERAGE_LIMIT_DRAWDOWN_X}×." Build it from constants through `leverage_limits.limit_text`.
+- The User Guide text (§4.1 hunks 4 and 5) says **21** sessions (`LEVERAGE_GIVEBACK_LOOKBACK_DAYS`), not 63.
+  - Hunk 4 also names the as-of fallback: "if that session's record can't be used yet, the one before it, and the line names the date".
+  - Hunk 4 also names the coverage rule: "fewer than 10 of the last 21 session records usable" is an unread case.
+  - Use `<date>` = 2026-12-24. Keep the paragraph's existing style (literal values, as its 2.25× sentences are), transcribed from constants.
+
+**B3. Not in C4b:** the §6 docs (requirements G-38, F-380, coordination-caches, user-manual, live-checks, shipped-log, plan Status, CLAUDE.md queue) are the lead's later docs commit. The architecture constants row for `LEVERAGE_TIER_MIN_USABLE_ROWS`, and the edit to the `LEVERAGE_GIVEBACK_LOOKBACK_DAYS` row that mentions it, ride C4b (lead), because the constants-doc gate requires it.

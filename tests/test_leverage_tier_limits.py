@@ -3,7 +3,7 @@
 2026-12-24 amendments). The tier is DORMANT in production until C4b wires `leverage_ctx`:
 `tier_ctx=None` is the normal limit and leaves every size byte-identical."""
 import ast
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -14,6 +14,7 @@ from stock_analyzer import effective_capital as ec
 from stock_analyzer import equity_drawdown as ED
 from stock_analyzer import leverage_limits as LL
 from stock_analyzer.market_time import ET
+from tests._drawdown_rows import flat_run, pad_before
 
 pytestmark = pytest.mark.fast
 
@@ -46,6 +47,7 @@ def test_owner_values_and_their_order():
     assert C.LEVERAGE_GIVEBACK_DRAWDOWN_PCT == -10.0
     assert C.LEVERAGE_GIVEBACK_LOOKBACK_DAYS == 21          # owner 2026-12-24 Q1 = B (was 63)
     assert C.LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS == 1      # owner 2026-12-24 Q2
+    assert C.LEVERAGE_TIER_MIN_USABLE_ROWS == 10            # owner 2026-12-24 (review item 1)
     assert C.LEVERAGE_LIMIT_DRAWDOWN_X < C.LEVERAGE_LIMIT_X
 
 
@@ -111,14 +113,14 @@ def _tier_for(rows):
 
 
 def test_exactly_at_the_line_is_in_the_tier_and_a_cent_above_is_not():
-    at = _tier_for([_row("2026-12-10", 1000.0), _row("2026-12-23", 900.0)])
+    at = _tier_for(pad_before([_row("2026-12-10", 1000.0), _row("2026-12-23", 900.0)]))
     assert at["tier"] == "drawdown" and at["limit_x"] == DRAWDOWN and not at["unread"]
-    above = _tier_for([_row("2026-12-10", 1000.0), _row("2026-12-23", 900.01)])
+    above = _tier_for(pad_before([_row("2026-12-10", 1000.0), _row("2026-12-23", 900.01)]))
     assert above["tier"] == "normal" and above["limit_x"] == NORMAL
 
 
 def test_a_missing_previous_session_row_is_the_lower_tier_with_unread_set():
-    t = _tier_for([_row("2026-12-10", 1000.0)])
+    t = _tier_for(pad_before([_row("2026-12-10", 1000.0)]))
     assert t["tier"] == "drawdown" and t["unread"] is True
     assert t["reasons"] == ["there is no account record for the Wed Dec 23 close"]
 
@@ -126,7 +128,7 @@ def test_a_missing_previous_session_row_is_the_lower_tier_with_unread_set():
 # ── Plan test 9: every unread input gives the lower tier, never the normal one ─
 
 def _frame(**kw):
-    return pd.DataFrame([_row("2026-12-10", 1000.0), _row("2026-12-23", 1000.0, **kw)])
+    return pd.DataFrame(pad_before([_row("2026-12-10", 1000.0), _row("2026-12-23", 1000.0, **kw)]))
 
 
 class _Boom:
@@ -139,16 +141,19 @@ def _prov(d, eq, **kw):
 
 
 def _cases():
-    clean = pd.DataFrame([_row("2026-12-10", 1000.0), _row("2026-12-23", 1000.0)])
-    only = lambda r: pd.DataFrame([r])     # noqa: E731 - the prior session has no record either
+    clean = pd.DataFrame(pad_before([_row("2026-12-10", 1000.0), _row("2026-12-23", 1000.0)]))
+    # The as-of row is the only thing wrong in each "only" case: the window is padded with flat
+    # usable records that end on 12-21, so the prior session (12-22) has none and no fallback
+    # rescues the bad as-of row, and coverage is never what makes the read unread.
+    only = lambda r: pd.DataFrame(flat_run(date(2026, 12, 21), 10, 1000.0) + [r])   # noqa: E731
     empty_trades = pd.DataFrame(columns=["id", "traded_at"])
     late = pd.DataFrame([{"id": 6, "ticker": "AAA", "action": "BUY", "shares": 10.0,
                           "price": 10.0, "traded_at": "2026-12-23T19:00:00Z"}])
     return {
         "acct None": (None, [], empty_trades, NOW),
-        "trades None": (pd.DataFrame([_prov("2026-12-23", 1000.0)]), [], None, NOW),
+        "trades None": (pd.DataFrame(pad_before([_prov("2026-12-23", 1000.0)])), [], None, NOW),
         "flows None": (clean, None, empty_trades, NOW),
-        "missing as-of row": (pd.DataFrame([_row("2026-12-10", 1000.0)]), [], empty_trades, NOW),
+        "missing as-of row": (pd.DataFrame(pad_before([_row("2026-12-10", 1000.0)])), [], empty_trades, NOW),
         "masked as-of row": (only(_prov("2026-12-23", 1000.0)), [], late, NOW),
         "NaN equity": (only(_row("2026-12-23", float("nan"))), [], empty_trades, NOW),
         "cash read 15:59 ET": (only(_row("2026-12-23", 1000.0, cash="2026-12-23T20:59:00Z")),

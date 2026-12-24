@@ -17,7 +17,8 @@ passes `performance_review.valid_account_snapshot_row` (cash read on the row's E
 `ALERT_EOD_HOUR_ET`). The as-of session is the last NYSE session strictly before today ET, all day
 (the `market_trend.as_of_session` rule). When that record can't be used the read falls back up to
 `LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS` earlier sessions (and names the date it used); a record
-that couldn't be checked against the journal never falls back. Anything unreadable is an
+that couldn't be checked against the journal never falls back. Fewer than
+`LEVERAGE_TIER_MIN_USABLE_ROWS` usable records in the window is unread. Anything unreadable is an
 "unread" result, which `leverage_limits.limit_for` decides as the lower tier.
 """
 
@@ -30,6 +31,7 @@ from stock_analyzer import account_row_trust
 from stock_analyzer.constants import (
     LEVERAGE_GIVEBACK_LOOKBACK_DAYS,
     LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS,
+    LEVERAGE_TIER_MIN_USABLE_ROWS,
 )
 from stock_analyzer.market_time import ET
 from stock_analyzer.performance_review import prior_trading_day, valid_account_snapshot_row
@@ -297,6 +299,15 @@ def _read(snapshots_df, flows, now_et, excluded, lb) -> dict:
         row, kind, _text = _classify(d, by_date, excluded_reason)
         if kind == "usable":
             usable.append((d, _num(row.get("net_equity"))))
+
+    if len(usable) < LEVERAGE_TIER_MIN_USABLE_ROWS:
+        # Too few usable records to call a high: the lower tier applies (a thin window would
+        # read the as-of record against itself, or against a peak that isn't the real one).
+        out = _unread(
+            f"only {len(usable)} of the last {lb} session records can be used "
+            f"(at least {LEVERAGE_TIER_MIN_USABLE_ROWS} are needed)", as_of0, lb)
+        out["rows_used"] = len(usable)
+        return out
 
     events = _parsed_flow_events(flows)
     if any(eq <= 0 for _d, eq in usable):

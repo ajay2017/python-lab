@@ -76,7 +76,9 @@ from stock_analyzer.sold_today import _et_trade_dates
 # SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS before its save ages from the stamp, lowers a journal basis by
 # the BUYs since it and raises the broker leverage gross by those Robinhood's positions are short of;
 # a broker row with no stamp withholds every size.
-BUDGET_SIZING_VERSION = 9
+# Version 10 (LeverageLimits C4): the leverage room uses LEVERAGE_LIMIT_DRAWDOWN_X in the drawdown tier;
+# a stored rec_shares can be smaller or None where v9 sized it.
+BUDGET_SIZING_VERSION = 10
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"

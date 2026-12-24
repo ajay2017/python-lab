@@ -355,9 +355,9 @@ def test_w5_balance_unavailable_still_saves_nothing(monkeypatch, capsys):
 
 
 # =================================================================== W6 versions
-def test_w6_the_sizing_version_is_9_in_both_places():
-    assert db_.BUDGET_SIZING_VERSION == 9
-    assert daily_briefing.SIZING_FORMULA_VERSION == 9
+def test_w6_the_sizing_version_is_10_in_both_places():
+    assert db_.BUDGET_SIZING_VERSION == 10
+    assert daily_briefing.SIZING_FORMULA_VERSION == 10
     assert re.search(r"^#\s+9 = ", inspect.getsource(daily_briefing), re.M)
 
 

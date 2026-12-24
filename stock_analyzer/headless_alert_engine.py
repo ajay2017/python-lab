@@ -100,6 +100,7 @@ from stock_analyzer.constants import (
 from stock_analyzer import budget_room as _budget_room
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import effective_capital as _effective_capital
+from stock_analyzer import equity_drawdown as _equity_drawdown   # LeverageLimits C4: the drawdown tier's read
 from stock_analyzer import cash_as_of as _cash_as_of   # LeverageLimits C5-2b: the cash row's own stamp feeds the budget
 from stock_analyzer.entry_eligibility import (
     classify_tone, resolve_tone_state, watchlist_run_ctx, watchlist_ticker_ctx,
@@ -1418,6 +1419,7 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         ctx.get("holdings_df"), _price_map, datetime.now(_ET),
         trades_df=ctx.get("trades_df"),
         cash_check=_cash_as_of.decide(_f255_acct),
+        leverage_ctx=_leverage_tier_ctx(ctx, datetime.now(_ET)),
     )
     _f255_net_cap, _f255_basis = _f255_eff["net"], _f255_eff["state"]
 
@@ -1684,6 +1686,28 @@ def _prior_trading_day(d: date) -> date:
             return cur
         cur -= timedelta(days=1)
     return cur
+
+
+def _leverage_tier_ctx(ctx, now) -> dict:
+    """LeverageLimits C4: the drawdown-tier input from STRICT reads (None = couldn't read ->
+    the lower tier). Memoised on ctx["leverage_ctx"], so the scan lane's morning picks and
+    Watchlist block share one read; masked against the strict journal only when
+    ctx["trades_read"] (else every provenance row is unchecked -> the lower tier)."""
+    if isinstance(ctx, dict) and isinstance(ctx.get("leverage_ctx"), dict):
+        return ctx["leverage_ctx"]
+    try:
+        snaps = db.load_account_daily_snapshots()
+    except Exception:
+        snaps = None
+    try:
+        flows = db.load_account_flows_for_dedup_check()
+    except Exception:
+        flows = None
+    trades = ctx.get("trades_df") if isinstance(ctx, dict) and ctx.get("trades_read") else None
+    out = _equity_drawdown.tier_ctx(snaps, flows, trades, now_et=now)
+    if isinstance(ctx, dict):
+        ctx["leverage_ctx"] = out
+    return out
 
 
 def _live_entry_context(today: date, port_df) -> dict:
@@ -2387,6 +2411,7 @@ def compute_watchlist_entries(
             _wl_pv, _wl_acct, _wl_j_net, _wl_j_state, _wl_bsnap, holdings_df,
             _wl_prices, datetime.now(_ET), trades_df=ctx.get("trades_df"),
             cash_check=_cash_as_of.decide(_wl_acct),   # inert: only net / state are read here
+            leverage_ctx=_leverage_tier_ctx(ctx, datetime.now(_ET)),   # memoised: no extra read
         )
         _wl_net_cap, _wl_basis = _wl_eff["net"], _wl_eff["state"]
         for _e in new_entries:

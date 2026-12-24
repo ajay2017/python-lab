@@ -57,6 +57,7 @@ from stock_analyzer.capital_vs_margin import (
     split_window_tickers,
     window_income_events,
 )
+from stock_analyzer.constants import LEVERAGE_LIMIT_DRAWDOWN_X
 from stock_analyzer.market_time import ET
 from stock_analyzer.performance_review import (
     is_trading_day,
@@ -1045,7 +1046,9 @@ def leverage_tiles(lev) -> dict:
            "days_label": f"Closes at or above your {lim}× buy limit",
            "days_help": (f"Each recorded day's settled close (gross book ÷ net equity), counted at or "
                          f"above the {lim}× buy limit. The limit took effect on 2026-12-23, so earlier "
-                         f"closes are counted against today's limit for comparison only. It does not "
+                         f"closes are counted against today's limit for comparison only. Every day is "
+                         f"counted against the {lim}× limit, including days the drawdown tier lowered "
+                         f"it to {leverage_limits.limit_text(LEVERAGE_LIMIT_DRAWDOWN_X)}×. It does not "
                          f"say that day's buys were held: the limit holds buys on the daily budget's "
                          f"own basis during the day.")}
     if lev.get("status") != "ok":
