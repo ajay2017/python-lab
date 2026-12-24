@@ -1356,7 +1356,7 @@ def test_research_block_reads_the_decision_not_the_raw_act_today_cards():
                    "_decision_view_inputs("):
         assert needle in blk, needle
     helper = _view_inputs_helper()
-    for needle in ("buy_decision.plan_kind(", "_verified_act_today_sells()",
+    for needle in ("buy_decision.plan_kind(", "_verified_act_today_read()",
                    "act_sell_mention.analysis_plan_note("):
         assert needle in helper, needle
 

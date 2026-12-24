@@ -39,9 +39,12 @@ from stock_analyzer import leverage_limits as _leverage_limits
 from stock_analyzer import journal_read
 from stock_analyzer import sector_fit
 from stock_analyzer import sizing_path as _sizing_path
+from stock_analyzer import stale_withhold
 from stock_analyzer.data import curate_news_items
 from stock_analyzer.pillar_availability import verdict_basis
 from stock_analyzer.util import finite_or_none, get_or_offline
+
+_NO_STATE = object()  # a book with no "book_state" key reads HEAD (the key is optional)
 
 
 def basis_label(bundle) -> tuple:
@@ -89,11 +92,27 @@ def held_add_for(ticker, book, *, today, now_et, epoch) -> dict:
     "add" / "paused" / "not_called" / "unknown"), read from ``book`` (app.py
     ``_buy_book_inputs()``: its ``grow`` and ``memo``) the way ``decide`` reads it. Moved out of
     ``decide`` unchanged (batch 1b C1b) so the 🥧 Position Drill-Down's Add button reads the very
-    same verdict. Raises on a malformed ``book``: callers wrap it (``decide`` does)."""
+    same verdict. Raises on a malformed ``book``: callers wrap it (``decide`` does).
+
+    A6 C7 (HeldAddVerdictNoSigLeg): ``book["book_state"]`` is the dict
+    ``stale_withhold.book_state`` returns (app.py ``_current_book_state``). Absent = HEAD. A
+    CHANGED / UNREAD book reads "unknown" (the memo epoch is not a holdings signature, so an
+    add read before a no-epoch holdings change must not size); CURRENT = HEAD; anything else
+    (OFFLINE, None, a non-dict) is HEAD with no memo epoch, which the verdict reads "unknown"."""
     memo = book["memo"]
+    bs = book.get("book_state", _NO_STATE)
+    brief_epoch = get_or_offline(memo, "epoch")
+    if bs is not _NO_STATE:
+        state = bs.get("state") if isinstance(bs, dict) else None
+        if state in (stale_withhold.CHANGED, stale_withhold.UNREAD):
+            return {"state": "unknown",
+                    "reason": stale_withhold.text(state, noun="add", surface=None),
+                    "gate_id": None, "item": None}
+        if state != stale_withhold.CURRENT:
+            brief_epoch = None
     return _sizing_path.held_add_verdict(
         ticker, book["grow"], brief_date=get_or_offline(memo, "date"),
-        today=today, brief_epoch=get_or_offline(memo, "epoch"),
+        today=today, brief_epoch=brief_epoch,
         epoch=epoch,
         # HomeBundleAddAge: an "add" older than Home's usable read
         # (the memo's market context carries the build time) is "unknown".
@@ -271,7 +290,8 @@ def hold_add_box(held_add, show_add, *, built_at, ps=None, size_text=None,
 _HELD_SELL_UNKNOWN = "No sell decision — today's Act Today sell check couldn't run."
 
 
-def held_sell_line(ticker, sells, held_stop, *, price=None, gap_missing=False) -> dict:
+def held_sell_line(ticker, sells, held_stop, *, price=None, gap_missing=False,
+                   unread_text=None) -> dict:
     """``{"state": "sold" | "breached" | "not_sold" | "unknown", "line": str | None}``: the sell call a
     HELD Sell / Strong Sell name's Trade Plan shows, RELAYED from the published Act Today
     decision (``sells`` = app.py ``_verified_act_today_sells()``: a set of tickers, or None
@@ -282,8 +302,10 @@ def held_sell_line(ticker, sells, held_stop, *, price=None, gap_missing=False) -
     not_sold  checked, the name is not sold -> "No sell today — Act Today doesn't sell T;
               the held stop $X is the exit." (the stop clause only when ``held_stop`` is a
               positive number).
-    unknown   ``sells`` None -> "No sell decision — ... couldn't run."
-    breached  not sold (or unverified) but the held stop is breached NOW (``price`` /
+    unknown   ``sells`` None -> "No sell decision — ... couldn't run." (A6 C7: ``unread_text``, a
+              non-empty str from ``stale_withhold.analysis_read``, replaces that line with the
+              withheld "No decision on T ..." sentence)
+    breached not sold (or unverified) but the held stop is breached NOW (``price`` /
               ``gap_missing`` as ``stop_breached``; the sells set is Home's memoised Brief and
               never sees a breach after the build, nor a watch-the-close stop) -> ``line`` None:
               the page's own "⛔ Your stop is breached" caption carries the call alone, never a
@@ -298,7 +320,9 @@ def held_sell_line(ticker, sells, held_stop, *, price=None, gap_missing=False) -
         if stop_breached(price, held_stop, gap_missing=gap_missing):
             return {"state": "breached", "line": None}
         if note.get("caption"):
-            return {"state": "unknown", "line": _HELD_SELL_UNKNOWN}
+            return {"state": "unknown",
+                    "line": (unread_text if isinstance(unread_text, str) and unread_text
+                             else _HELD_SELL_UNKNOWN)}
         stop = finite_or_none(held_stop)
         # a usable stop is a positive number: truthy (not 0) and equal to its own abs
         if stop and stop == abs(stop):
@@ -397,7 +421,8 @@ def _budget_gate(budget, held, t, today=None) -> "dict | None":
 
 def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                   tone_state, home_state, trend_state, built_at, budget,
-                  stop_breached, size, today=None) -> dict:
+                  stop_breached, size, today=None, withheld_line=None,
+                  withheld_caption=None) -> dict:
     """``{badge, tone, title, body, source, caption}`` for the banner on top of the
     🏠 Research a Stock box: the app's buy call (not held) or add call (held) for the
     ticker, from ``decide``'s dict. ``tone`` is green / amber / grey / red. ``act_note`` is
@@ -413,21 +438,27 @@ def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
     ask and plan 📈 Analysis runs; None when the caller didn't size it, which reads "couldn't
     be checked"). It is REQUIRED, so a caller that forgets it fails loudly. ``today`` (an ET
     date, optional) makes a ``budget`` cache from another day read "No decision — today's
-    budget hasn't been built yet"; None skips that check. Never raises: any
+    budget hasn't been built yet"; None skips that check. ``withheld_line`` / ``withheld_caption``
+    (A6 C7, ``stale_withhold.analysis_read``'s ``line`` / ``withheld_caption``; a HELD name only)
+    say the name's sale couldn't be read after a trade: a trend-hold or Reduce/Exit view keeps
+    its call and carries the caption, else the view is grey "No decision" with the line, never
+    "Add today". None (default) is HEAD. Never raises: any
     failure is the "No decision — the buy check couldn't run" view."""
     try:
         return _research_view(
             decision, ticker=ticker, act_note=act_note, sells_checked=sells_checked,
             reduce_call=reduce_call, tone_state=tone_state, home_state=home_state,
             trend_state=trend_state, built_at=built_at, budget=budget,
-            stop_breached=stop_breached, size=size, today=today)
+            stop_breached=stop_breached, size=size, today=today,
+            withheld_line=withheld_line, withheld_caption=withheld_caption)
     except Exception:
         return _crash_view()
 
 
 def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                    tone_state, home_state, trend_state, built_at, budget,
-                   stop_breached, size, today=None) -> dict:
+                   stop_breached, size, today=None, withheld_line=None,
+                   withheld_caption=None) -> dict:
     d = decision
     if not isinstance(d, dict) or d.get("decide_crashed") is True:
         return _crash_view()
@@ -452,10 +483,16 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                      "No decision — " + str(d.get("holdings_note")
                                             or f"your {t} holding couldn't be priced"))
     if held:
-        if reduce_call or note.get("show_add") is False:
+        # A6 C7: `withheld_line` is stale_withhold's "No decision on T ..." sentence for a
+        # held name whose sale couldn't be read (book changed / unread / Act Today offline).
+        wl = withheld_line if isinstance(withheld_line, str) and withheld_line else None
+        wc = (withheld_caption if wl is not None and isinstance(withheld_caption, str)
+              and withheld_caption else None)
+        if reduce_call or (note.get("show_add") is False and wl is None):
             return _view("No add today", "amber",
-                         f"No add today — {t} has an open Reduce/Exit call.")
-        caption = (None if sells_checked is True
+                         f"No add today — {t} has an open Reduce/Exit call.", caption=wc)
+        caption = (None if wl is not None
+                   else None if sells_checked is True
                    else f"⚪ Today's Act Today call couldn't be checked for {t}.")
         if stop_breached is True:
             # Analysis hides its add box on a breached stop (protect capital first). Read BEFORE
@@ -468,7 +505,10 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
             b = _entry_elig.analysis_hold_banner(d, tone_state, home_state, trend_state)
             if b is not None:
                 return _view("Not an add today", "amber", b["title"], b["body"],
-                             b.get("source"))
+                             b.get("source"), wc)
+        if wl is not None:
+            # A6 C7: no decision on this name until Home re-checks; never "Add today".
+            return _view("No decision", "grey", wl)
         va = d.get("held_add")
         box = _sizing_path.add_call_box(
             va, ps=None, size_text=_ADD_SIZE_TEXT, built_at=built_at)

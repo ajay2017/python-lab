@@ -898,8 +898,8 @@ def test_position_status_badge_ignores_a_hold_entry():
 
 
 def test_the_what_if_stop_ladder_is_not_told_a_done_name_is_under_reduce():
-    assert ("under_reduce=bool(_hold_rc) and not risk_off_session.is_hold_item(_hold_rc)"
-            in _APP_SRC)
+    assert ('under_reduce=(bool(_hold_rc) and not risk_off_session.is_hold_item(_hold_rc)) '
+            'or _an_ar["act_sold"] is True') in _APP_SRC
     assert ("under_reduce=(bool(_wh_rc) and not risk_off_session.is_hold_item(_wh_rc)) "
             "or bool(_wh_br)") in _APP_SRC
     assert "under_reduce=bool(_hold_rc))" not in _APP_SRC

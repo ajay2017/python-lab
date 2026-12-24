@@ -186,7 +186,8 @@ def _block(start, end_marker=None, n=9000):
 def test_one_verified_sell_read_per_name_on_the_analysis_plan():
     i = APP.index('            _sa_is_hold = rec["label"] == "Hold"\n')
     near = APP[i:i + 3000]
-    assert "_an_act_sells = _verified_act_today_sells() if _sa_holding else None" in near
+    # A6 C7: the name's sells come through `stale_withhold.analysis_read` (`_an_ar`)
+    assert '_an_act_sells = _an_ar["sells"] if _sa_holding else None' in near
 
 
 def test_the_hold_branch_reads_the_note_and_the_et_date():
@@ -236,9 +237,9 @@ def test_reduce_call_on_a_name_you_dont_hold_is_silent():
 def test_the_hold_branch_reads_the_raw_reduce_check_before_the_box():
     blk = _block("                elif _sa_is_hold:\n", "                    else:\n"
                  "                        c3.metric(\"Entry Zone\"")
-    i_rc = blk.index("_hold_rc = (")
+    i_rc = blk.index('_hold_rc = _an_ar["rc"]')
     i_note = blk.index("_an_note_h = act_sell_mention.analysis_plan_note(")
     i_box = blk.index("st.markdown(")
     assert i_rc < i_note < i_box
     assert "reduce_call=bool(_hold_rc)" in blk
-    assert "covered=bool(_hold_stop) and not _hold_reduce_verified" in blk
+    assert 'covered=_an_ar["withheld"]' in blk

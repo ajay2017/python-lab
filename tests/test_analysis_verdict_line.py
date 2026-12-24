@@ -305,7 +305,8 @@ def test_research_and_analysis_both_call_the_one_input_helper():
 def test_the_input_helper_reads_the_exit_plans_held_row_and_sells():
     fn = _app_fn("_decision_view_inputs")
     assert "_held_stop_view.held_row(pdf, ticker)" in fn
-    assert "_verified_act_today_sells()" in fn
+    # A6 C7: the sells come through `stale_withhold.analysis_read` over the one verified read
+    assert "_verified_act_today_read()" in fn and "stale_withhold.analysis_read(" in fn
     assert "act_sell_mention.analysis_plan_note(" in fn
     assert "act_today_precedence.is_stop_breached(" in fn
     assert '_get_or_offline(st.session_state, "_reduce_calls")' in fn
@@ -672,9 +673,10 @@ def test_no_other_holder_sell_button_is_drawn_on_analysis_or_the_drill_down():
 def test_the_analysis_sell_buttons_read_one_cover_and_the_held_stop():
     page = _analysis_page()
     blk = page[page.index("_ap_sb = "):]
-    assert "_verified_act_today_sell_cover()" in page[page.index("# ── Trade actions"):]
-    assert "held_shares=_ap_held_shares" in blk[:600]
-    assert "buy_decision.stop_breached(" in page[page.index("# ── Trade actions"):]
+    # A6 C7: the cover is `analysis_read`'s, and the buttons are built above the plan tab
+    assert '_ap_cover = _an_ar["cover"] if _sa_holding else None' in page
+    assert 'held_shares=(_ap_held_shares if _an_ar["held_shares_ok"] else None)' in blk[:600]
+    assert "buy_decision.stop_breached(" in page[page.index("_ap_breached = ("):]
     assert page.count("_render_sell_per_act_today(") == 3
 
 
@@ -725,7 +727,7 @@ def _fragment(whole, blk):
 def test_both_add_sites_pass_the_breach_to_add_button():
     drill = _drill_down()
     page = _analysis_page()
-    ap = page[page.index("_ap_ab = ("):page.index("_ap_c1, _ap_c2, _ap_c3")]
+    ap = page[page.index("_ap_ab = ("):page.index("with plan_tab:")]
     for name, blk in (("drill-down", drill), ("analysis", ap)):
         calls = _calls_named(_fragment(_app(), blk), "add_button")
         assert len(calls) == 1, name
@@ -750,7 +752,8 @@ def test_the_analysis_add_captions_all_come_from_add_button():
     # the held Buy shows the button only when add_button says so
     assert 'elif _sa_holding and not _ap_ab["show"]:' in t
     # a Hold has no button of its own: add_button words where the size is
-    assert "button=not _sa_is_hold" in t
+    # (A6 C7: `_ap_ab` is built above the plan tab)
+    assert "button=not _sa_is_hold" in page[page.index("_ap_ab = ("):page.index("with plan_tab:")]
 
 
 def test_the_drill_down_states_the_exit_call_when_a_breach_gets_no_sell_button():

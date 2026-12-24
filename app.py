@@ -1848,7 +1848,8 @@ def _render_section_label(label: str, top_margin: int = 18) -> None:
 
 
 def _render_stop_ladder(r: dict, holding: dict, price: float,
-                        under_reduce: bool = False, buy_add: bool = False) -> None:
+                        under_reduce: bool = False, buy_add: bool = False,
+                        withheld_text=None) -> None:
     """Analysis-page explainer + what-if simulator for a HELD position's stop.
 
     Read-only / educational: it never changes a gate, threshold or
@@ -1866,6 +1867,11 @@ def _render_stop_ladder(r: dict, holding: dict, price: float,
     (shares + R:R) off `r["stop"]`, the fresh-entry stop (or your manual stop),
     DELIBERATELY, so new capital is risked at today's volatility. The stop that
     protects the combined position is the held stop. A note frames both.
+
+    `withheld_text` (A6 C7, `stale_withhold.analysis_read`'s `hold_text`): when a non-empty str,
+    the name has no sell / hold decision until 🏠 Home re-checks (the book changed after Home's
+    last check, or Act Today couldn't be read): the what-if simulator is replaced by that
+    "No decision" line. Sections A and B (the stop level and its parts) stay.
     """
     from stock_analyzer.constants import (
         ATR_STOP_MULT, STOP_RATCHET_LEVELS,
@@ -2008,6 +2014,10 @@ def _render_stop_ladder(r: dict, holding: dict, price: float,
         elif _basis in ("partial", "prior_session"):
             _lines.append("This stop is not on a full price history, so don't assume it only moves up.")
         st.markdown("\n\n".join(_lines))
+
+        if isinstance(withheld_text, str) and withheld_text:
+            st.caption(withheld_text)
+            return
 
         # ── C) What-if simulator ──────────────────────────────────────────────
         st.markdown("**🎮 What-if — drag to a price and see what your stop does:**")
@@ -5957,7 +5967,8 @@ def _buy_book_inputs() -> dict:
     """The book / Grow Today inputs the shared per-ticker buy decision reads
     (Option B C1a: moved verbatim from the 📈 Analysis page; the decision itself is
     `stock_analyzer/buy_decision.py`). Render-only I/O: `{pdf, held_set, last_held,
-    holdings_state, unpriced, memo, grow, built_at, beta_fit, group_read, budget, allocs}`."""
+    holdings_state, unpriced, memo, grow, built_at, beta_fit, book_state, group_read, budget,
+    allocs}`; `book_state` is `_current_book_state(memo)` (A6 C7)."""
     _an_pdf = st.session_state.get("_port_df_enriched", pd.DataFrame())
     _an_held_set = set()
     if _an_pdf is not None and not _an_pdf.empty and "Ticker" in _an_pdf.columns:
@@ -6006,6 +6017,8 @@ def _buy_book_inputs() -> dict:
             "holdings_state": _an_holdings_state, "unpriced": _an_unpriced,
             "memo": _an_memo, "grow": _an_grow, "built_at": _an_built_at,
             "beta_fit": _an_beta_fit,
+            # A6 C7: Grow Today's add is read only while the book is CURRENT (HeldAddVerdictNoSigLeg)
+            "book_state": _current_book_state(_an_memo),
             # ClusterWeightUncapped C2b: Home's published group read (today's, this book's epoch;
             # otherwise the unread read, so a not-held Buy is held, never cleared)
             "group_read": group_cap_surfaces.read_from_cache(
@@ -6845,6 +6858,7 @@ def _verified_act_today_sell_cover():
     Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis). A6 C6: ⚖️ Rebalancer and the 🥧 drill-down no
     longer call this: they read `_verified_act_today_read()` through `stale_withhold`
     (`rebalance_add` / `drill_sell`), which also states the calls that stand after a trade.
+    A6 C7: 📈 Analysis and `_decision_view_inputs` read it through `stale_withhold.analysis_read`.
     DeferSizeBlind: the pages that defer a trim of their own (🔗 Risk Analysis) also need the
     sell's SIZE, so the map carries it (`act_sell_cover`); the pages that only name the
     sell use `_verified_act_today_sells()` (this map's key set). Render-only wiring: the
@@ -6861,10 +6875,10 @@ def _verified_act_today_sells():
     """The upper-cased tickers today's Act Today call sells, or None = couldn't check.
 
     The key set of `_verified_act_today_sell_cover` (same gate, same view): the pages
-    that only NAME a sell (📡 Signals, 🔔 Catalyst Watch) read this, and 📈 Analysis's
-    Trade Plan for a held name (AnalysisHoldVsActTrim: it also drops the add clause /
-    add-on sizing for a sold name). None never becomes
-    an empty set."""
+    that only NAME a sell (📡 Signals, 🔔 Catalyst Watch) read this. A6 C7: 📈 Analysis's Trade
+    Plan for a held name (AnalysisHoldVsActTrim: it also drops the add clause / add-on sizing for
+    a sold name) and `_decision_view_inputs` read `stale_withhold.analysis_read` instead. None
+    never becomes an empty set."""
     _vs_cover = _verified_act_today_sell_cover()
     return None if _vs_cover is None else set(_vs_cover)
 
@@ -7149,20 +7163,25 @@ def _decision_view_inputs(ticker, decision, pdf, *, price=None, surface="analysi
     Returns `{act_note, sells_checked, reduce_call, stop_breached}` (the `research_view`
     kwargs) plus `held_row` (the held name's book row as a dict, None when not held; the one
     `held_stop_view.held_row` builder) and `sells` (today's verified Act Today sells, None =
-    couldn't check)."""
-    _vi_sells = _verified_act_today_sells()
-    # The verified Reduce/Exit call for this name, read the way 📈 Analysis reads it.
-    _vi_red_ok = (
-        _coord_cache_state("_reduce_calls") == "ready"
-        and not st.session_state.get("_daily_brief_offline", False))
-    _vi_red_map = (_get_or_offline(st.session_state, "_reduce_calls")
-                   if _vi_red_ok else None)
+    couldn't check). A6 C7: also `sell_text` / `withheld_line` / `withheld_caption` / `refresh`
+    (`stale_withhold.analysis_read`: the "No decision on T" texts of a held name whose sale
+    couldn't be read, and whether 🔄 Refresh from Home is offered)."""
+    # A6 C7: ONE pure read of what the page may relay about this name from Act Today and the
+    # Reduce/Exit cache (`stale_withhold.analysis_read`): HEAD's inputs on a current book; after a
+    # trade a sale that still stands keeps its line, everything else reads "No decision".
+    _vi_ar = stale_withhold.analysis_read(
+        _verified_act_today_read(),
+        (_get_or_offline(st.session_state, "_reduce_calls")
+         if _coord_cache_state("_reduce_calls") == "ready" else None),
+        ticker, decision=decision, frame_current=_frame_current(), surface=surface)
+    _vi_sells = _vi_ar["sells"]
     # RiskOffHoldReadAsReduceCall: a hold entry (the risk-off trim is done or held) is no open
     # Reduce/Exit call, so only a real call reads as one here (an unverified map stays False).
-    _vi_reduce = bool(risk_off_session.active_reduce_call(_vi_red_map, ticker))
+    _vi_reduce = bool(risk_off_session.active_reduce_call(_vi_ar["reduce_map"], ticker))
     _vi_note = act_sell_mention.analysis_plan_note(
         ticker, buy_decision.plan_kind(decision), _vi_sells,
-        held=decision.get("held") is True, reduce_call=_vi_reduce, surface=surface)
+        held=decision.get("held") is True, reduce_call=_vi_reduce, surface=surface,
+        why=_vi_ar["why"])
     # Stop breached on a held name: the SAME test 📈 Analysis runs (`_sa_held_protection`):
     # live price vs the held (ratcheted / manual) Stop, skipped when the row's Gap to Stop (%)
     # is missing.
@@ -7175,7 +7194,9 @@ def _decision_view_inputs(ticker, decision, pdf, *, price=None, surface="analysi
             gap_missing=bool(pd.isna(_vi_hrow.get("Gap to Stop (%)"))))
     return {"act_note": _vi_note, "sells_checked": _vi_sells is not None,
             "reduce_call": _vi_reduce, "stop_breached": _vi_breached,
-            "held_row": _vi_hrow, "sells": _vi_sells}
+            "held_row": _vi_hrow, "sells": _vi_sells,
+            "sell_text": _vi_ar["sell_text"], "withheld_line": _vi_ar["line"],
+            "withheld_caption": _vi_ar["withheld_caption"], "refresh": _vi_ar["refresh"]}
 
 
 def _brief_card_earnings_lines(ticker, earnings_trim, brief, on_card) -> list:
@@ -12966,6 +12987,8 @@ if page == "🏠 Home":
                     # held add. A not-held Buy reads `size` (Analysis's own plan) instead.
                     budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
                     stop_breached=_qr_vi["stop_breached"], size=_qr_size,
+                    withheld_line=_qr_vi["withheld_line"],
+                    withheld_caption=_qr_vi["withheld_caption"],
                     today=_today_et())
                 # sector_gate_context (sector_gate_spec.md, 2026-09-30, Hole 1
                 # fix) — same helper Watchlist/cron use, so a curated-mapped
@@ -30597,6 +30620,8 @@ elif page == "📈 Analysis":
     # Sell / Strong Sell reads Act Today's sell state, from the held row and the stop caption
     # the Exit Plan tab reads. The rationale under the score only describes.
     _an_dline = {}
+    _an_dref = {}   # A6 C7: ticker -> whether the strip offers 🔄 Refresh from Home
+    _an_dcap = {}   # A6 C7: ticker -> the strip's caption under a trend-held name's withheld sale
     for _t, _r in results.items():
         _adl_d = _an_entry[_t]
         try:
@@ -30605,6 +30630,7 @@ elif page == "📈 Analysis":
                     "portfolio_value": portfolio_value, "net_capital": _f255_net_cap}
                    if _adl_d.get("held") is not True and _adl_d.get("offer_size") is True else None)
             _adl_vi = _decision_view_inputs(_t, _adl_d, _an_pdf, price=_r["current_price"])
+            _an_dref[_t] = _adl_vi["refresh"]
             _adl_row = _adl_vi["held_row"]
             _adl_vw = buy_decision.research_view(
                 _adl_d, ticker=_t, act_note=_adl_vi["act_note"], sells_checked=_adl_vi["sells_checked"],
@@ -30613,13 +30639,21 @@ elif page == "📈 Analysis":
                 built_at=_an_built_at,
                 budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
                 stop_breached=_adl_vi["stop_breached"], size=_adl_sz,
+                withheld_line=_adl_vi["withheld_line"],
+                withheld_caption=_adl_vi["withheld_caption"],
                 today=_today_et())
+            # A6 C7: under the S&P 500 trend hold ("Not an add today") the slot reads "No sell
+            # decision: ..." beside the hold; the strip carries that caption.
+            _an_dcap[_t] = (_adl_vw.get("caption")
+                            if (_adl_vi["withheld_line"]
+                                and _adl_vw.get("badge") == "Not an add today") else None)
             _an_dline[_t] = analysis_verdict_line.decision_line(
                 _adl_d, view=_adl_vw,
                 held_sell=(buy_decision.held_sell_line(
                     _t, _adl_vi["sells"], _pos_or_zero(_adl_row.get("Stop")),
                     price=_r["current_price"],
-                    gap_missing=bool(pd.isna(_adl_row.get("Gap to Stop (%)"))))
+                    gap_missing=bool(pd.isna(_adl_row.get("Gap to Stop (%)"))),
+                    unread_text=_adl_vi["sell_text"])
                     if _adl_row is not None else None),
                 breach_caption=(_held_stop_view.held_exit_stop_caption(
                     _adl_row, _r["current_price"], _an_now_et) if _adl_row is not None else None))
@@ -30659,6 +30693,10 @@ elif page == "📈 Analysis":
                 )
             if _an_strip_l["source"]:
                 st.caption(_an_strip_l["source"].replace("$", chr(92) + "$"))
+            if _an_dcap.get(_an_strip_t):
+                st.caption(_an_dcap[_an_strip_t])
+            if _an_dref.get(_an_strip_t):
+                _render_stale_refresh("an_dline")
     if _an_need_ctx:
         # Fail-open disclosures, worded for Analysis sizes.
         for _an_note in _entry_elig.analysis_notes(
@@ -30989,6 +31027,12 @@ elif page == "📈 Analysis":
 
     # ── Per-ticker tabs ────────────────────────────────────────────────────
     st.subheader("Detailed Analysis")
+    # A6 C7: ONE Act Today read and ONE raw Reduce/Exit cache read per run; each ticker's
+    # `stale_withhold.analysis_read` decides what the page may relay about it.
+    _an_read = _verified_act_today_read()
+    _an_rc_raw = (_get_or_offline(st.session_state, "_reduce_calls")
+                  if _coord_cache_state("_reduce_calls") == "ready" else None)
+    _an_fc = _frame_current()
     ticker_tabs = st.tabs(list(results.keys()))
 
     for tab, (ticker, r) in zip(ticker_tabs, results.items()):
@@ -31420,8 +31464,34 @@ elif page == "📈 Analysis":
                 _sa_holding = _sa_port[_sa_port["Ticker"].astype(str).str.strip().str.upper()
                                        == str(ticker).strip().upper()].iloc[0].to_dict()
             # AnalysisHoldVsActTrim (2026-11-30): today's verified Act Today sells, read once
-            # per name (the U6b gate 📡 Signals / 🔔 Catalyst Watch use). None = couldn't check.
-            _an_act_sells = _verified_act_today_sells() if _sa_holding else None
+            # per name. A6 C7: through `stale_withhold.analysis_read` (the one pure read of what
+            # this page may relay after a trade). None = couldn't check / withheld.
+            _an_ar = stale_withhold.analysis_read(_an_read, _an_rc_raw, ticker, decision=_da_entry, frame_current=_an_fc, held=bool(_sa_holding))
+            _an_act_sells = _an_ar["sells"] if _sa_holding else None
+            # Batch 1b C1b (owner Q3): a holder's sell button is Act Today's own call and
+            # nothing else, whatever the verdict label. The cover is Act Today's verified
+            # sell map (None = couldn't check); a live stop breach it doesn't include gets
+            # no button, only the "Log the sale from 📒 Trade Journal." caption. The Add
+            # button is Grow Today's add call on a name Act Today doesn't sell, with a held
+            # stop that is not breached (`analysis_verdict_line.add_button`); this page's
+            # own plan (`ps`) is its size. A6 C7: built here (hoisted above the plan tab) so
+            # the page's other pieces can read `_ap_ab`; the cover, the held share count and
+            # the unread texts come from `_an_ar`.
+            _ap_held_shares = (_trim_sizing.exact_shares(_sa_holding) if _sa_holding else None)
+            _ap_cover = _an_ar["cover"] if _sa_holding else None
+            _ap_breached = (buy_decision.stop_breached(
+                price, _pos_or_zero(_sa_holding.get("Stop")),
+                gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)"))))
+                if _sa_holding else False)
+            _ap_sb = (analysis_verdict_line.sell_button(
+                ticker, _ap_cover, held_shares=(_ap_held_shares if _an_ar["held_shares_ok"] else None),
+                breached=_ap_breached, unread_text=_an_ar["sell_text"])
+                if _sa_holding else None)
+            _ap_ab = (analysis_verdict_line.add_button(
+                ticker, _da_entry.get("held_add"), _an_ar["act_sold"],
+                breached=_ap_breached, sized=bool(ps), button=not _sa_is_hold,
+                unread_text=_an_ar["add_text"])
+                if _sa_holding else None)
 
             # A withheld verdict never labels the tab "Exit Plan" (that label
             # would come from the fabricated/tainted composite's Sell rating).
@@ -31516,27 +31586,12 @@ elif page == "📈 Analysis":
                 # Brief's PUBLISHED reduce calls (same _is_reduce/_ticker canon
                 # as Opportunity Signals — no recompute drift) so the two
                 # surfaces agree.
-                # 2026-09-21 app review defect #1: a bare `or {}` here let an
-                # unverified _reduce_calls (Daily Brief not yet published this
-                # session, distinct from _sa_port_state/_port_df_enriched
-                # readiness above) silently read as "not under reduce",
-                # letting this branch fall through to the plain "Already
-                # held... sizing below" message (line ~23042) with add-on
-                # sizing NOT suppressed for a position that IS under an
-                # active Reduce/Exit call. Same verified-check pattern as
-                # the already-fixed Hold branch a few hundred lines above
-                # (`_hold_reduce_verified`) and the closed My Edge/Portfolio
-                # Overview findings: _coord_cache_state alone is not enough
-                # since a crashed Daily Brief fail-opens _reduce_calls to {}
-                # rather than None.
-                _sa_reduce_verified = (
-                    _coord_cache_state("_reduce_calls") == "ready"
-                    and not st.session_state.get("_daily_brief_offline", False)
-                )
-                _rc = (
-                    (st.session_state.get("_reduce_calls") or {}).get(str(ticker).upper())
-                    if _sa_reduce_verified else None
-                )
+                # A6 C7 (ReduceUnverifiedFailOpen): the name's Reduce/Exit entry is read through
+                # `stale_withhold.analysis_read` (`_an_ar`, built once above): None when the
+                # cache isn't ready, the Brief is offline or the call was withheld after a trade.
+                # A name whose sale couldn't be read says "No decision" in the held box below,
+                # never "no call" (the old "cross-check unavailable" caption is gone).
+                _rc = _an_ar["rc"]
                 _under_reduce = act_today_precedence.held_position_state(
                     is_holding=bool(_sa_holding), stop_breached=_stop_breached,
                     has_reduce_call=bool(_rc),
@@ -31577,25 +31632,6 @@ elif page == "📈 Analysis":
                          "Reduce/Exit call, so the stop-breach and Reduce/Exit protection that "
                          "would show here could not run. Open the 🏠 Home page once to load "
                          "your holdings, then re-check before acting.")
-                    )
-                elif _sa_holding and not _sa_reduce_verified:
-                    # Distinct from the banner above: HOLDINGS are known (this
-                    # position IS confirmed held), but the Daily Brief's
-                    # _reduce_calls hasn't published yet this session (Home was
-                    # visited, the Brief build wasn't, or it crashed) -- so the
-                    # Reduce/Exit cross-check specifically could not run. Without
-                    # this, a held position under an active Reduce/Exit call
-                    # could silently reach the plain "Already held... sizing
-                    # below" message a few lines down with add-on sizing NOT
-                    # suppressed. See the _rc computation above.
-                    st.caption(
-                        "⚪ Reduce/Exit cross-check unavailable this session — this plan may "
-                        "not reflect an active Reduce/Exit call on this position. Open "
-                        "🏠 Home to refresh Today's Brief, then re-check before adding."
-                        if not withheld else
-                        "⚪ Reduce/Exit cross-check unavailable this session — this view may "
-                        "not reflect an active Reduce/Exit call on this position. Open "
-                        "🏠 Home to refresh Today's Brief, then re-check."
                     )
 
                 if _sa_holding and _stop_breached:
@@ -31729,6 +31765,12 @@ elif page == "📈 Analysis":
                             "the Brief's call rather than adding into the weakness here.</small></div>",
                             unsafe_allow_html=True,
                         )
+                elif _sa_holding and _an_ar["hold_text"] is not None:
+                    # A6 C7 (OQ4 / ReduceUnverifiedFailOpen): no decision on this name until
+                    # 🏠 Home re-checks; the Already-held facts and the add framing are dropped.
+                    st.info(_an_ar["hold_text"])
+                    if _an_ar["refresh"]:
+                        _render_stale_refresh("an_plan")
                 elif _sa_holding and not withheld:
                     # Pre-compute earnings proximity so we can fold it into this message
                     # rather than showing a contradictory standalone warning below.
@@ -31752,15 +31794,26 @@ elif page == "📈 Analysis":
                 # add. It is nearly the raw reduce-call map; it adds only a card whose
                 # `trim_ticker` (the sold name) differs from its own `ticker`. Tightening only:
                 # OR'd onto the raw read, never instead of it.
+                # A6 C7 (adversarial C4): a NAME-level Reduce/Exit entry still stands on an
+                # untouched name while its sale is withheld: say the sell decision is withheld.
+                if _sa_holding and _an_ar["withheld"] and _under_reduce and not _stop_breached:
+                    st.caption(_an_ar["withheld_caption"])
+                    if _an_ar["refresh"]:
+                        _render_stale_refresh("an_plan")
                 _an_note_b = act_sell_mention.analysis_plan_note(
                     ticker, "withheld" if withheld else "buy", _an_act_sells,
                     held=bool(_sa_holding),
-                    covered=bool(_stop_breached or _under_reduce or not _sa_reduce_verified))
+                    covered=bool(_stop_breached or _under_reduce or _an_ar["withheld"]),
+                    why=_an_ar["why"])
                 if _an_note_b["line"]:
                     st.warning(_an_note_b["line"])
                 elif _an_note_b["caption"]:
                     st.caption(_an_note_b["caption"])
-                _under_reduce = _under_reduce or _an_note_b["act_sell"]
+                if _sa_holding and _an_ar["rider"]:
+                    # A kept partial sale on an untouched name is a floor, the rest is undecided.
+                    st.caption(_an_ar["rider"])
+                    _render_stale_refresh("an_plan")
+                _under_reduce = _under_reduce or _an_note_b["act_sell"] or _an_ar["withheld"]
                 return _stop_breached, _under_reduce, _rc
 
             # ── Trade Plan / Exit Plan ─────────────────────────────────────
@@ -31803,7 +31856,8 @@ elif page == "📈 Analysis":
                                     _m(_signed_usd(_sa_holding.get('P&L ($)', 0), 0)),
                                     f"{_sa_holding.get('P&L (%)', 0):+.1f}%")
                         if _hold_stop:  # skip when the engine reports "Stop Unavailable"
-                            _render_stop_ladder(r, _sa_holding, price, under_reduce=(bool(_wh_rc) and not risk_off_session.is_hold_item(_wh_rc)) or bool(_wh_br))
+                            _render_stop_ladder(r, _sa_holding, price, under_reduce=(bool(_wh_rc) and not risk_off_session.is_hold_item(_wh_rc)) or bool(_wh_br),
+                                                withheld_text=_an_ar["hold_text"])
                 elif _sa_is_sell:
                     # ── EXIT PLAN ──────────────────────────────────────────
                     if _sa_holding:
@@ -31836,6 +31890,9 @@ elif page == "📈 Analysis":
                         ticker, "sell", _an_act_sells, held=bool(_sa_holding))
                     if _an_note_s["line"]:
                         st.warning(_an_note_s["line"])
+                    if _sa_holding and _an_ar["rider"]:
+                        # A kept partial sale on an untouched name is a floor (A6 C7).
+                        st.caption(_an_ar["rider"])
 
                     # Decision box (Option B C2, AnalysisHeldSellNotRelayed): the app's own
                     # call, never a second voice. HELD: Act Today's published sell decision,
@@ -31852,7 +31909,8 @@ elif page == "📈 Analysis":
                         _exit_action = buy_decision.held_sell_line(
                             ticker, _an_act_sells,
                             _pos_or_zero(_sa_holding.get("Stop")), price=price,
-                            gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)"))))["line"]
+                            gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)"))),
+                            unread_text=_an_ar["sell_text"])["line"]
                     elif _sell_unread is not None:
                         _exit_title = "🚪 Sell decision"
                         _exit_action = _sell_unread
@@ -31868,6 +31926,8 @@ elif page == "📈 Analysis":
                             "</div>",
                             unsafe_allow_html=True,
                         )
+                    if _sa_holding and _an_ar["refresh"]:
+                        _render_stale_refresh("an_exit")
                     if _sa_holding:
                         # HELD: the held stop in force (never the bundle's fresh-entry stop).
                         _x_cap = _held_stop_view.held_exit_stop_caption(_sa_holding, price, _now_et())
@@ -31957,38 +32017,27 @@ elif page == "📈 Analysis":
                         if _hold_cap:
                             st.caption(_hold_cap)
                         _recheck = session_dates.recheck_date(_today_et()).strftime("%b %d")
-                        # surface-proprioception F-260 finding: a bare
-                        # `or {}` here would let an unverified _reduce_calls
-                        # read as "not under reduce", silently letting the
-                        # stop-ladder's "keep climbing" nudges through on a
-                        # position that IS under an active Reduce/Exit call
-                        # -- exactly what under_reduce exists to suppress
-                        # (see _render_stop_ladder's own docstring). Same
-                        # verified-check pattern as the closed My Edge/
-                        # Portfolio Overview findings: _coord_cache_state
-                        # alone is not enough since a crashed Daily Brief
-                        # fail-opens _reduce_calls to {} rather than None.
-                        # Read before the Hold box (AnalysisHoldVsActTrim review): the box's
-                        # add clause also defers to it.
-                        _hold_reduce_verified = (
-                            _coord_cache_state("_reduce_calls") == "ready"
-                            and not st.session_state.get("_daily_brief_offline", False)
-                        )
-                        _hold_rc = (
-                            (st.session_state.get("_reduce_calls") or {}).get(str(ticker).upper())
-                            if _hold_reduce_verified else None
-                        )
+                        # A6 C7 (surface-proprioception F-260 / ReduceUnverifiedFailOpen): the
+                        # name's Reduce/Exit entry comes from `_an_ar` (`stale_withhold.analysis_read`):
+                        # None when the cache isn't ready / the Brief is offline / the call was
+                        # withheld after a trade, in which case the Hold box below says "No decision"
+                        # instead of reading as "no call". Read before the Hold box (the box's add
+                        # clause also defers to it).
+                        _hold_rc = _an_ar["rc"]
                         # AnalysisHoldVsActTrim (2026-11-30): a sold name's Hold box names the
-                        # shares you keep after Act Today's sell and shows no add clause; the
-                        # stop-ladder's own "cross-check unavailable" caption below covers ours.
+                        # shares you keep after Act Today's sell and shows no add clause.
                         _an_note_h = act_sell_mention.analysis_plan_note(
                             ticker, "hold", _an_act_sells, held=True,
-                            covered=bool(_hold_stop) and not _hold_reduce_verified,
-                            reduce_call=bool(_hold_rc))
+                            covered=_an_ar["withheld"],
+                            reduce_call=bool(_hold_rc), why=_an_ar["why"])
                         if _an_note_h["line"]:
                             st.warning(_an_note_h["line"])
                         elif _an_note_h["caption"]:
                             st.caption(_an_note_h["caption"])
+                        if _an_ar["rider"]:
+                            # A kept partial sale on an untouched name is a floor (A6 C7).
+                            st.caption(_an_ar["rider"])
+                            _render_stale_refresh("an_hold")
                         _hold_n = int(_sa_holding.get('Shares', 0))
                         _hold_subj = (
                             _an_note_h["hold_subject"] if _an_note_h["hold_subject"]
@@ -32011,6 +32060,13 @@ elif page == "📈 Analysis":
                             if _hold_breached else None)
                         if _hold_exit is not None:
                             st.caption(_hold_exit)
+                        elif _an_ar["hold_text"] is not None:
+                            # A6 C7 (OQ4): no decision on this name until 🏠 Home re-checks.
+                            st.info(_an_ar["hold_text"])
+                            if _an_ar["refresh"]:
+                                _render_stale_refresh("an_hold")
+                        elif not _an_ar["hold_box_ok"]:
+                            pass  # A6 C7 (OQ4): the sale that still stands is stated above; no hold guidance
                         elif _hold_stop:
                             st.markdown(
                                 "<div style='background:#172554;border-left:4px solid #3b82f6;"
@@ -32046,16 +32102,11 @@ elif page == "📈 Analysis":
                         if _hold_add_box is not None:
                             _render_add_call_box(_hold_add_box, ticker)
                         if _hold_stop:  # skip when the engine reports "Stop Unavailable"
-                            # _hold_reduce_verified / _hold_rc are read above the Hold box.
+                            # `_hold_rc` is read above the Hold box.
                             _render_stop_ladder(
                                 r, _sa_holding, price,
-                                under_reduce=bool(_hold_rc) and not risk_off_session.is_hold_item(_hold_rc))
-                            if not _hold_reduce_verified:
-                                st.caption(
-                                    "⚪ Reduce/Exit cross-check unavailable this session — the "
-                                    "stop-ladder above may show 'keep climbing' guidance even if "
-                                    "this position is under an active Reduce/Exit call."
-                                )
+                                under_reduce=(bool(_hold_rc) and not risk_off_session.is_hold_item(_hold_rc)) or _an_ar["act_sold"] is True,
+                                withheld_text=_an_ar["hold_text"])
                     else:
                         c3.metric("Entry Zone",
                                   (f"\\${r['entry_lo']:.2f}–\\${r['entry_hi']:.2f}" if r["entry_lo"] else "N/A")
@@ -32583,30 +32634,8 @@ elif page == "📈 Analysis":
                 _ap_signal_ctx = (
                     f"{rec['label']} · Composite {_score_text.composite_score_text(_da_display_total)}/100"
                 )
-                _ap_held_shares = (
-                    _trim_sizing.exact_shares(_sa_holding) if _sa_holding else None
-                )
                 _ap_followed_buy  = "yes" if "Buy"  in rec["label"] else None
-                # Batch 1b C1b (owner Q3): a holder's sell button is Act Today's own call and
-                # nothing else, whatever the verdict label. The cover is Act Today's verified
-                # sell map (None = couldn't check); a live stop breach it doesn't include gets
-                # no button, only the "Log the sale from 📒 Trade Journal." caption. The Add
-                # button is Grow Today's add call on a name Act Today doesn't sell, with a held
-                # stop that is not breached (`analysis_verdict_line.add_button`); this page's
-                # own plan (`ps`) is its size.
-                _ap_cover = _verified_act_today_sell_cover() if _sa_holding else None
-                _ap_breached = (buy_decision.stop_breached(
-                    price, _pos_or_zero(_sa_holding.get("Stop")),
-                    gap_missing=bool(pd.isna(_sa_holding.get("Gap to Stop (%)"))))
-                    if _sa_holding else False)
-                _ap_sb = (analysis_verdict_line.sell_button(
-                    ticker, _ap_cover, held_shares=_ap_held_shares, breached=_ap_breached)
-                    if _sa_holding else None)
-                _ap_ab = (analysis_verdict_line.add_button(
-                    ticker, _da_entry.get("held_add"),
-                    None if _ap_cover is None else str(ticker).strip().upper() in _ap_cover,
-                    breached=_ap_breached, sized=bool(ps), button=not _sa_is_hold)
-                    if _sa_holding else None)
+                # The Sell / Add buttons (`_ap_sb` / `_ap_ab`) are built above the plan tab (A6 C7).
 
                 _ap_c1, _ap_c2, _ap_c3 = st.columns([1, 1, 2])
                 _ap_shown = set()   # suggested actions whose button rendered ("BUY"/"SELL")

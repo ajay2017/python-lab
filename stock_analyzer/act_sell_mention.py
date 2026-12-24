@@ -264,7 +264,7 @@ RESEARCH_SELL_LINE = ("🏠 {t} has a sell in today's Act Today call; the size i
 
 
 def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
-                       reduce_call=False, surface="analysis") -> dict:
+                       reduce_call=False, surface="analysis", why=None) -> dict:
     """What 📈 Analysis → Trade Plan says about a HELD name Act Today sells
     (AnalysisHoldVsActTrim, 2026-11-30) -> ALWAYS the keys `line`, `caption`,
     `act_sell`, `show_add`, `hold_subject`. Never raises (any error reads as the
@@ -293,10 +293,22 @@ def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
     `surface` "analysis" (default) words the line for 📈 Analysis. "research" (the 🏠 Research
     a Stock box, which sits on Home above the Act Today cards) words it `RESEARCH_SELL_LINE`
     whatever the verdict: no "see 🏠 Home", no "this page's ..." clause, no exit-plan clause;
-    every other key is unchanged."""
+    every other key is unchanged.
+
+    `why` (A6 C7): None is HEAD, byte for byte. "changed" / "unread" / "offline" (from
+    `stale_withhold.analysis_read`) says why `sells` is None: the caption is then the withheld
+    decision (`unverified_caption("analysis", ticker, why=why)`, none when `covered`) and
+    `show_add` is False (no add on a name whose sale couldn't be read). A verified `sells`
+    collection ignores `why`."""
     try:
         if not held:
             return dict(_SILENT_NOTE)
+        if why is not None and _as_set(sells) is None:
+            out = dict(_SILENT_NOTE)
+            out["show_add"] = False
+            if not covered:
+                out["caption"] = unverified_caption("analysis", ticker, why=why)
+            return out
         out = _plan_note(ticker, verdict, sells, covered)
         if surface == "research" and out.get("line"):
             out["line"] = RESEARCH_SELL_LINE.format(t=_norm(ticker))

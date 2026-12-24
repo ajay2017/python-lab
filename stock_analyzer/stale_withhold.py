@@ -28,6 +28,13 @@ Part 3 (C2): the pure decisions behind app.py's wiring.
   - `return_page`: the page 🔄 Refresh from Home returns to, once Home's Brief is CURRENT.
   - `badge_unknown`: whether the 📡 Signals & Advice nav badge reads "?".
 
+Part 4 (C4): 🧾 Summary and 🧑‍⚖️ The Judge (`summary_act`, `reduce_view`, `judge_row_text`,
+`summary_row_rider`).
+Part 5 (C5): 📡 Signals & Advice (`relay_input`, `signals_page`, `signals_head`, `book_leg`).
+Part 6 (C6): 🥧 Portfolio Overview (`drill_sell`, `opp_reduce`, `rebalance_add`).
+Part 7 (C7): 📈 Analysis and 🏠 Research (`analysis_read`): what a held name's page may relay
+from Act Today and the Reduce/Exit cache after a trade.
+
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
 """
@@ -1389,3 +1396,133 @@ def rebalance_add(read, *, risk_recs) -> dict:
         return off
     except Exception:
         return off
+
+
+# ═══════════════ Part 7 (C7): 📈 Analysis and 🏠 Research ═══════════════
+_ADD_HELD_CAPTION = "📒 Add button hidden — no add today (see the hold above)."
+
+
+def _analysis_row(*, book, state, sells, why, cover, act_sold, held_shares_ok, frame_shares_ok,
+                  rc, reduce_map, held, add_held, rider, t, sf, ts) -> dict:
+    """Assemble `analysis_read`'s row from the legs (texts only for a held name that is withheld)."""
+    withheld = held and why is not None
+    hold_box_ok = (not held) or (state == CURRENT and why is None)
+    line = hold_text = sell_text = add_text = withheld_caption = None
+    if withheld:
+        line = text(why, ticker=t or None, sold=sf, surface=ts)
+        hold_text = text(why, noun="sell", surface=ts) if add_held else line
+        sell_text = line if why in ("changed", "unread") else None
+        add_text = (None if why == "offline"
+                    else (_ADD_HELD_CAPTION if add_held
+                          else text(why, noun="add", surface=ts)))
+        withheld_caption = text(why, noun="sell", surface=ts)
+    rider = rider if held else None
+    refresh = bool(ts == "page" and ((withheld and why in ("changed", "unread"))
+                                     or (held and rider is not None)))
+    return {"book": book, "state": state, "sells": sells, "why": why, "cover": cover,
+            "act_sold": act_sold, "held_shares_ok": held_shares_ok,
+            "frame_shares_ok": frame_shares_ok, "rc": rc, "reduce_map": reduce_map,
+            "withheld": withheld, "hold_box_ok": hold_box_ok, "line": line,
+            "hold_text": hold_text, "sell_text": sell_text, "add_text": add_text,
+            "withheld_caption": withheld_caption, "rider": rider, "refresh": refresh}
+
+
+def analysis_read(read, reduce_calls, ticker, *, decision, frame_current=False,
+                  surface="analysis", held=None) -> dict:
+    """What 📈 Analysis (and 🏠 Research, `surface` "research") may relay about ONE ticker from
+    the verified Act Today read (`_verified_act_today_read()`) and the raw `_reduce_calls` cache
+    (None = offline / not ready; pass the raw dict only while the cache is "ready"). `decision` is
+    `buy_decision.decide`'s dict; `held` overrides its "held" flag when not None (a crashed
+    decide dict must not read "not held").
+
+    Always the keys {"book", "state", "sells", "why", "cover", "act_sold", "held_shares_ok",
+    "frame_shares_ok", "rc", "reduce_map", "withheld", "hold_box_ok", "line", "hold_text",
+    "sell_text", "add_text", "withheld_caption", "rider", "refresh"}.
+
+    Sell leg: CURRENT with a cover is HEAD's inputs (`sells` the full set of names Act Today
+    sells); CURRENT with no view ("offline"), UNREAD ("unread") and an OFFLINE / unknown book
+    ("offline") fail closed. CHANGED (OQ4: `act_sold` is never False): a sale that still stands
+    on the name (`relay_input` with a cover holding it: a full exit, or a kept partial sale as a
+    floor with its `rider`) keeps its cover; anything else reads "changed". A held name whose
+    sale couldn't be read (`withheld`) gets the "No decision on T ..." texts, the Hold box is not
+    drawn (`hold_box_ok` False) and 📈 states the call only through them. `rc` / `reduce_map`
+    are the Reduce/Exit leg (`reduce_read`; independent of `held`; never {} on a CHANGED book).
+    `frame_shares_ok`: the page's own share count may be quoted (CURRENT, an untouched name on a
+    CHANGED book, or `frame_current`). `refresh`: 🔄 Refresh from Home is drawn (a "page" surface
+    only; Home draws no button). Every text is count-free (no digits, `$` or `**`).
+    Never raises (an exception reads the OFFLINE row)."""
+    t = ""
+    ts = "home" if surface == "research" else "page"
+    is_held = False
+    try:
+        d = decision if isinstance(decision, dict) else {}
+        is_held = bool(held) if held is not None else d.get("held") is True
+        t = _norm_t(ticker)
+        add_held = d.get("trend_held") is True or d.get("basis") == "withheld"
+        book = _known_book(read)
+        state = book["state"] if book else OFFLINE
+        sold = _norm_names(book.get("sold")) if book else None
+        touched = _norm_names(book.get("touched")) if book else None
+        # Reduce / Exit leg (independent of `held`)
+        r = reduce_read(reduce_calls, book, t)
+        rc = r["entry"] if r["state"] in ("call", "hold") else None
+        if rc is not None:
+            reduce_map = {t: rc}
+        elif r["state"] == "none" and t:
+            reduce_map = {}
+        else:
+            reduce_map = None
+        # Sell leg
+        sells = cover = act_sold = None
+        why = None
+        held_shares_ok = False
+        rider = None
+        if state == CURRENT:
+            held_shares_ok = True
+            cover = act_sell_cover.view_sell_cover(read.get("view"))
+            if cover is not None:
+                sells = set(cover)
+                act_sold = act_sell_cover.cover_for(cover, t) is not None
+            else:
+                why = "offline"
+        elif state == CHANGED:
+            ri = relay_input(read, t, NAME)
+            rcover = ri.get("cover")
+            # A sale that still stands (`relay_input` NAME: a full exit, including a touched
+            # name's breach re-decided on the republished row, or a kept partial sale as a
+            # floor) keeps its cover, as 🥧's drill-down does; the held share count is trusted
+            # only when `relay_input` trusts it (an untouched name).
+            if (isinstance(rcover, dict)
+                    and act_sell_cover.cover_for(rcover, t) is not None):
+                sells, cover, act_sold = {t}, rcover, True
+                held_shares_ok = ri.get("held_shares_ok") is True
+                rider = ri.get("rider")
+            else:
+                why = "changed"
+        elif state == UNREAD:
+            why = "unread"
+        else:
+            why = "offline"
+        frame_shares_ok = bool(state == CURRENT
+                               or (state == CHANGED and touched is not None and bool(t)
+                                   and t not in touched)
+                               or frame_current is True)
+        sf = bool(state == CHANGED and t and sold is not None and t in sold)
+        return _analysis_row(
+            book=book, state=state, sells=sells, why=why, cover=cover, act_sold=act_sold,
+            held_shares_ok=held_shares_ok, frame_shares_ok=frame_shares_ok, rc=rc,
+            reduce_map=reduce_map, held=is_held, add_held=add_held, rider=rider, t=t, sf=sf,
+            ts=ts)
+    except Exception:
+        try:
+            return _analysis_row(
+                book=None, state=OFFLINE, sells=None, why="offline", cover=None, act_sold=None,
+                held_shares_ok=False, frame_shares_ok=False, rc=None, reduce_map=None,
+                held=is_held, add_held=False, rider=None, t=t, sf=False, ts=ts)
+        except Exception:
+            return {"book": None, "state": OFFLINE, "sells": None, "why": "offline",
+                    "cover": None, "act_sold": None, "held_shares_ok": False,
+                    "frame_shares_ok": False, "rc": None, "reduce_map": None,
+                    "withheld": False, "hold_box_ok": False, "line": None, "hold_text": None,
+                    "sell_text": None, "add_text": None, "withheld_caption": None,
+                    "rider": None, "refresh": False}
