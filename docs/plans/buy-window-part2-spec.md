@@ -1,0 +1,247 @@
+# BuyWindowSplit Part 2 — planner spec (Opus 5.5, 2026-12-24, read-only at HEAD 4545f07d)
+
+DESIGN VERDICT: PROCEED WITH CHANGES. One-window direction holds. Four of the plan's Part 2 mechanics are wrong at HEAD, and two would silently change gate populations: the lane must not enter `grow_tickers` (which disables G-40 and the R:R leg for Watchlist names), and the lane must not be wired through `_grow_today` or the trend pass.
+
+## 1. Plan assumptions broken at HEAD
+
+A. **`grow_tickers` now decides G-40 and the R:R exemption.**
+- `entry_rr_hold.in_lane` (entry_rr_hold.py:62-91) returns True for any name in `cache["grow_tickers"]`. True skips the stretch check (G-40, `entry_eligibility.check_stretch` :396-412) and the Analysis R:R leg.
+- Readers: app.py:3112 (redeploy), app.py:34539 (Watchlist), buy_decision.py:143 (Analysis/Research), and headless_alert_engine.py:2232 via `_grow_lane_cache` :1777-1788 (`budget_view.collect_candidates`).
+- The plan's 2c ("`grow_tickers` includes lane names") would exempt every lane name from G-40 and shift G-40's counted Watchlist population before the 2027-02-15 retire read.
+- CHANGE: `grow_tickers` stays scanner picks + adds. Add a new `lane_tickers` key. Only `budget_view._plan`'s one-share-count rule (:948 `gt_set`) reads the union.
+
+B. **The lane can't go through `_grow_today` or `trend_hold.apply_to_grow`.**
+- `compute_watchlist_entries` runs after `compute_morning_picks` and needs its grow output (cron_runner.py:3335-3347). Wiring the lane into `build_daily_briefing` would create a cycle.
+- Watchlist cards already carry G-37 (`check_trend` in `DEFAULT_CHECKS` :417), G-39 (`group_read`) and G-40. A trend-held name is ENTRY_HELD, so it is never Ready.
+- CHANGE: a pure post-pass merge in `build_daily_briefing` after `group_cap_surfaces.*` (daily_briefing.py:6061-6071), behind a new kwarg defaulting to None (byte-identical; the cron passes None). Leave `apply_to_grow` untouched; no G-37g row.
+
+C. **Home's lane check must compute `in_lane` from the brief being built, not the published cache.** On a cold Home load `_new_position_budget_cache` is None, so `in_lane` is None, the stretch check applies, and Home stretch-holds an emailed name that 📋 Watchlist passes. FIX: move `_grow_lane_cache` into a pure module shared by the cron and Home.
+
+D. **The "09:45 set only" source breaks in EDT.**
+- cron-scan runs at `45 13,14 * * *` UTC. In EDT the second slot fires at 10:45 ET, recomputes, and allocates newly Ready names (first writer wins).
+- CHANGE: the lane = the latest successful run record of the day ∪ every unreleased `scan:watchlist` allocation for today.
+- Liveness comes from scan freshness (`scan_freshness.decide`): no post-open scan → not_yet; a fresh scan but no record → unread.
+
+E. **The rank-3 plan has a third reader: 🔍 Research.**
+- Readers: app.py:12996 (`need_wl=True`, Option B / 1e C2, `buy_size.research_gate`); Analysis app.py:30649 / 30781; Watchlist app.py:34857-34872; budget_view :580-594 / :808-866 / :1066-1071.
+- The Watchlist page clears the key at app.py:34113. It is also in coord_freshness.py:255 / 521 / 627 and home_currency.py:169-172.
+- About 60 test references across 7 files (test_budget_downstream.py has 44).
+
+F. **Card parity isn't byte-identical.** The cron's `pctx` (headless :2205-2216) omits `active_high_risk_alerts`, `grow_today_sectors` and `grow_today_sector_tickers`; the page (app.py:34514-34525) passes them. They drive soft cautions only. Define parity as action, holds, price, stop and score.
+
+G. **Golden-rule violation.** watchlist_advisor.py:396-401 says "Grow Today is also recommending a {sector} pick … pick the higher-conviction setup, or wait a day". Inside one ranked window the app decides, so this line must go for lane cards.
+
+H. **Withdrawn emailed names are half covered.** `entry_eligibility.emailed_then_held_line` (:901-913) handles ENTRY_HELD only. A move to NEAR_ENTRY / WAIT says nothing while the allocation still holds room.
+
+I. **Line numbers and versions drifted:**
+- `SIZING_FORMULA_VERSION` (daily_briefing.py:212) and `BUDGET_SIZING_VERSION` (daily_budget.py:81) are 10 at HEAD, not 6/7. `_SYNTH_SCHEMA_VER` (app.py:9545) is 80.
+- `_grow_today` daily_briefing.py:907; `build_daily_briefing` :5550; `compute_watchlist_entries` headless :1791; `_run_daily_budget` :2678; `_run_scan` cron :3191, emailed set :3408.
+- Grow render app.py:14161; Watchlist page app.py:34106; User Guide two-window text app.py:51292.
+
+J. **Readout timing.**
+- §5's "if Part 2 ships before 12-22" is moot.
+- Still open: the G-40 retire reads (02-15 / 03-31 / 06-30), protected by fix A; the entry-regime counted reads from 02-15; and gate-ledger `source="app"` rows, which dedupe on (ticker, rec_date, gate_id, source) (db.py ~3636).
+
+K. **Other changes since the plan.**
+- `db.save_recommendations` stamps first-seen time as `surfaced_at`.
+- The lane allocates through `daily_budget.allocate`'s leverage room, so LeverageLimits B and the drawdown tier apply automatically.
+- Group cap C5 per-bucket room is unbuilt (G-39 is a per-name check).
+- `stale_withhold` (A6) is unaffected if the lane lives in the brief and the budget cache.
+- No new session key.
+
+## 2. Commits
+
+Gate count at HEAD is 234 (CLAUDE.md says 209). Each new module joins `_GATE_FILES`, with its reason added to review-policy.md in the same commit.
+
+**C0 — owner datapoint, read-only.** How often a name first turns Ready after the cron run (the names the 09:45-only rule would leave unsized). Exclude trend-hold days.
+```sql
+SELECT rec_date, ticker, surfaced_at AT TIME ZONE 'America/New_York'
+FROM recommendations
+WHERE rec_type='enter_now' AND already_held=false AND rec_date >= '2026-10-01'
+  AND (surfaced_at AT TIME ZONE 'America/New_York')::time > '10:05'
+ORDER BY rec_date;
+```
+
+**C1 — one card builder and a shared lane read** [decision-bearing refactor; Opus].
+- New `stock_analyzer/watchlist_card.py` (gate):
+  - `build_card(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, news_items, grow_lane, group_read, soft=None)`, wrapping `sector_gate_context` → pctx → `watchlist_ticker_ctx` → `build_watchlist_recommendation`;
+  - `lane_read(grow, today)`, moved from `_grow_lane_cache`.
+- Callers: headless :2200-2240 and app.py:34500-34545.
+- Tests: cron and page decision fields match on identical inputs; AST pin that every `build_watchlist_recommendation` call goes through `build_card`; `lane_read(None)` → `grow_tickers` None.
+
+**C2 — Watchlist run record** [DB write; Opus; ship 2-3 sessions before C3b as a shadow period].
+- Storage per Q-E (recommended: alert_state row `_WATCHLIST_RUN_ROW = 13`, JSON in `last_fingerprint`, no DDL).
+- New `stock_analyzer/watchlist_lane.py` (gate): `encode_run` / `decode_run` → `{"v", "day", "state": ok|unchecked|failed|db_unavailable, "ready": [{"ticker", "score", "asset_type"}], "at"}`.
+  - `ready` = `entries` + `still_ready`.
+  - `entries_unchecked` non-empty → `unchecked`.
+- cron_runner.py: write after the :3330-3372 try, in its own try. A failed write appends a lane failure (red). The EDT 10:45 run overwrites.
+- New reader `db.load_watchlist_run_or_none(day)`.
+- Tests: the four states; crash → failed; `still_ready` None → unchecked; never written on weekends or holidays; malformed JSON → None (never `[]`); the EDT 10:45 overwrite.
+
+**C3a — the lane decision, not wired** [decision-bearing; Opus].
+- `watchlist_lane.decide(record, today, now_et, scan_state, cards, grow, held, sold_today, allocs)` → `{"state": not_yet|unread|closed|held|ok, "cards", "withdrawn", "banner"}`.
+- Lane membership:
+  - lane = record ∪ today's unreleased `scan:watchlist` allocations;
+  - drop held names, sold-today names and today's Grow Today picks (the pick keeps a 📋 tag);
+  - only ENTER_NOW names are sized.
+- Day-level holds: `grow["entry_hold"]`, bear and `tone_not_today` → state held, no size.
+- Emailed names that are no longer ENTER_NOW → withdrawn, with the reason and the held room (fixes H).
+- `build_daily_briefing`: new kwarg `watchlist_lane=None`, merged as `grow["watchlist_lane"]` after the group pass.
+- budget_view:
+  - `collect_candidates(grow, include_lane=False)`; `postpass` passes True.
+  - Kind `entry`: composite = card score; momentum None; `is_etf` from the bundle; price = live; sizing via `daily_briefing._position_size_for_render`.
+  - `postpass` publishes an unchanged `grow_tickers` plus `lane_tickers`; `_plan`'s one-count rule reads the union.
+- Versions 10 → 11 (both). Regenerate the golden file.
+- Tests:
+  - every state;
+  - 09:29 held, 09:30 sized;
+  - Saturday closed;
+  - a bear day;
+  - G-40 still applies to a non-allocated lane name (AST + behavioural);
+  - `gate_ledger` / `g32_shadow` / `realloc_targets` unchanged unless opted in;
+  - order-invariant;
+  - an ETF ranks last;
+  - kwarg=None gives byte-identical output.
+
+**C3b — Home wiring and render** [decision-bearing; Opus; lane A app.py claim, after A6 C7-C12].
+- Cached record read on a 5-minute bucket. Load bundles only for the record's names.
+- Cards via `build_card` with Home's own inputs; `in_lane` from `lane_read(raw grow)`.
+- Render a "📋 From your Watchlist" lane in `_render_grow_today` (app.py:14161).
+- `_synth_sig` gains the record stamp and the lane tickers; `_SYNTH_SCHEMA_VER` 80 → 81.
+- Ledger rows: `source="app"`, after the open only.
+- Never write `enter_now` rows (AST pin).
+- Opt the lane into `realloc_targets` and `tone_freshness.grow_count_text`.
+
+**C4 — Watchlist, Analysis and Research rewire** [Opus; app.py, buy_size.py, budget_view, home_currency, coord_freshness].
+- An Enter Now card mirrors Grow Today's size or its unsized reason. A name that turned Ready after the run follows Q-B.
+- Fold WatchlistReadyBadgeNoShare.
+- Session hold outside 09:30-16:00 (Q6 + WatchlistAfterCloseSized) applies at the sizing layer only, never in `DEFAULT_CHECKS`.
+- Retire `_wl_budget_plan_cache`, `wl_plan_cache`, `wl_plan_known`, `needs_watchlist`, `WL_*`, `ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST` and `need_wl` at all three readers, with their registry entries and docs.
+- Drop soft caution G for names in today's lane.
+
+**C5 — email parity wording** [Opus; notify.py, morning_email.py].
+- Each Still Ready row and each Other setups row states the call (Q-D).
+- The email's Watchlist order follows `candidate_sort_key`.
+- Fold OtherSetupsNoDecision; fold EmailZoneFooterAdvice if the owner agrees.
+
+**C6 — docs.**
+
+**Optional C7 — R1 auto-release** (only if Q-A = R1), after C3b has been live for a week.
+
+## 3. Parity
+
+- **Holds:** day-level holds are identical by construction; per-name holds go through `build_card`.
+- **Sizes:** every size the email shows is a locked allocation, so all surfaces show the same shares. Names the email doesn't size state why; Home sizes them from what's left.
+- **Order:** `candidate_sort_key` decides in both places. Test that the email's order matches Home's lane order.
+- **Known gap:** the cron's pass 2 sizes other picks without adds (new row CronPass2NoAdds L). The 11:30 run never considers lane names.
+
+## 4. Owner decisions (planner recommendations)
+
+- **Q0. Re-confirm one window.** Recommend yes.
+- **Q-A. R1 auto-release.**
+  - Recommend no: keep R3, with the "Not buying today" button on Home's withdrawn line.
+  - Alternative: R1 on a firm withdrawal only.
+  - Risk: R1 fails open on an unlogged broker buy, and a release is irreversible.
+- **Q-B. Names that turn Ready after the run.**
+  - Recommend the 09:45 set only (plus the EDT 10:45 run).
+  - Alternative: the page keeps sizing late-Ready names from what's left.
+  - This is a rule-1 cost. Read the C0 count first.
+- **Q-C. Still Ready names on Home.**
+  - Recommend sizing them from what's left, composite-first.
+  - Alternative: rank them after today's new names. About 87% of emailed sizes go unbought.
+- **Q-D. Email wording for unlocked names.**
+  - Recommend: "A buy; no size in this email: 🏠 Grow Today sizes it from what's left."
+  - Alternative: allocate Still Ready names in the email (locks room on stale names).
+- **Q-E. Run-record storage.**
+  - Recommend alert_state row 13.
+  - Alternative: a `watchlist_ready_runs` table (needs DDL).
+- **Q-F. After-close / pre-open sizing.**
+  - Recommend folding it in: no size outside 09:30-16:00 anywhere; the Ready call stays.
+  - Alternative: keep after-close sizing on the page (rule-2 risk).
+- **Q-G. Same-sector, same-day buys.**
+  - Recommend building SectorCapPreTradeOnly (+ group-cap C5 room) before C3b goes live after the hold lifts.
+  - Alternative: ship as is, with the row as H after tripwire (i).
+  - A 34% sector plus two buys can land near 49%.
+- **Q-H. Trend-held Watchlist names in Grow Today's greyed list.**
+  - Recommend display-only, no ledger row.
+  - Alternative: Watchlist only.
+
+No constants change.
+
+## 5-8. Caches, time matrix, siblings, risks
+
+**Caches**
+- No new session key.
+- `_new_position_budget_cache` gains `lane_tickers` (None = unknown, `[]` = checked, none) and lane `per_ticker` entries.
+- `grow["watchlist_lane"]`: None = not wired; `{"state": "unread"}` = no decision.
+- `_wl_budget_plan_cache` is removed in C4.
+
+**Time matrix**
+- Weekend or holiday: closed.
+- 09:29 not_yet; 09:30-09:45 not_yet; after 09:45 ok.
+- After close: held.
+- DST: 2026-11-02 and 2027-03-15. The 10:45 overwrite keeps the 09:45 emailed name.
+- Late BUY or SELL in both directions.
+
+**Register rows**
+- Closes: BuyWindowSplit, WatchlistAfterCloseSized, WatchlistReadyBadgeNoShare.
+- Touches: OwnHoldDropsTrendClause, OtherSetupsNoDecision, EmailZoneFooterAdvice, SectorCapPreTradeOnly, WatchlistEtfNoCall, EnterNowInProtect, RedeployBuyCheckTidy, AwarenessOnlyText.
+- New rows: InLaneCountsWatchlistAllocs (L), CronPass2NoAdds (L), WithdrawnEmailedNotHeld (fixed in C3a), WatchlistSoftSameSectorCaution (fixed in C4).
+
+**Lane-key siblings:** realloc_targets.py:90 (opt in), tone_freshness.py:448 (opt in), gate_ledger.py:89 (never), g32_shadow.py:51 (never), redeploy_buy_check.py:55 (day hold only), the Home rec-log capture (never).
+
+**Risks**
+- C3b and C4 are app.py work (lane A, after A6 C7-C12); C1 and C2 are lane B.
+- Don't interleave with group cap C5 / SectorCapPreTradeOnly (both edit `daily_budget.allocate`).
+- While the hold binds, the Ready set is empty, so there are no live checks until the lift.
+- Invariants that need boundary tests: lane names never enter `grow_tickers`; Home writes no `enter_now` row; the session hold never changes `action`; an emailed size is never re-sized.
+
+---
+# ADVERSARIAL PASS (Opus 5.5, 2026-12-24): SHIP-TO-OWNER WITH CHANGES
+
+Kept: Q0, Q-A (R3), Q-D (wording: "🏠 Grow Today states its size, or why it has none"), Q-G (stronger reason; build C5 / SectorCap room in `allocate` before C3a), Fix A (but use `collect_candidates(grow, price_map=None, *, include_lane=False)`).
+
+Kept with fixes:
+- **Q-E:**
+  - never downgrade an ok record with a later failed or unchecked run (keep it, set `later_run`);
+  - the reader must tell "no row" from "DB offline";
+  - test the weekend and holiday guard on the write.
+- **Q-F:**
+  - use `session_phase.session_close` (half days close at 13:00);
+  - an AST pin that `action`, `DEFAULT_CHECKS`, the ledger and the enter_now capture are untouched;
+  - its own wording, not the amber "Not a buy today" badge.
+- **Fix D:**
+  - store `scanner_go_ready` (cron Go names that Home's picks lack);
+  - liveness from the scan heartbeat, not scanner_cache: not_yet until the scan heartbeat is written;
+  - emailed names always render with their reserved size, even when the record is unread.
+
+Changed:
+- **Q-B:**
+  - Late-Ready names are sized as a LAST tier from a page-published `_wl_late_ready_cache`, registered in coord_freshness.
+  - Missed second loss: D-B demotes a page-seen late name to Still Ready, so it never gets an email size either.
+  - Fallback: 09:45-only, if the fixed C0 shows late names are rare or never bought.
+- **C0 SQL fixed:** EDT cut-off 11:15 before 11-02, else 10:15; `already_held IS NOT TRUE`; adds the day's total, Ready again within 3 sessions, and bought within 3 sessions. It is a lower bound. File: scratchpad/bws_c0_late_ready.sql.
+- **Q-C:**
+  - Tiers: locked allocations → Grow picks/adds → Still Ready → late-Ready, composite-first within each tier.
+  - Add a `tier` field to `candidate_sort_key`, default 0.
+  - The 87% figure (D2: $35,093 of $40,436, 48 allocations, 10-19..11-30) is about locked emailed sizes, so it doesn't decide Q-C.
+- **Q-H:**
+  - C2 stores `trend_held` (held only by G-37, every other check passing).
+  - A small Home greyed-list commit C-H right after C2, display-only. It is the only part with rule-1 value under the hold.
+- **NEW InLane question (M):** `in_lane`'s allocation leg exempts every emailed Watchlist name from G-40 all day (entry_rr_hold.py:90-97), so a name that rips is never withdrawn.
+  - Recommended: Home's lane re-check counts only Grow Today's own allocations (scan:morning / intraday), so G-40 re-applies to emailed Watchlist names; their room stays held under R3.
+  - Risk: G-40 app ledger rows move before the 02-15 read. Add a dated line.
+- **Fix B:**
+  - Merge in `_publish_new_position_budget` (app.py:3575) before `postpass`, outside the memo, via a pure `watchlist_lane.merge`. No schema bump.
+  - All republish sites must merge: trade ~3657, release ~3640, and both brief paths.
+- **Fix C:** a tidy-up only (the cold-load failure doesn't occur). Build lane cards before the brief, with `in_lane` from allocations.
+- **Order:** C1a (module + cron caller, lane B) → C2 → C-H → C5 / SectorCap room → C3a (tiers, no version bump) → C1b + C3b (page caller + AST pin + Home, version 10 → 11 here) → C4 → C5 email → C6 docs. C1a, C2 and C3a are safe under the hold.
+
+Missed risks:
+- The email depends on page visits through D-B (a population event).
+- The Trade Journal note reads only `_wl_held_cache` (feed it Home's withdrawn names).
+- The ETF test is vacuous for now (WatchlistEtfNoCall).
+- An EDT 10:45 allocation shrinks a Still Ready size (fix with MorningEmailShrinkResend before 2027-03-14).
+- Redeploy F-324: does it cover lane targets?
+- Confirm A6 C9-C12 don't edit the Watchlist page before C4.
+- New invariant tests: never re-size upward; a released name reads "Not buying today"; a 10:45 failed run keeps the lane; the half-day hold; scan fresh but run unfinished → not_yet; a cron Go name missing from Home's picks still reaches the lane.
