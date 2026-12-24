@@ -98,7 +98,7 @@ optional stored weekly snapshots (columns on `weekly_debriefs`).
 2. Stated mapping [buys app = RECOMMENDATION/WATCHLIST_ENTRY/DIVERSIFY_ADD; sells app = RECOMMENDATION/STOP_HIT/REBAL_TRIM/TAX_HARVEST;
    REBALANCE sell = app, buy = unknown; MANUAL with import provenance = "not stated"; STOP_HIT footnoted as possibly your manual stop].
 3. High-beta pocket [beta ≥ `PORTFOLIO_BETA_ELEVATED` 1.3, 1-yr daily beta at report time; unknown beta its own bucket].
-4. "Days above" leverage level [`LEVERAGE_REFERENCE_TARGET` 2.0 — will read "every day" at ~3×; any other level = a new constant you set].
+4. ~~"Days above" leverage level~~ (since LeverageLimits U2, 2026-12-23, `6ad2d002`: closes at or above `LEVERAGE_LIMIT_X` 2.25×, inclusive) [`LEVERAGE_REFERENCE_TARGET` 2.0 — will read "every day" at ~3×; any other level = a new constant you set].
 5. Period-edge alpha horizon [trade date → today, as My Edge].
 6. Period-edge minimum n [`BEHAVIORAL_MIN_SAMPLE_N` 8 per bucket; else counts + the all-time figure; never a verdict sentence].
 7. Residual [show $ and % of start; no reconciled/not label].

@@ -1,6 +1,6 @@
 # LeverageLimits B-core: build spec (re-derived at HEAD e92e29f2)
 
-**Status:** **2026-12-23: BUILT (`cd05ea5b`, F-373), docs synced.** Earlier the same day: SPEC READY, build starting (lane B). Opus planner (claude-opus-5-5) re-derived the 2026-12-20 design ([leverage-limits-b.md](leverage-limits-b.md)) at HEAD `e92e29f2`, read-only, verdict **PROCEED** with the changes below. C1 (U7-Split) shipped first as `a8553d88`. Lead spot-checked at HEAD: `allocate` has no group room, the batch-1d tail is at `leverage_decision_text.py:41`, the pass-2 trap is at `headless_alert_engine.py:2621`.
+**Status:** **2026-12-23: BUILT (`cd05ea5b`, F-373), docs synced.** **U2 DONE 2026-12-23 (`6ad2d002`, F-377); U3 was already done in `cd05ea5b` (no "Margin amplifies", `holds_buys` picks warning / info, ratio `:.2f`).** Earlier the same day: SPEC READY, build starting (lane B). Opus planner (claude-opus-5-5) re-derived the 2026-12-20 design ([leverage-limits-b.md](leverage-limits-b.md)) at HEAD `e92e29f2`, read-only, verdict **PROCEED** with the changes below. C1 (U7-Split) shipped first as `a8553d88`. Lead spot-checked at HEAD: `allocate` has no group room, the batch-1d tail is at `leverage_decision_text.py:41`, the pass-2 trap is at `headless_alert_engine.py:2621`.
 
 **Decisions on the planner's open points (2026-12-23):**
 - **U1 (owner, as recommended):** the batch-1d tail "No trim for leverage: the app has no leverage sell rule yet." becomes **"No trim for leverage today."** (a decision, no "sell"; sell leg C replaces it with its own decision).
