@@ -7,8 +7,8 @@ Two things are pinned:
     formatted value (a dollar amount) is either masked (inside a call to `_m`,
     `_m_usd`, `_cvm_d` or `_cvm_dm`) or sits in the branch that only runs with
     privacy off (its enclosing if / conditional expression tests a privacy flag);
-  * the inputs that cannot mask their own number (cash form, baseline form, the
-    paydown slider) are rendered only on the privacy-off branch of `_acct_priv`.
+  * the inputs that cannot mask their own number (cash form, baseline form) are
+    rendered only on the privacy-off branch of `_acct_priv`.
 """
 from __future__ import annotations
 
@@ -186,9 +186,11 @@ def test_baseline_form_and_handler_only_render_with_privacy_off():
     assert len(handlers) == 1 and _hidden_when_private(handlers[0])
 
 
-def test_paydown_slider_only_renders_with_privacy_off():
-    sliders = [c for c in _calls("slider") if _kw_is(c, "key", "_cvm_paydown_slider")]
-    assert len(sliders) == 1 and _hidden_when_private(sliders[0])
+def test_paydown_what_if_is_retired():
+    """PaydownWhatIfDefault (owner 2026-12-23): no paydown model anywhere in the app."""
+    assert "_cvm_paydown_slider" not in _SRC
+    assert "If You Paid Down Debt" not in _SRC
+    assert "deleverage_scenario" not in _SRC
 
 
 def test_readonly_guard_still_wraps_the_forms():

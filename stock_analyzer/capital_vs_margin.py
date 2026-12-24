@@ -6,7 +6,7 @@ account's net-equity/leverage trajectory BACKWARD from broker-integration
 go-live (~2026-08-18) to today, joined with F-266's forward-recorded
 `account_daily_snapshots` history (2026-09-10+), and computing interest paid
 plus the derived verdicts (margin's net contribution, break-even rate,
-drawdown decomposition, a deleverage scenario, an up-week/down-week regime
+drawdown decomposition, an up-week/down-week regime
 split).
 
 NO NEW DB TABLE. Everything here is computed live from `trades`,
@@ -187,8 +187,7 @@ def window_income_events(income_events: "list[dict]", golive: "_date | None", en
     was being summed over the ENTIRE loaded event history with no date
     filter, while everything it feeds — `margin_contribution`'s
     `extra_exposure_pnl`/`net_value`, `break_even_rate`,
-    `projected_annual_interest`, and the deleverage scenario's
-    `interest_saved` — is scoped to the reconstruction window
+    `projected_annual_interest` — is scoped to the reconstruction window
     `[golive, end]`. An interest charge from months before go-live (e.g. a
     January MINT margin-interest row) inflated the "Interest since
     go-live" headline even though it predates the window the rest of the
@@ -1351,69 +1350,6 @@ def projected_annual_interest(current_debit: float, effective_annual_rate: float
     forward. A straight-line "if nothing changes" projection — not a
     forecast of future debit or rate changes."""
     return float(current_debit) * float(effective_annual_rate)
-
-
-def deleverage_scenario(gross_book: float, debit: float, paydown: float, rate: float,
-                         eff_rate: float, shock_pct: float) -> dict:
-    """"If you paid down $paydown of debit": interest saved, and the margin
-    call distance + shock-loss outcome before/after — composes
-    `margin.call_distance`/`margin.shock_call_outcome` VERBATIM, no new
-    formula.
-
-    Selling `paydown` worth of stock and using the proceeds to repay the
-    matching debit dollar-for-dollar leaves EQUITY invariant (gross_book and
-    debit both drop by the same amount) — the same invariant
-    `margin.shock_call_outcome`'s own full-repay branch relies on.
-
-    `paydown` is clamped to `[0, debit]` — you cannot pay down more than you
-    owe; `paydown >= debit` fully repays (`new_debit=0`, `call_after=None`
-    per `call_distance`'s own no-debit guard).
-    """
-    paydown = max(0.0, min(float(paydown), float(debit)))
-    new_debit = max(0.0, debit - paydown)
-    new_gross = gross_book - paydown
-
-    interest_now = debit * eff_rate
-    interest_after = new_debit * eff_rate
-    interest_saved = interest_now - interest_after
-
-    call_now = (
-        _margin.call_distance(gross_book, gross_book - debit, debit, rate)
-        if debit > 0 else None
-    )
-    call_after = (
-        _margin.call_distance(new_gross, new_gross - new_debit, new_debit, rate)
-        if new_debit > 0 else None
-    )
-
-    shock_now = (
-        _margin.shock_call_outcome(
-            stock_value_now=gross_book,
-            shocked_stock_value=gross_book * (1.0 + shock_pct / 100.0),
-            margin_debit=debit,
-            rate=rate,
-        ) if debit > 0 else None
-    )
-    shock_after = (
-        _margin.shock_call_outcome(
-            stock_value_now=new_gross,
-            shocked_stock_value=new_gross * (1.0 + shock_pct / 100.0),
-            margin_debit=new_debit,
-            rate=rate,
-        ) if new_debit > 0 else None
-    )
-
-    return {
-        "new_debit": new_debit,
-        "new_gross": new_gross,
-        "interest_now": interest_now,
-        "interest_after": interest_after,
-        "interest_saved": interest_saved,
-        "call_now": call_now,
-        "call_after": call_after,
-        "shock_now": shock_now,
-        "shock_after": shock_after,
-    }
 
 
 def regime_split(series: list[dict], weekly_book_returns: dict, weekly_interest: dict) -> dict:

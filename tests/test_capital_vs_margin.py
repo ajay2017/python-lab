@@ -7,7 +7,6 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import capital_vs_margin as cvm
-from stock_analyzer import margin as _margin
 
 pytestmark = pytest.mark.fast
 
@@ -669,34 +668,10 @@ def test_projected_annual_interest():
     assert cvm.projected_annual_interest(0.0, 0.12) == 0.0
 
 
-def test_deleverage_scenario_call_after_matches_direct_call_distance():
-    gross, debit, rate, eff, shock = 24503.0, 16701.0, 0.25, 0.12, -10.0
-    result = cvm.deleverage_scenario(gross, debit, 5000.0, rate, eff, shock)
-    direct = _margin.call_distance(
-        result["new_gross"], result["new_gross"] - result["new_debit"], result["new_debit"], rate,
-    )
-    assert result["call_after"] == direct
-    assert result["new_debit"] == pytest.approx(11701.0)
-    assert result["new_gross"] == pytest.approx(19503.0)
-    assert result["interest_saved"] == pytest.approx(5000.0 * eff)
-
-
-def test_deleverage_scenario_full_repay_sets_new_debit_zero_and_call_after_none():
-    gross, debit, rate, eff, shock = 24503.0, 16701.0, 0.25, 0.12, -10.0
-    result = cvm.deleverage_scenario(gross, debit, paydown=debit * 2, rate=rate,
-                                      eff_rate=eff, shock_pct=shock)
-    assert result["new_debit"] == 0.0
-    assert result["call_after"] is None
-    assert result["shock_after"] is None
-    assert result["interest_after"] == 0.0
-
-
-def test_deleverage_scenario_zero_debit_never_crashes():
-    result = cvm.deleverage_scenario(gross_book=10000.0, debit=0.0, paydown=0.0,
-                                      rate=0.25, eff_rate=0.12, shock_pct=-10.0)
-    assert result["call_now"] is None
-    assert result["shock_now"] is None
-    assert result["new_debit"] == 0.0
+def test_capital_vs_margin_has_no_deleverage_scenario():
+    """PaydownWhatIfDefault (owner 2026-12-23): margin is the leverage on purpose; the
+    app never models or advises a paydown, so the what-if function is retired."""
+    assert not hasattr(cvm, "deleverage_scenario")
 
 
 def test_regime_split_buckets_by_week_sign():

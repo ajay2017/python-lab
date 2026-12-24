@@ -45571,7 +45571,7 @@ elif page == "💰 Account":
     _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("💰 Account")
     # 🙈 Hide values: read once. `_m` masks text amounts; this flag gates the inputs
-    # that cannot mask their own number (cash form, baseline form, paydown slider).
+    # that cannot mask their own number (cash form, baseline form).
     _acct_priv = st.session_state.get("_privacy", True)
     st.caption(
         "Your account-level view — cash, total value, and true (account-level) "
@@ -46950,10 +46950,6 @@ elif page == "💰 Account":
                     (p["margin_debit"] for p in reversed(_cvm_series) if p.get("margin_debit") is not None),
                     0.0,
                 )
-                _cvm_current_gross = next(
-                    (p["gross_book"] for p in reversed(_cvm_series) if p.get("gross_book") is not None),
-                    0.0,
-                )
 
                 _cvm_be1, _cvm_be2 = st.columns(2)
                 if _cvm_eff_rate is not None:
@@ -46973,7 +46969,6 @@ elif page == "💰 Account":
                     )
                 else:
                     st.caption("No margin debit in this window — break-even rate not applicable.")
-                    _cvm_eff_rate = 0.0
 
                 # ── Regime split ─────────────────────────────────────────────────
                 _cvm_weekly_returns = capital_vs_margin.weekly_compounded_returns(_cvm_book_returns)
@@ -47019,64 +47014,6 @@ elif page == "💰 Account":
                         st.caption(
                             f"Plus {_cvm_dm(_cvm_dd['interest_in_episode'])} interest charged "
                             "during this episode."
-                        )
-
-                # ── Deleverage scenario ───────────────────────────────────────────
-                st.markdown("#### If You Paid Down Debt")
-                if _cvm_current_debit <= 0:
-                    st.caption("No current margin debit — nothing to model here.")
-                elif _acct_priv:
-                    # The slider shows the debit (default = half, max = all), so it
-                    # can't be masked; the shock input / metrics / captions go with it.
-                    st.caption("🙈 Values are hidden — click 👁 Show values in the sidebar to model a paydown.")
-                else:
-                    _cvm_dl1, _cvm_dl2 = st.columns(2)
-                    _cvm_paydown = _cvm_dl1.slider(
-                        "Paydown amount ($)", min_value=0.0,
-                        max_value=round(_cvm_current_debit, 2),
-                        value=round(_cvm_current_debit * 0.5, 2), step=100.0,
-                        key="_cvm_paydown_slider",
-                    )
-                    _cvm_shock_input = _cvm_dl2.number_input(
-                        "Shock size (% decline)", min_value=0.0, max_value=99.0,
-                        value=abs(FRAGILITY_PULLBACK_PCT), step=1.0,
-                        key="_cvm_shock_input",
-                    )
-                    _cvm_dls = capital_vs_margin.deleverage_scenario(
-                        _cvm_current_gross, _cvm_current_debit, _cvm_paydown,
-                        MARGIN_MAINTENANCE_RATE, _cvm_eff_rate, -abs(_cvm_shock_input),
-                    )
-                    _cvm_dl3, _cvm_dl4, _cvm_dl5 = st.columns(3)
-                    _cvm_dl3.metric(
-                        "Interest Saved (annualized)", _cvm_d(_cvm_dls["interest_saved"]),
-                        help=f"{_cvm_dm(_cvm_dls['interest_now'])} → {_cvm_dm(_cvm_dls['interest_after'])}",
-                    )
-                    _cvm_call_now_txt = (
-                        f"{_cvm_dls['call_now']['call_distance_pct']:.1f}%"
-                        if _cvm_dls["call_now"] else "—"
-                    )
-                    _cvm_call_after_txt = (
-                        f"{_cvm_dls['call_after']['call_distance_pct']:.1f}%"
-                        if _cvm_dls["call_after"] else "no debit — N/A"
-                    )
-                    _cvm_dl4.metric("Call Distance Now", _cvm_call_now_txt)
-                    _cvm_dl5.metric("Call Distance After Paydown", _cvm_call_after_txt)
-                    if _cvm_dls["shock_now"] and _cvm_dls["shock_after"]:
-                        st.caption(
-                            f"A {_cvm_shock_input:.0f}% shock today: cushion "
-                            f"{_cvm_dm(_cvm_dls['shock_now']['shock_cushion'])} "
-                            f"({'in call' if _cvm_dls['shock_now']['shock_in_call'] else 'clear'}). "
-                            f"After this paydown: cushion "
-                            f"{_cvm_dm(_cvm_dls['shock_after']['shock_cushion'])} "
-                            f"({'in call' if _cvm_dls['shock_after']['shock_in_call'] else 'clear'})."
-                        )
-                    elif _cvm_dls["shock_now"] and not _cvm_dls["shock_after"]:
-                        st.caption(
-                            f"A {_cvm_shock_input:.0f}% shock today: cushion "
-                            f"{_cvm_dm(_cvm_dls['shock_now']['shock_cushion'])} "
-                            f"({'in call' if _cvm_dls['shock_now']['shock_in_call'] else 'clear'}). "
-                            "After this paydown, the debit is fully repaid — no margin "
-                            "call is possible regardless of the shock."
                         )
 
             st.caption(
@@ -51082,7 +51019,7 @@ About 10 minutes, once a week:
 
 3. **Is every loser protected?** 🥧 Portfolio Overview → Position Detail & Protective Stops, sorted by P&L (%): every losing holding should show a Stop.
 
-4. **Could a bad week force a margin call?** 💰 Account → 💳 Capital vs Margin → If You Paid Down Debt. Turn on 👁 Show values, set Shock size to a bad week's drop, and leave paydown at 0.
+4. **Could a bad week force a margin call?** 🔗 Risk Analysis → 🧯 After My Rules → 📐 What a shock would do to your margin cushion states how many of the modeled downside scenarios would trigger a margin call, and the scenario picked in the Scenario box reads 🔴 would trigger a margin call, 🟡 within the fragility warning band, or 🟢 clear of a margin call (shown while the account is on margin). 📐 Margin Call Distance (💰 Account; 🧾 Summary's Book Safety strip shows it as Distance to call) is today's cushion.
 
 5. **Is borrowing paying?** 🧾 Summary → 🧭 Is this account earning extra? → How this is worked out → Borrowed money.
 
@@ -51544,7 +51481,7 @@ On the 💰 Account page, enter your **Net cash / margin ($)**:
 - A **positive** number = uninvested cash you own.
 - A **negative** number = a **margin debit** (you've borrowed to hold more stock than your cash covers). The app handles this correctly — your Total, Growth, and Return all subtract the loan.
 - **Don't enter "margin available"** — that's borrowing *capacity*, not money you own.
-- With **🙈 Hide values** on, the cash box is hidden (an input can't mask its number) — click **👁 Show values** in the sidebar to edit it. The same goes for the baseline form and Capital vs Margin's *If You Paid Down Debt* slider.
+- With **🙈 Hide values** on, the cash box is hidden (an input can't mask its number) — click **👁 Show values** in the sidebar to edit it. The same goes for the baseline form.
 
 Under the cash figures, a **🧪 Net capital check** line shows your net capital two ways: from your journal (the Total Account Value above) and from Robinhood's own positions saved in the same sync as the cash. When they differ, an expander names each ticker and how many shares each side holds; a name with no price, or one with a stock split logged since the sync, is listed but left out of the figure. A sell Robinhood has filled but that isn't in your journal yet makes the journal figure read too high, so **new-position sizing uses the lower of the two**: when Robinhood's figure is lower the line says its sizes are capped at Robinhood's figure, and when it is higher sizing keeps the journal figure (it can only ever make a size smaller). The same lower figure feeds the 25%-of-net-capital cap and the daily new-position budget on Grow Today, 📋 Watchlist, 📈 Analysis and the emails. When Robinhood's positions can't be compared (no snapshot yet, the cash wasn't saved by the same sync, nothing priced), the line says why and sizing uses the journal figure. If you save the cash balance by hand, the Note box starts blank when the saved note is the sync's, and a hand-saved balance never keeps the sync's note, so it isn't mistaken for a synced one.
 
@@ -51575,7 +51512,7 @@ Below the Capital Trend section, the **Leverage & Margin Cushion** chart shows y
 Right below Leverage & Margin Cushion, the **Portfolio Risk Trend** chart plots your portfolio beta and diversification score (0-100, higher = less correlated) day over day, from the same settled end-of-day figures. Like the Leverage chart, it's forward-only (no backfill) and needs a few days of history before it renders. A gap in either line means that metric couldn't be computed that day (e.g. too few price histories to measure correlation) — never filled in as zero or a neutral midpoint. The correlation/diversification figures assume equal weighting across your holdings, a simplification — not the same gate-weighted number used elsewhere in the app. This is the historical counterpart to the Rebalancer's live "if you trim, beta drops to X" and the Diversification Advisor's "if you add, beta goes to X" figures — it answers "did it actually happen," independent of crediting any one recommendation.
 
 **5. Analyze your margin cost (💳 Capital vs Margin analysis).**
-Below the Leverage & Margin Cushion chart, the **Capital vs Margin** section answers **"was trading on margin actually worth it?"** by reconstructing your account's value backward from broker integration (~mid-August) to today and comparing two curves: your actual (levered) equity against a synthetic unlevered curve anchored at the same starting point. The gap between the two is purely margin's cumulative effect. Use the period toggle to zoom in or out — the chart visually distinguishes reconstructed history (before the live daily snapshots began, shown with a dotted line and shaded background) from recorded data (forward from that point, solid line). Below the chart, you'll see: **how much margin earned or cost you** (extra-exposure P&L minus interest paid), **at what annualized book return margin breaks even**, **how margin amplified a specific drawdown** (if you select one), **projected annual interest** at current leverage, and **a deleverage scenario** (if you paid down $X, here's your new interest cost and margin-call buffer). All numbers are awareness-only — the app never recommends de-risking as an enforcement, just as context for your own decision. Today's cash comes from the last broker sync, so the section adjusts it only for a trade you logged with a fill time that falls after that sync; a trade with no fill time the app can place against the sync (left blank, or an import) is not adjusted, because the app can't tell whether the sync already counted it. It is named in an ℹ️ line under the section's intro, and the cash check can fail by about that amount until the next broker sync after the trade (for an import, the next day's sync).
+Below the Leverage & Margin Cushion chart, the **Capital vs Margin** section answers **"was trading on margin actually worth it?"** by reconstructing your account's value backward from broker integration (~mid-August) to today and comparing two curves: your actual (levered) equity against a synthetic unlevered curve anchored at the same starting point. The gap between the two is purely margin's cumulative effect. Use the period toggle to zoom in or out — the chart visually distinguishes reconstructed history (before the live daily snapshots began, shown with a dotted line and shaded background) from recorded data (forward from that point, solid line). Below the chart, you'll see: **how much margin earned or cost you** (extra-exposure P&L minus interest paid), **at what annualized book return margin breaks even**, **how margin amplified a specific drawdown** (if you select one), and **projected annual interest** at current leverage. The section measures the past; the app's leverage decision on new buys is the leverage limit (🧾 Summary → Book Safety). Today's cash comes from the last broker sync, so the section adjusts it only for a trade you logged with a fill time that falls after that sync; a trade with no fill time the app can place against the sync (left blank, or an import) is not adjusted, because the app can't tell whether the sync already counted it. It is named in an ℹ️ line under the section's intro, and the cash check can fail by about that amount until the next broker sync after the trade (for an import, the next day's sync).
 
 **6. Keeping it in sync with your broker (it's manual for now).**
 The app doesn't auto-connect to your brokerage yet, so you keep it current with two light habits — and they map to the app's only two inputs:

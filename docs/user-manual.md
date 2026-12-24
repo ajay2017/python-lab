@@ -94,7 +94,7 @@ Pre-market and end-of-day, the **email cron** may have already sent you a protec
 1. **Am I following the app's buys?** `📜 Recommendations History` → Summary, Date range "All time": compare Avg acted outcome with Avg missed outcome. Deeper read: `📊 Predictive Analytics` → ⚖️ Discretion Value. A buy counts as acted only if it's logged with the Trigger "Recommendation" on the same day as the call.
 2. **Am I holding winners?** `🥧 Portfolio Overview` → 💰 Tax → Held (days).
 3. **Is every loser protected?** `🥧 Portfolio Overview` → Position Detail & Protective Stops, sorted by P&L (%): every losing holding should show a Stop.
-4. **Could a bad week force a margin call?** `💰 Account` → 💳 Capital vs Margin → If You Paid Down Debt. Turn on 👁 Show values, set Shock size to a bad week's drop, and leave paydown at 0.
+4. **Could a bad week force a margin call?** `🔗 Risk Analysis` → 🧯 After My Rules → 📐 What a shock would do to your margin cushion states how many of the modeled downside scenarios would trigger a margin call, and the scenario picked in the Scenario box reads 🔴 would trigger a margin call, 🟡 within the fragility warning band, or 🟢 clear of a margin call (shown while the account is on margin). 📐 Margin Call Distance (`💰 Account`; `🧾 Summary`'s Book Safety strip shows it as Distance to call) is today's cushion.
 5. **Is borrowing paying?** `🧾 Summary` → 🧭 Is this account earning extra? → How this is worked out → Borrowed money.
 6. **Am I beating the index?** The same card's headline (vs SPY). For QQQ: `🎯 My Edge` → 📐 Benchmark Mirror → Portfolio vs Shadow ($).
 
