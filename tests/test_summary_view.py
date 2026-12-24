@@ -638,11 +638,5 @@ def test_day_direction_unpriced_is_missing_never_flat():
 # act bucket (covered in tests/test_decision_bucket.py).
 
 
-# ─── avg_score_label ─────────────────────────────────────────────────────────
-
-def test_avg_score_label_at_threshold_reads_above():
-    assert summary_view.avg_score_label(COMPOSITE_BUY, COMPOSITE_BUY) == "above buy threshold"
-
-
-def test_avg_score_label_below_threshold():
-    assert summary_view.avg_score_label(COMPOSITE_BUY - 1, COMPOSITE_BUY) == "below buy threshold"
+# avg_score_label was deleted 2026-12-24 (SummaryTrackRecordHedge): the Avg
+# Score tile shows the bare figure, as 🏠 Home's does.

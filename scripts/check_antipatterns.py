@@ -159,7 +159,8 @@ Rules (each an AST signature, low false-positive by design):
   DISCLAIMER_TEXT            — a string literal (or an f-string's constant parts), outside
       docstrings, containing a disclaiming phrase from `_DISCLAIMER_PHRASES` (case-insensitive:
       "awareness only", "informational only", "context only", "not a gate", "never changes a
-      recommendation", "your call"). The app decides, it does not inform (CLAUDE.md "Operating
+      recommendation", "your call", "worth confirming", "not a reason to ignore", "not a signal
+      to act", "not a prediction"). The app decides, it does not inform (CLAUDE.md "Operating
       posture", owner 2026-12-20): text beside a decision that disclaims it ("awareness only;
       this never changes a recommendation") is a second voice, and was false once a gate
       existed (the leverage stopgap). Batch 1d added this rule; the ~100 sites that existed
@@ -246,6 +247,11 @@ _RENDER_LAYER = {"app.py", "cron_runner.py"}
 _DISCLAIMER_PHRASES = (
     "awareness only", "informational only", "context only", "not a gate",
     "never changes a recommendation", "your call",
+    # SummaryTrackRecordHedge (2026-12-24): the hedge beside 🧾 Summary's
+    # sell rows ("worth confirming before you act, not a reason to ignore the
+    # call") and the Avg Score tooltip ("not a signal to act").
+    "worth confirming", "not a reason to ignore", "not a signal to act",
+    "not a prediction",
 )
 _DISCLAIMER_WINDOW = 50   # characters of the literal kept on each side of a match, for the key
 

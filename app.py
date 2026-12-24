@@ -19093,14 +19093,11 @@ elif page == "🧾 Summary":
     with _s5, st.container(border=True):
         st.metric(
             "Avg Score", f"{_sm_avg_score:.0f}/100",
-            # The COMPOSITE_BUY comparison lives in summary_view, not here — a
-            # bare `_sm_avg_score >= COMPOSITE_BUY` in app.py would trip the
-            # POLICY_DECISION_IN_RENDER ratchet, and correctly so.
-            summary_view.avg_score_label(_sm_avg_score, COMPOSITE_BUY),
-            delta_color="off",
-            help=f"Mean composite score across held positions. The new-position "
-                 f"buy threshold is {COMPOSITE_BUY:.0f}; this average is a "
-                 f"portfolio-quality reading, not a signal to act.",
+            # Bare figure, as on 🏠 Home's tile (SummaryTrackRecordHedge,
+            # owner 2026-12-24): the old "above/below buy threshold" label and
+            # its "not a signal to act" tooltip showed a score rule with no
+            # decision behind it.
+            help="Mean composite score across held positions.",
         )
     if _sm_xc_unread:
         st.caption(home_dock.XC_UNREAD_NOTE)
@@ -19283,49 +19280,12 @@ elif page == "🧾 Summary":
                         st.session_state["_pending_page"] = "🏠 Home"
                         st.rerun()
 
-                # ── Protective track-record disclosure (awareness only) ──────
-                # When there's an EXIT/TRIM item to act on, surface the SAME
-                # already-computed 🛡️ Defense-facet verdict shown on the 🎯
-                # Engine Track Record card below — reads the published
-                # `_etr_cache`, never recomputes it here (this app's
-                # coordination pattern: a consumer reads a producer's cache or
-                # treats it as unknown, it never duplicates the computation).
-                # The Engine Track Record card-data block that (re)builds
-                # `_etr_cache` runs LATER in this same page render, so on the
-                # first render of a NEW day this cache can still carry
-                # YESTERDAY's date/values at the moment this block reads it —
-                # checked explicitly below (never trust a same-day assumption)
-                # so a stale verdict reads as "not yet available this render"
-                # rather than a quietly-wrong number.
-                # Never gates/reorders/suppresses anything — a footnote, not a
-                # rule.
-                _sm_etr_cache_for_act = st.session_state.get("_etr_cache")
-                _sm_etr_fresh_for_act = (
-                    _sm_etr_cache_for_act is not None
-                    and _sm_etr_cache_for_act.get("date") == _today_et().isoformat()
-                )
-                if _sm_etr_fresh_for_act and (_sm_chips["EXIT"] > 0 or _sm_chips["TRIM"] > 0):
-                    _sm_prot_h_for_act = _sm_etr_cache_for_act.get("protective_headline")
-                    if _sm_prot_h_for_act is None:
-                        _sm_prot_h_for_act = {}
-                    _sm_prot_alpha_for_act = _sm_prot_h_for_act.get("protect_alpha")
-                    # 2026-09-24 app review, B1: "ran early" is now protect_alpha
-                    # > 0 (see protective_track_record.py's module docstring —
-                    # formula flipped to match the app-wide alpha convention;
-                    # the LABEL/threshold this caption fires on is unchanged,
-                    # only which raw sign triggers it).
-                    if (_sm_prot_h_for_act.get("band") == "firm"
-                            and _sm_prot_alpha_for_act is not None
-                            and _sm_prot_alpha_for_act > 0):
-                        st.caption(
-                            "ℹ️ This engine's protective EXIT/TRIM calls have "
-                            "historically run early — the flagged names went on "
-                            "to beat SPY by an average of "
-                            f"{abs(_sm_prot_alpha_for_act):.1f}pp afterward "
-                            f"(n={_sm_prot_h_for_act.get('n_mature', 0)} tracked "
-                            "calls). Worth confirming before you act, not a "
-                            "reason to ignore the call."
-                        )
+                # The "protective calls have run early … worth confirming before
+                # you act" caption that sat here was deleted 2026-12-24
+                # (SummaryTrackRecordHedge, owner-approved; reverses the
+                # 2026-09-22 F-277 decision): a second voice beside the app's
+                # own EXIT/TRIM calls. The record stays on the Engine Track
+                # Record card's 🛡️ Defense facet.
 
                 # ONE CARD PER ITEM (2026-08-28). This strip previously rendered
                 # a single derived line ("REDUCE — DETERIORATION EXIT APP" from
@@ -20214,9 +20174,10 @@ elif page == "🧾 Summary":
             # (1) the skipped-call counterfactual — what the calls you did NOT
             #     act on returned — which is the only guard against reading the
             #     Offense number as pure skill rather than selection; and
-            # (2) the caveat that this is measured FORWARD from the warning, so
-            #     it is never a claim the App predicted the initial weakness.
-            # Both fit in one caption; neither justified its own row.
+            # (2) the start date. The "measured AFTER the warning, not a
+            #     prediction of it" clause was deleted 2026-12-24
+            #     (SummaryTrackRecordHedge): the Defense facet's basis line
+            #     already says "avg vs SPY after the warning".
             _etr_cap = []
             if _etr_m_alpha is not None:
                 _etr_cap.append(f"Calls you skipped: {_etr_m_alpha:+.1f}pp")
@@ -20227,8 +20188,8 @@ elif page == "🧾 Summary":
                     f"since {_etr_since.strftime('%b %d, %Y')}"
                     if hasattr(_etr_since, "strftime") else f"since {_etr_since}"
                 )
-            _etr_cap.append("measured AFTER the warning, not a prediction of it")
-            st.caption(" · ".join(_etr_cap) + ".")
+            if _etr_cap:
+                st.caption(" · ".join(_etr_cap) + ".")
             if st.session_state["_etr_cache"].get("recs_unread"):
                 st.caption(_RECS_UNREAD_CAPTION)
             # 2026-09-24 app review, B2: replaces the old plain-text "Defense
@@ -20248,34 +20209,13 @@ elif page == "🧾 Summary":
                 st.session_state["_pending_page"] = "🎯 My Edge"
                 st.rerun()
 
-            # 2026-09-21 app-review Part 2 #4, owner decision 2026-09-22: the
-            # Act Today caption above (~line 11998) surfaces this SAME
-            # Defense-facet finding, but only on a day with a live EXIT/TRIM
-            # item -- most days have none (CLAUDE.md's own F-204a note), so
-            # the standing finding was invisible most days even though it's
-            # a persistent fact, not a transient one. This card renders
-            # daily regardless of Act Today's state, so disclose the same
-            # already-computed verdict here unconditionally instead. States
-            # only the measured number, never a cause -- the 2026-09-17
-            # regime-confound follow-up found this concentrated in a
-            # handful of high-beta names rather than broad-based, so that
-            # qualifier is included to avoid reading this as a verdict on
-            # every future exit.
-            # 2026-09-24 app review, B1: "ran early" is now protect_alpha > 0
-            # (formula flipped to match the app-wide alpha convention, see
-            # protective_track_record.py's module docstring) — the label
-            # and threshold this fires on are unchanged, only the sign.
-            if (_etr_prot_band == "firm" and _etr_prot_alpha is not None
-                    and _etr_prot_alpha > 0):
-                st.caption(
-                    "ℹ️ Historically, this engine's protective EXIT/TRIM "
-                    "calls have run early — the flagged names went on to "
-                    f"beat SPY by an average of {abs(_etr_prot_alpha):.1f}pp "
-                    f"afterward (n={_etr_prot_n} tracked calls), concentrated "
-                    "in a handful of high-beta names rather than broad-based. "
-                    "Worth confirming before acting, not a reason to ignore "
-                    "a call."
-                )
+            # The daily "Historically, this engine's protective EXIT/TRIM calls
+            # have run early … Worth confirming before acting" caption (F-277,
+            # owner 2026-09-22) was deleted 2026-12-24 with its Act Today twin
+            # (SummaryTrackRecordHedge, owner-approved under the 2026-12-20
+            # top-priority rule). The measured record stays on the 🛡️ Defense
+            # facet above; whether it should change the exit rules is a
+            # beta-adjusted re-read at the ~2027-02-15 strategic review.
 
     with _sm_ptr_row1[1]:
         # 🔔 Catalyst Watch — promoted into Row 1 beside the Engine Track Record
@@ -51681,7 +51621,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
             st.markdown(
                 """
 - **🏠 Home** — Today's Brief: the daily decision summary, followed by the Evening Debrief and AI Snapshot sections. The Evening Debrief's Plan vs Reality lists a stock you bought today while the app was holding it back as "Not a Go signal, so not graded here" (since 2026-12-17), never as missed or dodged, even after a later Home build drops it. **A dock pinned to the bottom of the window** has three tabs, and its title bar folds it down to one line. **⚠️ Notices** opens each time Home loads or reruns (a tab you pick stays during the 60-second refresh). At its top, a **notices line** names anything that needs a look (e.g. "⚠️ Needs a look: **Broker drift**") or gives a quiet note count on an otherwise clean day; below it sit the data and system notices that used to be in the collapsed "⚠️ Alerts" box (Day Shock, the price cross-check, broker drift, Journal vs Robinhood, System Trust, a data outage with its Retry button, and the rest). **💹 Live Prices** shows your held positions and refreshes every 60 seconds, and **📈 Markets** shows the index tiles (an index Yahoo hasn't published a usable last close for is named in a muted line instead of a tile, never shown as a 0% day); under the S&P 500 and NASDAQ tiles a line gives each one's trend label (see 🌐 Macro below), and under the tiles the sector funds are listed as Falling / Weakening / Rising chips ("you N%" on the ones you hold, once Home has built your portfolio), dated to the close they describe, with a **Full trend table ↗** button that opens the same summary and tables as 🌐 Macro (and an **Open this table on 🌐 Macro** button). What to act on today is in 📋 Today's Brief's own 🔴 Act Today section and its Today's Actions card, not in the dock. Protective banners that must not be folded away (such as unreadable manual stops or the held-stop basis) stay in the page itself, not in the dock. **On every other page the dock has the same three tabs.** Its ⚠️ Notices tab shows one line from 🏠 Home's last build (the time, the 🔴 Act Today count and the Needs-a-look line) with an **Open 🏠 Home** button. It says so when Home's latest build didn't finish (or hasn't run) this session, for example when you left Home before it finished loading; when only Home's notices didn't finish, it still gives the 🔴 Act Today count. After a trade or holdings update (since 2026-12-23) it states the decision instead of a stale count: the Act Today calls that still stand, then *no decision on anything else: your holdings or sectors changed after 🏠 Home's last check*, or *No decision* alone when no call stands; a line from an earlier day reads *No decision: 🏠 Home hasn't checked today's holdings yet*. Its 💹 Live Prices tab shows your held positions once Home has loaded them this session. In 🏠 Home's ⚠️ Notices tab, a **⚠️ Day Shock banner** flags any held ticker that's moved 5% or more today (up or down) with a red/green chip (on a weekend, a holiday or before the 9:30 open it says "in the last session" with that session's date, because the live move then is the last completed session's) — pure awareness, shown only on a day it actually happens, and it never changes a recommendation or the deterioration Watch/Trim/Exit tier on its own. Behind the scenes, every held position's price is quietly cross-checked against an independent data source; if they disagree beyond a safe tolerance a red banner names the ticker so you know to verify against your broker before trusting a stop or your P&L. If that same disagreement has been growing since the last time it was checked, the banner now says so ("widened from X% to Y% since `<date>`") — a first-time integrity fault reads differently from one that's been quietly getting worse. A **🧬 Structural alert banner** flags a newly-formed correlation cluster among your holdings since your last 🧬 Structural Scan (see 🧩 Intelligence below) — shown only when a genuinely new pairing has formed, never on a cluster that's merely still there or one that's lost a member. Unlike Day Shock, this one is NOT purely informational: it pauses Grow Today's "add-to-winner" suggestion on the held tickers at that new pair's endpoints until you review it in a fresh Structural Scan (or the correlation naturally drops back down) — it never recommends a trim, and your existing single-name/sector caps are completely unaffected. A **second, separate pause** works alongside it: when two names you hold sit at *danger-tier* correlation (≥0.80) — a standing near-duplicate exposure rather than a newly-formed one — Grow Today's add-to-winner is paused on **both** names, and a "🔗 Add Paused — Standing Correlated Pair" block names the partner and the correlation. This one has **no acknowledge step**: unlike the cluster pause above, a Structural Scan does not clear it, and neither does trimming the weaker name (trimming doesn't change how correlated two stocks are). It lasts while the pair stays that correlated and you hold both. It fires off the pair's own correlation, whether or not 📡 Signals shows the pair's card. Still pure suppression: the app never trims either name of the pair, and the hard caps are untouched. **And if a holding's price history couldn't be loaded at all**, a 🔍 line under Grow Today names it: that holding was left out of both correlation checks entirely, so no pairing involving it could be detected. It is deliberately *not* treated as a reason to pause anything — but it is also never silently counted as "checked and fine," which is what used to happen.
-- **🧾 Summary** — the cockpit: one screen that answers "is the book safe, what must I do today, and is anything drifting" without visiting another page. Six zones, in order of urgency. **① Book Safety** (top, colour-coded) — leverage ×, margin cushion, distance to a margin call, and whether your share counts still match the broker. It shows a grey **"not verified"** rather than green when your cash balance hasn't been loaded — an unmeasured book and a debt-free book are not the same thing, and it won't guess. Broker drift likewise distinguishes **In sync** (checked, matches), **Clean, dated** (matched when last captured, but that snapshot is old), **Trades pending** (differences explained by trades you logged since), and **Not checked** (unknown). Under the strip, one line states the leverage-limit decision for new buys, in the same words 🏠 Home uses; a levered book with a cushion shows amber while that limit holds new buys or its decision can't be read, and green when the limit leaves room. **② Today** — 5 KPI tiles: Portfolio Value (+ 45-day sparkline), Unrealized P&L, Today's P&L (Home's Tier-B figure when available, else an honestly-labelled held-mark), **Today's Movers** (the 3 biggest moves either way; a name with no quote is reported unpriced, never as a flat 0%), and Avg Score against the buy threshold. The movers tile **renames itself "Last session's movers"** on a weekend, a holiday, or before the open — the change is measured against the previous close, so it only means "today" once today's session has begun. **③ Act Today** — bucketed as **EXIT · TRIM · WATCH** so you can tell an alarm's *nature* at a glance, then **one row per item** (badge · ticker · why · composite score), worst first. Below it a purple banner names any tickers under an active reduce/exit call whose ADD suggestions are being suppressed app-wide. Same source as Home, so it can never under-report. When there's a live EXIT or TRIM item and this engine's own protective track record is measurably running early, a small note appears above the rows stating the measured number (e.g. "historically run early... average N pp... worth confirming before you act, not a reason to ignore the call") — a factual disclosure of a real, tracked pattern, never a reason by itself to override the call. **④ Portfolio Health** — four cards: Risk Posture (falls back to counting the protective calls in today's Brief when the fragility dial can't be computed, and says "not computed" rather than an all-clear if that's missing too), Thesis Integrity (**names** the weakening tickers, not just a count), Diversification, and Active Vetoes. All four say "not checked" rather than "none" when they genuinely don't know. **⑤ Horizon** — three cards: 🎯 Engine Track Record (whether acting on the app's calls has beaten the S&P, offence and defence, alongside what the calls you *skipped* returned so the headline can't read as pure skill), 🔔 Catalyst Watch (which holdings report and when, flagged 🚫 when the name is also under a reduce call), and 📋 Portfolio Thesis (this week's five standing claims, each marked held or shifted). The full ledger with last week's comparison stays in the collapsed expander below. **"Alert level" there is not the same thing as "Risk Posture" above it** — alert level counts danger-level alerts, risk posture reads the market regime, so the two can legitimately differ. **⑥ Top Positions** — your 6 largest by weight: score coloured by the same Buy/Hold/Sell bands the rest of the app uses, a weight bar scaled to your single-name cap, an inline EXIT/TRIM/CAP badge, and ⚡ on a same-day shock. A footer counts how many rose, fell, or had no quote. The full Holdings table is one click away in an expander. Reads what Home already computed this session — visit 🏠 Home first if this page says it needs today's Brief. **The 🧭 "Is this account earning extra?" card** sits on this page too: the dollars you are ahead of or behind the same money left in SPY since tracking began (from your baseline row; the card's starting-point line names it), the borrowed-money net for complete months whose margin interest has posted (paid, cost, too close to call, or incomplete), and the tax already triggered by this year's sales. Its figures are as of the last close, and the same lines arrive in the Sunday weekly debrief email.
+- **🧾 Summary** — the cockpit: one screen that answers "is the book safe, what must I do today, and is anything drifting" without visiting another page. Six zones, in order of urgency. **① Book Safety** (top, colour-coded) — leverage ×, margin cushion, distance to a margin call, and whether your share counts still match the broker. It shows a grey **"not verified"** rather than green when your cash balance hasn't been loaded — an unmeasured book and a debt-free book are not the same thing, and it won't guess. Broker drift likewise distinguishes **In sync** (checked, matches), **Clean, dated** (matched when last captured, but that snapshot is old), **Trades pending** (differences explained by trades you logged since), and **Not checked** (unknown). Under the strip, one line states the leverage-limit decision for new buys, in the same words 🏠 Home uses; a levered book with a cushion shows amber while that limit holds new buys or its decision can't be read, and green when the limit leaves room. **② Today** — 5 KPI tiles: Portfolio Value (+ 45-day sparkline), Unrealized P&L, Today's P&L (Home's Tier-B figure when available, else an honestly-labelled held-mark), **Today's Movers** (the 3 biggest moves either way; a name with no quote is reported unpriced, never as a flat 0%), and Avg Score (the mean composite of your holdings). The movers tile **renames itself "Last session's movers"** on a weekend, a holiday, or before the open — the change is measured against the previous close, so it only means "today" once today's session has begun. **③ Act Today** — bucketed as **EXIT · TRIM · WATCH** so you can tell an alarm's *nature* at a glance, then **one row per item** (badge · ticker · why · composite score), worst first. Below it a purple banner names any tickers under an active reduce/exit call whose ADD suggestions are being suppressed app-wide. Same source as Home, so it can never under-report. **④ Portfolio Health** — four cards: Risk Posture (falls back to counting the protective calls in today's Brief when the fragility dial can't be computed, and says "not computed" rather than an all-clear if that's missing too), Thesis Integrity (**names** the weakening tickers, not just a count), Diversification, and Active Vetoes. All four say "not checked" rather than "none" when they genuinely don't know. **⑤ Horizon** — three cards: 🎯 Engine Track Record (whether acting on the app's calls has beaten the S&P, offence and defence, alongside what the calls you *skipped* returned so the headline can't read as pure skill), 🔔 Catalyst Watch (which holdings report and when, flagged 🚫 when the name is also under a reduce call), and 📋 Portfolio Thesis (this week's five standing claims, each marked held or shifted). The full ledger with last week's comparison stays in the collapsed expander below. **"Alert level" there is not the same thing as "Risk Posture" above it** — alert level counts danger-level alerts, risk posture reads the market regime, so the two can legitimately differ. **⑥ Top Positions** — your 6 largest by weight: score coloured by the same Buy/Hold/Sell bands the rest of the app uses, a weight bar scaled to your single-name cap, an inline EXIT/TRIM/CAP badge, and ⚡ on a same-day shock. A footer counts how many rose, fell, or had no quote. The full Holdings table is one click away in an expander. Reads what Home already computed this session — visit 🏠 Home first if this page says it needs today's Brief. **The 🧭 "Is this account earning extra?" card** sits on this page too: the dollars you are ahead of or behind the same money left in SPY since tracking began (from your baseline row; the card's starting-point line names it), the borrowed-money net for complete months whose margin interest has posted (paid, cost, too close to call, or incomplete), and the tax already triggered by this year's sales. Its figures are as of the last close, and the same lines arrive in the Sunday weekly debrief email.
 - **🧑‍⚖️ The Judge** — **BETA, audit authority only: it never gates a recommendation.** Collects each advisor's opinion on a ticker, weights them by their own past accuracy once they clear a minimum sample, and flags **coherence gaps** — a name under an active protective veto that no other risk surface is currently flagging. It reports; it never suppresses or changes a call.
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
 - **📄 Reports** — every report in one place: **📈 Performance Review** (opens first: a point-in-time return-vs-SPY / recs-and-gates / trade-behavior / leverage-and-risk-drift snapshot for a picked period), the **🗓️ Weekly Debrief** (an AI narrative of the week), the **🧭 Monthly Decision Review (AI)** (is the engine picking well, and do you act on what it surfaces) and the **🧾 Tax Report** (realized short-term/long-term gains by tax year, wash-sale flags). Performance Review and Tax Report are owner-only and have CSV/Markdown export; the two AI reports are also open to a read-only viewer.

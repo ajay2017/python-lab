@@ -123,7 +123,7 @@ python-lab/
     ├── decision_bucket.py          Brief defensive-item bucketing: Act Today vs Monitoring/Awareness split (calm-advisor, pure)
     ├── summary_view.py             🧾 Summary cockpit view-helpers (pure, no Streamlit/DB): book_safety (5-state drift + never-green-without-evidence),
     │                               quote_change_pct (single quote reader), movers_window (today vs last session), top_movers, score_tone (reuses the
-    │                               rec bands, invents no cutoffs), weight_bar_pct, position_status_badge, day_direction_counts, avg_score_label
+    │                               rec bands, invents no cutoffs), weight_bar_pct, position_status_badge, day_direction_counts
     ├── position_lifecycle.py       Held-position state (settling → established → winning; at_risk/exit override) — calm-advisor nudge-cadence gate
     ├── signal_hysteresis.py        Calm-advisor "steady vs yesterday" damper — annotate-only continuity marker (Tier 2C)
     ├── evening_debrief.py          Evening Debrief: PM companion to Today's Brief (plan-vs-reality, today's trades, tomorrow's setup)

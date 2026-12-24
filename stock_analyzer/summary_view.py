@@ -549,18 +549,3 @@ def day_direction_counts(port_df, live_prices: dict | None) -> dict:
 # renders "not computed" — never green — when that source is absent.
 
 
-def avg_score_label(avg_score: float, composite_buy: float) -> str:
-    """One-line label for the Avg Score KPI tile.
-
-    Parameters
-    ----------
-    avg_score     : mean composite score across held positions.
-    composite_buy : COMPOSITE_BUY constant (comparison lives here, not in app.py).
-
-    Returns
-    -------
-    "above buy threshold" or "below buy threshold"
-    """
-    if avg_score >= composite_buy:
-        return "above buy threshold"
-    return "below buy threshold"
