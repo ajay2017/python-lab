@@ -841,25 +841,35 @@ _FIT_HELD_KINDS = frozenset({"sector", "beta", "sector_unknown", "fit_unknown",
 
 
 def watchlist_held_cache(recs, day_iso) -> "dict | None":
-    """``{"day", "held": {TICKER: hold_reason}}`` over the ENTRY_HELD cards plus the
-    NEAR_ENTRY cards a portfolio-fit hold downgraded (``suppression_kind`` in
-    ``_FIT_HELD_KINDS``; reason = the card's ``portfolio_caution``), or None when there
-    are no recs to read (the page couldn't build them -- never ``{}`` for failure; an
-    empty ``held`` means checked, nothing held)."""
+    """``{"day", "held": {TICKER: hold_reason}, "fit": [TICKER, ...]}`` over the
+    ENTRY_HELD cards plus the NEAR_ENTRY cards a portfolio-fit hold downgraded
+    (``suppression_kind`` in ``_FIT_HELD_KINDS``; reason = the card's
+    ``portfolio_caution``), or None when there are no recs to read (the page couldn't
+    build them -- never ``{}`` for failure; an empty ``held`` means checked, nothing
+    held). ``fit`` is the sorted tickers whose held entry came from a fit card, mirroring
+    ``held``'s writes (an ENTRY_HELD card overwrites the entry and makes it a market hold;
+    a fit card marks it only when it inserts), so a reader can tell a market hold (stands
+    after a trade) from a book-dependent fit hold (A6 C9b, `stale_withhold.journal_buy_note`).
+    A cache built before this key existed has no ``fit``: readers treat it as unknown."""
     if recs is None:
         return None
     held = {}
+    source = {}
     for r in recs:
         if not isinstance(r, dict):
             continue
         if r.get("action") == "ENTRY_HELD":
-            held[str(r.get("ticker", "")).upper()] = (
-                r.get("hold_reason") or "held by the shared entry check")
+            tk = str(r.get("ticker", "")).upper()
+            held[tk] = (r.get("hold_reason") or "held by the shared entry check")
+            source[tk] = "entry"
         elif (r.get("action") == "NEAR_ENTRY"
                 and r.get("suppression_kind") in _FIT_HELD_KINDS):
-            held.setdefault(str(r.get("ticker", "")).upper(),
-                            r.get("portfolio_caution") or "held by the portfolio-fit check")
-    return {"day": day_iso, "held": held}
+            tk = str(r.get("ticker", "")).upper()
+            if tk not in held:
+                held[tk] = r.get("portfolio_caution") or "held by the portfolio-fit check"
+                source[tk] = "fit"
+    return {"day": day_iso, "held": held,
+            "fit": sorted(tk for tk, s in source.items() if s == "fit")}
 
 
 def _note_reason(text) -> str:

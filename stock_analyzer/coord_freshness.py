@@ -259,14 +259,18 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "a stale copy re-sizes asks the Watchlist no longer shows",
     },
     # Added with the shared new-entry check (chunk 4): {day, held: {TICKER:
-    # hold reason}} of today's ENTRY_HELD Watchlist cards, read ONLY by the
-    # Trade Journal's BUY-confirm note (awareness, never blocks or sizes) --
-    # so DECORATIVE. None = the page couldn't build its recommendations (never
-    # {}); the reader then says nothing.
+    # hold reason}, fit: [TICKER]} of today's ENTRY_HELD and portfolio-fit-held
+    # Watchlist cards (`fit` lists the fit-held names, A6 C9b), read ONLY by the
+    # Trade Journal's BUY-confirm note (never blocks or sizes) -- so DECORATIVE.
+    # The note withholds a fit hold on a stale stamp (a market hold stands).
+    # None = the page couldn't build its recommendations (never {}); the reader
+    # then says nothing.
     "_wl_held_cache": {
         "producer": "watchlist", "tier": TIER_DECORATIVE,
-        "why": "today's names the Watchlist is holding back from a new entry; "
-               "the Trade Journal BUY confirm only notes it (awareness, never a gate)",
+        "why": "today's names the Watchlist is holding back from a new entry "
+               "(market holds and portfolio-fit holds, with a `fit` list); the "
+               "Trade Journal BUY confirm states them, but withholds a fit hold "
+               "once the book changed after the Watchlist's last check (never a gate)",
     },
     # Added with R3 RegistryGaps (2026-12-05): five caches that were written and
     # read across pages but missing from this registry, so they read as

@@ -38,6 +38,8 @@ Part 8 (C8): 🔔 Catalyst Pre-Earnings Playbook (`playbook_card`): which Playbo
 stand after a trade, from the verified Act Today read and whether the page's frame is live;
 C8b: 🎯 My Edge (`orphan_add`), the 🔗 Risk Analysis sector card (`risk_sector_card`) and the
 🧾 Summary Portfolio Thesis (`thesis_view`).
+Part 9 (C9b): 📒 Trade Journal BUY confirm (`journal_buy_note`): which holds on the name still
+stand after a trade (📋 Watchlist's held-today cache and Grow Today's per-ticker / whole-day holds).
 
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
@@ -1776,3 +1778,99 @@ def thesis_view(read, reduce_calls) -> dict:
         return off
     except Exception:
         return off
+
+
+# ═══════════════ Part 9 (C9b): 📒 Trade Journal BUY confirm ═══════════════
+_WATCHLIST = "📋 Watchlist"
+
+# Grow Today's per-ticker hold buckets (`redeploy_buy_check._GROW_PICK_HOLD_BUCKETS`) that stand
+# after a trade on a same-day memo: each depends on neither the holdings nor a ticker's sector (both
+# bump the coordination epoch: app.py `_refresh_portfolio_cache_after_trade`). Note:
+# `macro_blocked_picks` is decided from the ticker's sector and is kept as a market bucket by owner
+# decision (register row MacroHoldAfterSectorEdit). A bucket in neither set counts as a book bucket.
+_GROW_MARKET_BUCKETS = frozenset({
+    "macro_blocked_picks", "earnings_unknown_picks", "earnings_waiting", "news_skipped",
+    "flat_day_held",
+})
+# The buckets decided from the whole book (sector / beta / fit / correlated-group caps): stated only
+# at the memo's own epoch.
+_GROW_BOOK_BUCKETS = frozenset({
+    "sector_blocked_picks", "sector_unknown_picks", "beta_blocked_picks", "beta_unknown_picks",
+    "fit_unpriced_picks", "group_held_picks", "group_held_adds", "group_held_other",
+})
+_JOURNAL_FALLBACK = "No buy decision: the app's holds on this name couldn't be checked."
+
+
+def _jn(txt, *, withheld=False, refresh=False) -> dict:
+    return {"text": txt, "withheld": withheld, "refresh": refresh}
+
+
+def journal_buy_note(ticker, *, held_cache, held_cache_freshness, grow, brief_date, today,
+                     brief_epoch, epoch) -> dict:
+    """What the 📒 Trade Journal BUY confirm states about the holds on one name after a trade:
+    {"text", "withheld", "refresh"}. `held_cache` is `_wl_held_cache` (`entry_eligibility.
+    watchlist_held_cache`: {"day", "held", "fit"}; None = offline) and `held_cache_freshness` its
+    `coord_freshness.classify`; `grow` is Home's Grow Today dict from the memo, `brief_date` /
+    `brief_epoch` the memo's own date and coordination epoch, `epoch` the current one, `today` the
+    ET date.
+
+    With the current epoch and a FRESH cache the text is HEAD's `entry_eligibility.
+    journal_hold_note` exactly. After a trade (a stale epoch / cache) a hold stands when it
+    depends on the market and not on the book:
+      1. 📋 Watchlist's cache: an ENTRY_HELD hold always stands (the shared entry check's
+         market legs; its unread-journal leg stands too: a fail-closed hold beats a no-decision,
+         and only opening 📋 Watchlist re-checks it); a portfolio-fit hold (`fit` list; a cache
+         with no usable `fit` list counts every name as fit) stands only on a FRESH cache, else
+         "No buy decision: ... 📋 Watchlist's last check" ("hasn't checked" when the stamp is
+         not STALE). No Home button: Home can't rebuild it (`refresh` False).
+      2. Grow Today's per-ticker hold, looked up by date only: a `_GROW_MARKET_BUCKETS` hold stands
+         on a same-day memo; a book bucket (or an unknown one) stands only at the current epoch,
+         else it is withheld.
+      3. Grow Today's whole-day hold stands on a same-day memo, except, on a stale epoch, a
+         `pre_open` phase (it may have expired at the open, yet a merged trend / unread hold rides
+         inside it: withheld, so 🔄 Refresh from Home re-decides it) and `trades_unread` (it
+         depends on the trades, and logging one is what made the epoch stale: withheld). Both
+         read like a withheld book bucket. A hold beats a no-decision.
+      4. A withheld Grow leg reads the Home sentence with `refresh` True; else a withheld
+         Watchlist leg reads the Watchlist sentence; else None.
+    A memo epoch that is not an int (or is a bool) gives no Grow line. Never raises: any exception
+    reads `_JOURNAL_FALLBACK` (withheld, no refresh). Count-free (🙈 Hide values)."""
+    try:
+        from stock_analyzer import entry_eligibility, redeploy_buy_check
+        t = _norm_t(ticker)
+        td = str(today)[:10]
+        be = brief_epoch if isinstance(brief_epoch, int) and not isinstance(brief_epoch, bool) else None
+        wl_withheld = None
+        if isinstance(held_cache, dict) and held_cache.get("day") == td:
+            held = held_cache.get("held")
+            if isinstance(held, dict) and t in held:
+                fit = held_cache.get("fit")
+                is_fit = (not isinstance(fit, list)
+                          or t in {_norm_t(x) for x in fit})
+                if not is_fit or held_cache_freshness == FRESH:
+                    return _jn(entry_eligibility.journal_hold_note(t, held_cache, td))
+                wl_withheld = "changed" if held_cache_freshness == STALE else "unread"
+        grow_withheld = False
+        if be is not None:
+            kw = {"brief_date": brief_date, "today": today, "brief_epoch": be, "epoch": be}
+            current = be == epoch
+            gh = redeploy_buy_check.grow_ticker_hold(grow, t, **kw)
+            if isinstance(gh, dict) and gh.get("reason"):
+                if current or gh.get("bucket") in _GROW_MARKET_BUCKETS:
+                    return _jn(entry_eligibility.journal_hold_note(t, None, td, grow_hold=gh))
+                grow_withheld = True
+            gd = redeploy_buy_check.grow_day_hold(grow, **kw)
+            if isinstance(gd, dict) and gd.get("reason"):
+                if current:
+                    return _jn(entry_eligibility.journal_hold_note(t, None, td, grow_entry_hold=gd))
+                if gd.get("check") == "trades_unread" or gd.get("phase") == "pre_open":
+                    grow_withheld = True
+                else:
+                    return _jn(entry_eligibility.journal_hold_note(t, None, td, grow_entry_hold=gd))
+        if grow_withheld:
+            return _jn(text("changed", noun="buy"), withheld=True, refresh=True)
+        if wl_withheld is not None:
+            return _jn(text(wl_withheld, noun="buy", producer=_WATCHLIST), withheld=True)
+        return _jn(None)
+    except Exception:
+        return _jn(_JOURNAL_FALLBACK, withheld=True)

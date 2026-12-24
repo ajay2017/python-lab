@@ -756,7 +756,7 @@ def _near(t, kind, caution="the sector is full"):
                                   "beta_unknown", "fit_unpriced"])
 def test_a_fit_held_near_entry_card_joins_the_held_cache(kind):
     c = ee.watchlist_held_cache([_near("bkng", kind, "why it is held")], "2026-12-08")
-    assert c == {"day": "2026-12-08", "held": {"BKNG": "why it is held"}}
+    assert c == {"day": "2026-12-08", "held": {"BKNG": "why it is held"}, "fit": ["BKNG"]}
 
 
 def test_g13_rr_and_ordinary_near_entry_cards_stay_out():
@@ -948,9 +948,15 @@ def test_both_held_add_verdict_sites_pass_the_age_leg():
 
 
 def test_the_journal_hold_note_site_passes_grow_todays_holds():
-    sites = _attr_calls(_app_tree(), "journal_hold_note", "_entry_elig")
+    # A6 C9b: the one site is `stale_withhold.journal_buy_note`, which takes Grow Today's dict
+    # (`grow=`) and the memo's date / epoch legs (`**_memo_grow_kw(memo)`) and builds both holds.
+    sites = _attr_calls(_app_tree(), "journal_buy_note", "stale_withhold")
     assert len(sites) == 1
-    assert {"grow_hold", "grow_entry_hold"} <= _kwnames(sites[0])
+    assert {"held_cache", "held_cache_freshness", "grow"} <= _kwnames(sites[0])
+    splats = [k.value for k in sites[0].keywords if k.arg is None]
+    assert len(splats) == 1 and isinstance(splats[0], _ast.Call)
+    assert splats[0].func.id == "_memo_grow_kw"
+    assert not _attr_calls(_app_tree(), "journal_hold_note", "_entry_elig")
 
 
 def test_the_unpriced_sector_caption_is_rendered_on_both_surfaces():

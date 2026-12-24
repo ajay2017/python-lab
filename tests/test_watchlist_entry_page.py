@@ -333,7 +333,7 @@ def test_held_label_wording():
 def test_held_cache_none_on_failure_and_never_empty_dict_for_it():
     assert ee.watchlist_held_cache(None, "2026-10-16") is None
     c = ee.watchlist_held_cache([], "2026-10-16")
-    assert c == {"day": "2026-10-16", "held": {}}      # checked, nothing held
+    assert c == {"day": "2026-10-16", "held": {}, "fit": []}      # checked, nothing held
     held = _rec("BKNG", ctx=_ctx(tone_state=BEAR))
     c = ee.watchlist_held_cache([held, _rec("OK")], "2026-10-16")
     assert set(c["held"]) == {"BKNG"} and "risk-off" in c["held"]["BKNG"]
@@ -569,10 +569,10 @@ def test_tone_context_reads_home_bundle_only_when_dated_today():
 def test_trade_journal_confirm_notes_a_held_name_after_the_budget_line():
     seg = _page_segment("_pending_buy = st.session_state.get(\"_tj_pending_buy\")",
                         "_pb_c1, _pb_c2 = st.columns")
-    assert seg.index('_pb_prev["text"]') < seg.index("_entry_elig.journal_hold_note(")
-    assert 'st.session_state.get("_wl_held_cache")' in seg
+    assert seg.index('_pb_prev["text"]') < seg.index("stale_withhold.journal_buy_note(")
+    assert '_get_or_offline(st.session_state, "_wl_held_cache")' in seg
     # awareness only: the note sits before, and never touches, the confirm button
-    assert "disabled" not in seg[seg.index("journal_hold_note"):]
+    assert "disabled" not in seg[seg.index("journal_buy_note"):]
 
 
 def test_home_brief_crash_keeps_an_already_read_market_context():

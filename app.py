@@ -36708,18 +36708,20 @@ elif page == "📒 Trade Journal":
         # says this name is held back from a new entry. Never blocks or alters
         # the trade; None (cache not built / not today's / not held) says nothing.
         # Batch 4 (JournalNoteFitHolds): also Grow Today's own hold of this name, or its
-        # whole-day hold, when Home's Brief is today's and the current book's (both
-        # helpers return None otherwise).
+        # whole-day hold. A6 C9b (`stale_withhold.journal_buy_note`): after a trade the market
+        # holds still stand and a book-dependent hold (a fit hold on a stale Watchlist cache, a
+        # Grow book bucket on a stale epoch) reads "No buy decision" instead of going silent.
         _pb_memo = _get_or_offline(st.session_state, "_home_synth_cache")
-        _pb_grow = _memo_grow_today(_pb_memo)
-        _pb_hold_note = _entry_elig.journal_hold_note(
-            _pb_ticker, st.session_state.get("_wl_held_cache"), _today_et().isoformat(),
-            grow_hold=redeploy_buy_check.grow_ticker_hold(
-                _pb_grow, _pb_ticker, **_memo_grow_kw(_pb_memo)),
-            grow_entry_hold=redeploy_buy_check.grow_day_hold(
-                _pb_grow, **_memo_grow_kw(_pb_memo)))
-        if _pb_hold_note:
-            st.caption(_pb_hold_note.replace("$", "\\$"))
+        _pb_stamps = st.session_state.get("_coord_stamps")
+        _pb_epoch_now = _coord_epoch()
+        _pb_jn = stale_withhold.journal_buy_note(
+            _pb_ticker, held_cache=_get_or_offline(st.session_state, "_wl_held_cache"),
+            held_cache_freshness=coord_freshness.classify(_pb_stamps, _pb_epoch_now, "_wl_held_cache"),
+            grow=_memo_grow_today(_pb_memo), **_memo_grow_kw(_pb_memo))
+        if _pb_jn["text"]:
+            st.caption(_pb_jn["text"].replace("$", "\\$"))
+        if _pb_jn["refresh"]:
+            _render_stale_refresh("tj_buy")
         # Same-day sell awareness (SoldTodayLeak, C5-B / QB3): a note when this ticker was
         # also SOLD on the buy's own ET date, or "couldn't be checked" when the journal
         # was unread. Never blocks and never alters the trade (a logged trade is a fact).
