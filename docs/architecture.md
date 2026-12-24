@@ -1283,9 +1283,12 @@ CREATE TABLE account_cash (
     id           INTEGER PRIMARY KEY,   -- always 1 (single row, single user)
     cash_balance NUMERIC NOT NULL DEFAULT 0,
     note         TEXT,
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    broker_as_of TIMESTAMPTZ            -- LeverageLimits C5 (2026-12-24): SnapTrade's holdings refresh stamp for the synced account; NULL on a hand-entered row
 );
 ```
+
+**`broker_as_of` (LeverageLimits C5, F-379; DDL `docs/sql/c5-account-cash-broker-as-of.sql`, applied 2026-12-24).** The broker cron writes the selected Robinhood account's SnapTrade `last_successful_sync` beside the cash it saves (`db.save_account_cash(..., as_of=)`); a sync with no stamp, or a save that had to drop the column (`as_of_dropped`), fails the broker lane. The loaders add the key only when the column exists, so a pre-DDL row reads LEGACY (sizes as before). `cash_as_of.decide` grades the row: none / hand / legacy / current / floored (save more than `SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS` after the stamp) / unread (a broker row whose stamp or save date can't be read: no new-position size). Under the floor the day budget ages the cash from the stamp and `effective_capital.reconciled_basis` takes the post-stamp buys off a journal basis and adds them to a broker leverage gross; only ever tighter.
 
 **Account-baseline NET cash (single row).** Holds the user-entered uninvested cash. The value is **signed: NEGATIVE = a margin debit** (account-baseline v4) — so `Total Account Value = Σ Market Value + cash` nets out any margin loan, and everything derived from it (true concentration, growth, return) nets it too. `db.load_account_cash()` / `save_account_cash()` (writer is read-only-viewer no-op — USER data). **Optional** — until created, load returns None and the app behaves as today (invested-equity only, with a nudge to set cash). The same field the Robinhood MCP sync would later auto-populate. RLS: `FOR ALL TO service_role`.
 

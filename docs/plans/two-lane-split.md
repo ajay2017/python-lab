@@ -51,7 +51,7 @@ Rides along in lane A when its file is open: RrTooltipSecondBar, PullbackNavPath
 | B2 | Batch 3, cron vs app parity, cron-side legs: CronScanUnreadUnnamed, CronNoMovers, the CronNoAddCooldown cron leg, CandidateDetDepthOnly, the ScanDropUnnamed cron leg, IndexBarLag (check its files first; an app.py leg goes to A7), CronLeadingSectorsEmpty (disclose only until the ~01-15 re-run) | `cron_runner.py`, `headless_alert_engine.py`, `daily_briefing.py`, `exit_advisor.py`, `watchlist_advisor.py` | Opus review (gate files). **Must commit before A5 starts**; if it can't, A5 waits (file claims). |
 | B3 | Entry-timing batch build | `buy_decision.py`, `entry_eligibility.py`, `watchlist_advisor.py` | starts only after **A1 and 1b C1c** have committed; planner answers + owner values first |
 | B4 | EmailRrBelowBarUnflagged | `cron_runner.py`, `headless_alert_engine.py`, `notify.py`, `entry_day_view.py`, `watchlist_advisor.py` | after A1 commits; not while A5 holds `cron_runner.py` |
-| B5 | Sizing basis: CashAsOfFrozenConnection, LeverageLimits B core (+ CumulativeExposureCap, LeverageTripwireReadout's engine part) | `daily_budget.py`, `cron_runner.py`, `constants.py`, new modules | planner (LeverageLimits B pass already started) + owner values (Q1) + Opus |
+| B5 | Sizing basis: ~~CashAsOfFrozenConnection~~ (DONE 2026-12-24 as LeverageLimits C5, `15cfe417`, F-379), LeverageLimits B core (+ CumulativeExposureCap, LeverageTripwireReadout's engine part) | `daily_budget.py`, `cron_runner.py`, `constants.py`, new modules | planner (LeverageLimits B pass already started) + owner values (Q1) + Opus |
 
 ## File claims (the one rule that prevents damage)
 

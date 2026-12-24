@@ -32,3 +32,9 @@ SELECT traded_at AT TIME ZONE 'America/New_York' AS traded_et,
 FROM trades
 WHERE traded_at >= NOW() - INTERVAL '21 days'
 ORDER BY traded_at DESC;
+
+-- RESULT 2026-12-24 (owner ran both): AMBIGUOUS under the rule above, treated as CACHED.
+-- Rule defect, recorded after the fact and NOT used to re-read the result: the broker stamp
+-- refreshes between the 11:15 and 16:15 ET runs every day, so the same-day LIVE clause could
+-- never fire. Positions read fresher than the stamp on every overnight pair with a fill (11/11).
+-- The cash figure is settled separately (docs/plans/c5-frozen-cash.md Status, pre-registered cash read).
