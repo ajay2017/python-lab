@@ -4,6 +4,7 @@
 - **OQ1:** stamp `sector` and `group_set` on the allocation row when it is written. The owner runs one SQL before C5b; only rows from before the deploy are charged worst case.
 - **OQ2:** the buy decides the 25–35% band. Sizes keep the sector at or under 35%. C5d replaces both `sector_elevated_warning` captions (picks daily_briefing.py ~2335, adds ~3306) with the room's line. A new row makes Risk Advisor's elevated card say no trim below 35%.
 - **OQ3:** measure links among the same run's Grow Today candidates in C5a and merge linked buys in the room. A Grow pick linked to a Watchlist entry stays a named M residual.
+- **Note from lane A (A6 C9a-1, owner Q6: no multiplier):** C9a-1 deletes the Watchlist "consider a half-size entry" line for the 25–35% sector band. Until C5c ships, nothing keeps a Watchlist ENTER_NOW's post-buy sector weight at or under 35%. There's no money effect while the trend hold binds, so **C5c must land before tripwire (i)** (add it to tripwire (i) in the C5e docs commit).
 
 Build order: BWS C2 commits → C-H (lane A) → C5a (pure core + OQ3 helper; no cron_runner.py) → owner DDL → C5b (stamp write/read, `_rec_budget_state`, lane red on `room_unknown`, versions 11) → C5c (lane A, after A6 C9–C12, before the trend-hold lift) → C5d (OQ2) → C5e docs → BWS C3a → C3b (version 12).
 
