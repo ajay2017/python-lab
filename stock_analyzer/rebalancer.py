@@ -11,12 +11,16 @@ Grow Today's add call. No share count, no dollar size, no trim totals.
 import pandas as pd
 
 from stock_analyzer.score_text import composite_score_text
-from stock_analyzer import held_trim_owner, single_name_decision
+from stock_analyzer import held_trim_owner, single_name_decision, stale_withhold
 # Aliased: build_rebalance_plan's `act_sell_cover` parameter shadows the module name.
 from stock_analyzer import act_sell_cover as _asc
 from stock_analyzer.constants import (
     COMPOSITE_BUY, SINGLE_NAME_TRIM_TRIGGER, TOLERANCE_OK, TOLERANCE_WATCH,
 )
+
+
+# A6 C6: the `act_read` default, so an explicit None (no verified read) is told from "not passed".
+_NO_READ = object()
 
 
 def _f(val, default=0.0):
@@ -142,9 +146,10 @@ def _above_trigger(port_df) -> list | None:
         return None
 
 
-def _overweight_row(row, inp, act_sell_cover, earnings_days, conditional, act_unread) -> dict:
+def _overweight_row(row, inp, decision) -> dict:
     """One overweight / drifting row: the drift measurement plus ONE decision relayed from
-    🏠 Act Today (`single_name_decision.decide`). Never a share count or a dollar size."""
+    🏠 Act Today (`decision`: `single_name_decision.decide` / `decide_read`, made by the caller).
+    Never a share count or a dollar size."""
     ticker = row["Ticker"]
     status = row["Status"]
     drift_pp = row["Drift (pp)"]
@@ -154,12 +159,6 @@ def _overweight_row(row, inp, act_sell_cover, earnings_days, conditional, act_un
     signal = str(row["Signal"])
     # Fail-open True: a legacy drift_df without this column is not treated as withheld.
     _score_ok = bool(row.get("Score Available", True))
-
-    decision = single_name_decision.decide(
-        ticker, inp["weight_pct"], inp["shares"], act_sell_cover,
-        earnings_days=(earnings_days or {}).get(str(ticker).strip().upper()),
-        n_positions=inp["n_positions"], conditional=conditional, unread=act_unread,
-        surface="rebalancer")
 
     rationale = (f"{ticker} is {current:.1f}% of your book against a {target:.1f}% target "
                  f"({drift_pp:+.1f}pp).")
@@ -215,6 +214,8 @@ def build_rebalance_plan(
     port_df: pd.DataFrame | None = None,
     conditional=None,
     act_unread: bool = False,
+    act_read=_NO_READ,
+    add_withheld: str | None = None,
 ) -> dict:
     """
     A4 C3a-iii: the Rebalancer measures drift and relays 🏠 Act Today; it sizes no sale and
@@ -261,6 +262,24 @@ def build_rebalance_plan(
 
     conditional (keyword): `act_sell_cover.conditional_trim_tickers(view)`.
     act_unread (keyword): the Act Today read is stale (the row says so, a refresh is offered).
+
+    act_read (keyword, A6 C6): the verified Act Today read (`_verified_act_today_read()`:
+       {"view", "why", "book", "partial"}; None = no read). Passed (anything but the default),
+       it replaces the three legacy parameters `act_sell_cover`, `conditional` and `act_unread`,
+       which are then IGNORED: each overweight row's decision is
+       `single_name_decision.decide_read(...)` (off a CHANGED book byte-identical to `decide`;
+       on one, only a standing full exit is stated, everything else is "No decision"), and a
+       name Act Today sells (a kept exit, a report-day conditional trim) is a relay row as before.
+       Not passed: the legacy parameters apply unchanged.
+
+    add_withheld (keyword, A6 C6): a non-empty str means the whole add side is withheld (the book
+       changed after Home's last check, or Act Today couldn't be checked). Every underweight row
+       is then an add row with grow_call "withheld" and grow_call_text = this text: the
+       reduce-call gate, the risk-trim gate, the add_verdicts read and the Grow-paused routing
+       are all skipped, so `reduce_blocked_adds`, `risk_blocked_adds` and `grow_paused_adds`
+       stay empty (the G-02 ledger writes nothing from a pre-trade risk set while it is
+       withheld). Urgency, rationale, news_warning and the action_detail prefix are as before.
+       None or "" is today's behaviour.
 
     Relay rows (`overweight`): every row with Drift (pp) > 0 and Status != "OK"; plus any
     row, in tolerance or under target, that Act Today sells (its cover, or a report-day
@@ -321,13 +340,28 @@ def build_rebalance_plan(
         inp = held_trim_owner.book_inputs(port_df, ticker)
         w = inp["weight_pct"]
         _tu = str(ticker).strip().upper()
-        sold = ((isinstance(act_sell_cover, dict)
-                 and _asc.cover_for(act_sell_cover, _tu) is not None)
-                or single_name_decision._in_conditional(conditional, _tu))
+        _ed = (earnings_days or {}).get(_tu)
+        if act_read is _NO_READ:
+            sold = ((isinstance(act_sell_cover, dict)
+                     and _asc.cover_for(act_sell_cover, _tu) is not None)
+                    or single_name_decision._in_conditional(conditional, _tu))
+        else:
+            ri = stale_withhold.relay_input(act_read, _tu, "book")
+            sold = ((isinstance(ri["cover"], dict)
+                     and _asc.cover_for(ri["cover"], _tu) is not None)
+                    or single_name_decision._in_conditional(ri["conditional"], _tu))
         if ((status != "OK" and drift_pp > 0) or sold
                 or (w is not None and w > SINGLE_NAME_TRIM_TRIGGER)):
-            overweight.append(_overweight_row(
-                row, inp, act_sell_cover, earnings_days, conditional, act_unread))
+            if act_read is _NO_READ:
+                decision = single_name_decision.decide(
+                    ticker, inp["weight_pct"], inp["shares"], act_sell_cover,
+                    earnings_days=_ed, n_positions=inp["n_positions"],
+                    conditional=conditional, unread=act_unread, surface="rebalancer")
+            else:
+                decision = single_name_decision.decide_read(
+                    ticker, inp["weight_pct"], inp["shares"], act_read, earnings_days=_ed,
+                    n_positions=inp["n_positions"], surface="rebalancer")
+            overweight.append(_overweight_row(row, inp, decision))
             continue
 
         if status == "OK":
@@ -335,6 +369,7 @@ def build_rebalance_plan(
             continue
 
         if drift_pp <= 0:  # underweight → add side (every over-target row relays above)
+            _withheld = isinstance(add_withheld, str) and bool(add_withheld)
             # Daily Brief reduce-call gate: suppress ADD entirely if today's
             # Brief has an active Reduce/Exit call on this ticker (stop breach,
             # sell signal, deterioration exit, review-list trim). Checked BEFORE
@@ -342,7 +377,7 @@ def build_rebalance_plan(
             # and time-sensitive than the portfolio-level beta/Sharpe metric, so
             # if a ticker is in both sets it should report here only (no
             # double-report — this project's "each risk surfaces once" rule).
-            if str(ticker).upper() in reduce_call_set:
+            if not _withheld and str(ticker).upper() in reduce_call_set:
                 reduce_blocked_adds_list.append({
                     "ticker":      ticker,
                     "current_pct": current,
@@ -360,7 +395,7 @@ def build_rebalance_plan(
             # Risk Advisor TRIM gate: suppress ADD entirely if Risk Advisor is
             # recommending the user reduce exposure to this ticker. Drift-driven
             # sizing must not override an active investment-level reduce signal.
-            if str(ticker).upper() in risk_trim_set:
+            if not _withheld and str(ticker).upper() in risk_trim_set:
                 risk_blocked_adds_list.append({
                     "ticker":      ticker,
                     "current_pct": current,
@@ -384,7 +419,7 @@ def build_rebalance_plan(
             # name today (G-24/G-25/G-26, cooldown, cards ...), don't suggest
             # one here. Grow Today logs its own gate rows: no ledger capture.
             v = None
-            if add_verdicts is not None:
+            if add_verdicts is not None and not _withheld:
                 v = add_verdicts.get(str(ticker).strip().upper())
             if isinstance(v, dict) and v.get("state") == "paused":
                 grow_paused_adds_list.append({
@@ -402,7 +437,11 @@ def build_rebalance_plan(
 
             _v_state = v.get("state") if isinstance(v, dict) else None
             grow_call = _v_state if _v_state in ("add", "not_called") else "unknown"
-            if grow_call == "add":
+            if _withheld:
+                # A6 C6: the whole add side is withheld; no pre-trade Grow Today verdict is relayed.
+                grow_call = "withheld"
+                grow_call_text = add_withheld
+            elif grow_call == "add":
                 grow_call_text = (
                     f"Grow Today is calling an add on {ticker} today; "
                     "its size is on 🏠 Home → Grow Today."

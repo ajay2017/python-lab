@@ -130,7 +130,7 @@ def held_hold_box(breached, breach_caption) -> "str | None":
     return BREACHED_DEFAULT
 
 
-def sell_button(ticker, cover, *, held_shares=None, breached=False) -> dict:
+def sell_button(ticker, cover, *, held_shares=None, breached=False, unread_text=None) -> dict:
     """``{"show", "shares", "caption"}``: whether a HELD name's "📒 Sell per Act Today" button is
     drawn. ``cover`` is app.py ``_verified_act_today_sell_cover()`` (``{TICKER: {"exit",
     "shares"}}``; None = couldn't check). The button is Act Today's own call and nothing else:
@@ -140,17 +140,21 @@ def sell_button(ticker, cover, *, held_shares=None, breached=False) -> dict:
       it). ``caption`` None.
     * not in ``cover`` -> no button; "No sell today — Act Today doesn't sell T."
     * ``cover`` None (or not a dict) -> no button; "No sell decision — the sell check couldn't
-      run."
+      run." (A6 C6: ``unread_text``, when a non-empty str, replaces this caption: the
+      "No decision on T: ..." sentence ``stale_withhold.drill_sell`` states after a trade, so the
+      page names the book change, not a failed check. A kwarg, not a ``stale_withhold`` wrapper,
+      so this module never imports it.)
     * ``breached`` True (the held stop is breached NOW, ``buy_decision.stop_breached``) and no
       button -> the caption is only "Log the sale from 📒 Trade Journal." (owner Q3 2026-12-21: no
-      button unless Act Today sells; the page's exit line / ⛔ caption is the call).
+      button unless Act Today sells; the page's exit line / ⛔ caption is the call). ``unread_text``
+      never replaces it (OQ4).
 
     Never raises (a bad input is the "couldn't run" caption)."""
     try:
         t = str(ticker).strip().upper()
         if not t or ticker is None:
             raise ValueError("no ticker")
-        unread = _SELL_CHECK_UNREAD
+        unread = unread_text if isinstance(unread_text, str) and unread_text else _SELL_CHECK_UNREAD
         no_sell = _NO_SELL_TODAY.format(t=t)
         if breached is True:
             unread = no_sell = _LOG_THE_SALE
@@ -181,7 +185,8 @@ def sell_signal_context(ticker, today_et, reduce_calls, reduce_fresh) -> str:
         return sell_trigger_prefill.BRIEF_TRIM_LABEL
 
 
-def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button=True) -> dict:
+def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button=True,
+               unread_text=None) -> dict:
     """``{"show", "shares", "caption"}``: whether a HELD name's "📒 Add" button is drawn.
     ``held_add`` is ``sizing_path.held_add_verdict``'s dict (Grow Today's add call for the name;
     ``buy_decision.held_add_for`` builds it); ``act_sold`` whether Act Today sells the name today
@@ -193,7 +198,10 @@ def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button
       "the stop is breached", the same call ``research_view`` makes ("No add today — the stop is
       breached"). Protect capital first: no add beside a breached stop, whatever Grow Today says.
     * ``act_sold`` True: hidden, Act Today sells the name today; not False: hidden, the sell check
-      couldn't run.
+      couldn't run. A6 C6: with a non-empty str ``unread_text`` (the "No add decision: ..." sentence
+      ``stale_withhold.drill_sell`` states after a trade) that last leg is hidden with exactly that
+      caption (no "📒 Add button hidden —" prefix); the breached and act-sold legs come first and
+      keep their own captions.
     * state "paused" / "not_called" / anything else: hidden (not calling / isn't available).
     * state "add": shown only when the add has a size and ``button`` is True. ``sized`` None reads
       the size off the verdict's own Grow Today item (whole shares: ``shares``), the drill-down's
@@ -215,6 +223,8 @@ def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button
         if act_sold is True:
             return _hidden(f"Act Today sells {t} today.")
         if act_sold is not False:
+            if isinstance(unread_text, str) and unread_text:
+                return {"show": False, "shares": None, "caption": unread_text}
             return _hidden("today's Act Today sell check couldn't run.")
         state = held_add.get("state") if isinstance(held_add, dict) else None
         if state == "add":

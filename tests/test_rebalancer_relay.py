@@ -288,11 +288,8 @@ def _rb_page():
 def test_the_rebalancer_reads_one_verified_act_today_read_and_passes_the_book():
     seg = _rb_page()
     assert "_rb_read = _verified_act_today_read()" in seg
-    assert "act_sell_cover.view_sell_cover(_rb_view)" in seg
-    assert "act_sell_cover.conditional_trim_tickers(_rb_view)" in seg
-    assert '_rb_read["why"] == "stale"' in seg
-    for kw in ("act_sell_cover=_rb_sells", "port_df=port_df", "conditional=_rb_cond",
-               "act_unread=_rb_unread", "earnings_days=_rb_earn_days"):
+    for kw in ("act_read=_rb_read", "port_df=port_df", "earnings_days=_rb_earn_days",
+               'add_withheld=_rb_add["add_withheld"]'):
         assert kw in seg, kw
     assert "_verified_act_today_sell_cover()" not in seg
     assert 'unverified_caption("rebalancer")' not in seg

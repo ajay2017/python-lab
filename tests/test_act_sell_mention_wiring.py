@@ -217,7 +217,7 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert "None if _vs_cover is None else" in keys
     cdef_at = src.index("def _verified_act_today_sell_cover():")
     ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 5        # def + the key-set helper + Risk Analysis (sector Hard Cap, B1 C6; the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + the two journal-button reads (batch 1b C1b: 📈 Analysis's Trade actions, the 🥧 Position Drill-Down); the ⚖️ Rebalancer reads `_verified_act_today_read` itself since A4 C3a-iii
+    assert len(ccalls) == 4        # def + the key-set helper + Risk Analysis (sector Hard Cap, B1 C6; the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1) + the 📈 Analysis journal-button read (batch 1b C1b); the ⚖️ Rebalancer reads `_verified_act_today_read` itself since A4 C3a-iii, and the 🥧 Position Drill-Down reads it through `stale_withhold.drill_sell` since A6 C6
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")
@@ -246,7 +246,7 @@ def test_the_four_surfaces_call_the_shared_helper():
     # A4 C3a-iii: the ⚖️ Rebalancer relays Act Today over its own verified read (its rows state
     # `single_name_decision` decisions; a stale read is said per row)
     assert "_rb_read = _verified_act_today_read()" in src
-    assert "_rb_sells = act_sell_cover.view_sell_cover(_rb_view)" in src
+    assert "act_read=_rb_read" in src
     assert "_rb_sells = _verified_act_today_sell_cover()" not in src
 
 
@@ -386,7 +386,7 @@ def test_risk_analysis_and_rebalancer_no_longer_build_their_own_view():
     ra = src[src.index('elif page == "🔗 Risk Analysis":'):]
     ra = ra[:ra.index("(_ra_tab_dash, _ra_tab_action,")]
     assert "act_today_view(" not in ra and "coord_freshness" not in ra
-    rb = src[src.index("_rb_reduce_verified = ("):]
+    rb = src[src.index("_rb_add = stale_withhold.rebalance_add("):]
     rb = rb[:rb.index("# ── Sentiment Velocity")]
     assert "act_today_view(" not in rb
     assert "coord_freshness.classify(" not in rb

@@ -6842,8 +6842,10 @@ def _verified_act_today_sell_cover():
     couldn't check.
 
     U6b: ONE gate for every page that says "this name has an Act Today sell" (📡
-    Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis, ⚖️ Rebalancer). DeferSizeBlind: the
-    pages that defer a trim of their own (🔗 Risk Analysis, ⚖️ Rebalancer) also need the
+    Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis). A6 C6: ⚖️ Rebalancer and the 🥧 drill-down no
+    longer call this: they read `_verified_act_today_read()` through `stale_withhold`
+    (`rebalance_add` / `drill_sell`), which also states the calls that stand after a trade.
+    DeferSizeBlind: the pages that defer a trim of their own (🔗 Risk Analysis) also need the
     sell's SIZE, so the map carries it (`act_sell_cover`); the pages that only name the
     sell use `_verified_act_today_sells()` (this map's key set). Render-only wiring: the
     gate and the view come from `_verified_act_today_read` (`act_sell_mention.verified_view`);
@@ -25927,6 +25929,8 @@ elif page == "🥧 Portfolio Overview":
     h_rets              = holding_returns(held_data)
     _risk_advisor_recs_raw = st.session_state.get("_risk_advisor_recs_cache")
     _risk_advisor_recs  = _risk_advisor_recs_raw or []
+    # A6 C6: the book state for this page's book-level sections.
+    _pa_book = _current_book_state(_get_or_offline(st.session_state, "_home_synth_cache"))
 
     _pa_tab_ov, _pa_tab_rb, _pa_tab_tax, _pa_tab_perf, _pa_tab2 = st.tabs([
         "📊 Overview", "⚖️ Rebalancing", "💰 Tax", "📈 Performance", "📈 Analytics"
@@ -26015,7 +26019,12 @@ elif page == "🥧 Portfolio Overview":
         # producer); [] = ran and found no gaps. A bare `if _sg_recs:` folded
         # both into one branch and the section vanished with no explanation.
         _sg_recs = st.session_state.get("_div_recs_cache")
-        if _coord_cache_state("_div_recs_cache") != "ready":
+        _pa_div_leg = stale_withhold.book_leg(_pa_book, coord_freshness.classify(
+            st.session_state.get("_coord_stamps"), _coord_epoch(), "_div_recs_cache"), noun="diversification")
+        if _pa_div_leg is not None:
+            st.info(_pa_div_leg)
+            _render_stale_refresh("pa_div")
+        elif _coord_cache_state("_div_recs_cache") != "ready":
             st.caption(
                 "ℹ Sector-gap check unavailable this run — diversification data was not "
                 "computed, so this is not 'no gaps found'."
@@ -26229,12 +26238,17 @@ elif page == "🥧 Portfolio Overview":
                 if _ps_sig and _ps_score is not None and pd.notna(_ps_score)
                 else _ps_sig or ""
             )
-            _ps_cover = _verified_act_today_sell_cover()
+            # A6 C6: after a trade a kept Act Today sale keeps its button and everything else
+            # reads "No decision" (`stale_withhold.drill_sell`), never "the check couldn't run".
+            _ps_read = _verified_act_today_read()
+            _ps_ds = stale_withhold.drill_sell(_ps_read, sel, held_shares=_ps_shares)
+            _ps_cover = _ps_ds["cover"]
             _ps_breached = buy_decision.stop_breached(
                 price, _pos_or_zero(ps_row.get("Stop")),
                 gap_missing=bool(pd.isna(ps_row.get("Gap to Stop (%)"))))
             _ps_sb = analysis_verdict_line.sell_button(
-                sel, _ps_cover, held_shares=_ps_shares, breached=_ps_breached)
+                sel, _ps_cover, held_shares=_ps_ds["held_shares"], breached=_ps_breached,
+                unread_text=_ps_ds["sell_text"])
             try:
                 _ps_held_add = buy_decision.held_add_for(
                     sel, _buy_book_inputs(), today=_today_et(), now_et=_now_et(),
@@ -26242,9 +26256,8 @@ elif page == "🥧 Portfolio Overview":
             except Exception:
                 _ps_held_add = None   # add_button reads it as "isn't available"
             _ps_ab = analysis_verdict_line.add_button(
-                sel, _ps_held_add,
-                None if _ps_cover is None else str(sel).strip().upper() in _ps_cover,
-                breached=_ps_breached)
+                sel, _ps_held_add, _ps_ds["act_sold"], breached=_ps_breached,
+                unread_text=_ps_ds["add_text"])
             _trc1, _trc2, _trc3 = st.columns([1, 1, 2])
             with _trc1:
                 if _ps_breached and not _ps_sb["show"]:
@@ -26256,6 +26269,10 @@ elif page == "🥧 Portfolio Overview":
                         ps_row.to_dict(), price, _now_et())
                         or analysis_verdict_line.BREACHED_DEFAULT)
                 _render_sell_per_act_today(sel, _ps_sb, price=price, key_suffix="drill_sell")
+                if _ps_ds["rider"]:
+                    st.caption(_ps_ds["rider"])
+                if _ps_ds["refresh"]:
+                    _render_stale_refresh("pa_drill")
             with _trc2:
                 if _ps_ab["show"]:
                     _render_trade_button(
@@ -26512,24 +26529,15 @@ elif page == "🥧 Portfolio Overview":
         # ── News Intelligence ─────────────────────────────────────────────────
         st.divider()
         # Read the reduce-call set published by the Brief (CLAUDE.md coordination:
-        # downstream features read, don't recompute). Derives the same set as
-        # reduce_call_tickers() would but without a second split_defensive call.
-        # surface-proprioception F-260 finding: a bare `or {}` here when
-        # _reduce_calls is offline (never checked this session, or the Daily
-        # Brief crashed and fail-opened to {}) would silently publish an
-        # UNFILTERED opportunities list under a "cross-checked against active
-        # Reduce/Exit calls" implication — same bug class as already-closed
-        # finding #8 (My Edge), fixed the same way: _coord_cache_state alone
-        # is not enough since a crashed Brief fail-opens to {} rather than
-        # None, so _daily_brief_offline is also checked.
-        _opp_reduce_verified = (
-            _coord_cache_state("_reduce_calls") == "ready"
-            and not st.session_state.get("_daily_brief_offline", False)
-        )
-        _opp_reduce_tickers = (
-            set((st.session_state.get("_reduce_calls") or {}).keys())
-            if _opp_reduce_verified else set()
-        )
+        # downstream features read, don't recompute). A6 C6: `stale_withhold.opp_reduce` gives
+        # the names under a reduce / exit call that still stands after a trade, and the one
+        # sentence this list states (no add from this news; an add is Grow Today's call). An
+        # unread / changed / offline cache is never an empty, clean set: it states "No add
+        # decision" and tags nothing as an add.
+        _opp_raw = (st.session_state.get("_reduce_calls")
+                    if _coord_cache_state("_reduce_calls") == "ready" else None)
+        _opp = stale_withhold.opp_reduce(_opp_raw, _pa_book)
+        _opp_reduce_tickers = _opp["tickers"]
         # _sidebar_news is Home's held-news list (📈 Analysis writes _analysis_news now).
         # None = Home hasn't loaded it this session; the card says so below. The
         # rebalancer's fallback further down reads _ni_alts, which stays empty then.
@@ -26618,17 +26626,10 @@ elif page == "🥧 Portfolio Overview":
                 if _ni_opps or _ni_opps_supp:
                     st.markdown("#### 📈 Opportunity Signals")
                     if _ni_opps:
-                        st.caption(
-                            "Positive news on quality positions you already hold. "
-                            "These may support adding on a pullback — not a signal to chase the gap."
-                        )
-                        if not _opp_reduce_verified:
-                            st.caption(
-                                "⚪ Reduce/Exit cross-check unavailable this session — "
-                                "some names above may be under an active Reduce/Exit call "
-                                "that couldn't be verified. Check 🏠 Home or 🧾 Summary before treating "
-                                "any of these as a clean add signal."
-                            )
+                        st.caption("Positive news on quality positions you already hold.")
+                        (st.info if _opp["info"] else st.caption)(_opp["line"])
+                        if _opp["refresh"]:
+                            _render_stale_refresh("pa_opps")
                     for _ni_oi, _op in enumerate(_ni_opps[:5]):
                         _op_link = _safe_link(_op.get("url", ""), _op.get("title", ""), max_len=90)
                         st.markdown(
@@ -26837,7 +26838,17 @@ elif page == "🥧 Portfolio Overview":
         # an investment-level reduce-exposure recommendation. When the cache
         # is offline (None), that cross-check can't run — say so rather than
         # silently applying zero exclusions (2026-08-04 audit finding).
-        if _risk_advisor_recs_raw is None:
+        # A4 C3a-iii: each overweight row relays 🏠 Act Today's decision for its name
+        # (`single_name_decision.decide_read`, surface "rebalancer"); the Rebalancer sizes
+        # no sale. The same verified read as 🔗 Risk Analysis: the Act Today VIEW Home
+        # renders (a recovered stop breach is not a sell), never the raw `_reduce_calls`
+        # keys. A6 C6: off a current book the add side stands and the reduce set is the
+        # verified sell cover's keys; after a trade (or unread / offline) every underweight
+        # row states "No add decision" (`stale_withhold.rebalance_add`) and one refresh is
+        # offered, and each overweight row relays only a full exit that still stands.
+        _rb_read = _verified_act_today_read()
+        _rb_add = stale_withhold.rebalance_add(_rb_read, risk_recs=_risk_advisor_recs_raw)
+        if _rb_add["risk_caption"]:
             st.caption(
                 "⚠️ Risk Advisor cross-check unavailable this session — "
                 "Underweight rows below aren't checked against today's portfolio-risk holds."
@@ -26852,30 +26863,10 @@ elif page == "🥧 Portfolio Overview":
             from stock_analyzer import risk_advisor as _rb_risk_advisor
             _rb_risk_trim_set.update(_rb_risk_advisor.trim_target_tickers(_rrec))
 
-        # Read the reduce-call set published by the Brief (CLAUDE.md coordination:
-        # downstream features read, don't recompute). surface-proprioception
-        # F-260 finding: a bare `or {}` here silently applies zero exclusions
-        # when _reduce_calls couldn't be verified — build_rebalance_plan
-        # suppresses ADD actions on a name under an active Reduce/Exit call
-        # (rebalancer.py's own docstring), so an unverified empty set would
-        # let a drift-driven ADD contradict a protective call. Mirrors the
-        # _risk_advisor_recs disclosure immediately above this block.
-        # _coord_cache_state alone is not enough since a crashed Daily Brief
-        # fail-opens _reduce_calls to {} rather than None (same reasoning as
-        # already-closed finding #8).
-        _rb_reduce_verified = (
-            _coord_cache_state("_reduce_calls") == "ready"
-            and not st.session_state.get("_daily_brief_offline", False)
-        )
-        if not _rb_reduce_verified:
-            st.caption(
-                "⚠️ Reduce/Exit cross-check unavailable this session — "
-                "Underweight rows below aren't verified against active Reduce/Exit calls."
-            )
-        _rb_reduce_set = (
-            set((st.session_state.get("_reduce_calls") or {}).keys())
-            if _rb_reduce_verified else set()
-        )
+        # The names Act Today sells today (the verified sell cover's keys), empty unless the
+        # book is current: an add on one of them is held. `rebalance_add` replaces the old
+        # `_reduce_calls` read (F-260), which could not tell a pre-trade call from today's.
+        _rb_reduce_set = _rb_add["reduce_call_set"]
 
         # S-D C5 — a held name's add is Grow Today's call (same verdict
         # 📈 Analysis reads).
@@ -26896,18 +26887,6 @@ elif page == "🥧 Portfolio Overview":
                     _get_or_offline(_rb_memo, "bundle"), "_market_context"),
                 now_et=_now_et())
 
-        # A4 C3a-iii: each overweight row relays 🏠 Act Today's decision for its name
-        # (`single_name_decision.decide`, surface "rebalancer"); the Rebalancer sizes
-        # no sale. The same verified read as 🔗 Risk Analysis: the Act Today VIEW Home
-        # renders (a recovered stop breach is not a sell), never the raw `_reduce_calls`
-        # keys. A None read (couldn't be built) gives a None cover = "no decision" per
-        # row; a "stale" read (the book changed since Home's check, or it isn't today's
-        # build) says so per row and offers one refresh.
-        _rb_read = _verified_act_today_read()
-        _rb_view = None if _rb_read is None else _rb_read["view"]
-        _rb_sells = act_sell_cover.view_sell_cover(_rb_view)
-        _rb_cond = act_sell_cover.conditional_trim_tickers(_rb_view)
-        _rb_unread = _rb_read is not None and _rb_read["why"] == "stale"
         _rb_earn_days = _trim_sizing.earnings_days_by_ticker(
             held_data, _today_et(), now_et=_now_et())
 
@@ -26917,9 +26896,8 @@ elif page == "🥧 Portfolio Overview":
             risk_trim_set=_rb_risk_trim_set,
             reduce_call_set=_rb_reduce_set,
             add_verdicts=_rb_add_verdicts,
-            act_sell_cover=_rb_sells,
             earnings_days=_rb_earn_days,
-            port_df=port_df, conditional=_rb_cond, act_unread=_rb_unread,
+            port_df=port_df, act_read=_rb_read, add_withheld=_rb_add["add_withheld"],
         )
 
         # ── Gate Suppression Ledger capture: G-02 (roadmap B2, 2026-09-13) ──
@@ -27202,6 +27180,9 @@ elif page == "🥧 Portfolio Overview":
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+        # A6 C6: one refresh when the add side is withheld (the same button the overweight rows use).
+        if _rb_add["refresh"]:
+            _render_stale_refresh("rb_add")
 
         # In-tolerance positions
         if _rb_plan["ok"]:

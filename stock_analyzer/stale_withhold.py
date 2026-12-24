@@ -1266,3 +1266,126 @@ def book_leg(book, freshness, *, noun) -> str | None:
         return None
     except Exception:
         return text("unread", noun=noun)
+
+
+# ═══════════════ Part 6 (C6): 🥧 Portfolio Overview ═══════════════
+def _drill_row(*, cover=None, act_sold=None, held_shares=None, sell_text=None, add_text=None,
+               rider=None, refresh=False) -> dict:
+    return {"cover": cover, "act_sold": act_sold, "held_shares": held_shares,
+            "sell_text": sell_text, "add_text": add_text, "rider": rider, "refresh": refresh}
+
+
+def drill_sell(read, ticker, *, held_shares) -> dict:
+    """What 🥧 Portfolio Overview's drill-down states about selling / adding one held name from
+    the verified Act Today read (`_verified_act_today_read()`): {"cover", "act_sold",
+    "held_shares", "sell_text", "add_text", "rider", "refresh"}.
+
+    CURRENT: HEAD's inputs (`cover` = `view_sell_cover(view)`, None when the view couldn't be
+    built; `act_sold` None then, else whether the cover has the name), no text. UNREAD: no cover,
+    `sell_text` / `add_text` the unread sentences (names 🏠 Home), refresh True. OFFLINE, no read or
+    an unknown book: HEAD's captions (no text, no refresh). CHANGED (OQ4: `act_sold` is never
+    False): a sale that still stands (`relay_input(read, t, "name")` with a cover holding the name:
+    a full exit, or a kept partial sale as a floor with its `rider`) keeps its cover with
+    `act_sold` True, the held share count only when `relay_input` trusts it (an untouched name);
+    anything else ("No decision": `held_shares` None, `sell_text` the withheld sentence, `add_text`
+    "No add decision: ...", refresh True; an untouched conditional call reads "No decision" here
+    too, the drill-down doesn't relay conditionals). No `$`, `**` or share count in any text.
+    Never raises (an exception reads the OFFLINE row with `held_shares` None)."""
+    try:
+        t = _norm_t(ticker)
+        book = _known_book(read)
+        state = book.get("state") if book is not None else None
+        if state == CURRENT:
+            cover = act_sell_cover.view_sell_cover(read.get("view"))
+            return _drill_row(cover=cover,
+                              act_sold=(None if cover is None
+                                        else act_sell_cover.cover_for(cover, t) is not None),
+                              held_shares=held_shares)
+        if state == UNREAD:
+            return _drill_row(held_shares=held_shares,
+                              sell_text=text("unread", ticker=t or None),
+                              add_text=text("unread", noun="add"), refresh=True)
+        if state != CHANGED:
+            return _drill_row(held_shares=held_shares)
+        ri = relay_input(read, t, NAME)
+        cover = ri.get("cover")
+        if isinstance(cover, dict) and act_sell_cover.cover_for(cover, t) is not None:
+            rider = ri.get("rider")
+            return _drill_row(cover=cover, act_sold=True,
+                              held_shares=held_shares if ri.get("held_shares_ok") else None,
+                              rider=rider, refresh=rider is not None)
+        sold = _norm_names(book.get("sold"))
+        rtxt = ri.get("text")
+        sell_text = (rtxt if ri.get("unread") and isinstance(rtxt, str) and rtxt
+                     else text("changed", ticker=t or None,
+                               sold=bool(t and sold is not None and t in sold)))
+        return _drill_row(sell_text=sell_text, add_text=text("changed", noun="add"),
+                          refresh=True)
+    except Exception:
+        return _drill_row()
+
+
+_OPP_CURRENT = "No add from this news: an add is 🏠 Home → Grow Today's call."
+
+
+def opp_reduce(reduce_calls, book) -> dict:
+    """What 📈 Opportunity Signals (🥧 Portfolio Overview) states about adding, and the names it
+    must not tag as an add, from the `_reduce_calls` cache ({TICKER: item}; None = offline):
+    {"tickers", "line", "info", "refresh"}. `tickers` is the upper-cased set of names under a
+    reduce / exit call that still stands (`reduce_view`); `line` is the one sentence stated under
+    the list; `info` whether it draws as an info box (every state but CURRENT); `refresh` whether
+    🔄 Refresh from Home is offered.
+
+    CURRENT: the calls, `_OPP_CURRENT` (the add is Grow Today's call, never this page's). CHANGED:
+    the calls that still stand, the changed "No add decision" text, refresh. UNREAD: no names, the
+    unread text, refresh. OFFLINE (book or cache) or an exception: no names, the offline text, no
+    refresh. Never raises."""
+    try:
+        rv = reduce_view(reduce_calls, book)
+        state = rv.get("state")
+        calls = rv.get("calls")
+        if state in (CURRENT, CHANGED) and isinstance(calls, dict):
+            names = {_norm_t(k) for k in calls} - {""}
+            if state == CURRENT:
+                return {"tickers": names, "line": _OPP_CURRENT, "info": False,
+                        "refresh": False}
+            return {"tickers": names, "line": text("changed", noun="add"), "info": True,
+                    "refresh": True}
+        if state == UNREAD:
+            return {"tickers": set(), "line": text("unread", noun="add"), "info": True,
+                    "refresh": True}
+        return {"tickers": set(), "line": text("offline", noun="add"), "info": True,
+                "refresh": False}
+    except Exception:
+        return {"tickers": set(), "line": text("offline", noun="add"), "info": True,
+                "refresh": False}
+
+
+def rebalance_add(read, *, risk_recs) -> dict:
+    """What ⚖️ Rebalancer's add side may state, from the verified Act Today read: {"add_withheld",
+    "reduce_call_set", "refresh", "risk_caption"}. `add_withheld` is the sentence every underweight
+    row states instead of Grow Today's call (None = the add side stands); `reduce_call_set` the
+    names Act Today sells today (the cover's keys; empty unless the book is CURRENT with a view);
+    `risk_caption` whether the "risk advisor didn't run" caption is drawn (only on a standing add
+    side, when `risk_recs` is None).
+
+    CURRENT with a cover: the add side stands. CURRENT without a cover, OFFLINE, no read or an
+    unknown book: the offline "No add decision" text, no refresh. CHANGED / UNREAD: the changed /
+    unread text, refresh. Never raises (an exception reads the offline row)."""
+    off = {"add_withheld": text("offline", noun="add"), "reduce_call_set": set(),
+           "refresh": False, "risk_caption": False}
+    try:
+        book = _known_book(read)
+        state = book.get("state") if book is not None else None
+        if state == CURRENT:
+            cover = act_sell_cover.view_sell_cover(read.get("view"))
+            if cover is None:
+                return off
+            return {"add_withheld": None, "reduce_call_set": {_norm_t(k) for k in cover} - {""},
+                    "refresh": False, "risk_caption": risk_recs is None}
+        if state in (CHANGED, UNREAD):
+            return {"add_withheld": text(state, noun="add"), "reduce_call_set": set(),
+                    "refresh": True, "risk_caption": False}
+        return off
+    except Exception:
+        return off

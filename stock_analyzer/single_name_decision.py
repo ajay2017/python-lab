@@ -32,6 +32,7 @@ comes from `constants.py`. No `$`, `**` or share count in any produced text (�
 shares; the strings render unmasked).
 
   decide(ticker, weight_pct, shares, cover, *, ...)   -> {"state","reason","text","hold_line","refresh"}
+  decide_read(ticker, weight_pct, shares, read, *, ...) -> decide over the verified Act Today read (A6 C6)
   decide_card(card, cover, port_df, earnings_by_ticker, *, ...) -> that dict + "ticker"
   error_result()                                       -> the "couldn't run" decision
   strip_sale(items)                                    -> items with the single-name sale text blanked
@@ -47,6 +48,7 @@ from stock_analyzer import (
     concentration_trim,
     held_trim_owner,
     risk_card_decision,
+    stale_withhold,
     standing_trim_settle,
     trim_sizing,
 )
@@ -227,6 +229,35 @@ def decide(ticker, weight_pct, shares, cover, *, earnings_days=None, n_positions
                            f"No trim today: {t} is under the {SINGLE_NAME_CEILING:.0f}% ceiling "
                            f"now, and 🏠 Act Today has no sale of it.", hold)
         return _result(STATE_UNCHECKED, "weight_unread", _weight_unread_text(t))
+    except Exception:  # noqa: BLE001 — a decision helper never raises into a render
+        return error_result()
+
+
+def decide_read(ticker, weight_pct, shares, read, *, earnings_days=None, n_positions=0,
+                surface="card") -> dict:
+    """`decide(...)` for one ⚖️ Rebalancer row over the verified Act Today read
+    (`_verified_act_today_read()`), A6 C6. Off a CHANGED book the inputs are HEAD's
+    (`stale_withhold.relay_input(read, ticker, "book")`), so the decision is `decide`'s, byte for
+    byte. On a CHANGED book (OQ4: never "none") only a full exit that still stands is stated
+    (`hold_line` None: the "Adds held" line is dropped, `refresh` False; the held share count is
+    used only on an untouched name); anything else is the "No decision" result (state unread,
+    reason "changed", `refresh` True). Never raises."""
+    try:
+        t = str(ticker).strip().upper()
+        ri = stale_withhold.relay_input(read, t, "book")
+        if not ri["changed"]:
+            return decide(t, weight_pct, shares, ri["cover"], earnings_days=earnings_days,
+                          n_positions=n_positions, conditional=ri["conditional"],
+                          unread=ri["unread"], surface=surface)
+        if ri["unread"]:
+            return _result(STATE_UNREAD, "changed", ri["text"], None, refresh=True)
+        d = decide(t, weight_pct, shares if ri["held_shares_ok"] else None, ri["cover"],
+                   earnings_days=earnings_days, n_positions=n_positions,
+                   conditional=ri["conditional"], unread=False, surface=surface)
+        if d.get("state") != STATE_ACT_SELLS:
+            return _result(STATE_UNREAD, "changed",
+                           stale_withhold.text("changed", ticker=t or None), None, refresh=True)
+        return {**d, "hold_line": None, "refresh": False}
     except Exception:  # noqa: BLE001 — a decision helper never raises into a render
         return error_result()
 
