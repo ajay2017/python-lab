@@ -20,7 +20,7 @@ from stock_analyzer.constants import (
     NET_CAPITAL_POSITION_CAP_PCT,
     SINGLE_NAME_CEILING,
 )
-from stock_analyzer import broker_frame, budget_room, grow_rr_note, hold_reasons, leverage_limits
+from stock_analyzer import broker_frame, budget_room, cash_as_of, grow_rr_note, hold_reasons, leverage_limits
 from stock_analyzer import morning_email
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
@@ -134,6 +134,8 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
                 budget.get("broker_rec"), NET_CAPITAL_BROKER_GAP_NOTE_PCT))
         if budget.get("over_line_pct") is not None:
             lines.append(hold_reasons.budget_over_line(budget.get("over_line_pct")))
+        # LeverageLimits C5-2b: what a frozen broker cash copy did to these sizes (None = nothing).
+        lines.append(cash_as_of.floor_clause(budget))
         # BuyWindowSplit 1a-ii: the emailed sizes the used budget includes, only when an emailed card was cut
         # by it (shares + email time, no dollars). Absent keys say nothing.
         lines.append(budget_room.held_by_text(
@@ -142,9 +144,11 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
         # LeverageLimits B: the same banner the app shows (one voice, no $ to mask).
         lines.append(hold_reasons.leverage_banner_text(
             budget.get("leverage"), budget.get("basis_source"), budget.get("leverage_max")))
+        lines.append(cash_as_of.floor_clause(budget))
     elif state == "called":
         lines.append(hold_reasons.budget_note(
             hold_reasons.BUDGET_EXHAUSTED, {"called": True}))
+        lines.append(cash_as_of.floor_clause(budget))
     else:
         lines.append(hold_reasons.budget_note(
             hold_reasons.BUDGET_UNKNOWN, {"why": budget.get("reason")}))

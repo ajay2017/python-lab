@@ -1,7 +1,6 @@
 """LeverageLimits C5-2a (docs/plans/c5-frozen-cash.md): the cron writes the selected
 account's SnapTrade holdings stamp on the `account_cash` row, the loaders read it back,
-and `cash_as_of.decide` reads it. INERT in this chunk: nothing passes the verdict to a
-sizing gate yet.
+and `cash_as_of.decide` reads it. (C5-2b wires the verdict into the sizing gates.)
 
 The load-bearing invariant is the PRE-DDL one: until the owner applies
 docs/sql/c5-account-cash-broker-as-of.sql the column does not exist, so the loaders must
@@ -131,7 +130,11 @@ def test_s1_sql_null_is_a_present_none(loader):
 
 @pytest.mark.parametrize("loader", LOADERS)
 def test_s1_decide_reads_the_stamp(loader):
+    # C5-2b: a stamp a few hours before the save is current; only one more than 36 h before is floored
     _install(_Client())      # stamp 17:47 < saved 18:00
+    assert cash_as_of.decide(loader())["state"] == "current"
+    _install(_Client(row={"cash_balance": 5.0, "note": NOTE, "updated_at": SAVED,
+                          "broker_as_of": "2026-12-21T17:47:14+00:00"}))
     assert cash_as_of.decide(loader())["state"] == "floored"
     _install(_Client(row={"cash_balance": 5.0, "note": NOTE, "updated_at": SAVED,
                           "broker_as_of": SAVED}))
@@ -333,13 +336,13 @@ def test_s6_selected_accounts_own_stamp_is_saved(monkeypatch, capsys, shape):
 
 
 @pytest.mark.parametrize("junk", ["2026-12-23", "garbage", None, 12345])
-def test_s6_unusable_stamp_saves_none_and_logs_only(monkeypatch, capsys, junk):
+def test_s6_unusable_stamp_saves_none_and_fails_the_lane(monkeypatch, capsys, junk):
     stamps = dict(_STAMPS, individual=junk)
     accounts = [_acct(a, s, "dict") for a, s in stamps.items()]
     saves, out, rc = _run(monkeypatch, accounts, _POS, capsys)
     assert saves[0]["as_of"] is None
     assert "no SnapTrade holdings refresh stamp for the synced account" in out
-    assert rc == 0      # LOG ONLY in 2a: not a lane failure
+    assert rc == 1      # C5-2b: no stamp = every size withheld = a broker lane failure
 
 
 def test_s6_as_of_dropped_logs_the_ddl_line(monkeypatch, capsys):
@@ -348,7 +351,7 @@ def test_s6_as_of_dropped_logs_the_ddl_line(monkeypatch, capsys):
                           save_info={"as_of_dropped": True})
     assert "cash stamp NOT stored" in out
     assert "c5-account-cash-broker-as-of.sql" in out
-    assert rc == 0
+    assert rc == 1      # C5-2b: a dropped stamp would let the 36 h floor age unseen
 
 
 def test_s6_balance_unavailable_saves_nothing(monkeypatch, capsys):

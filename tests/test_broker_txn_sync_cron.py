@@ -18,7 +18,9 @@ from stock_analyzer import db
 
 pytestmark = pytest.mark.fast
 
-_ACCOUNTS = [{"id": "individual", "name": "Individual"}]
+# C5-2b: the selected account needs its own holdings stamp, or the lane fails (no stamp = no sizes)
+_ACCOUNTS = [{"id": "individual", "name": "Individual",
+              "sync_status": {"holdings": {"last_successful_sync": "2026-12-23T17:47:00Z"}}}]
 
 
 def _classified(**over):

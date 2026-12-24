@@ -509,7 +509,9 @@ def test_trades_after_split_adds_sell_by_ticker_and_changes_nothing_else():
     got = dbud.trades_after_split(t, None, cut)
     assert got["sell_by_ticker"] == {"AAA": pytest.approx(500.0), "BBB": pytest.approx(100.0)}
     assert got["sell"] == pytest.approx(600.0) and got["unknown_sell"] == pytest.approx(400.0)
-    assert {k: v for k, v in got.items() if k != "sell_by_ticker"} == {
+    assert got["buy_shares_by_ticker"] == {"BBB": 2.0}          # C5-2b: the gap-buy cap's input
+    assert {k: v for k, v in got.items()
+            if k not in ("sell_by_ticker", "buy_shares_by_ticker")} == {
         "buy": 200.0, "sell": 600.0, "unknown_buy": 0.0, "unknown_sell": 400.0,
         "unknown_tickers": ["BBB"]}
     skipped = dbud.trades_after_split(t, None, cut, skip_tickers={"AAA"})
@@ -609,15 +611,15 @@ def test_app_and_cron_agree_on_a_cool_book(monkeypatch):
 
 
 # ============================ 11. pins
-def test_the_sizing_versions_are_8():
-    assert dbud.BUDGET_SIZING_VERSION == 8
-    assert SIZING_FORMULA_VERSION == 8
+def test_the_sizing_versions_are_9():
+    assert dbud.BUDGET_SIZING_VERSION == 9
+    assert SIZING_FORMULA_VERSION == 9
 
 
-def test_the_golden_fixture_carries_only_version_8():
+def test_the_golden_fixture_carries_only_version_9():
     text = (ROOT / "tests" / "fixtures" / "grow_today_golden.json").read_text(encoding="utf-8")
     versions = set(re.findall(r'"sizing_version":\s*(\d+)', text))
-    assert versions == {"8"}, versions
+    assert versions == {"9"}, versions   # 9 = LeverageLimits C5 frozen cash (was 8, B-core)
 
 
 _REC_FLAGS = ("budget_unknown", "budget_leverage_held", "budget_exhausted",

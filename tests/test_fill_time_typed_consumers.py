@@ -582,7 +582,8 @@ def test_trades_after_keeps_its_two_tuple_contract_and_excludes_unknown_rows():
     split = dbud.trades_after_split(df, DAY, SYNC_UTC)
     assert split == {"buy": 750.0, "sell": 20.0, "unknown_buy": 750.0,
                      "unknown_sell": 0.0, "unknown_tickers": ["MRVL"],
-                     "sell_by_ticker": {"S": 20.0}}
+                     "sell_by_ticker": {"S": 20.0},
+                     "buy_shares_by_ticker": {"MRVL": 10.0}}      # C5-2b: certain + unknown BUY shares
 
 
 def test_budget_weekend_visit_friday_blank_row_after_a_saturday_cash_record_is_before():

@@ -629,7 +629,7 @@ def test_morning_card_exhausted_keeps_the_pick_wording():
 # ── 10. versioning + row hygiene + crash fallback ───────────────────────────
 
 def test_sizing_formula_version_matches_the_budget_version():
-    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 8
+    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 9
 
 
 def test_non_budget_row_keeps_its_pre_budget_key_set():
@@ -757,6 +757,8 @@ class TestMorningPicksBudgetInputs:
         bi = dict(out["budget_inputs"])
         # U7 C3: the sixth key is the Robinhood frame (no snapshot in this test).
         frame = bi.pop("broker_frame")
+        # C5-2b: the cash row's own stamp verdict rides along (a hand row: no floor).
+        assert bi.pop("cash_check") == {"state": "hand", "floor": None, "reason": None}
         assert bi == {
             "gross_book": 14000.0, "net_capital": 10000.0, "basis_state": "levered",
             "cash_balance": -4000.0, "cash_as_of": stamp}

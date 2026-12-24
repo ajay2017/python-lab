@@ -2500,7 +2500,9 @@ SNAPTRADE_BALANCE_STALE_HOURS = 25
 # hours, accepted; a weekend with no refresh reads 71 h and flags on purpose). Our
 # own missed cron runs don't change the age: it is measured at the row's own
 # checked_at.
-# stock_analyzer/broker_connection.decide() is the only consumer.
+# Two consumers: broker_connection.decide() (the connection alarm) and
+# cash_as_of.decide() (LeverageLimits C5 sizing floor: a cash save more than this
+# many hours after SnapTrade's stamp sizes from the older copy). Tuning it moves sizes.
 SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS = 36
 
 # #34c (owner 2026-12-16; supersedes U4, which kept the fills date display-only).

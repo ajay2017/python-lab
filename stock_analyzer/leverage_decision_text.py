@@ -28,6 +28,8 @@ differ from the figure on the line beside it: one freshness per number):
   * state "ok", `leverage_left` <= 0               -> "No more new buys for leverage today ..."
   * state "ok", `leverage_left` missing            -> the first sentence without the room clause
   * anything else                                  -> "account leverage couldn't be measured"
+A frozen-cash clause (`cash_as_of.floor_clause`: what a SnapTrade cash copy older than its save did
+to today's sizes) follows the sentence, only on a cache built today.
 Sizes ARE held in both "called" states, so neither may read "couldn't be measured" (that would
 hide a decision). "aren't held for leverage" is deliberate: the line never claims buys are sized
 on a day another hold (the S&P 500 trend) binds. Every text ends with `_TAIL`.
@@ -45,7 +47,7 @@ from __future__ import annotations
 import math
 import re
 
-from stock_analyzer import daily_budget, hold_reasons, leverage_limits
+from stock_analyzer import cash_as_of, daily_budget, hold_reasons, leverage_limits
 
 # A reader whose page can load before 🏠 Home has built today's budget (🧾 Summary) passes this when
 # `_new_position_budget_cache` is ABSENT from the session, so "never built" reads as "hasn't been
@@ -110,7 +112,14 @@ def decision_text(budget_cache, today_iso, *, mask=False) -> str:
     module doc. `mask` hides every dollar figure (privacy mode). Never raises: any fault reads
     as "couldn't be checked"."""
     try:
-        text = _body(budget_cache, today_iso) + _TAIL
+        body = _body(budget_cache, today_iso)
+        # LeverageLimits C5-2b: when today's sizes were tightened or withheld by a frozen broker
+        # cash copy, say so before the no-trim sentence. Only today's cache (a stale day's body
+        # reads "hasn't been built yet"); no clause = byte-identical to the pre-C5 text.
+        clause = (cash_as_of.floor_clause(budget_cache)
+                  if isinstance(budget_cache, dict) and budget_cache.get("day") == today_iso
+                  else None)
+        text = body + (" " + clause if clause else "") + _TAIL
     except Exception:   # noqa: BLE001 - a disclosure line never raises
         text = (_NO_DECISION + "today's budget couldn't be checked." + _TAIL)
     return _USD_RE.sub(_MASK, text) if mask else text

@@ -604,8 +604,8 @@ def test_render_adapter_sized_add_copies_the_room_fields():
 
 # ── 10. budget ────────────────────────────────────────────────────────────────
 
-def test_versions_are_eight_and_equal():
-    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 8
+def test_versions_are_nine_and_equal():
+    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 9
 
 
 @pytest.mark.parametrize("marker", [

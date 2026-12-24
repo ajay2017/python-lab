@@ -196,7 +196,7 @@ def test_all_six_decision_sites_call_the_helper():
         "_f255_wl_nc",      # Watchlist F-255
         "_pb_nc",           # Trade Journal buy preview
         "_f255_nc",         # Trade Journal add-concentration net-capital leg
-        "<subscript>",      # Account readout: ...["frame"]
+        "_bf_nc",           # Account readout (C5-2c keeps the dict: ["frame"] + budget_inputs)
     ])
     # the after-trade refresh lives inside its function and passes the fresh holdings
     refresh = _top_def("_refresh_portfolio_cache_after_trade")
@@ -287,9 +287,9 @@ def test_synth_sig_carries_both_stamps_and_the_schema_is_22():
     assert re.search(r"_SYNTH_SCHEMA_VER = 80\b", _APP)  # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
-def test_sizing_versions_are_8():
-    assert daily_budget.BUDGET_SIZING_VERSION == 8
-    assert daily_briefing.SIZING_FORMULA_VERSION == 8
+def test_sizing_versions_are_9():
+    assert daily_budget.BUDGET_SIZING_VERSION == 9
+    assert daily_briefing.SIZING_FORMULA_VERSION == 9
 
 
 # ---------------------------------------------------------------- account page
@@ -299,11 +299,12 @@ def test_account_readout_uses_the_helper_frame_not_its_own_read():
     assert "BROKER_FRAME_PAIR_MAX_MINUTES" not in _APP
     assert "_broker_frame.broker_frame(" not in _APP
     (call,) = [c for c in _calls(_TREE, "_effective_net_capital")
-               if _assign_target_of(c) == "<subscript>"]
+               if _assign_target_of(c) == "_bf_nc"]
     kw = {k.arg: ast.unparse(k.value) for k in call.keywords}
     assert [ast.unparse(a) for a in call.args] == ["_equity"]
     assert kw == {"port_df": "_acc_pdf", "acct_rec": "_acct"}
-    assert '_effective_net_capital(\n                    _equity, port_df=_acc_pdf, acct_rec=_acct)["frame"]' in _APP
+    assert ('_bf_nc = _effective_net_capital(\n                    _equity, port_df=_acc_pdf, acct_rec=_acct)\n'
+            '                _bf_frame = _bf_nc["frame"]') in _APP
 
 
 def test_cash_note_form_uses_the_view_helpers_at_both_saves():

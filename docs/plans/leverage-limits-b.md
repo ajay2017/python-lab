@@ -205,10 +205,10 @@ The 2.5× and 2.0× figures above are placeholders, not proposed values (Q1 / Q4
 9. Every unread state: leverage gives no sizes; a tier input gives the lower tier, never the normal one.
 10. Tier boundaries: drawdown exactly at the line is in the tier; an evening visit after today's EOD row is unchanged; the Monday after a long weekend uses Friday's row; a missing previous-session row reads as unread.
 11. Time-context matrix: weekend / holiday Home visit, DST Sunday 2027-03-14 and the Monday 09:45 after it, after hours, late logs both directions.
-12. Frozen connection: disabled → re-dated; re-dated older than 7 days → unknown; unknown verdict → record unchanged.
+12. Frozen cash (C5): a broker cash row whose own SnapTrade stamp is more than 36 h before its save ages from the stamp, lowers a journal basis by gap BUYs (never adds a gap SELL) and adds gap BUYs to the broker gross; a floor older than 7 days or a broker row with no stamp withholds every size; the connection verdict never enters.
 13. U7-Split: an `UNREADABLE` split row is excluded from the basis frame adjust, and excuses no drift (C1, 2026-12-23).
 14. App / cron parity: `postpass` and `_run_daily_budget` agree per ticker on the same inputs.
-15. Pins: both sizing versions = 8; rec-code tables equal; `BUDGET_CODES` has the new code.
+15. Pins: both sizing versions = 8 (9 since C5-2b, 2026-12-24); rec-code tables equal; `BUDGET_CODES` has the new code.
 16. Golden-rule wording: no "awareness only" or "Buy calls still show" on leverage; every state reads as a decision; dollars masked; no `$…$` in captions.
 17. Fences: neither new module imports `margin`; `leverage_giveback` re-exports equal the moved functions.
 18. No reference to `NEW_BUY_LEVERAGE_STOPGAP_X` remains; `check_constants_documented` passes.

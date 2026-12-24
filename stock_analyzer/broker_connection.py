@@ -41,7 +41,11 @@ Rules (owner-accepted defaults U1-U10, probe P1 of 2026-11-21):
   = every read worked but the snapshot WRITE failed. C2 must word those two
   differently.
 
-Nothing here feeds `effective_capital`, `broker_frame`, `daily_budget` or `margin`.
+The connection verdict still never feeds `effective_capital` / `broker_frame` / `daily_budget` /
+`margin`. Since LeverageLimits C5 (F-244f reversal, tightening only) the synced account's own
+holdings refresh stamp is written on the cash row and read by `cash_as_of`. A stamp more than
+`SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS` before the save can only lower a basis, raise a leverage
+gross, or withhold sizes.
 """
 from __future__ import annotations
 
@@ -614,8 +618,11 @@ def decide(status, *, now, snapshot_captured_at=None) -> dict:
     disabled / holdings_unavailable, "warn" for any other reason and for
     `row_stale`, "ok" when clean, else "unknown". `caveat` is "disabled" /
     "stale" / None. Datetimes are aware UTC; `holdings_refreshed_at` is the
-    oldest stamp. The connection verdict never feeds `effective_capital`,
-    `broker_frame`, `daily_budget` or `margin`."""
+    oldest stamp. The connection verdict still never feeds `effective_capital` /
+    `broker_frame` / `daily_budget` / `margin`. Since LeverageLimits C5 (F-244f reversal,
+    tightening only) the synced account's own holdings refresh stamp is written on the cash row
+    and read by `cash_as_of`. A stamp more than `SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS` before
+    the save can only lower a basis, raise a leverage gross, or withhold sizes."""
     try:
         v = _decide(status, now, snapshot_captured_at)
     except Exception:

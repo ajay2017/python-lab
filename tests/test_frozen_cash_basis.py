@@ -110,8 +110,21 @@ def _legacy(w):
     return _run(w)[1]
 
 
+def _floor_check(rec):
+    """The `cash_check` of a FLOORED row. Since C5-2b `decide` floors only a stamp more than
+    SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS before the save; these engine tests are about what the
+    engine does WITH a floor, not about that threshold, so a stamp inside it (but before the save)
+    is passed as the hand-built floored verdict. Every other state is `decide`'s own."""
+    chk = ca.decide(rec)
+    if chk["state"] == ca.CURRENT:
+        stamp, saved = pd.Timestamp(rec[ca.AS_OF_KEY]), pd.Timestamp(rec["updated_at"])
+        if stamp < saved:
+            return {"state": ca.FLOORED, "floor": stamp.isoformat(), "reason": None}
+    return chk
+
+
 def _floored(w):
-    return _run(w, ca.decide(w["cash_rec"]))[1]
+    return _run(w, _floor_check(w["cash_rec"]))[1]
 
 
 FROZEN = {"AAA": 50, "BBB": 50}
@@ -690,7 +703,8 @@ def test_budget_inputs_carries_cash_check_only_when_given():
 
 
 _GAP_FIELDS = ("cash_check", "cash_floor", "gap_applied", "gap_adjustment", "gap_uncertain",
-               "gap_tickers", "leverage_gap_buy")
+               "gap_tickers", "gap_buy_tickers", "leverage_gap_buy", "leverage_gap_tickers",
+               "cash_withheld")
 
 
 def _healthy_worlds():
@@ -736,6 +750,7 @@ def test_b7ii_every_no_floor_record_kind_equals_head(name, kw, kind):
     assert got.pop("cash_check") == {"legacy": ca.LEGACY, "current_eq": ca.CURRENT,
                                      "current_after": ca.CURRENT, "hand": ca.HAND,
                                      "none": ca.NONE}[kind]
+    assert got.pop("cash_withheld") is False        # C5-2b: the only other key a check adds
     assert got == head
     bf0 = ec.broker_fields(head)
     bf1 = ec.broker_fields({**got, "cash_check": "x"})
@@ -892,17 +907,192 @@ def _resolve_calls(fn):
             and isinstance(n.func.value, ast.Name) and n.func.value.id == "_effective_capital"]
 
 
-@pytest.mark.xfail(strict=True, reason="C5-2 wires cash_check")
-@pytest.mark.parametrize("path,name", [
+_SITES = [
     ("app.py", "_effective_net_capital"),
     ("stock_analyzer/headless_alert_engine.py", "compute_morning_picks"),
     ("stock_analyzer/headless_alert_engine.py", "compute_watchlist_entries"),
-])
-def test_b9_production_sites_pass_cash_check(path, name):
+]
+
+
+def _site_calls(path, name):
     from pathlib import Path
 
     from tests._ast_cache import shared_tree
     root = Path(__file__).resolve().parent.parent
-    calls = _resolve_calls(_fn(shared_tree(root / path), name))
-    assert calls, f"{name} has no _effective_capital.resolve call"
-    assert all(any(k.arg == "cash_check" for k in c.keywords) for c in calls)
+    return _resolve_calls(_fn(shared_tree(root / path), name))
+
+
+@pytest.mark.parametrize("path,name", _SITES)
+def test_b9_site_has_an_effective_capital_resolve_call(path, name):
+    """Split out of the strict xfail below (C5-2a review note 4): a rename of the function or
+    the call must fail HERE, not make the wiring xfail 'for the wrong reason'."""
+    assert _site_calls(path, name), f"{name} has no _effective_capital.resolve call"
+
+
+def _cash_check_is_a_decide_call(call):
+    for k in call.keywords:
+        if k.arg == "cash_check":
+            v = k.value
+            return (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
+                    and v.func.attr == "decide")
+    return False
+
+
+@pytest.mark.parametrize("path,name", _SITES)
+def test_b9_production_sites_pass_cash_check_decide(path, name):
+    calls = _site_calls(path, name)
+    assert calls
+    assert all(_cash_check_is_a_decide_call(c) for c in calls)
+
+
+# ============================================================== C5-2b: the 36 h rule through the engine
+def _build_case_days(rng):
+    """`_build_case` with the save 0-9 days after the stamp (`decide` floors only past 36 h)."""
+    base, px, rows, mode, cash, floor, _save, _now, paired = _case(rng)
+    save = floor + pd.Timedelta(seconds=rng.randint(0, 9 * 86400))
+    now = save + pd.Timedelta(hours=rng.randint(0, 9 * 24))
+    live = _hold_now(base, rows)
+    if mode == "live":
+        snap = dict(live)
+    elif mode == "none":
+        snap = None
+    else:
+        snap = dict(base)
+        for t, a, tk, sh, _p, _k in rows:
+            if pd.Timestamp(t) <= floor:
+                snap[tk] += sh if a == "BUY" else -sh
+    capt = (save - pd.Timedelta(minutes=1 if paired else 180)).tz_convert(ET)
+    return _world(base=base, rows=rows, cash=cash,
+                  save=save.tz_convert(ET).strftime("%Y-%m-%d %H:%M:%S"),
+                  stamp=floor.isoformat(), snap=snap,
+                  capt=capt.strftime("%Y-%m-%d %H:%M:%S"),
+                  now=now.tz_convert(ET).strftime("%Y-%m-%d %H:%M:%S"), px=px), px
+
+
+def test_c5_2b_property_decide_floors_only_past_36_hours_and_current_equals_legacy():
+    rng = random.Random(20261224)
+    seen = {"floored": 0, "current": 0}
+    for i in range(500):
+        w, px = _build_case_days(rng)
+        rec = w["cash_rec"]
+        chk = ca.decide(rec)
+        gap = pd.Timestamp(rec["updated_at"]) - pd.Timestamp(rec[ca.AS_OF_KEY])
+        ctx = f"case {i}: gap {gap}"
+        if gap > pd.Timedelta(hours=36):
+            seen["floored"] += 1
+            assert chk["state"] == ca.FLOORED, ctx
+            continue
+        seen["current"] += 1
+        assert chk["state"] == ca.CURRENT, ctx
+        _eff0, head = _run(w)
+        _eff1, got = _run(w, chk)
+        assert got.pop("cash_check") == ca.CURRENT, ctx
+        assert got.pop("cash_withheld") is False, ctx
+        assert got == head, ctx
+        assert _sized_total(got, px, None) == _sized_total(head, px, None), ctx
+    assert seen["floored"] > 200 and seen["current"] > 30
+
+
+# ----- N1: `frame_ok` means reconcile can actually compare
+def _inputs_with_frame_edit(w, edit):
+    chk = _floor_check(w["cash_rec"])
+    eff = ec.resolve(w["gross"], w["cash_rec"], w["jnet"], w["jstate"], w["snapshot"],
+                     w["hold"], w["px"], w["now"], trades_df=w["trades"], cash_check=chk)
+    bi = dict(eff["budget_inputs"])
+    bi["broker_frame"] = dict(bi["broker_frame"])
+    edit(bi)
+    return ec.reconciled_basis(bi, w["trades"], w["day"], w["now"])
+
+
+@pytest.mark.parametrize("edit", [
+    lambda bi: bi["broker_frame"].update(adjust=None),
+    lambda bi: bi["broker_frame"].update(adjust=float("nan")),
+    lambda bi: bi.update(gross_book=None),
+], ids=["adjust-none", "adjust-nan", "gross-none"])
+def test_n1_an_ok_frame_reconcile_cannot_compare_still_gets_the_journal_gap_subtraction(edit):
+    w = _b5()
+    res = _inputs_with_frame_edit(w, edit)
+    assert res["gap_applied"] is True
+    assert res["gap_adjustment"] == pytest.approx(-2000.0)
+
+
+def test_n1_a_usable_ok_frame_still_skips_the_journal_gap_subtraction():
+    res = _floored(_b5())
+    assert res["gap_applied"] is False and res["gap_adjustment"] == 0.0
+
+
+# ----- N2: the gap-buy cap leaves out the post-sync / unknown-time BUY shares of the same name
+@pytest.mark.parametrize("diff,want", [(30, 2000.0), (25, 1500.0), (10, 0.0)])
+def test_n2_gap_buy_cap_is_diff_minus_the_post_sync_buys(diff, want):
+    df = _df([R("2026-12-22 09:45", "BUY", "BBB", 20), R("2026-12-22 12:30", "BUY", "BBB", 10)])
+    post = ec.broker_post_sync(df, _frame([_row("BBB", diff)]), gap_floor=U(FLOOR))
+    assert post["gap_buy"] == pytest.approx(want)
+    assert post["gap_tickers"] == (["BBB"] if want else [])
+
+
+def test_n2_unknown_time_buys_count_with_the_after_buys():
+    df = _df([R("2026-12-22 09:45", "BUY", "BBB", 20),
+              R("2026-12-22 13:00", "BUY", "BBB", 3, kind="recorded"),
+              R("2026-12-22 12:30", "BUY", "BBB", 10)])
+    post = ec.broker_post_sync(df, _frame([_row("BBB", 30)]), gap_floor=U(FLOOR))
+    assert post["gap_buy"] == pytest.approx(1700.0)        # min(20, 30 - 10 - 3) * 100
+
+
+def test_n2_other_tickers_post_sync_buys_do_not_reduce_the_cap():
+    df = _df([R("2026-12-22 09:45", "BUY", "BBB", 20), R("2026-12-22 12:30", "BUY", "AAA", 10)])
+    post = ec.broker_post_sync(df, _frame([_row("BBB", 20)]), gap_floor=U(FLOOR))
+    assert post["gap_buy"] == pytest.approx(2000.0)
+
+
+def test_n2_trades_after_split_carries_buy_shares_by_ticker():
+    df = _df([R("2026-12-22 12:30", "BUY", "BBB", 10), R("2026-12-22 13:00", "BUY", "BBB", 3, kind="recorded"),
+              R("2026-12-22 12:45", "SELL", "AAA", 5), R("2026-12-22 09:45", "BUY", "AAA", 7)])
+    out = db_.trades_after_split(df, None, U(CAPT))
+    assert out["buy_shares_by_ticker"] == {"BBB": 13.0}
+    assert db_.trades_after_split(_df([]), None, U(CAPT))["buy_shares_by_ticker"] == {}
+
+
+# ----- N3: the names and the withheld flag ride in broker_fields
+def test_n3_leverage_gap_tickers_and_gap_buy_tickers_ride_in_broker_fields():
+    w = _b5(rows=(R("2026-12-22 09:45", "BUY", "BBB", 20), R("2026-12-22 10:00", "SELL", "AAA", 1)))
+    f = ec.broker_fields(_floored(w))
+    assert f["leverage_gap_tickers"] == ["BBB"]
+    wj = _b5(rows=(R("2026-12-22 09:45", "BUY", "BBB", 20), R("2026-12-22 10:00", "SELL", "AAA", 1)),
+             snap=None)
+    fj = ec.broker_fields(_floored(wj))
+    assert fj["gap_tickers"] == ["AAA", "BBB"]
+    assert fj["gap_buy_tickers"] == ["BBB"]              # the clause names buys only
+
+
+def test_n3_cash_withheld_true_for_unread_and_for_a_floor_older_than_7_days():
+    assert ec.broker_fields(_floored(_b5(stamp=None)))["cash_withheld"] is True
+    old = _b5(stamp="ET:2026-12-10 10:00")
+    res = _floored(old)
+    assert res["state"] == "unknown" and "days old" in res["reason"]
+    assert ec.broker_fields(res)["cash_withheld"] is True
+
+
+def test_n3_cash_withheld_false_for_a_stale_updated_at_current_and_a_working_floor():
+    stale = _b5(save="2026-12-10 11:15", stamp="ET:2026-12-09 10:00", capt="2026-12-10 11:14",
+                now="2026-12-22 12:00")
+    res = _floored(stale)
+    assert res["state"] == "unknown" and "cash_floor_stale" not in res
+    assert ec.broker_fields(res)["cash_withheld"] is False
+    cur = _b5(stamp="ET:" + SAVE)
+    assert ec.broker_fields(_run(cur, ca.decide(cur["cash_rec"]))[1])["cash_withheld"] is False
+    assert ec.broker_fields(_floored(_b5()))["cash_withheld"] is False
+
+
+def test_n3_no_cash_check_means_no_new_keys_in_broker_fields():
+    plain = ec.broker_fields(_legacy(_b5()))
+    for k in ("cash_withheld", "leverage_gap_tickers", "gap_buy_tickers"):
+        assert k not in plain
+
+
+def test_budget_basis_marks_a_floor_older_than_the_limit_as_the_cause():
+    out = db_.budget_basis(12000.0, 8000.0, "levered", -4000.0, U(SAVE), _df([]), None, U(NOW),
+                           age_from=U("2026-12-10 10:00"))
+    assert out["state"] == "unknown" and out["cash_floor_stale"] is True
+    ok = db_.budget_basis(12000.0, 8000.0, "levered", -4000.0, U(SAVE), _df([]), None, U(NOW),
+                          age_from=U(FLOOR))
+    assert ok["state"] == "ok" and not ok.get("cash_floor_stale")

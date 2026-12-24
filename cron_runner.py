@@ -5732,28 +5732,52 @@ def _run_broker(now_et, force: bool) -> int:
             failures.append("balance: SnapTrade balance unavailable/unparseable")
             rc = 1
         else:
-            # C5-2a: the SELECTED account's own SnapTrade holdings refresh stamp rides
-            # on the cash row (docs/plans/c5-frozen-cash.md). LOG ONLY here: nothing
-            # reads it for a size yet, and a missing stamp is not a lane failure.
-            _sel = next((a for a in accounts
-                         if str(a.get("id")) == str(account_id)), None)
-            _as_of = broker_connection.holdings_stamp(_sel)
+            # C5-2a/2b: the SELECTED account's own SnapTrade holdings refresh stamp rides
+            # on the cash row (docs/plans/c5-frozen-cash.md); `cash_as_of` reads it for every
+            # size. No stamp = every new-position size is withheld, so it is a lane failure
+            # (below, after the save). The lookup and the log lines have their own try: neither
+            # may skip the save.
+            try:
+                _sel = next((a for a in accounts
+                             if str(a.get("id")) == str(account_id)), None)
+                _as_of = broker_connection.holdings_stamp(_sel)
+            except Exception as _exc:
+                _as_of = None
+                _log(f"broker: stamp lookup failed — {str(_exc)[:120]}")
             _ci: dict = {}
             if db.save_account_cash(mapped["cash_balance"], note=mapped["note"],
                                     as_of=_as_of.isoformat() if _as_of else None,
                                     info=_ci):
                 _log(f"broker: balance synced — cash_balance={mapped['cash_balance']}")
-                if _as_of is not None:
-                    _log(f"broker: SnapTrade cash copy stamp "
-                         f"{_as_of.astimezone(_ET):%a %b %d, %I:%M %p} ET, "
-                         f"{(datetime.now(_ET) - _as_of).total_seconds() / 3600:.1f} h "
-                         f"before the save")
-                else:
-                    _log("broker: no SnapTrade holdings refresh stamp for the synced "
-                         "account (sizing reads this row as unread once C5-2b ships)")
+                try:
+                    if _as_of is not None:
+                        _log(f"broker: SnapTrade cash copy stamp "
+                             f"{_as_of.astimezone(_ET):%a %b %d, %I:%M %p} ET, "
+                             f"{(datetime.now(_ET) - _as_of).total_seconds() / 3600:.1f} h "
+                             f"before the save")
+                    else:
+                        _log("broker: no SnapTrade holdings refresh stamp for the synced "
+                             "account (every new-position size is withheld until a sync "
+                             "records one)")
+                    if _ci.get("as_of_dropped"):
+                        _log("broker: cash stamp NOT stored (apply "
+                             "docs/sql/c5-account-cash-broker-as-of.sql)")
+                except Exception as _exc:
+                    _log(f"broker: stamp log line failed — {str(_exc)[:120]}")
+                if _as_of is None:
+                    failures.append(
+                        "balance: no SnapTrade holdings refresh stamp for the synced "
+                        "account; every new-position size is withheld until a sync "
+                        "records one")
+                    rc = 1
                 if _ci.get("as_of_dropped"):
-                    _log("broker: cash stamp NOT stored (apply "
-                         "docs/sql/c5-account-cash-broker-as-of.sql)")
+                    # Once the 36 h floor binds, a silently dropped stamp would age the floor
+                    # unseen: the column is missing (the DDL was applied), so say so.
+                    failures.append(
+                        "balance: the cash row's refresh stamp wasn't stored (the "
+                        "broker_as_of column is missing); apply "
+                        "docs/sql/c5-account-cash-broker-as-of.sql")
+                    rc = 1
             else:
                 _detail = _db_unavailable_detail()
                 if _detail:

@@ -329,7 +329,7 @@ def _classify(trades_df, sync_at, fast: bool) -> "dict | None":
 
 # ─── 💰 Account cash caption (RecTime C3) ───────────────────────────────────
 
-def account_cash_sets(trades_df, sync_at) -> "dict | None":
+def account_cash_sets(trades_df, sync_at, floor_at=None) -> "dict | None":
     """What 💰 Account's "traded since this sync" caption should say.
 
     `{"certain_tickers": sorted [str], "certain_delta": float,
@@ -345,16 +345,42 @@ def account_cash_sets(trades_df, sync_at) -> "dict | None":
     effect. The two are NEVER summed: adding
     an unknown row to the certain figure would claim a correction that may not
     exist. A row whose time can't be read is in neither set.
+
+    `floor_at` (None = today's four keys, byte for byte): the cash row is an OLDER copy taken
+    at `floor_at` (LeverageLimits C5, `gap_codes`). The certain and unknown sets are unchanged
+    (a GAP row is certainly before the sync, so it is never in `certain_delta`); the GAP rows,
+    BUY / SELL only, are their own sets, each side with its OWN dollars and the two sides never
+    summed (not with each other, not into the certain / unknown figures): `gap_buy_tickers` and
+    `gap_buy_delta` (the BUY rows' dollars, a positive float), `gap_sell_tickers` and
+    `gap_sell_delta` (the SELL rows' dollars, a positive float). When `floor_at` is given but the
+    gap can't be classified (`gap_codes` None), the four base keys are returned with no gap keys,
+    so the page keeps its base caption. None when the log or the sync time can't be read.
     """
     cls = classify_vs_sync(trades_df, sync_at)
     if cls is None:
         return None
-    return {
+    out = {
         "certain_tickers": sorted(cls["after_by_ticker"]),
         "certain_delta": float(cls["after_cash_delta"]),
         "unknown_tickers": sorted(cls["unknown_by_ticker"]),
         "unknown_delta": float(cls["unknown_cash_delta"]),
     }
+    if floor_at is None:
+        return out
+    codes = gap_codes(trades_df, floor_at, sync_at)
+    if codes is None:
+        return out           # an unreadable gap keeps the base caption (no gap keys)
+    rows = [r for r in trades_df.iloc[np.flatnonzero(codes == GAP)].to_dict("records")
+            if str(r.get("action", "")).strip().upper() in ("BUY", "SELL")]
+
+    def _side(action):
+        side = [r for r in rows if str(r.get("action", "")).strip().upper() == action]
+        names = sorted({str(r.get("ticker", "")).strip().upper() for r in side} - {""})
+        return names, abs(float(today_trade_cash_delta(side)))
+
+    out["gap_buy_tickers"], out["gap_buy_delta"] = _side("BUY")
+    out["gap_sell_tickers"], out["gap_sell_delta"] = _side("SELL")
+    return out
 
 
 def account_cash_unknown_sentence(tickers, delta, fmt_usd=None) -> "str | None":

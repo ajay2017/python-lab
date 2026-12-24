@@ -6690,8 +6690,8 @@ def _load_account_cash_rows():
         return (_client().table("account_cash").select(cols)
                 .eq("id", 1).limit(1).execute().data)
 
-    if _as_of_missing_at is not None and (
-            time.monotonic() - _as_of_missing_at < _AS_OF_REPROBE_S):
+    t0 = _as_of_missing_at     # read once: another thread may clear the flag between reads
+    if t0 is not None and time.monotonic() - t0 < _AS_OF_REPROBE_S:
         return _q(sel_legacy)
     try:
         rows = _q(sel_wide)

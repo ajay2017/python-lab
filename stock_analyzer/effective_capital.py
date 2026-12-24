@@ -25,7 +25,8 @@ snapshot leaves the journal figure untouched and says so.
 
 Frozen broker cash (LeverageLimits C5-1, `docs/plans/c5-frozen-cash.md`): the
 connection verdict still never enters here; only the cash row's own SnapTrade
-stamp does (`cash_as_of.decide(cash_rec)`, passed as `cash_check`), and it only
+stamp does (`cash_as_of.decide(cash_rec)`, passed as `cash_check`; floored only when the stamp is more
+than `SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS` before the save), and it only
 tightens: a floored row ages the figure from the stamp, subtracts the BUYs filled
 between the stamp and the save from the journal basis (when no usable Robinhood
 frame bounds it) and adds them to the broker leverage gross; an unread stamp
@@ -95,7 +96,8 @@ def broker_post_sync(trades_df, frame, *, gap_floor=None) -> "dict | None":
     when it is older than its save time (`cash_as_of`). Adds `"gap_buy"`, the $ at the
     frame's price of the BUYs filled between that stamp and the frame's `captured_at`
     (`daily_budget.trades_in_gap`; never also in `trades_after_split`) that the frozen
-    copy still lacks: per ticker `price * min(gap shares, max(0, the frame row's diff))`,
+    copy still lacks: per ticker `price * min(gap shares, max(0, the frame row's diff minus that
+    ticker's post-sync / unknown-time BUY shares))` (those are already added via `buy` / `unknown_buy`),
     nothing for a ticker with no row or a non-positive row (the copy already holds it).
     A gap SELL is never subtracted. `"gap_tickers"` names the tickers that added. None when
     the gap log can't be read or a gap-buy ticker's frame row isn't a finite number.
@@ -135,6 +137,11 @@ def broker_post_sync(trades_df, frame, *, gap_floor=None) -> "dict | None":
             g = daily_budget.trades_in_gap(trades_df, gap_floor, cap, skip_tickers=skip)
             if g is None:
                 return None
+            # C5-2b: a frame row's `diff` also covers the BUYs logged after the frame (or at an
+            # unknown time) that `buy` / `unknown_buy` already add, so they leave the gap cap.
+            post_buy_sh = post.get("buy_shares_by_ticker")
+            if post_buy_sh is None:
+                post_buy_sh = {}
             pos: dict = {}
             for r in (rows if isinstance(rows, (list, tuple)) else ()):
                 if isinstance(r, dict):
@@ -149,7 +156,7 @@ def broker_post_sync(trades_df, frame, *, gap_floor=None) -> "dict | None":
                     return None
                 if not (math.isfinite(diff) and math.isfinite(price)):
                     return None
-                usd = price * min(sh, max(0.0, diff))
+                usd = price * min(sh, max(0.0, diff - post_buy_sh.get(tk, 0.0)))
                 if usd > 0:
                     total += usd
                     added.append(tk)
@@ -179,10 +186,12 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
     size (`budget_unknown`, the check's reason); none / hand / legacy / current change
     nothing; FLOORED ages the figure from the floor (`budget_basis(age_from=)`),
     subtracts the BUYs filled between the floor and the save from the JOURNAL basis only
-    when the frame isn't "ok" (on the frame-ok path the min() against Robinhood's
+    when Robinhood's frame can't be compared (on the comparable path the min() against Robinhood's
     positions is already exact, `gap_floor=None`), and adds them to the broker leverage
     gross (`broker_post_sync(gap_floor=)`). The result carries `cash_check` (the state),
-    and for FLOORED `cash_floor` (ISO) and `leverage_gap_buy`."""
+    and for FLOORED `cash_floor` (ISO), `leverage_gap_buy` and `leverage_gap_tickers`. `cash_withheld`
+    is True when the sizes were withheld because of the cash row itself (an unread stamp, or a
+    floor past `ACCOUNT_CASH_STALE_DAYS`)."""
     bi = inputs if isinstance(inputs, dict) else {}
     frame = bi.get("broker_frame")
     checked = "cash_check" in bi
@@ -192,7 +201,12 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
     if st == cash_as_of.UNREAD:
         basis = daily_budget.unknown_basis(why)
     else:
-        frame_ok = isinstance(frame, dict) and frame.get("state") == "ok"
+        # "Reconcile can actually compare": the same test `reconcile_budget_basis` applies for
+        # `checked` (a usable "ok" frame, a numeric gross and cash). A frame that is merely
+        # state "ok" but unusable must still get the journal gap subtraction (C5-2b, note 1).
+        frame_ok = (broker_frame._frame_adjust(frame) is not None
+                    and broker_frame._num(bi.get("gross_book")) is not None
+                    and broker_frame._num(bi.get("cash_balance")) is not None)
         # Not floored: the exact pre-C5 call (no new keyword reaches budget_basis).
         floors = ({"age_from": floor, "gap_floor": None if frame_ok else floor}
                   if floored else {})
@@ -209,10 +223,14 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
                 else broker_post_sync(trades_df, frame))
     if checked:
         basis["cash_check"] = st
+        # A basis withheld because of the cash row itself: no stamp, or a floor past the staleness
+        # limit. (A stale `updated_at` is the existing "out of date" and not this.)
+        basis["cash_withheld"] = st == cash_as_of.UNREAD or bool(basis.get("cash_floor_stale"))
         if floored:
             basis["cash_floor"] = floor.isoformat()
             if post is not None:
                 basis["leverage_gap_buy"] = post.get("gap_buy")
+                basis["leverage_gap_tickers"] = post.get("gap_tickers")
     return leverage_limits.apply(basis, bi.get("gross_book"), post_sync=post)
 
 
@@ -319,7 +337,8 @@ def broker_fields(basis) -> dict:
     }
     if "cash_check" in b:                  # C5-1: only when a cash check ran
         for k in ("cash_check", "cash_floor", "gap_applied", "gap_adjustment",
-                  "gap_uncertain", "gap_tickers", "leverage_gap_buy"):
+                  "gap_uncertain", "gap_tickers", "gap_buy_tickers", "leverage_gap_buy",
+                  "leverage_gap_tickers", "cash_withheld"):
             out[k] = b.get(k)
     return out
 

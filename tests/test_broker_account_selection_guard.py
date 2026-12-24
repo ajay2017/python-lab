@@ -29,10 +29,13 @@ def _pos(ticker, units):
     return {"instrument": {"kind": "stock", "symbol": ticker}, "units": units}
 
 
-_ACCOUNTS = [{"id": "cc", "name": "Credit Card"},
-             {"id": "crypto", "name": "Crypto"},
-             {"id": "ira", "name": "IRA"},
-             {"id": "individual", "name": "Individual"}]
+# C5-2b: every account carries its own holdings stamp (the selected one's rides on the cash row;
+# without one the lane fails, which is not what these guard tests are about)
+_STAMP = {"sync_status": {"holdings": {"last_successful_sync": "2026-12-23T17:47:00Z"}}}
+_ACCOUNTS = [{"id": "cc", "name": "Credit Card", **_STAMP},
+             {"id": "crypto", "name": "Crypto", **_STAMP},
+             {"id": "ira", "name": "IRA", **_STAMP},
+             {"id": "individual", "name": "Individual", **_STAMP}]
 
 
 def _run_lane(monkeypatch, positions_by_id):

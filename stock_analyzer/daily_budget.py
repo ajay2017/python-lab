@@ -72,7 +72,11 @@ from stock_analyzer.sold_today import _et_trade_dates
 # rec_shares can be None where v6 stored a sliver and a later name can be larger.
 # Version 8 (LeverageLimits B-core): every size also fits under LEVERAGE_LIMIT_X x basis - gross;
 # a stored rec_shares can be smaller or None where v7 sized it.
-BUDGET_SIZING_VERSION = 8
+# Version 9 (LeverageLimits C5): a broker cash row whose own SnapTrade refresh stamp is more than
+# SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS before its save ages from the stamp, lowers a journal basis by
+# the BUYs since it and raises the broker leverage gross by those Robinhood's positions are short of;
+# a broker row with no stamp withholds every size.
+BUDGET_SIZING_VERSION = 9
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"
@@ -177,7 +181,10 @@ def trades_after_split(trades_df, day, after_ts, *, skip_tickers=()) -> "dict | 
     {"buy", "sell"}                 $ of the CERTAIN-after BUYs / SELLs,
     {"sell_by_ticker"}              {TICKER: $} of the CERTAIN-after SELLs (sums to "sell"),
     {"unknown_buy", "unknown_sell"} $ of the UNKNOWN BUYs / SELLs,
-    {"unknown_tickers"}             sorted tickers of the UNKNOWN rows.
+    {"unknown_tickers"}             sorted tickers of the UNKNOWN rows,
+    {"buy_shares_by_ticker"}        {TICKER: shares} of the CERTAIN + UNKNOWN BUYs (C5-2b: the
+                                    gap-buy cap in `effective_capital.broker_post_sync` leaves
+                                    these out of a frame row's shortfall).
     Same unreadable rules as before: a BUY/SELL with no readable time, or a
     certain / unknown row that can't be valued, makes the whole answer None.
     `skip_tickers`: rows of these (upper-case) tickers are dropped after the log is read
@@ -198,7 +205,10 @@ def trades_after_split(trades_df, day, after_ts, *, skip_tickers=()) -> "dict | 
     buy = sell = u_buy = u_sell = 0.0
     u_tickers: set = set()
     sell_by_tk: dict = {}
-    for tk, act, usd, _, code, _sh in rows:
+    buy_sh: dict = {}
+    for tk, act, usd, _, code, sh in rows:
+        if act == "BUY":
+            buy_sh[tk] = buy_sh.get(tk, 0.0) + sh
         if code == sync_timing.AFTER:
             if act == "BUY":
                 buy += usd
@@ -213,7 +223,7 @@ def trades_after_split(trades_df, day, after_ts, *, skip_tickers=()) -> "dict | 
                 u_sell += usd
     return {"buy": buy, "sell": sell, "unknown_buy": u_buy,
             "unknown_sell": u_sell, "unknown_tickers": sorted(u_tickers),
-            "sell_by_ticker": sell_by_tk}
+            "sell_by_ticker": sell_by_tk, "buy_shares_by_ticker": buy_sh}
 
 
 def trades_after(trades_df, day, after_ts) -> "tuple[float, float] | None":
@@ -322,14 +332,16 @@ def budget_basis(gross_book, net_capital, basis_state, cash_balance,
     floor_iso = _iso(age_from if age_from is not None else gap_floor) if floored else None
 
     def _res(state, basis=None, reason=None, lag=0.0, unc=0.0, unc_tk=(),
-             gap=0.0, gap_unc=0.0, gap_tk=()):
+             gap=0.0, gap_unc=0.0, gap_tk=(), gap_buy_tk=(), floor_stale=False):
         out = {"state": state, "basis": basis, "reason": reason,
                "lag_adjustment": lag, "lag_uncertain": unc,
                "lag_uncertain_tickers": list(unc_tk)}
         if floored:
             out.update({"cash_floor": floor_iso, "gap_applied": gap_floor is not None,
                         "gap_adjustment": gap, "gap_uncertain": gap_unc,
-                        "gap_tickers": list(gap_tk)})
+                        "gap_tickers": list(gap_tk), "gap_buy_tickers": list(gap_buy_tk)})
+            if floor_stale:                      # the floor itself is past the staleness limit
+                out["cash_floor_stale"] = True
         return out
 
     if basis_state == "called":
@@ -352,11 +364,11 @@ def budget_basis(gross_book, net_capital, basis_state, cash_balance,
         try:
             floor_age = (pd.to_datetime(now, utc=True) - pd.to_datetime(age_from, utc=True)).days
         except Exception:
-            return _res("unknown", reason=_cash_as_of.DATE_UNREADABLE_REASON)
+            return _res("unknown", reason=_cash_as_of.DATE_UNREADABLE_REASON, floor_stale=True)
         if pd.isna(floor_age):
-            return _res("unknown", reason=_cash_as_of.DATE_UNREADABLE_REASON)
+            return _res("unknown", reason=_cash_as_of.DATE_UNREADABLE_REASON, floor_stale=True)
         if floor_age > ACCOUNT_CASH_STALE_DAYS:
-            return _res("unknown", reason=_cash_as_of.stale_reason(age_from))
+            return _res("unknown", reason=_cash_as_of.stale_reason(age_from), floor_stale=True)
     if basis_state == "levered":
         base = _num(net_capital)
     else:
@@ -373,6 +385,7 @@ def budget_basis(gross_book, net_capital, basis_state, cash_balance,
     basis = base + lag
     gap_adj = gap_unc = 0.0
     gap_tk: list = []
+    gap_buy_tk: list = []
     if gap_floor is not None:
         g = trades_in_gap(trades_df, gap_floor, cash_as_of)
         if g is None:
@@ -381,13 +394,14 @@ def budget_basis(gross_book, net_capital, basis_state, cash_balance,
         gap_adj = -g["buy"]
         gap_unc = g["buy"] + g["sell"]
         gap_tk = g["tickers"]
+        gap_buy_tk = sorted(g["buy_shares_by_ticker"])   # the clause names the BUYs it took off
         basis = basis + gap_adj
     if basis <= 0:
         return _res("called", basis, reason=CALLED_REASON, lag=lag, unc=unc,
                     unc_tk=ta["unknown_tickers"], gap=gap_adj, gap_unc=gap_unc,
-                    gap_tk=gap_tk)
+                    gap_tk=gap_tk, gap_buy_tk=gap_buy_tk)
     return _res("ok", basis, lag=lag, unc=unc, unc_tk=ta["unknown_tickers"],
-                gap=gap_adj, gap_unc=gap_unc, gap_tk=gap_tk)
+                gap=gap_adj, gap_unc=gap_unc, gap_tk=gap_tk, gap_buy_tk=gap_buy_tk)
 
 
 def candidate_sort_key(c) -> tuple:

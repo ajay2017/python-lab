@@ -192,6 +192,7 @@ from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy
 from stock_analyzer import analysis_verdict_line   # Batch 1b C1a: the one decision line 📈 Analysis states under a ticker's verdict (relayed, never decided here)
 from stock_analyzer import session_dates   # Option B C1b / C2: the session a move belongs to; the re-check date a held Hold names (never a weekend or holiday)
 from stock_analyzer import effective_capital as _effective_capital
+from stock_analyzer import cash_as_of as _cash_as_of   # LeverageLimits C5-2c: the cash row's own stamp
 from stock_analyzer.valuation_target import pt_label as _pt_label
 # Note markers imported from the module that DETECTS them, so a reworded
 # writer cannot silently disarm the imported-trade repair.
@@ -3520,7 +3521,8 @@ def _effective_net_capital(gross_book, *, port_df=None, holdings_df=_NC_UNSET,
     _pdf = port_df if port_df is not None else st.session_state.get("_port_df_enriched")
     return _effective_capital.resolve(
         gross_book, acct_rec, _jn, _js, _snap, holdings_df,
-        _budget_price_map(_pdf), _now, trades_df=st.session_state.get("trades_df"))
+        _budget_price_map(_pdf), _now, trades_df=st.session_state.get("trades_df"),
+        cash_check=_cash_as_of.decide(acct_rec))
 
 
 def _publish_new_position_budget(raw_brief, ncap, price_map=None):
@@ -9601,6 +9603,9 @@ if page == "🏠 Home":
         # The cash record and the positions snapshot the net capital was built
         # from (U7 C3): a new sync rebuilds the Brief's F-255 sizes.
         str(_f255_nc["cash_as_of"]), str(_f255_nc["captured_at"]),
+        # The cash row's own SnapTrade stamp verdict (C5-2c): a floor, or an unread stamp, changes
+        # the Brief's sizes with no new sync. Defensive read: no `cash_check` reads (unread, None).
+        _cash_as_of.signature(_f255_nc["budget_inputs"].get("cash_check")),
         # Each regime leg's state (SPY trend, VIX: tripped / clear / unread): a leg that
         # failed on one run and loaded on the next changes the Brief's de-risk-check
         # verdict, and a leg that trips (e.g. VIX crossing its level) arms the risk-off
@@ -30803,6 +30808,11 @@ elif page == "📈 Analysis":
                 _an_bplan["summary"], mask=st.session_state.get("_privacy", True))
             if _an_bu is not None:
                 st.caption(_an_bu.replace("$", "\\$"))
+            # LeverageLimits C5-2c: what a frozen broker cash copy did to these sizes.
+            _an_cfx = _cash_as_of.floor_clause(
+                _an_bplan["summary"], mask=st.session_state.get("_privacy", True))
+            if _an_cfx is not None:
+                st.caption("📐 " + _an_cfx.replace("$", "\\$"))
 
     # ── Summary scorecard ──────────────────────────────────────────────────
     st.subheader("Summary Scorecard")
@@ -34880,6 +34890,11 @@ elif page == "📋 Watchlist":
             _wl_bplan["summary"], mask=st.session_state.get("_privacy", True))
         if _wl_bu is not None:
             st.caption(_wl_bu.replace("$", "\\$"))
+        # LeverageLimits C5-2c: what a frozen broker cash copy did to these sizes.
+        _wl_cfx = _cash_as_of.floor_clause(
+            _wl_bplan["summary"], mask=st.session_state.get("_privacy", True))
+        if _wl_cfx is not None:
+            st.caption("📐 " + _wl_cfx.replace("$", "\\$"))
 
     # ── Per-ticker rows ────────────────────────────────────────────────────────
     _wl_held_hdr_done = False
@@ -45749,8 +45764,11 @@ elif page == "💰 Account":
             _ac4.metric("Cash % of Account", f"{_cash_pct:.1f}%",
                         help="Negative = you're net-levered (carrying a margin debit).")
             if _acct.get("updated_at"):
+                # C5-2c: a floored row says the figure is SnapTrade's copy from its stamp; the
+                # exact pre-C5 line when `as_of_line` has nothing to add (never disappears).
                 st.caption(
-                    f"Cash as of {_stamp_et_date(_acct['updated_at'])}"
+                    (_cash_as_of.as_of_line(_acct, _stamp_et_date)
+                     or f"Cash as of {_stamp_et_date(_acct['updated_at'])}")
                     + (f" · {_acct['note']}" if _acct.get("note") else "")
                 )
                 # This cash/margin figure is a periodic broker-cron snapshot, not a
@@ -45765,8 +45783,12 @@ elif page == "💰 Account":
                 # sync, which can't be told) lives in sync_timing; a trade with no
                 # placeable fill time may already be in the sync, so it is named
                 # apart and never summed into the "roughly $N" figure.
+                # C5-2c: only a FLOORED row (the figure is SnapTrade's older copy) has a gap set.
+                _ac_chk = _cash_as_of.parse_check(_cash_as_of.decide(_acct))
+                _ac_floor = _ac_chk[1] if _ac_chk[0] == _cash_as_of.FLOORED else None
                 _acct_sets = sync_timing.account_cash_sets(
-                    st.session_state.get("trades_df"), _acct.get("updated_at")
+                    st.session_state.get("trades_df"), _acct.get("updated_at"),
+                    floor_at=_ac_floor
                 )
                 if _acct_sets is not None and _acct_sets["certain_tickers"]:
                     _acct_traded_since = _acct_sets["certain_tickers"]
@@ -45791,6 +45813,15 @@ elif page == "💰 Account":
                         lambda v: _m(f"${v:,.0f}"))
                     if _acct_unk is not None:
                         st.caption("ℹ️ " + _acct_unk.replace("$", "\\$"))
+                    if _ac_floor is not None:
+                        _ac_gap = _cash_as_of.gap_sentence(
+                            _ac_floor, lambda v: _m(f"${v:,.0f}"),
+                            buy_tickers=_acct_sets.get("gap_buy_tickers"),
+                            buy_delta=_acct_sets.get("gap_buy_delta"),
+                            sale_tickers=_acct_sets.get("gap_sell_tickers"),
+                            sale_delta=_acct_sets.get("gap_sell_delta"))
+                        if _ac_gap is not None:
+                            st.caption("ℹ️ " + _ac_gap.replace("$", "\\$"))
             # U7 net capital check: Robinhood's own positions beside the journal
             # figure. Since C3 sizing follows the LOWER of the two; this line is
             # the readout. One read per number: the frame comes from
@@ -45798,8 +45829,9 @@ elif page == "💰 Account":
             # sizing pages use, fed this page's _acct / _acc_pdf. No session_state
             # write; every decision is in broker_frame / broker_frame_view.
             try:
-                _bf_frame = _effective_net_capital(
-                    _equity, port_df=_acc_pdf, acct_rec=_acct)["frame"]
+                _bf_nc = _effective_net_capital(
+                    _equity, port_df=_acc_pdf, acct_rec=_acct)
+                _bf_frame = _bf_nc["frame"]
                 _bf_view = _broker_frame_view.shadow_lines(
                     _bf_frame, _total_acct,
                     mask=st.session_state.get("_privacy", True),
@@ -45811,12 +45843,25 @@ elif page == "💰 Account":
                     _nc_cav = broker_connection.comparison_caveat_sentence(_conn_v, "this net capital check")
                     if _nc_cav:
                         st.caption(_nc_cav.replace("$", "\\$"))
+                # C5-2c: what a frozen broker cash copy did to today's sizes, from the same basis
+                # Home sizes from (same strict trades, ET day and clock).
+                try:
+                    _bf_basis = _effective_capital.reconciled_basis(
+                        _bf_nc["budget_inputs"], _budget_strict_trades(), _today_et(), _now_et())
+                    _bf_cf = _cash_as_of.floor_clause(
+                        _bf_basis, mask=st.session_state.get("_privacy", True))
+                    if _bf_cf is not None:
+                        st.caption("📐 " + _bf_cf.replace("$", "\\$"))
+                except Exception:  # noqa: BLE001 - never hide the readouts around it
+                    st.caption("📐 No cash-stamp decision on this page: the check couldn't run "
+                               "here. 📈 Grow Today on 🏠 Home states today's sizes.")
                 if _bf_view["detail_rows"]:
                     with st.expander(_bf_view["detail_title"]):
                         st.dataframe(pd.DataFrame(_bf_view["detail_rows"]),
                                      hide_index=True, width="stretch")
             except Exception:  # noqa: BLE001 - a readout must never break the page
-                st.caption("🧪 Net capital check unavailable right now")
+                st.caption("📐 No net capital decision on this page: the check couldn't run "
+                           "here. 📈 Grow Today on 🏠 Home states today's sizes.")
             if _levered:
                 st.caption(
                     f"⚖️ **Margin debit {_m(f'\\${abs(_cash):,.0f}')}** — you hold "
@@ -46012,7 +46057,8 @@ elif page == "💰 Account":
                       help="Negative = a margin debit (borrowed).")
             if _acct.get("updated_at"):
                 st.caption(
-                    f"Cash as of {_stamp_et_date(_acct['updated_at'])}"
+                    (_cash_as_of.as_of_line(_acct, _stamp_et_date)
+                     or f"Cash as of {_stamp_et_date(_acct['updated_at'])}")
                     + (f" · {_acct['note']}" if _acct.get("note") else "")
                 )
             _render_portfolio_not_loaded(show_home_button=True, key_suffix="acct")

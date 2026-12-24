@@ -100,6 +100,7 @@ from stock_analyzer.constants import (
 from stock_analyzer import budget_room as _budget_room
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import effective_capital as _effective_capital
+from stock_analyzer import cash_as_of as _cash_as_of   # LeverageLimits C5-2b: the cash row's own stamp feeds the budget
 from stock_analyzer.entry_eligibility import (
     classify_tone, resolve_tone_state, watchlist_run_ctx, watchlist_ticker_ctx,
 )
@@ -1416,6 +1417,7 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         portfolio_value, _f255_acct, _j_net, _j_state, _bsnap,
         ctx.get("holdings_df"), _price_map, datetime.now(_ET),
         trades_df=ctx.get("trades_df"),
+        cash_check=_cash_as_of.decide(_f255_acct),
     )
     _f255_net_cap, _f255_basis = _f255_eff["net"], _f255_eff["state"]
 
@@ -2384,6 +2386,7 @@ def compute_watchlist_entries(
         _wl_eff = _effective_capital.resolve(
             _wl_pv, _wl_acct, _wl_j_net, _wl_j_state, _wl_bsnap, holdings_df,
             _wl_prices, datetime.now(_ET), trades_df=ctx.get("trades_df"),
+            cash_check=_cash_as_of.decide(_wl_acct),   # inert: only net / state are read here
         )
         _wl_net_cap, _wl_basis = _wl_eff["net"], _wl_eff["state"]
         for _e in new_entries:
