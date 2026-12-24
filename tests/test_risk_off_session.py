@@ -907,8 +907,8 @@ def test_the_what_if_stop_ladder_is_not_told_a_done_name_is_under_reduce():
 
 
 def test_the_judge_audit_reads_only_the_active_calls_and_the_posture_call_passes_epochs():
-    assert ("set(risk_off_session.split_calls(_jr_reduce_calls_raw)[0].keys())" in _APP_SRC)
-    assert "audit_coherence(_jr, set(_jr_reduce_calls_raw.keys()))" not in _APP_SRC
+    assert ('set(risk_off_session.split_calls(_jr_rv["calls"])[0].keys())' in _APP_SRC)
+    assert 'audit_coherence(_jr, set(_jr_rv["calls"].keys()))' not in _APP_SRC
     i = _APP_SRC.index("risk_off_session.posture_pointer(")
     seg = _APP_SRC[i:i + 700]
     assert 'brief_epoch=_get_or_offline(_ra_ptr_memo, "epoch")' in seg

@@ -900,3 +900,149 @@ def badge_unknown(danger_raw, warning_raw, danger_freshness, warning_freshness) 
                     and danger_freshness == FRESH and warning_freshness == FRESH)
     except Exception:
         return True
+
+
+# ═══════════════ Part 4 (C4): 🧾 Summary and 🧑‍⚖️ The Judge ═══════════════
+def _summary_offline() -> dict:
+    return {"mode": "offline", "view": None, "line": text("offline"),
+            "n_kept": 0, "n_withheld": 0}
+
+
+def summary_act(read) -> dict:
+    """What 🧾 Summary's Act Today strip does with the verified read
+    (`_verified_act_today_read()`: {"view", "brief", "why", "book", "partial"}, or None):
+    {"mode", "view", "line", "n_kept", "n_withheld"}.
+
+    "normal" (CURRENT book with an online view): today's strip, `view` is that view, no line.
+    "changed" (CHANGED book): `view` is the kept view of a `PartialRead` (the filtered Brief's
+    own `act_today_view`; a partial read is never handed out as a view), or None when there is
+    no partial read; `line` states the withholding ("No decision on N calls ..." when calls
+    were withheld, "No decision on anything else ..." when only kept calls remain, else the
+    plain "changed" text). "unread": no view, the unread line. "offline": a bad read, an
+    unknown / OFFLINE book, or a CURRENT book with no online view: no view, the offline line.
+    Never raises (an exception reads offline)."""
+    try:
+        if not isinstance(read, dict):
+            return _summary_offline()
+        book = read.get("book")
+        if not isinstance(book, dict) or book.get("state") not in _BOOK_STATES:
+            return _summary_offline()
+        state = book.get("state")
+        if state == OFFLINE:
+            return _summary_offline()
+        if state == CURRENT:
+            v = read.get("view")
+            if isinstance(v, dict) and v.get("state") != "offline":
+                return {"mode": "normal", "view": v, "line": None,
+                        "n_kept": 0, "n_withheld": 0}
+            return _summary_offline()
+        if state == UNREAD:
+            return {"mode": "unread", "view": None, "line": text("unread"),
+                    "n_kept": 0, "n_withheld": 0}
+        p = read.get("partial")
+        if isinstance(p, PartialRead):
+            nk, nw = p.n_kept, p.n_withheld
+            if nw > 0:
+                line = (f"No decision on {nw} {'call' if nw == 1 else 'calls'} from "
+                        f"{_HOME}'s last check or on anything else: your holdings or "
+                        f"sectors changed after it. {_TAILS['page']}")
+            elif nk > 0:
+                line = (f"No decision on anything else: your holdings or sectors changed "
+                        f"after {_HOME}'s last check. {_TAILS['page']}")
+            else:
+                line = text("changed")
+            return {"mode": "changed", "view": p.kept, "line": line,
+                    "n_kept": nk, "n_withheld": nw}
+        return {"mode": "changed", "view": None, "line": text("changed"),
+                "n_kept": 0, "n_withheld": 0}
+    except Exception:
+        return _summary_offline()
+
+
+def _reduce_offline() -> dict:
+    return {"state": OFFLINE, "calls": None, "n_withheld": 0,
+            "text": text("offline", noun="reduce/exit")}
+
+
+def reduce_view(reduce_calls, book) -> dict:
+    """The reduce/exit calls that stand, for 🧾 Summary's vetoes / badges and 🧑‍⚖️ The Judge's
+    audit: {"state", "calls", "n_withheld", "text"}. `reduce_calls` is the `_reduce_calls`
+    cache ({TICKER: item}; None = offline).
+
+    OFFLINE (a book that is not a dict with a known state, an OFFLINE book, or `reduce_calls`
+    not a dict): calls None, the offline text. UNREAD: calls None, the unread text. CURRENT:
+    `calls` is a copy of the cache (keys as given; {} is checked and clean), no text. CHANGED:
+    `calls` keeps only the names `reduce_read` says still stand ("call" or "hold"), `n_withheld`
+    counts the rest, and `text` states the withholding ("No reduce/exit decision on any other
+    name ..." when calls remain, else "No reduce/exit decision ..."); an empty cache after a
+    trade is NOT "none". A partial read is never handed out as a view. Never raises (an
+    exception reads offline)."""
+    try:
+        if not isinstance(book, dict) or book.get("state") not in _BOOK_STATES:
+            return _reduce_offline()
+        state = book.get("state")
+        if state == OFFLINE or not isinstance(reduce_calls, dict):
+            return _reduce_offline()
+        if state == UNREAD:
+            return {"state": UNREAD, "calls": None, "n_withheld": 0,
+                    "text": text("unread", noun="reduce/exit")}
+        if state == CURRENT:
+            return {"state": CURRENT, "calls": dict(reduce_calls), "n_withheld": 0,
+                    "text": None}
+        kept = {}
+        for k, v in reduce_calls.items():
+            try:
+                ok = reduce_read(reduce_calls, book, k)["state"] in ("call", "hold")
+            except Exception:
+                ok = False
+            if ok:
+                kept[k] = v
+        if kept:
+            txt = (f"No reduce/exit decision on any other name: your holdings or sectors "
+                   f"changed after {_HOME}'s last check. {_TAILS['page']}")
+        else:
+            txt = text("changed", noun="reduce/exit")
+        return {"state": CHANGED, "calls": kept,
+                "n_withheld": len(reduce_calls) - len(kept), "text": txt}
+    except Exception:
+        return _reduce_offline()
+
+
+def judge_row_text(reduce_calls, book, ticker) -> str:
+    """The sentence for one uncovered 🧑‍⚖️ The Judge row on a CHANGED book. Never None, never
+    raises. "_PORTFOLIO_WIDE" reads the portfolio-wide "changed" text. Any other name reads
+    `reduce_read`'s own text when it has one; when it has none (a kept NAME-level hold stands
+    in `reduce_view` but is no active call, so the Judge's veto on it is uncovered and
+    `reduce_read` carries no text) the per-name "changed" text, "sold since" when the name is
+    in the book's sold set. An exception reads the plain "changed" text."""
+    try:
+        if ticker == "_PORTFOLIO_WIDE":
+            return text("changed", noun="portfolio-wide")
+        r = reduce_read(reduce_calls, book, ticker)
+        if isinstance(r, dict) and isinstance(r.get("text"), str) and r["text"]:
+            return r["text"]
+        t = _norm_t(ticker)
+        sold = _norm_names(book.get("sold")) if isinstance(book, dict) else None
+        return text("changed", ticker=t or None,
+                    sold=bool(t and sold is not None and t in sold))
+    except Exception:
+        return text("changed")
+
+
+def summary_row_rider(read, ticker) -> str | None:
+    """The caption under a kept 🧾 Summary Act Today row on a CHANGED book when that row is a
+    partial sale: the sale is a floor ("At least this sale"), and the rest of today's call on
+    the name is "No decision". Only when `name_sell` says "sells" with a cover entry flagged
+    `floor` True; None for everything else (a full exit, a CURRENT-shaped entry, withheld, no
+    sale). No share count (🙈 Hide values). Never raises (an exception reads None)."""
+    try:
+        a = name_sell(read, ticker)
+        if not isinstance(a, dict) or a.get("state") != "sells":
+            return None
+        entry = a.get("entry")
+        if not isinstance(entry, dict) or entry.get("floor") is not True:
+            return None
+        t = _norm_t(ticker)
+        return f"At least this sale; the rest of today's call on {t}: No decision."
+    except Exception:
+        return None

@@ -242,17 +242,18 @@ def test_green_act_today_box_is_only_reachable_in_normal_mode():
     assert len(boxes) == 1
     par = _parents()
     anc = _ancestors_in_body(boxes[0], par)
-    assert any("_sm_act_mode" in ast.unparse(i.test) and "'normal'" in ast.unparse(i.test)
-               for i in anc), "sm_act_clear must sit under an if requiring _sm_act_mode == 'normal'"
+    assert any("_sm_act['mode']" in ast.unparse(i.test) and "'normal'" in ast.unparse(i.test)
+               for i in anc), "sm_act_clear must sit under an if requiring _sm_act['mode'] == 'normal'"
 
 
 def test_summary_act_today_branches_on_the_mode():
+    # A6 C4: `stale_withhold.summary_act` decides the strip's mode; the memo state carries the
+    # live holdings signature; the old pre-trade caveat line is gone (pinned in test_a6_c4_summary).
     src = _tree_src()
-    assert "_sm_act_mode = home_currency.summary_act_mode(_sm_memo_state)" in src
-    # needs_home keeps the existing info line; the old `_sm_daily_brief is None` case too
-    assert "_sm_daily_brief is None or _sm_act_mode == \"needs_home\"" in src
-    # pre_trade shows the line at the top of the section, built from the memo's built_at
-    assert "home_currency.pre_trade_line(" in src
+    assert "_sm_act = stale_withhold.summary_act(_sm_read)" in src
+    assert "_sm_pre_trade = _sm_act[\"mode\"] == \"changed\"" in src
+    assert "home_currency.summary_act_mode(" not in src
+    assert "home_currency.pre_trade_line(" not in src
     assert "_sm_pre_trade" in src
 
 
@@ -273,19 +274,20 @@ def _ifs_with_test(src):
     return [n for n in ast.walk(_tree()) if isinstance(n, ast.If) and ast.unparse(n.test) == src]
 
 
-def test_pre_trade_line_is_shown_only_inside_if_sm_pre_trade():
-    calls = [n for n in ast.walk(_tree()) if isinstance(n, ast.Call)
-             and ast.unparse(n.func) == "home_currency.pre_trade_line"]
-    assert len(calls) == 1
-    anc = _ancestors_in_body(calls[0], _parents())
-    assert any(ast.unparse(i.test) == "_sm_pre_trade" for i in anc)
+def test_changed_book_line_is_shown_only_inside_if_mode_is_changed():
+    # A6 C4: the withheld line sits under `if _sm_act['mode'] == 'changed'` (it replaced the
+    # old pre-trade caveat that sat under `if _sm_pre_trade`).
+    warns = [n for n in ast.walk(_tree()) if isinstance(n, ast.Call)
+             and ast.unparse(n).startswith("st.warning(_sm_act['line'])")]
+    assert len(warns) == 1
+    anc = _ancestors_in_body(warns[0], _parents())
+    assert any(ast.unparse(i.test) == "_sm_act['mode'] == 'changed'" for i in anc)
 
 
 def test_zone4_green_no_protective_calls_is_the_else_of_elif_sm_pre_trade():
-    # two `if _sm_pre_trade` nodes: the Act Today warning and Zone 4's elif
-    (pre,) = [i for i in _ifs_with_test("_sm_pre_trade")
-              if "Checked before your holdings last changed" in ast.unparse(i.body)]
-    assert "Checked before your holdings last changed" in ast.unparse(pre.body[-1])
+    (pre,) = _ifs_with_test("_sm_pre_trade")
+    assert "your holdings changed after" in ast.unparse(pre.body[-1])
+    assert "No decision" in ast.unparse(pre.body[-1])
     assert "No protective calls" not in ast.unparse(pre.body)
     assert "No protective calls" in ast.unparse(pre.orelse)
     # the green label appears nowhere else on the page

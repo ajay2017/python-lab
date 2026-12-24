@@ -18406,31 +18406,40 @@ elif page == "🧑‍⚖️ The Judge":
         # gap" on a day the Brief never actually checked, which is exactly
         # the false-all-clear this audit exists to catch. Same two-part
         # gate as the already-shipped Defect #1 fix.
-        _jr_reduce_verified = (
-            _coord_cache_state("_reduce_calls") == "ready"
-            and not st.session_state.get("_daily_brief_offline", False)
-        )
-        _jr_reduce_calls_raw = (
-            st.session_state.get("_reduce_calls") if _jr_reduce_verified else None
-        )
-        if _jr_reduce_calls_raw is None:
-            st.info(
-                "ℹ️ Coherence audit unavailable this run — reduce-call data not "
-                "published (or not yet verified) this session. Visit 🏠 Home first."
-            )
+        # A6 C4: `stale_withhold.reduce_view` is the one decision (the brief-offline leg is the
+        # book's OFFLINE state); after a trade only the calls that still stand cover a veto.
+        _jr_read = _verified_act_today_read()
+        _jr_book = _jr_read.get("book") if isinstance(_jr_read, dict) else None
+        _jr_raw = (st.session_state.get("_reduce_calls")
+                   if _coord_cache_state("_reduce_calls") == "ready" else None)
+        _jr_rv = stale_withhold.reduce_view(_jr_raw, _jr_book)
+        if _jr_rv["calls"] is None:
+            st.info(_jr_rv["text"])
+            if _jr_rv["state"] == stale_withhold.UNREAD:
+                _render_stale_refresh("judge")
         else:
             # RiskOffRepeatsAfterLog C1b: only the ACTIVE calls cover a veto; a hold entry (today's
             # risk-off trim done) is no active reduce call.
             _jr_audit = audit_coherence(
-                _jr, set(risk_off_session.split_calls(_jr_reduce_calls_raw)[0].keys()))
+                _jr, set(risk_off_session.split_calls(_jr_rv["calls"])[0].keys()))
+            _jr_changed = _jr_rv["state"] == stale_withhold.CHANGED
             if not _jr_audit["covered"] and not _jr_audit["uncovered"]:
-                st.caption("No active protective vetoes this run — nothing to audit.")
+                if _jr_changed:
+                    st.info(_jr_rv["text"])
+                else:
+                    st.caption("No active protective vetoes this run — nothing to audit.")
             else:
                 for _f in _jr_audit["uncovered"]:
                     _f_label = (
                         "the portfolio-wide posture" if _f["ticker"] == "_PORTFOLIO_WIDE"
                         else _f["ticker"]
                     )
+                    if _jr_changed:
+                        # After a trade an uncovered finding is never a gap: the call that
+                        # would cover it may be one the trade withheld.
+                        st.info(stale_withhold.judge_row_text(
+                            _jr_raw, _jr_book, _f["ticker"]))
+                        continue
                     st.markdown(
                         f"<div style='background:#7f1d1d33;border-left:3px solid #ef4444;"
                         f"border-radius:6px;padding:8px 12px;margin:6px 0;font-size:0.85em;"
@@ -18441,13 +18450,20 @@ elif page == "🧑‍⚖️ The Judge":
                         unsafe_allow_html=True,
                     )
                 if not _jr_audit["uncovered"]:
-                    st.caption("✅ No coherence gaps found this run.")
+                    if _jr_changed:
+                        # A6 C4: after a trade no all-clear; the kept calls' covered rows
+                        # below still state themselves.
+                        st.info(_jr_rv["text"])
+                    else:
+                        st.caption("✅ No coherence gaps found this run.")
                 if _jr_audit["covered"]:
                     _cov_tickers = ", ".join(f["ticker"] for f in _jr_audit["covered"])
                     st.caption(
                         f"{len(_jr_audit['covered'])} vetoed ticker(s) already covered "
                         f"by an active reduce call: {_cov_tickers}."
                     )
+            if _jr_changed:
+                _render_stale_refresh("judge")
 
     st.markdown("---")
     st.markdown("##### 📊 Track record")
@@ -19097,39 +19113,50 @@ elif page == "🧾 Summary":
     # protective items" — and the consumer must render "not computed" rather
     # than an all-clear.
     _sm_act_bucket = None
-    # R3 C4: the memo may predate a trade logged this session ("pre_trade": show its items
-    # but never the green box) or not be from today ("needs_home").
-    _sm_memo = st.session_state.get("_home_synth_cache")
+    # A6 C4: `stale_withhold.summary_act` decides how the strip reads (normal / changed after a
+    # trade / unread / offline); the memo state carries the live holdings signature, so the green
+    # reads below step down after a trade.
+    _sm_read = _verified_act_today_read()
+    _sm_book = _sm_read.get("book") if isinstance(_sm_read, dict) else None
+    _sm_act = stale_withhold.summary_act(_sm_read)
     _sm_memo_state = home_currency.memo_state(
-        st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
-    _sm_act_mode = home_currency.summary_act_mode(_sm_memo_state)
-    _sm_pre_trade = _sm_act_mode == "pre_trade"
-    if _sm_daily_brief is None or _sm_act_mode == "needs_home":
-        st.info("Act Today needs today's Brief to be built first — visit 🏠 Home once this "
-                "session, then come back here.")
-    elif _sm_brief_offline:
+        st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch(),
+        live_sig=_live_book_sig())
+    _sm_pre_trade = _sm_act["mode"] == "changed"
+    if _sm_act["mode"] == "unread":
+        st.info(_sm_act["line"])
+        _render_stale_refresh("summary_act")
+    elif _sm_act["mode"] == "offline" or (
+            _sm_act["mode"] == "normal" and (_sm_daily_brief is None or _sm_brief_offline)):
         # Fail LOUD, not calm: a crashed Brief build must never render as
         # "Nothing to act on" — _sm_act_bucket stays None so Zone 4's own
         # fallback below correctly shows "Not computed" rather than a
         # fabricated all-clear.
-        st.warning(
-            "⚠️ Today's Brief couldn't be built this run — Act Today was NOT "
-            "checked. Refresh Signals to retry."
-        )
+        if _sm_brief_offline:
+            st.warning(
+                "⚠️ Today's Brief couldn't be built this run — Act Today was NOT "
+                "checked. Refresh Signals to retry."
+            )
+        else:
+            st.warning(_sm_act["line"] or stale_withhold.text("offline"))
     else:
-        if _sm_pre_trade:
-            st.warning(home_currency.pre_trade_line(
-                _sm_memo.get("built_at") if isinstance(_sm_memo, dict) else None))
-        from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT as _SM_STOP_REC_MARGIN
-        _sm_act_view   = act_today_view(
-            daily_brief      = _sm_daily_brief,
-            brief_offline    = False,
-            port_df_enriched = st.session_state.get("_port_df_enriched"),
-            live_prices      = st.session_state.get("_live_prices"),
-            margin_pct       = _SM_STOP_REC_MARGIN,
-            now              = _now_et(),
-        )
-        _sm_act_bucket = _sm_act_view["active"]
+        if _sm_act["mode"] == "normal":
+            from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT as _SM_STOP_REC_MARGIN
+            _sm_act_view   = act_today_view(
+                daily_brief      = _sm_daily_brief,
+                brief_offline    = False,
+                port_df_enriched = st.session_state.get("_port_df_enriched"),
+                live_prices      = st.session_state.get("_live_prices"),
+                margin_pct       = _SM_STOP_REC_MARGIN,
+                now              = _now_et(),
+            )
+            _sm_act_bucket = _sm_act_view["active"]
+        else:
+            # A6 C4 (changed book): only the calls that still stand render, from the filtered
+            # Brief's own view; the line after them says what is withheld.
+            _sm_act_view = _sm_act["view"]
+            _sm_kept_active = _sm_act_view.get("active") if isinstance(_sm_act_view, dict) else None
+            _sm_act_bucket = list(_sm_kept_active) if isinstance(_sm_kept_active, list) else []
         # Disclose a demoted breach explicitly — _sm_act_bucket is now the
         # POST-demotion count (same definition as Home), so a resolved
         # stop_breach silently drops out of "Nothing to act on" with nothing
@@ -19156,14 +19183,16 @@ elif page == "🧾 Summary":
             None if (_sm_act_bucket or _sm_ro_text)
             else home_dock_digest.summary_broker_note(
                 _get_or_offline(st.session_state, "_home_dock_digest")))
+        if _sm_act["mode"] != "normal":
+            _sm_bo_note = None   # A6 C4: never on a changed book (the digest isn't today's book either)
         if not _sm_act_bucket and _sm_ro_text:
             pass   # the warning above replaces the green "you're clear" box
         elif _sm_bo_note:
             st.warning("⚠️ " + _sm_bo_note)   # replaces the green box, same as above
         elif not _sm_act_bucket:
             # R3 C4: the green box only over a Brief built today at the current book; a
-            # pre-trade Brief shows the warning above and nothing here.
-            if _sm_act_mode == "normal":
+            # changed book gets the "No decision" line after this chain and nothing here.
+            if _sm_act["mode"] == "normal":
                 with st.container(border=True, key="sm_act_clear"):
                     st.markdown(
                         "<style>.st-key-sm_act_clear{"
@@ -19313,6 +19342,7 @@ elif page == "🧾 Summary":
                 # raw list also sorts by severity, so EXIT always leads.
                 _SM_ROW_C = {"EXIT": "#ef4444", "TRIM": "#f59e0b", "WATCH": "#fbbf24"}
                 _sm_row_html = []
+                _sm_row_segs = []          # (rows, rider caption or None), rendered in order
                 for _bk in ("EXIT", "TRIM", "WATCH"):
                     for _it in _sm_bk[_bk]:
                         # Ticker: same fallback order decision_bucket._ticker uses
@@ -19378,7 +19408,23 @@ elif page == "🧾 Summary":
                                "<div style='width:74px;flex:none'></div>")
                             + "</div>"
                         )
-                st.markdown("".join(_sm_row_html), unsafe_allow_html=True)
+                        # A6 C4 (changed book only): a kept partial sale is a floor; say so
+                        # right under its row (the rows so far close a segment, to keep the order).
+                        if _sm_act["mode"] == "changed":
+                            _sm_rider = stale_withhold.summary_row_rider(_sm_read, _rt)
+                            if _sm_rider is not None:
+                                _sm_row_segs.append((_sm_row_html, _sm_rider))
+                                _sm_row_html = []
+                if _sm_row_html:
+                    _sm_row_segs.append((_sm_row_html, None))
+                for _sm_row_html, _sm_row_cap in _sm_row_segs:
+                    st.markdown("".join(_sm_row_html), unsafe_allow_html=True)
+                    if _sm_row_cap is not None:
+                        st.caption(_sm_row_cap)
+        # A6 C4: after the calls that still stand, the withheld rest, said as "No decision".
+        if _sm_act["mode"] == "changed":
+            st.warning(_sm_act["line"])
+            _render_stale_refresh("summary_act")
 
     # ── Active protective vetoes ──────────────────────────────────────────────
     # `_reduce_calls` is consumed by 6 surfaces to SUPPRESS conflicting ADD
@@ -19398,11 +19444,14 @@ elif page == "🧾 Summary":
     # specifically to disclose suppression that's happening — rendering "no
     # active vetoes" on a crash day would be the exact false-all-clear it was
     # built to prevent, so a crash now also reads as "not checked" here.
-    _sm_reduce_verified = (
-        _coord_cache_state("_reduce_calls") == "ready"
-        and not st.session_state.get("_daily_brief_offline", False)
-    )
-    _sm_reduce = st.session_state.get("_reduce_calls") if _sm_reduce_verified else None
+    #
+    # A6 C4: `stale_withhold.reduce_view` is the one decision. After a trade only the calls
+    # that still stand are kept (`_sm_reduce`), and the banner says "No decision" on the rest;
+    # an unread / offline book reads None (no decision), never an empty "none".
+    _sm_rv = stale_withhold.reduce_view(
+        st.session_state.get("_reduce_calls") if _coord_cache_state("_reduce_calls") == "ready" else None,
+        _sm_book)
+    _sm_reduce = _sm_rv["calls"]          # None = no decision; a dict = the calls that stand
     # Two names on purpose, matching the 📡 Signals & Advice idiom: `_sm_reduce`
     # PRESERVES the None sentinel for the "not checked" messaging below, while
     # `_sm_reduce_map` is the iteration/lookup-safe view. A per-ticker badge
@@ -19411,10 +19460,7 @@ elif page == "🧾 Summary":
     # branches where the difference is the whole point.
     _sm_reduce_map: dict = {} if _sm_reduce is None else _sm_reduce
     if _sm_reduce is None:
-        st.caption(
-            "⚪ Active reduce/exit calls not checked this session — visit 🏠 Home. "
-            "This is not the same as having none."
-        )
+        st.caption("⚪ " + _sm_rv["text"])
     elif len(_sm_reduce) > 0:
         # Explicit len() rather than truthiness: None / empty / non-empty are
         # three genuinely different states here (not checked / checked-and-none /
@@ -19436,6 +19482,8 @@ elif page == "🧾 Summary":
             )
         if _sm_done:
             st.caption("🛡️ " + risk_off_session.add_pause_text(sorted(_sm_done), _today_et()))
+    if _sm_rv["state"] == stale_withhold.CHANGED:
+        st.warning(_sm_rv["text"])
 
     # ── 🧭 Elsewhere in DRISHTA — 2×2 pointer grid (plan:
     # docs/plans/summary-page-pointer-cards.md). Four cards: Engine Track
@@ -19826,6 +19874,9 @@ elif page == "🧾 Summary":
                         f"{_sm_pc_bits}</div>",
                         unsafe_allow_html=True,
                     )
+                    # A6 C4: after a trade these are only the calls that still stand.
+                    if _sm_act["mode"] == "changed" and isinstance(_sm_act["line"], str):
+                        st.caption(_sm_act["line"])
                 elif _sm_ro_text:
                     # RiskOffUnchecked (C4) / 3C C4b: the Brief was built but a sell check
                     # couldn't fully run (the heading says which), so no green "No
@@ -19838,13 +19889,13 @@ elif page == "🧾 Summary":
                         unsafe_allow_html=True,
                     )
                 elif _sm_pre_trade:
-                    # R3 C4: a Brief built before the holdings last changed is not evidence
-                    # about today's book, so no green "No protective calls".
+                    # R3 C4 / A6 C4: a Brief built before the holdings last changed is not
+                    # evidence about today's book, so no green "No protective calls".
                     st.markdown(
                         "<div style='font-size:1.15em;font-weight:600;color:#f59e0b'>"
-                        "Checked before your holdings last changed</div>"
+                        "No decision</div>"
                         "<div style='color:#9ca3af;font-size:0.82em;margin-top:4px'>"
-                        "re-check on 🏠 Home</div>",
+                        "your holdings changed after 🏠 Home's last check</div>",
                         unsafe_allow_html=True,
                     )
                 else:
@@ -19970,7 +20021,7 @@ elif page == "🧾 Summary":
                     "<div style='color:#9ca3af;font-size:0.95em'>Not checked</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption("Visit 🏠 Home — this is not the same as 'none'.")
+                st.caption(_sm_rv["text"])
             elif len(_sm_reduce) > 0:
                 # RiskOffRepeatsAfterLog C1b: hold entries (today's risk-off trim done) are said
                 # apart from the active calls, in a neutral line.
@@ -19990,6 +20041,16 @@ elif page == "🧾 Summary":
                     st.markdown("**Add paused**")
                 if _sm_card_done:
                     st.caption("🛡️ " + risk_off_session.add_pause_text(sorted(_sm_card_done), _today_et()))
+                # A6 C4: after a trade these are only the calls that still stand.
+                if _sm_rv["state"] == stale_withhold.CHANGED:
+                    st.caption(_sm_rv["text"])
+            elif _sm_rv["state"] == stale_withhold.CHANGED:
+                # A6 C4: nothing stands after a trade, which is never "None active".
+                st.markdown(
+                    "<div style='color:#9ca3af;font-size:0.95em'>No decision</div>",
+                    unsafe_allow_html=True,
+                )
+                st.caption(_sm_rv["text"])
             else:
                 # R7 C11: the green needs a Brief built today at the current book and a
                 # FRESH `_reduce_calls`; after a trade it steps down (the banner above
@@ -20434,13 +20495,18 @@ elif page == "🧾 Summary":
             # R3 C4: persist only a bundle from a Brief built today at the current book
             # with `_reduce_calls` FRESH; a pre-trade bundle must not become this week's row.
             _pth_memo_state = home_currency.memo_state(
-                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
+                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch(),
+                live_sig=_live_book_sig())
             _pth_reduce_fresh = (
                 coord_freshness.classify(
                     st.session_state.get("_coord_stamps"), _coord_epoch(), "_reduce_calls")
                 == coord_freshness.FRESH)
+            # A6 C4: ...and only while the holdings are unchanged since 🏠 Home's last check
+            # (the verified read's book is CURRENT).
             if (_pth_this_week is not None and not _pth_already_written_this_week
-                    and home_currency.thesis_write_allowed(_pth_memo_state, _pth_reduce_fresh)):
+                    and home_currency.thesis_write_allowed(_pth_memo_state, _pth_reduce_fresh)
+                    and isinstance(_sm_book, dict)
+                    and _sm_book.get("state") == stale_withhold.CURRENT):
                 db.save_portfolio_thesis(_pth_this_week)
             elif _pth_this_week is not None and not _pth_already_written_this_week:
                 st.caption("This visit didn't save this week's portfolio record (🏠 Home's "
