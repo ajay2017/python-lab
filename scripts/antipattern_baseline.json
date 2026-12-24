@@ -581,9 +581,6 @@
     "stock_analyzer/home_risk_synthesis.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001fheld_data.get(_r[\"Ticker\"]) or {}": 1
     },
-    "stock_analyzer/leverage_giveback.py": {
-      "DISCLAIMER_TEXT\u001fawareness only | Awareness only; this changes no recommendation.": 1
-    },
     "stock_analyzer/missed_opportunity.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001fby_ticker.get(t) or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fpool_by_key.get((m[\"ticker\"], m[\"first_rec_date\"])) or {}": 1,

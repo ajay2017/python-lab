@@ -8,7 +8,6 @@ import pandas as pd
 import pytest
 
 from stock_analyzer import account_row_trust as ART
-from stock_analyzer import leverage_giveback
 from stock_analyzer.account import leverage_series_for_chart
 from tests.test_account_snapshot_repair import ANCHOR_30, BASE, late_bbb, row, trades
 
@@ -76,28 +75,23 @@ def test_an_unreadable_journal_masks_every_row_with_provenance_and_says_why():
     assert masked["net_equity"].isna().all()
 
 
-def test_the_giveback_assessment_never_reads_a_masked_row_as_its_latest_equity():
+def test_the_masked_frame_never_carries_a_stale_row_as_its_latest_equity():
+    # LeverageLimits C0 (2026-12-24): leverage_giveback.assess is gone; the masked copy
+    # itself must drop the stale 10-30 row's equity (the raw frame's latest), leaving
+    # 10-29 as the latest readable row for any drawdown reader.
     t = trades(BASE, late_bbb())
     masked, _ = ART.exclude_stale_rows(_frame(), t)
-    result = leverage_giveback.assess(
-        masked, [], target=3.0, drawdown_pct=10.0, lookback=30, min_history=1,
-        confirm_days=1, stale_days=3, rate=0.25, today=date(2026, 11, 1))
-    raw_result = leverage_giveback.assess(
-        _frame(), [], target=3.0, drawdown_pct=10.0, lookback=30, min_history=1,
-        confirm_days=1, stale_days=3, rate=0.25, today=date(2026, 11, 1))
-    # the stale 10-30 row is the raw frame's latest; the masked frame's latest is 10-29
-    assert result != raw_result
+    by_day = dict(zip(masked["snapshot_date"].astype(str), masked["net_equity"]))
+    raw_by_day = dict(zip(_frame()["snapshot_date"].astype(str), _frame()["net_equity"]))
+    assert pd.notna(raw_by_day["2026-10-30"])
+    assert pd.isna(by_day["2026-10-30"])
+    assert pd.notna(by_day["2026-10-29"])
 
 
 # ── giveback_snapshots: an all-unreadable window is None, not "0 settled days" ───
 def test_giveback_gets_none_when_every_row_was_left_out_for_an_unreadable_journal():
     masked, excluded = ART.exclude_stale_rows(_frame(), None)
     assert ART.giveback_snapshots(masked, excluded) is None
-    result = leverage_giveback.assess(
-        ART.giveback_snapshots(masked, excluded), [], target=3.0, drawdown_pct=10.0,
-        lookback=30, min_history=1, confirm_days=1, stale_days=3, rate=0.25,
-        today=date(2026, 11, 1))
-    assert result["state"] == "offline"
 
 
 def test_giveback_gets_none_even_when_a_legacy_row_survives_an_unreadable_journal():
@@ -111,16 +105,6 @@ def test_giveback_gets_none_even_when_a_legacy_row_survives_an_unreadable_journa
     assert [e["snapshot_date"] for e in excluded] == ["2026-10-30"]
     assert masked["net_equity"].notna().any()
     assert ART.giveback_snapshots(masked, excluded) is None
-
-
-def test_giveback_offline_line_names_the_journal_check_and_keeps_the_word_rule():
-    lines = leverage_giveback.disclosure_lines({"state": "offline"}, lambda v: str(v))
-    assert lines == [("caption",
-        "📐 Settled account history couldn't be loaded or checked against the trade "
-        "journal this session, so the leverage-vs-equity read was not evaluated.")]
-    low = lines[0][1].lower()
-    for w in ("sell", "reduce", "trim", "should", "consider"):
-        assert w not in low
 
 
 def test_giveback_keeps_the_frame_for_mismatch_exclusions():

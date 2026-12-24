@@ -236,7 +236,7 @@ python-lab/
     ├── risk_metric_history.py      Portfolio risk-metric history (Recommendation Outcomes Phase 1a) — `build_portfolio_risk_snapshot` turns the EOD run's port_df/port_risk/held_data into one `portfolio_risk_snapshots` row; NULL-preserving, and withholds unverified correlation readings (F-292). `_GATE_FILES` member
     ├── rec_events_capture.py       rec_events capture half (Recommendation Outcomes Phase 1b) — six generators, one per rec_type (rebal_trim / conc_trim (A4 C3b-2, 2026-12-22) / beta_trim (retired 2026-12-22) / diversify_add / single_name_concentration (retired 2026-12-22) / sector_concentration), run once per EOD; pure, prices injected
     ├── rec_events_readout.py       rec_events readout half — did those trims/ADDs move the metric they were computed against, and were they acted on; pure, dependencies injected
-    ├── leverage_giveback.py        Leverage-vs-equity giveback (F-287). Its 🧾 Summary / Book Safety render was RETIRED by LeverageLimits U2 (2026-12-23): no UI caller; dormant until sell leg C's C0 deletes it. Never imported by a `_GATE_FILES` module
+    ├── equity_drawdown.py          Flow-adjusted account equity (LeverageLimits C0, 2026-12-24): the deposit / withdrawal parser and `flow_adjusted_equity_series`, moved unchanged out of the retired `leverage_giveback.py` (deleted in C0). C4 adds the drawdown read for the leverage limit's drawdown tier; never imports `margin`
     ├── cash_activity.py            💰 Account → Cash Activity display helpers — keeps charges and credits apart and signed; awareness only, never feeds account_flows / Modified Dietz / a gate
     ├── trade_economics.py          Trade-level dollar economics — turns an already-decided entry/stop/reward:risk into plain dollars-and-percent arithmetic; display only, deliberately NOT in `risk.py`
     ├── data_maintenance.py         Database maintenance / data-quality checks (F-235 ⑦, detection only) — orphaned / duplicate rows, stuck states, the impossible-states audit (check 6) and held tickers with no curated sector (check 7); see its own section below
@@ -353,8 +353,8 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `MARGIN_MAINTENANCE_RATE` | 0.25 | Estimated Reg T maintenance floor used by the 💰 Account margin call-distance panel (F-253). Robinhood raises this on volatile/concentrated names, so the real call threshold is typically closer than this rate implies. **Awareness only — read by NO gate or advisor.** |
 | `LEVERAGE_GIVEBACK_DRAWDOWN_PCT` | -10.0 | Owner-confirmed 2026-10-02. Flow-adjusted net-equity drawdown (negative-%, inclusive). No production reader since LeverageLimits U2 (2026-12-23) retired the Summary giveback disclosure; kept as sell leg C's C4 drawdown-tier gate input (owner 2026-12-21 Q3). |
 | `LEVERAGE_GIVEBACK_LOOKBACK_DAYS` | 63 | Owner-accepted operational default. Rolling window (settled `account_daily_snapshots` rows) used to find the recent equity high. No production reader since U2; kept as C4's gate input (owner 2026-12-21 Q3). |
-| `LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS` | 5 | Owner-accepted operational default. Minimum valid settled rows in the lookback window. No reader since U2 (the Summary call that passed it is gone); sell leg C's C0 deletes it with `leverage_giveback.py`. |
-| `LEVERAGE_GIVEBACK_CONFIRM_DAYS` | 2 | Owner-accepted operational default. Consecutive settled rows that must each meet both conditions. No reader since U2; C0 deletes it with `leverage_giveback.py`. |
+| `LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS` | 5 | Owner-accepted operational default. Minimum valid settled rows in the lookback window. No reader since U2 (the Summary call that passed it is gone); `leverage_giveback.py` was deleted in C0 (2026-12-24) and LeverageLimits C4 deletes this constant. |
+| `LEVERAGE_GIVEBACK_CONFIRM_DAYS` | 2 | Owner-accepted operational default. Consecutive settled rows that must each meet both conditions. No reader since U2; `leverage_giveback.py` was deleted in C0 (2026-12-24) and LeverageLimits C4 deletes this constant. |
 | `TICKER_BETA_HIGH` | 1.5 | Soft warn when added to elevated portfolio |
 | `TICKER_BETA_CRITICAL` | 1.8 | Hard breach when added to breached portfolio |
 | `SECTOR_CEILING` | 35.0 | Hard cap — no entries when sector at this weight |
@@ -4295,38 +4295,20 @@ credentials, modeled on `scripts/exit_ladder_replay.py`) produces full historica
 blocking (one real finding fixed same commit: the "never blends" guarantee was accidental, hardened
 to be explicit). Full suite 6823 passed.
 
-### `stock_analyzer/leverage_giveback.py`
+### `stock_analyzer/equity_drawdown.py`
 
-**RETIRED from the UI by LeverageLimits U2 (2026-12-23).** 🧾 Summary's Book Safety card no longer
-renders this disclosure (its "$X smaller book / $Y more cash" figures modelled paying the loan down,
-and the 2.0x reference multiple it measured against, `LEVERAGE_REFERENCE_TARGET`, was retired). Summary
-now relays the leverage limit's decision once, with Home's words (`leverage_decision_text.decision_text`,
-read from `_new_position_budget_cache`, which is registered in `coord_freshness.SURFACE_KEYS["sm"]`). The
-module has no caller and stays only until sell leg C's C0, which moves `flow_adjusted_equity_series` into
-`equity_drawdown.py` and deletes the rest. The paragraph below describes the module as built (F-287).
-
-Stated, inside 🧾 Summary's Book Safety card only, when account leverage was elevated
-above the reference multiple AND net equity was down past `LEVERAGE_GIVEBACK_DRAWDOWN_PCT`
-(flow-adjusted, inclusive) from its recent settled high. Pure module, no Streamlit, no DB calls —
-`assess(snapshots_df, flows, *, ...)` is the entry point, an 8-state machine
-(`offline`/`insufficient_history`/`unmeasured`/`equity_nonpositive`/`unlevered`/`not_elevated`/
-`elevated`/`giveback`). States a MEASURED SPLIT between how much of a leverage rise came from
-equity shrinking vs. the margin loan growing (`leverage_change_split()`) — never asserts a single
-cause. The emphasized `giveback` state requires `LEVERAGE_GIVEBACK_CONFIRM_DAYS` (2) consecutive
-settled rows to each independently meet both conditions (each measured against the rolling peak
-as of its own date), guarding a same-day broker cash-sync artifact rather than price noise. Every
-numeric field read from a row goes through a `_num()` helper that treats NaN identically to
-`None` — a real pandas DataFrame carries a NULL as NaN, not `None`, and the first review pass
-found every bare `is not None` check silently let NaN through. The displayed call-distance figure
-and the `in_call_now` flag both prefer `margin.call_distance()`'s live recompute over a row's
-possibly-stale stored value, never `abs()`-ing a signed distance (a positive `call_distance_pct`
-means already past the maintenance floor — `abs()` would show that as "room remaining").
-`disclosure_lines(result, money_fmt)` renders the copy; a dedicated test asserts no line ever
-contains "sell"/"reduce"/"trim"/"should"/"consider". No `_GATE_FILES` module imports this module
-(tested against all 19). Two Opus reviewer rounds — first FIX-FIRST/4 blocking, second SHIP/0
-blocking after fixes, plus one more same-class fix applied by the lead directly before commit. 70
-tests. Full suite 6893 passed. Design: `docs/mockups/2026-10-02-leverage-giveback-mockup.html`;
-memory `project_leverage_giveback_disclosure`.
+**LeverageLimits C0 (2026-12-24).** The retired `leverage_giveback.py` (F-287; its 🧾 Summary / Book
+Safety render was removed by LeverageLimits U2 on 2026-12-23, leaving no caller) is deleted, with its
+`assess` / `disclosure_lines` state machine and its tests. What survives moved here unchanged:
+`_parsed_flow_events` (deposits positive, withdrawals negative; baseline / unknown types and unreadable
+dates or amounts excluded, never guessed) and `flow_adjusted_equity_series(rows, flows)`, which subtracts
+the net signed flow after the window's first row through each day, so a withdrawal doesn't read as a loss
+and a deposit doesn't hide one; `flows=None` returns the raw series with `flows_checked=False`; a null or
+NaN `net_equity` row stays `None` (`_num`). Pure, no Streamlit, no DB; must not import `margin`
+(`tests/test_equity_drawdown.py`). Not wired yet: C4 adds the drawdown read behind the leverage limit's
+drawdown tier (`docs/plans/leverage-limits-b.md`), and sell leg C reuses it. The two constants only the
+old state machine read (`LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS`, `LEVERAGE_GIVEBACK_CONFIRM_DAYS`) and
+`account_row_trust.giveback_snapshots` go in C4 (both files are review-required).
 
 ---
 
