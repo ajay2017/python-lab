@@ -50,16 +50,22 @@ from stock_analyzer.daily_pnl import _is_split
 # `cash_as_of.parse_check`, and an invalid one fails closed (every size withheld).
 CASH_CHECK_UNSET = object()
 
+# `leverage_ctx` default (LeverageLimits C4): "none passed" = no `leverage_ctx` key in the budget
+# inputs, so `reconciled_basis` hands `leverage_limits.apply` no `tier_ctx` (the normal limit; tests
+# only). Production passes `equity_drawdown.tier_ctx`'s dict, which is always a dict.
+LEVERAGE_CTX_UNSET = object()
+
 
 def budget_inputs(gross_book, net_capital, basis_state, acct_rec, frame=None,
-                  cash_check=CASH_CHECK_UNSET) -> dict:
+                  cash_check=CASH_CHECK_UNSET, leverage_ctx=LEVERAGE_CTX_UNSET) -> dict:
     """The dict `daily_budget.budget_basis` is fed from. `acct_rec` None /
     non-dict -> no cash record (-> basis unknown); a failed resolution passes
     basis_state "unknown". `net_capital` / `basis_state` MUST be the raw journal
     pair (see the module docstring). `frame` is `broker_frame.broker_frame`'s
     result (None = not computed): `reconciled_basis` tightens the basis with it.
     `cash_check` (`cash_as_of.decide`'s dict) adds the key "cash_check" only when
-    passed (see `CASH_CHECK_UNSET`)."""
+    passed (see `CASH_CHECK_UNSET`). `leverage_ctx` (`equity_drawdown.tier_ctx`'s dict) adds
+    the key "leverage_ctx" only when passed (see `LEVERAGE_CTX_UNSET`)."""
     ok = isinstance(acct_rec, dict)
     out = {
         "gross_book":   gross_book,
@@ -71,6 +77,8 @@ def budget_inputs(gross_book, net_capital, basis_state, acct_rec, frame=None,
     }
     if cash_check is not CASH_CHECK_UNSET:
         out["cash_check"] = cash_check
+    if leverage_ctx is not LEVERAGE_CTX_UNSET:
+        out["leverage_ctx"] = leverage_ctx
     return out
 
 
@@ -231,7 +239,8 @@ def reconciled_basis(inputs, trades_df, day, now) -> dict:
             if post is not None:
                 basis["leverage_gap_buy"] = post.get("gap_buy")
                 basis["leverage_gap_tickers"] = post.get("gap_tickers")
-    return leverage_limits.apply(basis, bi.get("gross_book"), post_sync=post)
+    return leverage_limits.apply(basis, bi.get("gross_book"), post_sync=post,
+                                 tier_ctx=bi.get("leverage_ctx"))
 
 
 def split_tickers_since(trades_df, captured_at) -> frozenset:
@@ -270,7 +279,7 @@ def split_tickers_since(trades_df, captured_at) -> frozenset:
 
 def resolve(gross_book, cash_rec, journal_net, journal_state, snapshot,
             holdings_df, price_map, now, *, trades_df=None,
-            cash_check=CASH_CHECK_UNSET) -> dict:
+            cash_check=CASH_CHECK_UNSET, leverage_ctx=LEVERAGE_CTX_UNSET) -> dict:
     """Everything a sizing surface needs, in one never-raising call.
 
     gross_book : the portfolio value the journal's net capital was built from.
@@ -287,7 +296,9 @@ def resolve(gross_book, cash_rec, journal_net, journal_state, snapshot,
     memo signature carries. A failure anywhere reads as "no frame" / "journal
     figure unchanged". `cash_check` (`CASH_CHECK_UNSET` = none passed = pre-C5) is
     `cash_as_of.decide(cash_rec)`'s dict, handed to `budget_inputs` for
-    `reconciled_basis`; `resolve`'s own return keys are unchanged."""
+    `reconciled_basis`; `resolve`'s own return keys are unchanged. `leverage_ctx`
+    (`LEVERAGE_CTX_UNSET` = none passed) is `equity_drawdown.tier_ctx`'s dict, forwarded to
+    `budget_inputs` for `leverage_limits.apply`'s drawdown tier (LeverageLimits C4)."""
     cash = cash_rec if isinstance(cash_rec, dict) else None
     snap = snapshot if isinstance(snapshot, dict) else None
     captured_at = (snap.get("captured_at") or None) if snap else None
@@ -313,7 +324,8 @@ def resolve(gross_book, cash_rec, journal_net, journal_state, snapshot,
         "cash_as_of": (cash.get("updated_at") or None) if cash else None,
         "captured_at": captured_at,
         "budget_inputs": budget_inputs(gross_book, journal_net, journal_state, cash,
-                                       frame=frame, cash_check=cash_check),
+                                       frame=frame, cash_check=cash_check,
+                                       leverage_ctx=leverage_ctx),
     }
 
 
@@ -321,8 +333,8 @@ def broker_fields(basis) -> dict:
     """The fields the budget cache / dict / plan summary carry, from a
     `reconciled_basis` result: the Robinhood check's three, plus the leverage
     leverage limit's `called_by` ("leverage" or None) / `leverage` / `leverage_max` /
-    `leverage_room` (LeverageLimits B). Primitives only (the budget dict is persisted and
-    emailed): no Timestamp, no frame."""
+    `leverage_room` (LeverageLimits B) and the drawdown tier's fields (C4). Primitives only
+    (the budget dict is persisted and emailed): no Timestamp, no frame."""
     b = basis if isinstance(basis, dict) else {}
     out = {
         "basis_source": b.get("source") or "journal",
@@ -331,6 +343,17 @@ def broker_fields(basis) -> dict:
         "leverage": b.get("leverage"),
         "leverage_max": b.get("leverage_max"),
         "leverage_room": b.get("leverage_room"),
+        # LeverageLimits C4: the drawdown tier (`leverage_max` already holds the tier's limit)
+        "limit_tier": b.get("limit_tier"),
+        "limit_normal": b.get("limit_normal"),
+        "tier_unread": b.get("tier_unread"),
+        "tier_why": b.get("tier_why"),
+        "tier_drawdown_pct": b.get("tier_drawdown_pct"),
+        "tier_peak_date": b.get("tier_peak_date"),
+        "tier_as_of": b.get("tier_as_of"),
+        "tier_lookback": b.get("tier_lookback"),
+        "tier_as_of_fell_back_from": b.get("tier_as_of_fell_back_from"),
+        "tier_fell_back_why": b.get("tier_fell_back_why"),
         "broker_rec": {k: b.get(k) for k in (
             "state", "source", "gap", "checked", "journal_net", "frame_state",
             "frame_adjust")},
@@ -367,7 +390,9 @@ def log_line(eff) -> str:
 
 def budget_log_suffix(budget) -> str:
     """Suffix for the cron's budget log lines:
-    ` · basis_source=journal broker_gap=0.00 leverage=2.00 limit=2.25 lev_left=1500`
+    ` · basis_source=journal broker_gap=0.00 leverage=2.00 limit=2.25 tier=normal dd=n/a lev_left=1500`
+    (the ` tier=... dd=...` pair appears only when the budget carries `limit_tier`, and
+    ` tier_unread=1` follows `dd=` when the drawdown tier's input couldn't be read)
     (n/a when the budget has none; the Railway live check for LeverageLimits B)."""
     b = budget if isinstance(budget, dict) else {}
 
@@ -378,8 +403,15 @@ def budget_log_suffix(budget) -> str:
             return "n/a"
         return format(x, spec) if math.isfinite(x) else "n/a"
 
+    # LeverageLimits C4: the drawdown tier rides the log only when the budget carries it
+    # (`limit_tier` is set by `leverage_limits.apply`; a dict without it logs as before).
+    tier = ""
+    if b.get("limit_tier"):
+        tier = (f" tier={b.get('limit_tier')} dd={_fmt(b.get('tier_drawdown_pct'), '.1f')}"
+                + (" tier_unread=1" if b.get("tier_unread") else ""))
     return (f" · basis_source={b.get('basis_source') or 'n/a'} "
             f"broker_gap={_fmt_gap(b.get('broker_gap'))}"
             f" leverage={_fmt(b.get('leverage'), '.2f')}"
             f" limit={_fmt(b.get('leverage_max'), 'g')}"
-            f" lev_left={_fmt(b.get('leverage_left'), '.0f')}")
+            + tier
+            + f" lev_left={_fmt(b.get('leverage_left'), '.0f')}")

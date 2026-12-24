@@ -88,10 +88,10 @@ def test_the_masked_frame_never_carries_a_stale_row_as_its_latest_equity():
     assert pd.notna(by_day["2026-10-29"])
 
 
-# ── giveback_snapshots: an all-unreadable window is None, not "0 settled days" ───
+# ── drawdown_snapshots (was giveback_snapshots): an all-unreadable window is None, not "0 settled days" ───
 def test_giveback_gets_none_when_every_row_was_left_out_for_an_unreadable_journal():
     masked, excluded = ART.exclude_stale_rows(_frame(), None)
-    assert ART.giveback_snapshots(masked, excluded) is None
+    assert ART.drawdown_snapshots(masked, excluded) is None
 
 
 def test_giveback_gets_none_even_when_a_legacy_row_survives_an_unreadable_journal():
@@ -104,41 +104,41 @@ def test_giveback_gets_none_even_when_a_legacy_row_survives_an_unreadable_journa
     masked, excluded = ART.exclude_stale_rows(df, None)
     assert [e["snapshot_date"] for e in excluded] == ["2026-10-30"]
     assert masked["net_equity"].notna().any()
-    assert ART.giveback_snapshots(masked, excluded) is None
+    assert ART.drawdown_snapshots(masked, excluded) is None
 
 
 def test_giveback_keeps_the_frame_for_mismatch_exclusions():
     t = trades(BASE, late_bbb())
     masked, excluded = ART.exclude_stale_rows(_frame(), t)
-    assert ART.giveback_snapshots(masked, excluded) is masked
+    assert ART.drawdown_snapshots(masked, excluded) is masked
 
 
 def test_giveback_passes_through_none_and_nothing_excluded():
-    assert ART.giveback_snapshots(None, []) is None
+    assert ART.drawdown_snapshots(None, []) is None
     masked, excluded = ART.exclude_stale_rows(_frame(), trades(BASE))
-    assert excluded == [] and ART.giveback_snapshots(masked, excluded) is masked
+    assert excluded == [] and ART.drawdown_snapshots(masked, excluded) is masked
 
 
 def test_giveback_mixed_reasons_keep_the_frame():
     masked, _ = ART.exclude_stale_rows(_frame(), None)
     mixed = [_ex("2026-10-29", ART._JOURNAL_UNREADABLE), _ex("2026-10-30")]
-    assert ART.giveback_snapshots(masked, mixed) is masked
+    assert ART.drawdown_snapshots(masked, mixed) is masked
 
 
 def test_giveback_gets_none_when_the_check_itself_errored():
     # M2 review: _CHECK_ERRORED ("couldn't check") reads like _JOURNAL_UNREADABLE.
     masked, _ = ART.exclude_stale_rows(_frame(), None)
     errored = [_ex("2026-10-29", ART._CHECK_ERRORED), _ex("2026-10-30", ART._CHECK_ERRORED)]
-    assert ART.giveback_snapshots(masked, errored) is None
+    assert ART.drawdown_snapshots(masked, errored) is None
 
 
 def test_giveback_gets_none_for_errored_plus_unreadable_only():
     masked, _ = ART.exclude_stale_rows(_frame(), None)
     both = [_ex("2026-10-29", ART._JOURNAL_UNREADABLE), _ex("2026-10-30", ART._CHECK_ERRORED)]
-    assert ART.giveback_snapshots(masked, both) is None
+    assert ART.drawdown_snapshots(masked, both) is None
 
 
 def test_giveback_keeps_the_frame_for_errored_plus_a_mismatch():
     masked, _ = ART.exclude_stale_rows(_frame(), None)
     mixed = [_ex("2026-10-29", ART._CHECK_ERRORED), _ex("2026-10-30")]
-    assert ART.giveback_snapshots(masked, mixed) is masked
+    assert ART.drawdown_snapshots(masked, mixed) is masked

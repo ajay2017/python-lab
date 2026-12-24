@@ -148,17 +148,15 @@ FRAGILITY_PULLBACK_PCT = -10.0   # routine-correction yardstick (~1–2×/yr); m
 # ── Margin maintenance (awareness only — NEVER gates) ────────────────────────
 MARGIN_MAINTENANCE_RATE = 0.25   # estimated Reg T maintenance floor; Robinhood raises this on volatile/concentrated names, so real call threshold is typically CLOSER than this implies — awareness only, read by NO gate or advisor
 
-# ── Leverage-vs-equity giveback (Summary disclosure RETIRED by LeverageLimits U2, 2026-12-23) ─
-# 🧾 Summary no longer renders the giveback disclosure and nothing in production reads these four
-# until sell leg C's C0 / C4 (docs/plans/leverage-limits-b.md). DRAWDOWN_PCT and LOOKBACK_DAYS stay
-# for C4's 1.75x drawdown tier (owner 2026-12-21 Q3); MIN_HISTORY_DAYS and CONFIRM_DAYS have no reader
-# (the Summary call that passed them is gone) and go with stock_analyzer/leverage_giveback.py in C0. The old 2.0x "reference" multiple
-# was retired the same day: the leverage limit (LEVERAGE_LIMIT_X) is the one leverage number the
-# app decides on. Values unchanged.
-LEVERAGE_GIVEBACK_DRAWDOWN_PCT = -10.0    # owner-confirmed 2026-10-02. Flow-adjusted net-equity drawdown (negative-%, inclusive). No production reader until C0 / C4; kept as C4's drawdown-tier gate input (owner 2026-12-21 Q3).
-LEVERAGE_GIVEBACK_LOOKBACK_DAYS = 63      # owner-accepted operational default. Rolling window (settled account_daily_snapshots rows) used to find the recent equity high. No production reader until C0 / C4; kept as C4's gate input (owner 2026-12-21 Q3).
-LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS = 5    # owner-accepted operational default. Minimum valid settled rows in the lookback window. No production reader (the Summary call that passed it is gone); C0 deletes it with leverage_giveback.py.
-LEVERAGE_GIVEBACK_CONFIRM_DAYS = 2        # owner-accepted operational default. Consecutive settled rows that must each meet both conditions. No production reader (the Summary call that passed it is gone); C0 deletes it with leverage_giveback.py.
+# ── Leverage drawdown tier inputs (LeverageLimits C4, 2026-12-24) ─────────────
+# 🧾 Summary no longer renders the giveback disclosure (LeverageLimits U2, 2026-12-23). The two
+# constants below are the gate inputs of the leverage limit's drawdown tier (`equity_drawdown.read`,
+# decided in `leverage_limits.limit_for`; owner 2026-12-21 Q3 / Q4, docs/plans/leverage-limits-b.md).
+# The old 2.0x "reference" multiple was retired the same day: the leverage limit (LEVERAGE_LIMIT_X) is
+# the one leverage number the app decides on. The retired MIN_HISTORY_DAYS / CONFIRM_DAYS went with
+# leverage_giveback.py (C0 / C4).
+LEVERAGE_GIVEBACK_DRAWDOWN_PCT = -10.0    # owner-confirmed 2026-10-02. Flow-adjusted net-equity drawdown (negative-%, inclusive). Gate input of the leverage limit's drawdown tier (LeverageLimits C4: `equity_drawdown.read`, `leverage_limits.limit_for`).
+LEVERAGE_GIVEBACK_LOOKBACK_DAYS = 21      # owner 2026-12-24 (LeverageLimits C4 Q1 = B, was 63): rolling window in NYSE sessions ending at the drawdown read's as-of session; 21 sessions sit inside ACCOUNT_SNAPSHOT_REPAIR_LOOKBACK_DAYS (35 calendar days), so a masked row in the window is still repairable. Gate input of the leverage limit's drawdown tier.
 
 # ── Concentration limits ─────────────────────────────────────────────────────
 SECTOR_CEILING    = 35.0         # hard sector cap (% of portfolio)
@@ -191,6 +189,12 @@ LEVERAGE_LIMIT_X = 2.25  # GATE (LeverageLimits buy leg B; owner 2026-12-21 Q1, 
 # it (inclusive) no new-position size today; under it every app-sized buy fits in the room
 # LEVERAGE_LIMIT_X x basis - gross (daily_budget.allocate). Sizes only: never a sell, a stop or a call.
 # Sell leg C's trigger (owner intent 2.5x) must sit at or above it. Replaces the retired 3.0x stopgap.
+LEVERAGE_LIMIT_DRAWDOWN_X = 1.75  # GATE (LeverageLimits C4 drawdown tier; owner 2026-12-21 Q4,
+# docs/plans/leverage-limits-b.md). The new-buy leverage limit, all day, when the previous completed
+# session's account record is at or below LEVERAGE_GIVEBACK_DRAWDOWN_PCT under its flow-adjusted high
+# over the last LEVERAGE_GIVEBACK_LOOKBACK_DAYS sessions, or when that drawdown can't be read (Q5).
+# Must stay below LEVERAGE_LIMIT_X (test-pinned). Sizes only: never a sell, a stop or a call.
+LEVERAGE_TIER_ASOF_FALLBACK_SESSIONS = 1  # GATE input (owner 2026-12-24, LeverageLimits C4 Q2). When the previous completed session's account record can't be used (no record, left out because a trade was logged after it, no equity figure, or cash not read after that day's close), the drawdown read uses the latest usable record up to this many sessions earlier and names its date. A record that couldn't be checked against the trade journal never falls back (lower tier).
 BROKER_FRAME_PAIR_MAX_MINUTES = 10  # Owner decision 2026-11-14 (U3,
 # docs/plans/net-capital-broker-frame.md). The broker position snapshot and the
 # account-cash record are treated as ONE broker sync only when their stamps are within

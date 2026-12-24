@@ -1670,6 +1670,11 @@ _GATE_FILES = {
     # docs/plans/leverage-limits-b-core-spec.md C.16): decides against LEVERAGE_LIMIT_X whether
     # account leverage holds every new-position size and how much room is left under it.
     "stock_analyzer/leverage_limits.py",
+    # Added 2026-12-24 (LeverageLimits C4, docs/plans/leverage-limits-b.md): measures the account's
+    # flow-adjusted drawdown on the previous completed session's record, which sets the leverage
+    # limit's drawdown tier (LEVERAGE_LIMIT_DRAWDOWN_X vs LEVERAGE_LIMIT_X); a wrong read sizes buys
+    # past the owner's drawdown limit or holds every buy.
+    "stock_analyzer/equity_drawdown.py",
     # Added 2026-12-23 (LeverageLimits C5-1, CashAsOfFrozenConnection, docs/plans/c5-frozen-cash.md):
     # decides from the cash row alone whether Robinhood's cash figure is an older copy than its save
     # time (a floor that tightens the basis and the leverage gross), or unread (sizes withheld).

@@ -758,7 +758,11 @@ def test_b7ii_every_no_floor_record_kind_equals_head(name, kw, kind):
         bf1.pop(k, None)
     assert bf1 == bf0
     assert set(bf0) == {"basis_source", "broker_gap", "called_by", "leverage", "leverage_max",
-                        "leverage_room", "broker_rec"}
+                        "leverage_room", "broker_rec",
+                        # LeverageLimits C4: the drawdown tier's fields ride every budget dict
+                        "limit_tier", "limit_normal", "tier_unread", "tier_why",
+                        "tier_drawdown_pct", "tier_peak_date", "tier_as_of", "tier_lookback",
+                        "tier_as_of_fell_back_from", "tier_fell_back_why"}
 
 
 def test_b7_broker_fields_copies_the_new_fields_only_with_a_check():

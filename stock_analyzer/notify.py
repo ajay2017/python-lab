@@ -134,6 +134,8 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
                 budget.get("broker_rec"), NET_CAPITAL_BROKER_GAP_NOTE_PCT))
         if budget.get("over_line_pct") is not None:
             lines.append(hold_reasons.budget_over_line(budget.get("over_line_pct")))
+        # LeverageLimits C4: why today's limit is the drawdown tier's (None = the normal limit).
+        lines.append(leverage_limits.tier_clause(budget))
         # LeverageLimits C5-2b: what a frozen broker cash copy did to these sizes (None = nothing).
         lines.append(cash_as_of.floor_clause(budget))
         # BuyWindowSplit 1a-ii: the emailed sizes the used budget includes, only when an emailed card was cut
@@ -144,6 +146,7 @@ def _budget_banner(budget: "dict | None", list_label: str = "this list") -> str:
         # LeverageLimits B: the same banner the app shows (one voice, no $ to mask).
         lines.append(hold_reasons.leverage_banner_text(
             budget.get("leverage"), budget.get("basis_source"), budget.get("leverage_max")))
+        lines.append(leverage_limits.tier_clause(budget))      # LeverageLimits C4
         lines.append(cash_as_of.floor_clause(budget))
     elif state == "called":
         lines.append(hold_reasons.budget_note(

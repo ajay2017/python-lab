@@ -155,21 +155,27 @@ def excluded_line_all(excluded):
     return _ALL_PREFIX + line[len(_PERIOD_PREFIX):]
 
 
-def giveback_snapshots(masked_df, excluded):
-    """The frame Summary's leverage-giveback reads. When rows were left out and every
-    excluded reason is one of the two "couldn't check" ones (`_JOURNAL_UNREADABLE`, or
-    `_CHECK_ERRORED` when the check itself raised; a mix of just those two counts), the
-    result is None, so the giveback says it "couldn't be loaded or checked ... not
-    evaluated" instead of counting "0 settled days on record" (M2 C6, GivebackUnreadWindow).
-    A kept row's `net_equity` is no test: a
-    legacy row with no journal provenance is kept whole, but with the journal unreadable it
-    can't be trusted to describe the current window either (the giveback reads only the last
-    LEVERAGE_GIVEBACK_LOOKBACK_DAYS rows, which those legacy rows age out of).
-    Anything else, including rows left out for a mismatch, is returned unchanged."""
+# The two "couldn't check" exclusion reasons (the journal was unreadable, or the check raised),
+# as opposed to a row left out because its holdings don't match the journal. The leverage
+# limit's drawdown read never falls back past a row left out for one of these.
+UNCHECKED_REASONS = (_JOURNAL_UNREADABLE, _CHECK_ERRORED)
+
+
+def drawdown_snapshots(masked_df, excluded):
+    """The frame the leverage limit's drawdown read (`equity_drawdown.tier_ctx`) reads. When
+    rows were left out and every excluded reason is one of the two "couldn't check" ones
+    (`UNCHECKED_REASONS`: `_JOURNAL_UNREADABLE`, or `_CHECK_ERRORED` when the check itself
+    raised; a mix of just those two counts), the result is None, so the read says it "couldn't
+    be checked against the trade journal" instead of counting "0 settled days on record" (M2 C6,
+    GivebackUnreadWindow; renamed from `giveback_snapshots` by LeverageLimits C4). A kept row's
+    `net_equity` is no test: a legacy row with no journal provenance is kept whole, but with the
+    journal unreadable it can't be trusted to describe the current window either (the read
+    covers only the last LEVERAGE_GIVEBACK_LOOKBACK_DAYS sessions, which those legacy rows age
+    out of). Anything else, including rows left out for a mismatch, is returned unchanged."""
     if masked_df is None or not excluded:
         return masked_df
     try:
-        if any(x.get("reason") not in (_JOURNAL_UNREADABLE, _CHECK_ERRORED) for x in excluded):
+        if any(x.get("reason") not in UNCHECKED_REASONS for x in excluded):
             return masked_df
     except Exception:  # noqa: BLE001 -- an unreadable exclusion list is left as the caller's
         return masked_df

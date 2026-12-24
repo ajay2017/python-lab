@@ -28,7 +28,8 @@ differ from the figure on the line beside it: one freshness per number):
   * state "ok", `leverage_left` <= 0               -> "No more new buys for leverage today ..."
   * state "ok", `leverage_left` missing            -> the first sentence without the room clause
   * anything else                                  -> "account leverage couldn't be measured"
-A frozen-cash clause (`cash_as_of.floor_clause`: what a SnapTrade cash copy older than its save did
+The drawdown tier's clause (`leverage_limits.tier_clause`: why the limit is lower today) follows
+the sentence, then the frozen-cash clause (`cash_as_of.floor_clause`: what a SnapTrade cash copy older than its save did
 to today's sizes) follows the sentence, only on a cache built today.
 Sizes ARE held in both "called" states, so neither may read "couldn't be measured" (that would
 hide a decision). "aren't held for leverage" is deliberate: the line never claims buys are sized
@@ -119,7 +120,12 @@ def decision_text(budget_cache, today_iso, *, mask=False) -> str:
         clause = (cash_as_of.floor_clause(budget_cache)
                   if isinstance(budget_cache, dict) and budget_cache.get("day") == today_iso
                   else None)
-        text = body + (" " + clause if clause else "") + _TAIL
+        # LeverageLimits C4: the drawdown tier's sentence (why the limit is lower today), the same
+        # voice every surface uses (`leverage_limits.tier_clause`); None in the normal tier.
+        tier = (leverage_limits.tier_clause(budget_cache)
+                if isinstance(budget_cache, dict) and budget_cache.get("day") == today_iso
+                else None)
+        text = body + (" " + tier if tier else "") + (" " + clause if clause else "") + _TAIL
     except Exception:   # noqa: BLE001 - a disclosure line never raises
         text = (_NO_DECISION + "today's budget couldn't be checked." + _TAIL)
     return _USD_RE.sub(_MASK, text) if mask else text

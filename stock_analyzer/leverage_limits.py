@@ -12,7 +12,7 @@ used / the budget's net-capital basis. At or above `LEVERAGE_LIMIT_X`
 SIZES only: the BUY call itself still shows, and no sell, stop or exit is
 touched (this module is buy-side only; sell leg C is a separate decision).
 
-`apply(basis_result, gross_book, post_sync=...)` is the last line of
+`apply(basis_result, gross_book, post_sync=..., tier_ctx=...)` is the last line of
 `effective_capital.reconciled_basis`, so the app (`budget_view`) and the cron
 (`headless_alert_engine.run_daily_budget`) read the same decision. Only a state
 "ok" basis is examined: "unknown" (the budget already withholds the size) and a
@@ -40,7 +40,15 @@ A gross or basis that can't be read as a positive number is "unknown" ("account
 leverage couldn't be measured"), never clear.
 
 Pure: no I/O, no Streamlit, no clock, never raises, never mutates its input.
-MUST NOT import `stock_analyzer.margin`, `leverage_giveback`, `daily_budget` or
+DRAWDOWN TIER (LeverageLimits C4, owner 2026-12-21 Q4 / 2026-12-24): the limit is
+`LEVERAGE_LIMIT_DRAWDOWN_X` instead of `LEVERAGE_LIMIT_X` for the whole day when the previous
+completed session's account record is at or below `LEVERAGE_GIVEBACK_DRAWDOWN_PCT` under its
+flow-adjusted high (`equity_drawdown.read`, handed in as `tier_ctx` = `{"drawdown": <read>}`), or
+when that drawdown couldn't be read. `limit_for` decides; `equity_drawdown` never compares against
+the line. `tier_ctx` None means "not wired" (tests only); production passes
+`equity_drawdown.tier_ctx`'s dict. Sizes only.
+
+MUST NOT import `stock_analyzer.margin`, `equity_drawdown`, `daily_budget` or
 `hold_reasons` (awareness-only invariant, tests/test_margin.py `_GATE_MODULES`).
 Decision-bearing: a `_GATE_FILES` member. The limit is imported from constants.py
 and never typed here.
@@ -49,9 +57,17 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer.constants import LEVERAGE_LIMIT_X
+from stock_analyzer.constants import (
+    LEVERAGE_GIVEBACK_DRAWDOWN_PCT,
+    LEVERAGE_GIVEBACK_LOOKBACK_DAYS,
+    LEVERAGE_LIMIT_DRAWDOWN_X,
+    LEVERAGE_LIMIT_X,
+)
 
 CALLED_BY = "leverage"
+TIER_NORMAL = "normal"
+TIER_DRAWDOWN = "drawdown"
+_TIER_UNREAD_WHY = "the account's drawdown couldn't be read"
 UNMEASURED_REASON = "account leverage couldn't be measured"
 
 # What the ratio was measured on (the banner names it: it can differ from 🔗 Risk
@@ -110,6 +126,107 @@ def reason_text(leverage, source, limit=None) -> str:
             f"({basis_text(source)}), at or above your {limit_text(limit)}× limit")
 
 
+def _is_measured(dd) -> bool:
+    return (isinstance(dd, dict) and dd.get("state") == "measured"
+            and _num(dd.get("drawdown_pct")) is not None)
+
+
+def limit_for(tier_ctx) -> dict:
+    """The leverage limit in force today: {limit_x, tier, reasons, unread, as_of,
+    drawdown_pct, peak_date, lookback}. `tier_ctx` None = not wired (tests only): the normal
+    limit. Otherwise `tier_ctx["drawdown"]` is `equity_drawdown.read`'s result: a measured
+    drawdown at or below `LEVERAGE_GIVEBACK_DRAWDOWN_PCT` (inclusive) is the drawdown tier
+    (`LEVERAGE_LIMIT_DRAWDOWN_X`), a measured one above it the normal limit, and one that
+    can't be read (anything else, a malformed ctx included) the drawdown tier with `unread`
+    set and the reason in `reasons`. The tier's limit never exceeds `LEVERAGE_LIMIT_X`.
+    Never raises."""
+    try:
+        if tier_ctx is None:
+            return _tier_result(LEVERAGE_LIMIT_X, TIER_NORMAL, [], False, None)
+        dd = tier_ctx.get("drawdown") if isinstance(tier_ctx, dict) else None
+        if not _is_measured(dd):
+            why = dd.get("why") if isinstance(dd, dict) else None
+            why = why if isinstance(why, str) and why.strip() else _TIER_UNREAD_WHY
+            return _tier_result(min(LEVERAGE_LIMIT_X, LEVERAGE_LIMIT_DRAWDOWN_X),
+                                TIER_DRAWDOWN, [why], True, dd)
+        if _num(dd.get("drawdown_pct")) <= LEVERAGE_GIVEBACK_DRAWDOWN_PCT:     # INCLUSIVE
+            return _tier_result(min(LEVERAGE_LIMIT_X, LEVERAGE_LIMIT_DRAWDOWN_X),
+                                TIER_DRAWDOWN, [], False, dd)
+        return _tier_result(LEVERAGE_LIMIT_X, TIER_NORMAL, [], False, dd)
+    except Exception:
+        return _tier_result(min(LEVERAGE_LIMIT_X, LEVERAGE_LIMIT_DRAWDOWN_X),
+                            TIER_DRAWDOWN, [_TIER_UNREAD_WHY], True, None)
+
+
+def _tier_result(limit_x, tier, reasons, unread, dd) -> dict:
+    dd = dd if isinstance(dd, dict) else {}
+    return {"limit_x": limit_x, "tier": tier, "reasons": reasons, "unread": unread,
+            "as_of": dd.get("as_of"), "drawdown_pct": dd.get("drawdown_pct"),
+            "peak_date": dd.get("peak_date"), "lookback": dd.get("lookback"),
+            "as_of_fell_back_from": dd.get("as_of_fell_back_from"),
+            "fell_back_why": dd.get("fell_back_why")}
+
+
+_WEEKDAYS_SUN0 = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DOW_OFFSET = (0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4)      # Sakamoto's day-of-week table
+
+
+def _fmt_session(iso) -> "str | None":
+    """'Wed Dec 23' from an ISO date (the text `market_trend.fmt_session` prints), or None.
+    The weekday is computed here (this module imports only `math` and the constants)."""
+    try:
+        y, m, d = (int(p) for p in str(iso)[:10].split("-"))
+        if not (1 <= m <= 12 and 1 <= d <= 31):
+            return None
+        yy = y - (1 if m < 3 else 0)
+        wd = (yy + yy // 4 - yy // 100 + yy // 400 + _DOW_OFFSET[m - 1] + d) % 7
+        return f"{_WEEKDAYS_SUN0[wd]} {_MONTHS[m - 1]} {d}"
+    except Exception:
+        return None
+
+
+def tier_clause(cache) -> "str | None":
+    """The sentence that says the drawdown tier is in force, or None (the normal limit, or
+    anything that isn't a budget cache / basis dict). One voice for every surface: the Home
+    line, the Risk Analysis banner, the status line, the Trade Journal preview and the emails.
+    Plain text: no dollar sign, no markdown. Never raises."""
+    try:
+        if not isinstance(cache, dict) or cache.get("limit_tier") != TIER_DRAWDOWN:
+            return None
+        lim = limit_text(cache.get("leverage_max"))
+        norm = limit_text(cache.get("limit_normal"))
+        line = f"{abs(LEVERAGE_GIVEBACK_DRAWDOWN_PCT):g}"
+        n = cache.get("tier_lookback")
+        n = int(n) if _num(n) is not None else LEVERAGE_GIVEBACK_LOOKBACK_DAYS
+        head = f"Your limit today is {lim}×, not {norm}×: "
+        dd = _num(cache.get("tier_drawdown_pct"))
+        if cache.get("tier_unread") or dd is None:
+            why = cache.get("tier_why")
+            why = why if isinstance(why, str) and why.strip() else _TIER_UNREAD_WHY
+            why = why.strip().rstrip(".").replace("$", "")
+            return (f"{head}the account's drawdown couldn't be read ({why}). It returns to "
+                    f"{norm}× once the drawdown can be read and is less than {line}% below "
+                    f"its {n}-session high.")
+        peak = _fmt_session(cache.get("tier_peak_date"))
+        as_of = _fmt_session(cache.get("tier_as_of"))
+        text = (f"{head}the account is {abs(dd):.1f}% below its {n}-session high"
+                + (f" ({peak} close)" if peak else "")
+                + (f" as of the {as_of} close" if as_of else "") + ". "
+                f"It returns to {norm}× after a close less than {line}% below its "
+                f"{n}-session high.")
+        back = _fmt_session(cache.get("tier_as_of_fell_back_from"))
+        if back and as_of:
+            why = cache.get("tier_fell_back_why")
+            why = why.strip().replace("$", "") if isinstance(why, str) and why.strip() else None
+            text += (f" The {back} close record can't be used yet"
+                     + (f" ({why})" if why else "") + f", so the {as_of} close is used.")
+        return text
+    except Exception:
+        return None
+
+
 def _unknown(res) -> dict:
     res["state"] = "unknown"
     res["reason"] = UNMEASURED_REASON
@@ -137,18 +254,29 @@ def _broker_gross(res, gross_book, post_sync):
     return gross - adj + buy + u_buy - sell + gap
 
 
-def _apply(basis_result, gross_book, post_sync) -> dict:
+def _apply(basis_result, gross_book, post_sync, tier_ctx=None) -> dict:
     res = dict(basis_result) if isinstance(basis_result, dict) else {}
     if res.get("state") != "ok":
         return res                      # unknown / net-zero called: untouched
     basis = _num(res.get("basis"))
+    t = limit_for(tier_ctx)
+    limit = t["limit_x"]
+    res["limit_tier"] = t["tier"]
+    res["limit_normal"] = LEVERAGE_LIMIT_X
+    res["tier_unread"] = t["unread"]
+    res["tier_why"] = t["reasons"][0] if t["reasons"] else None
+    res["tier_drawdown_pct"] = t["drawdown_pct"]
+    res["tier_peak_date"] = t["peak_date"]
+    res["tier_as_of"] = t["as_of"]
+    res["tier_lookback"] = t["lookback"]
+    res["tier_as_of_fell_back_from"] = t["as_of_fell_back_from"]
+    res["tier_fell_back_why"] = t["fell_back_why"]
     if res.get("source") == "broker":
         gross = _broker_gross(res, gross_book, post_sync)
     else:
         gross = _num(gross_book)
     if gross is None or gross <= 0 or basis is None or basis <= 0:
         return _unknown(res)
-    limit = LEVERAGE_LIMIT_X
     room = limit * basis - gross
     res["leverage"] = gross / basis
     res["leverage_max"] = limit
@@ -162,11 +290,16 @@ def _apply(basis_result, gross_book, post_sync) -> dict:
     return res
 
 
-def apply(basis_result, gross_book, *, post_sync=None) -> dict:
+def apply(basis_result, gross_book, *, post_sync=None, tier_ctx=None) -> dict:
     """`basis_result` (`broker_frame.reconcile_budget_basis`'s dict) with the leverage
     limit applied; a new dict, the input is never mutated.
 
-    state "ok" and gross >= `LEVERAGE_LIMIT_X` x basis (inclusive) -> state "called",
+    `tier_ctx` is `equity_drawdown.tier_ctx`'s dict; `limit_for` turns it into the limit in
+    force (the normal `LEVERAGE_LIMIT_X`, or the drawdown tier's lower one). None means "not
+    wired" (tests only); production passes the dict. A state "ok" result also carries
+    `limit_tier`, `limit_normal`, `tier_unread`, `tier_why` and the `tier_*` drawdown fields.
+
+    state "ok" and gross >= the limit x basis (inclusive) -> state "called",
     `called_by` "leverage", `reason`; state "ok" and under it -> unchanged plus
     `leverage`, `leverage_max`, `leverage_gross`, `leverage_room` (what
     `daily_budget.allocate` shares with the day budget) and `over_dollars`; state "ok"
@@ -174,7 +307,7 @@ def apply(basis_result, gross_book, *, post_sync=None) -> dict:
     `post_sync` dict) -> state "unknown" ("account leverage couldn't be measured");
     any other state -> returned as is. Never raises."""
     try:
-        return _apply(basis_result, gross_book, post_sync)
+        return _apply(basis_result, gross_book, post_sync, tier_ctx)
     except Exception:
         res = dict(basis_result) if isinstance(basis_result, dict) else {}
         return _unknown(res) if res.get("state") == "ok" else res

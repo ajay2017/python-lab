@@ -85,13 +85,14 @@ def test_null_and_nan_equity_rows_stay_none_never_zero():
 def test_parse_date_and_num_helpers():
     assert ED._parse_date("2026-09-10") == date(2026, 9, 10)
     assert ED._parse_date(pd.Timestamp("2026-09-10 15:00")) == date(2026, 9, 10)
-    assert ED._parse_date(None) is None  # NaT -> None is fixed in C4 (moved unchanged here)
+    assert ED._parse_date(None) is None
+    assert ED._parse_date(pd.NaT) is None  # fixed in C4 (a NaT is a datetime subclass)
     assert ED._num("3.5") == 3.5
     for bad in (None, float("nan"), math.inf, -math.inf, "x"):
         assert ED._num(bad) is None
 
 
-def test_module_never_imports_margin_or_streamlit():
+def test_module_never_imports_margin_streamlit_or_the_limit_modules():
     tree = ast.parse(_SRC.read_text(encoding="utf-8"))
     names = set()
     for node in ast.walk(tree):
@@ -100,8 +101,29 @@ def test_module_never_imports_margin_or_streamlit():
         elif isinstance(node, ast.ImportFrom):
             names.add(node.module or "")
             names.update(a.name for a in node.names)
-    assert not any("margin" in n for n in names)
-    assert not any("streamlit" in n for n in names)
+    for banned in ("margin", "streamlit", "leverage_limits", "daily_budget"):
+        assert not any(banned in n for n in names), banned
+
+
+def test_equity_drawdown_is_a_gate_file_and_a_margin_fenced_module():
+    import sys
+    root = _SRC.parent.parent
+    sys.path.insert(0, str(root / ".claude" / "hooks"))
+    try:
+        import pre_tool_checks as p
+    finally:
+        sys.path.pop(0)
+    assert "stock_analyzer/equity_drawdown.py" in p._GATE_FILES
+    margin_tests = (root / "tests" / "test_margin.py").read_text(encoding="utf-8")
+    assert '"stock_analyzer.equity_drawdown"' in margin_tests
+
+
+def test_the_retired_giveback_constants_have_no_reader_left():
+    root = _SRC.parent.parent
+    for name in ("LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS", "LEVERAGE_GIVEBACK_CONFIRM_DAYS"):
+        for path in [*(root / "stock_analyzer").glob("*.py"), root / "app.py",
+                     root / "cron_runner.py"]:
+            assert name not in path.read_text(encoding="utf-8"), (name, path.name)
 
 
 def test_retired_leverage_giveback_module_is_gone():

@@ -112,7 +112,7 @@ def test_the_two_readers_read_the_masked_copy_with_the_strict_trades():
     assert "_perf_acct_snap_full_df" in by_first
     assert set(by_first["_perf_acct_snap_full_df"]) == {"_perf_trades_df"}
     assert _calls(_tree(), "leverage_giveback.assess") == []
-    assert _calls(_tree(), "_art_mod.giveback_snapshots") == []
+    assert _calls(_tree(), "_art_mod.drawdown_snapshots") == []
     # the tracking start takes the MASKED frame
     first = _calls(_tree(), "_perf_review_mod.first_measurable_period_start")
     assert [ast.unparse(c.args[0]) for c in first] == ["_perf_acct_snap_full_m"]

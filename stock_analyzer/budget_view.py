@@ -325,8 +325,10 @@ def leverage_banner(cache) -> "str | None":
     if (not isinstance(cache, dict) or cache.get("state") != "called"
             or cache.get("called_by") != leverage_limits.CALLED_BY):
         return None
-    return hold_reasons.leverage_banner_text(
+    text = hold_reasons.leverage_banner_text(
         cache.get("leverage"), cache.get("basis_source"), cache.get("leverage_max"))
+    clause = leverage_limits.tier_clause(cache)      # LeverageLimits C4: why the limit is lower
+    return text + (" " + clause if clause else "")
 
 
 def status_line_text(cache, mask=False, list_label="this list") -> "str | None":
@@ -344,6 +346,9 @@ def status_line_text(cache, mask=False, list_label="this list") -> "str | None":
     # rest; a missing figure says nothing).
     line += hold_reasons.leverage_status_suffix(
         cache.get("leverage"), cache.get("leverage_max"), cache.get("leverage_left"))
+    clause = leverage_limits.tier_clause(cache)      # LeverageLimits C4: the drawdown tier
+    if clause:
+        line += " · " + clause
     # U7 C3: the Robinhood check's disclosure rides the status line, masked with
     # it (a missing `broker_rec` says nothing).
     line += broker_frame.disclosure_text(
@@ -1145,10 +1150,12 @@ def buy_preview(inputs, trades_df, pending_dollars, today, now,
                 and basis.get("called_by") == leverage_limits.CALLED_BY):
             # sizes are held by the leverage limit -- say so (never "couldn't be
             # checked": the figure is known); the entry itself is not blocked.
+            clause = leverage_limits.tier_clause(basis)      # LeverageLimits C4
             return {"state": "leverage",
                     "text": hold_reasons.leverage_preview_text(
                         basis.get("leverage"), basis.get("source"),
-                        basis.get("leverage_max"))}
+                        basis.get("leverage_max"))
+                    + (" " + clause if clause else "")}
         if pend is None or pend < 0:
             why = "this entry's cost couldn't be read"
         elif logged is None:
@@ -1170,6 +1177,9 @@ def buy_preview(inputs, trades_df, pending_dollars, today, now,
             if ab is not None:
                 text += hold_reasons.leverage_after_buy_text(
                     ab["leverage"], basis.get("source"), ab["limit"], ab["at_limit"])
+                clause = leverage_limits.tier_clause(basis)  # LeverageLimits C4
+                if clause:
+                    text += " " + clause
             return {"state": "ok", "pct": pct,
                     "budget_pct": DAILY_NEW_POSITION_BUDGET_PCT,
                     "over": over,

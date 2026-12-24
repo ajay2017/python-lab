@@ -990,7 +990,7 @@ def test_the_limit_in_every_text_follows_the_constant(monkeypatch):
 
 
 # ===================================================== 13. fences
-_SELL_AND_AWARENESS = ("margin", "leverage_giveback", "daily_budget", "hold_reasons")
+_SELL_AND_AWARENESS = ("margin", "equity_drawdown", "daily_budget", "hold_reasons")
 
 
 def _imports(path):
@@ -1021,7 +1021,7 @@ def test_leverage_limits_types_no_limit_literal():
                      .read_text(encoding="utf-8-sig"))
     for n in ast.walk(tree):
         if isinstance(n, ast.Constant) and isinstance(n.value, float):
-            assert n.value != 2.25, "the limit must come from constants.py"
+            assert n.value not in (2.25, 1.75, 10.0), "the limit must come from constants.py"
 
 
 def test_leverage_limits_is_a_gate_file_and_a_margin_fenced_module():
