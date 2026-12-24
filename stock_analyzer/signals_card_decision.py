@@ -37,6 +37,8 @@ shares; the strings render unmasked).
 
   decide(act, cover, *, conditional=None, watch_close=None, unread=False) -> {"state","reason","text","hold_line",
                                                            "refresh","sell_button"} | None
+  decide_read(act, read) -> the same dict | None: `decide` over the verified Act Today read; on a CHANGED book
+                            (A6 C5) only the calls that still stand, else "No decision" (never "none")
 """
 from __future__ import annotations
 
@@ -45,6 +47,7 @@ from stock_analyzer import (
     analysis_verdict_line,
     risk_card_decision,
     single_name_decision,
+    stale_withhold,
 )
 
 _TYPES = ("trim", "review")
@@ -139,3 +142,38 @@ def _review(t, cover, unread_now, conditional=None, watch_close=None) -> dict:
                    f"Sell today: 🏠 Act Today's risk-off trim of {t}.")
     return res(single_name_decision.STATE_ACT_SELLS, "sale",
                f"Sell today: the sale of {t} on 🏠 Act Today.")
+
+
+def decide_read(act, read) -> "dict | None":
+    """`decide` over the verified Act Today read (`_verified_act_today_read()`), A6 C5. None for a
+    non-dict `act` or any card type but trim / review. Off a CHANGED book the inputs are HEAD's
+    (`stale_withhold.relay_input`), so the decision is `decide`'s, byte for byte. On a CHANGED book
+    (OQ4: never "none") only a sale that still stands is stated (a full exit; a kept partial sale
+    as "at least this sale" with a rider; an untouched conditional call with a rider on the rest);
+    anything else is the "No decision" card with a refresh offered and no sell button. A touched
+    name never prefills the pre-trade held shares. Never raises."""
+    try:
+        if not isinstance(act, dict) or act.get("type") not in _TYPES:
+            return None
+        t = str(act.get("ticker") or "").strip().upper()
+        scope = "book" if act.get("type") == "trim" else "name"
+        ri = stale_withhold.relay_input(read, t, scope)
+        if not ri["changed"]:
+            return decide(act, ri["cover"], conditional=ri["conditional"],
+                          watch_close=ri["watch_close"], unread=ri["unread"])
+        a = act if ri["held_shares_ok"] else {**act, "shares": None}
+
+        def _no_decision(txt) -> dict:
+            return {"state": single_name_decision.STATE_UNREAD, "reason": "changed",
+                    "text": txt, "hold_line": None, "refresh": True, "sell_button": _no_btn()}
+
+        if ri["unread"]:
+            return _no_decision(ri["text"])
+        d = decide(a, ri["cover"], conditional=ri["conditional"],
+                   watch_close=ri["watch_close"], unread=False)
+        if d is None or d.get("state") not in (single_name_decision.STATE_ACT_SELLS,
+                                               single_name_decision.STATE_CONDITIONAL):
+            return _no_decision(stale_withhold.text("changed", ticker=t or None))
+        return {**d, "hold_line": ri["rider"], "refresh": ri["rider"] is not None}
+    except Exception:  # noqa: BLE001 — a decision helper never raises into a render
+        return _error()

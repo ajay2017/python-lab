@@ -20964,14 +20964,11 @@ elif page == "📡 Signals & Advice":
         # Act Today read of this page run (the card decisions below reuse it, as 🔗 Risk
         # Analysis does): the sells set, the cover, the conditional sales and the stale flag.
         _sa_read = _verified_act_today_read()
-        _sa_dview = None if _sa_read is None else _sa_read["view"]
-        _sa_cover = act_sell_cover.view_sell_cover(_sa_dview)
-        _sa_sells = None if _sa_cover is None else set(_sa_cover)
-        _sa_cond = act_sell_cover.conditional_trim_tickers(_sa_dview)
-        _sa_unread = _sa_read is not None and _sa_read["why"] == "stale"
-        _sa_active = _sa_dview.get("active") if isinstance(_sa_dview, dict) else None
-        _sa_wclose = (conditional_exit.conditional_tickers(_sa_active)
-                      if isinstance(_sa_active, list) else None)
+        # A6 C5: what the page may state from that read (the pure `stale_withhold.signals_page`):
+        # the sells set (None = couldn't check), the view, and the alerts that still stand.
+        _sa_page = stale_withhold.signals_page(_sa_read, alert_list)
+        _sa_sells = _sa_page["sells"]
+        alert_list = _sa_page["alerts"]  # A6 C5: after a trade, only the alerts that still stand
         if _sa_offline:
             st.warning(
                 "⚠ **Risk analysis offline** — the gates that compute alerts and "
@@ -20987,19 +20984,22 @@ elif page == "📡 Signals & Advice":
                 _sa_bundle = {}
             _sa_brief  = _get_or_offline(_sa_bundle, "_daily_brief")
             _sa_boff   = _sa_bundle.get("_daily_brief_offline", False)
-            _sa_view   = act_today_view(
+            _sa_view   = (_sa_page["view"] if _sa_page["mode"] == "changed" else act_today_view(
                 daily_brief      = _sa_brief,
                 brief_offline    = bool(_sa_boff),
                 port_df_enriched = st.session_state.get("_port_df_enriched"),
                 live_prices      = st.session_state.get("_live_prices"),
                 margin_pct       = _SA_STOP_REC_MARGIN,
                 now              = _sa_now,
-            )
+            ))
             _sa_bstate, _sa_active_br, _sa_resolved = signals_headline.brief_context(
                 _sa_brief, _sa_boff, _sa_view)
             _sa_head = signals_headline.decide(
                 actions, alert_list, _sa_offline, brief_state=_sa_bstate,
                 active_breach=_sa_active_br, resolved=_sa_resolved)
+            # A6 C5: no green "clear" (or "unchecked" / "offline" line) when Act Today can't be
+            # checked or the book changed after Home's last check; only an act / attention head stands.
+            _sa_head = stale_withhold.signals_head(_sa_head, _sa_page)
             # U6b: fold today's Act Today sells into the headline. breach_named = the
             # breached alerts' tickers that the headline / alerts already name with the
             # Brief's sell clause (`_sa_active_br` is empty unless the Brief is built).
@@ -21016,7 +21016,8 @@ elif page == "📡 Signals & Advice":
             # R3 C4: a green "clear" over a Brief built before the last trade (or not today)
             # steps down to amber.
             _sa_memo_state = home_currency.memo_state(
-                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
+                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch(),
+                live_sig=_live_book_sig())
             _sa_head = home_currency.signals_step_down(_sa_head, _sa_memo_state)
             if _sa_head["kind"] == "act":
                 st.error(_sa_head["text"])
@@ -21032,14 +21033,22 @@ elif page == "📡 Signals & Advice":
                 st.caption(_sa_head["note"])
             if _sa_mention["line"]:
                 st.caption(_sa_mention["line"])
-        if _sa_sells is None:
-            st.caption(act_sell_mention.unverified_caption("signals"))
-        elif _sa_offline:
+        if _sa_sells is not None and _sa_offline:
             # Offline page: no headline above, but the Act Today sells are still known.
             _sa_off_line = act_sell_mention.signals_headline(
                 {"kind": "offline", "text": None, "note": None}, _sa_sells, [], set())["line"]
             if _sa_off_line:
                 st.caption(_sa_off_line)
+        # A6 C5: after a trade (or when Act Today can't be checked) the page states what it
+        # can't decide, never a quiet "no sell" (one 🔄 Refresh from Home button per run).
+        if _sa_page["mode"] == "changed":
+            st.warning(_sa_page["line"])
+            _render_stale_refresh("signals_head")
+        elif _sa_sells is None:
+            (st.info if _sa_page["why"] == "unread" else st.warning)(
+                act_sell_mention.unverified_caption("signals", why=_sa_page["why"]))
+            if _sa_page["why"] == "unread":
+                _render_stale_refresh("signals_head")
 
         # ── Active Alerts — grouped by category ──────────────────────────────
         _danger_alerts, _warning_alerts, _info_alerts = signals_headline.split_alert_levels(
@@ -21047,6 +21056,8 @@ elif page == "📡 Signals & Advice":
 
         if _sa_offline:
             pass  # offline banner already rendered above
+        elif not alert_list and (_sa_page["mode"] == "changed" or _sa_sells is None):
+            pass  # the withheld / "No sell decision" line above states it (no green "no alerts" beside it)
         elif not alert_list:
             # EWSiblings (25): never a green all-clear under a named Act Today sell.
             _sa_na_kind, _sa_na_text = act_sell_mention.signals_no_alerts_note(_sa_sells)
@@ -21288,9 +21299,7 @@ elif page == "📡 Signals & Advice":
                 # it (the add card keeps its own badge and open rule).
                 _sg_dec = None
                 if act["type"] in ("trim", "review"):
-                    _sg_dec = signals_card_decision.decide(
-                        act, _sa_cover, conditional=_sa_cond, watch_close=_sa_wclose,
-                        unread=_sa_unread)
+                    _sg_dec = signals_card_decision.decide_read(act, _sa_read)  # A6 C5: after a trade only the calls that stand
                     _sg_open = _sg_dec is not None and (
                         _sg_dec["state"] in ("act_sells", "conditional") or _sg_dec["refresh"])
                     _sg_badge = ""
@@ -21697,15 +21706,20 @@ elif page == "📡 Signals & Advice":
                                 st.caption(_sg_dn)
                     elif act["type"] == "add":
                         st.markdown("**Grow Today's add call**")
-                        action_text = (
-                            f"Score is **{_score_text.composite_score_text(act['score'])}/100** ({act['signal']}) but weight is only "
-                            f"{act['weight']:.1f}%.  \n"
-                            "Whether to add, and how much, is Grow Today's call. "
-                            "📈 Analysis shows Grow Today's add call for this holding when its plan is a Buy and, "
-                            "only when Grow Today is calling an add, a size that has passed the "
-                            "budget, concentration and entry checks. No size is suggested here."
-                        )
-                        st.markdown(action_text)
+                        if _sa_page["mode"] == "changed":
+                            # A6 C5: the add card's weight / score were read before the trade.
+                            st.info(stale_withhold.text("changed", noun="add"))
+                            _render_stale_refresh(f"sa_sg_unread_{ticker}_{act['type']}")
+                        else:
+                            action_text = (
+                                f"Score is **{_score_text.composite_score_text(act['score'])}/100** ({act['signal']}) but weight is only "
+                                f"{act['weight']:.1f}%.  \n"
+                                "Whether to add, and how much, is Grow Today's call. "
+                                "📈 Analysis shows Grow Today's add call for this holding when its plan is a Buy and, "
+                                "only when Grow Today is calling an add, a size that has passed the "
+                                "budget, concentration and entry checks. No size is suggested here."
+                            )
+                            st.markdown(action_text)
 
                     # ── Journal button ────────────────────────────────────────
                     st.markdown("---")
@@ -21738,7 +21752,15 @@ elif page == "📡 Signals & Advice":
         # Diversification advisor — flat
         st.subheader("📋 Diversification Advisor")
         st.caption("Data-driven recommendations based on your sector weights, pairwise correlations, and analyst signals.")
-        if _div_recs_raw is None:
+        # A6 C5 (OQ2 book-level rule): on a changed / unread book, or a recommendation set built
+        # before the last trade, the whole tab states one "No diversification decision" line.
+        _sa_div_leg = stale_withhold.book_leg(
+            _sa_page["book"],
+            coord_freshness.classify(st.session_state.get("_coord_stamps"), _coord_epoch(), "_div_recs_cache"), noun="diversification")
+        if _sa_div_leg is not None:
+            st.warning(_sa_div_leg)
+            _render_stale_refresh("signals_div")
+        elif _div_recs_raw is None:
             st.warning(
                 "⚠️ Diversification check unavailable this session (couldn't build "
                 "the recommendation set) — revisit 🏠 Home to rebuild the Brief."
@@ -21755,7 +21777,8 @@ elif page == "📡 Signals & Advice":
             # M2 C4: and Home's Brief memo built today at this epoch (the stamp alone
             # stays FRESH overnight).
             _sa_div_memo_state = home_currency.memo_state(
-                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch())
+                st.session_state.get("_home_synth_cache"), _today_et().isoformat(), _coord_epoch(),
+                live_sig=_live_book_sig())
             _sa_div_line = home_currency.diversification_green_line(
                 coord_freshness.classify(
                     st.session_state.get("_coord_stamps"), _coord_epoch(), "_div_recs_cache"),
@@ -21850,7 +21873,17 @@ elif page == "📡 Signals & Advice":
                         st.markdown(f"🟡 **{rec['t1']} × {rec['t2']}** — {rec['corr']:.2f} correlation")
                         st.caption(_wh_note)
 
-            if add_recs:
+            # A6 C5 (OQ3): the add cards' beta-impact / buy check read `_port_risk_cache`; on a
+            # changed / unread book (or a cache older than the last trade) the section states one
+            # "No buy decision" line and runs none of that.
+            _sg_add_leg = stale_withhold.book_leg(
+                _sa_page["book"],
+                coord_freshness.classify(st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache"), noun="buy") if add_recs else None
+            if _sg_add_leg is not None:
+                st.subheader("➕ Add for Diversification")
+                st.warning(_sg_add_leg)
+                _render_stale_refresh("signals_add")
+            elif add_recs:
                 st.subheader("➕ Add for Diversification")
                 _add_port_ret = portfolio_return_series(port_df, held_data)
                 # Current portfolio beta/value — read once per rec (not per

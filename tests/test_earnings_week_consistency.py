@@ -464,7 +464,7 @@ def test_signals_trim_card_states_the_decision_and_keeps_the_date_disagree_note(
     src = Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
     start = src.index('st.subheader("💡 Signal-Driven Actions")')
     blk = src[start:src.index("with _sa_tab2:", start)]
-    assert "signals_card_decision.decide(" in blk
+    assert "signals_card_decision.decide_read(" in blk
     assert 'act.get("earnings_note")' not in blk
     assert "This locks in a portion of" not in blk
     gate = blk.index('act["type"] == "trim" and act.get("earnings_days") is not None')

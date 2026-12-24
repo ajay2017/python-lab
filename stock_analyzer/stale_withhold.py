@@ -41,11 +41,12 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from stock_analyzer import (
-    act_sell_cover, decision_bucket, home_currency, stop_breach_timing, trim_sizing,
+    act_sell_cover, conditional_exit, decision_bucket, home_currency, stop_breach_timing,
+    trim_sizing,
 )
 from stock_analyzer.act_today_view import act_today_view as _act_today_view
 from stock_analyzer.act_today_view import is_offline_brief
-from stock_analyzer.coord_freshness import FRESH
+from stock_analyzer.coord_freshness import FRESH, STALE
 
 ET = ZoneInfo("America/New_York")
 
@@ -1046,3 +1047,222 @@ def summary_row_rider(read, ticker) -> str | None:
         return f"At least this sale; the rest of today's call on {t}: No decision."
     except Exception:
         return None
+
+
+# ═══════════════ Part 5 (C5): 📡 Signals & Advice ═══════════════
+def _partial_on(read):
+    """The read's `PartialRead` when it was built on the read's own book (same touched set,
+    None == None), else None (the `name_sell` rule)."""
+    p = read.get("partial") if isinstance(read, dict) else None
+    book = read.get("book") if isinstance(read, dict) else None
+    if not isinstance(p, PartialRead) or not isinstance(book, dict) \
+            or not isinstance(p.book, dict):
+        return None
+    if _norm_names(p.book.get("touched")) != _norm_names(book.get("touched")):
+        return None
+    return p
+
+
+def _head_relay(read) -> dict:
+    """HEAD's inputs to `signals_card_decision.decide` (a CURRENT / UNREAD / OFFLINE / bad read)."""
+    v = read.get("view") if isinstance(read, dict) else None
+    active = v.get("active") if isinstance(v, dict) else None
+    return {"cover": act_sell_cover.view_sell_cover(v),
+            "conditional": act_sell_cover.conditional_trim_tickers(v),
+            "watch_close": (conditional_exit.conditional_tickers(active)
+                            if isinstance(active, list) else None),
+            "unread": isinstance(read, dict) and read.get("why") == "stale",
+            "text": None, "rider": None, "held_shares_ok": True, "changed": False}
+
+
+def _changed_relay(cover, conditional, watch_close, *, unread, text_=None, rider=None,
+                   held_shares_ok=False) -> dict:
+    return {"cover": cover, "conditional": conditional, "watch_close": watch_close,
+            "unread": unread, "text": text_, "rider": rider,
+            "held_shares_ok": held_shares_ok, "changed": True}
+
+
+def relay_input(read, ticker, scope) -> dict:
+    """What 📡 Signals' trim / review card may relay about one name from the verified Act Today
+    read: {"cover", "conditional", "watch_close", "unread", "text", "rider", "held_shares_ok",
+    "changed"}. `scope` is "name" (a review card) or "book" (a trim card; any other value reads
+    "book").
+
+    Not CHANGED (a bad read, an unknown book, CURRENT, UNREAD, OFFLINE): HEAD's inputs, exactly
+    (`changed` False). CHANGED (OQ4: never "none"): a full exit stands (A, any scope; the held
+    share count is trusted only on an untouched name); on a name-level card a kept partial sale
+    stands as a floor (B: the cover carries Home's count, the rider says the rest is "No
+    decision") and an untouched conditional ("watch the close" / report-day) call relays with a
+    rider on the rest (C); anything else is "No decision" (D: `unread` True with the withheld
+    text, no cover). No `$`, `**` or share count in any text (🙈 Hide values). Never raises."""
+    try:
+        book = read.get("book") if isinstance(read, dict) else None
+        if not isinstance(book, dict) or book.get("state") != CHANGED:
+            return _head_relay(read)
+    except Exception:
+        return _head_relay(None)
+    t = ""
+    try:
+        t = _norm_t(ticker)
+        sc = scope if scope == NAME else BOOK
+        touched = _norm_names(book.get("touched"))
+        sold = _norm_names(book.get("sold"))
+        untouched = bool(t) and touched is not None and t not in touched
+        a = name_sell(read, t)
+        entry = a.get("entry") if isinstance(a, dict) and a.get("state") == "sells" else None
+        if isinstance(entry, dict) and entry.get("exit") is True:
+            return _changed_relay({t: {"exit": True, "shares": None}}, frozenset(), frozenset(),
+                                  unread=False, held_shares_ok=untouched)
+        if sc == NAME and isinstance(entry, dict) and entry.get("floor") is True:
+            return _changed_relay(
+                {t: {"exit": False, "shares": act_sell_cover.valid_shares(entry.get("shares"))}},
+                frozenset(), frozenset(), unread=False,
+                rider=(f"At least this sale; the rest of today's call on {t}: No decision. "
+                       f"{_TAILS['page']}"),
+                held_shares_ok=True)
+        if sc == NAME and untouched:
+            p = _partial_on(read)
+            if p is not None and isinstance(p.kept, dict):
+                rc = act_sell_cover.conditional_trim_tickers(p.kept) or frozenset()
+                active = p.kept.get("active")
+                wc = (conditional_exit.conditional_tickers(active)
+                      if isinstance(active, list) else frozenset())
+                if t in rc or t in wc:
+                    return _changed_relay(
+                        {}, frozenset({t}) if t in rc else frozenset(),
+                        frozenset({t}) if t in wc else frozenset(), unread=False,
+                        rider=(f"The rest of today's call on {t}: No decision. "
+                               f"{_TAILS['page']}"),
+                        held_shares_ok=True)
+        if isinstance(a, dict) and a.get("state") == "withheld" \
+                and isinstance(a.get("text"), str) and a["text"]:
+            txt = a["text"]
+        else:
+            txt = text("changed", ticker=t or None,
+                       sold=bool(t and sold is not None and t in sold))
+        return _changed_relay(None, None, None, unread=True, text_=txt)
+    except Exception:
+        return _changed_relay(None, None, None, unread=True, text_=text("changed"))
+
+
+def _known_book(read):
+    book = read.get("book") if isinstance(read, dict) else None
+    if isinstance(book, dict) and book.get("state") in _BOOK_STATES:
+        return book
+    return None
+
+
+def _kept_alerts(alert_list, p, book):
+    """(standing alerts, number withheld) for a CHANGED book with a partial read `p`."""
+    touched = _norm_names(book.get("touched"))
+    kept = p.kept
+    active, resolved = kept.get("active"), kept.get("resolved")
+    if not isinstance(active, list):
+        active = []
+    if not isinstance(resolved, list):
+        resolved = []
+    breach_any = {_norm_t(it.get("ticker")) for it in active
+                  if isinstance(it, dict) and it.get("kind") == "stop_breach"}
+    breach_any |= {subject(it).upper() for it in resolved}
+    breach_any.discard("")
+    definite = conditional_exit.definite_breach_tickers(active)
+
+    def _untouched(tk):
+        return touched is not None and tk not in touched
+
+    out = []
+    for al in alert_list:
+        if not isinstance(al, dict) or al.get("category") == "concentration":
+            continue
+        tk = _norm_t(al.get("ticker"))
+        if tk:
+            if al.get("breached"):
+                ok = tk in breach_any and (_untouched(tk) or tk in definite)
+            else:
+                ok = _untouched(tk)
+        else:
+            ok = touched is not None
+        if ok:
+            out.append(al)
+    return out, len(alert_list) - len(out)
+
+
+def signals_page(read, alert_list) -> dict:
+    """What 📡 Signals states from the verified Act Today read (`_verified_act_today_read()`)
+    and the Home-built `alert_list`: {"mode", "why", "book", "view", "sells", "alerts",
+    "n_alerts_withheld", "line"}.
+
+    "normal" (CURRENT): the read's view, `sells` the set of names Act Today sells (None when the
+    view couldn't be built, then `why` "offline"), the SAME `alert_list` object, no line.
+    "unread" (UNREAD) / "offline" (OFFLINE, a bad read): no view, `sells` None, the same
+    `alert_list`. "changed" (CHANGED): with a partial read built on this book, `view` is the
+    kept view, `sells` the names it sells, `alerts` only the alerts that still stand (a name
+    that is untouched; a breach alert only when the kept view still carries that breach, and on a
+    touched name only a definite one; a ticker-less alert when the touched names are known; a
+    concentration alert never), and `line` is `summary_act`'s; with none, `sells` None, no
+    alerts and the plain "changed" line. Never raises (an exception reads "offline")."""
+    try:
+        book = _known_book(read)
+        state = book.get("state") if book is not None else None
+        if state == CURRENT:
+            view = read.get("view")
+            cover = act_sell_cover.view_sell_cover(view)
+            sells = set(cover) if cover is not None else None
+            return {"mode": "normal", "why": None if sells is not None else "offline",
+                    "book": book, "view": view, "sells": sells, "alerts": alert_list,
+                    "n_alerts_withheld": 0, "line": None}
+        if state == UNREAD:
+            return {"mode": "unread", "why": "unread", "book": book, "view": None,
+                    "sells": None, "alerts": alert_list, "n_alerts_withheld": 0, "line": None}
+        if state == CHANGED:
+            p = _partial_on(read)
+            if p is None or not isinstance(p.kept, dict):
+                n = len(alert_list) if isinstance(alert_list, list) else 0
+                return {"mode": "changed", "why": "changed", "book": book, "view": None,
+                        "sells": None, "alerts": [], "n_alerts_withheld": n,
+                        "line": text("changed")}
+            if isinstance(alert_list, list):
+                alerts, n = _kept_alerts(alert_list, p, book)
+            else:
+                alerts, n = [], 0
+            cover = act_sell_cover.view_sell_cover(p.kept)
+            return {"mode": "changed", "why": "changed", "book": book, "view": p.kept,
+                    "sells": set(cover) if cover is not None else None, "alerts": alerts,
+                    "n_alerts_withheld": n, "line": summary_act(read)["line"]}
+        return {"mode": "offline", "why": "offline", "book": book, "view": None, "sells": None,
+                "alerts": alert_list, "n_alerts_withheld": 0, "line": None}
+    except Exception:
+        return {"mode": "offline", "why": "offline", "book": None, "view": None, "sells": None,
+                "alerts": alert_list, "n_alerts_withheld": 0, "line": None}
+
+
+def signals_head(head, page) -> dict:
+    """The 📡 headline after `signals_page`: on a changed page, or one whose sells could not be
+    read, only an "act" / "attention" head stands; any other kind (the green "clear", an
+    "unchecked" / "offline" / "act_elsewhere" line) becomes the "none" head (no headline) keeping
+    its note. Otherwise `head` itself. Never raises."""
+    try:
+        if page["mode"] == "changed" or page["sells"] is None:
+            if head.get("kind") not in ("act", "attention"):
+                return {"kind": "none", "text": None, "note": head.get("note")}
+        return head
+    except Exception:
+        return {"kind": "none", "text": None, "note": None}
+
+
+def book_leg(book, freshness, *, noun) -> str | None:
+    """The line a page's own book-level section states when its cache isn't for today's book:
+    "changed" text on a CHANGED book or a cache that classifies STALE, "unread" text on an UNREAD
+    book, else None (CURRENT and not stale, an OFFLINE or missing book with a fresh cache).
+    Never raises (an exception reads the unread text)."""
+    try:
+        state = book.get("state") if isinstance(book, dict) else None
+        if state == CHANGED:
+            return text("changed", noun=noun)
+        if state == UNREAD:
+            return text("unread", noun=noun)
+        if freshness == STALE:
+            return text("changed", noun=noun)
+        return None
+    except Exception:
+        return text("unread", noun=noun)

@@ -446,7 +446,7 @@ def test_signals_trim_card_renders_no_target_or_size_of_its_own():
     src = Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
     start = src.index('st.subheader("💡 Signal-Driven Actions")')
     blk = src[start:src.index("with _sa_tab2:", start)]
-    assert "signals_card_decision.decide(" in blk
+    assert "signals_card_decision.decide_read(" in blk
     assert 'act.get("target_weight", SINGLE_NAME_CEILING)' not in blk
     # (the Decision Checklist's old "Position sizing" line is gone, so the whole card block is clean)
     assert "{SINGLE_NAME_CEILING:.0f}%" not in blk

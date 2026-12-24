@@ -250,7 +250,7 @@ def test_signals_trim_card_sizes_no_landing_of_its_own():
     # weight; Act Today's own trim (the Brief) keeps the landing decision tested above.
     start = _APP.index('st.subheader("💡 Signal-Driven Actions")')
     block = _APP[start:_APP.index("with _sa_tab2:", start)]
-    assert "signals_card_decision.decide(" in block
+    assert "signals_card_decision.decide_read(" in block
     assert "trim_landing." not in block
     assert "→ ≈{_tw:.0f}%" not in block
 

@@ -236,7 +236,8 @@ def test_the_four_surfaces_call_the_shared_helper():
     # A4 C3a-ii: 📡 Signals reads the verified Act Today once and derives its sells set (None =
     # couldn't check, never an empty set) from the cover it states its card decisions over
     assert "_sa_read = _verified_act_today_read()" in src
-    assert "_sa_sells = None if _sa_cover is None else set(_sa_cover)" in src
+    # (A6 C5: the sells set is now `signals_page`'s, built from the same view cover)
+    assert '_sa_sells = _sa_page["sells"]' in src
     assert "_pb_sells = _verified_act_today_sells()" in src
     # A4 C3a-i: the Risk Analysis single-name card states its decision over the page's one
     # verified read (`_ra_read` -> `_ra_cover`), not its own `_verified_act_today_sell_cover()` call
@@ -260,11 +261,12 @@ def test_signals_computes_the_sells_once_before_and_independent_of_the_offline_b
     # A4 C3a-ii: one `_verified_act_today_read()` (the sells set is its cover's key set)
     assert seg.count("_verified_act_today_read()") == 1
     assert "_verified_act_today_sells()" not in seg
-    assert seg.index("_sa_sells = None if _sa_cover is None else set(_sa_cover)") < seg.index("if _sa_offline:")
-    # the unverified caption shows when the sells are None; offline pages still name the sells
-    assert "if _sa_sells is None:" in seg
-    assert 'st.caption(act_sell_mention.unverified_caption("signals"))' in seg
-    assert "elif _sa_offline:" in seg
+    assert seg.index('_sa_sells = _sa_page["sells"]') < seg.index("if _sa_offline:")
+    # the unverified caption shows when the sells are None (A6 C5: stated with its reason);
+    # offline pages still name the sells
+    assert "elif _sa_sells is None:" in seg
+    assert 'act_sell_mention.unverified_caption("signals", why=_sa_page["why"])' in seg
+    assert "if _sa_sells is not None and _sa_offline:" in seg
 
 
 def test_signals_folds_the_sells_into_the_headline_after_decide():
@@ -299,7 +301,7 @@ def test_signals_cards_carry_the_tag_and_state_the_decision_not_a_follow_up_line
     assert "_sa_card_line" not in seg
     # the decision is made BEFORE the card's expander (its header and open state read it)
     card_exp = seg.index("with st.expander(", seg.index("for act in actions:"))
-    assert seg.index("signals_card_decision.decide(") < card_exp < seg.index("WHAT TRIGGERED THIS")
+    assert seg.index("signals_card_decision.decide_read(") < card_exp < seg.index("WHAT TRIGGERED THIS")
 
 
 def _catalyst_segment() -> str:

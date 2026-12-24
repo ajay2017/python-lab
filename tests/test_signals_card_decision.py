@@ -224,7 +224,7 @@ def _signals_block():
 
 def test_signals_block_relays_the_decision():
     _src, blk = _signals_block()
-    assert "signals_card_decision.decide(" in blk
+    assert "signals_card_decision.decide_read(" in blk
     assert "_render_sell_per_act_today(" in blk
     assert "Today's decision" in blk
 
@@ -346,8 +346,8 @@ def test_header_states_no_urgency_for_a_trim_or_review_card():
     _src, blk = _signals_block()
     i = blk.index("with st.expander(")
     pre = blk[:i]
-    assert "_sg_dec = signals_card_decision.decide(" in pre          # decided BEFORE the expander
-    assert blk.count("signals_card_decision.decide(") == 1            # and not twice
+    assert "_sg_dec = signals_card_decision.decide_read(" in pre     # decided BEFORE the expander
+    assert blk.count("signals_card_decision.decide_read(") == 1       # and not twice
     exp = blk[i:blk.index("):", i)]
     assert "expanded=_sg_open" in exp
     # _sg_open reads the decision for a trim / review card and keeps the add card's own rule
@@ -370,7 +370,12 @@ def test_signals_page_reads_act_today_once_and_passes_watch_close():
     page = src[i:src.index('elif page == "🔗 Risk Analysis":', i)]
     assert page.count("_verified_act_today_read()") == 1
     assert "_verified_act_today_sells()" not in page
-    assert "_sa_sells = None if _sa_cover is None else set(_sa_cover)" in page
+    assert '_sa_sells = _sa_page["sells"]' in page
     assert page.index("_sa_read = _verified_act_today_read()") < page.index("if _sa_offline:")
-    assert "conditional_exit.conditional_tickers(_sa_active)" in page
-    assert "watch_close=_sa_wclose" in blk
+    # A6 C5: the card decision is made over the page's one read; the watch-the-close names are
+    # derived in `stale_withhold.relay_input` and handed to `decide` by `decide_read`
+    assert "signals_card_decision.decide_read(act, _sa_read)" in blk
+    _sw = (ROOT / "stock_analyzer" / "stale_withhold.py").read_text(encoding="utf-8")
+    _scd = (ROOT / "stock_analyzer" / "signals_card_decision.py").read_text(encoding="utf-8")
+    assert "conditional_exit.conditional_tickers(active)" in _sw
+    assert 'watch_close=ri["watch_close"]' in _scd

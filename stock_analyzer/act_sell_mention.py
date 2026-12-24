@@ -162,8 +162,13 @@ def verified_sells(*, reduce_state, session_brief_offline, freshness, built_date
     return None if cov is None else set(cov)
 
 
-def unverified_caption(surface, ticker=None) -> str:
+def unverified_caption(surface, ticker=None, *, why=None) -> str:
     """The caption shown INSTEAD of a mention when `verified_sells` is None.
+
+    `why` (A6 C5): None keeps the text below for every existing caller. "unread" / "changed" /
+    "offline" states the withheld decision from the one wording source
+    (`stale_withhold.text`): "No decision on T ..." for a "risk" / "analysis" caption with a
+    ticker, else "No sell decision ...".
 
     surface "signals" / "catalyst" (the new pages), "risk" (🔗 Risk Analysis single-name
     card; `ticker` names the card's ticker, "that name" when omitted), "risk_sector"
@@ -172,6 +177,11 @@ def unverified_caption(surface, ticker=None) -> str:
     (⚖️ trim rows) and "analysis" (📈 Analysis Trade Plan for a held name; `ticker`
     names it, "this name" when omitted). An unknown surface gets the Signals / Catalyst
     text (never raises)."""
+    if why is not None:
+        from stock_analyzer import stale_withhold  # lazy: stale_withhold is a heavier module
+        if surface in ("risk", "analysis") and _norm(ticker):
+            return stale_withhold.text(why, ticker=ticker)
+        return stale_withhold.text(why, noun="sell")
     if surface == "analysis":
         return (f"⚪ Couldn't check today's Act Today call for {_norm(ticker) or 'this name'} "
                 f"(🏠 Home's Act Today isn't available for the current book: not built yet, "
