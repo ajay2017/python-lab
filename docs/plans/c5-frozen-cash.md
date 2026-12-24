@@ -1,0 +1,38 @@
+# C5: a frozen broker cash record can't size buys too big (CashAsOfFrozenConnection)
+
+**Status:** DESIGN 2026-12-23. **Owner approved Q1–Q3 and the reversal as recommended (2026-12-23 evening); Q0 data read (docs/sql/c5-snaptrade-live-read.sql) owed by the owner, not blocking C5-1.** Opus planner pass (PROCEED after a data read and Q0–Q3) and an adversarial Opus pass (FIX-FIRST on four design points, folded in below). No code yet. Lane B, after PaydownWhatIfDefault; LeverageLimits order C5 → C0 → C4.
+
+## Problem (verified at HEAD `3f9aaa93`)
+
+- `cron_runner.py` ~5716 saves `account_cash` every broker run; `db.save_account_cash` (db.py ~6736) stamps `updated_at` = now whatever SnapTrade served. `save_broker_position_snapshot` (db.py ~8955) stamps `captured_at` = now the same way. Under a frozen or cached connection both are an old copy with a fresh stamp.
+- `effective_capital.budget_inputs` (:49) uses `updated_at` as `cash_as_of`; `daily_budget.budget_basis` ages from it (:261-266) and lag-corrects only trades after it (:274-280). A 7-day freeze never reads stale.
+- **Main live error, leverage gross (frame "ok"):** `broker_frame.reconcile_budget_basis` (:367) min() keeps the BASIS right, but `leverage_limits._broker_gross` (:128) = gross_book − frame adjust + buys after `captured_at` (`effective_capital.broker_post_sync` :74/:85). A buy between the freeze and the sync is subtracted in the adjust and never added back: the gross reads low by that buy, so leverage reads low and the leverage room too big (since B core, F-373).
+- **Second mode, journal path:** a partly failed positions read skips the snapshot save (cron ~5649-5654) but the cash is still saved (the guard ~5698 returns only at zero positions), so the frame is unpaired and the journal basis reads high by every buy since the freeze.
+- Open fact: whether SnapTrade calls read live. `positions_sig` (broker_connection.py :175-200) covers quantities only, summed over all five accounts (the Managed account can move without an order).
+
+## Design (planner + adversarial changes)
+
+1. **Stamp on the cash row (adversarial B2, replaces the planner's 10-minute pairing with `broker_connection_status`).** At the cash save the cron already holds the selected account; write that account's own holdings refresh stamp to a new nullable `account_cash` column (name at build, e.g. `broker_as_of`). `save_account_cash(..., as_of=None)` with the existing drop-and-retry pre-DDL pattern; loaders backfill None; the hand-entry form writes None. One freshness per number; no dependence on the status-row insert or on the other four accounts' stamps. **Owner applies one DDL before C5-2 deploys.**
+2. **New pure gate module** (`cash_as_of.py`): hand entry → no floor; broker row with stamp ≥ save → no floor; broker row with an older stamp → floor = stamp; broker row with no stamp → unread (sizes withheld, reason stated). No `broker_connection` import (U7 fence).
+3. **Gap rule (Q2), built as a two-cut classifier (adversarial B3):** before the floor / in [floor, save] / after the save. A gap BUY is subtracted from the basis once and added to the broker gross once; a gap SELL is never added to the basis and never subtracted from the gross. Passing the floor as the single cut would loosen (a gap sell reads "certainly after").
+4. **Where it applies (adversarial B4):** the journal basis is floored only when the frame is not "ok" (on the frame-ok path the min() is already exact either way). The broker leverage gross adds gap buys per ticker capped at the frame's positive shortfall, in full when the ticker's row is negative, nothing when there is no row. Age from the floor applies on every path (> `ACCOUNT_CASH_STALE_DAYS` 7 → sizes withheld).
+5. **`resolve(..., cash_check=…)`:** C5-1 lands with a sentinel default (today's behaviour) plus an AST test that the three production sites (app `_effective_net_capital`, headless `compute_morning_picks` and the Watchlist block) pass it; C5-2 wires them (lane A files: claim first).
+6. `BUDGET_SIZING_VERSION` / `SIZING_FORMULA_VERSION` 8 → 9, grow_today golden regenerated. Home memo signature carries the floor and its state.
+
+## Owner questions (recommendations; final wording after this pass)
+
+- **Q0** (reframed): a pre-registered read of `broker_connection_status` (both refresh stamps unchanged, `positions_read_ok` on both rows, fills between the 11:15 and 16:15 runs, sig changes with no fill ignored; ambiguous → floor at the stamp) tells whether calls read live. C5 is correct either way; the answer feeds the history siblings below. Any mode it decides lands as a constants.py value.
+- **Q1:** fail closed only when a broker-synced cash row has no stamp.
+- **Q2:** gap buys subtracted, gap sells not added (above).
+- **Q3:** one clause, only when the floor moved a figure or sizes are withheld, stating what the app did; 💰 Account's net-capital caveat agrees.
+- **Reversal line:** C5 reverses "the connection verdict never feeds sizing" (F-244f, `broker_connection.decide` docstring) in the tightening direction, and changes leverage-limits-b.md test 12.
+
+## Siblings named (log, don't build in C5)
+
+- `account_daily_snapshots` EOD leverage (`compute_account_snapshot`, cron_runner.py ~2038) and its `cash_as_of` column (account.py :128-154; readers performance_review.py :163-245, account_snapshot_repair.py, explained_gap_repair.py): history rows; H and a precondition of C4.
+- `margin.resolve_net_capital` "stale" and app `_leverage_cache.stale` age from `updated_at`.
+- F-255 per-name net (`reconcile_net_capital`); display sites app.py ~23391 / ~24655 / ~45594 / ~55302.
+
+## Chunks
+
+C5-0 data read (owner SQL) · C5-1 `fix(sizing)` pure core, inert · C5-2 `fix(sizing)` wiring + DDL + wording · C5-3 docs. Opus review on C5-1 and C5-2.

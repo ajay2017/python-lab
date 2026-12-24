@@ -82,7 +82,7 @@ Established basis (verified in code):
    portion" vs. "would have lost anyway unlevered."
 6. **Projected annual interest** at the current debit/rate, extrapolated
    forward.
-7. **Deleverage scenario:** "if you paid down $X of debit: interest drops to
+7. ~~**Deleverage scenario:**~~ (RETIRED 2026-12-23, `1585b2ad`, PaydownWhatIfDefault) "if you paid down $X of debit: interest drops to
    $Y, and a −N% book move costs $Z less" — composes the existing `margin.py`
    functions, no new formula.
 8. **Regime-split verdict:** margin's net contribution broken out by up-weeks
@@ -118,6 +118,8 @@ Established basis (verified in code):
   window — resolve at build time, update this doc if it changes the scope.
 
 ## Status
+
+**2026-12-23 — item 7 (deleverage scenario) RETIRED (`1585b2ad`, PaydownWhatIfDefault, owner option A):** the "If You Paid Down Debt" what-if and `deleverage_scenario` are deleted; margin is the leverage on purpose and the LeverageLimits buy limit is the app's margin decision. The rest of the feature is unchanged.
 
 **2026-09-11 — FOUR real bugs found and fixed live, same day, via actual owner
 use of the shipped feature. Both build-time-flagged verifications below are
