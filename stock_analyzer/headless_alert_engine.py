@@ -1791,7 +1791,10 @@ def compute_watchlist_entries(
 ) -> dict:
     """Return {"entries": [...] | None, "built_at": <ET iso>, "errors": [...],
     "reason": str | None, "gate_degraded": bool,
-    "still_ready": [{"ticker", "score"}, ...] | None, "fit_read": bool,
+    "still_ready": [{"ticker", "score"}, ...] | None,
+    "trend_held": [{"ticker", "score", "asset_type"}, ...] | None,
+    "scanner_go_ready": [ticker, ...] | None, "asset_types": {ticker: str | None} | None,
+    "fit_read": bool,
     "beta_read": bool, "fit_state": {"state", "unpriced_sectors", "unpriced"},
     "checks_held": {"fit_unknown": [...], "beta_unknown": [...], "fit_unpriced": [...],
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
@@ -1803,6 +1806,19 @@ def compute_watchlist_entries(
     "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
     "enter_now_capture_error": str | None, "beta_unread_why": str | None,
     "portfolio_beta": float | None}.
+
+    `trend_held` / `scanner_go_ready` / `asset_types` (BuyWindowSplit Part 2 C2, the scan's
+    Watchlist run record; a shadow write, no email, size or call reads them): `trend_held` = the
+    not-held names whose card is held ONLY by the S&P 500 trend hold (every hold on the card is
+    the "trend" check; sorted by ticker), `scanner_go_ready` = the Ready names left out of
+    `entries` only because they are today's scanner-Go picks (sorted). Both cover the
+    email-eligible population (not held, not under a protective call, not sold today; and
+    `trend_held` also not a scanner-Go pick) and are None -- never [] -- under the same unknown
+    conditions (prior list unread / protective check failed / sold-today unread) or when the
+    build raised (reported in `errors`); `[]` on a flat book / empty watchlist, None when the
+    watchlist or holdings were unreadable. `asset_types` maps each loaded bundle's ticker to its
+    asset type (carried here, not as a key on `entries` / `still_ready` items, so no email or
+    budget reads change).
 
     `beta_unread_why` (CronBetaUnreadAppReads step 1): one plain-text clause naming why this
     run's book beta was unread (`beta_read_cause.why`), None when it was read or the book is
@@ -1927,6 +1943,7 @@ def compute_watchlist_entries(
                 "errors": errors or ["watchlist could not be read from Supabase"],
                 "reason": "db_unavailable", "gate_degraded": False,
                 "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
+                "trend_held": None, "scanner_go_ready": None, "asset_types": None,
                 "enter_now_capture_error": None, "beta_unread_why": None,
                 "portfolio_beta": None}
     watchlist = [str(t).strip().upper() for t in watchlist if str(t).strip()]
@@ -1935,6 +1952,7 @@ def compute_watchlist_entries(
                 "gate_degraded": False, "still_ready": [],
                 "earnings_states": earnings_states_summary({}),
                 "entries_unchecked": None, "n_ready_new": 0,
+                "trend_held": [], "scanner_go_ready": [], "asset_types": {},
                 "enter_now_capture_error": None, "beta_unread_why": None,
                 "portfolio_beta": None}
 
@@ -1953,6 +1971,7 @@ def compute_watchlist_entries(
         return {"entries": None, "built_at": built_at, "errors": errors,
                 "reason": "db_unavailable", "gate_degraded": False,
                 "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
+                "trend_held": None, "scanner_go_ready": None, "asset_types": None,
                 "enter_now_capture_error": None, "beta_unread_why": None,
                 "portfolio_beta": None}
     held_set = (
@@ -2546,6 +2565,57 @@ def compute_watchlist_entries(
             _still_ready = None
             errors.append(f"still-ready list failed ({e})")
 
+    # BuyWindowSplit Part 2 C2 (the Watchlist run record, a shadow write): two more lists over the
+    # SAME population as `still_ready` (not held, not a scanner-Go pick, not under a protective
+    # call, not sold today), None under the same unknown conditions, never [] where None is true.
+    #   scanner_go_ready: Ready (ENTER_NOW) names left out of `entries` ONLY because they are
+    #     today's scanner-Go picks (each is also in Grow Today's own list).
+    #   trend_held: names whose card is held ONLY by the S&P 500 trend hold (G-37): ENTRY_HELD,
+    #     at least one hold, every hold's check "trend" (a policy hold, a stretch hold or an
+    #     abstention such as stretch_unread would show as another check; a fit / beta / group
+    #     hold is a NEAR_ENTRY card, never ENTRY_HELD). Read from the card's own `holds`.
+    #     None when any such card carries a `trend_unread` hold: the trend read failed, so
+    #     "none held only by the trend" cannot be known.
+    #   asset_types: ticker -> the bundle's asset type, so the record can tag ETFs without adding
+    #     a key to the emailed entries (the budget reads `asset_type` off an entry).
+    # Display / record only: nothing here sends, sizes, captures or holds.
+    _scanner_go_ready = None
+    _trend_held = None
+    _asset_types = {k: v.get("asset_type") for k, v in bundle_map.items()}
+    if not (prior_tickers is None or protective_check_failed or sold_today is None):
+        def _tk_of(c):
+            return str(c.get("ticker", "")).strip().upper()
+
+        def _pop_ok(c):   # the shared population filters: not held / protective / sold today
+            k = _tk_of(c)
+            return bool(k) and k not in held_set and k not in protective_tickers \
+                and k not in sold_today
+        try:
+            _scanner_go_ready = sorted({_tk_of(c) for c in qualifying
+                                        if _pop_ok(c) and _tk_of(c) in scanner_go})
+            _trend_held = sorted(
+                ({"ticker": _tk_of(c), "score": c.get("score"),
+                  "asset_type": _asset_types.get(_tk_of(c))}
+                 for c in all_cards
+                 if c.get("action") == "ENTRY_HELD" and _pop_ok(c) and _tk_of(c) not in scanner_go
+                 and isinstance(c.get("holds"), list) and c["holds"]
+                 and all(isinstance(h, dict) and h.get("check") == "trend"
+                         for h in c["holds"])),
+                key=lambda r: r["ticker"])
+            # A failed S&P 500 trend read holds every otherwise-Ready name as the abstention
+            # `trend_unread` (no "trend" hold), so the list above would read [] ("none held only
+            # by the trend") when the trend could not be read at all: unknown, so None.
+            if any(c.get("action") == "ENTRY_HELD" and _pop_ok(c) and _tk_of(c) not in scanner_go
+                   and isinstance(c.get("holds"), list)
+                   and any(isinstance(h, dict) and h.get("check") == "trend_unread"
+                           for h in c["holds"])
+                   for c in all_cards):
+                _trend_held = None
+        except Exception as e:
+            _scanner_go_ready = None
+            _trend_held = None
+            errors.append(f"trend-held / scanner-Go list failed ({e})")
+
     # WatchlistQuietFailures: typed so the cron fails the lane without parsing `errors`.
     # `entries_unchecked` = the reads that failed and held the WHOLE email-eligible set out
     # (fixed order); `n_ready_new` = the Ready names that would have been emailed had every
@@ -2576,6 +2646,11 @@ def compute_watchlist_entries(
         "entries_unchecked": _entries_unchecked, "n_ready_new": _n_ready_new,
         "enter_now_capture_error": _capture_error,
         "still_ready": _still_ready,
+        # BuyWindowSplit Part 2 C2, additive (see above): the names the S&P 500 trend hold alone
+        # holds, the Ready names only Grow Today's Go dedup kept out of `entries`, and the
+        # ticker -> asset type map the run record reads. None = could not be known.
+        "trend_held": _trend_held, "scanner_go_ready": _scanner_go_ready,
+        "asset_types": _asset_types,
         "fit_read": fit_read, "beta_read": beta_read,
         "fit_state": _fit_state, "checks_held": _checks_held,
         # ClusterWeightUncapped C3, additive: the run's group read ({"state", "reason",

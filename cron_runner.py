@@ -125,6 +125,7 @@ from stock_analyzer import trend_hold
 from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the check names the Watchlist log line reads
 from stock_analyzer import group_cap_surfaces
 from stock_analyzer import news_feed
+from stock_analyzer import watchlist_lane
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import entry_stretch   # B3 C2: fmt_over prints a stretch past the limit as it is
 from stock_analyzer import exit_signal_capture
@@ -162,6 +163,7 @@ _ACCT_REPAIR_REFUSAL_ROW = 9  # alert_state lane: N1 structural repair-refusal d
 _PROTECTIVE_OPEN_ROW = 10  # alert_state lane: premarket open protective calls {key: first day, shares} for the daily re-send (JSON in last_fingerprint, self-creates on upsert)
 _MORNING_SENT_ROW = 11  # alert_state lane: morning email: the buy names last sent today, for the NEW SINCE tag (JSON in last_fingerprint, self-creates on upsert)
 _BROKER_CONN_ROW = 12  # alert_state lane: #34c connection email dedup (sorted reasons or "clear" in last_fingerprint, self-creates on upsert)
+_WATCHLIST_RUN_ROW = 13  # alert_state lane: the scan's Watchlist run record, a shadow write (JSON in last_fingerprint, self-creates on upsert; BuyWindowSplit Part 2 C2, stock_analyzer/watchlist_lane.py)
 
 _EARNINGS_MOVE_RESCHEDULE_LOOKOUT_DAYS = 120  # _mature_earnings_predictions' reschedule-backstop fetch window (F-234 Phase 2) -- wide enough to see the ~90-day-out genuine next print, so it's never mistaken for EARNINGS_MOVE_MIN_NEXT_GAP_DAYS's postponement signal; a fetch-window size, not an investment-policy value, hence local here rather than in constants.py
 
@@ -3383,6 +3385,43 @@ def _run_scan(now_et, force: bool) -> int:
     # failure email), like the crash line above. It changes no email: `failures` is read only
     # by the lane's failure notice.
     failures.extend(watchlist_lane_checks.lane_failures(_wle_payload, _wle_crashed))
+
+    # BuyWindowSplit Part 2 C2: the Watchlist run record, a SHADOW write (nothing reads it yet: no
+    # email, size or call changes with it). Its own try: a failed write reddens the lane but never
+    # stops the run. Only on an ET trading day (a `--force` run on a weekend or holiday writes
+    # nothing). A later run that did not finish never replaces a same-day ok record
+    # (`watchlist_lane.merge_run`); the EDT 10:45 ok run overwrites the 09:45 one.
+    if is_trading_day(now_et.date()):
+        try:
+            _wlr_read = watchlist_lane.read_run(
+                db.load_alert_state_strict(_WATCHLIST_RUN_ROW), now_et.date())
+            _wlr_new = watchlist_lane.build_run(
+                _wle_payload, _wle_crashed, day=now_et.date(), at_iso=now_et.isoformat())
+            if _wlr_read["status"] == "offline" and _wlr_new["state"] != "ok":
+                # an earlier ok record can't be ruled out: writing could downgrade it
+                raise RuntimeError("the earlier record could not be read (DB read failed)")
+            _wlr_prev = (_wlr_read["record"] if _wlr_read["status"] in watchlist_lane.STATES
+                         else None)
+            _wlr_rec = watchlist_lane.merge_run(_wlr_prev, _wlr_new)
+            if not db.save_alert_state(now_et.date().isoformat(),
+                                       watchlist_lane.encode_run(_wlr_rec), _WATCHLIST_RUN_ROW):
+                raise RuntimeError("the record did not save (DB offline / write failed)")
+        except Exception as _wlr_err:
+            _log(f"scan: watchlist run record NOT saved — {str(_wlr_err)[:120]}")
+            failures.append(f"watchlist_run_record_unsaved -- {str(_wlr_err)[:120]} "
+                            "(BuyWindowSplit Part 2 shadow record; no email or size reads it yet)")
+        else:
+            # after a good save, in the else: a log failure can never read as "unsaved"
+            try:
+                _wlr_n = lambda k: (len(_wlr_rec[k]) if isinstance(_wlr_rec.get(k), list)  # noqa: E731
+                                    else "unread")
+                _wlr_kept = (f"; kept the earlier ok record (this run: {_wlr_new.get('state')})"
+                             if _wlr_rec is not _wlr_new else "")
+                _log(f"scan: watchlist run record saved (row {_WATCHLIST_RUN_ROW}): "
+                     f"state={_wlr_rec.get('state')}, ready={_wlr_n('ready')}, "
+                     f"trend_held={_wlr_n('trend_held')}{_wlr_kept}.")
+            except Exception:
+                pass
 
     # ── Daily new-position budget (cap the SUM of a day's new buys) ─────────
     # EMAILED = the sizes this run pushes: the #1 pick (the only Go pick whose

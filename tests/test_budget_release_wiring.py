@@ -173,8 +173,10 @@ def _intraday(monkeypatch, picks, allocs):
                                       "open_price": 100.0} for p in ps],
                          "excluded": [], "spy_guard": None})
     monkeypatch.setattr(cr.db, "load_alert_state", lambda *_a, **_k: None)
+    # the shadow Watchlist run record (row 13, C2) is pinned in test_watchlist_lane.py, not here
     monkeypatch.setattr(cr.db, "save_alert_state",
-                        lambda date_str, fp, row=1: saved_states.append(row) or True)
+                        lambda date_str, fp, row=1: (row == cr._WATCHLIST_RUN_ROW
+                                                     or saved_states.append(row) or True))
     monkeypatch.setattr(cr, "_send_email",
                         lambda label, subject, html: emails.__setitem__(label, html) or True)
     monkeypatch.setattr(cr, "_notify_failure", lambda lane, detail: None)

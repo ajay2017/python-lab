@@ -234,6 +234,23 @@ def _clear_market_trend_read(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _watchlist_run_row_reads_as_no_row(monkeypatch):
+    """BuyWindowSplit Part 2 C2: the scan lane reads its Watchlist run record back through
+    `db.load_alert_state_strict` before writing it. With no DB that read is None ("couldn't
+    read"), which (correctly) stops a not-ok run from writing and reddens the lane, so every
+    older scan-lane test that patches only `save_alert_state` would turn red for a reason that
+    is not what it tests. Only the run-record row (13) reads "a reachable table with no row"
+    (`{}`); every other row goes to the real reader. The record's own tests
+    (tests/test_watchlist_lane.py) patch the read themselves (monkeypatch stacks)."""
+    import importlib
+    db = importlib.import_module("stock_analyzer.db")
+    _real = db.load_alert_state_strict
+    monkeypatch.setattr(
+        db, "load_alert_state_strict",
+        lambda row_id: {} if row_id == 13 else _real(row_id))
+
+
+@pytest.fixture(autouse=True)
 def _clear_llm_model_env(monkeypatch):
     """N13: a DRISHTA_LLM_MODEL_* variable in the developer's shell must never
     change which model a test resolves."""

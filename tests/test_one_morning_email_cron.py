@@ -139,6 +139,8 @@ class Run:
         mp.setattr(cr.db, "load_alert_state", _load)
 
         def _save(date_str, fp, row=1):
+            if row == cr._WATCHLIST_RUN_ROW:   # the shadow run record (C2) is pinned in test_watchlist_lane.py
+                return True
             self.saved.append((date_str, fp, row))
             if persist:
                 self.states[row] = {"last_emailed_date": date_str, "last_fingerprint": fp}

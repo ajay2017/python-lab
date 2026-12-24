@@ -84,6 +84,22 @@ ORDER BY rec_date;
 - cron_runner.py: write after the :3330-3372 try, in its own try. A failed write appends a lane failure (red). The EDT 10:45 run overwrites.
 - New reader `db.load_watchlist_run_or_none(day)`.
 - Tests: the four states; crash → failed; `still_ready` None → unchecked; never written on weekends or holidays; malformed JSON → None (never `[]`); the EDT 10:45 overwrite.
+- **As built (2026-12-24, lane B).**
+  - The reader is `db.load_alert_state_strict(row_id)`, which returns `{}` for no row and None when offline, plus `watchlist_lane.read_run(raw, day)` with statuses offline / no_record / unreadable / other_day / the record's own state. There is no `load_watchlist_run_or_none`.
+  - The payload gains `trend_held`, `scanner_go_ready` and `asset_types`. `asset_type` is kept off the entries / still_ready items, because `_budget_candidate` reads it as is_etf.
+  - The write sits under an explicit `is_trading_day` guard, since `--force` skips the lane's non-trading exit.
+  - A not-ok run whose earlier-record read is offline skips the write and reddens the lane.
+  - A run where the trend read failed gives `trend_held` None, so the record reads "unchecked" (Opus review, FIX-FIRST round 1).
+- **C-H notes (C2 review).**
+  - A trend-held name passed fit, beta and sector, but never reached the group cap, the budget or the leverage limit. So the greyed list must not suggest a size, or "buy when the trend lifts", without those checks. Consider the group cap's `annotate_trend_held` precedent.
+  - `trend_held` leaves out trend+stretch names, which the G-37 ledger cell counts, so the two counts differ on purpose. Don't reconcile them.
+- **C3a notes (C2 review).**
+  - Abstention-held names (`checks_held`) and names whose bundle or card build failed are missing from `ready` while the state says ok. C3a must say "no decision" for them, from its own cards or a future `held_unread` field.
+  - Released ("Not buying today") names are in `ready`, because `_leave_out_released` runs after the write. C3a applies the release itself.
+  - The 10:45 overwrite drops a name emailed at 09:45 that is no longer Ready, so take emailed names from the allocations (Fix D).
+  - A blind scan, a universe outage or picks db_unavailable returns early with no write: no_record / other_day must read as "not checked today", with liveness from the heartbeat.
+  - A `--force` run outside the session overwrites today's ok record, so check `at` against the session.
+  - Carried from the C2 confirming round (non-blocking, unreachable today): `watchlist_lane.run_state` must treat a `scanner_go_ready` that isn't a list as "unchecked". Otherwise `build_run` can write an ok record that `decode_run` rejects as unreadable, and a later not-ok run would get past the never-downgrade rule. One line plus a test, in C3a.
 
 **C3a — the lane decision, not wired** [decision-bearing; Opus].
 - `watchlist_lane.decide(record, today, now_et, scan_state, cards, grow, held, sold_today, allocs)` → `{"state": not_yet|unread|closed|held|ok, "cards", "withdrawn", "banner"}`.

@@ -1679,6 +1679,11 @@ _GATE_FILES = {
     # Watchlist card builder; the cron, and later the page and Home, decide each Watchlist name
     # through it, so a wrong change here moves every Watchlist buy call.
     "stock_analyzer/watchlist_card.py",
+    # Added 2026-12-24 (BuyWindowSplit Part 2 C2, docs/plans/buy-window-part2-spec.md): decides the
+    # state of the scan's Watchlist run record (ok / unchecked / failed / db_unavailable) and the
+    # never-downgrade merge, which the Home lane and the Grow Today greyed list will read; a wrong
+    # state reads a failed run as a checked, empty Ready set.
+    "stock_analyzer/watchlist_lane.py",
     # Added 2026-12-23 (LeverageLimits C5-1, CashAsOfFrozenConnection, docs/plans/c5-frozen-cash.md):
     # decides from the cash row alone whether Robinhood's cash figure is an older copy than its save
     # time (a floor that tightens the basis and the leverage gross), or unread (sizes withheld).

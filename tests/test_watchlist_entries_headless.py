@@ -997,7 +997,9 @@ def _run_scan_to_watchlist_entries(monkeypatch, *, wle_payload=None, wle_side_ef
     saved_state = []
     monkeypatch.setattr(
         cr.db, "save_alert_state",
-        lambda *a, **k: saved_state.append((a, k)) or save_state_ok,
+        # the shadow Watchlist run record (row 13, C2) is pinned in test_watchlist_lane.py, not here
+        lambda *a, **k: (a[2:3] == (cr._WATCHLIST_RUN_ROW,)
+                         or saved_state.append((a, k)) or save_state_ok),
     )
     handled = []
     monkeypatch.setattr(

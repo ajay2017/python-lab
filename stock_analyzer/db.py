@@ -6647,6 +6647,30 @@ def load_alert_state(row_id: int = 1) -> dict | None:
         return None
 
 
+def load_alert_state_strict(row_id: int) -> dict | None:
+    """Like `load_alert_state`, but the three outcomes stay apart (BuyWindowSplit Part 2 C2:
+    the Watchlist run record must tell "no row yet" from "the DB couldn't be read"):
+    {"last_emailed_date", "last_fingerprint"} when the row exists, `{}` when it does not,
+    None when there is no DB or the read raised. Never raises."""
+    if not has_db():
+        return None
+    try:
+        rows = (
+            _client().table("alert_state")
+            .select("last_emailed_date,last_fingerprint")
+            .eq("id", row_id).limit(1).execute().data
+        )
+        if not rows:
+            return {}
+        row = rows[0]
+        return {
+            "last_emailed_date": row.get("last_emailed_date"),
+            "last_fingerprint":  row.get("last_fingerprint"),
+        }
+    except Exception:
+        return None
+
+
 def save_alert_state(emailed_date: str, fingerprint: str, row_id: int = 1) -> bool:
     """Upsert a cron lane's dedup state (row_id 1=protective, 2=EOD pullback).
     Best-effort; swallows failures."""
