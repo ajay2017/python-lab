@@ -5732,8 +5732,28 @@ def _run_broker(now_et, force: bool) -> int:
             failures.append("balance: SnapTrade balance unavailable/unparseable")
             rc = 1
         else:
-            if db.save_account_cash(mapped["cash_balance"], note=mapped["note"]):
+            # C5-2a: the SELECTED account's own SnapTrade holdings refresh stamp rides
+            # on the cash row (docs/plans/c5-frozen-cash.md). LOG ONLY here: nothing
+            # reads it for a size yet, and a missing stamp is not a lane failure.
+            _sel = next((a for a in accounts
+                         if str(a.get("id")) == str(account_id)), None)
+            _as_of = broker_connection.holdings_stamp(_sel)
+            _ci: dict = {}
+            if db.save_account_cash(mapped["cash_balance"], note=mapped["note"],
+                                    as_of=_as_of.isoformat() if _as_of else None,
+                                    info=_ci):
                 _log(f"broker: balance synced — cash_balance={mapped['cash_balance']}")
+                if _as_of is not None:
+                    _log(f"broker: SnapTrade cash copy stamp "
+                         f"{_as_of.astimezone(_ET):%a %b %d, %I:%M %p} ET, "
+                         f"{(datetime.now(_ET) - _as_of).total_seconds() / 3600:.1f} h "
+                         f"before the save")
+                else:
+                    _log("broker: no SnapTrade holdings refresh stamp for the synced "
+                         "account (sizing reads this row as unread once C5-2b ships)")
+                if _ci.get("as_of_dropped"):
+                    _log("broker: cash stamp NOT stored (apply "
+                         "docs/sql/c5-account-cash-broker-as-of.sql)")
             else:
                 _detail = _db_unavailable_detail()
                 if _detail:

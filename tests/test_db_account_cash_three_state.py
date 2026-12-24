@@ -75,7 +75,7 @@ def test_the_same_query_as_load_account_cash():
     c = _install(_Client(rows=[dict(_ROW)]))
     db.load_account_cash_or_none()
     db.load_account_cash()
-    assert c.selects[0] == c.selects[1] == "cash_balance,note,updated_at"
+    assert c.selects[0] == c.selects[1] == "cash_balance,note,updated_at,broker_as_of"
 
 
 def test_a_zero_balance_is_a_real_row_not_garbage():

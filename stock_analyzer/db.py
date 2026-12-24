@@ -408,7 +408,8 @@ the user acted on it):
         id            integer primary key,
         cash_balance  numeric not null default 0,
         note          text,
-        updated_at    timestamptz not null default now()
+        updated_at    timestamptz not null default now(),
+        broker_as_of  timestamptz   -- selected account's SnapTrade holdings refresh stamp (docs/sql/c5-account-cash-broker-as-of.sql); NULL = hand entry or not recorded; read by cash_as_of.decide
     );
     alter table public.account_cash enable row level security;
     drop policy if exists "Allow all (service role)" on public.account_cash;
@@ -1076,6 +1077,7 @@ the user acted on it):
 import math
 import os
 import re
+import time
 
 import streamlit as st
 import pandas as pd
@@ -6664,27 +6666,68 @@ def save_alert_state(emailed_date: str, fingerprint: str, row_id: int = 1) -> bo
         return False
 
 
+# LeverageLimits C5-2a (docs/plans/c5-frozen-cash.md): the selected account's SnapTrade
+# holdings refresh stamp rides on the cash row. The column is added by
+# docs/sql/c5-account-cash-broker-as-of.sql; until it is applied both loaders retry the
+# legacy select and return the dict WITHOUT the key (cash_as_of.decide -> "legacy"). A
+# present None means SQL NULL and reads UNREAD there, so the key is never added blindly.
+ACCOUNT_CASH_AS_OF_COL = "broker_as_of"     # == cash_as_of.AS_OF_KEY (pinned by a test)
+_AS_OF_REPROBE_S = 900   # private plumbing, not policy: how long a missing-column read skips the wide select
+_as_of_missing_at = None   # time.monotonic() of the last missing-column error, else None
+_ACCOUNT_CASH_COLS = "cash_balance,note,updated_at"
+
+
+def _load_account_cash_rows():
+    """The `account_cash` id=1 `.data` (a list, or None), selecting the stamp column
+    when it exists. A missing-column error NAMING the stamp column retries the legacy
+    select (and skips the wide one for `_AS_OF_REPROBE_S`); any other error propagates
+    to the caller's own except, so its None / lenient semantics are unchanged."""
+    global _as_of_missing_at
+    sel_legacy = _ACCOUNT_CASH_COLS
+    sel_wide = f"{_ACCOUNT_CASH_COLS},{ACCOUNT_CASH_AS_OF_COL}"
+
+    def _q(cols):
+        return (_client().table("account_cash").select(cols)
+                .eq("id", 1).limit(1).execute().data)
+
+    if _as_of_missing_at is not None and (
+            time.monotonic() - _as_of_missing_at < _AS_OF_REPROBE_S):
+        return _q(sel_legacy)
+    try:
+        rows = _q(sel_wide)
+    except Exception as e:
+        if _is_missing_column_error(e) and ACCOUNT_CASH_AS_OF_COL in str(e).lower():
+            _as_of_missing_at = time.monotonic()
+            print("account_cash: broker_as_of column missing (DDL not applied); "
+                  "reading the legacy columns")
+            return _q(sel_legacy)
+        raise
+    _as_of_missing_at = None
+    return rows
+
+
 def load_account_cash() -> dict | None:
     """Return {"cash_balance": float, "note": str|None, "updated_at": str} for the
     single account-cash row, or None (DB offline / table missing / no row set yet).
     None means "cash unknown" — the app then behaves exactly as today (equity-only).
+    Plus `broker_as_of` (str | None) ONLY when the column exists: key absent = column
+    absent (pre-DDL, LEGACY to `cash_as_of.decide`); key present with None = SQL NULL.
     Never raises."""
     if not has_db():
         return None
     try:
-        rows = (
-            _client().table("account_cash")
-            .select("cash_balance,note,updated_at")
-            .eq("id", 1).limit(1).execute().data
-        )
+        rows = _load_account_cash_rows()
         if not rows:
             return None
         row = rows[0]
-        return {
+        out = {
             "cash_balance": float(row.get("cash_balance") or 0.0),
             "note":         row.get("note"),
             "updated_at":   row.get("updated_at"),
         }
+        if ACCOUNT_CASH_AS_OF_COL in row:
+            out[ACCOUNT_CASH_AS_OF_COL] = row[ACCOUNT_CASH_AS_OF_COL]
+        return out
     except Exception:
         return None
 
@@ -6694,15 +6737,12 @@ def load_account_cash_or_none() -> "dict | None":
     whose `cash_balance` is missing or not a finite number -- garbage is not "no row");
     {} = read fine, no cash row set yet; else {"cash_balance", "note", "updated_at"}
     exactly as `load_account_cash` (which is unchanged and still collapses all of these to
-    None). Same query. Never raises."""
+    None), with `broker_as_of` under the same rule: key absent = column absent (pre-DDL),
+    present None = SQL NULL. Same query. Never raises."""
     if not has_db():
         return None
     try:
-        rows = (
-            _client().table("account_cash")
-            .select("cash_balance,note,updated_at")
-            .eq("id", 1).limit(1).execute().data
-        )
+        rows = _load_account_cash_rows()
         if rows is None:
             return None
         if not rows:
@@ -6711,18 +6751,27 @@ def load_account_cash_or_none() -> "dict | None":
         bal = float(row.get("cash_balance"))
         if not math.isfinite(bal):
             return None
-        return {
+        out = {
             "cash_balance": bal,
             "note":         row.get("note"),
             "updated_at":   row.get("updated_at"),
         }
+        if ACCOUNT_CASH_AS_OF_COL in row:
+            out[ACCOUNT_CASH_AS_OF_COL] = row[ACCOUNT_CASH_AS_OF_COL]
+        return out
     except Exception:
         return None
 
 
-def save_account_cash(cash_balance: float, note: str | None = None) -> bool:
+def save_account_cash(cash_balance: float, note: str | None = None, *,
+                      as_of: "str | None" = None, info: "dict | None" = None) -> bool:
     """Upsert the single account-cash row (id=1). USER data → honours the
-    read-only viewer guard. Best-effort; swallows failures."""
+    read-only viewer guard. Best-effort; swallows failures.
+
+    `as_of` is the SnapTrade holdings refresh stamp (ISO-8601 UTC string) of the account
+    the figure came from, written to `broker_as_of`; None (the default, a hand entry, or
+    a non-string) writes NULL. If the column does not exist yet (DDL not applied) the
+    upsert is retried ONCE without it and `info["as_of_dropped"]` is set True."""
     if is_readonly(): return False  # read-only viewer: no-op
     if not has_db():
         return False
@@ -6736,8 +6785,20 @@ def save_account_cash(cash_balance: float, note: str | None = None) -> bool:
             "cash_balance": bal,
             "note":         (str(note) if note else None),
             "updated_at":   datetime.now(timezone.utc).isoformat(),
+            ACCOUNT_CASH_AS_OF_COL: (as_of if isinstance(as_of, str) else None),
         }
-        _client().table("account_cash").upsert(record, on_conflict="id").execute()
+        try:
+            _client().table("account_cash").upsert(record, on_conflict="id").execute()
+        except Exception as e:
+            if not (_is_missing_column_error(e)
+                    and ACCOUNT_CASH_AS_OF_COL in str(e).lower()):
+                raise
+            print("account_cash: broker_as_of not stored (column missing) — apply "
+                  "docs/sql/c5-account-cash-broker-as-of.sql")
+            record.pop(ACCOUNT_CASH_AS_OF_COL)
+            _client().table("account_cash").upsert(record, on_conflict="id").execute()
+            if info is not None:
+                info["as_of_dropped"] = True
         return True
     except Exception:
         return False

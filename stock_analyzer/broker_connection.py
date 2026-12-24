@@ -277,6 +277,16 @@ def _holdings_of(account):
     return _g(_g(_g(account, "sync_status"), "holdings"), "last_successful_sync")
 
 
+def holdings_stamp(account) -> datetime | None:
+    """The account's holdings `last_successful_sync` as a tz-aware UTC datetime (SDK
+    object or dict), else None: date-only, missing or junk. A naive value is read as
+    UTC (`parse_holdings_stamp`). Never raises."""
+    try:
+        return parse_holdings_stamp(_holdings_of(account))
+    except Exception:
+        return None
+
+
 def _unavailable_of(account):
     return _g(_g(_g(account, "sync_status"), "holdings"), "holdings_unavailable")
 
