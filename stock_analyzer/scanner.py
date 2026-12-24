@@ -1,6 +1,6 @@
 import yfinance as yf
 import pandas as pd
-from stock_analyzer import yf_watch
+from stock_analyzer import index_bar, yf_watch
 from stock_analyzer.indicators import sma, rsi as calc_rsi
 from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT, ROSTER_STALE_MAX_SESSIONS
 
@@ -335,25 +335,23 @@ def scan_sectors(
     return _with_read_attrs(out, **attrs)
 
 
-def _day_change_pct(close: pd.Series) -> float | None:
-    """Last close vs prior close, in percent. None if insufficient history."""
-    c = close.dropna()
-    if len(c) < 2:
-        return None
-    prev = float(c.iloc[-2])
-    if prev <= 0:
-        return None
-    return (float(c.iloc[-1]) / prev - 1) * 100
+class MoversSessionGap(RuntimeError):
+    """The movers scan could not read a one-session day move because Yahoo's history has a
+    session missing (IndexDayChangeSiblings): every name measured, or most of them, has two last
+    closes that are not adjacent NYSE sessions. A `RuntimeError`, so the app's cache layer
+    treats it exactly like a failed download (the lane reads "not checked", never "no movers",
+    and the short cache retries it). `str(e)` names the missing day(s) and the count."""
 
 
 def _last_bar_date(df: pd.DataFrame):
-    """Calendar date of a frame's last bar; None when it cannot be read.
+    """ET session date of a frame's last bar; None when it cannot be read.
 
     Dates only (the index may be tz-aware or naive, and different tickers may
     carry different times of day), so the stale check compares sessions, not
-    instants."""
+    instants. A tz-aware label is read in ET (`index_bar.bar_session`), so a
+    UTC-labelled bar never lands on the wrong calendar day."""
     try:
-        return pd.Timestamp(df.index[-1]).date()
+        return index_bar.bar_session(df.index[-1])
     except Exception:
         return None
 
@@ -408,7 +406,8 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
       * an empty DataFrame (no raise) = prices were read and no ticker cleared
         the gain bar (a quiet day), or the ticker list was empty;
       * RuntimeError = `yf.download` raised, returned nothing, or no requested
-        ticker has a current bar (nothing could be checked).
+        ticker has a current bar (nothing could be checked); `MoversSessionGap`
+        (a RuntimeError) = the day moves were not one session (SESSION-GAP RULE).
     A cache wrapper that lets the RuntimeError propagate never stores a
     failure; `scan_movers` below is the best-effort wrapper that swallows it.
 
@@ -417,11 +416,30 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
     quiet-day empty frame carry `DataFrame.attrs` (the `if not tickers` empty
     and the raises do not):
       * `requested` - how many tickers were asked for;
-      * `read`      - tickers with a current bar (non-empty and not stale);
+      * `read`      - tickers with a current bar (non-empty and not stale) whose
+                      last two closes are not a session gap;
       * `unread`    - requested tickers whose price slice was missing, empty or
                       raised, in request order;
       * `stale`     - tickers whose last bar is from an earlier session than the
-                      reference session, in request order.
+                      reference session, in request order;
+      * `gapped`    - tickers whose last two valid closes are not adjacent NYSE
+                      sessions, in request order (SESSION-GAP RULE);
+      * `gap_missing` - the sorted ISO dates of the sessions those names lack.
+    requested = read + len(unread) + len(stale) + len(gapped).
+
+    SESSION-GAP RULE (IndexDayChangeSiblings, owner 2026-12-23). A day move is
+    ONE NYSE session (`index_move.ticker_day_move`). When Yahoo drops a session
+    (12-22 was missing market-wide on 2026-12-23), a name's last two closes are
+    days apart and their change is a multi-day move, not today's: a two-session
+    +6% would read as a "breakout today" and a real one-day gainer after a down
+    day would be missed. A plain US symbol whose last two valid bars are not
+    adjacent sessions is never a mover candidate and is counted `gapped`, not
+    `read`. A foreign symbol keeps the two-bar read (its own calendar). When
+    `scan_coverage.movers_gap_outage` says the gaps are an outage (nothing was
+    measured, or more than `SCAN_UNREAD_OUTAGE_FRAC` of the names checked are
+    gapped) the scan RAISES `MoversSessionGap` naming the day(s), so the lane reads
+    "not checked" and never "checked, quiet day" while most of the list was not
+    measured. `scan_coverage.movers_gap_outage` owns the decision.
 
     STALE-BAR RULE (owner-approved): a name whose last bar is not from the
     latest session is never a mover candidate, so a delisted or halted name's
@@ -442,11 +460,11 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
     it. Last-bar dates come from the Close column's valid rows, so a NaN Volume
     on the last row does not make a current mover read as stale.
     """
-    from stock_analyzer import market_time
+    from stock_analyzer import index_move, market_time, scan_coverage
     if now_et is None:
         now_et = market_time.now_et()
     # Order-preserving de-dup: a repeated ticker must not repeat in stale /
-    # unread, so requested = read + unread + stale holds.
+    # unread, so requested = read + unread + stale + gapped holds.
     tickers = list(dict.fromkeys(
         str(t).upper().strip() for t in (tickers or []) if str(t).strip()))
     if not tickers:
@@ -480,7 +498,7 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
                 continue
             # Keep rows where Close is valid (not an all-column dropna): a NaN
             # Volume on the last row must not move the last-bar date back.
-            # `_day_change_pct` and `_quick_score` already dropna per column.
+            # `ticker_day_move` and `_quick_score` already drop NaN closes.
             df = df[df["Close"].notna()]
             if df.empty:
                 unread.append(ticker)
@@ -498,17 +516,35 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
              if t in frames and latest is not None
              and last_dates[t] is not None and last_dates[t] < latest]
     stale_set = set(stale)
-    read = len(frames) - len(stale)
+    checked = len(frames) - len(stale)      # names that reach the day-move check
+    today = now_et.date()
 
-    # Pass 2: movers among the tickers with a current bar.
+    # Pass 2: movers among the tickers with a current bar. The day move must be ONE
+    # session (SESSION-GAP RULE): a gapped name is no candidate and is not "read".
     results = []
+    errored: set[str] = set()
+    gapped: list[str] = []
+    gap_days: set = set()
+    measured = 0
     for ticker in tickers:
         if ticker not in frames or ticker in stale_set:
             continue
+        df = frames[ticker]
         try:
-            df = frames[ticker]
-            day_chg = _day_change_pct(df["Close"])
-            if day_chg is None or day_chg < min_day_gain_pct:
+            mv = index_move.ticker_day_move(ticker, df.index, df["Close"].values, today=today)
+        except Exception:
+            errored.add(ticker)             # an error counts unread, never read
+            continue
+        if mv["state"] == "gap":
+            gapped.append(ticker)
+            gap_days.update(mv["missing"])
+            continue
+        if mv["state"] != "ok":
+            continue
+        measured += 1
+        try:
+            day_chg = mv["pct"]
+            if day_chg < min_day_gain_pct:
                 continue
             scored = _quick_score(ticker, df)
             if not scored:
@@ -519,10 +555,21 @@ def scan_movers_checked(tickers: list[str], min_day_gain_pct: float = MOVER_MIN_
         except Exception:
             continue
 
+    unread_set = set(unread) | errored
+    unread = [t for t in tickers if t in unread_set]
+    read = checked - len(gapped) - len(errored)
+
+    if gapped and scan_coverage.movers_gap_outage(checked, measured, len(gapped)):
+        days = sorted(gap_days)
+        what = (f"Yahoo has no close for {index_move.fmt_days(days)}" if days
+                else "the last two closes are not consecutive sessions")
+        raise MoversSessionGap(f"{what} on {len(gapped)} of {checked} discovery names")
+
     if read == 0:
         raise RuntimeError("movers scan read no price frame for any ticker")
 
-    attrs = dict(requested=len(tickers), read=read, unread=unread, stale=stale)
+    attrs = dict(requested=len(tickers), read=read, unread=unread, stale=stale,
+                 gapped=gapped, gap_missing=[d.isoformat() for d in sorted(gap_days)])
 
     if not results:
         return _with_read_attrs(pd.DataFrame(), **attrs)

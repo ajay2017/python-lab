@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import pickle
 import sys
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -452,10 +453,47 @@ def test_movers_view_singular_and_only_stale_or_only_unread():
 def test_movers_view_false_keeps_the_not_checked_text():
     v = sc.movers_view(False, None)
     assert v["state"] == "not_checked" and v["discovery_screened"] is False
-    assert v["line"].startswith("⚠️ Breakout movers not checked: the price download")
-    assert "no mover could be considered for today's picks" in v["line"]
+    assert v["line"].startswith("⚠️ Breakout movers not checked: the discovery list's day moves")
+    assert "so no breakout mover is in today's picks" in v["line"]
     assert "🔄 Refresh Signals retries it at once" in v["line"]
     assert sc.movers_view(False, _cov(requested=1, read=1))["state"] == "not_checked"
+
+
+def test_movers_view_gapped_names_are_counted_and_the_day_is_named():
+    cov = _cov(requested=10, read=6, unread=["A"], stale=["B"], gapped=["C", "D"],
+               gap_missing=["2026-12-22"])
+    v = sc.movers_view(True, cov, n_movers=0, when="today")
+    assert v["state"] == "partial" and v["gapped"] == 2 and v["gapped_names"] == ["C", "D"]
+    assert (v["read"], v["unread"], v["stale"]) == (6, 1, 1)
+    assert "4 weren't read (1 behind the newest bar, 1 not returned, " \
+           "2 with no close for Tue Dec 22), no call on those" in v["line"]
+
+
+def test_movers_view_gapped_without_a_named_day_says_missing_a_session():
+    cov = _cov(requested=5, read=4, unread=[], stale=[], gapped=["C"])
+    v = sc.movers_view(True, cov, n_movers=1, when="today")
+    assert "(1 missing a session)" in v["line"] and v["gapped"] == 1
+
+
+def test_movers_view_gapped_record_must_add_up():
+    # 5 + 1 + 0 + 0 + 1 = 7 != 10: the counts contradict, so none is trusted
+    v = sc.movers_view(True, _cov(requested=10, read=5, unread=["A"], stale=[], gapped=["C"]))
+    assert v["state"] == "unrecorded"
+
+
+def test_movers_view_a_legacy_record_without_the_gapped_keys_stays_consistent():
+    v = sc.movers_view(True, _cov(requested=10, read=9, unread=["A"], stale=[]), n_movers=0)
+    assert v["state"] == "partial" and v["gapped"] == 0 and v["gapped_names"] == []
+    assert "gap" not in v["line"] and "missing a session" not in v["line"]
+    full = sc.movers_view(True, _cov(requested=4, read=4, unread=[], stale=[]))
+    assert full["state"] == "complete"
+
+
+def test_read_record_parses_gapped_and_sorts_the_missing_days():
+    rec = _cov(requested=3, read=1, unread=[], stale=[], gapped=["b", "a"],
+               gap_missing=[date(2026, 12, 22), "2026-12-21", "junk"])
+    assert rec["gapped"] == ["B", "A"] and rec["gap_missing"] == ["2026-12-21", "2026-12-22"]
+    assert sc.read_record(_movers_frame(requested=3, read=3, unread=[], stale=[]))["gapped"] is None
 
 
 def test_movers_view_none_means_the_lane_did_not_run():

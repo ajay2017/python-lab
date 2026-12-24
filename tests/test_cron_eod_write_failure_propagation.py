@@ -725,3 +725,52 @@ def test_scored_headlines_still_record_vader(monkeypatch):
     assert cr._run_eod(NOW, force=True) == 0
     # A genuinely neutral SCORED day is a real 0.0, not withheld.
     assert saved[0]["vader_compound"] == 0.0 and saved[0]["vader_score"] == 50.0
+
+
+# ── IndexDayChangeSiblings: an unread pullback check is logged, never "no pullback" ───────
+
+def _run_pullback(monkeypatch, capsys, **payload_kw):
+    sent, saved = [], []
+    _patch_defaults(monkeypatch, compute_eod=lambda **_k: _payload(**payload_kw))
+    monkeypatch.setattr(cr, "_send_email", lambda *a, **k: sent.append(a) or True)
+    monkeypatch.setattr(cr, "_dedup_state_or_log", lambda *_a, **_k: {})
+    # only the pullback dedup row counts (other lanes' state writes are not this check's)
+    monkeypatch.setattr(cr.db, "save_alert_state",
+                        lambda *a, **k: saved.append((a, k)) or True)
+    rc = cr._run_eod(NOW, force=True)
+    saved = [c for c in saved if "pullback" in c[0] or "pullback" in c[1].values()]
+    return rc, capsys.readouterr().out, sent, saved
+
+
+@pytest.mark.parametrize("cause", [
+    "Yahoo has no SPY close for Tue Dec 22, so tonight's move isn't one session",
+    "Yahoo has no SPY close for Wed Dec 23 yet",
+    "SPY's 6-month history couldn't be read",
+])
+def test_unread_pullback_check_logs_the_cause_sends_nothing_and_keeps_the_lane_green(
+        monkeypatch, capsys, cause):
+    rc, out, sent, saved = _run_pullback(
+        monkeypatch, capsys, pullback_check={"state": "unread", "cause": cause})
+    assert rc == 0 and cr._LAST_LANE_FAILURE_DETAIL is None          # failures unchanged
+    assert f"pullback check not run: {cause}; no pullback email tonight." in out
+    assert "no qualifying pullback today" not in out
+    assert "pullback=unread" in out and "pullback_sent=False" in out
+    assert sent == [] and saved == []                                # no send, no state save
+
+
+def test_a_clear_pullback_check_still_logs_no_qualifying_pullback(monkeypatch, capsys):
+    rc, out, sent, saved = _run_pullback(
+        monkeypatch, capsys, pullback_check={"state": "clear", "cause": None})
+    assert rc == 0 and "no qualifying pullback today." in out
+    assert "pullback check not run" not in out and "pullback=unread" not in out
+
+
+def test_a_run_that_priced_no_holdings_says_the_check_did_not_run(monkeypatch, capsys):
+    rc, out, _sent, _saved = _run_pullback(monkeypatch, capsys, pullback_check=None)
+    assert "pullback check not run: this run priced no holdings; no pullback email tonight." in out
+    assert "pullback=unread" not in out
+
+
+def test_an_older_payload_without_the_key_keeps_the_old_line(monkeypatch, capsys):
+    rc, out, _sent, _saved = _run_pullback(monkeypatch, capsys)          # no pullback_check key
+    assert "no qualifying pullback today." in out and "pullback check not run" not in out

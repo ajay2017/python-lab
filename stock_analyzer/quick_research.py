@@ -7,6 +7,7 @@ only: no entry-timing tier, no advice verb, no second voice beside the decision.
 """
 import pandas as pd
 
+from stock_analyzer import index_move
 from stock_analyzer.market_time import today_et
 from stock_analyzer.pillar_availability import (
     technical_clause, technical_history_short, unmeasured_pillars, verdict_basis,
@@ -68,9 +69,16 @@ def research_ticker(ticker: str, data: dict, portfolio_ctx: dict | None = None,
     df    = data["df"]
     close = df["Close"]
 
-    move_1d = float((close.iloc[-1] / close.iloc[-2]  - 1) * 100) if len(close) > 1  else 0.0
-    move_5d = float((close.iloc[-1] / close.iloc[-6]  - 1) * 100) if len(close) > 5  else 0.0
-    move_1m = float((close.iloc[-1] / close.iloc[-22] - 1) * 100) if len(close) > 21 else 0.0
+    # IndexDayChangeSiblings: a day move is ONE NYSE session. A last pair that is not adjacent
+    # sessions (Yahoo dropped one) is no "today" move; a 5-session move names the sessions it
+    # really spans; a move that can't be measured is None, never a made-up 0.0.
+    _today = today if today is not None else today_et()
+    _mv    = index_move.ticker_day_move(ticker, df.index, close.values, today=_today)
+    _s5    = index_move.session_span(ticker, df.index, close.values, 5)
+    _s1m   = index_move.session_span(ticker, df.index, close.values, 21)
+    move_1d = float(_mv["pct"]) if _mv["state"] == "ok" else None
+    move_5d = float(_s5["pct"]) if _s5 else None
+    move_1m = float(_s1m["pct"]) if _s1m else None
 
     rsi_val = None
     if "RSI" in df.columns:
@@ -172,12 +180,17 @@ def research_ticker(ticker: str, data: dict, portfolio_ctx: dict | None = None,
     # trend). A move whose history is too short to measure is left out, never shown as
     # +0.0%. The 1-day move is named against the last bar's session (ResearchTodayOnWeekend:
     # on a weekend or holiday it is the last session's move, not "today").
-    _sess = session_word(df.index[-1], today if today is not None else today_et())
+    if _mv["state"] == "ok":
+        _p1 = f"{move_1d:+.1f}% {session_word(_mv['bar_session'], _today)}"
+    elif _mv["state"] == "gap":
+        _p1 = f"1-day move not read: {_mv['cause']}"
+    else:
+        _p1 = ""
     b2_parts = [p for p in [
         f"RSI {rsi_val:.0f}" if (rsi_val is not None and not t_unmeasured) else "",
-        f"{move_1d:+.1f}% {_sess}" if len(close) > 1 else "",
-        f"{move_5d:+.1f}% over 5 sessions" if len(close) > 5 else "",
-        f"1-month {move_1m:+.1f}%" if len(close) > 21 else "",
+        _p1,
+        f"{move_5d:+.1f}% over {_s5['sessions']} sessions" if _s5 else "",
+        f"1-month {move_1m:+.1f}%" if _s1m else "",
         trend_short,
     ] if p]
     b2 = "**Price:** " + " · ".join(b2_parts)

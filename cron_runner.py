@@ -2278,8 +2278,26 @@ def _run_eod(now_et, force: bool) -> int:
     # 4. Reactive pullback email — once per qualifying down-day (row 2 dedup).
     pb = payload.get("pullback")
     sent = False
+    _pb_unread = False
     if not pb:
-        _log("no qualifying pullback today.")
+        # IndexDayChangeSiblings: "clear" and "couldn't read" are different logs. An unread
+        # check (SPY unreadable, a session missing, tonight's bar not there yet) is never
+        # "no qualifying pullback"; the lane stays green (a blip must not red the lane).
+        if "pullback_check" not in payload:             # an older payload shape
+            _log("no qualifying pullback today.")
+        else:
+            _pb_chk = payload.get("pullback_check")
+            if _pb_chk is None:
+                _log("pullback check not run: this run priced no holdings; "
+                     "no pullback email tonight.")
+            elif isinstance(_pb_chk, dict) and _pb_chk.get("state") == "unread":
+                _pb_cause = _pb_chk.get("cause")
+                if not _pb_cause:
+                    _pb_cause = "the S&P 500's last two closes couldn't be read"
+                _log(f"pullback check not run: {_pb_cause}; no pullback email tonight.")
+                _pb_unread = True
+            else:
+                _log("no qualifying pullback today.")
     else:
         _log(f"pullback: S&P {pb.get('index_pct')}% · book~{pb.get('book_implied_pct')}% "
              f"({pb.get('severity')}).")
@@ -2486,6 +2504,7 @@ def _run_eod(now_et, force: bool) -> int:
             _commit_repair_fingerprint(_repair_pending, now_et)
 
     _log(f"eod done · snapshot={bool(rows)} · sentiment={bool(_snap_sentiment_rows)} · pullback_sent={sent}"
+         + (" · pullback=unread" if _pb_unread else "")
          + (f" · FAILURES={len(failures)}" if failures else ""))
     return 1 if failures else 0
 

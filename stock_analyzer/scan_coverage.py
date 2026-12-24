@@ -22,13 +22,19 @@ expected names minus ranked names is the list, the attrs only add the reason.
 The record fields (`read_record`), each None when the frame didn't record it:
     requested          int   - tickers asked for
     requested_tickers  list  - the de-duplicated request list, in order (sector scan only)
-    read               int   - tickers with a current bar (movers scan only)
+    read               int   - tickers with a current bar AND a one-session day move (movers
+                               scan only; a name whose last two closes aren't adjacent
+                               sessions is `gapped`, not read)
     unread             list  - requested tickers whose price slice was missing / empty
     unscored           list  - read, but under 30 bars so no score (sector scan only)
     stale              list  - [{"ticker", "last_bar"}] (last_bar an ISO date or None); the
                                sector scan's names more than `ROSTER_STALE_MAX_SESSIONS`
                                sessions behind (with a date), the movers scan's names one
                                session behind (a plain ticker list: last_bar None)
+    gapped             list  - movers scan only: tickers whose last two valid closes are not
+                               adjacent NYSE sessions (a Yahoo hole), in request order
+                               (IndexDayChangeSiblings)
+    gap_missing        list  - the ISO dates of the sessions the gapped names lack, sorted
     download_failed    bool  - `yf.download` itself raised
 """
 from __future__ import annotations
@@ -41,7 +47,7 @@ import numpy as np
 import pandas as pd
 
 from stock_analyzer import trend_hold
-from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT
+from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT, SCAN_UNREAD_OUTAGE_FRAC
 
 # Cache plumbing, NOT policy (Q3, owner 2026-12-20; the `_SCAN_REHYDRATE_TTL_S` precedent):
 # a movers read that covers at least this percent of the names asked for is cached the long
@@ -61,9 +67,9 @@ _REASON_NOT_IN_SCAN_GROW = ("not in this scan (added to the sector list after it
 _REASON_STALE_NO_DATE = "no recent price bar"
 
 _NOT_CHECKED_TEXT = (
-    "⚠️ Breakout movers not checked: the price download for the discovery list "
-    "failed, so no mover could be considered for today's picks. The Brief's next "
-    "refresh retries it (🔄 Refresh Signals retries it at once)."
+    "⚠️ Breakout movers not checked: the discovery list's day moves couldn't be read, "
+    "so no breakout mover is in today's picks. The Brief's next refresh retries it "
+    "(🔄 Refresh Signals retries it at once)."
 )
 
 _UNRECORDED_TEXT = (
@@ -74,7 +80,7 @@ SURFACE_SCANNER = "scanner"
 SURFACE_GROW = "grow"
 
 _RECORD_KEYS = ("requested", "requested_tickers", "read", "unread", "unscored", "stale",
-                "download_failed")
+                "gapped", "gap_missing", "download_failed")
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -164,6 +170,17 @@ def _stale_list(values) -> "list[dict] | None":
         return None
 
 
+def _iso_list(values) -> "list[str] | None":
+    """A sorted, de-duplicated list of ISO dates from a collection of dates / ISO strings; None
+    when `values` isn't a collection (not recorded)."""
+    try:
+        if values is None or isinstance(values, (str, bytes, dict)):
+            return None
+        return sorted({d for d in (_iso(v) for v in list(values)) if d is not None})
+    except Exception:
+        return None
+
+
 def _frame_tickers(df) -> "list[str]":
     """The tickers a scan frame ranked (its "Ticker" column); [] for anything else."""
     try:
@@ -207,6 +224,8 @@ def read_record(df) -> "dict | None":
             "unread": _tickers(attrs.get("unread")),
             "unscored": _tickers(attrs.get("unscored")),
             "stale": _stale_list(attrs.get("stale")),
+            "gapped": _tickers(attrs.get("gapped")),
+            "gap_missing": _iso_list(attrs.get("gap_missing")),
             "download_failed": (bool(attrs.get("download_failed"))
                                 if isinstance(attrs.get("download_failed"), (bool, np.bool_))
                                 else False),
@@ -403,11 +422,13 @@ def movers_view(movers_checked, coverage, *, n_movers: "int | None" = None,
     bar: no line) / "partial" (names weren't read: counts, "no call on those").
 
     Returns {"state", "line", "discovery_screened", "discovery_n", "requested", "read",
-    "unread", "stale", "unread_names", "stale_names"}. `discovery_screened` is True only when
-    at least one discovery name was actually read. Never raises."""
+    "unread", "stale", "gapped", "unread_names", "stale_names", "gapped_names"}.
+    `discovery_screened` is True only when at least one discovery name was actually read.
+    `gapped` (IndexDayChangeSiblings): names whose last two closes aren't adjacent sessions;
+    a record that predates the field counts 0. Never raises."""
     out = {"state": "not_run", "line": None, "discovery_screened": False,
            "discovery_n": 0, "requested": None, "read": None, "unread": 0, "stale": 0,
-           "unread_names": [], "stale_names": []}
+           "gapped": 0, "unread_names": [], "stale_names": [], "gapped_names": []}
     try:
         if movers_checked is False:
             out.update(state="not_checked", line=_esc(_NOT_CHECKED_TEXT))
@@ -422,16 +443,18 @@ def movers_view(movers_checked, coverage, *, n_movers: "int | None" = None,
             return out
         unread_names = list(_none_is_empty(rec.get("unread")))
         stale_names = [s["ticker"] for s in _none_is_empty(rec.get("stale"))]
+        gapped_names = list(_none_is_empty(rec.get("gapped")))     # legacy record: none
         y = req - rd
-        if req != rd + len(unread_names) + len(stale_names):
-            # An inconsistent record (requested != read + unread + stale): the counts would
-            # contradict each other, so none of it is trusted.
+        if req != rd + len(unread_names) + len(stale_names) + len(gapped_names):
+            # An inconsistent record (requested != read + unread + stale + gapped): the
+            # counts would contradict each other, so none of it is trusted.
             out.update(state="unrecorded", line=_esc(_UNRECORDED_TEXT))
             return out
         out.update(requested=req, read=rd, unread=len(unread_names), stale=len(stale_names),
-                   unread_names=unread_names, stale_names=stale_names,
+                   gapped=len(gapped_names), unread_names=unread_names,
+                   stale_names=stale_names, gapped_names=gapped_names,
                    discovery_screened=rd > 0, discovery_n=rd)
-        if y == 0 and not unread_names and not stale_names:
+        if y == 0 and not unread_names and not stale_names and not gapped_names:
             out["state"] = "complete"
             return out
         out["state"] = "partial"
@@ -451,6 +474,8 @@ def movers_view(movers_checked, coverage, *, n_movers: "int | None" = None,
             detail.append(f"{len(stale_names)} behind the newest bar")
         if unread_names:
             detail.append(f"{len(unread_names)} not returned")
+        if gapped_names:
+            detail.append(_gapped_detail(len(gapped_names), rec.get("gap_missing")))
         det = f" ({', '.join(detail)})" if detail else ""
         out["line"] = _esc(
             f"Breakout movers: {head}; {y} {_plural(y, 'was', 'were')}n't read{det}, "
@@ -460,7 +485,47 @@ def movers_view(movers_checked, coverage, *, n_movers: "int | None" = None,
     except Exception:
         return {"state": "not_run", "line": None, "discovery_screened": False,
                 "discovery_n": 0, "requested": None, "read": None, "unread": 0, "stale": 0,
-                "unread_names": [], "stale_names": []}
+                "gapped": 0, "unread_names": [], "stale_names": [], "gapped_names": []}
+
+
+def _gapped_detail(n: int, gap_missing) -> str:
+    """"3 with no close for Tue Dec 22" (the days the gapped names lack, when the record names
+    them), else "3 missing a session". Never raises."""
+    try:
+        days = [date.fromisoformat(d) for d in _none_is_empty(gap_missing)]
+        if days:
+            from stock_analyzer import index_move
+            return f"{n} with no close for {index_move.fmt_days(sorted(days))}"
+    except Exception:
+        pass
+    return f"{n} missing a session"
+
+
+def movers_gap_outage(checked, measured, gapped) -> bool:
+    """True when the movers scan must read "not checked" because of session gaps
+    (IndexDayChangeSiblings, owner Q1 + adversarial pass 2026-12-23).
+
+    `checked`: the names that reached the day-move check (a frame that isn't stale);
+    `measured`: those whose day move read as one session (qualifying or not); `gapped`: those
+    whose last two closes aren't adjacent sessions. Outage = at least one gapped name AND
+    (nothing was measured, OR the gapped share of `checked` is MORE than
+    `SCAN_UNREAD_OUTAGE_FRAC`, the cron scan's outage line). The first leg stops a hole day with
+    a short or foreign name in the batch reading "checked, quiet day"; the second stops a
+    partial backfill (the index is back, most stocks still gapped) doing the same. No gapped
+    name is never an outage here. A value that can't be read fails closed (True when there is,
+    or may be, a gapped name). Never raises."""
+    try:
+        g = _count(gapped)
+        if g is None:
+            return True
+        if g == 0:
+            return False
+        c, m = _count(checked), _count(measured)
+        if c is None or m is None or c <= 0 or m == 0:
+            return True
+        return g > SCAN_UNREAD_OUTAGE_FRAC * c
+    except Exception:
+        return True
 
 
 def movers_cache_long(attrs) -> bool:

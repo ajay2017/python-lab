@@ -14,13 +14,18 @@ bars are adjacent sessions" an explicit, positive, fail-closed test.
   ``missing``; it only NAMES the gap for wording. It deliberately does not use
   ``history_holes.missing_sessions`` to decide: that returns () on an error, which would read
   as "no gap" (fails open).
+* ``ticker_day_move`` / ``session_span`` / ``nyse_calendar_applies`` (IndexDayChangeSiblings,
+  owner 2026-12-23, Q1-Q7 as recommended): the same one-session test for a single name, for the
+  three sibling readers (the movers scan, 🏠 Research a ticker's Price line, the EOD SPY
+  pullback). A plain US symbol is held to NYSE adjacency; a foreign symbol keeps the two-bar
+  read (its own calendar), so a Korean holiday never reads as a missing NYSE close.
 * ``IndexMoveGap`` is a ``ProviderUnavailable`` carrying the cause, so the orchestrator's
   failover control flow and all six consumers' ``except Exception`` stay unchanged.
 * ``trend_cause`` names the one trend failure we can prove: the S&P 500 has no close ON the
   as-of session.
 
 Pure: no clock (the caller passes ``expected`` and ``today``), no streamlit, no db, no network.
-Nothing is compared against a constants.py value: "a day move is one session" is a definition,
+Nothing is compared against a policy value: "a day move is one session" is a definition,
 not a policy value. ``data`` is looked up at CALL time (``_previous_trading_day`` /
 ``_is_trading_day``): ``data`` imports the providers and the provider imports this module
 lazily, so a module-level import of ``data`` here would be a cycle risk.
@@ -136,6 +141,106 @@ def one_session_move(index, closes, expected=None, today=None) -> dict:
     return _fail(bars, _name_gap(bars, expected, today))
 
 
+# ── a single name's day move (IndexDayChangeSiblings) ───────────────────────
+
+def nyse_calendar_applies(ticker) -> bool:
+    """True for a plain US symbol (``[A-Z]{1,5}`` with an optional ``-XX`` class suffix), the
+    one shape NYSE adjacency is a fact for. A foreign listing (``SHOP.TO``, ``000660.KS``) or
+    a crypto pair (``BTC-USD``) trades on its own calendar, so it keeps the two-bar read.
+    ``.fullmatch`` on the upper-cased symbol, with the ONE regex ``protective_coverage``
+    owns (looked up at call time: that module imports ``data``). Never raises."""
+    try:
+        if not isinstance(ticker, str):
+            return False
+        from stock_analyzer.protective_coverage import _US_SYMBOL
+        return _US_SYMBOL.fullmatch(ticker.strip().upper()) is not None
+    except Exception:
+        return False
+
+
+def _finite_closes(closes) -> list:
+    """The finite, positive closes in order (dates ignored); raises on a shape it can't read."""
+    out = []
+    for c in closes:
+        try:
+            v = float(c)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(v) and v > 0:
+            out.append(v)
+    return out
+
+
+def _ticker_move(state, *, pct=None, price=None, prev=None, bar_session=None,
+                 prev_session=None, missing=(), cause=None, checked=False) -> dict:
+    return {"state": state, "pct": pct, "price": price, "prev": prev,
+            "bar_session": bar_session, "prev_session": prev_session,
+            "missing": tuple(missing), "cause": cause, "calendar_checked": checked}
+
+
+def ticker_day_move(ticker, index, closes, today=None) -> dict:
+    """One ticker's day move, the named-session way. ``{"state", "pct", "price", "prev",
+    "bar_session", "prev_session", "missing", "cause", "calendar_checked"}``.
+
+    ``state``: ``ok`` (a measured move), ``gap`` (two or more closes that are NOT adjacent
+    NYSE sessions, or an undated series: no move is claimed; ``cause`` names the missing
+    session when it can, else says the last two closes aren't consecutive sessions), or
+    ``short`` (fewer than two usable closes). A plain US symbol is read through
+    ``one_session_move`` (``calendar_checked`` True); any other symbol keeps the last two
+    finite closes with no NYSE claim (``calendar_checked`` False). Never raises."""
+    name = str(ticker)
+    try:
+        finite = _finite_closes(closes)
+    except Exception:
+        return _ticker_move("short")
+    if len(finite) < 2:
+        return _ticker_move("short")
+    try:
+        bars = _valid_bars(index, closes)
+    except Exception:
+        bars = []
+    if not nyse_calendar_applies(ticker):
+        if len(bars) >= 2:
+            (p_day, p_px), (l_day, l_px) = bars[-2], bars[-1]
+        else:
+            p_day, l_day, p_px, l_px = None, None, finite[-2], finite[-1]
+        return _ticker_move("ok", pct=(l_px / p_px - 1) * 100, price=l_px, prev=p_px,
+                            bar_session=l_day, prev_session=p_day, checked=False)
+    mv = one_session_move(index, closes, None, today)
+    if mv["ok"]:
+        return _ticker_move("ok", pct=(mv["price"] / mv["prev"] - 1) * 100,
+                            price=mv["price"], prev=mv["prev"], bar_session=mv["bar_session"],
+                            prev_session=mv["prev_session"], checked=True)
+    missing = mv["missing"]
+    cause = (cause_text({name: missing}) if missing else None) \
+        or f"{name}'s last two closes aren't consecutive sessions"
+    return _ticker_move("gap", bar_session=mv["bar_session"], prev_session=mv["prev_session"],
+                        missing=missing, cause=cause, checked=True)
+
+
+def session_span(ticker, index, closes, back) -> "dict | None":
+    """The move across the last ``back`` valid bars, with the TRUE session count it spans.
+
+    ``{"pct", "sessions", "start_session", "bar_session"}`` or None (fewer than ``back + 1``
+    valid dated bars, or any error). Valid bars only (NaN / non-positive rows are not bars). A
+    plain US symbol's ``sessions`` is the NYSE sessions in (start, last] (a dropped session
+    makes 5 bars span 6); any other symbol's is ``back``. Never raises."""
+    try:
+        bars = _valid_bars(index, closes)
+        if len(bars) < back + 1 or back < 1:
+            return None
+        (s_day, s_px), (l_day, l_px) = bars[-(back + 1)], bars[-1]
+        if nyse_calendar_applies(ticker):
+            from stock_analyzer import data as _data
+            sessions = _data.trading_sessions_between(s_day, l_day)
+        else:
+            sessions = back
+        return {"pct": (l_px / s_px - 1) * 100, "sessions": sessions,
+                "start_session": s_day, "bar_session": l_day}
+    except Exception:
+        return None
+
+
 # ── wording + the typed exception ────────────────────────────────────────────
 
 def _fmt_days(days) -> str:
@@ -144,6 +249,9 @@ def _fmt_days(days) -> str:
     if len(names) == 1:
         return names[0]
     return ", ".join(names[:-1]) + " or " + names[-1]
+
+
+fmt_days = _fmt_days        # the public name the sibling readers use
 
 
 def cause_text(missing_by_short) -> "str | None":

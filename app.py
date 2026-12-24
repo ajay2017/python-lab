@@ -14288,9 +14288,9 @@ if page == "🏠 Home":
             # condition as this branch), so the disclosure lives in it.
             if st.session_state.get("_movers_checked") is False:
                 st.caption(
-                    "⚠️ Breakout movers not checked: the price download for the discovery list "
-                    "failed, so no mover could be considered for today's picks. The Brief's next "
-                    "refresh retries it (🔄 Refresh Signals retries it at once)."
+                    "⚠️ Breakout movers not checked: the discovery list's "
+                    "day moves couldn't be read, so no breakout mover is in today's picks. "
+                    "The Brief's next refresh retries it (🔄 Refresh Signals retries it at once)."
                 )
 
             # ── Reach-funnel Sankey — the SAME real numbers drawn to scale ──

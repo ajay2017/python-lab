@@ -38,6 +38,7 @@ from stock_analyzer import risk_off_pace as _risk_off_pace
 from stock_analyzer import risk_off_session as _risk_off_session
 from stock_analyzer import sold_today as _sold_today_mod
 from stock_analyzer import protective_coverage
+from stock_analyzer import index_move   # IndexDayChangeSiblings: the EOD pullback is a ONE-session move
 from stock_analyzer import behind_close_guard as _behind_close_guard   # PremarketBehindPrevCloseGuard
 from stock_analyzer import protective_resend as _protective_resend
 from stock_analyzer import regime_read
@@ -2781,44 +2782,77 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
             "save_error": save_error, "written": 0 if save_failed else len(rows)}
 
 
-def _assess_pullback(spy_6mo, fragility, threshold: float) -> dict | None:
-    """Reactive drawdown read: did the broad market ACTUALLY fall ≥ `threshold`
-    (a negative %) on the latest session? Returns the exposure framing or None.
+def pullback_read(spy_6mo, fragility, threshold: float, today: date | None = None) -> dict:
+    """Reactive drawdown read with an honest "couldn't read" state (IndexDayChangeSiblings).
+
+    Did the broad market ACTUALLY fall ≥ `threshold` (a negative %) over the latest ONE
+    session? Returns {"state": "fired" | "clear" | "unread", "pullback": <exposure framing>
+    | None, "cause": <why unread> | None}.
+
+    A day move is ONE NYSE session, so the pair must be adjacent sessions
+    (`index_move.ticker_day_move`): when Yahoo drops a session, a two-session fall can't
+    fire the "closed X% today" email and a real -3% day can't hide behind an up day. And,
+    when `today` is given, the last bar must be the session this EOD run expects
+    (`protective_coverage.expected_session(today, lane="eod")`, the same detector as the
+    price coverage), so a lagging or missing tonight's bar can't re-label yesterday's move as
+    today's and re-send it. `today=None` skips that second leg. Unread = SPY unreadable, the
+    pair isn't one session, or tonight's bar isn't there yet: never "clear", never fired.
 
     This observes reality (the index IS down), the most reliable leg of the
-    pullback-awareness frame — distinct from the pre-market REGIME risk-off. The
+    pullback-awareness frame, distinct from the pre-market REGIME risk-off. The
     book-implied move reuses the fragility ×-market multiplier so the displayed
-    numbers tie out with the Home fragility gauge."""
+    numbers tie out with the Home fragility gauge. Never raises."""
+    def _unread(cause: str) -> dict:
+        return {"state": "unread", "pullback": None, "cause": cause}
+
     try:
         if spy_6mo is None or getattr(spy_6mo, "empty", True) or "Close" not in spy_6mo.columns:
-            return None
-        c = spy_6mo["Close"].dropna()
-        if len(c) < 2:
-            return None
-        prev = float(c.iloc[-2])
-        if prev <= 0:
-            return None
-        idx_pct = (float(c.iloc[-1]) / prev - 1.0) * 100.0
+            return _unread("SPY's 6-month history couldn't be read")
+        mv = index_move.ticker_day_move("SPY", spy_6mo.index, spy_6mo["Close"].values, today=today)
+        if mv["state"] == "short":
+            return _unread("SPY's 6-month history couldn't be read")
+        if mv["state"] == "gap":
+            cause = mv["cause"]
+            if mv["missing"]:
+                cause += ", so tonight's move isn't one session"
+            return _unread(cause)
+        if today is not None:
+            expected = protective_coverage.expected_session(today, lane="eod")
+            bar = mv["bar_session"]
+            if expected is not None and bar is not None and bar < expected:
+                return _unread(f"Yahoo has no SPY close for {index_move.fmt_days([expected])} yet")
+            if expected is not None and bar is not None and bar > expected:
+                return _unread(f"SPY's last close is dated {index_move.fmt_days([bar])}, "
+                               f"not the {index_move.fmt_days([expected])} session this run reads")
+        idx_pct = float(mv["pct"])
     except Exception:
-        return None
+        return _unread("SPY's 6-month history couldn't be read")
     if idx_pct > threshold:        # threshold is negative; fire only on a deep-enough drop
-        return None
+        return {"state": "clear", "pullback": None, "cause": None}
     frag = fragility or {}
     mult = frag.get("mult")
     book_implied = round(mult * idx_pct, 1) if mult else None   # mult>0, idx_pct<0 → negative
-    return {
+    return {"state": "fired", "cause": None, "pullback": {
         "index_pct": round(idx_pct, 1),
         "book_implied_pct": book_implied,
         "severity": frag.get("severity"),
         "mult": mult,
         "exposed": frag.get("exposed") or [],
-    }
+    }}
+
+
+def _assess_pullback(spy_6mo, fragility, threshold: float) -> dict | None:
+    """The fired exposure framing or None (a clear day AND an unread check are both None
+    here; `pullback_read` tells them apart). Kept as the one-session-adjacency-only wrapper
+    (no expected-session leg: no `today`)."""
+    return pullback_read(spy_6mo, fragility, threshold)["pullback"]
 
 
 def compute_eod(today: date | None = None, pullback_threshold: float = PULLBACK_ALERT_INDEX_PCT) -> dict:
     """End-of-day job inputs: today's snapshot rows (for the Today's-P&L baseline)
     + a reactive pullback read. Returns {"snapshot_rows": [...], "pullback": {...}|None,
-    "gross_book": float|None, "built_at": <ET iso>, "errors": [...], plus held_data /
+    "pullback_check": {"state": "fired"|"clear"|"unread", "cause": str|None}|None (None = no
+    book was read, so no check ran), "gross_book": float|None, "built_at": <ET iso>, "errors": [...], plus held_data /
     port_df / port_risk / held_tickers}. Never raises. `gross_book` is the book's true
     market value (raw shares x close, summed over `book_positions`; falls back to
     port_df Market Value only when the book can't be built); `snapshot_rows` keeps
@@ -2853,7 +2887,8 @@ def compute_eod(today: date | None = None, pullback_threshold: float = PULLBACK_
     ctx = _build_context(today)
     built_at = datetime.now(_ET).isoformat()
     if not ctx.get("ok"):
-        return {"snapshot_rows": [], "pullback": None, "built_at": built_at,
+        return {"snapshot_rows": [], "pullback": None, "pullback_check": None,
+                "built_at": built_at,
                 "errors": ctx.get("errors", []), "reason": ctx.get("reason"),
                 "journal_max_trade_id": journal_max_trade_id,
                 # an all-cash account is a real, empty book (gross 0); any
@@ -2934,8 +2969,12 @@ def compute_eod(today: date | None = None, pullback_threshold: float = PULLBACK_
         except Exception:
             gross_book = None
 
-    pullback = _assess_pullback(ctx["spy_6mo"], ctx["fragility"], pullback_threshold)
+    pb_read = pullback_read(ctx["spy_6mo"], ctx["fragility"], pullback_threshold, today=today)
+    pullback = pb_read["pullback"]
     return {"snapshot_rows": snapshot_rows, "pullback": pullback,
+            # IndexDayChangeSiblings: tells "clear" from "couldn't read" (the cron logs the
+            # latter; None here = this run read no book, so no check ran)
+            "pullback_check": {"state": pb_read["state"], "cause": pb_read["cause"]},
             "gross_book": gross_book,
             "journal_max_trade_id": journal_max_trade_id,
             "book_positions": book_positions,

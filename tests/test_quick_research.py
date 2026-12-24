@@ -90,10 +90,16 @@ def test_one_day_move_after_a_holiday_names_the_last_session():
     assert "today" not in line and "on Thu" in line
 
 
-def test_a_bar_with_no_date_says_the_last_session():
-    # the legacy fixtures carry a RangeIndex: no date to name, never "today"
-    line = _price_line(qr.research_ticker("XYZ", _base_data([100, 101, 102]), today=SUNDAY))
-    assert "in the last session" in line and "today" not in line
+def test_a_bar_with_no_date_names_no_session_and_claims_no_move():
+    # a RangeIndex carries no date: the pair can't be shown to be one session, so the 1-day move
+    # is not read (never "today", never "in the last session" with a made-up number)
+    data = _base_data([100, 101, 102])
+    data["df"] = pd.DataFrame({"Close": [100, 101, 102]})
+    result = qr.research_ticker("XYZ", data, today=SUNDAY)
+    line = _price_line(result)
+    assert "1-day move not read: XYZ's last two closes aren't consecutive sessions" in line
+    assert "today" not in line and "over 5 sessions" not in line
+    assert result["move_1d"] is None and result["move_5d"] is None
 
 
 def test_rsi_is_left_out_when_there_is_none():
@@ -223,7 +229,10 @@ def test_quick_research_source_carries_no_threshold_import_and_no_advice_phrase(
 # ─── research_ticker — fundamentals-gated bullet 1 + score/signal withheld ───
 
 def _base_data(close_values, rsi=None, fundamentals_available=True, val_available=True):
-    df = pd.DataFrame({"Close": close_values})
+    # NYSE-ish weekday bars ending Fri 2026-12-18 (IndexDayChangeSiblings: a RangeIndex no
+    # longer reads as a one-session move; the undated case has its own test below)
+    df = pd.DataFrame({"Close": close_values},
+                      index=pd.bdate_range(end=FRIDAY_BAR, periods=len(close_values)))
     if rsi is not None:
         df["RSI"] = rsi
     return {
@@ -345,28 +354,28 @@ def test_research_ticker_exactly_2_rows_gives_move1d_but_not_move5d():
     data = _base_data([100.0, 110.0])
     result = qr.research_ticker("XYZ", data)
     assert result["move_1d"] == pytest.approx(10.0)
-    assert result["move_5d"] == 0.0
+    assert result["move_5d"] is None                 # not measured, never a made-up 0.0
 
 
-def test_research_ticker_1_row_gives_zero_move1d():
+def test_research_ticker_1_row_gives_no_move1d():
     data = _base_data([100.0])
     result = qr.research_ticker("XYZ", data)
-    assert result["move_1d"] == 0.0
+    assert result["move_1d"] is None                 # not measured, never a made-up 0.0
 
 
 def test_research_ticker_6_rows_gives_real_move5d_not_move1m():
     closes = [100.0, 101, 102, 103, 104, 110.0]
     data = _base_data(closes)
     result = qr.research_ticker("XYZ", data)
-    assert result["move_5d"] != 0.0
-    assert result["move_1m"] == 0.0
+    assert result["move_5d"] == pytest.approx(10.0)
+    assert result["move_1m"] is None
 
 
 def test_research_ticker_22_rows_gives_real_move1m():
     closes = [100.0 + i for i in range(22)]
     data = _base_data(closes)
     result = qr.research_ticker("XYZ", data)
-    assert result["move_1m"] != 0.0
+    assert result["move_1m"] == pytest.approx(21.0)
 
 
 # ─── research_ticker — trend_short bucket mapping ────────────────────────────
@@ -513,3 +522,55 @@ def test_research_ticker_headlines_truncated_to_3():
     data = _base_data([100, 101, 102])
     result = qr.research_ticker("XYZ", data)
     assert len(result["headlines"]) == 3
+
+
+# ─── IndexDayChangeSiblings: the Price line states a ONE-session move or says it isn't read ──
+
+def _hole_df(closes_n=30, drop=("2026-12-22",), last="2026-12-23"):
+    idx = pd.bdate_range(end=last, periods=closes_n + len(drop))
+    idx = idx[~idx.isin([pd.Timestamp(d) for d in drop])]
+    return pd.DataFrame({"Close": [100.0 + i for i in range(len(idx))]}, index=idx)
+
+
+def test_a_session_gap_says_the_1_day_move_is_not_read_and_names_the_day():
+    data = _base_data([100.0] * 3)
+    data["df"] = _hole_df()
+    result = qr.research_ticker("OKTA", data, today=datetime.date(2026, 12, 23))
+    line = _price_line(result)
+    assert "1-day move not read: Yahoo has no OKTA close for Tue Dec 22" in line
+    assert "% today" not in line and result["move_1d"] is None
+    assert "over 6 sessions" in line and "1-month +" in line         # the other facts stay
+
+
+def test_two_missing_sessions_are_both_named():
+    data = _base_data([100.0] * 3)
+    data["df"] = _hole_df(drop=("2026-12-21", "2026-12-22"))
+    line = _price_line(qr.research_ticker("OKTA", data, today=datetime.date(2026, 12, 23)))
+    assert "Yahoo has no OKTA close for Mon Dec 21 or Tue Dec 22" in line
+
+
+def test_a_nan_last_row_is_not_a_bar():
+    data = _base_data([100.0] * 3)
+    df = _dated([100.0, 101.0, 102.0, float("nan")], last="2026-12-23")
+    data["df"] = df
+    line = _price_line(qr.research_ticker("XYZ", data, today=datetime.date(2026, 12, 23)))
+    assert "nan" not in line.lower()
+    # the valid bars are Mon 12-21 .. Tue 12-22 -> Wed 12-23 is a NaN row: 12-22 is the last bar
+    assert "on Tue" in line and "% today" not in line
+
+
+def test_a_foreign_symbol_keeps_the_two_bar_read():
+    # a Korean name trades on the NYSE holiday 12-25: no NYSE adjacency claim, no false gap
+    data = _base_data([100.0] * 3)
+    data["df"] = pd.DataFrame({"Close": [100.0, 103.0]},
+                              index=pd.DatetimeIndex(["2026-12-24", "2026-12-25"]))
+    line = _price_line(qr.research_ticker("000660.KS", data, today=datetime.date(2026, 12, 25)))
+    assert "+3.0%" in line and "not read" not in line
+
+
+def test_a_clean_five_session_move_still_says_five():
+    closes = [100.0 + i for i in range(10)]
+    data = _base_data(closes)
+    result = qr.research_ticker("XYZ", data, today=SUNDAY)
+    assert "over 5 sessions" in _price_line(result)
+    assert result["move_5d"] == pytest.approx((closes[-1] / closes[-6] - 1) * 100)

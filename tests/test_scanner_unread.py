@@ -225,7 +225,8 @@ def test_movers_quiet_day_empty_frame_carries_all_attrs(monkeypatch):
     monkeypatch.setattr(scanner, "yf", _FakeYF(_batch(["AAA", "BBB"])))
     out = scanner.scan_movers_checked(["AAA", "BBB", "CCC"], now_et=_FRI_CLOSE)
     assert out.empty
-    assert out.attrs == {"requested": 3, "read": 2, "unread": ["CCC"], "stale": []}
+    assert out.attrs == {"requested": 3, "read": 2, "unread": ["CCC"], "stale": [],
+                         "gapped": [], "gap_missing": []}
 
 
 def test_movers_every_ticker_stale_but_the_newest_reads_one_without_raising(monkeypatch):
@@ -257,7 +258,8 @@ def test_movers_gainer_frame_attrs_and_pickle_round_trip(monkeypatch):
     monkeypatch.setattr(scanner, "yf", _FakeYF(raw))
     out = scanner.scan_movers_checked(["AAA", "BBB", "CCC", "DDD"], now_et=_FRI_CLOSE)
     assert list(out["Ticker"]) == ["AAA"]
-    assert out.attrs == {"requested": 4, "read": 3, "unread": ["DDD"], "stale": []}
+    assert out.attrs == {"requested": 4, "read": 3, "unread": ["DDD"], "stale": [],
+                         "gapped": [], "gap_missing": []}
     back = pickle.loads(pickle.dumps(out))
     assert back.attrs == out.attrs
 

@@ -175,9 +175,9 @@ def test_grow_today_discloses_a_failed_movers_scan():
     strings = {n.value for n in ast.walk(_TREE)
                if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     assert (
-        "⚠️ Breakout movers not checked: the price download for the discovery list "
-        "failed, so no mover could be considered for today's picks. The Brief's next "
-        "refresh retries it (🔄 Refresh Signals retries it at once)."
+        "⚠️ Breakout movers not checked: the discovery list's day moves couldn't be read, "
+        "so no breakout mover is in today's picks. The Brief's next refresh retries it "
+        "(🔄 Refresh Signals retries it at once)."
     ) in strings
     tests = [ast.unparse(n.test) for n in ast.walk(_TREE) if isinstance(n, ast.If)]
     assert any(_KEY in t and "is False" in t for t in tests)

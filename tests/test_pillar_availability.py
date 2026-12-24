@@ -486,7 +486,7 @@ def test_quick_research_price_line_drops_rsi_when_technical_unmeasured():
 
 def test_quick_research_real_moves_are_kept_when_technical_unmeasured():
     closes = [100, 101, 102, 103, 104, 140]    # a +40% 5-session move is a real fact
-    df = pd.DataFrame({"Close": closes})
+    df = pd.DataFrame({"Close": closes}, index=pd.bdate_range(end="2026-12-18", periods=6))
     ok = qr.research_ticker("AAA", _qr_data(df=df, current_price=140, t_available=True))
     bad = qr.research_ticker("AAA", _qr_data(df=df, current_price=140, t_available=False, t_bars=6))
     for r in (ok, bad):

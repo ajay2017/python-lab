@@ -128,8 +128,13 @@ def test_vix_level_returns_last_close():
 
 # ── _assess_pullback ────────────────────────────────────────────────────
 
-def _spy(closes):
-    return pd.DataFrame({"Close": closes})
+def _spy(closes, end=None):
+    """SPY bars on consecutive NYSE-ish weekdays ending `end` (default: the module's TODAY, a
+    Monday, so the last pair is Fri -> Mon, adjacent sessions). IndexDayChangeSiblings: a
+    RangeIndex carries no session, so it no longer reads as a one-session move."""
+    return pd.DataFrame({"Close": closes},
+                        index=pd.bdate_range(end=end if end is not None else TODAY,
+                                             periods=len(closes)))
 
 
 def test_assess_pullback_none_when_spy_is_none():
@@ -1615,3 +1620,109 @@ def test_compute_eod_mixed_nan_market_value_skips_the_nan_row():
     with patch("stock_analyzer.headless_alert_engine._build_context", return_value=ctx):
         result = hae.compute_eod(TODAY)
     assert result["gross_book"] == 2000.0
+
+
+# ── IndexDayChangeSiblings: the EOD pullback is a ONE-session move on tonight's bar ────────
+
+def _spy_days(days, closes, tz="America/New_York"):
+    idx = pd.DatetimeIndex([pd.Timestamp(d) for d in days])
+    return pd.DataFrame({"Close": closes}, index=idx.tz_localize(tz) if tz else idx)
+
+
+_FRAG = {"mult": 1.5, "severity": "high", "exposed": ["OKTA"]}
+
+
+@pytest.mark.parametrize("days, today, state", [
+    # H: Tue 12-22, tonight's bar present -> reads
+    (["2026-12-21", "2026-12-22"], date(2026, 12, 22), "fired"),
+    # H+2 Thu 12-24 08:00 run: the last bar is still 12-23 -> tonight's bar isn't there
+    (["2026-12-18", "2026-12-21", "2026-12-23"], date(2026, 12, 24), "unread"),
+    # H+2 with the 12-24 bar: pair 12-23 -> 12-24 is one session -> reads
+    (["2026-12-23", "2026-12-24"], date(2026, 12, 24), "fired"),
+    # Sunday 12-20 forced run: expected session is Fri 12-18
+    (["2026-12-17", "2026-12-18"], date(2026, 12, 20), "fired"),
+    # Fri 12-25 holiday run: expected session is Thu 12-24 (half day)
+    (["2026-12-23", "2026-12-24"], date(2026, 12, 25), "fired"),
+    # Fri 2027-01-15 -> Tue 2027-01-19 (MLK Monday, no bar) is one session
+    (["2027-01-15", "2027-01-19"], date(2027, 1, 19), "fired"),
+    # DST: Fri 2027-03-12 -> Mon 2027-03-15 and Fri 2027-11-05 -> Mon 2027-11-08, ET-midnight bars
+    (["2027-03-12", "2027-03-15"], date(2027, 3, 15), "fired"),
+    (["2027-11-05", "2027-11-08"], date(2027, 11, 8), "fired"),
+])
+def test_pullback_read_time_context_matrix(days, today, state):
+    r = hae.pullback_read(_spy_days(days, [100.0, 95.0] if len(days) == 2 else [100.0, 100.0, 95.0]),
+                          _FRAG, -3.0, today=today)
+    assert r["state"] == state
+    assert (r["pullback"] is not None) is (state == "fired")
+    assert (r["cause"] is not None) is (state == "unread")
+
+
+def test_pullback_read_dst_bars_stamped_in_utc_are_read_in_et():
+    # 04:00Z / 05:00Z are ET midnight on either side of the DST change; 00:00Z labels are the
+    # evening before in ET and must not read as a one-session pair
+    et = _spy_days(["2027-03-12", "2027-03-15"], [100.0, 95.0]).tz_convert("UTC")
+    assert hae.pullback_read(et, _FRAG, -3.0, today=date(2027, 3, 15))["state"] == "fired"
+    utc_mid = _spy_days(["2026-12-18", "2026-12-21"], [100.0, 95.0], tz="UTC")
+    assert hae.pullback_read(utc_mid, _FRAG, -3.0, today=date(2026, 12, 21))["state"] == "unread"
+
+
+def test_pullback_read_flap_unread_then_read_then_unread():
+    hole = _spy_days(["2026-12-18", "2026-12-21", "2026-12-23"], [100.0, 100.0, 95.0])
+    full = _spy_days(["2026-12-21", "2026-12-22", "2026-12-23"], [100.0, 100.0, 95.0])
+    t = date(2026, 12, 23)
+    assert [hae.pullback_read(x, _FRAG, -3.0, today=t)["state"] for x in (hole, full, hole)] \
+        == ["unread", "fired", "unread"]
+
+
+def test_pullback_read_wording_of_the_three_causes():
+    t = date(2026, 12, 23)
+    gap = hae.pullback_read(_spy_days(["2026-12-18", "2026-12-21", "2026-12-23"],
+                                      [100.0, 100.0, 95.0]), _FRAG, -3.0, today=t)
+    assert gap["cause"] == "Yahoo has no SPY close for Tue Dec 22, so tonight's move isn't one session"
+    lag = hae.pullback_read(_spy_days(["2026-12-21", "2026-12-22"], [100.0, 95.0]),
+                            _FRAG, -3.0, today=t)
+    assert lag["cause"] == "Yahoo has no SPY close for Wed Dec 23 yet"
+    assert hae.pullback_read(None, _FRAG, -3.0, today=t)["cause"] == \
+        "SPY's 6-month history couldn't be read"
+
+
+def test_pullback_read_without_today_skips_the_lag_leg_only():
+    lagging = _spy_days(["2026-12-21", "2026-12-22"], [100.0, 95.0])
+    assert hae.pullback_read(lagging, _FRAG, -3.0)["state"] == "fired"
+    holed = _spy_days(["2026-12-18", "2026-12-21", "2026-12-23"], [100.0, 100.0, 95.0])
+    assert hae.pullback_read(holed, _FRAG, -3.0)["state"] == "unread"      # adjacency still on
+
+
+def test_pullback_read_clear_and_fired_carry_the_framing():
+    spy = _spy_days(["2026-12-22", "2026-12-23"], [100.0, 99.0])
+    assert hae.pullback_read(spy, _FRAG, -3.0, today=date(2026, 12, 23)) == \
+        {"state": "clear", "pullback": None, "cause": None}
+    fired = hae.pullback_read(_spy_days(["2026-12-22", "2026-12-23"], [100.0, 95.0]),
+                              _FRAG, -3.0, today=date(2026, 12, 23))["pullback"]
+    assert fired["index_pct"] == -5.0 and fired["book_implied_pct"] == -7.5
+
+
+def test_compute_eod_reports_the_pullback_check_state():
+    def _ctx(spy):
+        return {"ok": True, "errors": [],
+                "port_df": pd.DataFrame([{"Ticker": "AAPL", "Price": 200.0, "Shares": 10}]),
+                "held_data": {}, "fragility": {"mult": 1.2, "severity": "elevated", "exposed": []},
+                "spy_6mo": spy}
+    today = date(2026, 12, 23)
+    for spy, state in ((_spy_days(["2026-12-22", "2026-12-23"], [100.0, 95.0]), "fired"),
+                       (_spy_days(["2026-12-22", "2026-12-23"], [100.0, 100.5]), "clear"),
+                       (_spy_days(["2026-12-18", "2026-12-21", "2026-12-23"],
+                                  [100.0, 100.0, 95.0]), "unread"),
+                       (None, "unread")):
+        with patch("stock_analyzer.headless_alert_engine._build_context", return_value=_ctx(spy)):
+            res = hae.compute_eod(today, pullback_threshold=-3.0)
+        assert res["pullback_check"]["state"] == state
+        assert (res["pullback"] is not None) is (state == "fired")
+        assert (res["pullback_check"]["cause"] is not None) is (state == "unread")
+
+
+def test_compute_eod_early_return_carries_a_none_pullback_check():
+    with patch("stock_analyzer.headless_alert_engine._build_context",
+               return_value={"ok": False, "errors": ["no holdings"]}):
+        res = hae.compute_eod(TODAY)
+    assert "pullback_check" in res and res["pullback_check"] is None

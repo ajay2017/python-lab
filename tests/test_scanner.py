@@ -1,8 +1,9 @@
 """Tests for stock_analyzer/scanner.py — the sector/momentum scanner
 (`_quick_score` composite scoring) and the day-gainer discovery net
-(`_day_change_pct`, `scan_movers`). Previously zero test coverage despite
+(`index_move.ticker_day_move`, which replaced `_day_change_pct`, and `scan_movers`).
+Previously zero test coverage despite
 `_quick_score` being real, user-facing decision logic (Score/Signal/Trend
-feed the 🔍 Scanner page). `_quick_score` and `_day_change_pct` are pure and
+feed the 🔍 Scanner page). `_quick_score` and `ticker_day_move` are pure and
 directly testable with a synthetic `pd.DataFrame({"Close": [...], "Volume":
 [...]})` + `DatetimeIndex` — no mocking needed. `scan_sectors`/`scan_movers`
 cross a real I/O boundary (`yf.download`), mocked below by replacing the
@@ -27,12 +28,14 @@ import pandas as pd
 import pytest
 import pytz
 
-from stock_analyzer import scanner
+from stock_analyzer import index_move, scanner
 
 # Fixed clock for scan_movers_checked (MoversTestsRealClock, batch 2 C2a): Fri
 # 2026-12-18 16:30 ET. The fixtures' bars are all from 2024, so every name shares
 # one last-bar date and none is stale at any clock; the injected clock just keeps
-# these tests off the wall clock.
+# these tests off the wall clock. (IndexDayChangeSiblings: the fixtures' bars are NYSE-ish
+# weekdays ending Fri 2026-12-18, so a movers day move is an adjacent-session pair; a
+# calendar-day freq ends on a Sunday and would read as a gap.)
 _FIXED_NOW_ET = pytz.timezone("America/New_York").localize(
     datetime(2026, 12, 18, 16, 30))
 
@@ -42,7 +45,7 @@ pytestmark = pytest.mark.fast
 # ─── builders ───────────────────────────────────────────────────────────────
 
 def _mkdf(closes, volumes=None):
-    idx = pd.date_range("2020-01-01", periods=len(closes), freq="D")
+    idx = pd.bdate_range(end="2026-12-18", periods=len(closes))
     if volumes is None:
         volumes = [1_000_000.0] * len(closes)
     return pd.DataFrame({"Close": closes, "Volume": volumes}, index=idx)
@@ -330,33 +333,42 @@ def test_quick_score_volume_ratio_computed_when_20_or_more_valid_rows():
     assert result["Vol Ratio"] != 1.0
 
 
-# ─── _day_change_pct ──────────────────────────────────────────────────────────
+# ─── index_move.ticker_day_move (replaced _day_change_pct) ───────────────────
 
-def test_day_change_pct_zero_rows_returns_none():
-    assert scanner._day_change_pct(pd.Series([], dtype=float)) is None
-
-
-def test_day_change_pct_one_row_returns_none():
-    assert scanner._day_change_pct(pd.Series([100.0])) is None
+_ADJ = pd.DatetimeIndex(["2026-12-17", "2026-12-18"])        # Thu -> Fri: adjacent sessions
 
 
-def test_day_change_pct_non_positive_prior_close_returns_none():
-    assert scanner._day_change_pct(pd.Series([-5.0, 10.0])) is None
-    assert scanner._day_change_pct(pd.Series([0.0, 10.0])) is None
+def test_ticker_day_move_zero_rows_is_short_with_no_pct():
+    mv = index_move.ticker_day_move("AAA", pd.DatetimeIndex([]), [])
+    assert mv["state"] == "short" and mv["pct"] is None
 
 
-def test_day_change_pct_normal_calculation():
-    assert scanner._day_change_pct(pd.Series([100.0, 110.0])) == pytest.approx(10.0)
+def test_ticker_day_move_one_row_is_short():
+    mv = index_move.ticker_day_move("AAA", pd.DatetimeIndex(["2026-12-18"]), [100.0])
+    assert mv["state"] == "short" and mv["pct"] is None
 
 
-def test_day_change_pct_negative_change():
-    assert scanner._day_change_pct(pd.Series([100.0, 90.0])) == pytest.approx(-10.0)
+def test_ticker_day_move_non_positive_prior_close_is_not_a_bar():
+    # a non-positive close is no bar, so one usable close is left: no move is claimed
+    for closes in ([-5.0, 10.0], [0.0, 10.0]):
+        mv = index_move.ticker_day_move("AAA", _ADJ, closes)
+        assert mv["state"] == "short" and mv["pct"] is None
+
+
+def test_ticker_day_move_normal_calculation():
+    mv = index_move.ticker_day_move("AAA", _ADJ, [100.0, 110.0])
+    assert mv["state"] == "ok" and mv["pct"] == pytest.approx(10.0)
+
+
+def test_ticker_day_move_negative_change():
+    mv = index_move.ticker_day_move("AAA", _ADJ, [100.0, 90.0])
+    assert mv["state"] == "ok" and mv["pct"] == pytest.approx(-10.0)
 
 
 # ─── scan_sectors — ticker dedup/tagging (mocked yf.download) ──────────────
 
 def _fake_multi_download(tickers, n=35, base=100.0):
-    idx = pd.date_range("2024-01-01", periods=n, freq="D")
+    idx = pd.bdate_range(end="2026-12-18", periods=n)
     data = {}
     for t in tickers:
         data[("Close", t)] = [base + i * 0.1 for i in range(n)]
@@ -523,6 +535,7 @@ def test_scan_movers_checked_quiet_day_returns_empty_without_raising(monkeypatch
     result = scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
     assert isinstance(result, pd.DataFrame)
     assert result.empty
+    assert result.attrs["gapped"] == [] and result.attrs["read"] == 2   # read, not gapped
 
 
 def test_scan_movers_checked_returns_the_gainer(monkeypatch):
@@ -532,6 +545,7 @@ def test_scan_movers_checked_returns_the_gainer(monkeypatch):
     result = scanner.scan_movers_checked(["AAA", "BBB"], now_et=_FIXED_NOW_ET)
     assert list(result["Ticker"]) == ["AAA"]
     assert result.loc[0, "Day Change %"] == pytest.approx(10.0)
+    assert result.attrs["gapped"] == []                                 # hollow-pass guard
 
 
 def test_scan_movers_checked_empty_ticker_list_is_empty_no_network_call(monkeypatch):
@@ -733,6 +747,7 @@ def test_scan_movers_checked_single_ticker_multiindex_is_parsed(monkeypatch):
     result = scanner.scan_movers_checked(["AAA"], now_et=_FIXED_NOW_ET)
     assert list(result["Ticker"]) == ["AAA"]
     assert result.loc[0, "Day Change %"] == pytest.approx(10.0)
+    assert result.attrs["gapped"] == []                                 # hollow-pass guard
 
 
 def test_scan_movers_checked_single_ticker_flat_columns_still_parsed(monkeypatch):
@@ -742,3 +757,168 @@ def test_scan_movers_checked_single_ticker_flat_columns_still_parsed(monkeypatch
     monkeypatch.setattr(scanner, "yf", _FakeYF(flat))
     result = scanner.scan_movers_checked(["AAA"], now_et=_FIXED_NOW_ET)
     assert list(result["Ticker"]) == ["AAA"]
+    assert result.attrs["gapped"] == []                                 # hollow-pass guard
+
+
+# ─── IndexDayChangeSiblings: the movers scan holds a day move to ONE session ───
+# Yahoo dropped Tue 2026-12-22 market-wide; on Wed 12-23 every daily frame read
+# ... 12-18, 12-21, 12-23. Time-context matrix: the hole day, the day before it, the two
+# mornings after it (before and after the open), a flap, a weekend and a holiday visit,
+# ET-midnight bars across a DST change, and UTC-midnight labels.
+
+from zoneinfo import ZoneInfo as _ZI  # noqa: E402
+
+_ET = _ZI("America/New_York")
+_HOLE = pd.Timestamp("2026-12-22")
+
+
+def _at(y, m, d, hh=11, mm=0):
+    return datetime(y, m, d, hh, mm, tzinfo=_ET)
+
+
+def _bd(end, n=70, drop=(), tz=None):
+    idx = pd.bdate_range(end=end, periods=n)
+    idx = idx[~idx.isin([pd.Timestamp(x) for x in drop])]
+    return idx.tz_localize(tz) if tz else idx
+
+
+def _multi(tickers, idx, gain=None, nan_on=None):
+    """A (Price, Ticker) download on `idx`; `gain` {t: pct} sets the last close vs the previous
+    VALID close; `nan_on` {t: [labels]} blanks those rows for that name (a per-name hole)."""
+    data = {}
+    for t in tickers:
+        data[("Close", t)] = [100.0 + i * 0.05 for i in range(len(idx))]
+        data[("Volume", t)] = [1_000_000.0] * len(idx)
+    df = pd.DataFrame(data, index=idx)
+    for t, rows in (nan_on or {}).items():
+        for r in rows:
+            df.loc[r, ("Close", t)] = float("nan")
+    for t, pct in (gain or {}).items():
+        col = df[("Close", t)].dropna()
+        df.loc[col.index[-1], ("Close", t)] = col.iloc[-2] * (1 + pct / 100)
+    return df
+
+
+def _scan(monkeypatch, tickers, df, now):
+    monkeypatch.setattr(scanner, "yf", _FakeYF(df))
+    return scanner.scan_movers_checked(tickers, now_et=now)
+
+
+def _identity(a):
+    return a["requested"] == a["read"] + len(a["unread"]) + len(a["stale"]) + len(a["gapped"])
+
+
+def test_movers_the_day_of_the_hole_reads_normally(monkeypatch):
+    # H: Tue 12-22 11:00, the 12-22 bar is present -> adjacent pairs, nothing gapped
+    names = ["AAA", "BBB"]
+    out = _scan(monkeypatch, names, _multi(names, _bd("2026-12-22"), gain={"AAA": 7.0}),
+                _at(2026, 12, 22))
+    assert list(out["Ticker"]) == ["AAA"] and out.attrs["gapped"] == []
+    assert _identity(out.attrs)
+
+
+def test_movers_the_morning_after_before_the_open_is_still_not_checked(monkeypatch):
+    # H+2 Thu 12-24 08:00: no 12-24 bar yet, the last pair is 12-21 -> 12-23 (hole 12-22)
+    names = ["AAA", "BBB", "CCC"]
+    monkeypatch.setattr(scanner, "yf", _FakeYF(_multi(names, _bd("2026-12-23", drop=[_HOLE]))))
+    with pytest.raises(scanner.MoversSessionGap) as ei:
+        scanner.scan_movers_checked(names, now_et=_at(2026, 12, 24, 8, 0))
+    assert "Tue Dec 22" in str(ei.value) and "3 of 3" in str(ei.value)
+
+
+def test_movers_after_the_open_a_new_bar_makes_the_pair_adjacent_again(monkeypatch):
+    # H+2 10:00: the 12-24 bar exists; the pair is 12-23 -> 12-24 (adjacent)
+    names = ["AAA", "BBB"]
+    out = _scan(monkeypatch, names,
+                _multi(names, _bd("2026-12-24", drop=[_HOLE]), gain={"AAA": 6.0}),
+                _at(2026, 12, 24, 10, 0))
+    assert list(out["Ticker"]) == ["AAA"] and out.attrs["gapped"] == []
+
+
+def test_movers_a_flap_reads_then_gaps_then_reads_again(monkeypatch):
+    names = ["AAA", "BBB"]
+    clean = _multi(names, _bd("2026-12-23"), gain={"AAA": 7.0})
+    holed = _multi(names, _bd("2026-12-23", drop=[_HOLE]), gain={"AAA": 7.0})
+    now = _at(2026, 12, 23)
+    assert list(_scan(monkeypatch, names, clean, now)["Ticker"]) == ["AAA"]
+    monkeypatch.setattr(scanner, "yf", _FakeYF(holed))
+    with pytest.raises(scanner.MoversSessionGap):
+        scanner.scan_movers_checked(names, now_et=now)
+    assert list(_scan(monkeypatch, names, clean, now)["Ticker"]) == ["AAA"]
+
+
+def test_movers_partial_gap_a_two_session_jump_is_no_mover_but_an_adjacent_one_is(monkeypatch):
+    names = ["AAA", "BBB", "CCC", "DDD", "EEE"]
+    idx = _bd("2026-12-23")
+    df = _multi(names, idx, gain={"AAA": 8.0, "BBB": 6.0, "CCC": 5.0}, nan_on={"AAA": [_HOLE]})
+    out = _scan(monkeypatch, names, df, _at(2026, 12, 23))
+    assert sorted(out["Ticker"]) == ["BBB", "CCC"]             # exactly +5.0% qualifies
+    assert out.attrs["gapped"] == ["AAA"] and out.attrs["gap_missing"] == ["2026-12-22"]
+    assert out.attrs["read"] == 4 and _identity(out.attrs)
+
+
+def test_movers_stale_beats_gapped(monkeypatch):
+    names = ["AAA", "BBB", "CCC", "DDD"]
+    idx = _bd("2026-12-23")
+    df = _multi(names, idx)
+    for r in idx[-3:]:
+        df.loc[r, ("Close", "AAA")] = float("nan")             # AAA stopped trading: stale
+    df.loc[_HOLE, ("Close", "BBB")] = float("nan")             # BBB lost 12-22: gapped
+    out = _scan(monkeypatch, names, df, _at(2026, 12, 23))
+    assert out.attrs["stale"] == ["AAA"] and out.attrs["gapped"] == ["BBB"]
+    assert _identity(out.attrs)
+
+
+def test_movers_a_weekend_and_a_holiday_visit_read_the_last_session_pair(monkeypatch):
+    names = ["AAA", "BBB"]
+    # Sun 12-20: bars end Fri 12-18 (Thu -> Fri adjacent)
+    out = _scan(monkeypatch, names, _multi(names, _bd("2026-12-18"), gain={"AAA": 7.0}),
+                _at(2026, 12, 20, 10, 0))
+    assert list(out["Ticker"]) == ["AAA"] and out.attrs["gapped"] == []
+    # Fri 12-25 (holiday): bars end Thu 12-24 (a half day; Wed -> Thu adjacent)
+    out = _scan(monkeypatch, names, _multi(names, _bd("2026-12-24"), gain={"AAA": 7.0}),
+                _at(2026, 12, 25, 10, 0))
+    assert list(out["Ticker"]) == ["AAA"] and out.attrs["gapped"] == []
+
+
+def test_movers_a_pair_across_a_real_holiday_is_adjacent(monkeypatch):
+    # Fri 2027-01-15 -> Tue 2027-01-19 (Mon 01-18 is MLK day, no bar): one session apart
+    names = ["AAA", "BBB"]
+    idx = _bd("2027-01-19", drop=["2027-01-18"])
+    out = _scan(monkeypatch, names, _multi(names, idx, gain={"AAA": 7.0}), _at(2027, 1, 19))
+    assert list(out["Ticker"]) == ["AAA"] and out.attrs["gapped"] == []
+
+
+@pytest.mark.parametrize("end", ["2027-03-15", "2027-11-08"])     # Fri -> Mon across a DST change
+def test_movers_et_midnight_bars_across_a_dst_change_are_adjacent(monkeypatch, end):
+    names = ["AAA", "BBB"]
+    idx = _bd(end, tz="America/New_York")
+    for label_idx in (idx, idx.tz_convert("UTC")):              # ET midnight, and 04:00Z / 05:00Z
+        out = _scan(monkeypatch, names, _multi(names, label_idx, gain={"AAA": 7.0}),
+                    datetime.fromisoformat(end).replace(hour=11, tzinfo=_ET))
+        assert list(out["Ticker"]) == ["AAA"] and out.attrs["gapped"] == []
+
+
+def test_movers_utc_midnight_labels_fail_closed(monkeypatch):
+    # a Monday labelled 00:00Z is Sunday in ET: no pair reads as one session
+    names = ["AAA", "BBB"]
+    idx = _bd("2026-12-21", tz="UTC")
+    monkeypatch.setattr(scanner, "yf", _FakeYF(_multi(names, idx, gain={"AAA": 9.0})))
+    with pytest.raises(scanner.MoversSessionGap):
+        scanner.scan_movers_checked(names, now_et=_at(2026, 12, 21))
+
+
+def test_movers_an_error_in_the_day_move_counts_unread_never_read(monkeypatch):
+    names = ["AAA", "BBB", "CCC"]
+    real = index_move.ticker_day_move
+
+    def _boom(ticker, *a, **k):
+        if ticker == "BBB":
+            raise ValueError("boom")
+        return real(ticker, *a, **k)
+
+    monkeypatch.setattr(index_move, "ticker_day_move", _boom)
+    out = _scan(monkeypatch, names, _multi(names, _bd("2026-12-18"), gain={"AAA": 7.0}),
+                _at(2026, 12, 18, 16, 30))
+    assert list(out["Ticker"]) == ["AAA"] and out.attrs["unread"] == ["BBB"]
+    assert out.attrs["read"] == 2 and out.attrs["gapped"] == [] and _identity(out.attrs)
