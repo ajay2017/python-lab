@@ -20511,13 +20511,13 @@ elif page == "🧾 Summary":
             # PERSISTED as "deploying"/"holding" in the weekly stability
             # ledger instead of "unavailable". Same two-part gate as the
             # already-shipped Defect #1 fix.
-            _pth_reduce_verified = (
-                _coord_cache_state("_reduce_calls") == "ready"
-                and not st.session_state.get("_daily_brief_offline", False)
-            )
-            _pth_reduce_calls = (
-                st.session_state.get("_reduce_calls") if _pth_reduce_verified else None
-            )
+            # A6 C8b: the standing view is shown only on a CURRENT book whose Act Today view was
+            # read (`thesis_view`; CURRENT implies the Brief is online and the cache fresh); off
+            # it the whole view is withheld, and `_pth_reduce_calls` is None.
+            _pth_tv = stale_withhold.thesis_view(_sm_read,
+                (_get_or_offline(st.session_state, "_reduce_calls")
+                 if _coord_cache_state("_reduce_calls") == "ready" else None))
+            _pth_reduce_calls = _pth_tv["reduce_calls"]
             _pth_this_week = _pth.compose_thesis(
                 _pth_bundle, _pth_acct_gate, _pth_reduce_calls,
                 engine_trust=_pth_engine_trust, today=_pth_today,
@@ -20536,14 +20536,25 @@ elif page == "🧾 Summary":
             if (_pth_this_week is not None and not _pth_already_written_this_week
                     and home_currency.thesis_write_allowed(_pth_memo_state, _pth_reduce_fresh)
                     and isinstance(_sm_book, dict)
-                    and _sm_book.get("state") == stale_withhold.CURRENT):
+                    and _sm_book.get("state") == stale_withhold.CURRENT
+                    and _pth_tv["show"]):
+                # A6 C8b: never persist a standing view this screen withholds.
                 db.save_portfolio_thesis(_pth_this_week)
-            elif _pth_this_week is not None and not _pth_already_written_this_week:
+            elif (_pth_tv["show"] and _pth_this_week is not None
+                    and not _pth_already_written_this_week):
                 st.caption("This visit didn't save this week's portfolio record (🏠 Home's "
                            "Brief predates your holdings change or isn't from today); a visit "
                            "after Home re-checks will.")
 
-            if _pth_this_week is not None:
+            if not _pth_tv["show"]:
+                # A6 C8b: off a read CURRENT book the whole standing view is withheld (its claims
+                # come from Home's pre-trade bundle); this box also replaces the slot's placeholder.
+                with _sm_thesis_slot.container(border=True):
+                    st.markdown("**📋 Portfolio Thesis**")
+                    st.info(_pth_tv["line"])
+                    if _pth_tv["refresh"]:
+                        _render_stale_refresh("summary_thesis")
+            elif _pth_this_week is not None:
                 _pth_history = db.load_portfolio_thesis(PORTFOLIO_THESIS_BASELINE_LOOKBACK_DAYS)
                 _pth_prior_row = next(
                     (r for r in _pth_history
@@ -20760,6 +20771,16 @@ elif page == "🧾 Summary":
                                     "Last week's record has no readable version, so action "
                                     "posture isn't graded."
                                 )
+        else:
+            # A6 C8b: no 🏠 Home Brief this session (the book reads UNREAD): state the
+            # withheld line instead of leaving the slot's "composing…" placeholder.
+            _pth_tv0 = stale_withhold.thesis_view(_sm_read, None)
+            if not _pth_tv0["show"]:
+                with _sm_thesis_slot.container(border=True):
+                    st.markdown("**📋 Portfolio Thesis**")
+                    st.info(_pth_tv0["line"])
+                    if _pth_tv0["refresh"]:
+                        _render_stale_refresh("summary_thesis")
     except Exception:
         pass
 
@@ -23239,6 +23260,7 @@ elif page == "🔗 Risk Analysis":
                 _pri   = _rec["priority"]
                 _rtype = _rec["type"]
                 _tier  = _PRIORITY_TIER[_pri]
+                _ra_sec = None  # A6 C8b: set only by a sector Hard Cap card, never carried to the next card
 
                 # ── Steady cards — compact, collapsed ────────────────────────
                 if _tier == STEADY:
@@ -23292,29 +23314,33 @@ elif page == "🔗 Risk Analysis":
                     # are not in the trim order), as Home's card does. Text decided in
                     # concentration_recs.build; plain text, st.caption is not an HTML sink.
                     if _rtype == "sector_concentration":
-                        # B1 C6 (RaSectorCapCoverParity): what today's Act Today call already
-                        # sells of this sector, the line Home's card shows for the same
-                        # decision (pure, `sector_cap_cover.risk_analysis_line`; the raw rec
-                        # carries the Brief flag's fields). Cover None = Home not built /
-                        # stale: the "unverified" text says so instead of staying silent.
-                        try:
-                            _ra_sc = sector_cap_cover.risk_analysis_line(
-                                _rec, _verified_act_today_sell_cover())
-                            if _ra_sc["state"] in ("unverified", "line"):
-                                st.caption(_ra_sc["text"])
-                        except Exception as _ra_sc_err:
-                            import logging as _ra_sc_logging
-                            _ra_sc_logging.getLogger(__name__).warning(
-                                "Risk Analysis sector cap Act Today cross-check failed: %s",
-                                _ra_sc_err, exc_info=True)
-                        _ra_tu_note = _rec.get("trim_unscored_note")
-                        if isinstance(_ra_tu_note, str) and _ra_tu_note:
-                            st.caption(_ra_tu_note)
-                        # R7 C3 (SectorTrimUnpriced): a holding that couldn't be priced makes
-                        # this card's weights incomplete; words only, the size is unchanged.
-                        _ra_su_note = sector_unpriced.sell_card_note(_rec.get("sector"), _ra_unpriced)
-                        if isinstance(_ra_su_note, str) and _ra_su_note:
-                            st.caption(_ra_su_note)
+                        # A6 C8b: the card's own trim size is Home's pre-trade cache, so off a
+                        # read CURRENT book it is withheld whole (`stale_withhold.risk_sector_card`,
+                        # over the page's one Act Today read): the lines below and the right
+                        # column's size give way to "No <sector> trim decision: ...".
+                        _ra_sec = stale_withhold.risk_sector_card(_ra_read, _rec.get("sector"))
+                        if not _ra_sec["withheld"]:
+                            # B1 C6 (RaSectorCapCoverParity): what today's Act Today call already
+                            # sells of this sector, the line Home's card shows for the same
+                            # decision (pure, `sector_cap_cover.risk_analysis_line`; the raw rec
+                            # carries the Brief flag's fields). The cover is the read view's.
+                            try:
+                                _ra_sc = sector_cap_cover.risk_analysis_line(_rec, _ra_sec["cover"])
+                                if _ra_sc["state"] in ("unverified", "line"):
+                                    st.caption(_ra_sc["text"])
+                            except Exception as _ra_sc_err:
+                                import logging as _ra_sc_logging
+                                _ra_sc_logging.getLogger(__name__).warning(
+                                    "Risk Analysis sector cap Act Today cross-check failed: %s",
+                                    _ra_sc_err, exc_info=True)
+                            _ra_tu_note = _rec.get("trim_unscored_note")
+                            if isinstance(_ra_tu_note, str) and _ra_tu_note:
+                                st.caption(_ra_tu_note)
+                            # R7 C3 (SectorTrimUnpriced): a holding that couldn't be priced makes
+                            # this card's weights incomplete; words only, the size is unchanged.
+                            _ra_su_note = sector_unpriced.sell_card_note(_rec.get("sector"), _ra_unpriced)
+                            if isinstance(_ra_su_note, str) and _ra_su_note:
+                                st.caption(_ra_su_note)
 
                     # A4 C1: the beta card's strings (a beta card with no decision read, which
                     # the page's one read doesn't produce, still gets the "couldn't run" text).
@@ -23424,6 +23450,21 @@ elif page == "🔗 Risk Analysis":
                             if _rsd["refresh"] and not _ra_refresh_drawn:
                                 _ra_refresh_drawn = True
                                 _render_stale_refresh("ra_sn_unread")
+                        elif _rtype == "sector_concentration" and _ra_sec is not None and _ra_sec["withheld"]:
+                            # A6 C8b: the sector card's trim size is pre-trade here, so it states
+                            # the decision's absence (`risk_sector_card`), never a size or outcome.
+                            st.markdown(
+                                f"<div style='padding:10px 14px;background:#0d2137;border-radius:6px;"
+                                f"border-left:4px solid #4a9eff;margin-bottom:10px'>"
+                                f"<span style='font-size:0.72em;color:#4a9eff;font-weight:700;"
+                                f"letter-spacing:0.09em;text-transform:uppercase'>Today's decision</span><br>"
+                                f"<span style='color:#eee;font-size:0.9em;white-space:pre-line'>"
+                                f"{_safe_html(_ra_sec['text'])}</span></div>",
+                                unsafe_allow_html=True,
+                            )
+                            if _ra_sec["refresh"] and not _ra_refresh_drawn:
+                                _ra_refresh_drawn = True
+                                _render_stale_refresh("ra_sec_unread")
                         else:
                             st.markdown(
                                 f"<div style='padding:10px 14px;background:#0d2137;border-radius:6px;"
@@ -55339,6 +55380,8 @@ elif page == "🎯 My Edge":
     # Publish Investor Mirror alignment to session_state (no page reads it since
     # Option B C2 removed 📈 Analysis's cross-surface banner; the keys stay registered
     # in coord_freshness under producer `my_edge`).
+    # A6 C8b: the one verified Act Today read behind the Orphan Conviction publish and card.
+    _me_sw_read = _verified_act_today_read()
     _mi_pub_port = st.session_state.get("_port_df_enriched")
     if _mi_pub_port is not None and not _mi_pub_port.empty:
         from stock_analyzer import investor_mirror as _im_pub
@@ -55360,19 +55403,19 @@ elif page == "🎯 My Edge":
             # exists to prevent. Publish None (this cache's existing
             # "unavailable" sentinel, per the branches below) instead of a
             # list that was never actually cross-checked.
-            # _coord_cache_state alone is NOT enough: the Daily Brief crash
-            # path deliberately fail-opens _reduce_calls to {} (app.py ~5572)
-            # rather than None, with the real "did this run" signal living in
-            # _daily_brief_offline -- so "ready" alone would still read a
-            # crashed Brief as verified-empty. Reviewer-caught (Opus, FIX-FIRST).
-            _mi_reduce_verified = (
-                _coord_cache_state("_reduce_calls") == "ready"
-                and not st.session_state.get("_daily_brief_offline", False)
-            )
-            if _mi_reduce_verified:
+            # A6 C8b: `stale_withhold.orphan_add` decides whether the calls are
+            # trustworthy: calls only on a CURRENT book whose Act Today view was read
+            # (that implies the Brief is online and the cache fresh), else None --
+            # the crashed Brief's fail-open `{}`, an offline cache, a changed or
+            # unread book all publish None, never a list that was not cross-checked.
+            _mi_oa_pub = stale_withhold.orphan_add(
+                _me_sw_read,
+                (_get_or_offline(st.session_state, "_reduce_calls")
+                 if _coord_cache_state("_reduce_calls") == "ready" else None))
+            if _mi_oa_pub["calls"] is not None:
                 _mi_pub_orphans_ok, _ = suppress_orphans_under_reduce_call(
                     _mi_pub_align["orphan_convictions"],
-                    st.session_state.get("_reduce_calls"),
+                    _mi_oa_pub["calls"],
                 )
                 st.session_state["_mirror_orphans"] = _mi_pub_orphans_ok
             else:
@@ -57070,20 +57113,23 @@ elif page == "🎯 My Edge":
                 # here when _reduce_calls is offline would suppress nothing
                 # (an empty dict matches no ticker) while the copy below still
                 # claimed the exclusion ran — reintroducing the exact BKNG
-                # contradiction. _mi_reduce_verified gates that claim below;
-                # suppress_orphans_under_reduce_call is itself None-safe.
-                # _coord_cache_state alone is NOT enough: a crashed Daily Brief
-                # fail-opens _reduce_calls to {} (app.py ~5572), never None, so
-                # "ready" alone would misread a crashed Brief as verified-empty
-                # -- the real "did this run" signal is _daily_brief_offline.
-                _mi_reduce_verified = (
-                    _coord_cache_state("_reduce_calls") == "ready"
-                    and not st.session_state.get("_daily_brief_offline", False)
-                )
-                _mi_orphans, _mi_orphans_suppressed = suppress_orphans_under_reduce_call(
-                    _mi_align["orphan_convictions"],
-                    st.session_state.get("_reduce_calls"),
-                )
+                # contradiction.
+                # A6 C8b: `stale_withhold.orphan_add` decides whether the calls are
+                # trustworthy (CURRENT book, Act Today view read, cache ready; that
+                # also covers a crashed Brief's fail-open `{}`). Off it `calls` is
+                # None: NO names are listed (None would make every orphan look
+                # actionable), and the card states the "No add decision" line.
+                _mi_oa = stale_withhold.orphan_add(
+                    _me_sw_read,
+                    (_get_or_offline(st.session_state, "_reduce_calls")
+                     if _coord_cache_state("_reduce_calls") == "ready" else None))
+                if _mi_oa["calls"] is not None:
+                    _mi_orphans, _mi_orphans_suppressed = suppress_orphans_under_reduce_call(
+                        _mi_align["orphan_convictions"],
+                        _mi_oa["calls"],
+                    )
+                else:
+                    _mi_orphans, _mi_orphans_suppressed = [], []
                 _mi_overexp  = _mi_align["accidental_overexposures"]
                 _mi_overhangs = _mi_align["legacy_overhangs"]
 
@@ -57107,24 +57153,20 @@ elif page == "🎯 My Edge":
                 _mi_c1, _mi_c2, _mi_c3 = st.columns(3)
                 with _mi_c1:
                     if _mi_orphans:
-                        _tickers_str = ", ".join(p["Ticker"] for p in _mi_orphans)
                         _mi_orphan_body = (
                             "\n".join(_mi_ticker_line(_p) for _p in _mi_orphans)
-                            + f"\n\n**→ Next step:** Open Analysis for {_tickers_str}. "
-                            + (
-                                "If gate checks pass, this is a sizing opportunity — add "
-                                "shares to align weight with your conviction. (Names under "
-                                "an active Act Today reduce call are excluded above.)"
-                                if _mi_reduce_verified else
-                                "Reduce/Exit status is unverified this session (see warning "
-                                "below) — do not size up without checking Analysis first."
-                            )
+                            + "\n\n" + _mi_oa["line"]
                         )
+                    elif _mi_oa["calls"] is None:
+                        # Add list withheld whole (A6 C8b): the line is the body.
+                        _mi_orphan_body = _mi_oa["line"]
                     elif _mi_orphans_suppressed:
                         _mi_orphan_body = "None currently actionable — see excluded names below."
                     else:
                         _mi_orphan_body = "None — high-conviction names are well-sized."
-                    _mi_orphan_hdr = f"**🌱 Orphan Conviction ({len(_mi_orphans)})**"
+                    # A withheld list has no count: "(0)" would read as checked and empty.
+                    _mi_orphan_hdr = ("**🌱 Orphan Conviction**" if _mi_oa["calls"] is None
+                                      else f"**🌱 Orphan Conviction ({len(_mi_orphans)})**")
                     if _mi_orphans_suppressed:
                         _mi_orphan_hdr += f" · {len(_mi_orphans_suppressed)} excluded"
                     st.info(
@@ -57132,12 +57174,8 @@ elif page == "🎯 My Edge":
                         f"Score ≥ {COMPOSITE_STRONG_BUY}, weight below median — "
                         f"high conviction, undersized position.\n\n{_mi_orphan_body}"
                     )
-                    if not _mi_reduce_verified and _mi_orphans:
-                        st.warning(
-                            "⚠ **Reduce/Exit cross-check unavailable this session** — the "
-                            "names above have NOT been verified against active reduce/exit "
-                            "calls. Confirm on Analysis before sizing up any of them."
-                        )
+                    if _mi_oa["refresh"]:
+                        _render_stale_refresh("me_orphan")
                     for _p in _mi_orphans:
                         if st.button(
                             f"📈 Analyse {_p['Ticker']}",

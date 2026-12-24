@@ -242,7 +242,10 @@ def _risk_plan_segment():
 def test_risk_analysis_sector_card_renders_the_cover_line_or_the_unverified_caption():
     seg = _risk_plan_segment()
     assert "sector_cap_cover.risk_analysis_line(" in seg
-    assert "_verified_act_today_sell_cover()" in seg
+    # A6 C8b: the cover is the page's verified read's, through `stale_withhold.risk_sector_card`
+    # (it was its own `_verified_act_today_sell_cover()` call)
+    assert 'stale_withhold.risk_sector_card(_ra_read, _rec.get("sector"))' in seg
+    assert '_ra_sec["cover"]' in seg
     # the unverified caption comes back as the wrapper's text and is rendered, never dropped
     assert '["state"] in ("unverified", "line")' in seg
     assert 'st.caption(_ra_sc["text"])' in seg

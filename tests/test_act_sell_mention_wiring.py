@@ -217,7 +217,7 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert "None if _vs_cover is None else" in keys
     cdef_at = src.index("def _verified_act_today_sell_cover():")
     ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 3        # def + the key-set helper + Risk Analysis (sector Hard Cap, B1 C6; the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1); 📈 Analysis reads through `stale_withhold.analysis_read` since A6 C7 (it was the journal-button read, batch 1b C1b); the ⚖️ Rebalancer reads `_verified_act_today_read` itself since A4 C3a-iii, and the 🥧 Position Drill-Down reads it through `stale_withhold.drill_sell` since A6 C6
+    assert len(ccalls) == 2        # def + the key-set helper (A6 C8b: Risk Analysis's sector Hard Cap card reads the page's `_ra_read` through `stale_withhold.risk_sector_card`; it was a third call, B1 C6); (the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1); 📈 Analysis reads through `stale_withhold.analysis_read` since A6 C7 (it was the journal-button read, batch 1b C1b); the ⚖️ Rebalancer reads `_verified_act_today_read` itself since A4 C3a-iii, and the 🥧 Position Drill-Down reads it through `stale_withhold.drill_sell` since A6 C6
     assert ccalls[0] == cdef_at + len("def ")
     assert all(c > cdef_at for c in ccalls)
     def_at = src.index("def _verified_act_today_sells():")

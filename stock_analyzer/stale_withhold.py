@@ -35,7 +35,9 @@ Part 6 (C6): 🥧 Portfolio Overview (`drill_sell`, `opp_reduce`, `rebalance_add
 Part 7 (C7): 📈 Analysis and 🏠 Research (`analysis_read`): what a held name's page may relay
 from Act Today and the Reduce/Exit cache after a trade.
 Part 8 (C8): 🔔 Catalyst Pre-Earnings Playbook (`playbook_card`): which Playbook cards still
-stand after a trade, from the verified Act Today read and whether the page's frame is live.
+stand after a trade, from the verified Act Today read and whether the page's frame is live;
+C8b: 🎯 My Edge (`orphan_add`), the 🔗 Risk Analysis sector card (`risk_sector_card`) and the
+🧾 Summary Portfolio Thesis (`thesis_view`).
 
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
@@ -1691,3 +1693,86 @@ def playbook_card(read, ticker, action, *, watch_reason=None, frame_ok=False) ->
             return _pb_no_decision(_pb_blank(), text("offline", ticker=t or None), False)
         except Exception:
             return _pb_no_decision(_pb_blank(), _LAST_RESORT_TEXT, False)
+
+
+# ── C8b: 🎯 My Edge, the 🔗 Risk sector card, the 🧾 Summary standing view ──
+_ORPHAN_CURRENT = "No add from this tab: an add is 🏠 Home → Grow Today's call."
+
+
+def _c8b_state(read):
+    """(book state, cover) of the verified Act Today read: state None when the book is unknown;
+    cover None unless the book is CURRENT and its Act Today view was read."""
+    book = _known_book(read)
+    state = book.get("state") if book is not None else None
+    cover = None
+    if state == CURRENT:
+        cover = act_sell_cover.view_sell_cover(read.get("view"))
+    return state, cover
+
+
+def orphan_add(read, reduce_calls) -> dict:
+    """What 🎯 My Edge's Orphan Conviction card may state about adding, from the verified Act
+    Today read and the `_reduce_calls` cache: {"calls", "line", "refresh"}. `calls` is the dict
+    of reduce / exit calls that exclude names from the add list, or None when the whole add list
+    is withheld (the caller lists no names). `line` is the one sentence under the card.
+
+    CURRENT with a read Act Today view and a dict cache: a copy of the calls, `_ORPHAN_CURRENT`.
+    CHANGED / UNREAD: no calls, the changed / unread "No add decision" text, refresh. Anything
+    else (CURRENT with no view or an unread cache, OFFLINE, no read): no calls, the offline text.
+    Never raises."""
+    try:
+        state, cover = _c8b_state(read)
+        if state == CURRENT and cover is not None and isinstance(reduce_calls, dict):
+            return {"calls": dict(reduce_calls), "line": _ORPHAN_CURRENT, "refresh": False}
+        if state in (CHANGED, UNREAD):
+            return {"calls": None, "line": text(state, noun="add"), "refresh": True}
+        return {"calls": None, "line": text("offline", noun="add"), "refresh": False}
+    except Exception:
+        return {"calls": None, "line": text("offline", noun="add"), "refresh": False}
+
+
+def risk_sector_card(read, sector) -> dict:
+    """What the 🔗 Risk Analysis sector Hard Cap card may state, from the verified Act Today read:
+    {"withheld", "cover", "text", "refresh"}. The card's own trim size is Home's pre-trade cache,
+    so it stands only on a CURRENT book whose Act Today view was read (`cover` is that view's
+    sell cover). Otherwise `withheld` is True and `text` is "No {sector} trim decision: ..."
+    (changed / unread with refresh, else offline). Never raises."""
+    try:
+        s = str(sector).strip() if sector is not None else ""
+    except Exception:
+        s = ""
+    noun = f"{s} trim" if s else "sector trim"
+    try:
+        state, cover = _c8b_state(read)
+        if state == CURRENT and cover is not None:
+            return {"withheld": False, "cover": cover, "text": None, "refresh": False}
+        if state in (CHANGED, UNREAD):
+            return {"withheld": True, "cover": None, "text": text(state, noun=noun),
+                    "refresh": True}
+        return {"withheld": True, "cover": None, "text": text("offline", noun=noun),
+                "refresh": False}
+    except Exception:
+        return {"withheld": True, "cover": None, "text": text("offline", noun=noun),
+                "refresh": False}
+
+
+def thesis_view(read, reduce_calls) -> dict:
+    """Whether the 🧾 Summary Portfolio Thesis may be shown after a trade, from the verified Act
+    Today read: {"show", "reduce_calls", "line", "refresh"}. The view is shown only on a CURRENT
+    book whose Act Today view was read (`reduce_calls` is then a copy of the cache, or None when
+    it is not a dict); otherwise it is withheld whole and `line` reads "No portfolio thesis
+    decision: ..." (changed / unread with refresh, else offline). Never raises."""
+    off = {"show": False, "reduce_calls": None,
+           "line": text("offline", noun="portfolio thesis"), "refresh": False}
+    try:
+        state, cover = _c8b_state(read)
+        if state == CURRENT and cover is not None:
+            return {"show": True,
+                    "reduce_calls": dict(reduce_calls) if isinstance(reduce_calls, dict) else None,
+                    "line": None, "refresh": False}
+        if state in (CHANGED, UNREAD):
+            return {"show": False, "reduce_calls": None,
+                    "line": text(state, noun="portfolio thesis"), "refresh": True}
+        return off
+    except Exception:
+        return off
