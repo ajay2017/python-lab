@@ -500,3 +500,45 @@ def test_the_clause_carries_the_coverage_reason():
     text = LL.tier_clause(cache)
     assert text and f"only {N - 1} of the last" in text and f"at least {N} are needed" in text
     assert "$" not in text
+
+
+# ── long holes (adversarial pass on LEVERAGE_TIER_MIN_USABLE_ROWS, 2026-12-24) ──
+# The one-session as-of fallback decides short failures; the coverage count only binds after a
+# hole longer than LOOKBACK - N sessions, and then for exactly N - 1 good records after it.
+
+def _sessions_back(end, n):
+    """The `n` NYSE sessions ending at `end`, ascending."""
+    out, d = [], end
+    for _ in range(n):
+        out.append(d)
+        d = prior_trading_day(d)
+    return sorted(out)
+
+
+def test_a_mid_window_hole_of_lookback_minus_n_sessions_still_reads_measured():
+    lb = LEVERAGE_GIVEBACK_LOOKBACK_DAYS
+    hole = lb - N                                           # the longest hole N tolerates
+    win = _sessions_back(AS_OF, lb)                         # ascending; win[-1] is the as-of
+    before, gap, after = win[: lb - hole - 5], win[lb - hole - 5: lb - 5], win[lb - 5:]
+    assert len(gap) == hole and win[-1] == AS_OF
+    rows = [row(d.isoformat(), 1000.0) for d in before + after]
+    out = rd(rows)
+    assert out["state"] == "measured" and out["rows_used"] == N
+    assert out["as_of"] == "2026-12-23" and out["as_of_fell_back_from"] is None
+
+
+@pytest.mark.parametrize("extra", [1, 5])
+def test_a_longer_hole_reads_unread_for_exactly_n_minus_one_good_records_after_it(extra):
+    lb = LEVERAGE_GIVEBACK_LOOKBACK_DAYS
+    hole = lb - N + extra                                   # one or more sessions past what N tolerates
+    sess = _sessions_back(AS_OF, lb + hole + N)
+    pre, post = sess[:lb], sess[lb + hole:]
+    assert len(post) == N and post[-1] == AS_OF
+    rows = [row(d.isoformat(), 1000.0) for d in pre + post]
+    states = []
+    for j in range(1, N + 1):                               # j good records after the hole
+        nxt = post[j] if j < N else date(2026, 12, 24)
+        out = rd(rows, now=datetime(nxt.year, nxt.month, nxt.day, 9, 45, tzinfo=ET))
+        assert out["as_of"] == post[j - 1].isoformat()      # the as-of is usable: no fallback
+        states.append(out["state"])
+    assert states == ["unread"] * (N - 1) + ["measured"]
