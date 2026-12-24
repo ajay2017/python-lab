@@ -675,6 +675,57 @@ def _log_watchlist_checks_held(payload) -> None:
             pass       # a broken logger must never change the lane's outcome
 
 
+def _log_beta_unread(payload, lane: str) -> None:
+    """CronBetaUnreadAppReads step 1: when the run's book beta was unread, log why
+    (`payload["beta_unread_why"]`, from `beta_read_cause.why`): "<lane>: book beta unread: <why>".
+    Additive and exception-safe: it never touches the lane's failures or exit code."""
+    try:
+        why = payload.get("beta_unread_why") if isinstance(payload, dict) else None
+        if isinstance(why, str) and why.strip():
+            _log(f"{lane}: book beta unread: {why}")
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"{lane} beta-unread line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
+def _watchlist_beta_read_line(payload) -> "str | None":
+    """The scan-log line for a run whose BOOK beta was read but a held name's own beta was not
+    (CronBetaUnreadAppReads step 1): "watchlist: book beta read 1.58; the held names' own beta was
+    unread (GNRC, AMAT)". None unless the payload's `checks_held["beta_unknown"]` has names, the
+    book-beta cause `beta_unread_why` is None and `portfolio_beta` is a finite number. Pure;
+    never raises."""
+    try:
+        if not isinstance(payload, dict) or payload.get("beta_unread_why") is not None:
+            return None
+        ch = payload.get("checks_held")
+        raw = ch.get("beta_unknown") if isinstance(ch, dict) else None
+        tickers = [str(t) for t in raw] if isinstance(raw, (list, tuple)) else []
+        beta = payload.get("portfolio_beta")
+        if (not tickers or isinstance(beta, bool) or not isinstance(beta, (int, float))
+                or not math.isfinite(beta)):
+            return None
+        return (f"watchlist: book beta read {beta:.2f}; the held names' own beta was unread "
+                f"({', '.join(tickers)})")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _log_watchlist_beta_read(payload) -> None:
+    """Log `_watchlist_beta_read_line` when it has something to say. Additive and
+    exception-safe: it never touches the lane's failures or exit code."""
+    try:
+        line = _watchlist_beta_read_line(payload)
+        if line:
+            _log(line)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"watchlist beta-read line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
 def _watchlist_stretch_line(payload) -> "str | None":
     """The scan-log line for the not-held Watchlist names the price-stretch check firmly held
     (B3 / entry timing C1, `payload["stretch_held"]`: ``[{"ticker", "stretch"}]``):
@@ -3248,6 +3299,7 @@ def _run_scan(now_et, force: bool) -> int:
     # U7 C4: which net capital the sizes below were built from (journal, or
     # Robinhood's positions when they said less).
     _log(payload.get("net_capital_check") or "net capital source=n/a frame=not computed")
+    _log_beta_unread(payload, "picks")   # CronBetaUnreadAppReads step 1: log only
     picks = payload.get("picks", [])
 
     # High-conviction = the green "✅ Go — Composite Confirms" set. Key on the SAME
@@ -3302,6 +3354,8 @@ def _run_scan(now_et, force: bool) -> int:
                 _log(f"watchlist-entries engine note: {e}")
             _log_watchlist_earnings_read(_wle_payload)
             _log_watchlist_checks_held(_wle_payload)
+            _log_beta_unread(_wle_payload, "watchlist")   # CronBetaUnreadAppReads step 1
+            _log_watchlist_beta_read(_wle_payload)
             _log_watchlist_group(_wle_payload)
             _log_watchlist_stretch(_wle_payload)
             # Explicit `is None` rather than `or []` so a genuine offline
@@ -3949,6 +4003,7 @@ def _run_intraday(now_et, force: bool) -> int:
     for e in payload.get("errors", []):
         _log(f"engine note: {e}")
     _log(payload.get("net_capital_check") or "net capital source=n/a frame=not computed")
+    _log_beta_unread(payload, "picks")   # CronBetaUnreadAppReads step 1: log only
     _news_line = _news_feed_check(payload.get("news_feed"))
     if _news_line:
         _id_failures.append(_news_line)

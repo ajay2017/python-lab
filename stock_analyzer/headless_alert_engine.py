@@ -66,6 +66,7 @@ from stock_analyzer import group_cap   # ClusterWeightUncapped C3: the correlate
 from stock_analyzer import group_cap_surfaces
 from stock_analyzer import buy_check_state as _buy_check_state
 from stock_analyzer import unpriced_share as _unpriced_share
+from stock_analyzer import beta_read_cause as _beta_read_cause
 from stock_analyzer import margin as _margin_mod
 from stock_analyzer import account_cash_state as _account_cash_state
 from stock_analyzer.bundle_loader import load_bundle
@@ -1470,6 +1471,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     _beta_fit = _unpriced_share.beta_fit(
         ctx.get("port_risk"), holdings_df.to_dict("records") or [{}], port_df)
     _log_beta_unpriced(_beta_fit, "picks")
+    # CronBetaUnreadAppReads step 1: why the book beta is unread, for the scan log only.
+    _beta_unread_why = _beta_read_cause.why(
+        ctx_ok=True, ctx_reason=None, port_risk=ctx.get("port_risk"),
+        risk_coverage=ctx.get("risk_coverage"),
+        spy_present=_beta_read_cause.spy_read(ctx.get("spy_6mo")), beta_fit_result=_beta_fit)
     try:
         brief = build_daily_briefing(
             port_df=port_df, alert_list=[], risk_recs=[], news_items=news_items,
@@ -1670,6 +1676,9 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             # was built with ({"state", "unpriced_sectors", "unpriced"}), so the pick
             # email can say a partly priced book held names in the unpriced sector.
             "fit_state": _beta_fit["fit_state"],
+            # CronBetaUnreadAppReads step 1, additive and log only: why the book beta was
+            # unread this run (`beta_read_cause.why`; None = read). No decision reads it.
+            "beta_unread_why": _beta_unread_why,
             # Additive -- news_feed.feed_state over the held + Grow-candidate
             # bundles this run loaded; the cron reddens the heartbeat on an outage.
             "news_feed": news_feed.feed_state({**grow_composites, **held_data})}
@@ -1799,7 +1808,12 @@ def compute_watchlist_entries(
     "group_cap": {"state", "reason", "source"}, "group_held": [...],
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
     "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
-    "enter_now_capture_error": str | None}.
+    "enter_now_capture_error": str | None, "beta_unread_why": str | None,
+    "portfolio_beta": float | None}.
+
+    `beta_unread_why` (CronBetaUnreadAppReads step 1): one plain-text clause naming why this
+    run's book beta was unread (`beta_read_cause.why`), None when it was read or the book is
+    flat. Log only (the cron logs it); no hold, size or email reads it.
 
     `entries_unchecked` (R1-A): the reads that failed and held the whole email-eligible set
     out this run, in the fixed order "prior_ready_list", "sell_calls", "trades" ([] = all
@@ -1920,14 +1934,16 @@ def compute_watchlist_entries(
                 "errors": errors or ["watchlist could not be read from Supabase"],
                 "reason": "db_unavailable", "gate_degraded": False,
                 "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
-                "enter_now_capture_error": None}
+                "enter_now_capture_error": None, "beta_unread_why": None,
+                "portfolio_beta": None}
     watchlist = [str(t).strip().upper() for t in watchlist if str(t).strip()]
     if not watchlist:
         return {"entries": [], "built_at": built_at, "errors": [], "reason": None,
                 "gate_degraded": False, "still_ready": [],
                 "earnings_states": earnings_states_summary({}),
                 "entries_unchecked": None, "n_ready_new": 0,
-                "enter_now_capture_error": None}
+                "enter_now_capture_error": None, "beta_unread_why": None,
+                "portfolio_beta": None}
 
     # Held-ticker set — read directly, decoupled from the heavier bundle/
     # port_df build below. D-C's held-exclusion is a hard invariant (a wrong
@@ -1944,7 +1960,8 @@ def compute_watchlist_entries(
         return {"entries": None, "built_at": built_at, "errors": errors,
                 "reason": "db_unavailable", "gate_degraded": False,
                 "still_ready": None, "entries_unchecked": None, "n_ready_new": 0,
-                "enter_now_capture_error": None}
+                "enter_now_capture_error": None, "beta_unread_why": None,
+                "portfolio_beta": None}
     held_set = (
         {str(t).strip().upper() for t in holdings_df["Ticker"].tolist() if str(t).strip()}
         if not holdings_df.empty and "Ticker" in holdings_df.columns else set()
@@ -1985,6 +2002,10 @@ def compute_watchlist_entries(
         portfolio_beta = _f(_wl_bf["portfolio_beta"])
         beta_read = portfolio_beta is not None
         _fit_state = _wl_bf["fit_state"]
+        _beta_unread_why = _beta_read_cause.why(
+            ctx_ok=True, ctx_reason=None, port_risk=port_risk,
+            risk_coverage=ctx.get("risk_coverage"),
+            spy_present=_beta_read_cause.spy_read(ctx.get("spy_6mo")), beta_fit_result=_wl_bf)
     else:
         # _build_context always sets "errors" to a list on both its ok and
         # not-ok branches (never omits or nulls it) — direct index, not
@@ -1998,6 +2019,9 @@ def compute_watchlist_entries(
         else:
             _fit_state = {"state": _buy_check_state.FIT_UNKNOWN, "unpriced_sectors": None,
                           "unpriced": None}
+        _beta_unread_why = _beta_read_cause.why(
+            ctx_ok=False, ctx_reason=ctx.get("reason"), port_risk=None, risk_coverage=None,
+            spy_present=False, beta_fit_result=None)
         try:
             spy_for_bundles = fetch_spy("6mo")
         except Exception:
@@ -2587,6 +2611,12 @@ def compute_watchlist_entries(
         # stretch is the sole hold); log only, no email or lane effect.
         "stretch_held": _stretch_held,
         "entry_run": _entry_run, "gate_ledger_rows": gate_ledger_rows,
+        # CronBetaUnreadAppReads step 1, additive and log only: why this run's book beta was
+        # unread (`beta_read_cause.why`; None = read, or a flat book). No decision reads it.
+        "beta_unread_why": _beta_unread_why,
+        # Additive, log only: the book beta this run's checks read (None = unread, or a flat
+        # book). The cron's positive "beta read, a name's own beta unread" line reads it.
+        "portfolio_beta": portfolio_beta,
         # Additive -- news_feed.feed_state over the watchlist bundles loaded.
         "news_feed": news_feed.feed_state(_news_status_map),
         # Additive -- {"counts": {state: n}, "failed_tickers": [...]} (or None).
