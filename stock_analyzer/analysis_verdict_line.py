@@ -246,3 +246,51 @@ def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button
     except Exception:
         return {"show": False, "shares": None,
                 "caption": "📒 Add button hidden — Grow Today's add call isn't available."}
+
+
+# ───────────────────── the Buy-tab stop tile (A6 C7b, BuyTabStopLabelHeld) ──────────────
+def stop_tile(bundle_stop, held_stop, *, held, add_offered) -> dict:
+    """``{"label", "value", "tip"}``: the Stop tile on 📈 Analysis's Buy tab (and the Price
+    Scenarios line, which reads the same value). A name that isn't held: "Stop Loss", the
+    bundle's ATR stop (``bundle_stop``). A HELD name whose add is offered (``add_offered`` is
+    True): "Stop for a new add", the bundle's ATR stop, since the add is a fresh entry. A HELD
+    name otherwise: "Stop on your shares", ``held_stop`` (``held_stop_view.display_stop``; never
+    the entry stop, so a held name with no held stop reads None). ``value`` is a finite positive
+    number or None. Labels carry no count. Never raises (an exception reads the held / not-held
+    label with no value; an unreadable ``held`` reads the not-held label with no value)."""
+    try:
+        is_held = bool(held)
+    except Exception:
+        # held unreadable: the not-held label, never a stop value
+        return {"label": "Stop Loss", "value": None, "tip": "ATR Stop"}
+    try:
+        if not is_held:
+            return {"label": "Stop Loss", "value": _positive(bundle_stop), "tip": "ATR Stop"}
+        if add_offered is True:
+            return {"label": "Stop for a new add", "value": _positive(bundle_stop),
+                    "tip": "ATR Stop"}
+        return {"label": "Stop on your shares", "value": _positive(held_stop),
+                "tip": "Protective Stop"}
+    except Exception:
+        return {"label": "Stop on your shares" if is_held else "Stop Loss", "value": None,
+                "tip": "Protective Stop" if is_held else "ATR Stop"}
+
+
+def strip_caption(view, line, withheld_line) -> "str | None":
+    """The caption 📈 Analysis's decision strip draws under its line while a sale is withheld
+    (A6 C7b): ``view["caption"]`` (the ``research_view`` caption, e.g. "No sell decision: ..."),
+    only when ``withheld_line`` is a non-empty str, ``view`` is a dict whose "caption" is a
+    non-empty str, and ``line`` is a dict whose "text" equals the view's "title". The caption
+    belongs to the view, so it shows only when the strip line IS the view's own line, never under
+    a breach or sell line that ``decision_line`` put in its place. Otherwise None. Never raises."""
+    try:
+        if not (isinstance(withheld_line, str) and withheld_line):
+            return None
+        if not isinstance(view, dict) or not isinstance(line, dict):
+            return None
+        cap = view.get("caption")
+        if not (isinstance(cap, str) and cap):
+            return None
+        return cap if str(line.get("text")) == str(view.get("title")) else None
+    except Exception:
+        return None

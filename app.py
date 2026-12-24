@@ -30642,11 +30642,6 @@ elif page == "📈 Analysis":
                 withheld_line=_adl_vi["withheld_line"],
                 withheld_caption=_adl_vi["withheld_caption"],
                 today=_today_et())
-            # A6 C7: under the S&P 500 trend hold ("Not an add today") the slot reads "No sell
-            # decision: ..." beside the hold; the strip carries that caption.
-            _an_dcap[_t] = (_adl_vw.get("caption")
-                            if (_adl_vi["withheld_line"]
-                                and _adl_vw.get("badge") == "Not an add today") else None)
             _an_dline[_t] = analysis_verdict_line.decision_line(
                 _adl_d, view=_adl_vw,
                 held_sell=(buy_decision.held_sell_line(
@@ -30657,6 +30652,10 @@ elif page == "📈 Analysis":
                     if _adl_row is not None else None),
                 breach_caption=(_held_stop_view.held_exit_stop_caption(
                     _adl_row, _r["current_price"], _an_now_et) if _adl_row is not None else None))
+            # A6 C7: while the sale is withheld, a view that carries a caption (the S&P 500 trend
+            # hold, or a Reduce / Exit call) states "No sell decision: ..." beside it; the strip
+            # draws it only when the strip line IS that view's own line (never under a breach line).
+            _an_dcap[_t] = analysis_verdict_line.strip_caption(_adl_vw, _an_dline[_t], _adl_vi["withheld_line"])
         except Exception:
             import logging as _an_dlog
             _an_dlog.getLogger(__name__).warning(
@@ -31635,7 +31634,9 @@ elif page == "📈 Analysis":
                     )
 
                 if _sa_holding and _stop_breached:
-                    _br_shares   = _trim_sizing.fmt_shares(_trim_sizing.exact_shares(_sa_holding))
+                    # A6 C7b: this page's share count is quoted only while the frame is the live
+                    # book (`frame_shares_ok`); after a trade it reads "Sell all your shares ...".
+                    _br_shares = (_trim_sizing.fmt_shares(_trim_sizing.exact_shares(_sa_holding)) if _an_ar["frame_shares_ok"] else None)
                     # Describe the stop by its ACTUAL type (the held Stop Type: Manual /
                     # a ratchet tier / ATR Stop) so the banner never labels a ratchet
                     # stop "ATR" now that _sa_stop is the ratcheted value. Build a
@@ -31652,7 +31653,8 @@ elif page == "📈 Analysis":
                     _br_t        = _stop_breach_timing.decide_for_row(
                         _sa_holding, _now_et(), stop=_sa_stop)
                     _br_head     = _stop_breach_timing.analysis_headline(_br_t, withheld)
-                    _br_dir      = _stop_breach_timing.directive(_br_t, _br_shares)
+                    _br_dir      = _stop_breach_timing.directive(_br_t, _br_shares or stale_withhold.UNKNOWN_SHARES)
+                    _br_lead = (f"You hold {_br_shares} {_share_word(_br_shares)} and price " if _br_shares else "Price ")
                     if withheld:
                         # No composite exists to "override": same breach facts, no
                         # Buy-composite sentence, no add-framing.
@@ -31660,8 +31662,8 @@ elif page == "📈 Analysis":
                             "<div style='padding:12px;border-radius:8px;background:#dc262618;"
                             "border-left:5px solid #dc2626;margin-bottom:10px'>"
                             f"<b style='font-size:1.05em;color:#dc2626'>{_safe_html(_br_head)}</b>"
-                            f"<br><span style='color:#dc2626'>You hold <b>{_safe_html(_br_shares)} {_safe_html(_share_word(_br_shares))}</b> and "
-                            f"price <b>${_safe_html(f'{price:.2f}')}</b> is at/below your {_safe_html(_br_stoplabel)} "
+                            f"<br><span style='color:#dc2626'>{_safe_html(_br_lead)}"
+                            f"<b>${_safe_html(f'{price:.2f}')}</b> is at/below your {_safe_html(_br_stoplabel)} "
                             f"<b>${_safe_html(f'{_sa_stop:.2f}')}</b> (gap {_safe_html(f'{_br_gap:+.1f}')}%). Your mechanical rule says: "
                             f"<b>{_safe_html(_br_dir)}</b> — the same exit Today's Brief "
                             "is showing. The verdict is withheld, so no composite is involved — your stop "
@@ -31673,8 +31675,8 @@ elif page == "📈 Analysis":
                             "<div style='padding:12px;border-radius:8px;background:#dc262618;"
                             "border-left:5px solid #dc2626;margin-bottom:10px'>"
                             f"<b style='font-size:1.05em;color:#dc2626'>{_safe_html(_br_head)}</b>"
-                            f"<br><span style='color:#dc2626'>You hold <b>{_safe_html(_br_shares)} {_safe_html(_share_word(_br_shares))}</b> and "
-                            f"price <b>${_safe_html(f'{price:.2f}')}</b> is at/below your {_safe_html(_br_stoplabel)} "
+                            f"<br><span style='color:#dc2626'>{_safe_html(_br_lead)}"
+                            f"<b>${_safe_html(f'{price:.2f}')}</b> is at/below your {_safe_html(_br_stoplabel)} "
                             f"<b>${_safe_html(f'{_sa_stop:.2f}')}</b> (gap {_safe_html(f'{_br_gap:+.1f}')}%). Your mechanical rule says: "
                             f"<b>{_safe_html(_br_dir)}</b> — the same exit Today's Brief "
                             "is showing. <b>This overrides the Buy composite:</b> the composite rates the "
@@ -32189,10 +32191,19 @@ elif page == "📈 Analysis":
                                   _da_basis, rec["label"], _da_entry.get("held") is True,
                                   _da_entry.get("offer_size")) else "—",
                               help=_tip("Entry Zone"))
-                    _bs_delta, _bs_color = _stop_distance_delta(price, r["stop"])
-                    c3.metric("Stop Loss", f"${r['stop']:.2f}" if r["stop"] else "N/A",
+                    # A6 C7b (BuyTabStopLabelHeld): a held name's tile is the stop on your shares
+                    # unless the add is offered (then the new add's ATR stop); the Price Scenarios
+                    # line below follows the same tile.
+                    _bs_tile = analysis_verdict_line.stop_tile(
+                        r["stop"],
+                        _held_stop_view.display_stop(r["stop"], _sa_holding) if _sa_holding else None,
+                        held=bool(_sa_holding) or _da_entry.get("unpriced") is True or _da_entry.get("holdings_unknown") is True,
+                        add_offered=bool(_ap_ab and _ap_ab["show"]))
+                    _bs_delta, _bs_color = _stop_distance_delta(price, _bs_tile["value"])
+                    c3.metric(_bs_tile["label"],
+                              f"${_bs_tile['value']:.2f}" if _bs_tile["value"] else "N/A",
                               delta=_bs_delta,
-                              delta_color=_bs_color, help=_tip("ATR Stop"))
+                              delta_color=_bs_color, help=_tip(_bs_tile["tip"]))
                     # Batch 1e C1: the tile's help (held by the R:R bar / a fact for a held or
                     # Grow Today-lane name / clears) is entry_rr_hold.tile's; the lane is the one
                     # `buy_decision.decide` used (the decision's `rr_in_lane` stamp, read once).
@@ -32447,36 +32458,42 @@ elif page == "📈 Analysis":
 
                         # Beta envelope check — warn when adding this position would push
                         # an already-elevated portfolio beta materially higher
-                        _sa_port_risk = st.session_state.get("_port_risk_cache") or {}
-                        if not _sa_port_risk:
-                            _wo_note = watchlist_offline.analysis_context_note(
-                                port_risk=_sa_port_risk,
-                                risk_coverage=watchlist_offline.todays_risk_coverage(
-                                    _get_or_offline(st.session_state, "_home_synth_cache"),
-                                    _today_et().isoformat(), epoch=_coord_epoch()))
-                            if _wo_note is not None:
-                                st.info(_wo_note)
-                        _sa_port_beta = _sa_port_risk.get("beta")
-                        _sa_tick_beta = (r.get("risk_metrics") or {}).get("beta")
-                        # R7 C11: a missing beta on either side used to skip the check silently.
-                        _sa_be_note = watchlist_offline.beta_envelope_unchecked_note(
-                            port_risk=_sa_port_risk, ticker_beta=_sa_tick_beta)
-                        if _sa_be_note is not None:
-                            st.caption(_sa_be_note)
-                        if _sa_tick_beta and _sa_port_beta:
-                            if _sa_tick_beta > TICKER_BETA_HIGH and _sa_port_beta > PORTFOLIO_BETA_ELEVATED:
-                                st.warning(
-                                    f"⚠ **Beta envelope:** Portfolio beta is already **{_sa_port_beta:.1f}** (elevated). "
-                                    f"This stock's beta is **{_sa_tick_beta:.1f}** — a full-size position would "
-                                    f"add meaningful market risk. Consider taking **50–60% of the suggested "
-                                    f"{ps['shares']:,} {_share_word(ps['shares'])}** to keep portfolio beta in check."
-                                )
-                            elif _sa_tick_beta > TICKER_BETA_CRITICAL:
-                                st.warning(
-                                    f"⚠ **High-beta stock:** Beta **{_sa_tick_beta:.1f}** — volatile name. "
-                                    f"Use a firm stop at **${r['stop']:.2f}** and consider a starter position "
-                                    f"(50–75% of suggested size) before committing fully."
-                                )
+                        # A6 C7b: after a trade the risk cache isn't for today's book, so the check reads "No beta decision".
+                        _sa_be_leg = stale_withhold.book_leg(_an_ar["book"], coord_freshness.classify(st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache"), noun="beta")
+                        if _sa_be_leg is not None:
+                            st.warning(_sa_be_leg)
+                            _render_stale_refresh("an_beta")
+                        else:
+                            _sa_port_risk = st.session_state.get("_port_risk_cache") or {}
+                            if not _sa_port_risk:
+                                _wo_note = watchlist_offline.analysis_context_note(
+                                    port_risk=_sa_port_risk,
+                                    risk_coverage=watchlist_offline.todays_risk_coverage(
+                                        _get_or_offline(st.session_state, "_home_synth_cache"),
+                                        _today_et().isoformat(), epoch=_coord_epoch()))
+                                if _wo_note is not None:
+                                    st.info(_wo_note)
+                            _sa_port_beta = _sa_port_risk.get("beta")
+                            _sa_tick_beta = (r.get("risk_metrics") or {}).get("beta")
+                            # R7 C11: a missing beta on either side used to skip the check silently.
+                            _sa_be_note = watchlist_offline.beta_envelope_unchecked_note(
+                                port_risk=_sa_port_risk, ticker_beta=_sa_tick_beta)
+                            if _sa_be_note is not None:
+                                st.caption(_sa_be_note)
+                            if _sa_tick_beta and _sa_port_beta:
+                                if _sa_tick_beta > TICKER_BETA_HIGH and _sa_port_beta > PORTFOLIO_BETA_ELEVATED:
+                                    st.warning(
+                                        f"⚠ **Beta envelope:** Portfolio beta is already **{_sa_port_beta:.1f}** (elevated). "
+                                        f"This stock's beta is **{_sa_tick_beta:.1f}** — a full-size position would "
+                                        f"add meaningful market risk. Consider taking **50–60% of the suggested "
+                                        f"{ps['shares']:,} {_share_word(ps['shares'])}** to keep portfolio beta in check."
+                                    )
+                                elif _sa_tick_beta > TICKER_BETA_CRITICAL:
+                                    st.warning(
+                                        f"⚠ **High-beta stock:** Beta **{_sa_tick_beta:.1f}** — volatile name. "
+                                        f"Use a firm stop at **${r['stop']:.2f}** and consider a starter position "
+                                        f"(50–75% of suggested size) before committing fully."
+                                    )
                     elif _da_entry.get("holdings_unknown"):
                         st.caption(_da_entry.get("holdings_note")
                                    or "No position size is shown — your holdings couldn't be "
@@ -32528,9 +32545,9 @@ elif page == "📈 Analysis":
                                 _sfig.add_hline(y=price, line_dash="dash", line_color="white",
                                                 annotation_text=f"Now ${price:.2f}",
                                                 annotation_position="right")
-                            if r["stop"]:
-                                _sfig.add_hline(y=r["stop"], line_dash="dot", line_color="#ff4444",
-                                                annotation_text=f"Stop ${r['stop']:.2f}",
+                            if _bs_tile["value"]:
+                                _sfig.add_hline(y=_bs_tile["value"], line_dash="dot", line_color="#ff4444",
+                                                annotation_text=f"Stop ${_bs_tile['value']:.2f}",
                                                 annotation_position="right")
                             _sfig.update_layout(
                                 height=300, template="plotly_dark", showlegend=False,

@@ -421,7 +421,13 @@ def test_25_strip_caption_then_refresh():
     loop = _dloop(_src())
     assert "_an_dref = {}" in loop and "_an_dcap = {}" in loop
     assert '_an_dref[_t] = _adl_vi["refresh"]' in loop
-    assert '_adl_vw.get("badge") == "Not an add today"' in loop
+    # C7b (review C7a nb1, C7b FIX-FIRST #1): the caption shows only when the strip line IS the
+    # view's own line (never under a breach line that replaced it), decided in a pure helper.
+    assert ('_an_dcap[_t] = analysis_verdict_line.strip_caption('
+            '_adl_vw, _an_dline[_t], _adl_vi["withheld_line"])') in loop
+    assert loop.index("_an_dline[_t] = analysis_verdict_line.decision_line(") < loop.index(
+        "_an_dcap[_t] = analysis_verdict_line.strip_caption(")
+    assert '_adl_vw.get("badge") == "Not an add today"' not in loop
     cap = loop.index("st.caption(_an_dcap[_an_strip_t])")
     ref = loop.index('_render_stale_refresh("an_dline")')
     assert cap < ref

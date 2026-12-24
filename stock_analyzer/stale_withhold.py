@@ -1400,6 +1400,12 @@ def rebalance_add(read, *, risk_recs) -> dict:
 
 # ═══════════════ Part 7 (C7): 📈 Analysis and 🏠 Research ═══════════════
 _ADD_HELD_CAPTION = "📒 Add button hidden — no add today (see the hold above)."
+# The share word the breach banner's directive uses when the page's own share count may not be
+# quoted (C7b: `stop_breach_timing.directive(when, UNKNOWN_SHARES)` reads "Sell all your shares ...").
+UNKNOWN_SHARES = "your"
+# `text()`'s own last-resort sentence, as a literal for `analysis_read`'s last-resort row.
+_LAST_RESORT_TEXT = ("No decision today: 🏠 Act Today couldn't be built, so today's sales "
+                     "couldn't be checked.")
 
 
 def _analysis_row(*, book, state, sells, why, cover, act_sold, held_shares_ok, frame_shares_ok,
@@ -1453,10 +1459,16 @@ def analysis_read(read, reduce_calls, ticker, *, decision, frame_current=False,
     Never raises (an exception reads the OFFLINE row)."""
     t = ""
     ts = "home" if surface == "research" else "page"
+    # The held flag is read first, in its own guard, so the last-resort row below knows it even
+    # when the main read raised before reaching it (A6 C7b nb2: a held name never fails open).
     is_held = False
     try:
+        is_held = (bool(held) if held is not None
+                   else (decision.get("held") is True if isinstance(decision, dict) else False))
+    except Exception:
+        is_held = False
+    try:
         d = decision if isinstance(decision, dict) else {}
-        is_held = bool(held) if held is not None else d.get("held") is True
         t = _norm_t(ticker)
         add_held = d.get("trend_held") is True or d.get("basis") == "withheld"
         book = _known_book(read)
@@ -1520,9 +1532,12 @@ def analysis_read(read, reduce_calls, ticker, *, decision, frame_current=False,
                 held_shares_ok=False, frame_shares_ok=False, rc=None, reduce_map=None,
                 held=is_held, add_held=False, rider=None, t=t, sf=False, ts=ts)
         except Exception:
+            # Last resort: a held name fails closed (no decision, no Hold box); a plain literal
+            # sentence, since `text()` itself may be what raised.
+            lit = (_LAST_RESORT_TEXT if is_held else None)
             return {"book": None, "state": OFFLINE, "sells": None, "why": "offline",
                     "cover": None, "act_sold": None, "held_shares_ok": False,
                     "frame_shares_ok": False, "rc": None, "reduce_map": None,
-                    "withheld": False, "hold_box_ok": False, "line": None, "hold_text": None,
-                    "sell_text": None, "add_text": None, "withheld_caption": None,
-                    "rider": None, "refresh": False}
+                    "withheld": bool(is_held), "hold_box_ok": False, "line": lit,
+                    "hold_text": lit, "sell_text": None, "add_text": None,
+                    "withheld_caption": lit, "rider": None, "refresh": False}
