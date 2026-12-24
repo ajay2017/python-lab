@@ -206,6 +206,8 @@ def test_one_refresh_button_helper_owns_every_refresh_from_home_button():
     outside = APP.replace(inside, "")
     assert not re.search(r'st\.button\(\s*"🔄 Refresh from Home"', outside)
     assert '"_sw_return_to"' in inside and '"_pending_page"' in inside
+    # A6 C2-NB5: the click reruns, and routes only through _pending_page, never nav_page
+    assert "st.rerun()" in inside and '["nav_page"] =' not in inside
 
 
 def test_home_returns_to_the_saved_page_through_the_module():
@@ -216,3 +218,51 @@ def test_home_returns_to_the_saved_page_through_the_module():
 def test_signals_nav_badge_uses_the_module_rule():
     i = APP.index("_sa_nav_offline =")
     assert "stale_withhold.badge_unknown(" in APP[i:i + 400]
+
+
+# ── A6 C3 / C2-NB2 / C2-NB5 pins ────────────────────────────────────────────
+
+def _home_if():
+    return next(n for n in TREE.body if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+                and isinstance(n.test.left, ast.Name) and n.test.left.id == "page"
+                and isinstance(n.test.comparators[0], ast.Constant)
+                and n.test.comparators[0].value == "🏠 Home")
+
+
+def test_sw_return_to_is_popped_in_the_home_branch_before_its_first_stop():
+    home = _home_if()
+    pops = [c.lineno for c in ast.walk(home) if isinstance(c, ast.Call)
+            and ast.unparse(c) == "st.session_state.pop('_sw_return_to', None)"]
+    stops = [c.lineno for c in ast.walk(home) if isinstance(c, ast.Call)
+             and ast.unparse(c) == "st.stop()"]
+    assert len(pops) == 1 and stops and pops[0] < min(stops)
+
+
+def test_home_stamps_its_keys_unconditionally_after_the_memo_hit_publish():
+    home = _home_if()
+    stamps = [s for s in home.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
+              and isinstance(s.value.func, ast.Name) and s.value.func.id == "_stamp_coord"
+              and ast.unparse(s.value) == "_stamp_coord(_home_keys)"]
+    assert len(stamps) == 1                       # a direct statement of the Home branch: no if / try
+    publishes = [c.lineno for c in ast.walk(home) if isinstance(c, ast.Call)
+                 and isinstance(c.func, ast.Name) and c.func.id == "_publish_brief_coord_caches"]
+    assert publishes and stamps[0].lineno > max(publishes)
+
+
+def test_dock_digest_reads_the_book_and_the_kept_count_through_the_module():
+    dock = ast.unparse(_fn("_render_dock_digest"))
+    assert "home_dock_digest.dock_inputs(_verified_act_today_read())" in dock
+    assert "book=_dk_book" in dock and "kept=_dk_kept" in dock
+    assert "may be out of date" not in dock
+
+
+def test_live_book_sig_treats_only_a_holdings_failure_as_unread():
+    assert "stale_withhold.holdings_unread(" in ast.unparse(_fn("_live_book_sig"))
+
+
+def test_home_return_flags_the_nav_and_the_consumer_pops_it_before_the_origin_is_set():
+    assert APP.index('st.session_state["_sw_returning"] = True') < APP.index(
+        'st.session_state["_pending_page"] = _sw_dest')
+    i = APP.index('_sw_back = st.session_state.pop("_sw_returning", False)')
+    j = APP.index('st.session_state["_nav_origin"] = st.session_state.get("nav_page", "")', i)
+    assert 'if _dest == "📈 Analysis" and not _sw_back:' in APP[i:j]

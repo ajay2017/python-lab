@@ -3,25 +3,29 @@
 🏠 Home builds the Brief, the Act Today count and the Notices stack; the other
 pages don't. The dock's ⚠️ Notices tab there tells the owner ONE dated thing:
 what Home's last finished build said (the Act Today count and the Needs-a-look
-line), and how far to trust it. This module decides both halves:
+line), and what the app withholds when that build no longer matches the book. This
+module decides both halves:
 
 * `build_digest` normalizes what Home knew at the end of a build into a small
   dict (the `_home_dock_digest` session key, registered in `coord_freshness`);
-* `digest_line` turns that dict plus its freshness into the one line, its tier
-  and its "may be out of date" caveat.
+* `digest_line` turns that dict, its freshness and Home's memo state against the
+  live book (`book`, `kept`; A6 C3) into the one line and its tier.
 
 The three-state rule of the coordination caches holds: no digest (`None`) means
 Home has not finished a build this session, and that is NEVER worded as an
 all-clear; an `offline` Act Today means the Brief could not be built and carries
-a count of `None`, never 0. A stale or earlier-day digest is never shown as a
-plain info line: it is raised to a warning and says why. Display only: it
-decides what other pages SAY about Act Today, it changes no recommendation.
+a count of `None`, never 0. After a trade or a holdings change the line states
+the withholding (which calls stand, "No decision" on the rest) instead of a
+disclaimer beside a count, and an earlier-day digest says Home hasn't checked
+today. Display only: it decides what other pages SAY about Act Today, it
+changes no recommendation.
 Date math is in America/New_York (`market_time.ET`); a session can span
 midnight or a weekend.
 """
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import datetime, time
 
 from stock_analyzer import coord_freshness
 from stock_analyzer.market_time import ET
@@ -141,6 +145,24 @@ def _parse_et(built_at) -> datetime | None:
     return dt.astimezone(ET)
 
 
+_CLOCK_RE = re.compile(r"\d{1,2}:\d{2}")
+
+
+def _parse_memo_clock(built_at, now: datetime | None) -> datetime | None:
+    """Home's memo `built_at` as an ET datetime. Production writes a bare ET clock
+    ("HH:MM"); a CURRENT book means the memo is today's ET date, so the clock is placed
+    on `now`'s date. An ISO stamp with a zone parses as before; anything else is None."""
+    parsed = _parse_et(built_at)
+    if parsed is not None:
+        return parsed
+    if now is None or not isinstance(built_at, str) or not _CLOCK_RE.fullmatch(built_at):
+        return None
+    hour, minute = (int(part) for part in built_at.split(":"))
+    if hour > 23 or minute > 59:
+        return None
+    return ET.localize(datetime.combine(now.date(), time(hour, minute)))
+
+
 def _time_label(built: datetime, now_et_dt: datetime) -> str:
     clock = f"{built.strftime('%I:%M %p').lstrip('0')} ET"
     if built.date() == now_et_dt.date():
@@ -186,21 +208,15 @@ def _max_tier(a: str, b: str) -> str:
     return a if _RANK[a] >= _RANK[b] else b
 
 
-def digest_line(digest, freshness, now_et_dt) -> dict:
-    """{"tier": "error"|"warning"|"info", "text": str} for the dock's one line.
+_KNOWN_BOOK_STATES = ("current", "changed", "unread", "offline")
 
-    `freshness` is `coord_freshness.classify(...)` for `_home_dock_digest`
-    ("fresh" / "stale" / "absent"). Plain markdown text: no raw HTML, no `$`.
-    """
-    if not isinstance(digest, dict):
-        return {"tier": "info", "text": NO_DIGEST_TEXT}
 
-    now = now_et_dt if isinstance(now_et_dt, datetime) else None
-    if now is not None:
-        now = now.astimezone(ET) if now.tzinfo is not None else ET.localize(now)
-    built = _parse_et(digest.get("built_at"))
-    time_label = UNKNOWN_TIME if built is None or now is None else _time_label(built, now)
+def _calls(n: int) -> str:
+    return "call stands" if n == 1 else "calls stand"
 
+
+def _plain_line(digest: dict, time_label: str) -> dict:
+    """Today's line for a digest: the act text, the notices suffix, its tiers."""
     act = digest.get("act")
     act = act if act in (ACT, CLEAR, OFFLINE, NO_HOLDINGS) else OFFLINE
     n_act = _as_count(digest.get("n_act"))
@@ -228,21 +244,142 @@ def digest_line(digest, freshness, now_et_dt) -> dict:
     notices_tier = digest.get("notices_tier")
     if notices_tier in _TIERS:
         tier = _max_tier(tier, notices_tier)
-
-    reason = None
-    if freshness == coord_freshness.STALE:
-        reason = "the book changed since (a trade or holdings update)"
-    elif built is None or now is None:
-        reason = "when it was built is unknown"
-    elif built.date() < now.date():
-        reason = "it is from an earlier day"
-    elif freshness != coord_freshness.FRESH:
-        reason = "it isn't marked current"
-    if reason is not None:
-        text += f" · may be out of date: {reason}"
-        tier = _max_tier(tier, "warning")
-
     return {"tier": tier, "text": text}
+
+
+def _withheld_line(digest: dict, time_label: str, body: str, tier: str) -> dict:
+    """A line that states a withholding: `body` + the notices suffix; the tier is the
+    higher of `tier` and the digest's own notices tier."""
+    notices_tier = digest.get("notices_tier")
+    if notices_tier in _TIERS:
+        tier = _max_tier(tier, notices_tier)
+    return {"tier": tier,
+            "text": f"🏠 Home at {time_label}: {body}" + _notices_text(digest.get("notices_headline"))}
+
+
+def digest_line(digest, freshness, now_et_dt, *, book=None, kept=None) -> dict:
+    """{"tier": "error"|"warning"|"info", "text": str} for the dock's one line.
+
+    `freshness` is `coord_freshness.classify(...)` for `_home_dock_digest`
+    ("fresh" / "stale" / "absent"). `book` is `stale_withhold.book_state` for Home's
+    memo against the live book ({"state", "touched", "sold", "built_at"}), or None when
+    the dock couldn't read it; `kept` is the count of Act Today calls that stand
+    (CHANGED: `PartialRead.n_kept`; CURRENT: the verified view's `n_active`), or None.
+    After a trade the line states what is withheld, never a caveat beside a count
+    (A6 C3). Plain markdown text: no raw HTML, no `$`. Never raises.
+    """
+    try:
+        return _digest_line(digest, freshness, now_et_dt, book, kept)
+    except Exception:
+        if not isinstance(digest, dict):
+            return {"tier": "info", "text": NO_DIGEST_TEXT}
+        return {"tier": "warning", "text": _MATCH_TEXT.format(time=UNKNOWN_TIME)}
+
+
+_KEPT_BODY = ("🔴 {n} Act Today {calls} · no decision on anything else: "
+              "your holdings or sectors changed after 🏠 Home's last check")
+_NOKEPT_BODY = "No decision: your holdings or sectors changed after 🏠 Home's last check"
+_EARLIER_BODY = "No decision: 🏠 Home hasn't checked today's holdings yet"
+_MATCH_BODY = "No decision: 🏠 Home's last check can't be matched to your current holdings"
+_MATCH_TEXT = "🏠 Home at {time}: " + _MATCH_BODY + " · no notices"
+_OFFLINE_BODY = "No decision: Act Today couldn't be checked"
+_NO_NOTICES_BODY = "🔴 {n} Act Today · Home's notices didn't finish; open 🏠 Home for them"
+
+
+def _no_memo_line(digest, freshness, built, now, earlier_day, label) -> dict | None:
+    """The digest's own line when Home has no memo to match (D1 unknown book, D3 unread)
+    because there was nothing to memoise: a failed Brief build (act `offline`: said as
+    not checked, any freshness or day) or a fresh, same-day `no_holdings` digest. A stale
+    or earlier-day `no_holdings` digest is NOT used (a first trade may be logged since):
+    None, and the caller states no decision."""
+    act = digest.get("act")
+    if act == OFFLINE:
+        return _plain_line(digest, label)
+    if (act == NO_HOLDINGS and freshness == coord_freshness.FRESH
+            and built is not None and now is not None and not earlier_day):
+        return _plain_line(digest, label)
+    return None
+
+
+def _digest_line(digest, freshness, now_et_dt, book, kept) -> dict:
+    now = now_et_dt if isinstance(now_et_dt, datetime) else None
+    if now is not None:
+        now = now.astimezone(ET) if now.tzinfo is not None else ET.localize(now)
+    state = book.get("state") if isinstance(book, dict) else None
+    n_kept = _as_count(kept)
+    n_kept = n_kept if n_kept is not None and n_kept > 0 else None
+
+    if not isinstance(digest, dict):
+        # D0: a current memo with calls still states its count (the notices didn't finish).
+        if state == "current" and n_kept is not None:
+            b_built = _parse_memo_clock(book.get("built_at"), now)
+            label = UNKNOWN_TIME if b_built is None or now is None else _time_label(b_built, now)
+            return {"tier": "error",
+                    "text": f"🏠 Home at {label}: " + _NO_NOTICES_BODY.format(n=n_kept)}
+        return {"tier": "info", "text": NO_DIGEST_TEXT}
+
+    built = _parse_et(digest.get("built_at"))
+    label = UNKNOWN_TIME if built is None or now is None else _time_label(built, now)
+    earlier_day = built is not None and now is not None and built.date() < now.date()
+
+    if state not in _KNOWN_BOOK_STATES:                                   # D1
+        own = _no_memo_line(digest, freshness, built, now, earlier_day, label)
+        if own is not None:
+            return own
+        return _withheld_line(digest, label, _MATCH_BODY, "warning")
+    if state == "offline":                                                # D2
+        act = digest.get("act")
+        act = act if act in (ACT, CLEAR, OFFLINE, NO_HOLDINGS) else OFFLINE
+        if act == ACT and _as_count(digest.get("n_act")) is None:
+            act = OFFLINE
+        if act == OFFLINE:
+            return _withheld_line(digest, label, _act_text(OFFLINE, None), "warning")
+        return _withheld_line(digest, label, _OFFLINE_BODY, "warning")
+    if state == "unread":                                                 # D3
+        own = _no_memo_line(digest, freshness, built, now, earlier_day, label)
+        if own is not None:
+            return own
+        return _withheld_line(digest, label, _EARLIER_BODY if earlier_day else _MATCH_BODY,
+                              "warning")
+    if state == "changed":                                                # D4
+        if n_kept is not None:
+            return _withheld_line(
+                digest, label,
+                _KEPT_BODY.format(n=n_kept, calls=_calls(n_kept)), "error")
+        return _withheld_line(digest, label, _NOKEPT_BODY, "warning")
+    # D5: a current memo
+    if built is None or now is None:
+        return _withheld_line(digest, label, _MATCH_BODY, "warning")
+    if earlier_day:
+        return _withheld_line(digest, label, _EARLIER_BODY, "warning")
+    if freshness != coord_freshness.FRESH:
+        return _withheld_line(digest, label, _MATCH_BODY, "warning")
+    return _plain_line(digest, label)
+
+
+def dock_inputs(read) -> tuple:
+    """(book, kept) for `digest_line` from app.py's `_verified_act_today_read()` result
+    ({"view", "brief", "why", "book", "partial"} or None). `book` is read["book"] when a
+    dict, else None. `kept`: a CHANGED book with a `partial` whose `n_kept` is an int
+    (CHANGED calls that stand), or a CURRENT book with a view dict whose `n_active` is an
+    int (a bool is not a count); else None. Duck-typed; never raises."""
+    try:
+        if not isinstance(read, dict):
+            return None, None
+        book = read.get("book")
+        if not isinstance(book, dict):
+            return None, None
+        state = book.get("state")
+        kept = None
+        if state == "changed":
+            kept = _as_count(getattr(read.get("partial"), "n_kept", None))
+        elif state == "current":
+            view = read.get("view")
+            if isinstance(view, dict):
+                kept = _as_count(view.get("n_active"))
+        return book, kept
+    except Exception:
+        return None, None
 
 
 def summary_broker_note(digest) -> str | None:

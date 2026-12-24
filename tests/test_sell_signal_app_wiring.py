@@ -127,7 +127,7 @@ def test_the_catalyst_line_is_still_read_for_the_row_and_returns_nothing_for_act
 
 # -- the memo signature --------------------------------------------------------------------
 
-def test_the_schema_is_79_with_the_sell_signal_reason_first():
+def test_the_schema_is_80_with_a6_c2_first_and_the_sell_signal_reason_linked():
     line = _schema_line()
     # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
     assert line.strip().startswith("_SYNTH_SCHEMA_VER = 80  # bumped: A6 C2, ")

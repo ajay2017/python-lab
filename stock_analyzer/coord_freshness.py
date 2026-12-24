@@ -237,12 +237,12 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     # bottom dock on every other page. DECISION tier: it tells the owner whether
     # there is something to act on. None / absent = Home has not finished a
     # build this session (never an all-clear); a trade logged since makes it
-    # STALE, and the dock line then says so.
+    # STALE, and the dock line then states no decision on what changed (A6 C3).
     "_home_dock_digest": {
         "producer": "home", "tier": TIER_DECISION,
         "why": "the dock's one-line Act Today count and notices summary from "
                "Home's last build; stale after a logged trade, so the line "
-               "says it may be out of date",
+               "states only the Act Today calls that still stand, or no decision",
     },
     # Added with daily-budget chunk 5 (B1): the Watchlist's ENTER_NOW ASKS
     # (ticker, composite, price, F-255 sizing -- not their budgeted sizes),

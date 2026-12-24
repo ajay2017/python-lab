@@ -141,6 +141,17 @@ def _dg(act="clear", n_act=0, **kw):
     return d
 
 
+# A6 C3: the dock line reads Home's memo state against the live book; these digest-line tests
+# describe a digest read against a CURRENT book, so they pass one.
+_CURRENT = {"state": "current", "touched": frozenset(), "sold": frozenset(),
+            "built_at": BUILT.isoformat()}
+
+
+def _dl(digest, freshness, now, **kw):
+    kw.setdefault("book", _CURRENT)
+    return hdd.digest_line(digest, freshness, now, **kw)
+
+
 @pytest.mark.parametrize("n", [0, 1, 2, None])
 def test_build_digest_stores_the_count_or_none(n):
     d = hdd.build_digest(_view(), None, None, "x", broker_only_n=n)
@@ -159,7 +170,7 @@ def test_build_digest_default_is_none_not_zero():
 def test_digest_line_clear_with_robinhood_only_positions_is_a_warning_not_all_clear():
     for n, word in ((1, "1 Robinhood position not protected"),
                     (2, "2 Robinhood positions not protected")):
-        out = hdd.digest_line(_dg(broker_only_n=n), cf.FRESH, NOW)
+        out = _dl(_dg(broker_only_n=n), cf.FRESH, NOW)
         assert out["text"] == f"🏠 Home at 8:46 PM ET: ⚠️ {word} · no notices"
         assert out["tier"] == "warning"
         assert "nothing to act on" not in out["text"]
@@ -167,42 +178,45 @@ def test_digest_line_clear_with_robinhood_only_positions_is_a_warning_not_all_cl
 
 @pytest.mark.parametrize("n", [0, None])
 def test_digest_line_zero_or_unchecked_reads_as_before(n):
-    out = hdd.digest_line(_dg(broker_only_n=n), cf.FRESH, NOW)
+    out = _dl(_dg(broker_only_n=n), cf.FRESH, NOW)
     assert out["text"] == "🏠 Home at 8:46 PM ET: ✅ nothing to act on · no notices"
     assert out["tier"] == "info"
 
 
 def test_digest_line_legacy_digest_without_the_key_reads_as_before():
-    out = hdd.digest_line(_dg(), cf.FRESH, NOW)
+    out = _dl(_dg(), cf.FRESH, NOW)
     assert "✅ nothing to act on" in out["text"] and out["tier"] == "info"
 
 
 @pytest.mark.parametrize("junk", ["2", 2.5, True, None])
 def test_digest_line_non_int_count_is_ignored(junk):
-    out = hdd.digest_line(_dg(broker_only_n=junk), cf.FRESH, NOW)
+    out = _dl(_dg(broker_only_n=junk), cf.FRESH, NOW)
     assert "✅ nothing to act on" in out["text"]
 
 
 def test_digest_line_derisk_unchecked_keeps_precedence_over_robinhood_only():
-    out = hdd.digest_line(_dg(risk_off_unchecked=True, broker_only_n=2), cf.FRESH, NOW)
+    out = _dl(_dg(risk_off_unchecked=True, broker_only_n=2), cf.FRESH, NOW)
     assert "⚠️ de-risk check couldn't run" in out["text"]
     assert "Robinhood" not in out["text"]
     assert out["tier"] == "warning"
 
 
 def test_digest_line_act_offline_and_no_holdings_unchanged_by_the_count():
-    act = hdd.digest_line(_dg(act="act", n_act=3, broker_only_n=2), cf.FRESH, NOW)
+    act = _dl(_dg(act="act", n_act=3, broker_only_n=2), cf.FRESH, NOW)
     assert "🔴 3 Act Today" in act["text"] and "Robinhood" not in act["text"]
     assert act["tier"] == "error"
-    off = hdd.digest_line(_dg(act="offline", n_act=None, broker_only_n=2), cf.FRESH, NOW)
+    off = _dl(_dg(act="offline", n_act=None, broker_only_n=2), cf.FRESH, NOW)
     assert "NOT checked" in off["text"] and "Robinhood" not in off["text"]
-    nh = hdd.digest_line(_dg(act="no_holdings", n_act=None, broker_only_n=2), cf.FRESH, NOW)
+    nh = _dl(_dg(act="no_holdings", n_act=None, broker_only_n=2), cf.FRESH, NOW)
     assert "no holdings yet" in nh["text"] and "Robinhood" not in nh["text"]
 
 
-def test_digest_line_stale_caveat_still_applies_with_the_count():
-    out = hdd.digest_line(_dg(broker_only_n=1), cf.STALE, NOW)
-    assert "may be out of date: the book changed since" in out["text"]
+def test_digest_line_stale_stamp_beside_a_current_book_never_prints_the_count():
+    # A6 C3: the "may be out of date" caveat is gone; a STALE stamp with a CURRENT memo reads as
+    # "can't be matched" (the Robinhood-only count isn't printed beside it).
+    out = _dl(_dg(broker_only_n=1), cf.STALE, NOW)
+    assert "can't be matched to your current holdings" in out["text"]
+    assert "Robinhood" not in out["text"] and "may be out of date" not in out["text"]
 
 
 def test_summary_broker_note_texts():

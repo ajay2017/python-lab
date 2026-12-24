@@ -420,7 +420,11 @@ def _line(digest):
     from stock_analyzer.market_time import ET
     from datetime import datetime
     now = datetime(2026, 12, 3, 9, 30, tzinfo=ET)
-    return hdd.digest_line(digest, cf.FRESH, now)
+    # A6 C3: the dock line reads Home's memo state against the live book; these tests pin the
+    # act-text wording of a digest read against a CURRENT book.
+    book = {"state": "current", "touched": frozenset(), "sold": frozenset(),
+            "built_at": "2026-12-03T09:00:00-05:00"}
+    return hdd.digest_line(digest, cf.FRESH, now, book=book)
 
 
 def test_dock_legacy_digest_with_only_risk_off_unchecked_keeps_todays_text():

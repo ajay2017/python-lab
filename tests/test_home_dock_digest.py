@@ -89,6 +89,17 @@ def test_notices_are_normalized_and_halves_never_stand_alone():
     assert d["built_at"] is None
 
 
+# A6 C3: the dock line now reads Home's memo state against the live book. The legacy digest-line
+# tests below describe a digest read against a CURRENT book, so they pass one.
+_CURRENT = {"state": "current", "touched": frozenset(), "sold": frozenset(),
+            "built_at": BUILT_TODAY.isoformat()}
+
+
+def _dl(digest, freshness, now, **kw):
+    kw.setdefault("book", _CURRENT)
+    return hdd.digest_line(digest, freshness, now, **kw)
+
+
 # ── digest_line ──────────────────────────────────────────────────────────────
 
 def test_none_digest_is_an_info_line_that_never_says_all_clear():
@@ -101,31 +112,31 @@ def test_none_digest_is_an_info_line_that_never_says_all_clear():
 
 
 def test_act_count_is_an_error_line_with_the_time():
-    line = hdd.digest_line(_dg("act", 3), cf.FRESH, NOW)
+    line = _dl(_dg("act", 3), cf.FRESH, NOW)
     assert line["tier"] == "error"
     assert line["text"] == "🏠 Home at 8:46 PM ET: 🔴 3 Act Today · no notices"
 
 
 def test_clear_with_no_notices_is_plain_info():
-    line = hdd.digest_line(_dg("clear", 0), cf.FRESH, NOW)
+    line = _dl(_dg("clear", 0), cf.FRESH, NOW)
     assert line == {"tier": "info", "text": "🏠 Home at 8:46 PM ET: ✅ nothing to act on · no notices"}
 
 
 def test_offline_says_not_checked_and_is_a_warning_and_never_zero():
-    line = hdd.digest_line(_dg("offline", None), cf.FRESH, NOW)
+    line = _dl(_dg("offline", None), cf.FRESH, NOW)
     assert line["tier"] == "warning"
     assert "Act Today was NOT checked (the Brief couldn't be built)" in line["text"]
     assert "0 Act Today" not in line["text"]
 
 
 def test_no_holdings_wording():
-    line = hdd.digest_line(_dg("no_holdings", None), cf.FRESH, NOW)
+    line = _dl(_dg("no_holdings", None), cf.FRESH, NOW)
     assert line["text"] == "🏠 Home at 8:46 PM ET: no holdings yet · no notices"
     assert line["tier"] == "info"
 
 
 def test_quiet_notes_form_reads_once_without_a_double_separator():
-    line = hdd.digest_line(_dg("clear", 0, "info", "· 4 notes"), cf.FRESH, NOW)
+    line = _dl(_dg("clear", 0, "info", "· 4 notes"), cf.FRESH, NOW)
     assert line["text"].endswith("✅ nothing to act on · 4 notes")
     assert "· ·" not in line["text"]
     assert line["tier"] == "info"
@@ -133,50 +144,55 @@ def test_quiet_notes_form_reads_once_without_a_double_separator():
 
 def test_notice_tiers_raise_the_line_tier():
     named = "⚠️ Needs a look: **Broker drift**"
-    assert hdd.digest_line(_dg("clear", 0, "warning", named), cf.FRESH, NOW)["tier"] == "warning"
-    assert hdd.digest_line(_dg("clear", 0, "error", named), cf.FRESH, NOW)["tier"] == "error"
+    assert _dl(_dg("clear", 0, "warning", named), cf.FRESH, NOW)["tier"] == "warning"
+    assert _dl(_dg("clear", 0, "error", named), cf.FRESH, NOW)["tier"] == "error"
     # an offline Act Today with an error notice is the worse of the two
-    assert hdd.digest_line(_dg("offline", None, "error", named), cf.FRESH, NOW)["tier"] == "error"
-    assert named in hdd.digest_line(_dg("clear", 0, "warning", named), cf.FRESH, NOW)["text"]
+    assert _dl(_dg("offline", None, "error", named), cf.FRESH, NOW)["tier"] == "error"
+    assert named in _dl(_dg("clear", 0, "warning", named), cf.FRESH, NOW)["text"]
 
 
-def test_stale_epoch_appends_the_trade_caveat_and_raises_info_to_warning():
-    line = hdd.digest_line(_dg("clear", 0), cf.STALE, NOW)
+def test_stale_epoch_with_a_current_book_cant_be_matched_and_is_a_warning():
+    # A6 C3: a STALE stamp beside a "current" memo is inconsistent; the line says it can't be
+    # matched (no "may be out of date" caveat beside a count).
+    line = _dl(_dg("clear", 0), cf.STALE, NOW)
     assert line["tier"] == "warning"
-    assert line["text"].endswith(
-        " · may be out of date: the book changed since (a trade or holdings update)")
+    assert line["text"] == ("🏠 Home at 8:46 PM ET: No decision: 🏠 Home's last check can't be "
+                            "matched to your current holdings · no notices")
 
 
 def test_stale_never_lowers_an_error():
-    assert hdd.digest_line(_dg("act", 2), cf.STALE, NOW)["tier"] == "error"
+    # the digest is stale (a trade) and the book changed: the kept calls still stand, as an error
+    changed = {"state": "changed", "touched": frozenset({"OKTA"}), "sold": frozenset(),
+               "built_at": BUILT_TODAY.isoformat()}
+    assert _dl(_dg("act", 2), cf.STALE, NOW, book=changed, kept=2)["tier"] == "error"
 
 
 def test_built_yesterday_shows_the_date_and_the_earlier_day_caveat():
     built = _et(2026, 11, 18, 20, 46)
-    line = hdd.digest_line(_dg("clear", 0, built=built), cf.FRESH, NOW)
+    line = _dl(_dg("clear", 0, built=built), cf.FRESH, NOW)
     assert line["text"].startswith("🏠 Home at Nov 18, 8:46 PM ET: ")
-    assert line["text"].endswith(" · may be out of date: it is from an earlier day")
+    assert "No decision: 🏠 Home hasn't checked today's holdings yet" in line["text"]
     assert line["tier"] == "warning"
 
 
 def test_built_before_a_weekend_is_an_earlier_day():
     built = _et(2026, 11, 20, 16, 30)                 # Fri
     monday = _et(2026, 11, 23, 9, 35)
-    line = hdd.digest_line(_dg("clear", 0, built=built), cf.FRESH, monday)
+    line = _dl(_dg("clear", 0, built=built), cf.FRESH, monday)
     assert "Nov 20, 4:30 PM ET" in line["text"]
-    assert "it is from an earlier day" in line["text"]
+    assert "🏠 Home hasn't checked today's holdings yet" in line["text"]
 
 
 def test_a_session_spanning_midnight_uses_the_et_date_not_utc():
     # 11:30 PM ET is already the next UTC day; both timestamps are the same ET day.
     built = _et(2026, 11, 19, 23, 30)
     now = _et(2026, 11, 19, 23, 50)
-    line = hdd.digest_line(_dg("clear", 0, built=built), cf.FRESH, now.astimezone(ET))
+    line = _dl(_dg("clear", 0, built=built), cf.FRESH, now.astimezone(ET))
     assert "Nov" not in line["text"] and "11:30 PM ET" in line["text"]
     assert "earlier day" not in line["text"]
     # built just before ET midnight, read just after: an earlier day
     after = _et(2026, 11, 20, 0, 10)
-    assert "it is from an earlier day" in hdd.digest_line(
+    assert "🏠 Home hasn't checked today's holdings yet" in _dl(
         _dg("clear", 0, built=built), cf.FRESH, after)["text"]
 
 
@@ -184,15 +200,15 @@ def test_dst_change_day_formats_the_clock_in_et():
     # Sun 2026-11-01 DST ends: 1:30 AM EST (second pass) is a valid ET label.
     built = ET.localize(datetime(2026, 11, 1, 1, 30), is_dst=False)
     now = ET.localize(datetime(2026, 11, 1, 9, 0), is_dst=False)
-    line = hdd.digest_line(_dg("clear", 0, built=built), cf.FRESH, now)
+    line = _dl(_dg("clear", 0, built=built), cf.FRESH, now)
     assert "1:30 AM ET" in line["text"]
     # a UTC-offset ISO string converts to the same ET label
     d = _dg("clear", 0)
     d["built_at"] = "2026-11-01T06:30:00+00:00"        # 1:30 AM EST
-    assert "1:30 AM ET" in hdd.digest_line(d, cf.FRESH, now)["text"]
+    assert "1:30 AM ET" in _dl(d, cf.FRESH, now)["text"]
     # spring forward: 2026-03-08 3:05 AM EDT
     spring = ET.localize(datetime(2026, 3, 8, 3, 5))
-    line = hdd.digest_line(_dg("clear", 0, built=spring), cf.FRESH,
+    line = _dl(_dg("clear", 0, built=spring), cf.FRESH,
                            ET.localize(datetime(2026, 3, 8, 12, 0)))
     assert "3:05 AM ET" in line["text"]
 
@@ -201,41 +217,42 @@ def test_unparsable_built_at_is_stale_with_no_time():
     for bad in (None, "", "not a date", "2026-11-19T20:46:00"):   # last: no zone
         d = _dg("clear", 0)
         d["built_at"] = bad
-        line = hdd.digest_line(d, cf.FRESH, NOW)
+        line = _dl(d, cf.FRESH, NOW)
         assert line["text"].startswith("🏠 Home at an unknown time: ")
-        assert "may be out of date" in line["text"]
+        assert "🏠 Home's last check can't be matched to your current holdings" in line["text"]
         assert line["tier"] == "warning"
 
 
 def test_absent_stamp_with_a_digest_is_treated_as_stale():
-    line = hdd.digest_line(_dg("clear", 0), cf.ABSENT, NOW)
+    line = _dl(_dg("clear", 0), cf.ABSENT, NOW)
     assert line["tier"] == "warning"
-    assert "may be out of date: it isn't marked current" in line["text"]
+    assert "can't be matched to your current holdings" in line["text"]
 
 
-def test_fresh_same_day_has_no_caveat():
-    assert "may be out of date" not in hdd.digest_line(_dg("clear", 0), cf.FRESH, NOW)["text"]
+def test_fresh_same_day_has_no_withholding_wording():
+    text = _dl(_dg("clear", 0), cf.FRESH, NOW)["text"]
+    assert "No decision" not in text and "may be out of date" not in text
 
 
 def test_text_is_plain_markdown_without_html_or_dollar_signs():
     for d in (_dg("act", 2, "warning", "⚠️ Needs a look: **Broker drift** · 1 more note"),
               _dg("offline", None), _dg("no_holdings", None), _dg("clear", 0, "info", "· 3 notes")):
         for fresh in (cf.FRESH, cf.STALE, cf.ABSENT):
-            text = hdd.digest_line(d, fresh, NOW)["text"]
+            text = _dl(d, fresh, NOW)["text"]
             assert "<" not in text and "$" not in text
     assert "<" not in hdd.NO_DIGEST_TEXT and "$" not in hdd.NO_DIGEST_TEXT
 
 
 def test_naive_now_is_read_as_et_and_junk_now_degrades_to_unknown_time():
     naive_now = datetime(2026, 11, 19, 21, 0)
-    assert hdd.digest_line(_dg("clear", 0), cf.FRESH, naive_now)["text"].startswith(
+    assert _dl(_dg("clear", 0), cf.FRESH, naive_now)["text"].startswith(
         "🏠 Home at 8:46 PM ET: ")
-    assert "unknown time" in hdd.digest_line(_dg("clear", 0), cf.FRESH, None)["text"]
+    assert "unknown time" in _dl(_dg("clear", 0), cf.FRESH, None)["text"]
 
 
 def test_unknown_act_value_or_act_without_a_count_reads_not_checked():
-    assert "NOT checked" in hdd.digest_line(_dg("???", None), cf.FRESH, NOW)["text"]
-    assert "NOT checked" in hdd.digest_line(_dg("act", None), cf.FRESH, NOW)["text"]
+    assert "NOT checked" in _dl(_dg("???", None), cf.FRESH, NOW)["text"]
+    assert "NOT checked" in _dl(_dg("act", None), cf.FRESH, NOW)["text"]
 
 
 # ── RiskOffUnchecked (RiskListwiseYoung C4 fix round) ────────────────────────
@@ -254,7 +271,7 @@ def test_build_digest_stores_the_unchecked_flag_as_a_bool(val, expected):
 def test_clear_with_unchecked_never_says_nothing_to_act_on_and_is_amber():
     dg = _dg("clear", 0)
     dg["risk_off_unchecked"] = True
-    line = hdd.digest_line(dg, cf.FRESH, NOW)
+    line = _dl(dg, cf.FRESH, NOW)
     assert line == {"tier": "warning", "text": (
         "🏠 Home at 8:46 PM ET: ⚠️ de-risk check couldn't run · no notices")}
     assert "nothing to act on" not in line["text"] and "$" not in line["text"]
@@ -264,7 +281,7 @@ def test_clear_without_the_flag_or_with_a_non_bool_stays_the_calm_line():
     for extra in ({}, {"risk_off_unchecked": False}, {"risk_off_unchecked": "yes"}):
         dg = _dg("clear", 0)
         dg.update(extra)
-        line = hdd.digest_line(dg, cf.FRESH, NOW)
+        line = _dl(dg, cf.FRESH, NOW)
         assert line == {"tier": "info",
                         "text": "🏠 Home at 8:46 PM ET: ✅ nothing to act on · no notices"}
 
@@ -272,14 +289,14 @@ def test_clear_without_the_flag_or_with_a_non_bool_stays_the_calm_line():
 def test_unchecked_flag_never_softens_the_act_or_offline_states():
     dg = _dg("act", 2)
     dg["risk_off_unchecked"] = True
-    assert hdd.digest_line(dg, cf.FRESH, NOW)["tier"] == "error"
-    assert "🔴 2 Act Today" in hdd.digest_line(dg, cf.FRESH, NOW)["text"]
+    assert _dl(dg, cf.FRESH, NOW)["tier"] == "error"
+    assert "🔴 2 Act Today" in _dl(dg, cf.FRESH, NOW)["text"]
     dg = _dg("offline", None)
     dg["risk_off_unchecked"] = True
-    assert "NOT checked" in hdd.digest_line(dg, cf.FRESH, NOW)["text"]
+    assert "NOT checked" in _dl(dg, cf.FRESH, NOW)["text"]
 
 
 def test_unchecked_clear_can_still_be_raised_by_a_louder_notices_tier():
     dg = _dg("clear", 0, tier="error", headline="🔴 something")
     dg["risk_off_unchecked"] = True
-    assert hdd.digest_line(dg, cf.FRESH, NOW)["tier"] == "error"
+    assert _dl(dg, cf.FRESH, NOW)["tier"] == "error"

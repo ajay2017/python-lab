@@ -813,6 +813,20 @@ def blocks_add(r) -> bool:
 _BOOK_STATES = frozenset({CURRENT, CHANGED, UNREAD, OFFLINE})
 
 
+def holdings_unread(fail_rec) -> bool:
+    """Is the holdings read unread, given the `_db_load_failure` record? True for a dict
+    whose scope is "holdings" and for a dict with no / an unknown scope, and for any other
+    truthy non-dict (fail closed: an unknown shape is unread). False for None / falsy and
+    for scope "partial" (the watchlist or the trades failed, db.py `load_failure_record`;
+    the holdings were read). Never raises."""
+    try:
+        if isinstance(fail_rec, dict):
+            return fail_rec.get("scope") != "partial"
+        return bool(fail_rec)
+    except Exception:
+        return True
+
+
 def live_book_sig(rows, *, load_failed):
     """The live holdings signature `book_state` compares against: `home_currency.
     holdings_signature(rows)`, or None. None when `load_failed` is truthy or `rows` is not a
