@@ -1670,6 +1670,10 @@ _GATE_FILES = {
     # docs/plans/leverage-limits-b-core-spec.md C.16): decides against LEVERAGE_LIMIT_X whether
     # account leverage holds every new-position size and how much room is left under it.
     "stock_analyzer/leverage_limits.py",
+    # Added 2026-12-23 (LeverageLimits C5-1, CashAsOfFrozenConnection, docs/plans/c5-frozen-cash.md):
+    # decides from the cash row alone whether Robinhood's cash figure is an older copy than its save
+    # time (a floor that tightens the basis and the leverage gross), or unread (sizes withheld).
+    "stock_analyzer/cash_as_of.py",
     # Added 2026-10-02 (review M4, owner decision): this hook is the single
     # choke-point enforcing every gate above -- Critical #2 (the push-gate
     # marker bug) shipped here and took 3 implementation rounds to fully

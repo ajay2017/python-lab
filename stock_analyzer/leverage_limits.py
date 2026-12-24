@@ -31,7 +31,11 @@ Leverage = gross used / the budget's net-capital basis, each pair ONE freshness:
     the snapshot still holds (`post_sync`, `effective_capital.broker_post_sync`: each
     SELL capped at that ticker's shortfall in the frame). An unknown-time SELL is not
     subtracted: the gross can only read high. A broker source with no
-    `post_sync` is unknown.
+    `post_sync` is unknown. Under a floored cash row (LeverageLimits C5-1,
+    `cash_as_of`: Robinhood's figure is an older copy than its save time) the gap
+    BUYs that copy is still short of (`post_sync["gap_buy"]`, at the frame's price,
+    capped per ticker at the frame's positive row) are added as well; a gap SELL is
+    never subtracted.
 A gross or basis that can't be read as a positive number is "unknown" ("account
 leverage couldn't be measured"), never clear.
 
@@ -115,7 +119,9 @@ def _unknown(res) -> dict:
 def _broker_gross(res, gross_book, post_sync):
     """Robinhood's positions plus what was logged after the sync; None = unknown.
     `post_sync["sell"]` is already capped to what the snapshot still holds (a SELL it
-    already reflects must not come off a second time)."""
+    already reflects must not come off a second time). `post_sync["gap_buy"]` (absent
+    = no floor = pre-C5) is added: a BUY filled between a frozen copy's own stamp and its
+    save time that the copy lacks; a gap SELL is never subtracted (the gross reads high)."""
     gross = _num(gross_book)
     adj = _num(res.get("frame_adjust"))
     if gross is None or adj is None or not isinstance(post_sync, dict):
@@ -125,7 +131,10 @@ def _broker_gross(res, gross_book, post_sync):
     sell = _num(post_sync.get("sell"))
     if buy is None or u_buy is None or sell is None:
         return None
-    return gross - adj + buy + u_buy - sell
+    gap = _num(post_sync.get("gap_buy", 0.0))     # absent = no floor = pre-C5
+    if gap is None or gap < 0:
+        return None
+    return gross - adj + buy + u_buy - sell + gap
 
 
 def _apply(basis_result, gross_book, post_sync) -> dict:

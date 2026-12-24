@@ -1,6 +1,6 @@
 # C5: a frozen broker cash record can't size buys too big (CashAsOfFrozenConnection)
 
-**Status:** DESIGN 2026-12-23. **Owner approved Q1–Q3 and the reversal as recommended (2026-12-23 evening); Q0 data read (docs/sql/c5-snaptrade-live-read.sql) owed by the owner, not blocking C5-1.** Opus planner pass (PROCEED after a data read and Q0–Q3) and an adversarial Opus pass (FIX-FIRST on four design points, folded in below). No code yet. Lane B, after PaydownWhatIfDefault; LeverageLimits order C5 → C0 → C4.
+**Status:** DESIGN 2026-12-23. **Owner approved Q1–Q3 and the reversal as recommended (2026-12-23 evening); Q0 data read (docs/sql/c5-snaptrade-live-read.sql) owed by the owner, not blocking C5-1.** Opus planner pass (PROCEED after a data read and Q0–Q3) and an adversarial Opus pass (FIX-FIRST on four design points, folded in below). C5-1 built 2026-12-23 (pure core, inert; Opus SHIP, 0 blocking); C5-2 next, after the Q0 read. Lane B, after PaydownWhatIfDefault; LeverageLimits order C5 → C0 → C4.
 
 ## Problem (verified at HEAD `3f9aaa93`)
 
@@ -26,6 +26,18 @@
 - **Q2:** gap buys subtracted, gap sells not added (above).
 - **Q3:** one clause, only when the floor moved a figure or sizes are withheld, stating what the app did; 💰 Account's net-capital caveat agrees.
 - **Reversal line:** C5 reverses "the connection verdict never feeds sizing" (F-244f, `broker_connection.decide` docstring) in the tightening direction, and changes leverage-limits-b.md test 12.
+
+## C5-1 (2026-12-23): built, Opus SHIP, 0 blocking — inert
+
+Pure core only: `cash_as_of.py` (new gate module, `_GATE_FILES` 233), `sync_timing.gap_codes` (two-cut classifier), `daily_budget.trades_in_gap` / `unknown_basis` / `budget_basis(age_from=, gap_floor=)`, `effective_capital` `CASH_CHECK_UNSET` / `broker_post_sync(gap_floor=)` / `reconciled_basis` states, `leverage_limits._broker_gross` + `gap_buy`. No production site passes `cash_check` yet, so every output equals HEAD's (B7 tests). Lead call F1: a frame row's `dollars` is (journal − broker) × price, so the gap-buy cap is the POSITIVE row (Robinhood's copy short); a negative row or no row adds 0.
+
+**Carried into C5-2 (review non-blocking notes):**
+1. `frame_ok` (effective_capital ~:195) should mean "reconcile can actually compare" (`broker_frame._frame_adjust(frame) is not None` plus a numeric gross and cash), not just `state == "ok"`; today an unusable "ok" frame skips the journal floor (never looser, misses the tightening).
+2. The gap-buy cap (~:152) uses the frame's whole `diff`, which also covers post-sync / unknown-time BUY shares of the same ticker already added via `buy` / `u_buy`: cap at `diff` minus those shares (tightening-only today).
+3. Carry `post["gap_tickers"]` as `leverage_gap_tickers` in `broker_fields` (the Q3 clause needs the names on the frame-ok path).
+4. Move "the resolve call exists" out of the strict-xfail AST tripwires (tests/test_frozen_cash_basis.py ~:895-908) so a rename can't make them xfail for the wrong reason.
+5. DDL order: the planner's DDL backfills the existing broker row's stamp to its save time (reads "current"), so a NULL never reaches a broker row before the next sync; keep that UPDATE. If SnapTrade's stamp means "holdings last changed" rather than "last refreshed", floors become routine and a >7-day stamp withholds every size: settle with the Q0 read BEFORE C5-2 ships.
+6. A placeholder row dated the floor's own ET day reads GAP even after that day's close (date-only tightening, fits Q2): name it in the C5-3 docs.
 
 ## Siblings named (log, don't build in C5)
 

@@ -258,6 +258,39 @@ def row_codes(trades_df, sync_at) -> "np.ndarray | None":
     return _codes(trades_df, sync, ts_all, fast=True)
 
 
+# A fifth verdict, only `gap_codes` returns it (never `row_codes`).
+GAP = 4
+
+
+def gap_codes(trades_df, floor_at, cut_at) -> "np.ndarray | None":
+    """The two-cut classifier for a broker cash row that is an OLDER copy than its
+    save time (LeverageLimits C5-1, `docs/plans/c5-frozen-cash.md`): `floor_at` is
+    when Robinhood's copy was really taken, `cut_at` is when the app saved it.
+
+    Same int8 array as `row_codes(trades_df, cut_at)` (the verdict against the
+    save time), except that a row certainly BEFORE the cut that is NOT certainly
+    at or before the floor (`row_codes(trades_df, floor_at)` says AFTER or
+    UNKNOWN) comes back `GAP` (4): in the journal, possibly absent from the
+    older copy. Precedence: AFTER the cut stays AFTER; UNKNOWN against the cut
+    stays UNKNOWN; UNREADABLE stays; BEFORE the cut and certainly at or before
+    the floor stays BEFORE. Strict ties, fill / recorded / placeholder kinds and
+    unreadable rows are `row_codes`' own: a fill exactly AT the floor is BEFORE,
+    exactly AT the cut is GAP; a floor at or after the cut has no GAP rows.
+    None when either instant or the log can't be read (never "no gap").
+
+    NEVER use the floor as a single cut: a gap SELL read against the floor alone
+    is "certainly after", so a caller would add its proceeds (loosening). The
+    two cuts keep a gap row out of both the post-save set and the BEFORE set.
+    """
+    c_cut = row_codes(trades_df, cut_at)
+    c_floor = row_codes(trades_df, floor_at)
+    if c_cut is None or c_floor is None:
+        return None
+    out = c_cut.copy()
+    out[(c_cut == BEFORE) & np.isin(c_floor, (AFTER, UNKNOWN))] = GAP
+    return out
+
+
 def _classify(trades_df, sync_at, fast: bool) -> "dict | None":
     """`classify_vs_sync`; `fast=False` is the reference path the tests use."""
     if trades_df is None or not isinstance(trades_df, pd.DataFrame):

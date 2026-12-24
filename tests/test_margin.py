@@ -333,6 +333,8 @@ _GATE_MODULES = [
     # LeverageLimits B-core (2026-12-23): the account-leverage limit (decision-bearing, pure);
     # replaced the entry-holds A2 3.0x stopgap module
     "stock_analyzer.leverage_limits",
+    # LeverageLimits C5-1 (2026-12-23): decides from the cash row alone whether the broker cash figure is an older copy
+    "stock_analyzer.cash_as_of",
     # batch 1d (2026-12-20): the leverage limit's decision stated in words (decision-bearing, pure)
     "stock_analyzer.leverage_decision_text",
 ]
