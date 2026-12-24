@@ -1,5 +1,13 @@
 """Leverage-vs-equity giveback disclosure (Summary / Book Safety, 2026-10-02).
 
+NO UI CALLER since LeverageLimits U2 (2026-12-23): 🧾 Summary's Book Safety card no longer
+renders this disclosure (it stated a bare 2.0x reference and "$X smaller / $Y more cash"
+figures); it now relays the leverage limit's own decision (`leverage_decision_text`). This
+module is dormant and stays only until sell leg C's C0 moves `flow_adjusted_equity_series`
+into `equity_drawdown.py` and deletes `assess` / `disclosure_lines`
+(docs/plans/leverage-limits-b.md). `assess(target=...)` takes its target as a parameter, so
+nothing here reads a constant.
+
 Pure logic — no Streamlit, no DB calls. All I/O (the account_daily_snapshots
 rows, the flow ledger) is read by the caller and injected here. Mirrors the
 pattern of `coord_freshness.py`/`outage_gate.py`: a NEW module rather than

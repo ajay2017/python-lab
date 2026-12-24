@@ -4448,7 +4448,7 @@ def _run_debrief(now_et, force: bool) -> int:
     from stock_analyzer import period_attribution as _pa
     from stock_analyzer import period_inputs as _pi
     from stock_analyzer import thesis_review_status as _thesis_review_status
-    from stock_analyzer.constants import LEVERAGE_REFERENCE_TARGET
+    from stock_analyzer.constants import LEVERAGE_LIMIT_X
 
     # N1 pre-step: repair stale PAST account_daily_snapshots rows (a Friday fill
     # confirmed on Saturday) before the engine reads them. Never stops the
@@ -4623,7 +4623,7 @@ def _run_debrief(now_et, force: bool) -> int:
 
     core = _pi.compute_period_core(
         inputs, week_start, week_ending,
-        spy_prices_by_date=spy_by_date, reference_leverage=LEVERAGE_REFERENCE_TARGET,
+        spy_prices_by_date=spy_by_date, leverage_limit=LEVERAGE_LIMIT_X,
     )
 
     # Build data package and call LLM

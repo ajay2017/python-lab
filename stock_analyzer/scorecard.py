@@ -322,7 +322,7 @@ def leverage_window(account_snapshots_df, today) -> "tuple[date, date] | None":
     return date(first[0], first[1], 1), _month_end(*last)
 
 
-def leverage_verdict(inputs, spy_closes, *, today, reference_leverage) -> dict:
+def leverage_verdict(inputs, spy_closes, *, today, leverage_limit) -> dict:
     """Did borrowed money pay for its interest, over complete months with interest posted.
 
     `inputs` is `period_inputs.load_engine_inputs(db, start, end)` or None, built over at
@@ -347,7 +347,7 @@ def leverage_verdict(inputs, spy_closes, *, today, reference_leverage) -> dict:
         try:
             return period_inputs.compute_period_core(
                 inputs, start, period_end, spy_prices_by_date=spy_closes,
-                reference_leverage=reference_leverage)
+                leverage_limit=leverage_limit)
         except Exception:  # noqa: BLE001 -- an engine failure is "couldn't check", not a crash
             return None
 

@@ -163,7 +163,7 @@ def _week_core(**kw):
         inp[k] = v
     spy = {FRI: 100.0, MON: 101.0}
     return pi.compute_period_core(inp, D("2026-10-12"), SUN, spy_prices_by_date=spy,
-                                  reference_leverage=2.0), (t, a, dl)
+                                  leverage_limit=2.0), (t, a, dl)
 
 
 def test_synthetic_week_package():
@@ -227,7 +227,7 @@ def test_package_agrees_with_reports_account_return_and_recon():
     spy = {FRI: 100.0, MON: 101.0}
     inp = _inputs(t, a, dl, flows=[], income=INT_EV)
     core = pi.compute_period_core(inp, D("2026-10-12"), SUN, spy_prices_by_date=spy,
-                                  reference_leverage=2.0)
+                                  leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, t)
     direct = pa.reconcile_period(
         period_start=D("2026-10-12"), period_end=SUN, trades_df=t, account_snapshots_df=a,
@@ -263,7 +263,7 @@ def test_trades_none_is_not_narratable_and_generate_never_calls_client():
     constructed, calls = _fake_client_never_called()
     _t, a, dl = week_world()
     core = pi.compute_period_core(_inputs(None, a, dl, flows=[], income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date=None, reference_leverage=2.0)
+                                  spy_prices_by_date=None, leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, None)
     assert pkg["narratable"] is False
     assert da.generate_debrief(pkg, api_key="k") is None
@@ -274,7 +274,7 @@ def test_pre_coverage_week_is_still_narrated_without_a_headline_number():
     t, a, dl = week_world()
     a2 = a[a["snapshot_date"] != FRI.isoformat()]   # no valid start record
     core = pi.compute_period_core(_inputs(t, a2, dl, flows=[], income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, reference_leverage=2.0)
+                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, t)
     assert pkg["narratable"] is True and pkg["result_status"] == "pre_coverage"
     assert pkg["performance_pct"] is None and pkg["spy_pct"] is None and pkg["alpha_pct"] is None
@@ -290,7 +290,7 @@ def test_pre_coverage_week_is_still_narrated_without_a_headline_number():
 def test_flows_none_makes_account_return_offline_but_contributors_remain():
     t, a, dl = week_world()
     core = pi.compute_period_core(_inputs(t, a, dl, flows=None, income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, reference_leverage=2.0)
+                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, t)
     assert core["account_return"]["status"] == "offline"
     assert pkg["performance_pct"] is None
@@ -300,7 +300,7 @@ def test_flows_none_makes_account_return_offline_but_contributors_remain():
 def test_income_none_makes_interest_unknown():
     t, a, dl = week_world()
     core = pi.compute_period_core(_inputs(t, a, dl, flows=[], income=None), D("2026-10-12"), SUN,
-                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, reference_leverage=2.0)
+                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, t)
     wf = pkg["waterfall"]
     assert wf["interest"] is None and wf["dividends"] is None and wf["fees"] is None
@@ -310,7 +310,7 @@ def test_income_none_makes_interest_unknown():
 def test_spy_missing_d1_withholds_spy_and_alpha_and_marks_pending():
     t, a, dl = week_world()
     core = pi.compute_period_core(_inputs(t, a, dl, flows=[], income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date={FRI: 100.0}, reference_leverage=2.0)
+                                  spy_prices_by_date={FRI: 100.0}, leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, t)
     assert pkg["spy_pct"] is None and pkg["alpha_pct"] is None and pkg["spy_pending"] is True
     assert pkg["performance_pct"] == pytest.approx(-11.5)
@@ -336,7 +336,7 @@ def test_nan_spy_close_on_d1_reads_as_pending_never_a_return():
     spy = pi.spy_closes_by_date(hist)
     assert spy == {FRI: 100.0}
     core = pi.compute_period_core(_inputs(t, a, dl, flows=[], income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date=spy, reference_leverage=2.0)
+                                  spy_prices_by_date=spy, leverage_limit=2.0)
     pkg = da.build_debrief_package(SUN, core, None, t)
     assert pkg["spy_pct"] is None and pkg["alpha_pct"] is None and pkg["spy_pending"] is True
 
@@ -344,7 +344,7 @@ def test_nan_spy_close_on_d1_reads_as_pending_never_a_return():
 def test_pre_coverage_secondary_figure_is_never_promoted_to_the_headline():
     t, a, dl = week_world()
     core = pi.compute_period_core(_inputs(t, a, dl, flows=[], income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, reference_leverage=2.0)
+                                  spy_prices_by_date={FRI: 100.0, MON: 101.0}, leverage_limit=2.0)
     core["recon"] = dict(core["recon"], status="pre_coverage", pre_coverage_reason="no_start_record")
     core["account_return"] = {"status": "pre_coverage", "earliest_valid_date": D("2026-10-01"),
                               "secondary": {"d0": D("2026-10-01"), "d1": D("2026-10-12"),
@@ -390,7 +390,7 @@ def test_leverage_line_uses_reports_endpoint_figure_and_only_above_one_x():
 def test_unknown_reason_flows_unreadable():
     t, a, dl = week_world()
     core = pi.compute_period_core(_inputs(t, a, dl, flows=None, income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date=None, reference_leverage=2.0)
+                                  spy_prices_by_date=None, leverage_limit=2.0)
     assert core["recon"]["status"] != "pre_coverage"
     pkg = da.build_debrief_package(SUN, core, None, t)
     assert "deposit/withdrawal history couldn't be read" in pkg["result_reason"]
@@ -436,7 +436,7 @@ def test_unmeasured_name_with_a_partial_nonzero_total_is_never_ranked():
     dl2 = dl[~((dl["ticker"] == "AAA") & (dl["snapshot_date"] == "2026-07-22"))]
     spy = {d: 100.0 + i for i, d in enumerate(_DATES)}
     core = pi.compute_period_core(_inputs(t, a, dl2, flows=[], income=[]), D("2026-07-20"),
-                                  WEEK_ENDING, spy_prices_by_date=spy, reference_leverage=2.0)
+                                  WEEK_ENDING, spy_prices_by_date=spy, leverage_limit=2.0)
     assert core["recon"]["status"] == "partial"
     assert ("AAA", D("2026-07-22")) in core["recon"]["unpriced"]
     assert abs(core["recon"]["per_ticker"]["AAA"]["total"]) > 1   # a real partial P&L, not 0
@@ -454,7 +454,7 @@ def test_journal_inconsistent_names_are_unmeasured():
         "id": 99, "ticker": "Z", "action": "SELL", "shares": 5, "price": 10,
         "traded_at": "2026-10-12T19:00:00+00:00"}])], ignore_index=True)   # oversell, never bought
     core = pi.compute_period_core(_inputs(bad, a, dl, flows=[], income=INT_EV), D("2026-10-12"), SUN,
-                                  spy_prices_by_date=None, reference_leverage=2.0)
+                                  spy_prices_by_date=None, leverage_limit=2.0)
     assert core["recon"]["journal_inconsistent"]
     pkg = da.build_debrief_package(SUN, core, None, bad)
     assert "Z" in pkg["unmeasured"]
@@ -502,7 +502,7 @@ def _generic_core(flows=(), income=()):
     spy = {d: 100.0 + i for i, d in enumerate(_DATES)}
     core = pi.compute_period_core(_inputs(t, a, dl, flows=flows, income=income),
                                   D("2026-07-20"), WEEK_ENDING, spy_prices_by_date=spy,
-                                  reference_leverage=2.0)
+                                  leverage_limit=2.0)
     return core, t
 
 
@@ -1260,7 +1260,7 @@ def test_thanksgiving_week_four_sessions_is_narratable():
     t, a, dl = world([("A", 10, 100)], {d0: {"cash": 500.0}}, closes, init_date=D("2026-11-02"))
     core = pi.compute_period_core(_inputs(t, a, dl, flows=[], income=[]), D("2026-11-23"), D("2026-11-29"),
                                   spy_prices_by_date={d: 400.0 + i for i, d in enumerate([d0, mon, tue, wed, fri])},
-                                  reference_leverage=2.0)
+                                  leverage_limit=2.0)
     pkg = da.build_debrief_package(D("2026-11-29"), core, None, t)
     assert core["recon"]["coverage"]["trading_days"] == 4
     assert pkg["narratable"] is True and pkg["result_status"] == "ok"
@@ -1274,7 +1274,7 @@ def test_labor_day_week_starts_from_the_prior_friday_close():
     closes = {d: {"A": 100 + i} for i, d in enumerate([fri_before, tue, wed])}
     t, a, dl = world([("A", 10, 100)], {fri_before: {"cash": 500.0}}, closes, init_date=D("2026-08-03"))
     core = pi.compute_period_core(_inputs(t, a, dl, flows=[], income=[]), D("2026-09-07"), D("2026-09-13"),
-                                  spy_prices_by_date=None, reference_leverage=2.0)
+                                  spy_prices_by_date=None, leverage_limit=2.0)
     pkg = da.build_debrief_package(D("2026-09-13"), core, None, t)
     assert pkg["d0"] == "2026-09-04"
     assert pkg["narratable"] is True

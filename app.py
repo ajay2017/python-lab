@@ -104,7 +104,8 @@ from stock_analyzer import login_throttle   # N1 C3: login failures counted per 
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
 from stock_analyzer import corr_window   # CorrYoung C4: view_state / notes / matrix for the correlation screens
 from stock_analyzer import cluster_watch   # N1 C6: the largest correlated group, read for the Home Notices line
-from stock_analyzer import leverage_decision_text   # batch 1d: the leverage limit's decision in words (Home caption, 🔗 Risk Analysis banner)
+from stock_analyzer import leverage_decision_text   # batch 1d: the leverage limit's decision in words (Home caption, 🔗 Risk Analysis banner, 🧾 Summary Book Safety)
+from stock_analyzer import leverage_limits   # LeverageLimits U2: limit_text() prints the limit in the Leverage tooltip
 from stock_analyzer import young_holding_stop as _young_holding_stop
 from stock_analyzer import behind_stop_line as _behind_stop_line   # YahooCloseLagNoFallback C2: the per-name behind / gap stop line
 from stock_analyzer import manual_stop_split as _manual_stop_split
@@ -315,13 +316,9 @@ from stock_analyzer.constants import (
     COMPOSITE_FIRMNESS_MARGIN,
     MARGIN_MAINTENANCE_RATE,
     NET_CAPITAL_POSITION_CAP_PCT,
-    LEVERAGE_REFERENCE_TARGET,
+    LEVERAGE_LIMIT_X,
     TAX_RATE_SHORT_TERM,
     TAX_RATE_LONG_TERM,
-    LEVERAGE_GIVEBACK_DRAWDOWN_PCT,
-    LEVERAGE_GIVEBACK_LOOKBACK_DAYS,
-    LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS,
-    LEVERAGE_GIVEBACK_CONFIRM_DAYS,
     GATE_LEDGER_MIN_CALLS,
     GATE_LEDGER_FIRM_CALLS,
     GATE_LEDGER_MIN_TICKERS,
@@ -338,7 +335,6 @@ from stock_analyzer import etf_scoring
 from stock_analyzer import gate_ledger_readout
 from stock_analyzer import rec_events_readout
 from stock_analyzer import margin as _margin_mod
-from stock_analyzer import leverage_giveback
 from stock_analyzer import capital_vs_margin
 from stock_analyzer import outage_gate as _outage_gate
 from stock_analyzer import act_today_precedence
@@ -1271,10 +1267,11 @@ _TIPS = {
         "25% maintenance margin — this app's own Margin Cushion estimate below "
         "mirrors that 25% maintenance floor, but real broker requirements are "
         "often tighter on volatile or concentrated positions.\n\n"
-        "⚠️ Awareness only. Concentration gates (single-name, sector) are "
-        "measured on gross holdings regardless of leverage and never change "
-        "based on this number — see Margin Cushion / Margin Call Distance for "
-        "the actual risk leverage creates."
+        f"At or above {leverage_limits.limit_text(LEVERAGE_LIMIT_X)}× no new buy is sized "
+        "(the limit is measured on the daily budget's own basis, which can differ "
+        "slightly from this figure). Concentration gates (single-name, sector) are "
+        "measured on gross holdings regardless of leverage — see Margin Cushion / "
+        "Margin Call Distance for the actual risk leverage creates."
     ),
     "Margin Cushion": (
         "Your equity above the estimated maintenance requirement — reaches $0 "
@@ -18618,9 +18615,12 @@ elif page == "🧾 Summary":
 
     # ══ ZONE 1 · BOOK SAFETY ══════════════════════════════════════════════════
     # First zone by design: on a down day the margin cushion matters before any
-    # P&L figure does. AWARENESS ONLY — never gates, never sizes, never feeds
-    # risk_advisor. Every threshold comparison lives in summary_view.book_safety
-    # (pure, boundary-tested), so nothing here compares a constants.py value —
+    # P&L figure does. The strip itself never gates, never sizes and never feeds
+    # risk_advisor; the one leverage DECISION it states (LeverageLimits U2) is the
+    # new-position leverage limit's, relayed from Home's `_new_position_budget_cache`
+    # with the same words as Home (`leverage_decision_text`). Every threshold
+    # comparison lives in summary_view.book_safety / leverage_decision_text (pure,
+    # boundary-tested), so nothing here compares a constants.py value —
     # that is what keeps check_antipatterns' POLICY_DECISION_IN_RENDER ratchet
     # from firing on a new render block.
     #
@@ -18631,11 +18631,22 @@ elif page == "🧾 Summary":
     # and "the DB read threw" (bare except), so `cash_seen` is the only thing
     # distinguishing measured-unlevered from never-measured.
     # See memory project_leverage_cache_false_green.
+    # Today's new-position budget (published by Home). A Summary session can load before Home has
+    # built it: an ABSENT key reads "hasn't been built yet (open Home)", while a published None (the
+    # producer ran and failed) reads "couldn't be checked" through `_get_or_offline`. The `in
+    # st.session_state` test is the one place that is right: it tells absent from published-None.
+    _sm_budget = (
+        _get_or_offline(st.session_state, "_new_position_budget_cache")
+        if "_new_position_budget_cache" in st.session_state
+        else leverage_decision_text.NOT_BUILT
+    )
     _sm_safety = summary_view.book_safety(
         st.session_state.get("_leverage_cache"),
         st.session_state.get("_broker_drift_cache"),
         maintenance_rate=MARGIN_MAINTENANCE_RATE,
         fragility_pullback_pct=FRAGILITY_PULLBACK_PCT,
+        budget_cache=_sm_budget,
+        today_iso=_today_et().isoformat(),
     )
     # Colour only — the HEADLINE WORDS come from book_safety itself, because
     # `red` has three different causes (in-call, near-call cushion, broker drift
@@ -18717,104 +18728,15 @@ elif page == "🧾 Summary":
                 "not guess."
             )
 
-        # ── 📐 Leverage-vs-equity giveback disclosure (2026-10-02) ──────────
-        # Awareness only — states a MEASURED SPLIT between equity shrinking
-        # vs. the margin loan itself growing; never asserts a single cause,
-        # never a gate, never feeds risk_advisor/exit_advisor. Every
-        # threshold comparison lives in leverage_giveback.assess() (pure,
-        # boundary-tested) — this block only calls it and renders the
-        # returned dict, so no new comparison against a constants.py value
-        # appears here (keeps check_antipatterns' POLICY_DECISION_IN_RENDER
-        # ratchet from firing). Wrapped in try/except so a failure here can
-        # never break the rest of Summary; renders nowhere else.
-        try:
-            _lgb_today = _today_et()
-            # Same day-scoped cache KEY NAME already used on 💰 Account /
-            # 📊 Performance Review for these two exact reads — sharing the
-            # key (not inventing a new one) means whichever page a session
-            # visits first this day populates it once for all three.
-            _lgb_snap_key = f"_account_daily_snapshots_full_cache_{_lgb_today.isoformat()}"
-            if st.session_state.get(_lgb_snap_key) is None:
-                st.session_state[_lgb_snap_key] = db.load_account_daily_snapshots()
-            # R7 C11 (N1-Readers): a row whose stored book no longer matches the journal
-            # (or can't be checked: the strict journal read is None) reads as an invalid
-            # row here, same as Performance Review; the left-out line is shown below.
-            _lgb_snaps, _lgb_excluded = _art_mod.exclude_stale_rows(
-                st.session_state[_lgb_snap_key], _budget_strict_trades())
-            # every exclusion is "the journal couldn't be read" -> None (kept legacy rows
-            # can't describe the window either), so the disclosure's "couldn't be loaded
-            # or checked ... not evaluated" line shows (never "0 days"; M2 C6)
-            _lgb_snaps = _art_mod.giveback_snapshots(_lgb_snaps, _lgb_excluded)
-
-            # Offline-sentinel-preserving loader (None on failure), never
-            # db.load_account_flows() — same reasoning as Performance
-            # Review's own read of this table: a failed check must not be
-            # read as "no deposits/withdrawals exist".
-            _lgb_flows_key = f"_account_flows_full_cache_{_lgb_today.isoformat()}"
-            if st.session_state.get(_lgb_flows_key) is None:
-                st.session_state[_lgb_flows_key] = db.load_account_flows_for_dedup_check()
-            _lgb_flows = st.session_state[_lgb_flows_key]
-
-            _lgb_result = leverage_giveback.assess(
-                _lgb_snaps, _lgb_flows,
-                target=LEVERAGE_REFERENCE_TARGET,
-                drawdown_pct=LEVERAGE_GIVEBACK_DRAWDOWN_PCT,
-                lookback=LEVERAGE_GIVEBACK_LOOKBACK_DAYS,
-                min_history=LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS,
-                confirm_days=LEVERAGE_GIVEBACK_CONFIRM_DAYS,
-                stale_days=ACCOUNT_CASH_STALE_DAYS,
-                rate=MARGIN_MAINTENANCE_RATE,
-                today=_lgb_today,
-            )
-
-            def _lgb_money_fmt(v):
-                # House "\\$" convention (avoids two bare "$...$" figures in
-                # one line being read as LaTeX by the renderer) + privacy mask.
-                return _m(f"\\${v:,.0f}") if v is not None else "—"
-
-            _lgb_lines = leverage_giveback.disclosure_lines(_lgb_result, _lgb_money_fmt)
-            if _lgb_lines:
-                if _lgb_result.get("state") == "giveback":
-                    # Emphasized treatment — a visually distinct amber box
-                    # nested inside the existing card, matching the approved
-                    # mockup's "disclosure.emphasized" box (and the same
-                    # .st-key-<container> background-injection idiom already
-                    # used for this card's own color strip above).
-                    with st.container(border=True, key="sm_lgb_giveback"):
-                        st.markdown(
-                            "<style>.st-key-sm_lgb_giveback{background:#1f1a10;"
-                            "border:1px solid rgba(245,158,11,0.35) !important}</style>",
-                            unsafe_allow_html=True,
-                        )
-                        for _lgb_kind, _lgb_text in _lgb_lines:
-                            if _lgb_kind == "headline":
-                                st.markdown(f"**{_lgb_text}**")
-                            elif _lgb_kind == "caption":
-                                st.caption(_lgb_text)
-                            else:
-                                st.caption(f"*{_lgb_text}*")
-                else:
-                    # Plain states — a muted caption, same visual weight as
-                    # the "unknown" caption just above.
-                    for _lgb_kind, _lgb_text in _lgb_lines:
-                        if _lgb_kind == "headline":
-                            st.caption(_lgb_text)
-                        elif _lgb_kind == "caption":
-                            st.caption(_lgb_text)
-                        else:
-                            st.caption(f"*{_lgb_text}*")
-            _lgb_excl_line = _art_mod.excluded_line_all(_lgb_excluded)
-            if _lgb_excl_line is not None:
-                st.caption("⚠️ " + _lgb_excl_line)
-        except Exception:
-            # A crash here must not look identical to the "unlevered" state
-            # (which also renders nothing) — reuse disclosure_lines()'s own
-            # offline copy so a real failure is visibly distinguishable from
-            # "you have no margin," never new ad hoc text of its own.
-            for _lgb_kind, _lgb_text in leverage_giveback.disclosure_lines(
-                {"state": "offline"}, lambda v: "—"
-            ):
-                st.caption(_lgb_text)
+        # ── 📐 The leverage limit's decision (LeverageLimits U2, 2026-12-23) ──────
+        # The same words Home's leverage caption and 🔗 Risk Analysis state (`leverage_decision_text`:
+        # one decision, and "no trim for leverage today"), read from Home's published budget so there
+        # is no second leverage voice here. Shown whether or not the book is levered: the strip above
+        # always shows a Leverage figure. `$` escaped (st.caption renders `$...$` as LaTeX); `mask=`
+        # hides the room figure in privacy mode (same "_privacy" key and default as Home).
+        st.caption("📐 " + leverage_decision_text.decision_text(
+            _sm_budget, _today_et().isoformat(),
+            mask=bool(st.session_state.get("_privacy", True))).replace("$", "\\$"))
 
     # ══ ZONE 2 · TODAY ════════════════════════════════════════════════════════
     # ── KPI tiles — cheap, independent recomputation from already-cached
@@ -20343,8 +20265,8 @@ elif page == "🧾 Summary":
     # `_port_df_enriched` stop above still applies (accepted in the plan).
     try:
         _sc_today_iso = _today_et().isoformat()
-        # Reuse the day-scoped shared read (same key as 💰 Account / Reports /
-        # the leverage-giveback caption); its newest row date keys the SPY fetch.
+        # Reuse the day-scoped shared read (same key as 💰 Account / Reports);
+        # its newest row date keys the SPY fetch.
         _sc_snap_key = f"_account_daily_snapshots_full_cache_{_sc_today_iso}"
         if st.session_state.get(_sc_snap_key) is None:
             st.session_state[_sc_snap_key] = db.load_account_daily_snapshots()
@@ -48287,7 +48209,7 @@ elif page == "📄 Reports":
                         _pr_core = _pi_mod.compute_period_core(
                             _pr_inputs, _perf_start, _perf_end,
                             spy_prices_by_date=_perf_spy_by_date,
-                            reference_leverage=LEVERAGE_REFERENCE_TARGET,
+                            leverage_limit=LEVERAGE_LIMIT_X,
                         )
                         _pr_recon, _pr_lev = _pr_core["recon"], _pr_core["leverage"]
                         _pr_flow_dates = (
@@ -48501,9 +48423,10 @@ elif page == "📄 Reports":
                                        if _pl_t["call_when"] else None),
                                 delta_color="off", delta_arrow="off",
                             )
-                            _pl_c3.metric(f"Days above {LEVERAGE_REFERENCE_TARGET:.1f}x",
+                            _pl_c3.metric(_pl_t["days_label"],
                                           _pl_t["days_value"], delta=_pl_t["days_delta"],
-                                          delta_color="off", delta_arrow="off")
+                                          delta_color="off", delta_arrow="off",
+                                          help=_pl_t["days_help"])
                             _pl_r1, _pl_r2 = st.columns(2)
                             _pl_sm = _pa_mod.split_moves(_pr_recon)
                             _pl_r1.metric(
@@ -49039,7 +48962,7 @@ elif page == "📄 Reports":
                         _wd_core = _wd_pi.compute_period_core(
                             _wd_inputs, _wd_start, _wd_today,
                             spy_prices_by_date=_wd_spy_by_date,
-                            reference_leverage=LEVERAGE_REFERENCE_TARGET,
+                            leverage_limit=LEVERAGE_LIMIT_X,
                         )
                         _wd_pkg = _dba.build_debrief_package(
                             week_ending   = _wd_today,
@@ -51677,7 +51600,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 
 **Performance Review:** pick a period (Last week — the last completed Mon–Sun — Last month, This quarter, Last quarter, This tax year, Since tracking once your account history covers enough, or a custom date range) for a point-in-time, downloadable snapshot. **At the top: a data-trust strip, then "1 · Period result" and "3 · Leverage & margin"** (see the paragraph below). Everything described next sits under a **"More from this period"** expander: **Account Return vs SPY** (your real account return, read from your recorded account value just before the period started and at its end, adjusted for any deposits/withdrawals in between, next to SPY's return over those SAME dates — a "Month by month" expander breaks it down by calendar month; shown only when your daily account history covers the start of the period, otherwise withheld with a note on what sub-range IS covered); **Return on Capital Cycled Through Closed Trades** (realized P&L divided by the summed cost basis of every closed lot that period — capital reused across several round trips is counted once per trade, so this reads closer to an average per-trade return than a period return, and it's **not your account's own return**; realized only, doesn't include gains/losses still sitting unrealized in open positions); **Trade Behavior** (trades closed, total realized P&L, win rate, trigger breakdown, monthly trend); **Recommendations Acted vs Skipped** and **Gates Fired** (period counts pulled from the same ledgers behind 🎖️ Recommendation Outcomes and 🛑 The Road Not Taken — a short period will usually sit below those pages' minimum-sample floor, so this shows plain counts rather than a "verdict," which always stays on the two standalone pages so the two can never disagree); **Risk Discipline** (R-Multiple — closed trades' realized P&L measured against the planned risk at entry, reconstructed from the app's ATR-baseline or your own saved risk plan; per-trade detail always shown, plus mean/median/worst-loss stats once enough matured episodes exist); and **Portfolio Risk Drift** (start-vs-end change over the period, reusing your existing risk-snapshot history; the old leverage-cushion drift now lives in section 3). Downloads as CSV or Markdown, same as the Tax Report.
 
-**Period result and the data-trust chips:** "1 · Period result" shows how much your net account value changed over the period and where the change came from — price moves on positions you held through and the last-day moves on names you sold (together, the moves on positions held at the prior close, split into borrowed vs your own money), the first-day moves on names you bought, same-day round trips, deposits/withdrawals, dividends, margin interest and fees. **"Unexplained" is whatever those lines don't account for** — expand it to see its cash side and book side; a missing trade, an unrecorded deposit or a price the app couldn't find lands there rather than being hidden. A missing figure reads "unknown", never zero. The chips above it are the checks behind the numbers: green = checked and fine, amber = look at this, grey = can't be told from stored data (they describe the stored records, not whether a data feed was down during the period — except the System Trust chip, when shown, which is today's live state). "3 · Leverage & margin" shows the leverage range, the closest the account came to a margin call (at an ESTIMATED maintenance rate, so a real call is likely closer) and the days above the reference leverage. A separate pair of downloads exports this section and the chips.
+**Period result and the data-trust chips:** "1 · Period result" shows how much your net account value changed over the period and where the change came from — price moves on positions you held through and the last-day moves on names you sold (together, the moves on positions held at the prior close, split into borrowed vs your own money), the first-day moves on names you bought, same-day round trips, deposits/withdrawals, dividends, margin interest and fees. **"Unexplained" is whatever those lines don't account for** — expand it to see its cash side and book side; a missing trade, an unrecorded deposit or a price the app couldn't find lands there rather than being hidden. A missing figure reads "unknown", never zero. The chips above it are the checks behind the numbers: green = checked and fine, amber = look at this, grey = can't be told from stored data (they describe the stored records, not whether a data feed was down during the period — except the System Trust chip, when shown, which is today's live state). "3 · Leverage & margin" shows the leverage range, the closest the account came to a margin call (at an ESTIMATED maintenance rate, so a real call is likely closer) and the closes at or above your leverage limit (counted against today's limit, which took effect 2026-12-23, so earlier closes are for comparison only). A separate pair of downloads exports this section and the chips.
 
 **Days left out of the account figures:** if a day's recorded account value no longer matches your trade journal (a trade reached the journal after that day was recorded), or couldn't be checked, Reports and the Weekly Debrief leave that day out rather than use a figure built from two different books, and a line names it: "Left out of this period's account figures:" with the dates and the reason (days with the same reason are listed together). Where that leaves a figure without a start or end record, the report says the record was left out instead of calling it missing, and "3 · Leverage & margin" counts left-out days separately from days with no leverage recorded. The app repairs such days automatically each evening when the journal explains the difference; a repaired day drops off the list.
 """
@@ -51687,7 +51610,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
             st.markdown(
                 """
 - **🏠 Home** — Today's Brief: the daily decision summary, followed by the Evening Debrief and AI Snapshot sections. The Evening Debrief's Plan vs Reality lists a stock you bought today while the app was holding it back as "Not a Go signal, so not graded here" (since 2026-12-17), never as missed or dodged, even after a later Home build drops it. **A dock pinned to the bottom of the window** has three tabs, and its title bar folds it down to one line. **⚠️ Notices** opens each time Home loads or reruns (a tab you pick stays during the 60-second refresh). At its top, a **notices line** names anything that needs a look (e.g. "⚠️ Needs a look: **Broker drift**") or gives a quiet note count on an otherwise clean day; below it sit the data and system notices that used to be in the collapsed "⚠️ Alerts" box (Day Shock, the price cross-check, broker drift, Journal vs Robinhood, System Trust, a data outage with its Retry button, and the rest). **💹 Live Prices** shows your held positions and refreshes every 60 seconds, and **📈 Markets** shows the index tiles (an index Yahoo hasn't published a usable last close for is named in a muted line instead of a tile, never shown as a 0% day); under the S&P 500 and NASDAQ tiles a line gives each one's trend label (see 🌐 Macro below), and under the tiles the sector funds are listed as Falling / Weakening / Rising chips ("you N%" on the ones you hold, once Home has built your portfolio), dated to the close they describe, with a **Full trend table ↗** button that opens the same summary and tables as 🌐 Macro (and an **Open this table on 🌐 Macro** button). What to act on today is in 📋 Today's Brief's own 🔴 Act Today section and its Today's Actions card, not in the dock. Protective banners that must not be folded away (such as unreadable manual stops or the held-stop basis) stay in the page itself, not in the dock. **On every other page the dock has the same three tabs.** Its ⚠️ Notices tab shows one line from 🏠 Home's last build (the time, the 🔴 Act Today count and the Needs-a-look line) with an **Open 🏠 Home** button. It says so when Home's latest build didn't finish (or hasn't run) this session, for example when you left Home before it finished loading, and marks the line "may be out of date" after a trade or holdings update or when it is from an earlier day. Its 💹 Live Prices tab shows your held positions once Home has loaded them this session. In 🏠 Home's ⚠️ Notices tab, a **⚠️ Day Shock banner** flags any held ticker that's moved 5% or more today (up or down) with a red/green chip (on a weekend, a holiday or before the 9:30 open it says "in the last session" with that session's date, because the live move then is the last completed session's) — pure awareness, shown only on a day it actually happens, and it never changes a recommendation or the deterioration Watch/Trim/Exit tier on its own. Behind the scenes, every held position's price is quietly cross-checked against an independent data source; if they disagree beyond a safe tolerance a red banner names the ticker so you know to verify against your broker before trusting a stop or your P&L. If that same disagreement has been growing since the last time it was checked, the banner now says so ("widened from X% to Y% since `<date>`") — a first-time integrity fault reads differently from one that's been quietly getting worse. A **🧬 Structural alert banner** flags a newly-formed correlation cluster among your holdings since your last 🧬 Structural Scan (see 🧩 Intelligence below) — shown only when a genuinely new pairing has formed, never on a cluster that's merely still there or one that's lost a member. Unlike Day Shock, this one is NOT purely informational: it pauses Grow Today's "add-to-winner" suggestion on the held tickers at that new pair's endpoints until you review it in a fresh Structural Scan (or the correlation naturally drops back down) — it never recommends a trim, and your existing single-name/sector caps are completely unaffected. A **second, separate pause** works alongside it: when two names you hold sit at *danger-tier* correlation (≥0.80) — a standing near-duplicate exposure rather than a newly-formed one — Grow Today's add-to-winner is paused on **both** names, and a "🔗 Add Paused — Standing Correlated Pair" block names the partner and the correlation. This one has **no acknowledge step**: unlike the cluster pause above, a Structural Scan does not clear it, and neither does trimming the weaker name (trimming doesn't change how correlated two stocks are). It lasts while the pair stays that correlated and you hold both. It fires off the pair's own correlation, whether or not 📡 Signals shows the pair's card. Still pure suppression: the app never trims either name of the pair, and the hard caps are untouched. **And if a holding's price history couldn't be loaded at all**, a 🔍 line under Grow Today names it: that holding was left out of both correlation checks entirely, so no pairing involving it could be detected. It is deliberately *not* treated as a reason to pause anything — but it is also never silently counted as "checked and fine," which is what used to happen.
-- **🧾 Summary** — the cockpit: one screen that answers "is the book safe, what must I do today, and is anything drifting" without visiting another page. Six zones, in order of urgency. **① Book Safety** (top, colour-coded) — leverage ×, margin cushion, distance to a margin call, and whether your share counts still match the broker. Awareness only; it never changes a recommendation. It shows a grey **"not verified"** rather than green when your cash balance hasn't been loaded — an unmeasured book and a debt-free book are not the same thing, and it won't guess. Broker drift likewise distinguishes **In sync** (checked, matches), **Clean, dated** (matched when last captured, but that snapshot is old), **Trades pending** (differences explained by trades you logged since), and **Not checked** (unknown). When leverage is elevated above your own reference level **and** equity has fallen meaningfully from its recent high, a note states the measured split — how much of the rise came from equity shrinking versus the margin loan itself growing — plus how much smaller the book (or how much more cash) would bring leverage back to your reference. It never tells you to sell or trim anything; it states the two facts together because nothing else in the app does. **② Today** — 5 KPI tiles: Portfolio Value (+ 45-day sparkline), Unrealized P&L, Today's P&L (Home's Tier-B figure when available, else an honestly-labelled held-mark), **Today's Movers** (the 3 biggest moves either way; a name with no quote is reported unpriced, never as a flat 0%), and Avg Score against the buy threshold. The movers tile **renames itself "Last session's movers"** on a weekend, a holiday, or before the open — the change is measured against the previous close, so it only means "today" once today's session has begun. **③ Act Today** — bucketed as **EXIT · TRIM · WATCH** so you can tell an alarm's *nature* at a glance, then **one row per item** (badge · ticker · why · composite score), worst first. Below it a purple banner names any tickers under an active reduce/exit call whose ADD suggestions are being suppressed app-wide. Same source as Home, so it can never under-report. When there's a live EXIT or TRIM item and this engine's own protective track record is measurably running early, a small note appears above the rows stating the measured number (e.g. "historically run early... average N pp... worth confirming before you act, not a reason to ignore the call") — a factual disclosure of a real, tracked pattern, never a reason by itself to override the call. **④ Portfolio Health** — four cards: Risk Posture (falls back to counting the protective calls in today's Brief when the fragility dial can't be computed, and says "not computed" rather than an all-clear if that's missing too), Thesis Integrity (**names** the weakening tickers, not just a count), Diversification, and Active Vetoes. All four say "not checked" rather than "none" when they genuinely don't know. **⑤ Horizon** — three cards: 🎯 Engine Track Record (whether acting on the app's calls has beaten the S&P, offence and defence, alongside what the calls you *skipped* returned so the headline can't read as pure skill), 🔔 Catalyst Watch (which holdings report and when, flagged 🚫 when the name is also under a reduce call), and 📋 Portfolio Thesis (this week's five standing claims, each marked held or shifted). The full ledger with last week's comparison stays in the collapsed expander below. **"Alert level" there is not the same thing as "Risk Posture" above it** — alert level counts danger-level alerts, risk posture reads the market regime, so the two can legitimately differ. **⑥ Top Positions** — your 6 largest by weight: score coloured by the same Buy/Hold/Sell bands the rest of the app uses, a weight bar scaled to your single-name cap, an inline EXIT/TRIM/CAP badge, and ⚡ on a same-day shock. A footer counts how many rose, fell, or had no quote. The full Holdings table is one click away in an expander. Reads what Home already computed this session — visit 🏠 Home first if this page says it needs today's Brief. **The 🧭 "Is this account earning extra?" card** sits on this page too: the dollars you are ahead of or behind the same money left in SPY since tracking began (from your baseline row; the card's starting-point line names it), the borrowed-money net for complete months whose margin interest has posted (paid, cost, too close to call, or incomplete), and the tax already triggered by this year's sales. Its figures are as of the last close, and the same lines arrive in the Sunday weekly debrief email.
+- **🧾 Summary** — the cockpit: one screen that answers "is the book safe, what must I do today, and is anything drifting" without visiting another page. Six zones, in order of urgency. **① Book Safety** (top, colour-coded) — leverage ×, margin cushion, distance to a margin call, and whether your share counts still match the broker. It shows a grey **"not verified"** rather than green when your cash balance hasn't been loaded — an unmeasured book and a debt-free book are not the same thing, and it won't guess. Broker drift likewise distinguishes **In sync** (checked, matches), **Clean, dated** (matched when last captured, but that snapshot is old), **Trades pending** (differences explained by trades you logged since), and **Not checked** (unknown). Under the strip, one line states the leverage-limit decision for new buys, in the same words 🏠 Home uses; a levered book with a cushion shows amber while that limit holds new buys or its decision can't be read, and green when the limit leaves room. **② Today** — 5 KPI tiles: Portfolio Value (+ 45-day sparkline), Unrealized P&L, Today's P&L (Home's Tier-B figure when available, else an honestly-labelled held-mark), **Today's Movers** (the 3 biggest moves either way; a name with no quote is reported unpriced, never as a flat 0%), and Avg Score against the buy threshold. The movers tile **renames itself "Last session's movers"** on a weekend, a holiday, or before the open — the change is measured against the previous close, so it only means "today" once today's session has begun. **③ Act Today** — bucketed as **EXIT · TRIM · WATCH** so you can tell an alarm's *nature* at a glance, then **one row per item** (badge · ticker · why · composite score), worst first. Below it a purple banner names any tickers under an active reduce/exit call whose ADD suggestions are being suppressed app-wide. Same source as Home, so it can never under-report. When there's a live EXIT or TRIM item and this engine's own protective track record is measurably running early, a small note appears above the rows stating the measured number (e.g. "historically run early... average N pp... worth confirming before you act, not a reason to ignore the call") — a factual disclosure of a real, tracked pattern, never a reason by itself to override the call. **④ Portfolio Health** — four cards: Risk Posture (falls back to counting the protective calls in today's Brief when the fragility dial can't be computed, and says "not computed" rather than an all-clear if that's missing too), Thesis Integrity (**names** the weakening tickers, not just a count), Diversification, and Active Vetoes. All four say "not checked" rather than "none" when they genuinely don't know. **⑤ Horizon** — three cards: 🎯 Engine Track Record (whether acting on the app's calls has beaten the S&P, offence and defence, alongside what the calls you *skipped* returned so the headline can't read as pure skill), 🔔 Catalyst Watch (which holdings report and when, flagged 🚫 when the name is also under a reduce call), and 📋 Portfolio Thesis (this week's five standing claims, each marked held or shifted). The full ledger with last week's comparison stays in the collapsed expander below. **"Alert level" there is not the same thing as "Risk Posture" above it** — alert level counts danger-level alerts, risk posture reads the market regime, so the two can legitimately differ. **⑥ Top Positions** — your 6 largest by weight: score coloured by the same Buy/Hold/Sell bands the rest of the app uses, a weight bar scaled to your single-name cap, an inline EXIT/TRIM/CAP badge, and ⚡ on a same-day shock. A footer counts how many rose, fell, or had no quote. The full Holdings table is one click away in an expander. Reads what Home already computed this session — visit 🏠 Home first if this page says it needs today's Brief. **The 🧭 "Is this account earning extra?" card** sits on this page too: the dollars you are ahead of or behind the same money left in SPY since tracking began (from your baseline row; the card's starting-point line names it), the borrowed-money net for complete months whose margin interest has posted (paid, cost, too close to call, or incomplete), and the tax already triggered by this year's sales. Its figures are as of the last close, and the same lines arrive in the Sunday weekly debrief email.
 - **🧑‍⚖️ The Judge** — **BETA, audit authority only: it never gates a recommendation.** Collects each advisor's opinion on a ticker, weights them by their own past accuracy once they clear a minimum sample, and flags **coherence gaps** — a name under an active protective veto that no other risk surface is currently flagging. It reports; it never suppresses or changes a call.
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
 - **📄 Reports** — every report in one place: **📈 Performance Review** (opens first: a point-in-time return-vs-SPY / recs-and-gates / trade-behavior / leverage-and-risk-drift snapshot for a picked period), the **🗓️ Weekly Debrief** (an AI narrative of the week), the **🧭 Monthly Decision Review (AI)** (is the engine picking well, and do you act on what it surfaces) and the **🧾 Tax Report** (realized short-term/long-term gains by tax year, wash-sale flags). Performance Review and Tax Report are owner-only and have CSV/Markdown export; the two AI reports are also open to a read-only viewer.

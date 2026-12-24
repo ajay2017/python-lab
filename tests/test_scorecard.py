@@ -402,7 +402,7 @@ def engine(monkeypatch):
         recon = _recon()
         calls = []
 
-        def __call__(self, inputs, start, end, *, spy_prices_by_date, reference_leverage):
+        def __call__(self, inputs, start, end, *, spy_prices_by_date, leverage_limit):
             self.calls.append((start, end))
             return _core(self.recon)
 
@@ -414,16 +414,16 @@ def engine(monkeypatch):
 
 def _lev(engine, *, today=date(2026, 11, 15), inputs=None):
     return sc.leverage_verdict(inputs if inputs is not None else _inputs(), None,
-                               today=today, reference_leverage=3.0)
+                               today=today, leverage_limit=3.0)
 
 
 def test_leverage_inputs_none_is_offline():
-    assert sc.leverage_verdict(None, None, today=TODAY, reference_leverage=3.0)["state"] == "offline"
+    assert sc.leverage_verdict(None, None, today=TODAY, leverage_limit=3.0)["state"] == "offline"
 
 
 def test_leverage_account_frame_none_is_offline():
     r = sc.leverage_verdict({"account_snapshots_df": None}, None, today=TODAY,
-                            reference_leverage=3.0)
+                            leverage_limit=3.0)
     assert r["state"] == "offline"
 
 
@@ -479,7 +479,7 @@ def test_leverage_engine_exception_is_offline(monkeypatch):
         raise RuntimeError("x")
     monkeypatch.setattr(period_inputs, "compute_period_core", boom)
     assert sc.leverage_verdict(_inputs(), None, today=date(2026, 11, 15),
-                               reference_leverage=3.0)["state"] == "offline"
+                               leverage_limit=3.0)["state"] == "offline"
 
 
 def test_leverage_interest_gap_month_returns_figures_without_a_verdict(engine):
@@ -652,7 +652,7 @@ def test_leverage_verdict_computes_over_exactly_the_leverage_window(engine):
     inputs = _inputs(date(2026, 2, 27))
     win = sc.leverage_window(inputs["account_snapshots_df"], date(2026, 12, 5))
     engine.recon = _recon(last="2026-12")
-    sc.leverage_verdict(inputs, None, today=date(2026, 12, 5), reference_leverage=3.0)
+    sc.leverage_verdict(inputs, None, today=date(2026, 12, 5), leverage_limit=3.0)
     assert engine.calls[0] == win == (date(2026, 3, 1), date(2026, 11, 30))
 
 
@@ -686,7 +686,7 @@ def _engine_inputs(missing_close=()):
 
 
 def test_real_engine_clean_month_gets_a_verdict():
-    r = sc.leverage_verdict(_engine_inputs(), None, today=date(2026, 11, 15), reference_leverage=3.0)
+    r = sc.leverage_verdict(_engine_inputs(), None, today=date(2026, 11, 15), leverage_limit=3.0)
     assert r["state"] == "ok" and r["verdict"] in ("paid", "cost", "too_close")
     assert r["n_unpriced"] == 0 and r["n_journal_inconsistent"] == 0 and r["ended_early"] is False
     assert r["period_start"] == date(2026, 10, 1) and r["period_end"] == date(2026, 10, 31)
@@ -694,7 +694,7 @@ def test_real_engine_clean_month_gets_a_verdict():
 
 def test_real_engine_missing_close_reports_incomplete_not_a_silent_verdict():
     r = sc.leverage_verdict(_engine_inputs(missing_close=(date(2026, 10, 15),)), None,
-                            today=date(2026, 11, 15), reference_leverage=3.0)
+                            today=date(2026, 11, 15), leverage_limit=3.0)
     assert r["state"] == "incomplete" and r["verdict"] is None
     assert r["n_unpriced"] >= 1 and r["borrowed_usd"] is not None
 
@@ -703,7 +703,7 @@ def test_real_engine_account_rows_ending_early_report_incomplete():
     inputs = _engine_inputs()
     acct = inputs["account_snapshots_df"]
     inputs["account_snapshots_df"] = acct[acct["snapshot_date"] <= "2026-10-02"]   # nothing after Oct 2
-    r = sc.leverage_verdict(inputs, None, today=date(2026, 11, 15), reference_leverage=3.0)
+    r = sc.leverage_verdict(inputs, None, today=date(2026, 11, 15), leverage_limit=3.0)
     assert r["state"] == "incomplete" and r["ended_early"] is True and r["verdict"] is None
 
 

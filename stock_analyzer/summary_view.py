@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from stock_analyzer import conditional_exit as _conditional_exit
+from stock_analyzer import leverage_decision_text as _leverage_decision_text
 from stock_analyzer import margin as _margin
 from stock_analyzer import risk_off_session as _risk_off_session
 # The EXIT/TRIM severity split is OWNED by decision_bucket (derived there from
@@ -17,6 +18,8 @@ def book_safety(
     *,
     maintenance_rate: float,
     fragility_pullback_pct: float,
+    budget_cache=None,
+    today_iso: str | None = None,
 ) -> dict:
     """Classify book safety for the Safety strip.
 
@@ -28,6 +31,12 @@ def book_safety(
                        Pass constants.MARGIN_MAINTENANCE_RATE.
     fragility_pullback_pct : Routine-correction yardstick (e.g. -10.0).
                              Pass constants.FRAGILITY_PULLBACK_PCT.
+    budget_cache / today_iso : `_new_position_budget_cache` and today's ET date, for the
+                             levered-and-cushioned level only (LeverageLimits U2): it is
+                             amber while the leverage limit holds new buys and "green"
+                             once `leverage_decision_text.holds_buys` says there is room.
+                             Omitted / unreadable / not today's -> holds -> amber (today's
+                             behaviour); no other level reads them.
 
     Returns
     -------
@@ -66,7 +75,9 @@ def book_safety(
       - RED if in_call, OR the book is within fragility_pullback_pct of a call,
         OR the broker reports a live position drift. The drift leg is
         INDEPENDENT of financing and is evaluated on the unlevered path too.
-      - AMBER: levered, cushion beyond the fragility yardstick, no drift.
+      - AMBER: levered, cushion beyond the fragility yardstick, no drift, and the
+        leverage limit holds new buys today (or that can't be read: never greener on
+        no evidence). GREEN instead when `holds_buys` is False (room left under it).
       - broker_drift state "unknown"/"none"/None → drift_state="not_checked".
         Never forces red, and never reads as in_sync.
     """
@@ -226,7 +237,14 @@ def book_safety(
         reasons.append("Broker reports position drift")
 
     base["reasons"] = reasons
-    base["level"] = "red" if is_red else "amber"
+    if is_red:
+        base["level"] = "red"
+    elif _leverage_decision_text.holds_buys(budget_cache, today_iso):
+        # holds (or can't be read): the strip stays amber, as before U2
+        base["level"] = "amber"
+    else:
+        # buys aren't held for leverage and there is room under the limit
+        base["level"] = "green"
     # Name the DOMINANT cause, worst first, so the headline and the cells agree.
     if cd["in_call"]:
         base["headline"] = "In a margin call"

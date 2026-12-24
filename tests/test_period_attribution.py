@@ -421,7 +421,8 @@ def test_leverage_section_basics():
     s = pa.leverage_section(_lev_df(), MON, D("2026-10-16"), 2.0)
     assert s["status"] == "ok"
     assert s["closest_call"]["date"] == TUE and s["closest_call"]["call_distance_pct"] == -12.9
-    assert s["days_above_reference"] == 2            # 2.0 exactly is NOT above (strict >)
+    assert s["days_at_or_above_limit"] == 3          # U2: 2.0 exactly COUNTS (inclusive, G-38)
+    assert s["limit"] == 2.0
     assert s["n_days_recorded"] == 3 and s["n_null_rows"] == 1 and s["n_trading_days"] == 5
     assert s["min"]["leverage"] == 2.0 and s["max"]["date"] == WED
     assert s["start"]["date"] == MON and s["end"]["date"] == WED

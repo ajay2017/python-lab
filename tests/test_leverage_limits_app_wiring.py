@@ -39,7 +39,7 @@ def _kw(call: ast.Call, name: str):
 
 def test_every_decision_text_call_passes_a_mask_keyword():
     calls = _calls("leverage_decision_text", "decision_text")
-    assert len(calls) == 2, "Home caption + Risk Analysis banner"
+    assert len(calls) == 3, "Home caption + Risk Analysis banner + Summary Book Safety (U2)"
     for c in calls:
         assert _kw(c, "mask") is not None
 

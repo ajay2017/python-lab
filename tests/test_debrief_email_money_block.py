@@ -32,7 +32,7 @@ def _core(drop_friday=False, flows=()):
     inp = {"trades_df": t, "account_snapshots_df": a, "daily_snapshots_df": dl,
            "flows": None if flows is None else list(flows), "income_events": INT_EV}
     return pi.compute_period_core(inp, D("2026-10-12"), SUN, spy_prices_by_date={FRI: 100.0, MON: 101.0},
-                                  reference_leverage=2.0), t
+                                  leverage_limit=2.0), t
 
 
 def _pkg(core, t):

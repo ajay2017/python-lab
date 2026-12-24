@@ -142,7 +142,7 @@ def _inputs():
 
 
 def test_core_none_inputs_are_all_none():
-    core = pi.compute_period_core(None, PS, PE, spy_prices_by_date=None, reference_leverage=2.0)
+    core = pi.compute_period_core(None, PS, PE, spy_prices_by_date=None, leverage_limit=2.0)
     assert core == {"period_start": PS, "period_end": PE, "recon": None, "leverage": None,
                     "account_return": None, "account_rows_excluded": []}
 
@@ -150,7 +150,7 @@ def test_core_none_inputs_are_all_none():
 def test_core_matches_direct_engine_calls():
     inp = _inputs()
     spy = {FRI: 100.0, MON: 101.0}
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date=spy, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date=spy, leverage_limit=2.0)
     direct = pa.reconcile_period(
         period_start=PS, period_end=PE, trades_df=inp["trades_df"],
         account_snapshots_df=inp["account_snapshots_df"], daily_snapshots_df=inp["daily_snapshots_df"],
@@ -165,7 +165,7 @@ def test_core_offline_inputs_stay_offline_not_empty():
     inp = _inputs()
     inp["trades_df"] = None
     inp["flows"] = None
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date=None, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date=None, leverage_limit=2.0)
     assert core["recon"]["status"] == "offline"
     assert core["account_return"]["status"] == "offline"
 
@@ -178,7 +178,7 @@ def test_helper_never_raises_when_every_loader_raises():
                          "load_snaptrade_income_events_or_none"})
     inp = pi.load_engine_inputs(db, PS, PE)
     assert all(v is None for v in inp.values())
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date=None, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date=None, leverage_limit=2.0)
     assert core["recon"]["status"] == "offline"
     assert core["leverage"]["status"] == "offline"
     assert core["account_return"]["status"] == "offline"

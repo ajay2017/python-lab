@@ -48,6 +48,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from stock_analyzer import account_row_trust
+from stock_analyzer import leverage_limits
 from stock_analyzer.broker_sync import canonical_income_events
 from stock_analyzer.capital_vs_margin import (
     holdings_by_date,
@@ -576,19 +577,22 @@ def reconcile_period(*, period_start, period_end, trades_df, account_snapshots_d
 
 # --- S3: leverage & margin -------------------------------------------------
 
-def leverage_section(account_snapshots_df, period_start, period_end, reference_leverage) -> dict:
-    """Leverage range, closest margin call, days above `reference_leverage`
-    (strictly greater) over account_daily_snapshots rows in
-    [period_start, period_end].  NULL-leverage rows are excluded and counted
+def leverage_section(account_snapshots_df, period_start, period_end, leverage_limit) -> dict:
+    """Leverage range, closest margin call, closes at or above `leverage_limit`
+    (inclusive, G-38; callers pass `LEVERAGE_LIMIT_X`) over account_daily_snapshots
+    rows in [period_start, period_end].  The count is on each recorded day's SETTLED
+    close, a different basis from the daily budget's own; the dict carries `limit`
+    so a reader can name it.  NULL-leverage rows are excluded and counted
     (`n_null_rows`); rows with leverage but a NULL call distance are counted in
     `n_null_call_rows`.  call_distance_pct < 0 is the % drop that would trigger a
     call; >= 0 means already in call (margin.call_distance), so the CLOSEST
     call is the row with the MAXIMUM call_distance_pct.  maintenance_rate is
     the recorded estimate, never a broker figure."""
     keys = ("start", "end", "min", "max", "mean", "n_days_recorded", "n_trading_days",
-            "days_above_reference", "closest_call", "days_in_call", "maintenance_rate",
-            "n_null_rows", "n_null_call_rows")
+            "days_at_or_above_limit", "closest_call", "days_in_call", "maintenance_rate",
+            "n_null_rows", "n_null_call_rows", "limit")
     base = {k: None for k in keys}
+    base["limit"] = leverage_limit
     if account_snapshots_df is None:
         return dict(base, status="offline")
     rows = []
@@ -605,7 +609,7 @@ def leverage_section(account_snapshots_df, period_start, period_end, reference_l
     n_td = len([1 for d in _sessions(period_start, period_end)])
     if not rows:
         return dict(base, status="empty", n_days_recorded=0, n_trading_days=n_td,
-                    days_above_reference=0, days_in_call=0, n_null_rows=null_rows,
+                    days_at_or_above_limit=0, days_in_call=0, n_null_rows=null_rows,
                     n_null_call_rows=0)
     rows.sort(key=lambda x: x[0])
     levs = [lv for _, lv, _ in rows]
@@ -631,7 +635,8 @@ def leverage_section(account_snapshots_df, period_start, period_end, reference_l
         "mean": sum(levs) / len(levs),
         "n_days_recorded": len(rows),
         "n_trading_days": n_td,
-        "days_above_reference": sum(1 for v in levs if v > reference_leverage),
+        "days_at_or_above_limit": sum(1 for v in levs if v >= leverage_limit),
+        "limit": leverage_limit,
         "closest_call": closest,
         "days_in_call": sum(1 for _, cd, _ in cd_rows if cd >= 0),
         "maintenance_rate": mr,
@@ -789,7 +794,8 @@ def _rows(report: dict) -> "list[tuple]":
         rows.append(("s3", "leverage_min", lev["min"]["leverage"], str(lev["min"]["date"])))
         rows.append(("s3", "leverage_max", lev["max"]["leverage"], str(lev["max"]["date"])))
         rows.append(("s3", "leverage_mean", lev["mean"], ""))
-        rows.append(("s3", "days_above_reference", lev["days_above_reference"], ""))
+        rows.append(("s3", "closes_at_or_above_leverage_limit", lev["days_at_or_above_limit"],
+                     f"limit {leverage_limits.limit_text(lev.get('limit'))}x"))
         cc = lev.get("closest_call")
         rows.append(("s3", "closest_call_pct", cc["call_distance_pct"] if cc else None,
                      str(cc["date"]) if cc else "unknown"))
@@ -898,8 +904,9 @@ def format_period_markdown(report: dict) -> str:
         if cc:
             lines.append(f"- Closest to a margin call: {cc['call_distance_pct']:.1f}% on {cc['date']}"
                          + (f", cushion {_usd(cc['cushion'])}" if cc.get("cushion") is not None else ""))
-        lines.append(f"- Days in call: {lev['days_in_call']}; days above reference leverage: "
-                     f"{lev['days_above_reference']} of {lev['n_days_recorded']} recorded")
+        lines.append(f"- Days in call: {lev['days_in_call']}; closes at or above your "
+                     f"{leverage_limits.limit_text(lev.get('limit'))}× buy limit: "
+                     f"{lev['days_at_or_above_limit']} of {lev['n_days_recorded']} recorded")
         lines.append("- The maintenance rate is an estimate; a real call is likely closer than shown.")
         if _gap_note:
             lines.append("- " + _gap_note)
@@ -1032,8 +1039,15 @@ def leverage_tiles(lev) -> dict:
     """Strings for the three S3 tiles.  `cushion` is returned as a float so the
     caller can mask it.  A call distance >= 0 means ALREADY in a margin call."""
     lev = _dict(lev)
+    lim = leverage_limits.limit_text(lev.get("limit"))
     out = {"range_value": "unknown", "range_delta": None, "call_value": "unknown", "call_when": None,
-           "cushion": None, "days_value": "unknown", "days_delta": None}
+           "cushion": None, "days_value": "unknown", "days_delta": None,
+           "days_label": f"Closes at or above your {lim}× buy limit",
+           "days_help": (f"Each recorded day's settled close (gross book ÷ net equity), counted at or "
+                         f"above the {lim}× buy limit. The limit took effect on 2026-12-23, so earlier "
+                         f"closes are counted against today's limit for comparison only. It does not "
+                         f"say that day's buys were held: the limit holds buys on the daily budget's "
+                         f"own basis during the day.")}
     if lev.get("status") != "ok":
         return out
     out["range_value"] = f"{lev['min']['leverage']:.2f}x - {lev['max']['leverage']:.2f}x"
@@ -1049,8 +1063,8 @@ def leverage_tiles(lev) -> dict:
             out["call_value"] = f"{d:.1f}%"
             out["call_when"] = f"a {abs(d):.1f}% drop away on {cc['date']}"
         out["cushion"] = cc.get("cushion")
-    out["days_value"] = f"{lev['days_above_reference']} of {lev['n_days_recorded']}"
-    out["days_delta"] = "recorded days"
+    out["days_value"] = f"{lev['days_at_or_above_limit']} of {lev['n_days_recorded']}"
+    out["days_delta"] = "recorded closes"
     return out
 
 

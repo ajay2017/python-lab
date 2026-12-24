@@ -12,7 +12,7 @@ import pytest
 
 from stock_analyzer import notify, period_inputs, scorecard, scorecard_inputs
 from stock_analyzer.constants import (
-    LEVERAGE_REFERENCE_TARGET, TAX_RATE_LONG_TERM, TAX_RATE_SHORT_TERM,
+    LEVERAGE_LIMIT_X, TAX_RATE_LONG_TERM, TAX_RATE_SHORT_TERM,
 )
 from tests._ast_cache import parse_file_cached, shared_tree
 
@@ -79,7 +79,7 @@ def test_engine_inputs_are_loaded_over_the_leverage_window_with_the_shared_frame
     assert seen["trades_df"] is trades and seen["account_snapshots_df"] is acct
     assert seen["flows"] == flows
     assert got["inputs"] == {"marker": 1}
-    assert got["kw"] == {"today": TODAY, "reference_leverage": LEVERAGE_REFERENCE_TARGET}
+    assert got["kw"] == {"today": TODAY, "leverage_limit": LEVERAGE_LIMIT_X}
 
 
 def test_no_window_hands_the_account_frame_in_a_dict(monkeypatch):

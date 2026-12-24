@@ -293,8 +293,9 @@ def test_home_captions_the_subshare_line_beside_the_unranked_one_and_the_schema_
     assert "; was 69: ReportDayAhead" in line
 
 
-def test_the_two_leverage_lines_state_the_decision_and_no_longer_disclaim():
-    assert _APP.count("leverage_decision_text.decision_text(") == 2
+def test_the_leverage_lines_state_the_decision_and_no_longer_disclaim():
+    # Home caption + Risk Analysis banner + (U2, 2026-12-23) Summary's Book Safety relay
+    assert _APP.count("leverage_decision_text.decision_text(") == 3
     assert "Awareness only; this never changes a recommendation" not in _APP
     assert "Leverage — awareness only (not a gate)" not in _APP
     assert "so this never forces a trim" not in _APP

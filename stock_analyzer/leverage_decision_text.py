@@ -13,9 +13,11 @@ trim for leverage today.
 
   decision_text(budget_cache, today_iso, *, mask=False) -> str
   holds_buys(budget_cache, today_iso) -> bool       (the banner's tone: a warning only then)
+  NOT_BUILT                                          (a reader's "the cache key is absent" marker)
 
 States (the leverage figure named is the LIMIT's own, measured on `basis_source`, which can
 differ from the figure on the line beside it: one freshness per number):
+  * `NOT_BUILT` (the key was never published)    -> "today's budget hasn't been built yet"
   * not a dict (None, an offline cache)          -> "today's budget couldn't be checked ..."
   * `day` is not `today_iso`                       -> "today's budget hasn't been built yet"
   * state "called" by the limit (`called_by`)      -> `hold_reasons.leverage_banner_text`
@@ -45,6 +47,12 @@ import re
 
 from stock_analyzer import daily_budget, hold_reasons, leverage_limits
 
+# A reader whose page can load before 🏠 Home has built today's budget (🧾 Summary) passes this when
+# `_new_position_budget_cache` is ABSENT from the session, so "never built" reads as "hasn't been
+# built yet (open Home)" and a published None (the producer ran and failed) still reads "couldn't
+# be checked". Not a dict, so `holds_buys` treats it as holding (it can't clear a buy).
+NOT_BUILT = object()
+
 _TAIL = " No trim for leverage today."
 _NO_DECISION = "No leverage decision on new-position sizes: "
 _USD_RE = re.compile(r"\$[\d,]+")
@@ -62,6 +70,8 @@ def _num(x):
 
 
 def _body(cache, today_iso) -> str:
+    if cache is NOT_BUILT:
+        return _NO_DECISION + "today's budget hasn't been built yet (open 🏠 Home)."
     if not isinstance(cache, dict):
         return ("No new-position sizes today: today's budget couldn't be checked, so the "
                 "leverage limit couldn't be applied.")

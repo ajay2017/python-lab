@@ -89,7 +89,7 @@ def spy_closes_by_date(hist) -> "dict | None":
 
 
 def compute_period_core(inputs, period_start, period_end, *, spy_prices_by_date,
-                        reference_leverage) -> dict:
+                        leverage_limit) -> dict:
     """{period_start, period_end, recon, leverage, account_return,
     account_rows_excluded}.
 
@@ -103,7 +103,9 @@ def compute_period_core(inputs, period_start, period_end, *, spy_prices_by_date,
     `account_row_trust.excluded_line` to scope it to a period).  The
     arguments match what the Reports page has always passed to
     `reconcile_period` / `leverage_section` / `build_review`'s account return,
-    so every surface prints the same numbers for the same period."""
+    so every surface prints the same numbers for the same period.  `leverage_limit`
+    is the multiple the leverage section counts closes at or above (inclusive):
+    every production caller passes `LEVERAGE_LIMIT_X`."""
     core = {"period_start": period_start, "period_end": period_end,
             "recon": None, "leverage": None, "account_return": None,
             "account_rows_excluded": []}
@@ -121,7 +123,7 @@ def compute_period_core(inputs, period_start, period_end, *, spy_prices_by_date,
         flows=flows, income_events=inputs.get("income_events"),
         historical_closes=None,
     )
-    core["leverage"] = pa.leverage_section(acct, period_start, period_end, reference_leverage)
+    core["leverage"] = pa.leverage_section(acct, period_start, period_end, leverage_limit)
     core["account_return"] = _pr.account_return(
         acct, flows, period_start, period_end, spy_prices_by_date)
     return core

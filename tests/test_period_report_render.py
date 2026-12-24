@@ -172,14 +172,15 @@ def test_scorecard_compute_goes_through_the_shared_loader_and_reads_nothing_itse
                                                                           "tax_triggered"))]
 
 
-def test_reference_leverage_is_the_constant():
-    kw = _kw(_core_call(), "reference_leverage")
-    assert isinstance(kw, ast.Name) and kw.id == "LEVERAGE_REFERENCE_TARGET"
+def test_leverage_limit_is_the_constant():
+    # U2: the count is against the leverage limit (LEVERAGE_LIMIT_X), not the retired 2.0x reference
+    kw = _kw(_core_call(), "leverage_limit")
+    assert isinstance(kw, ast.Name) and kw.id == "LEVERAGE_LIMIT_X"
     # the helper forwards its parameter (not a literal) as leverage_section's 4th argument
     ls = _calls_in(_pi_func("compute_period_core"), "leverage_section")[0]
-    assert isinstance(ls.args[3], ast.Name) and ls.args[3].id == "reference_leverage"
-    # the "Days above N.Nx" tile label reads the same constant
-    assert "Days above {LEVERAGE_REFERENCE_TARGET:.1f}x" in _SRC
+    assert isinstance(ls.args[3], ast.Name) and ls.args[3].id == "leverage_limit"
+    # the tile label comes from leverage_tiles' days_label (limit_text), no f-string on a constant
+    assert '_pl_t["days_label"]' in _SRC
 
 
 def test_no_or_collapse_around_period_inputs():
@@ -444,7 +445,7 @@ def _lev(call_pct, cushion=2410.0):
             "end": {"date": date(2026, 10, 16), "leverage": 2.61},
             "min": {"date": date(2026, 10, 16), "leverage": 2.61},
             "max": {"date": date(2026, 10, 12), "leverage": 3.21},
-            "n_days_recorded": 5, "days_above_reference": 5,
+            "n_days_recorded": 5, "days_at_or_above_limit": 5, "limit": 2.25,
             "closest_call": ({"date": date(2026, 10, 13), "call_distance_pct": call_pct,
                               "cushion": cushion, "leverage": 3.0} if call_pct is not None else None)}
 

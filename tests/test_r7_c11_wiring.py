@@ -99,22 +99,21 @@ def _exclude_calls():
     return _calls(_tree(), "_art_mod.exclude_stale_rows")
 
 
-def test_the_three_readers_read_the_masked_copy_with_the_strict_trades():
+def test_the_two_readers_read_the_masked_copy_with_the_strict_trades():
     calls = _exclude_calls()
     by_first = {}
     for c in calls:
         by_first.setdefault(ast.unparse(c.args[0]), []).append(ast.unparse(c.args[1]))
-    # (1) Account leverage chart, (2) Summary giveback, (3) Performance Review's tracking start
-    # the two new readers use the cached strict read (failures never cached)
+    # (1) Account leverage chart, (2) Performance Review's tracking start. U2 (2026-12-23):
+    # the third reader, Summary's giveback disclosure, was removed with the disclosure.
+    # the new reader uses the cached strict read (failures never cached)
     assert by_first["_lev_hist"] == ["_budget_strict_trades()"]
-    assert by_first["st.session_state[_lgb_snap_key]"] == ["_budget_strict_trades()"]
+    assert "st.session_state[_lgb_snap_key]" not in by_first
     assert "_perf_acct_snap_full_df" in by_first
     assert set(by_first["_perf_acct_snap_full_df"]) == {"_perf_trades_df"}
-    # the giveback assess() and the tracking start take the MASKED frames
-    assess = _calls(_tree(), "leverage_giveback.assess")
-    assert ast.unparse(assess[0].args[0]) == "_lgb_snaps"
-    assert any(ast.unparse(c) == "_art_mod.giveback_snapshots(_lgb_snaps, _lgb_excluded)"
-               for c in _calls(_tree(), "_art_mod.giveback_snapshots"))
+    assert _calls(_tree(), "leverage_giveback.assess") == []
+    assert _calls(_tree(), "_art_mod.giveback_snapshots") == []
+    # the tracking start takes the MASKED frame
     first = _calls(_tree(), "_perf_review_mod.first_measurable_period_start")
     assert [ast.unparse(c.args[0]) for c in first] == ["_perf_acct_snap_full_m"]
     # the chart plots the masked frame
@@ -123,8 +122,9 @@ def test_the_three_readers_read_the_masked_copy_with_the_strict_trades():
     assert "_lev_df = _lev_hist.copy()" in APP_SRC
 
 
-def test_the_left_out_lines_are_shown_for_the_two_readers_without_a_period():
-    assert len(_calls(_tree(), "_art_mod.excluded_line_all")) == 2
+def test_the_left_out_line_is_shown_for_the_reader_without_a_period():
+    # U2: Summary's giveback reader is gone, so only the Account chart's reader is left
+    assert len(_calls(_tree(), "_art_mod.excluded_line_all")) == 1
 
 
 def test_the_masked_perf_frame_is_built_before_its_first_use():

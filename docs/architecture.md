@@ -236,7 +236,7 @@ python-lab/
     ├── risk_metric_history.py      Portfolio risk-metric history (Recommendation Outcomes Phase 1a) — `build_portfolio_risk_snapshot` turns the EOD run's port_df/port_risk/held_data into one `portfolio_risk_snapshots` row; NULL-preserving, and withholds unverified correlation readings (F-292). `_GATE_FILES` member
     ├── rec_events_capture.py       rec_events capture half (Recommendation Outcomes Phase 1b) — six generators, one per rec_type (rebal_trim / conc_trim (A4 C3b-2, 2026-12-22) / beta_trim (retired 2026-12-22) / diversify_add / single_name_concentration (retired 2026-12-22) / sector_concentration), run once per EOD; pure, prices injected
     ├── rec_events_readout.py       rec_events readout half — did those trims/ADDs move the metric they were computed against, and were they acted on; pure, dependencies injected
-    ├── leverage_giveback.py        Leverage-vs-equity giveback disclosure (F-287, Summary / Book Safety) — awareness only, never imported by a `_GATE_FILES` module
+    ├── leverage_giveback.py        Leverage-vs-equity giveback (F-287). Its 🧾 Summary / Book Safety render was RETIRED by LeverageLimits U2 (2026-12-23): no UI caller; dormant until sell leg C's C0 deletes it. Never imported by a `_GATE_FILES` module
     ├── cash_activity.py            💰 Account → Cash Activity display helpers — keeps charges and credits apart and signed; awareness only, never feeds account_flows / Modified Dietz / a gate
     ├── trade_economics.py          Trade-level dollar economics — turns an already-decided entry/stop/reward:risk into plain dollars-and-percent arithmetic; display only, deliberately NOT in `risk.py`
     ├── data_maintenance.py         Database maintenance / data-quality checks (F-235 ⑦, detection only) — orphaned / duplicate rows, stuck states, the impossible-states audit (check 6) and held tickers with no curated sector (check 7); see its own section below
@@ -351,11 +351,10 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `FACTOR_TILT_WINDOW_DAYS` | 126 (~6 trading months) | Trailing window fed to the Factor Tilt correlation calc — `_fetch_factor_etf_returns()` (`app.py`) trims each factor ETF's return series to this many trailing days before `portfolio_intelligence.factor_tilt()` runs, so this is the single source of truth for the negotiated 6-month lookback (chosen with the user over a 3-month alternative for statistical stability). |
 | `FRAGILITY_PULLBACK_PCT` | -10.0 | Routine-correction yardstick (~1–2× per year) for the Fragility gauge; mirrors the stress-test 'Mild Correction' scenario. The gauge's severity bands reuse the existing `PORTFOLIO_BETA_ELEVATED` (1.3) / `PORTFOLIO_BETA_CEILING` (1.4) constants rather than new thresholds. |
 | `MARGIN_MAINTENANCE_RATE` | 0.25 | Estimated Reg T maintenance floor used by the 💰 Account margin call-distance panel (F-253). Robinhood raises this on volatile/concentrated names, so the real call threshold is typically closer than this rate implies. **Awareness only — read by NO gate or advisor.** |
-| `LEVERAGE_REFERENCE_TARGET` | 2.0 | Owner-confirmed 2026-10-02 reference leverage multiple for the 🧾 Summary leverage-vs-equity giveback disclosure's "book reduction to target" / "cash to target" figures (`leverage_giveback.py`). **Awareness only — read by no gate.** |
-| `LEVERAGE_GIVEBACK_DRAWDOWN_PCT` | -10.0 | Owner-confirmed 2026-10-02. Flow-adjusted net-equity drawdown (negative-%, inclusive) that counts as "giving back gains" for the Summary leverage disclosure. **Awareness only — read by no gate.** |
-| `LEVERAGE_GIVEBACK_LOOKBACK_DAYS` | 63 | Owner-accepted operational default. Rolling window (settled `account_daily_snapshots` rows) used to find the recent equity high for the Summary leverage disclosure. **Awareness only — read by no gate.** |
-| `LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS` | 5 | Owner-accepted operational default. Minimum valid settled rows in the lookback window before the Summary leverage disclosure evaluates at all. **Awareness only — read by no gate.** |
-| `LEVERAGE_GIVEBACK_CONFIRM_DAYS` | 2 | Owner-accepted operational default. Consecutive settled rows that must each meet both conditions before the emphasized "giveback" state fires (guards a same-day cash-sync artifact, not price noise). **Awareness only — read by no gate.** |
+| `LEVERAGE_GIVEBACK_DRAWDOWN_PCT` | -10.0 | Owner-confirmed 2026-10-02. Flow-adjusted net-equity drawdown (negative-%, inclusive). No production reader since LeverageLimits U2 (2026-12-23) retired the Summary giveback disclosure; kept as sell leg C's C4 drawdown-tier gate input (owner 2026-12-21 Q3). |
+| `LEVERAGE_GIVEBACK_LOOKBACK_DAYS` | 63 | Owner-accepted operational default. Rolling window (settled `account_daily_snapshots` rows) used to find the recent equity high. No production reader since U2; kept as C4's gate input (owner 2026-12-21 Q3). |
+| `LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS` | 5 | Owner-accepted operational default. Minimum valid settled rows in the lookback window. No reader since U2 (the Summary call that passed it is gone); sell leg C's C0 deletes it with `leverage_giveback.py`. |
+| `LEVERAGE_GIVEBACK_CONFIRM_DAYS` | 2 | Owner-accepted operational default. Consecutive settled rows that must each meet both conditions. No reader since U2; C0 deletes it with `leverage_giveback.py`. |
 | `TICKER_BETA_HIGH` | 1.5 | Soft warn when added to elevated portfolio |
 | `TICKER_BETA_CRITICAL` | 1.8 | Hard breach when added to breached portfolio |
 | `SECTOR_CEILING` | 35.0 | Hard cap — no entries when sector at this weight |
@@ -4293,8 +4292,16 @@ to be explicit). Full suite 6823 passed.
 
 ### `stock_analyzer/leverage_giveback.py`
 
-States, inside 🧾 Summary's existing Book Safety card only, when account leverage is elevated
-above `LEVERAGE_REFERENCE_TARGET` AND net equity is down past `LEVERAGE_GIVEBACK_DRAWDOWN_PCT`
+**RETIRED from the UI by LeverageLimits U2 (2026-12-23).** 🧾 Summary's Book Safety card no longer
+renders this disclosure (its "$X smaller book / $Y more cash" figures modelled paying the loan down,
+and the 2.0x reference multiple it measured against, `LEVERAGE_REFERENCE_TARGET`, was retired). Summary
+now relays the leverage limit's decision once, with Home's words (`leverage_decision_text.decision_text`,
+read from `_new_position_budget_cache`, which is registered in `coord_freshness.SURFACE_KEYS["sm"]`). The
+module has no caller and stays only until sell leg C's C0, which moves `flow_adjusted_equity_series` into
+`equity_drawdown.py` and deletes the rest. The paragraph below describes the module as built (F-287).
+
+Stated, inside 🧾 Summary's Book Safety card only, when account leverage was elevated
+above the reference multiple AND net equity was down past `LEVERAGE_GIVEBACK_DRAWDOWN_PCT`
 (flow-adjusted, inclusive) from its recent settled high. Pure module, no Streamlit, no DB calls —
 `assess(snapshots_df, flows, *, ...)` is the entry point, an 8-state machine
 (`offline`/`insufficient_history`/`unmeasured`/`equity_nonpositive`/`unlevered`/`not_elevated`/

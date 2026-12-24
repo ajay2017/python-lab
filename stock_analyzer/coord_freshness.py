@@ -590,7 +590,9 @@ SURFACE_KEYS: dict[str, tuple] = {
     #     derived computation — its freshness is time-based, not book-based.
     "sm":    ("_alert_list_cache", "_div_label_cache", "_div_score_cache",
               "_dpnl_cache", "_fragility_cache", "_leverage_cache", "_reduce_calls",
-              "_structural_alert_cache", "_corr_unchecked_cache", "_home_synth_cache"),
+              "_structural_alert_cache", "_corr_unchecked_cache", "_home_synth_cache",
+              # LeverageLimits U2: Book Safety states the leverage limit's decision from it
+              "_new_position_budget_cache"),
     # U6b: "aa" (📡 Signals: its "Today's Brief says sell" headline and breach demotion
     # come from Home's Brief) and "ra" (🔗 Risk Analysis: the beta card reads raw
     # `_reduce_calls`, app.py ~19302) name "Reduce/Exit calls" when stale. "cw" (🔔

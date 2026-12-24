@@ -21,7 +21,7 @@ from __future__ import annotations
 from stock_analyzer import period_inputs
 from stock_analyzer import scorecard
 from stock_analyzer.constants import (
-    LEVERAGE_REFERENCE_TARGET,
+    LEVERAGE_LIMIT_X,
     TAX_RATE_LONG_TERM,
     TAX_RATE_SHORT_TERM,
 )
@@ -54,7 +54,7 @@ def compute(db, today, spy_closes) -> "tuple[dict, dict, dict]":
         inputs = {"account_snapshots_df": acct}
     since = scorecard.since_start(flows, acct, trades, spy_closes, today=today)
     lev = scorecard.leverage_verdict(
-        inputs, spy_closes, today=today, reference_leverage=LEVERAGE_REFERENCE_TARGET,
+        inputs, spy_closes, today=today, leverage_limit=LEVERAGE_LIMIT_X,
     )
     tax = scorecard.tax_triggered(
         trades, tax_year=today.year, st_rate=TAX_RATE_SHORT_TERM,

@@ -269,7 +269,7 @@ def test_core_stale_end_row_is_withheld_like_an_invalid_row():
     inp = _reg_inputs()
     raw = pr.account_return(inp["account_snapshots_df"], [], PS, PE, {})
     assert raw["status"] == "ok" and raw["return_pct"] == pytest.approx(-67.25, abs=0.01)
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     assert core["account_return"]["status"] == "pre_coverage"
     assert [x["snapshot_date"] for x in core["account_rows_excluded"]] == ["2026-10-30"]
     assert core["leverage"]["status"] == "empty"                    # the stale row is skipped
@@ -281,17 +281,17 @@ def test_core_stale_end_row_is_withheld_like_an_invalid_row():
 def test_core_without_stale_rows_lists_nothing_and_none_input_is_empty():
     inp = _reg_inputs()
     inp["trades_df"] = trades(BASE)
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     assert core["account_rows_excluded"] == []
     assert core["account_return"]["status"] == "ok"
     assert pi.compute_period_core(None, PS, PE, spy_prices_by_date=None,
-                                  reference_leverage=2.0)["account_rows_excluded"] == []
+                                  leverage_limit=2.0)["account_rows_excluded"] == []
 
 
 def test_core_unreadable_journal_withholds_provenance_rows():
     inp = _reg_inputs()
     inp["trades_df"] = None
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     assert [x["snapshot_date"] for x in core["account_rows_excluded"]] == ["2026-10-30"]
     assert core["account_return"]["status"] == "offline" or core["account_return"]["status"] != "ok"
 
@@ -300,7 +300,7 @@ def test_core_unreadable_journal_withholds_provenance_rows():
 
 def test_debrief_package_carries_the_excluded_line():
     inp = _reg_inputs()
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     pkg = da.build_debrief_package(PE, core, None, inp["trades_df"])
     assert pkg["excluded_account_line"].startswith("Left out of this period's account figures: 2026-10-30")
     clean = da.build_debrief_package(PE, None, None, inp["trades_df"])
@@ -695,7 +695,7 @@ def test_core_masked_d1_row_searches_back_to_the_earlier_valid_row():
     legacy = row(d="2026-10-23", max_id=None, cash_as_of="2026-10-23T21:00:00+00:00")
     clean = row(d="2026-10-29", cash_as_of="2026-10-29T21:00:00+00:00")
     inp = _core_inputs(_core_frame(legacy, clean, row()))          # row() = stale 10-30
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     assert [x["snapshot_date"] for x in core["account_rows_excluded"]] == ["2026-10-30"]
     assert core["recon"]["status"] in ("ok", "partial")
     assert core["recon"]["d1"] == date(2026, 10, 29)              # the masked 10-30 was skipped
@@ -710,7 +710,7 @@ def test_core_masked_d0_row_withholds_the_account_result():
     ps, pe = date(2026, 11, 2), date(2026, 11, 8)                  # d0 = Fri 10-30 (stale)
     later = row(d="2026-11-03", max_id=5, cash_as_of="2026-11-03T21:00:00+00:00")
     inp = _core_inputs(_core_frame(row(), later))
-    core = pi.compute_period_core(inp, ps, pe, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, ps, pe, spy_prices_by_date={}, leverage_limit=2.0)
     assert core["recon"]["status"] == "pre_coverage"
     assert core["recon"]["pre_coverage_reason"] == "no_start_record"
     assert core["account_return"]["status"] == "pre_coverage"
@@ -811,7 +811,7 @@ def test_unknown_result_reason_says_a_record_was_left_out_without_a_pointer():
 
 def test_debrief_prompt_receives_the_excluded_line_and_the_left_out_reason():
     inp = _reg_inputs()
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     pkg = da.build_debrief_package(PE, core, None, inp["trades_df"])
     prompt = da._format_prompt(pkg)
     assert pkg["excluded_account_line"] in prompt
@@ -863,7 +863,7 @@ def test_leverage_empty_text_never_says_no_snapshots_when_null_rows_exist():
 def test_every_row_masked_core_reads_usable_readings_not_no_snapshots():
     # the all-masked window: leverage_section is "empty" yet rows exist
     inp = _reg_inputs()
-    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, reference_leverage=2.0)
+    core = pi.compute_period_core(inp, PS, PE, spy_prices_by_date={}, leverage_limit=2.0)
     assert core["leverage"]["status"] == "empty" and core["leverage"]["n_null_rows"] == 1
     assert ART.leverage_empty_text(core["leverage"]) == "No usable leverage readings in this period."
     gap = ART.leverage_gap_text(core["leverage"], core["account_rows_excluded"], PS, PE)

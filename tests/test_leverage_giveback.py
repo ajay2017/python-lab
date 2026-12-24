@@ -20,7 +20,6 @@ import pytest
 from stock_analyzer import leverage_giveback as lgb
 from stock_analyzer import margin
 from stock_analyzer.constants import (
-    LEVERAGE_REFERENCE_TARGET,
     LEVERAGE_GIVEBACK_DRAWDOWN_PCT,
     LEVERAGE_GIVEBACK_LOOKBACK_DAYS,
     LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS,
@@ -31,7 +30,7 @@ from stock_analyzer.constants import (
 
 pytestmark = pytest.mark.fast
 
-TARGET = LEVERAGE_REFERENCE_TARGET          # 2.0
+TARGET = 2.0   # the module's own literal fixture target; the constant was retired in U2 (the module has no UI caller)
 DD_PCT = LEVERAGE_GIVEBACK_DRAWDOWN_PCT     # -10.0
 LOOKBACK = LEVERAGE_GIVEBACK_LOOKBACK_DAYS  # 63
 MIN_HIST = LEVERAGE_GIVEBACK_MIN_HISTORY_DAYS  # 5
