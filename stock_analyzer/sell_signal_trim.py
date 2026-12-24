@@ -609,13 +609,17 @@ def _outcome_relay(t, o) -> dict:
         f"No decision on {t}'s Sell signal: it couldn't be decided today.")}
 
 
-def playbook_relay(ticker, signal, cover, view_state, outcomes=None) -> dict:
+def playbook_relay(ticker, signal, cover, view_state, outcomes=None, *, withheld_text=None) -> dict:
     """The Playbook row's text for a Sell name: it relays 🏠 Act Today's call and never states a
     sale of its own. Fails closed: a withheld score, an unreadable Act Today (`cover` None) and
     a name with no Sell card each say "No decision". `view_state` is the report_window state
     string (or its dict) for the name; MAYBE appends the unknown-report-time sentence.
     `outcomes` is the Brief's `sell_signal_outcomes` map (None = couldn't be read): for a name
     the cover map doesn't carry it says WHY (a conditional-only card, covered, sub-share).
+    `withheld_text` (A6 C8a): a non-empty str is the sentence `stale_withhold.playbook_card`
+    states when the book changed after 🏠 Home's last check and this name's sale couldn't be
+    read; it is returned as a "withheld" relay after the withheld-score check (a withheld
+    composite score still wins). None (the default) is the pre-C8a behaviour.
     Returns {"text", "kind", "shares"}. Never raises."""
     t = _norm(ticker)
     try:
@@ -623,6 +627,8 @@ def playbook_relay(ticker, signal, cover, view_state, outcomes=None) -> dict:
             return {"kind": "withheld", "shares": None, "text": (
                 f"No decision on {t} before its report: its composite score is withheld, so "
                 "🏠 Act Today makes no Sell call on it.")}
+        if isinstance(withheld_text, str) and withheld_text.strip():
+            return {"kind": "withheld", "shares": None, "text": withheld_text}
         if cover is None:
             return {"kind": "offline", "shares": None, "text": (
                 f"No decision on {t} before its report: 🏠 Act Today couldn't be read, so its "

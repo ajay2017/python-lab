@@ -6896,6 +6896,7 @@ def _verified_act_today_sell_cover():
     longer call this: they read `_verified_act_today_read()` through `stale_withhold`
     (`rebalance_add` / `drill_sell`), which also states the calls that stand after a trade.
     A6 C7: 📈 Analysis and `_decision_view_inputs` read it through `stale_withhold.analysis_read`.
+    A6 C8a: 🔔 Catalyst reads `stale_withhold.playbook_card` over the verified read too.
     DeferSizeBlind: the pages that defer a trim of their own (🔗 Risk Analysis) also need the
     sell's SIZE, so the map carries it (`act_sell_cover`); the pages that only name the
     sell use `_verified_act_today_sells()` (this map's key set). Render-only wiring: the
@@ -6912,10 +6913,11 @@ def _verified_act_today_sells():
     """The upper-cased tickers today's Act Today call sells, or None = couldn't check.
 
     The key set of `_verified_act_today_sell_cover` (same gate, same view): the pages
-    that only NAME a sell (📡 Signals, 🔔 Catalyst Watch) read this. A6 C7: 📈 Analysis's Trade
+    that only NAME a sell read this. A6 C7: 📈 Analysis's Trade
     Plan for a held name (AnalysisHoldVsActTrim: it also drops the add clause / add-on sizing for
-    a sold name) and `_decision_view_inputs` read `stale_withhold.analysis_read` instead. None
-    never becomes an empty set."""
+    a sold name) and `_decision_view_inputs` read `stale_withhold.analysis_read` instead. A6 C8a:
+    🔔 Catalyst reads `stale_withhold.playbook_card` instead, so no page calls this now (kept
+    defined: row ActTodayLegacyAccessorsUnused). None never becomes an empty set."""
     _vs_cover = _verified_act_today_sell_cover()
     return None if _vs_cover is None else set(_vs_cover)
 
@@ -7499,36 +7501,44 @@ def _render_holdings_earnings(port_df, held_data):
             "Covers analyst expectations, position risk vs estimated volatility, "
             "a specific pre-earnings action, and what to monitor during the report."
         )
-        # U6b: the Act Today sells, verified for today's book (None = couldn't check,
-        # never an empty set). Display only: every card keeps its own size and text.
-        _pb_sells = _verified_act_today_sells()
-        if _pb_sells is None:
-            st.caption(act_sell_mention.unverified_caption("catalyst"))
+        # A6 C8: each card is decided by `stale_withhold.playbook_card` from the ONE verified Act
+        # Today read (None = couldn't check, which every card words as "No decision") and whether
+        # this page's frame is the live book. A CURRENT book whose view was read is the page as it
+        # was; after a trade a card stands only where its call still holds, else it states
+        # "No decision" (a kept sale is relayed with the rest of the call undecided).
+        _pb_read = _verified_act_today_read()
+        try:   # a bad holdings value must not take the section down: fail closed
+            _pb_fc = _frame_current()
+        except Exception:
+            _pb_fc = False
+        _pb_cards = {
+            p["ticker"]: stale_withhold.playbook_card(
+                _pb_read, p["ticker"], p["action"],
+                watch_reason=p.get("watch_reason"), frame_ok=_pb_fc)
+            for p in _playbook}
 
         # SellSignalEitherOr: a Sell-signal name's row relays 🏠 Act Today's call and never words a
-        # sale of its own. The cover map and the Brief's report states come from the one verified
-        # Act Today read; None = couldn't check, which the relay words as "No decision".
-        _pb_vs_read  = _verified_act_today_read()
-        _pb_cover    = (act_sell_cover.view_sell_cover(_pb_vs_read["view"])
-                        if _pb_vs_read is not None and _pb_vs_read["view"] is not None else None)
-        _pb_view_states = _get_or_offline(
-            (_pb_vs_read or {}).get("brief"), "sell_signal_view_states")
-        _pb_outcomes = _get_or_offline(
-            (_pb_vs_read or {}).get("brief"), "sell_signal_outcomes")
+        # sale of its own. The Brief's report states come from the same verified read.
+        _pb_brief = None if _pb_read is None else _pb_read.get("brief")
+        _pb_view_states = _get_or_offline(_pb_brief, "sell_signal_view_states")
+        _pb_outcomes = _get_or_offline(_pb_brief, "sell_signal_outcomes")
         _pb_relay = {
             p["ticker"]: sell_signal_trim.playbook_relay(
-                p["ticker"], p.get("signal"), _pb_cover,
+                p["ticker"], p.get("signal"), _pb_cards[p["ticker"]]["relay_cover"],
                 (_pb_view_states.get(str(p["ticker"]).strip().upper())
                  if isinstance(_pb_view_states, dict) else None),
-                _pb_outcomes)
+                _pb_outcomes,
+                withheld_text=_pb_cards[p["ticker"]]["relay_text"])
             for p in _playbook if p["action"] == "ACT_TODAY"}
+        if any(_c["refresh"] for _c in _pb_cards.values()):
+            _render_stale_refresh("cw_playbook")
 
         # KPI summary strip
         _pb_imminent = sum(1 for p in _playbook if p["urgency"] == "IMMINENT")
         _pb_soon     = sum(1 for p in _playbook if p["urgency"] == "SOON")
         _pb_exit     = sum(1 for r in _pb_relay.values()
                         if r["kind"] in ("exit", "trim", "conditional"))
-        _pb_reduce   = sum(1 for p in _playbook if p["action"] == "REDUCE")
+        _pb_reduce   = sum(1 for p in _playbook if _pb_cards[p["ticker"]]["count_reduce"])
         _pb_k1, _pb_k2, _pb_k3, _pb_k4 = st.columns(4)
         _pb_k1.metric("Earnings in 30d",  len(_playbook))
         _pb_k2.metric("🔴 Imminent (≤7d)", _pb_imminent)
@@ -7565,11 +7575,17 @@ def _render_holdings_earnings(port_df, held_data):
             # the internal _action value (used for comparisons/lookups above and
             # below) is untouched.
             _act_label = act_sell_mention.catalyst_header_label(_action)
+            # A6 C8: a card that states "No decision" / Act Today's call shows that header.
+            _pbc = _pb_cards[_pb["ticker"]]
+            _act_icon = _pbc["icon"] or _act_icon
+            _act_label = _pbc["label"] or _act_label
             _bclr = {
                 "HIGH":   "#ff4444",
                 "MEDIUM": "#ffbb33",
                 "OK":     "#00C851",
             }.get(_priority, "#888")
+            if not _pbc["own"]:
+                _bclr = "#888"
             _expand = _priority in ("HIGH", "MEDIUM") or _urgency == "IMMINENT"
 
             _earn_dt_str = _pb["earnings_date"].strftime("%b %d") if _pb["earnings_date"] else "—"
@@ -7587,7 +7603,7 @@ def _render_holdings_earnings(port_df, held_data):
                 f"| {_urg_icon} "
                 f"{_report_date_once.playbook_when(_earn_dt_str, _pb['days_until'], _pb.get('report_phrase'))}  "
                 f"| Est. move ±{_pb['est_move']:.0f}%{_cnbc_badge}"
-                f"{act_sell_mention.card_tag(_pb['ticker'], _pb_sells)}",
+                f"{act_sell_mention.card_tag(_pb['ticker'], _pbc['tag_sells'])}",
                 expanded=_expand,
             ):
                 # Metrics strip
@@ -7707,8 +7723,11 @@ def _render_holdings_earnings(port_df, held_data):
                 # 🙈 Hide values masks every dollar figure in it, as `_m` does for
                 # the tiles above (owner 2026-11-25: Hide values promises "all
                 # dollar amounts").
+                # A6 C8: a withheld card's text replaces the playbook's own detail (which quotes
+                # a size); a relay row keeps its relay text. Masked below either way.
                 _pb_detail = (_pb_relay[_pb["ticker"]]["text"]
-                              if _pb["ticker"] in _pb_relay else _pb["detail"])
+                              if _pb["ticker"] in _pb_relay else
+                              (_pbc["detail"] if _pbc["detail"] is not None else _pb["detail"]))
                 if st.session_state.get("_privacy", True):
                     _pb_detail = _mask_plain_usd(_pb_detail)
                 st.markdown(
@@ -7724,9 +7743,12 @@ def _render_holdings_earnings(port_df, held_data):
                 # U6b: a name today's Act Today call sells -> do that first (the card's
                 # own plan applies to any shares kept). Display only.
                 _pb_sell_line = act_sell_mention.catalyst_line(
-                    _pb["ticker"], _action, _pb_sells)
+                    _pb["ticker"], _action, _pbc["line_sells"])
                 if _pb_sell_line:
                     st.info(_pb_sell_line)
+                # A6 C8: the rest of the call beside a kept sale is undecided.
+                if _pbc["rider"]:
+                    st.caption(_pbc["rider"])
                 # R7 C5 (BrokerLineStandingSurfaces): a REDUCE prints a whole-share trim (every
                 # REDUCE branch sizes at least 1 share, and the playbook row carries no separate
                 # trim count, so `has_size=True` is passed explicitly); an EXIT sells the whole
@@ -7734,7 +7756,7 @@ def _render_holdings_earnings(port_df, held_data):
                 # so no formatter.
                 # SellSignalEitherOr: an ACT_TODAY row that relays a Sell card prints no size of its
                 # own (`has_size=False`: the neutral line); one that relays no sale gets no line.
-                if _action in ("REDUCE", "EXIT") or (
+                if (_action in ("REDUCE", "EXIT") and _pbc["own"]) or (
                         _action == "ACT_TODAY"
                         and _pb_relay.get(_pb["ticker"], {}).get("kind") in ("exit", "trim")):
                     try:
@@ -7751,7 +7773,7 @@ def _render_holdings_earnings(port_df, held_data):
                         st.caption(_pb_bq_line)
                 # Buy-check C3c (c): a trim card says so when Yahoo and the FMP calendar
                 # disagree on the report date (the earlier one is used).
-                if _action == "REDUCE":
+                if _action == "REDUCE" and _pbc["own"]:
                     _pb_dn = earnings_date.disagree_note(held_data.get(_pb["ticker"]), _today)
                     if _pb_dn:
                         st.caption(f"📅 {_pb_dn}")
@@ -7775,12 +7797,13 @@ def _render_holdings_earnings(port_df, held_data):
                     for _wi, _witem in enumerate(_watch_items):
                         _wf_cols[_wi % 2].markdown(f"- {_witem}")
 
-                if _pb.get("institutional_lens"):
+                # A6 C8a: the lens argues for the card's own call, so a withheld card has none.
+                if _pb.get("institutional_lens") and _pbc["own"]:
                     with st.expander("Why this matters"):
                         st.markdown(_pb['institutional_lens'])
 
                 # For MONITOR: surface the re-evaluate date so the user knows when to return.
-                if _action == "MONITOR" and _pb.get("earnings_date"):
+                if _action == "MONITOR" and _pb.get("earnings_date") and _pbc["own"]:
                     st.info(
                         f"🗓️ **Re-evaluate after earnings ({_earn_dt_str})** — "
                         f"return once results are in to reassess the position."

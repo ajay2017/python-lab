@@ -227,10 +227,10 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     # + `_decision_view_inputs` (batch 1b C1a: `_vi_sells`, the one read 🏠 Research a Stock and
     # the 📈 Analysis decision line share; it was Research's own `_qr_sells` before)
     # A6 C7: 📈 Analysis (`_an_act_sells`) and `_decision_view_inputs` (`_vi_sells`) now read
-    # `stale_withhold.analysis_read`, so only the Portfolio Overview `_pb_sells` still reads it.
-    assert src.count("= _verified_act_today_sells()") == 1
-    assert all(src.index(f"{v} = _verified_act_today_sells()") > def_at
-               for v in ("_pb_sells",))
+    # `stale_withhold.analysis_read`; A6 C8a: 🔔 Catalyst (`_pb_sells`) reads
+    # `stale_withhold.playbook_card`, so no page assigns from it now (kept defined).
+    assert def_at > 0
+    assert src.count("= _verified_act_today_sells()") == 0
 
 
 def test_the_four_surfaces_call_the_shared_helper():
@@ -240,7 +240,9 @@ def test_the_four_surfaces_call_the_shared_helper():
     assert "_sa_read = _verified_act_today_read()" in src
     # (A6 C5: the sells set is now `signals_page`'s, built from the same view cover)
     assert '_sa_sells = _sa_page["sells"]' in src
-    assert "_pb_sells = _verified_act_today_sells()" in src
+    # A6 C8a: 🔔 Catalyst reads the verified Act Today once and decides each card through
+    # `stale_withhold.playbook_card` (it was `_pb_sells = _verified_act_today_sells()`)
+    assert "_pb_read = _verified_act_today_read()" in src
     # A4 C3a-i: the Risk Analysis single-name card states its decision over the page's one
     # verified read (`_ra_read` -> `_ra_cover`), not its own `_verified_act_today_sell_cover()` call
     assert "_ra_read = _verified_act_today_read()" in src
@@ -312,26 +314,29 @@ def _catalyst_segment() -> str:
     return src[start:src.index('if st.session_state.get("_readonly"):', start)]
 
 
-def test_catalyst_computes_once_and_shows_the_caption_above_the_playbook():
+def test_catalyst_computes_once_above_the_playbook_loop():
+    # A6 C8a: one verified read; each card states its own decision (a withheld card says why),
+    # so the old "couldn't check" caption is gone.
     seg = _catalyst_segment()
-    assert seg.count("_verified_act_today_sells()") == 1
-    sells_at = seg.index("_pb_sells = _verified_act_today_sells()")
-    assert seg.index("st.markdown(\"#### 📋 Pre-Earnings Playbook\")") < sells_at
-    assert sells_at < seg.index("for _pb in _playbook:")
-    assert 'st.caption(act_sell_mention.unverified_caption("catalyst"))' in seg
-    # the caption is inside the non-empty-playbook block
-    assert seg.index("if _playbook:") < sells_at
+    assert seg.count("_verified_act_today_read()") == 1
+    assert "_verified_act_today_sells()" not in seg
+    read_at = seg.index("_pb_read = _verified_act_today_read()")
+    assert seg.index("st.markdown(\"#### 📋 Pre-Earnings Playbook\")") < read_at
+    assert read_at < seg.index("for _pb in _playbook:")
+    assert 'unverified_caption("catalyst")' not in seg
+    # the read is inside the non-empty-playbook block
+    assert seg.index("if _playbook:") < read_at
 
 
 def test_catalyst_header_label_is_unchanged_and_only_gains_the_tag():
     seg = _catalyst_segment()
     # EWSiblings (23): the header word comes from the shared map (never raw HOLD_OR_ADD).
     assert "_act_label = act_sell_mention.catalyst_header_label(_action)" in seg
-    assert "{act_sell_mention.card_tag(_pb['ticker'], _pb_sells)}" in seg
+    assert "{act_sell_mention.card_tag(_pb['ticker'], _pbc['tag_sells'])}" in seg
     action_box = seg.index("Pre-Earnings Action:")
     line_at = seg.index("act_sell_mention.catalyst_line(")
     assert action_box < line_at < seg.index("# Watch flags ride along")
-    assert '_pb["ticker"], _action, _pb_sells)' in seg
+    assert '_pb["ticker"], _action, _pbc["line_sells"])' in seg
     assert "st.info(_pb_sell_line)" in seg
     # the MONITOR re-evaluate text is not vetoed by the mention
     assert "be prepared to exit at the open" in seg

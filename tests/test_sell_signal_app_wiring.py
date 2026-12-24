@@ -72,10 +72,11 @@ def test_a_none_line_list_renders_nothing_new():
 
 
 def test_the_playbook_reads_the_view_states_from_the_verified_brief():
-    i = _APP.index("_pb_vs_read  = _verified_act_today_read()")
+    i = _APP.index("_pb_read = _verified_act_today_read()")
     seg = _APP[i:i + 1500]
-    assert '_get_or_offline(\n            (_pb_vs_read or {}).get("brief"), "sell_signal_view_states")' in seg
-    assert "act_sell_cover.view_sell_cover(_pb_vs_read[\"view\"])" in seg
+    assert '_pb_view_states = _get_or_offline(_pb_brief, "sell_signal_view_states")' in seg
+    # A6 C8a: the cover map comes from `stale_withhold.playbook_card` over the same verified read
+    assert "stale_withhold.playbook_card(" in seg
     # the states map is a dict or nothing: None / a non-dict reads no MAYBE tail, never a crash
     assert "isinstance(_pb_view_states, dict)" in seg
     assert "sell_signal_trim.playbook_relay(" in seg
@@ -87,9 +88,9 @@ def test_the_playbook_passes_the_sell_signal_outcomes_into_the_relay():
     # verified Brief (None-safe, like the view states) and hands the whole map to the relay.
     produced = _dict_keys(_tree(_ROOT / "stock_analyzer" / "daily_briefing.py"))
     assert "sell_signal_outcomes" in produced
-    i = _APP.index("_pb_vs_read  = _verified_act_today_read()")
+    i = _APP.index("_pb_read = _verified_act_today_read()")
     seg = _APP[i:i + 2000]
-    assert '_get_or_offline(\n            (_pb_vs_read or {}).get("brief"), "sell_signal_outcomes")' in seg
+    assert '_pb_outcomes = _get_or_offline(_pb_brief, "sell_signal_outcomes")' in seg
     j = seg.index("sell_signal_trim.playbook_relay(")
     call = seg[j:j + 400]
     assert "_pb_outcomes" in call
@@ -107,7 +108,9 @@ def test_the_playbook_relays_act_today_and_words_no_sale_of_its_own():
             '                        if r["kind"] in ("exit", "trim", "conditional"))') in _APP
     # the card text is the relay for an ACT_TODAY row, the row's own detail otherwise
     assert '_pb_detail = (_pb_relay[_pb["ticker"]]["text"]' in _APP
-    assert 'if _pb["ticker"] in _pb_relay else _pb["detail"])' in _APP
+    # (A6 C8a: a withheld card's own text sits between the relay and the playbook's detail)
+    assert 'if _pb["ticker"] in _pb_relay else' in _APP
+    assert '_pbc["detail"] if _pbc["detail"] is not None else _pb["detail"]' in _APP
 
 
 def test_the_playbook_broker_line_has_an_act_today_branch_without_a_size():
@@ -121,7 +124,7 @@ def test_the_playbook_broker_line_has_an_act_today_branch_without_a_size():
 
 def test_the_catalyst_line_is_still_read_for_the_row_and_returns_nothing_for_act_today():
     from stock_analyzer import act_sell_mention as asm
-    assert "act_sell_mention.catalyst_line(\n                    _pb[\"ticker\"], _action, _pb_sells)" in _APP
+    assert "act_sell_mention.catalyst_line(\n                    _pb[\"ticker\"], _action, _pbc[\"line_sells\"])" in _APP
     assert asm.catalyst_line("AAA", "ACT_TODAY", {"AAA": {"exit": False, "shares": 3}}) is None
 
 

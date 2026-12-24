@@ -34,6 +34,8 @@ Part 5 (C5): 📡 Signals & Advice (`relay_input`, `signals_page`, `signals_head
 Part 6 (C6): 🥧 Portfolio Overview (`drill_sell`, `opp_reduce`, `rebalance_add`).
 Part 7 (C7): 📈 Analysis and 🏠 Research (`analysis_read`): what a held name's page may relay
 from Act Today and the Reduce/Exit cache after a trade.
+Part 8 (C8): 🔔 Catalyst Pre-Earnings Playbook (`playbook_card`): which Playbook cards still
+stand after a trade, from the verified Act Today read and whether the page's frame is live.
 
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
@@ -1541,3 +1543,151 @@ def analysis_read(read, reduce_calls, ticker, *, decision, frame_current=False,
                     "withheld": bool(is_held), "hold_box_ok": False, "line": lit,
                     "hold_text": lit, "sell_text": None, "add_text": None,
                     "withheld_caption": lit, "rider": None, "refresh": False}
+
+
+# ═══════════════ Part 8 (C8): 🔔 Catalyst Pre-Earnings Playbook ═══════════════
+# Each Playbook card is decided from the one verified Act Today read (`name_sell`) and whether
+# the page's frame is the live book (`frame_ok`, `_frame_current()` in app.py). The HEAD row (a
+# CURRENT book whose Act Today view was read) is the page as it was before C8. Off it, a card
+# stands only where the call still holds after the trade; every other card states "No decision"
+# (owner Q1 / Q2, 2026-12-24). No `$`, `**`, `<` or `>`, and no count in any text.
+_PB_SIZED = frozenset({"REDUCE", "EXIT"})
+_NO_DECISION_LABEL, _NO_DECISION_ICON = "No decision", "⚪"
+_ACT_LABEL, _ACT_ICON = "Act Today", "🏠"
+
+
+def _pb_rest(t, reason) -> str:
+    """The rider under a card that stands beside a kept sale: the rest of the call is undecided."""
+    if reason in ("changed", "unread"):
+        return f"The rest of today's call on {t}: No decision. {_TAILS['page']}"
+    return f"The rest of today's call on {t}: No decision. 🏠 Act Today couldn't be built today."
+
+
+def _pb_floor(t) -> str:
+    return (f"🏠 Act Today sells part of {t}; the rest of today's call on {t}: No decision. "
+            f"{_TAILS['page']}")
+
+
+def _floor_rider(t) -> str:
+    return f"At least this sale; the rest of today's call on {t}: No decision. {_TAILS['page']}"
+
+
+def _pb_blank() -> dict:
+    return {"own": True, "label": None, "icon": None, "detail": None, "tag_sells": None,
+            "line_sells": None, "rider": None, "relay_cover": None, "relay_text": None,
+            "count_reduce": False, "refresh": False}
+
+
+def _pb_no_decision(c, detail, refresh) -> dict:
+    c.update(own=False, label=_NO_DECISION_LABEL, icon=_NO_DECISION_ICON, detail=detail,
+             refresh=bool(refresh))
+    return c
+
+
+def _playbook_card(read, ticker, action, watch_reason, frame_ok) -> dict:
+    c = _pb_blank()
+    t = _norm_t(ticker)
+    a = name_sell(read, t)
+    s = a["state"]
+    e = a["entry"] if isinstance(a["entry"], dict) else {}
+    exit_ = e.get("exit") is True
+    floor = e.get("floor") is True
+    book = _known_book(read)
+    bstate = book["state"] if book else OFFLINE
+    sold = _norm_names(book.get("sold")) if book else None
+    touched = _norm_names(book.get("touched")) if book else None
+    is_sold = bool(sold is not None and t in sold)
+    fok = frame_ok is True
+    act = action if isinstance(action, str) else None
+    sized = act in _PB_SIZED
+    act_today = act == "ACT_TODAY"
+    try:
+        protect = act == "MONITOR" and watch_reason == "stop"
+    except Exception:
+        protect = False
+    kept = {t} if s == "sells" else None
+    reason = "changed" if (s == "withheld" or floor) else ("unread" if s == "unread" else "offline")
+    name_text = a["text"] if s in ("withheld", "unread") else text("offline", ticker=t or None)
+
+    # HEAD row: a CURRENT book whose Act Today view was read.
+    if bstate == CURRENT and s in ("sells", "none"):
+        sells = s == "sells"
+        c["tag_sells"] = {t} if sells else set()
+        c["line_sells"] = {t} if sells else set()
+        c["relay_cover"] = {t: dict(e)} if sells else {}
+        c["count_reduce"] = act == "REDUCE"
+        return c
+
+    if act_today:
+        if s == "sells":
+            c["tag_sells"] = {t}
+            c["relay_cover"] = {t: {k: v for k, v in e.items() if k != "floor"}}
+            if floor:
+                c["rider"] = _floor_rider(t)
+                c["refresh"] = True
+        elif s in ("withheld", "unread"):
+            c["relay_text"] = name_text
+            c["refresh"] = True
+        return c
+
+    # A protective stop Watch stands on a current frame, or on an untouched name of a CHANGED
+    # book whose touched set is known (adversarial A); otherwise it reads as Hold guidance.
+    protect_stands = protect and (fok or (bstate == CHANGED and touched is not None
+                                          and bool(t) and t not in touched))
+    if sized and not fok:
+        if s == "sells":
+            c.update(own=False, label=_ACT_LABEL, icon=_ACT_ICON,
+                     detail=text("changed", noun="trim"), tag_sells={t}, line_sells={t},
+                     rider=None if exit_ else _pb_rest(t, "changed"), refresh=True)
+            return c
+        return _pb_no_decision(c, text(reason, ticker=t or None, sold=is_sold),
+                               reason != "offline")
+    if sized or protect_stands:
+        c["tag_sells"] = kept
+        c["line_sells"] = kept
+        c["rider"] = None if (s == "sells" and exit_) else _pb_rest(t, reason)
+        c["count_reduce"] = act == "REDUCE"
+        c["refresh"] = c["rider"] is not None and reason != "offline"
+        return c
+
+    # Hold guidance (and a protective stop Watch that does not stand): stands only beside a
+    # kept full exit (OQ4); a kept partial sale reads count-free.
+    if s == "sells" and exit_:
+        c["tag_sells"] = {t}
+        c["line_sells"] = {t}
+        return c
+    if s == "sells":
+        c.update(own=False, label=_ACT_LABEL, icon=_ACT_ICON, detail=_pb_floor(t),
+                 tag_sells={t}, refresh=True)
+        return c
+    return _pb_no_decision(c, name_text, s in ("withheld", "unread"))
+
+
+def playbook_card(read, ticker, action, *, watch_reason=None, frame_ok=False) -> dict:
+    """What one 🔔 Catalyst Pre-Earnings Playbook card may state after a trade. `read` is the
+    verified Act Today read (`_verified_act_today_read()`); `action` the Playbook's action
+    (REDUCE / EXIT are sized, MONITOR with `watch_reason` "stop" is a protective stop line,
+    ACT_TODAY a Sell-signal row, anything else is Hold guidance); `frame_ok` is True only
+    when the page's frame is the live book (`_frame_current()`).
+
+    Always the keys {"own", "label", "icon", "detail", "tag_sells", "line_sells", "rider",
+    "relay_cover", "relay_text", "count_reduce", "refresh"}. `own` False: the card states
+    `label` / `icon` / `detail` instead of the Playbook's own call (`detail` is then always a
+    non-empty str). `tag_sells` / `line_sells`: the names for `act_sell_mention.card_tag` /
+    `catalyst_line`. `rider`: a caption under the call. `relay_cover` / `relay_text` feed
+    `sell_signal_trim.playbook_relay` (ACT_TODAY rows). `count_reduce`: the card counts as a
+    REDUCE in the header. `refresh` is True exactly when a text carries "🔄 Refresh from Home.".
+    A CURRENT book whose view was read is HEAD's inputs unchanged; a CURRENT book with no view
+    fails closed ("No decision"). Every text is count-free (no digits, `$` or `**`).
+    Never raises (an exception reads "No decision")."""
+    try:
+        return _playbook_card(read, ticker, action, watch_reason, frame_ok)
+    except Exception:
+        try:
+            try:
+                t = _norm_t(ticker)
+            except Exception:
+                t = ""
+            return _pb_no_decision(_pb_blank(), text("offline", ticker=t or None), False)
+        except Exception:
+            return _pb_no_decision(_pb_blank(), _LAST_RESORT_TEXT, False)
