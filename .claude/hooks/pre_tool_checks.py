@@ -1675,6 +1675,10 @@ _GATE_FILES = {
     # limit's drawdown tier (LEVERAGE_LIMIT_DRAWDOWN_X vs LEVERAGE_LIMIT_X); a wrong read sizes buys
     # past the owner's drawdown limit or holds every buy.
     "stock_analyzer/equity_drawdown.py",
+    # Added 2026-12-24 (BuyWindowSplit Part 2 C1a, docs/plans/buy-window-part2-spec.md): the one
+    # Watchlist card builder; the cron, and later the page and Home, decide each Watchlist name
+    # through it, so a wrong change here moves every Watchlist buy call.
+    "stock_analyzer/watchlist_card.py",
     # Added 2026-12-23 (LeverageLimits C5-1, CashAsOfFrozenConnection, docs/plans/c5-frozen-cash.md):
     # decides from the cash row alone whether Robinhood's cash figure is an older copy than its save
     # time (a floor that tightens the basis and the leverage gross), or unread (sizes withheld).

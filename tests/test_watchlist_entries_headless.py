@@ -133,7 +133,7 @@ def _run_watchlist_entries(
                side_effect=load_bundle_fn or (lambda t, *a, **k: (
                    bundle if bundle is not None else {"sector": "Technology"}
                ))), \
-         patch("stock_analyzer.headless_alert_engine.build_watchlist_recommendation",
+         patch("stock_analyzer.watchlist_card.build_watchlist_recommendation",
                side_effect=_fake_build_rec), \
          patch("stock_analyzer.headless_alert_engine.db.load_exit_signals_or_none",
                return_value=exit_signals_df, side_effect=exit_signals_side_effect), \

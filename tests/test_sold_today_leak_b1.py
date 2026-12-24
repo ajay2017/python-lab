@@ -926,7 +926,7 @@ def _wle(*, trades=_UNSET, trades_exc=None, entry_context=FLAT_CTX, held=(), ctx
         P("db.load_recommendations_or_none", return_value=pd.DataFrame())
         save = P("db.save_recommendations", return_value={"error": None})
         P("is_trading_day", return_value=True)
-        P("build_watchlist_recommendation", side_effect=_build_rec)
+        st.enter_context(mock.patch("stock_analyzer.watchlist_card.build_watchlist_recommendation", side_effect=_build_rec))
         P("db.load_gate_holds_on_day_or_none", return_value={})
         P("_live_entry_context", side_effect=lambda today, port_df: FLAT_CTX)
         result = hae.compute_watchlist_entries(

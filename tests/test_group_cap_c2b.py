@@ -586,12 +586,19 @@ def test_the_cron_passes_group_read_since_c3():
     # C3 (ClusterWeightUncapped): the engine's two calls pass the run's read (was: "still passes
     # no group_read until C3"); cron_runner.py makes neither call.
     tree = shared_tree(ROOT / "stock_analyzer/headless_alert_engine.py")
-    for name in ("build_watchlist_recommendation", "build_daily_briefing"):
-        calls = _calls(tree, name)
+    # BuyWindowSplit Part 2 C1a: the Watchlist call moved behind `watchlist_card.build_card`,
+    # which passes the read on to `build_watchlist_recommendation`.
+    for name in ("build_card", "build_daily_briefing"):
+        calls = [c for c in _calls(tree, name)
+                 if name != "build_card" or ast.unparse(c.func) == "watchlist_card.build_card"]
         assert calls, name
         for c in calls:
             assert "group_read" in {k.arg for k in c.keywords}, name
-    for name in ("build_watchlist_recommendation", "build_daily_briefing"):
+    card_calls = _calls(shared_tree(ROOT / "stock_analyzer/watchlist_card.py"),
+                        "build_watchlist_recommendation")
+    assert len(card_calls) == 1
+    assert "group_read" in {k.arg for k in card_calls[0].keywords}
+    for name in ("build_watchlist_recommendation", "build_card", "build_daily_briefing"):
         assert not _calls(shared_tree(ROOT / "cron_runner.py"), name), name
 
 

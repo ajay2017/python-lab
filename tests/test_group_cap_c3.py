@@ -702,10 +702,16 @@ def _fn(tree, name):
 
 def test_the_cron_passes_group_read_at_both_calls():
     tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
-    for name in ("build_daily_briefing", "build_watchlist_recommendation"):
-        calls = _calls(tree, name)
+    # BuyWindowSplit Part 2 C1a: the Watchlist call is `watchlist_card.build_card`, which passes
+    # the read on to `build_watchlist_recommendation` (one call, in watchlist_card.py).
+    for name in ("build_daily_briefing", "build_card"):
+        calls = [c for c in _calls(tree, name)
+                 if name != "build_card" or ast.unparse(c.func) == "watchlist_card.build_card"]
         assert len(calls) == 1, name
         assert "group_read" in {k.arg for k in calls[0].keywords}, name
+    inner = _calls(shared_tree(ROOT / "stock_analyzer" / "watchlist_card.py"),
+                   "build_watchlist_recommendation")
+    assert len(inner) == 1 and "group_read" in {k.arg for k in inner[0].keywords}
 
 
 def test_read_for_ctx_reads_the_raw_holdings_list():

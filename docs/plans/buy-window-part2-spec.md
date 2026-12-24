@@ -68,6 +68,13 @@ ORDER BY rec_date;
   - `lane_read(grow, today)`, moved from `_grow_lane_cache`.
 - Callers: headless :2200-2240 and app.py:34500-34545.
 - Tests: cron and page decision fields match on identical inputs; AST pin that every `build_watchlist_recommendation` call goes through `build_card`; `lane_read(None)` → `grow_tickers` None.
+- **Split, as built (2026-12-24).**
+  - **C1a = the module plus the cron caller (lane B), DONE.** Opus SHIP, 0 blocking. `build_card` also takes `sector_ctx=` (the cron computes it outside its try and passes it in). `_grow_lane_cache` stays as an alias.
+  - **C1b = the page caller (app.py, lane A).** Notes from the C1a review (Opus 5.5) for the C1b spec:
+    1. **Soft keys.** The page's `_wl_pctx` (app.py ~34537-34549) has exactly `build_card`'s 10 keys once `soft` is filled, so no key is lost. But `build_card` silently drops an unknown `soft` key, so a misspelled key would quietly fall back to the cron's `[]` / `set()`. C1b must make `build_card` raise on an unknown `soft` key or a non-dict `soft`, or pin the page's `soft=` dict to exactly the three keys.
+    2. **Sector context.** The page computes `sector_ctx` outside its try and passes it in, as the cron does. Its `_wl_sector_map` needs the sector, and a `sector_gate_context` failure must stay outside the try (not land in `_wl_skipped`).
+    3. **Lane.** The page keeps its own `entry_rr_hold.in_lane(...)` call and does not copy the cron's `_lane_cache is None` guard.
+    4. **Pins to repoint.** test_group_cap_c2b.py ~525, test_watchlist_entry_page.py ~491, test_entry_stretch_live_wiring.py ~328 (T16, `watchlist_ticker_ctx` count == 1). Also add the AST pin that every app.py `build_watchlist_recommendation` call goes through `build_card`.
 
 **C2 — Watchlist run record** [DB write; Opus; ship 2-3 sessions before C3b as a shadow period].
 - Storage per Q-E (recommended: alert_state row `_WATCHLIST_RUN_ROW = 13`, JSON in `last_fingerprint`, no DDL).

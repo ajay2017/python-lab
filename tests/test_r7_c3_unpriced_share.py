@@ -555,7 +555,7 @@ def _run_watchlist(ctx, rows, name_beta):
          patch(_H + "fetch_risk_free_rate", return_value=0.045), \
          patch(_H + "fetch_spy", return_value=None), \
          patch(_H + "load_bundle", return_value={"sector": "Healthcare"}), \
-         patch(_H + "build_watchlist_recommendation", side_effect=_rec), \
+         patch("stock_analyzer.watchlist_card.build_watchlist_recommendation", side_effect=_rec), \
          patch(_H + "db.load_exit_signals_or_none", return_value=pd.DataFrame()), \
          patch(_H + "db.save_recommendations",
                side_effect=lambda r: {"attempted": len(r), "saved": len(r), "error": None}), \

@@ -141,7 +141,7 @@ def _wle(*, watchlist=(SEMIS,), held=(), entry_context=_UNSET, bundle=None,
           return_value=prior_df if prior_df is not None else pd.DataFrame())
         save_mock = P("db.save_recommendations", return_value={"error": None})
         P("is_trading_day", return_value=True)
-        P("build_watchlist_recommendation", side_effect=_build)
+        st.enter_context(patch("stock_analyzer.watchlist_card.build_watchlist_recommendation", side_effect=_build))
         P("db.load_gate_holds_on_day_or_none", side_effect=_gate_holds)
         P("_live_entry_context", side_effect=_live)
         kw = {} if entry_context is _UNSET else {"entry_context": entry_context}
@@ -831,7 +831,11 @@ def test_the_cron_passes_fit_state_into_the_advisor_context():
     assert pctx["fit_state"] is r["fit_state"]
     import inspect
     src = inspect.getsource(hae.compute_watchlist_entries)
-    assert '"fit_state":         _fit_state' in src
+    # BuyWindowSplit Part 2 C1a: the pctx is built in watchlist_card.build_card; the engine hands
+    # it the run's fit_state
+    assert "fit_state=_fit_state" in src
+    from stock_analyzer import watchlist_card
+    assert '"fit_state":         fit_state' in inspect.getsource(watchlist_card.build_card)
 
 
 def test_an_unpriced_holding_in_the_names_sector_now_holds_it():

@@ -314,8 +314,14 @@ def test_t15_pin_cron_scan_passes_the_lane_and_logs_the_line():
 
 def test_t15_pin_engine_passes_the_lane_to_the_ticker_context():
     tree = shared_tree(ROOT / "stock_analyzer" / "headless_alert_engine.py")
-    calls = _calls(_fn(tree, "compute_watchlist_entries"), "watchlist_ticker_ctx")
+    # BuyWindowSplit Part 2 C1a: the engine hands the lane to the shared card builder, which
+    # threads it to the ticker context (the one `watchlist_ticker_ctx` call in watchlist_card.py).
+    calls = [c for c in _calls(_fn(tree, "compute_watchlist_entries"), "build_card")
+             if ast.unparse(c.func) == "watchlist_card.build_card"]
     assert len(calls) == 1 and "grow_lane" in _kw(calls[0])
+    inner = _calls(shared_tree(ROOT / "stock_analyzer" / "watchlist_card.py"),
+                   "watchlist_ticker_ctx")
+    assert len(inner) == 1 and "grow_lane" in _kw(inner[0])
 
 
 # ═════════════════════════ T16: app.py AST pins (read-only) ═════════════════════════

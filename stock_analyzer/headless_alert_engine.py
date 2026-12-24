@@ -80,7 +80,7 @@ from stock_analyzer.risk import compute_portfolio_risk_metrics
 from stock_analyzer.stress_test import SCENARIOS, run_scenario, assess_fragility
 from stock_analyzer.tax_advisor import _build_open_lots
 from stock_analyzer.daily_briefing import deterioration_signals, build_daily_briefing, _position_size_for_render
-from stock_analyzer.watchlist_advisor import build_watchlist_recommendation
+from stock_analyzer import watchlist_card
 from stock_analyzer.sector_fit import sector_gate_context
 from stock_analyzer.recommendations_history import build_enter_now_rows
 from stock_analyzer.trade_economics import trade_economics
@@ -104,7 +104,7 @@ from stock_analyzer import effective_capital as _effective_capital
 from stock_analyzer import equity_drawdown as _equity_drawdown   # LeverageLimits C4: the drawdown tier's read
 from stock_analyzer import cash_as_of as _cash_as_of   # LeverageLimits C5-2b: the cash row's own stamp feeds the budget
 from stock_analyzer.entry_eligibility import (
-    classify_tone, resolve_tone_state, watchlist_run_ctx, watchlist_ticker_ctx,
+    classify_tone, resolve_tone_state, watchlist_run_ctx,
 )
 
 _ET = pytz.timezone("America/New_York")
@@ -1775,17 +1775,10 @@ def earnings_states_summary(state_map: dict, reason_map: "dict | None" = None) -
 
 
 def _grow_lane_cache(grow, today) -> dict:
-    """The cron's copy of the budget cache 🏠 Home publishes (`budget_view.postpass`:
-    ``day`` / ``grow_tickers`` / ``per_ticker``), built from the SAME `collect_candidates` call,
-    so `entry_rr_hold.in_lane` reads the Grow Today lane identically in the app and here.
-    ``grow_tickers`` None = no usable Grow Today dict ("unknown", never "no picks"); a built
-    brief with no picks is ``[]``. Pure; imports lazily (an import cycle through
-    `entry_eligibility`)."""
-    from stock_analyzer import budget_view
-    return {"day": today.isoformat(),
-            "grow_tickers": (sorted({c["ticker"] for c in budget_view.collect_candidates(grow)})
-                             if isinstance(grow, dict) else None),
-            "per_ticker": {}}
+    """Thin alias kept for existing callers and tests: the body moved to
+    `watchlist_card.lane_read` (BuyWindowSplit Part 2 C1a), so the cron and the page read one
+    Grow Today lane from one function."""
+    return watchlist_card.lane_read(grow, today)
 
 
 def compute_watchlist_entries(
@@ -2202,24 +2195,6 @@ def compute_watchlist_entries(
         else:
             _entry = {}
         bundle_map[_t_key] = _entry
-        pctx = {
-            "sector_of_ticker":    _sctx["sector"] if _sctx["classified"] else "",
-            "sector_weight_pct":   _sctx["weight_pct"],
-            "sector_classified":   _sctx["classified"],
-            "sector_label_source": _sctx["label_source"],
-            "sector_provider_label": _sctx.get("provider_label"),
-            "portfolio_beta":    portfolio_beta,
-            # entry-fail-closed C2a: an unread book HOLDS the name (the advisor's
-            # fit_unknown / beta_unknown abstentions); an empty book is "flat".
-            "fit_state":         _fit_state,
-            # NOT replicated headlessly — these are session-only Risk Advisor /
-            # Grow Today state, not part of any headless computation. Omitting
-            # them only weakens the SOFT-caution legs of _portfolio_risk_gate;
-            # the HARD sector/beta breach checks (the ones that can downgrade
-            # ENTER_NOW to NEAR_ENTRY) are unaffected.
-            "active_high_risk_alerts": [],
-            "grow_today_sectors":      set(),
-        }
         try:
             # Per-ticker headlines: the same curate_news_items derivation the
             # page uses (raw VADER over the bundle's news_raw); a failure (None)
@@ -2231,11 +2206,13 @@ def compute_watchlist_entries(
                 _news_items = None
             _lane = (_entry_rr_hold.in_lane(t, _lane_cache, _lane_allocs, today)
                      if _lane_cache is not None else None)
-            _entry_ctx = watchlist_ticker_ctx(
-                _entry_run_ctx, sector=_sctx["sector"],
-                classified=_sctx["classified"], news_items=_news_items, grow_lane=_lane)
-            card = build_watchlist_recommendation(
-                t, data, portfolio_ctx=pctx, entry_ctx=_entry_ctx, group_read=_group_read)
+            # BuyWindowSplit Part 2 C1a: the one shared card builder (the sector context is
+            # computed above, outside this try, and handed in; the soft-caution keys the page
+            # supplies are deliberately not passed headlessly: see watchlist_card.build_card).
+            card = watchlist_card.build_card(
+                t, data, port_df=port_df, portfolio_beta=portfolio_beta,
+                fit_state=_fit_state, run_ctx=_entry_run_ctx, news_items=_news_items,
+                grow_lane=_lane, group_read=_group_read, sector_ctx=_sctx)
         except Exception as e:
             errors.append(f"{t}: recommendation build failed ({e})")
             continue
