@@ -14,7 +14,6 @@ doesn't support.
 """
 
 from stock_analyzer.constants import (
-    SECTOR_ELEVATED,
     SECTOR_CEILING,
     COMPARE_TIE_GAP,
     COMPARE_FCF_YIELD_GAP_PCT,
@@ -472,11 +471,6 @@ def _portfolio_fit(bundle_a, bundle_b, ticker_a, ticker_b, port_df) -> dict:
                 notes.append(
                     f"🚫 Sector ({sector}) at {sector_weight:.0f}% — "
                     f"hard ceiling {SECTOR_CEILING:.0f}% breached"
-                )
-            elif sector_weight >= SECTOR_ELEVATED:
-                notes.append(
-                    f"⚠️ Sector ({sector}) at {sector_weight:.0f}% — "
-                    f"elevated (target ≤ {SECTOR_ELEVATED:.0f}%)"
                 )
         out[key] = " · ".join(notes)
     return out

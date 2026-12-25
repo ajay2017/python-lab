@@ -9,12 +9,16 @@ and, per name, today's add pause for the Signals and Risk Analysis pair cards (C
 `_corr_add_blocks_cache` maps). The golden rule: the text decides, it never informs: no disclaimer,
 no second voice beside the decision.
 
+C5d (docs/plans/c5-group-sector-room-spec.md): the under-cap line also states what sizes the buys into
+the group and, on a day today's buys touch it, the room left (the published `left_pct`, never `cap - lo`).
+
 This module holds no group logic. Membership, weights and the cap come from the read; the wording's
 numbers come from `constants` (the read's own `cap` / `need` first). It replaces the N1 C6
 `largest_cluster_read` / `cluster_read_text`, which recomputed a group from the correlation matrix
 beside the cap's own read.
 
-Pure: constants and the sibling pure `group_cap` clause helper. No clock, no streamlit, no db.
+Pure: constants and the sibling pure `group_cap` clause helper. No clock (the caller passes `today`),
+no streamlit, no db.
 Never raises (anything unreadable reads as the "group check couldn't run" line).
 """
 from __future__ import annotations
@@ -40,6 +44,9 @@ _NEW_BUY = ("a new buy is held when the holdings it moves with together reach {c
             " can't be measured.")
 _COUNT_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
                 9: "nine", 10: "ten"}
+_TOL = 1e-9          # the same tolerance value as `cap_room._TOL` (pinned equal in tests);
+                     # here it is in percentage points, there in dollars
+_RIDER = " This counts today's other emailed buys as if they were in this group."
 
 
 def _real(x) -> bool:
@@ -114,7 +121,73 @@ def _others_text(others: list, cap) -> str:
     return f" Other groups: {'; '.join(_o(c) for c in others)}."
 
 
-def _line_impl(read) -> str:
+def _room_view(budget, today, top_tickers):
+    """The room of the top group from `_new_position_budget_cache`, or None (the "none" view).
+
+    Only the PUBLISHED `rooms.groups[].left_pct` is ever stated (one freshness per number), never
+    `cap - lo`. The view exists only when the cache is today's (ET), its state is "ok" (a "called"
+    or unknown budget sized nothing), its rooms were built, and exactly one bucket holds EVERY
+    name of the top group (a held group has no bucket until a buy today touches it; a partial
+    match or a group split across buckets states no number). Returns {"left", "committed",
+    "extras", "worst"} (extras = the bucket's members beyond the top group's names). Never raises."""
+    try:
+        if not isinstance(budget, dict) or today is None:
+            return None
+        if budget.get("day") != _today_date(today).isoformat() or budget.get("state") != "ok":
+            return None
+        rooms = budget.get("rooms")
+        if not isinstance(rooms, dict) or rooms.get("state") != "ok":
+            return None
+        groups = rooms.get("groups")
+        if not isinstance(groups, list):
+            return None
+        top = {str(t).upper() for t in top_tickers}
+        hits = []
+        for g in groups:
+            if not isinstance(g, dict) or not isinstance(g.get("members"), list):
+                return None
+            members = {str(m).upper() for m in g["members"]}
+            if members & top:
+                hits.append((g, members))
+        if len(hits) != 1 or not top <= hits[0][1]:
+            return None
+        g, members = hits[0]
+        left, committed = g.get("left_pct"), g.get("committed_pct")
+        if not (_real(left) and _real(committed)):
+            return None
+        return {"left": float(left), "committed": float(committed),
+                "extras": sorted(members - top), "worst": bool(g.get("worst"))}
+    except Exception:
+        return None
+
+
+def _room_text(view, cap) -> str:
+    """The room sentence(s) after the new-buy clause: today's room in the top group, from a
+    `_room_view`. "" when there is no view."""
+    if view is None:
+        return ""
+    left, committed = view["left"], view["committed"]
+    x = "under 0.1%" if left < 0.05 else f"{left:.1f}%"
+    text = ""
+    if view["extras"]:
+        extras = view["extras"]
+        text += (f" Today's buys can join {_join(extras)} to this group, so its room counts "
+                 f"{'it' if len(extras) == 1 else 'them'} too.")
+    if left > _TOL and committed > _TOL:
+        text += (f" After today's emailed and sized buys, the group cap limits a further buy into "
+                 f"the group to {x} of your holdings today.")
+    elif left > _TOL:
+        text += f" The group cap limits a buy into the group to {x} of your holdings today."
+    elif committed > _TOL:
+        text += (" Today's emailed and sized buys use the rest of the group's room, so the group cap "
+                 "allows no further buy into the group today.")
+    else:
+        text += (f" The group has no room left under {cap:g}% at the prices today's sizes used, so "
+                 "the group cap allows no buy into the group today.")
+    return text + (_RIDER if view["worst"] else "")
+
+
+def _line_impl(read, budget=None, today=None) -> str:
     if not isinstance(read, dict):
         return _unread_line(None)
     state = read.get("state")
@@ -151,7 +224,9 @@ def _line_impl(read) -> str:
         asof = f" (as of {close})" if close else ""
         return (f"{_HEAD} no two holdings have a correlation of {CORR_HIGH_PAIRS_THRESHOLD:.2f} "
                 f"or more{asof}, so no add is held for group weight today; "
-                + _NEW_BUY.format(cap=cap, links="its links"))
+                + _NEW_BUY.format(cap=cap, links="its links")
+                + f" Any size Grow Today or a buy email gives a new buy keeps the holdings it moves "
+                  f"with at or under {cap:g}% after the trade.")
     top = groups[0]
     members = ", ".join(top["tickers"])
     if top["lo"] is None:
@@ -165,20 +240,32 @@ def _line_impl(read) -> str:
                 f"above your {cap:g}% group cap. No adds to these {_COUNT_WORDS.get(n, str(n))} and no "
                 f"new buy that moves with them today; buys reopen when the group is under {cap:g}%.")
     else:
+        word = _COUNT_WORDS.get(n, str(n))
         head = (f"{_HEAD} {members} move together and are {lo:.1f}% of your holdings ({link}), under "
-                f"your {cap:g}% group cap. Adds to these {_COUNT_WORDS.get(n, str(n))} aren't held for "
-                "group weight today; " + _NEW_BUY.format(cap=cap, links="its link to them"))
+                f"your {cap:g}% group cap. No add to these {word} is held for group weight today; "
+                f"any size Grow Today gives one of them, and any size Grow Today or a buy email gives "
+                f"a new buy that moves with them, keeps the group at or under {cap:g}% after the "
+                "trade; " + _NEW_BUY.format(cap=cap, links="its link to them")
+                + _room_text(_room_view(budget, today, top["tickers"]), cap))
     return head + _others_text(groups[1:], cap) + _TAIL
 
 
-def group_line(read) -> str:
+def group_line(read, budget=None, today=None) -> str:
     """Plain text for st.caption (no `$`, no markdown, no HTML): the group cap's decision for the
     book, from a `group_cap.read` dict. States, in this precedence: unread (incl. a malformed
     read), not applicable, a holding that can't be measured (no decision while one exists), no
     group, a top group whose weight couldn't be read, a top group at or above the cap
-    (inclusive), a top group under it. Never raises."""
+    (inclusive), a top group under it. Never raises.
+
+    ClusterWeightUncapped C5d: an under-cap line states what sizes the buys into the group (any
+    size Grow Today or a buy email gives keeps the group at or under the cap after the trade),
+    and, when `budget` (`_new_position_budget_cache`, read with `get_or_offline`) is today's
+    (`budget["day"]` equals `today.isoformat()`, ET), is state "ok" and has one room bucket that
+    holds the whole top group, the room left in it after today's emailed and sized buys. A budget
+    that is absent, stale, called, unbuilt, or whose bucket doesn't match adds nothing (the
+    cards and the 📐 line own those causes); a trend-held day has no bucket, so no number."""
     try:
-        return _line_impl(read)
+        return _line_impl(read, budget, today)
     except Exception:
         return _unread_line(None)
 

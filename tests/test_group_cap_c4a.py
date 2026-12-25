@@ -61,7 +61,9 @@ def _um(ticker, reason="short_history", n=14):
 GROUP3 = ["ANT", "CRWD", "OKTA"]
 UNDER = ("🕸 Correlated-group cap: ANT, CRWD, OKTA move together and are 31.8% of your holdings "
          "(linked as of the Fri Dec 18 close; weights at today's prices), under your 35% group cap. "
-         "Adds to these three aren't held for group weight today; a new buy is held when the "
+         "No add to these three is held for group weight today; any size Grow Today gives one of "
+         "them, and any size Grow Today or a buy email gives a new buy that moves with them, keeps "
+         "the group at or under 35% after the trade; a new buy is held when the "
          "holdings it moves with together reach 35%, or when its link to them can't be measured."
          + TAIL)
 OVER = ("🕸 Correlated-group cap: ANT, CRWD, OKTA move together and are 36.2% of your holdings "
@@ -83,7 +85,7 @@ def test_boundary_exactly_at_cap_is_over_and_just_under_is_under():
     at = cw.group_line(_read([_comp(GROUP3, CAP)]))
     assert "at or above your 35% group cap. No adds to these three" in at
     just_under = cw.group_line(_read([_comp(GROUP3, CAP - 0.05)]))
-    assert "under your 35% group cap. Adds to these three aren't held" in just_under
+    assert "under your 35% group cap. No add to these three is held" in just_under
     assert "No adds to these" not in just_under
 
 
@@ -147,7 +149,9 @@ def test_top_group_weight_unreadable():
 
 
 NO_GROUP_TAIL = (", so no add is held for group weight today; a new buy is held when the holdings it "
-                 "moves with together reach 35%, or when its links can't be measured.")
+                 "moves with together reach 35%, or when its links can't be measured. Any size Grow "
+                 "Today or a buy email gives a new buy keeps the holdings it moves with at or under "
+                 "35% after the trade.")
 
 
 # -- state 4: no group ---------------------------------------------------------------------------
@@ -425,8 +429,11 @@ def test_the_user_guide_sentence_is_inside_the_user_guide_block():
             "holdings whose prices move closely together (linked by a correlation of 0.65 or more in "
             "any correlation window ending on one of the last 5 completed sessions): its members, their combined weight and whether it "
             "is at or above your 35% group cap. At or above the cap, the app holds every add to the "
-            "group and every new buy that moves with it; under it, adds aren't held for group weight, and a new buy is held only when the "
-            "holdings it moves with together reach 35% or its links can't be measured. "
+            "group and every new buy that moves with it; under it, no add is held for group weight, a new buy is held only when the "
+            "holdings it moves with together reach 35% or its links can't be measured, and any size "
+            "🏠 Grow Today or a buy email gives keeps the group at or under 35% after the trade. "
+            "When today's buys already reach the group, the line also states how much of your "
+            "holdings a further buy into it can be, or that no further buy into it is sized today. "
             "There is no group trim. While a holding can't be measured yet, or the check can't run, "
             "the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk "
             "Analysis state \"No trim on this pair\" on each correlated pair.")

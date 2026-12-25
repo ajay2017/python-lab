@@ -11,7 +11,7 @@ rec doesn't name, is banded from its own weight), so a risk rec that is HIGH
 while the card's own pct is under `SECTOR_CEILING` still defers (only reachable
 if `gate_denom` ever moves off equity).
 The app's real sector levels: `SECTOR_ELEVATED` (Risk Analysis lists the largest
-sector as elevated; Grow Today warns before adding) and `SECTOR_CEILING`
+sector as elevated) and `SECTOR_CEILING`
 (Today's Brief Act Today trim; new buys blocked, G-16).
 
 This module DECIDES the band (so it is a `_GATE_FILES` member) and words it.
@@ -128,9 +128,11 @@ def body(rec: dict, state: dict) -> str:
                 "card can't say how urgent it is.")
     parts = [
         f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists the largest sector "
-        "as elevated and Grow Today warns before adding to a sector at that level; at "
+        "as elevated; at "
         f"{SECTOR_CEILING:.0f}% Today's Brief makes the largest sector an Act Today "
-        "trim and new buys in a sector that size are blocked. This is an early "
+        "trim and new buys in a sector that size are blocked, and Grow Today sizes "
+        f"each buy into a sector to keep it at or under {SECTOR_CEILING:.0f}% after "
+        "the trade. This is an early "
         "heads-up. Awareness only, no action required.",
     ]
     n = rec.get("n_holdings")

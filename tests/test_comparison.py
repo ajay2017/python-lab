@@ -364,14 +364,14 @@ def test_portfolio_fit_sector_ceiling_breached():
     assert result["b"] == ""
 
 
-def test_portfolio_fit_sector_elevated_but_not_breached():
+def test_portfolio_fit_sector_elevated_but_not_breached_has_no_note():
+    # C5d (OQ2): a 25-35% sector gets no separate note; the buy's size is the decision.
     port_df = pd.DataFrame({
         "Ticker": ["X"], "Weight (%)": [28.0], "Market Value": [1000.0],
         "Sector": ["Tech"], "Gate Weight (%)": [28.0],
     })
     result = cmp._portfolio_fit({"sector": "Tech"}, {}, _UNMAPPED_A, _UNMAPPED_B, port_df)
-    assert "elevated" in result["a"]
-    assert "hard ceiling" not in result["a"]
+    assert result["a"] == ""
 
 
 def test_portfolio_fit_sector_below_elevated_no_note():

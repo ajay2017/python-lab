@@ -1,6 +1,6 @@
 # ClusterWeightUncapped C5 + SectorCapPreTradeOnly: post-trade group and sector rooms (spec)
 
-**Status:** 2026-12-24: **C5b BUILT** (lane B; F-381; Opus FIX-FIRST round 1: 16 stale test pins and a false-red `room_unknown` on a no-scanner-results run, then a confirming round) after **C5a** `b2f6d41b`. Docs (C5e scope minus C5d's User Guide) landed with C5b: F-381, G-16 / G-39g notes, architecture paragraph + constants rows, coordination-caches room fields, register (SectorCapPreTradeOnly closed; CandidatePairUnmeasured M · buy and RiskAdvisorElevatedVsRoom M · money logged), shipped-log, live-checks, user-manual, tripwire (i) note. Next: C5d (group line + OQ2 captions + User Guide), C5c (lane A, before tripwire (i)). Earlier: DESIGNED + DECIDED (lane B). The Opus planner gave PROCEED WITH CHANGES. A separate adversarial Opus pass gave SHIP-TO-OWNER WITH CHANGES (its section is at the end and overrides the planner text where they differ). The owner answered OQ1–OQ3 as recommended, 2026-12-24:
+**Status:** 2026-12-25: **C5d BUILT** (lane B; F-381 addendum; Opus review SHIP 0 blocking, then a confirming round on the post-SHIP User Guide heading and comment): `sector_elevated_warning` and the Compare elevated flag deleted, W-01 retired, Home's group line and the 🕸 tab state the group's room; owner OQ-A "no line", OQ-B (RiskAdvisorElevatedVsRoom) designed 2026-12-25 in `docs/plans/risk-advisor-elevated-vs-room.md` (owner: trim at a new `SECTOR_TRIM_TRIGGER` 38%, target 25%, before tripwire (i)). Open: C5c (lane A), C6. Earlier: 2026-12-24: **C5b BUILT** (lane B; F-381; Opus FIX-FIRST round 1: 16 stale test pins and a false-red `room_unknown` on a no-scanner-results run, then a confirming round) after **C5a** `b2f6d41b`. Docs (C5e scope minus C5d's User Guide) landed with C5b: F-381, G-16 / G-39g notes, architecture paragraph + constants rows, coordination-caches room fields, register (SectorCapPreTradeOnly closed; CandidatePairUnmeasured M · buy and RiskAdvisorElevatedVsRoom M · money logged), shipped-log, live-checks, user-manual, tripwire (i) note. Next: C5d (group line + OQ2 captions + User Guide), C5c (lane A, before tripwire (i)). Earlier: DESIGNED + DECIDED (lane B). The Opus planner gave PROCEED WITH CHANGES. A separate adversarial Opus pass gave SHIP-TO-OWNER WITH CHANGES (its section is at the end and overrides the planner text where they differ). The owner answered OQ1–OQ3 as recommended, 2026-12-24:
 - **OQ1:** stamp `sector` and `group_set` on the allocation row when it is written. The owner runs one SQL before C5b; only rows from before the deploy are charged worst case.
 - **OQ2:** the buy decides the 25–35% band. Sizes keep the sector at or under 35%. C5d replaces both `sector_elevated_warning` captions (picks daily_briefing.py ~2335, adds ~3306) with the room's line. A new row makes Risk Advisor's elevated card say no trim below 35%.
 - **OQ3:** measure links among the same run's Grow Today candidates in C5a and merge linked buys in the room. A Grow pick linked to a Watchlist entry stays a named M residual.
@@ -349,3 +349,147 @@ The commit body states that `SECTOR_CEILING` 35.0 is unchanged in value and now 
 - Test 11 asserts that a reserved size is charged exactly once.
 - DoD #8: add `sizing_version` to the allocation row with the OQ1 DDL.
 - A cron log suffix for the rooms (bucket, left %, worst flag), on the `budget_log_suffix` precedent.
+
+---
+
+## C5d design (planner claude-opus-5-5, 2026-12-25, read-only at HEAD 85465020): PROCEED, with four changes to the spec text
+
+The lead checked the key facts in code:
+- `cap_room.Ledger` makes buckets only in `_merge` (~491-505).
+- `summary()` (~633-660) lists only those buckets.
+- `budget_view.card_note` puts `room_note_from_sizing` first (~362-366).
+- `cluster_watch.py` ~150-172 is the under-cap text.
+- HEAD app.py 15118-15119 / 15424-15425 render the captions.
+
+1. **The room number shows only on days today's buys touch the group.** `rooms.groups` doesn't list a held group until a bucket is made. So, per note 4 (only the published `left_pct`, never `cap − hi`), the line states a number only when one bucket holds the whole top group. Otherwise it states the sizing rule with no number.
+2. **`left_pct` is the room left AFTER today's emailed and sized buys.** "Room for X% of your book" only informs. The deciding form is "the group cap limits a further buy into the group to X% of your holdings today".
+3. **The line names who sizes this way: "Grow Today and the buy emails".** Until C5c, Analysis / Research / Watchlist don't size into the rooms. C5c must widen the subject.
+4. **OQ2: delete both captions; no new card line.** The room's decision is already the card note whenever the room cut or held the size.
+
+### 1. `cluster_watch.group_line(read, budget=None, today=None)`
+
+**When the budget counts.** `budget` is `_new_position_budget_cache` read via `get_or_offline`. It counts only when `budget["day"]` equals today's ET date.
+
+**Room view**, from a private `_room_view(budget, today, top_tickers)`:
+- **none**: no dict, the wrong day, `state != "ok"` (this covers called), malformed rooms, no bucket matching, a partial bucket, or the top group split across buckets.
+- **not_wired**: state ok, with `rooms` present and None.
+- **room**: exactly one group contains all the top tickers. Gives {left, committed, extras = members minus top, worst}.
+
+No text ever says "the rooms couldn't be checked": the cards and the 📐 line own those causes.
+
+**Under-cap head** (replaces ~168-170):
+`f"{_HEAD} {members} move together and are {lo:.1f}% of your holdings ({link}), under your {cap:g}% group cap. " + SIZE + _NEW_BUY.format(cap=cap, links="its link to them") + ROOM + _others_text(groups[1:], cap) + _TAIL`
+
+**SIZE:**
+- none or room: `f"Grow Today and the buy emails size adds to these {n}, and any new buy that moves with them, to keep the group at or under {cap:g}% after the trade; "`
+- not_wired: `f"No size decision today for adds to these {n} or a new buy that moves with them: the group room wasn't built this run; "`
+
+**ROOM** (room view only) = EXTRAS + body + RIDER. `x` = "under 0.1%" when left < 0.05, else `f"{left:.1f}%"`.
+
+EXTRAS: `f" Today's buys join {_join(extras)} to this group, so its room counts {'it'|'them'} too."`
+
+Body:
+- left > tol, committed > tol: `" After today's emailed and sized buys, the group cap limits a further buy into the group to {x} of your holdings today."`
+- left > tol, committed ≤ tol: `" The group cap limits a buy into the group to {x} of your holdings today."`
+- left ≤ tol, committed > tol: `" Today's emailed and sized buys use the rest of the group's room, so the group cap allows no further buy into the group today."`
+- left ≤ tol, committed ≤ tol: `f" The group has no room left under {cap:g}% at the prices today's sizes used, so the group cap allows no buy into the group today."`
+
+RIDER (worst): `" This counts today's other emailed buys as if they were in this group."`, pinned equal to `hold_reasons._room_worst_rider("group", {"worst": True})`.
+
+**No-group branch:** append `f" Grow Today and the buy emails size a new buy to keep the holdings it moves with at or under {cap:g}% after the trade."`
+
+**Unchanged:** at or above the cap (the hold), unread, not applicable, unmeasured, unreadable weight. On trend-held days there is no number, and the line doesn't mention the hold.
+
+**Callers (2):** Home ⚠️ Notices (HEAD app.py ~11723) and the 🕸 tab (~25041). Each passes `budget=_get_or_offline(st.session_state, "_new_position_budget_cache"), today=_today_et()`. No `SURFACE_KEYS` change.
+
+### 2. OQ2: delete the `sector_elevated_warning` captions; no replacement line
+
+**Sites:**
+- daily_briefing.py 2333-2341 (pick), 3306-3312 (add), 2702 (ETF None), 1188-1197 / 1209 (`_elevated_sectors`), and the unused `SECTOR_ELEVATED` import at :50.
+- app.py 15118-15119 / 15424-15425.
+- comparison.py 476-480: the elevated branch is deleted; the ≥ 35% note is kept.
+- sector_trigger_text.py 13-14 and 130-131. The new clause: `f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists the largest sector as elevated; at {SECTOR_CEILING:.0f}% Today's Brief makes the largest sector an Act Today trim and new buys in a sector that size are blocked, and Grow Today sizes every buy to keep its sector at or under {SECTOR_CEILING:.0f}% after the trade. "`
+
+**Named, not fixed here:**
+- app.py ~36934-36943, the Trade Journal post-log "approaching the 35% cap (warn 25%)" / "Consider trimming" (C6; log it).
+- concentration_recs MEDIUM (RiskAdvisorElevatedVsRoom).
+- architecture.md:359, the `SECTOR_ELEVATED` row "Soft warn — consider half-size" (stale; the lead fixes it).
+
+### 3. 📖 User Guide (HEAD app.py ~51741, inside the st.markdown block 51723-51794)
+
+These replace the "under it, adds aren't held for group weight …" sentence, and insert the "Every new buy is sized to keep its sector and its group at or under 35%" paragraph after "…'No trim on this pair' on each correlated pair." The text is verbatim from the planner report (the build brief carries it). The block is a baselined MARKDOWN_DOLLAR_PAIR site, so it needs a re-key (memory `baseline_rekey_on_rename`).
+
+### 4. Files, hunks, tests
+
+- **Gate files touched:** cluster_watch.py, daily_briefing.py, sector_trigger_text.py (Opus review). Not gate files: comparison.py, app.py.
+- **app.py hunks (HEAD numbering):** 11717-11725, 15118-15119, 15424-15425, 25035-25041, 51741.
+- **Golden file:** regenerate (113 `sector_elevated_warning: null`). No `_SYNTH_SCHEMA_VER` bump.
+- **Tests:** the planner list, kept with the build brief: the exact strings per view, the boundaries (1e-9 / 2e-9 / 0.04 / 0.05 / 30.0), extras, rider equality, mismatch, at-cap, agreement against a real Ledger, the trend-held postpass, the re-pins (test_group_cap_c4a :62-67 / :85 / :149 / :421-431, test_cluster_watch :118-119, test_c6_cluster_home_wiring :65), the AST call-arguments check, the OQ2 source scan, test_comparison, test_sector_trigger_text :105, the User Guide pins, and the baseline re-key.
+
+### Risks
+- The live check waits for the top group to fall under 35% (it was 42.4% on 12-18).
+- With the caption gone, the Grow Today buy vs Risk Analysis MEDIUM trim conflict is no longer flagged on the card (OQ-B).
+- Two prices on a memo-HIT render (L).
+- `Ledger.summary`'s `except` returns empty lists (L row).
+- C5c must widen the subject.
+
+### Owner questions (planner)
+- **OQ-A:** should an uncut Grow Today card in a 25–35% sector carry a line? Recommended: no line.
+- **OQ-B:** when does RiskAdvisorElevatedVsRoom ship? Recommended: as its own reviewed commit right after C5d.
+
+### C5d adversarial pass (claude-opus-5-5, 2026-12-25): PROCEED with changes. These override the planner section above where they differ.
+
+The lead verified B1 in code:
+- `trend_hold.apply_to_grow` empties `add_positions` on a hold day.
+- The emails size only the kinds "pick" / "entry" / "intraday" (headless_alert_engine ~2691, ~2765).
+- The trim sizes down to `SECTOR_ELEVATED` (concentration_recs ~267).
+
+**Blocking changes:**
+- **B1 (SIZE overclaims).** The emails never size adds, and on trend-held, called and unread days nothing is sized.
+  - Under-cap SIZE becomes: `f"No add to these {word} is held for group weight today; any size Grow Today gives one of them, and any size Grow Today or a buy email gives a new buy that moves with them, keeps the group at or under {cap:g}% after the trade; "` + `_NEW_BUY`.
+  - The no-group append becomes: `f" Any size Grow Today or a buy email gives a new buy keeps the holdings it moves with at or under {cap:g}% after the trade."`
+- **B2.** Delete the not_wired view (unreachable; state ok + rooms None → none view).
+- **B3.** EXTRAS becomes `" Today's buys can join {extras} to this group, so its room counts {'it'|'them'} too."`, with a test for a `group_worst` stamp that bridges a second held component.
+
+**Non-blocking changes, folded into the build:**
+- **Day check:** compare `budget["day"]` to `today.isoformat()`.
+- **Time-context tests:** weekend, holiday, after close, DST, and a Friday cache read on Saturday.
+- **Re-pins:** test_daily_briefing :250-259 / :273-279 / :282-289 (keep the "not suppressed" asserts).
+- **Docs:** requirements :61 / :156 / :284 / :530 / :643; user-manual :252 / :362; architecture :359.
+- **coord_freshness `SURFACE_KEYS["pi"]`:** add `_group_cap_cache` and `_new_position_budget_cache` (lane A owns coord_freshness.py now: coordinate).
+- **sector_trigger_text:** say "each buy into a sector". Keep the "Awareness only" sentence byte-identical and don't pin it. Keep the hunk minimal.
+- **User Guide:** write the floor as "a quarter of its full size"; "An ETF has no sector room; the group room still applies".
+- **BuyWindowSplit Part 2 Q-D / Q-F** will reword the email and after-close "today" claims: cross-reference them in buy-window-part2-spec.
+- **Log, if they aren't in the 1c sweep:** the pick card's "Awareness only — doesn't change this recommendation" captions (app.py ~15088-15114); comparison.py's ≥35% / "Already held" notes; the Trade Journal post-log "Consider trimming" (C6).
+
+**Kept:**
+- `left_pct` equals the next buy's room when its stamp is inside the bucket (a ceiling otherwise).
+- The partial / split bucket shows no number, which is safe.
+- Called and unknown days behave as claimed.
+- Trend-held days show no number.
+- The OQ2 deletion loses nothing: only the two render sites read the key.
+- The rest of the sector_trigger_text clause and most User Guide claims are true.
+- There are two `group_line` callers.
+
+**Owner questions:**
+- **OQ-A stands** (no line), on one condition: OQ-B ships before Grow Today can size again.
+- **OQ-B changed:** ship it before the trend-hold lift, next to C5c under tripwire (i), after a short planner pass. Scope:
+  - concentration_recs MEDIUM;
+  - the `rec_events_capture` MEDIUM rows (`metric_predicted_after = SECTOR_ELEVATED`, a history table, DoD #8);
+  - the sector_trigger_text elevated band;
+  - comparison.py;
+  - portfolio_health's sector score.
+- **NEW:** at 35% the Act Today trim sizes down to 25% while buys can refill to 35% (a trim-then-refill cycle of about 10 points). Recommended: decide it inside the OQ-B planner pass. Lean: keep 25% with no refill hold (the gap stops flip-flopping at 35%). Re-check at the ~02-15 strategic review.
+
+**Owner 2026-12-25, all as recommended:**
+- **OQ-A:** no line on an uncut 25–35% card.
+- **OQ-B:** gated before the trend-hold lift, next to C5c under tripwire (i), after a short planner pass, built as its own reviewed commit.
+- **NEW (trim target):** decided inside the OQ-B planner pass. The lean is to keep 25% with no refill hold; re-check at the ~02-15 review. Any constant change comes back to the owner.
+
+C5d builds with the adversarial changes B1-B3 and the folded non-blocking items.
+
+**SURFACE_KEYS["pi"] (adversarial non-blocking 5): left out on purpose (lead + lane A, 2026-12-25).** The 🕸 group line fails closed on a stale read in two ways:
+- It reads `_group_cap_cache` through `group_cap_surfaces.read_from_cache` (day + epoch gate; a stale read gives the unread text with its reason).
+- It uses the budget's room number only in the under-cap branch of an ok read, and only when `budget["day"] == today.isoformat()`.
+
+The two caches are republished together: by Home each run, and by the trade refresh's shared `_stamp_coord` calls (app.py ~3735-3824). The release path republishes only the budget, which makes it fresher, never staler. Listing either key would add a second "open 🏠 Home to re-check" caption beside a line that already states its own hold: the two-voices class, with no safety gain.

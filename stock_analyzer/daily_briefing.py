@@ -47,7 +47,6 @@ from stock_analyzer.constants import (
     SINGLE_NAME_TRIM_TRIGGER,
     NET_CAPITAL_POSITION_CAP_PCT,
     SECTOR_CEILING,
-    SECTOR_ELEVATED,
     UNCLASSIFIED_SECTOR,
     MACRO_IMMINENT_DAYS,
     EARNINGS_IMMINENT_DAYS,
@@ -1185,16 +1184,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # is simultaneously telling the user to TRIM (the ESTC case: a Strong-Buy add
     # surfaced while its sector was 44% over the 35% cap). The deploy-capital
     # signal must defer to the protect-capital signal. Mirrors the macro gate.
-    # Elevated (not yet hard-capped) sectors — the same SECTOR_ELEVATED band
-    # Risk Advisor already renders as its MEDIUM "Elevated Sector Concentration"
-    # card. A pick here isn't suppressed (a 25-35% sector isn't yet a breach),
-    # but it's warned so the buy side doesn't stay silent about a sector the
-    # trim side is already watching (the SHOP case: a buy recommended while
-    # under 35% that, once bought, immediately became the trim engine's #1
-    # full-exit candidate the same day — see risk_advisor's trim_excluded_recent
-    # for the matching same-day-buy backstop on the trim side).
     _breached_sectors: set = set()
-    _elevated_sectors: set = set()
     _sector_wt_map: dict = {}
     if port_df is not None and not port_df.empty and "Weight (%)" in port_df.columns:
         _sec_wt = port_df.groupby("Sector")[_gate_wt_col(port_df)].sum()
@@ -1205,8 +1195,6 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                           if str(_s) != UNCLASSIFIED_SECTOR}
         _breached_sectors = {_s for _s, _w in _sector_wt_map.items()
                              if _w >= SECTOR_CEILING}
-        _elevated_sectors = {_s for _s, _w in _sector_wt_map.items()
-                             if SECTOR_ELEVATED <= _w < SECTOR_CEILING}
 
     # Deterioration WATCH map (hoisted above the bear early return: the
     # adds_paused disclosure below reads it, and so does the G-20 pre-pass).
@@ -2330,15 +2318,6 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "atr":             _pick_atr if _pick_atr > 0 else None,
                 "xref":            xref,
                 "divergence":      _divergence,
-                # Elevated (not hard-capped) sector warning — see _elevated_sectors
-                # above. Not a gate: the pick stands, but the user sees the sector
-                # is already in the band Risk Advisor is watching for a trim.
-                "sector_elevated_warning": (
-                    f"{sector} sector already at {_sector_wt_map.get(sector, 0):.1f}% "
-                    f"(warn level {SECTOR_ELEVATED:.0f}%) — this buy adds to a sector "
-                    "Risk Advisor already has flagged for trim."
-                    if sector in _elevated_sectors else None
-                ),
                 "deterioration_warning": _cand_det_warning,
             }
             if is_mover:
@@ -2699,7 +2678,6 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "atr":                  _etf_atr if _etf_atr > 0 else None,   # beta-gate C4: logged only
                 "xref":                 _etf_xref,
                 "divergence":           None,   # momentum/composite divergence concept doesn't apply here
-                "sector_elevated_warning": None,   # "Other" is excluded from the elevated-sector map by construction
                 "deterioration_warning": _etf_det_warning,
                 "asset_type":           asset_type.ASSET_TYPE_ETF,
                 "etf_group":            _ec.get("group"),
@@ -3303,13 +3281,6 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                         + (" Sector leading today." if is_lead else "")
                     ),
                     "sizing":    sizing,
-                    # Elevated (not hard-capped) sector warning — see _elevated_sectors.
-                    "sector_elevated_warning": (
-                        f"{sector} sector already at {_sector_wt_map.get(sector, 0):.1f}% "
-                        f"(warn level {SECTOR_ELEVATED:.0f}%) — this add adds to a sector "
-                        "Risk Advisor already has flagged for trim."
-                        if sector in _elevated_sectors else None
-                    ),
                     # Chunk 7a: a Review news WATCH no longer pauses the add --
                     # the add card says so. {headline, n_negative, window_label,
                     # news_headline, worst_compound, news_avg, news_n} or None (no such card).

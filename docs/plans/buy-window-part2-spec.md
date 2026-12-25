@@ -179,6 +179,7 @@ ORDER BY rec_date;
   - Recommend alert_state row 13.
   - Alternative: a `watchlist_ready_runs` table (needs DDL).
 - **Q-F. After-close / pre-open sizing.**
+  - Cross-reference C5d (2026-12-25): `cluster_watch.group_line` states a group's room only from today's `_new_position_budget_cache` rooms; when Q-D / Q-F change when sizes exist, a render that sized nothing must keep the line stating no number (the trend-held postpass case in tests/test_group_line_room_c5d.py pins the same rule).
   - Recommend folding it in: no size outside 09:30-16:00 anywhere; the Ready call stays.
   - Alternative: keep after-close sizing on the page (rule-2 risk).
 - **Q-G. Same-sector, same-day buys.**

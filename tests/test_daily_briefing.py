@@ -246,7 +246,7 @@ def test_add_to_winner_suppressed_at_sector_hard_cap():
     assert find_item(items, "AAA") is None
 
 
-def test_add_to_winner_gets_elevated_sector_warning_not_suppressed():
+def test_add_to_winner_in_elevated_sector_is_not_suppressed_and_has_no_caption_key():
     # AAA stays well below SINGLE_NAME_CEILING itself; BBB pushes the shared
     # Tech sector into the elevated band without tripping single-name gates.
     port_df = make_port_df([
@@ -256,7 +256,8 @@ def test_add_to_winner_gets_elevated_sector_warning_not_suppressed():
     items = _adds(port_df)
     item = find_item(items, "AAA")
     assert item is not None
-    assert item["sector_elevated_warning"] is not None
+    # C5d (OQ2): the room sizes the add; the old caption (and its key) is gone
+    assert "sector_elevated_warning" not in item
 
 
 # ── _grow_today: sector concentration (the reported SHOP live-brief bug) ────
@@ -269,24 +270,24 @@ def test_grow_today_new_pick_suppressed_at_sector_hard_cap():
     assert find_item(grow["sector_blocked_picks"], "NEW") is not None
 
 
-def test_grow_today_new_pick_gets_elevated_sector_warning_not_suppressed():
+def test_grow_today_new_pick_in_elevated_sector_is_not_suppressed_and_has_no_caption_key():
     port_df = make_port_df([{"ticker": "HELD", "weight": SECTOR_ELEVATED + 2.0, "sector": "Tech"}])
     scanner = _scanner_df([{"ticker": "NEW", "score": COMPOSITE_BUY + 10, "sector": "Tech"}])
     composites = {"NEW": {"total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"}, "fundamentals_available": True}}
     grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"}, composites=composites)
     pick = find_item(grow["new_picks"], "NEW")
     assert pick is not None
-    assert pick["sector_elevated_warning"] is not None
+    assert "sector_elevated_warning" not in pick
 
 
-def test_grow_today_new_pick_no_warning_below_elevated_band():
+def test_grow_today_new_pick_below_elevated_band_has_no_caption_key():
     port_df = make_port_df([{"ticker": "HELD", "weight": SECTOR_ELEVATED - 10.0, "sector": "Tech"}])
     scanner = _scanner_df([{"ticker": "NEW", "score": COMPOSITE_BUY + 10, "sector": "Tech"}])
     composites = {"NEW": {"total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"}, "fundamentals_available": True}}
     grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"}, composites=composites)
     pick = find_item(grow["new_picks"], "NEW")
     assert pick is not None
-    assert pick["sector_elevated_warning"] is None
+    assert "sector_elevated_warning" not in pick
 
 
 # ── _grow_today: sector_gate_context (Hole 2 fix, sector_gate_spec.md, ──────

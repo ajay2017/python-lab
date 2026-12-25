@@ -102,9 +102,10 @@ def test_text_makes_no_sector_cap_claim_and_no_dollar_pair():
     assert "20% diversification trigger" in stt.title(r)
     b = stt.body(r, EARLY)
     assert f"From {SECTOR_ELEVATED:.0f}%, 🔗 Risk Analysis lists the largest sector as elevated" in b
-    assert "Grow Today warns before adding to a sector at that level" in b
-    assert (f"at {SECTOR_CEILING:.0f}% Today's Brief makes the largest sector an Act Today trim "
-            "and new buys in a sector that size are blocked") in b
+    assert "Grow Today warns" not in b
+    assert (f"; at {SECTOR_CEILING:.0f}% Today's Brief makes the largest sector an Act Today trim "
+            "and new buys in a sector that size are blocked, and Grow Today sizes each buy into a "
+            f"sector to keep it at or under {SECTOR_CEILING:.0f}% after the trade. ") in b
     assert "Today's Brief flags a sector" not in b
     assert "Names in one sector often move together on the same news." in b
     # every "$" in markdown prose is escaped; the metric value is plain

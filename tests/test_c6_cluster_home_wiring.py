@@ -64,7 +64,8 @@ def test_the_line_is_the_group_line_over_the_published_group_cap_read():
     assert [ast.unparse(n.value) for n in feeder] == [
         "cluster_watch.group_line(group_cap_surfaces.read_from_cache("
         "_get_or_offline(st.session_state, '_group_cap_cache'), _today_et(), _coord_epoch(), "
-        "missing_why=\"the group check didn't complete this run\"))"]
+        "missing_why=\"the group check didn't complete this run\"), "
+        "budget=_get_or_offline(st.session_state, '_new_position_budget_cache'), today=_today_et())"]
     # the retired N1 C6 read (a matrix recomputation beside the cap's own read) is gone
     assert not [n for n in ast.walk(tree) if _is_name_assign(n, "_cl_weights")]
     assert not [n for n in ast.walk(tree) if _is_name_assign(n, "_cl_read")]

@@ -115,7 +115,9 @@ def test_a_candidate_joining_a_singleton_and_a_group_is_held_while_adds_are_clea
     rd = group_cap.read(held, list(w), w, TODAY)
     assert [(c["tickers"], c["lo"]) for c in rd["components"] if len(c["tickers"]) >= 2] == [(["A", "B"], 30.0)]
     txt = cw.group_line(rd)
-    assert "Adds to these two aren't held for group weight today; a new buy is held when the holdings it " \
+    assert "No add to these two is held for group weight today; any size Grow Today gives one of them, " \
+           "and any size Grow Today or a buy email gives a new buy that moves with them, keeps the group " \
+           "at or under 35% after the trade; a new buy is held when the holdings it " \
            "moves with together reach 35%, or when its link to them can't be measured." in txt
     assert "Buys and adds into this group" not in txt
     assert group_cap.decide(rd, "A", held=True)["decision"] == group_cap.CLEAR
@@ -130,6 +132,7 @@ def test_a_no_group_book_still_holds_a_candidate_that_reaches_the_cap():
     assert rd["state"] == "ok" and rd["groups"] == []
     txt = cw.group_line(rd)
     assert ", so no add is held for group weight today; a new buy is held when the holdings it moves " \
-           "with together reach 35%, or when its links can't be measured." in txt
+           "with together reach 35%, or when its links can't be measured. Any size Grow Today or a buy " \
+           "email gives a new buy keeps the holdings it moves with at or under 35% after the trade." in txt
     assert "no group limits a buy" not in txt
     assert group_cap.decide(rd, "X", held=False, candidate=cand)["decision"] == group_cap.HELD
