@@ -174,12 +174,12 @@ def _room_text(view, cap) -> str:
         text += (f" Today's buys can join {_join(extras)} to this group, so its room counts "
                  f"{'it' if len(extras) == 1 else 'them'} too.")
     if left > _TOL and committed > _TOL:
-        text += (f" After today's emailed and sized buys, the group cap limits a further buy into "
+        text += (f" After today's emailed and 🏠 Grow Today buys, the group cap limits a further buy into "
                  f"the group to {x} of your holdings today.")
     elif left > _TOL:
         text += f" The group cap limits a buy into the group to {x} of your holdings today."
     elif committed > _TOL:
-        text += (" Today's emailed and sized buys use the rest of the group's room, so the group cap "
+        text += (" Today's emailed and 🏠 Grow Today buys use the rest of the group's room, so the group cap "
                  "allows no further buy into the group today.")
     else:
         text += (f" The group has no room left under {cap:g}% at the prices today's sizes used, so "
@@ -225,7 +225,7 @@ def _line_impl(read, budget=None, today=None) -> str:
         return (f"{_HEAD} no two holdings have a correlation of {CORR_HIGH_PAIRS_THRESHOLD:.2f} "
                 f"or more{asof}, so no add is held for group weight today; "
                 + _NEW_BUY.format(cap=cap, links="its links")
-                + f" Any size Grow Today or a buy email gives a new buy keeps the holdings it moves "
+                + f" Any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a new buy keeps the holdings it moves "
                   f"with at or under {cap:g}% after the trade.")
     top = groups[0]
     members = ", ".join(top["tickers"])
@@ -243,7 +243,7 @@ def _line_impl(read, budget=None, today=None) -> str:
         word = _COUNT_WORDS.get(n, str(n))
         head = (f"{_HEAD} {members} move together and are {lo:.1f}% of your holdings ({link}), under "
                 f"your {cap:g}% group cap. No add to these {word} is held for group weight today; "
-                f"any size Grow Today gives one of them, and any size Grow Today or a buy email gives "
+                f"any size Grow Today gives one of them, and any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives "
                 f"a new buy that moves with them, keeps the group at or under {cap:g}% after the "
                 "trade; " + _NEW_BUY.format(cap=cap, links="its link to them")
                 + _room_text(_room_view(budget, today, top["tickers"]), cap))
@@ -258,10 +258,10 @@ def group_line(read, budget=None, today=None) -> str:
     (inclusive), a top group under it. Never raises.
 
     ClusterWeightUncapped C5d: an under-cap line states what sizes the buys into the group (any
-    size Grow Today or a buy email gives keeps the group at or under the cap after the trade),
+    size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under the cap after the trade),
     and, when `budget` (`_new_position_budget_cache`, read with `get_or_offline`) is today's
     (`budget["day"]` equals `today.isoformat()`, ET), is state "ok" and has one room bucket that
-    holds the whole top group, the room left in it after today's emailed and sized buys. A budget
+    holds the whole top group, the room left in it after today's emailed and 🏠 Grow Today buys. A budget
     that is absent, stale, called, unbuilt, or whose bucket doesn't match adds nothing (the
     cards and the 📐 line own those causes); a trend-held day has no bucket, so no number."""
     try:

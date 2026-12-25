@@ -264,7 +264,7 @@ def test_bodies_exact_text():
         f"No trim: this sector is at or above your {C:.0f}% sector cap, so new buys in it are "
         "held. 🏠 Act Today sizes a sector trim only for your largest sector.")
     assert stt.body(card, st("under_cap")) == (
-        f"No trim: this sector is under your {C:.0f}% sector cap. Any size 🏠 Grow Today or a "
+        f"No trim: this sector is under your {C:.0f}% sector cap. Any size 🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a "
         f"buy email gives a stock keeps its sector at or under {C:.0f}% at the price it was "
         "sized at.")
     assert stt.body(card, st("other")) == (

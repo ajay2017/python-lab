@@ -99,7 +99,8 @@ def ask_for(ticker, result, decision, *, held_set, portfolio_value, net_capital,
     if result.get("asset_type") == ASSET_TYPE_ETF:
         out["ask"]["sector_exempt"] = True
     if "group_room" in decision:
-        out["ask"]["group_room"] = decision["group_room"]
+        gr = decision["group_room"]
+        out["ask"]["group_room"] = dict(gr) if isinstance(gr, dict) else gr
     return out
 
 
@@ -184,6 +185,11 @@ def research_gate(size, ticker) -> "dict | None":
             return _unchecked()
         results = get_or_offline(plan, "results")
         row = results.get(t) if isinstance(results, dict) else None
+        # ClusterWeightUncapped C5c: the plan could not measure the sector / group caps because the
+        # holdings frame couldn't be read (or is stale): title it with the reason once, and say what clears it.
+        if isinstance(row, dict) and row.get("rooms_frame") is True:
+            return _view("No decision", "grey", "No decision — " + _budget_view.ROOMS_FRAME_WHY,
+                         "It clears when 🏠 Home rebuilds your holdings.")
         # ClusterWeightUncapped C5c: a plan that ran but could not read this name's sector or group
         # says so (no "Buy today" on a size past a cap it couldn't measure), before the generic view.
         if (isinstance(row, dict) and row.get("room_unread") in (_cap_room.KIND_GROUP,

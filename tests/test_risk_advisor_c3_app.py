@@ -176,7 +176,7 @@ def test_user_guide_states_the_sector_trim_trigger_and_the_no_trim_band():
     assert "the trim above already brings the sector to 25% of what stays invested if you keep the cash" in g
     assert "**Between 35% and 38% there is no sector trim.**" in g
     assert 'shows a "Buys Held, No Trim" card for your largest sector; under 35% it shows a "No Sector Trim" card.' in g
-    assert ("Any size 🏠 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the "
+    assert ("Any size 🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a stock keeps its sector at or under 35% at the "
             "price it was sized at. After the trim to 25%, Grow Today's room for that sector reopens up "
             "to 35%.") in g
     for gone in ("hard cap**", "25% warn", "Hard Cap Breach", "under the warn line",

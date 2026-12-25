@@ -203,7 +203,7 @@ def health_line(detail) -> str:
                     f"cap: adds to it are held, and no trim is made at or below {n18:.0f}%.")
         return (f"No sector or single-name trim or hold: your largest sector ({s}, "
                 f"{txt}%) is under your {c:.0f}% sector cap and your largest name "
-                f"({n}, {w:.1f}%) is under the {n15:.0f}% single-name cap. Any size 🏠 Grow Today or a buy email gives a "
+                f"({n}, {w:.1f}%) is under the {n15:.0f}% single-name cap. Any size 📈 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a "
                 f"stock keeps its sector at or under {c:.0f}% at the price it was sized at.")
     except Exception:
         return _UNREADABLE

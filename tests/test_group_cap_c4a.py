@@ -62,7 +62,7 @@ GROUP3 = ["ANT", "CRWD", "OKTA"]
 UNDER = ("🕸 Correlated-group cap: ANT, CRWD, OKTA move together and are 31.8% of your holdings "
          "(linked as of the Fri Dec 18 close; weights at today's prices), under your 35% group cap. "
          "No add to these three is held for group weight today; any size Grow Today gives one of "
-         "them, and any size Grow Today or a buy email gives a new buy that moves with them, keeps "
+         "them, and any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a new buy that moves with them, keeps "
          "the group at or under 35% after the trade; a new buy is held when the "
          "holdings it moves with together reach 35%, or when its link to them can't be measured."
          + TAIL)
@@ -149,8 +149,8 @@ def test_top_group_weight_unreadable():
 
 
 NO_GROUP_TAIL = (", so no add is held for group weight today; a new buy is held when the holdings it "
-                 "moves with together reach 35%, or when its links can't be measured. Any size Grow "
-                 "Today or a buy email gives a new buy keeps the holdings it moves with at or under "
+                 "moves with together reach 35%, or when its links can't be measured. Any size "
+                 "Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a new buy keeps the holdings it moves with at or under "
                  "35% after the trade.")
 
 
@@ -431,7 +431,7 @@ def test_the_user_guide_sentence_is_inside_the_user_guide_block():
             "is at or above your 35% group cap. At or above the cap, the app holds every add to the "
             "group and every new buy that moves with it; under it, no add is held for group weight, a new buy is held only when the "
             "holdings it moves with together reach 35% or its links can't be measured, and any size "
-            "🏠 Grow Today or a buy email gives keeps the group at or under 35% after the trade. "
+            "🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under 35% after the trade. "
             "When today's buys already reach the group, the line also states how much of your "
             "holdings a further buy into it can be, or that no further buy into it is sized today. "
             "There is no group trim. While a holding can't be measured yet, or the check can't run, "

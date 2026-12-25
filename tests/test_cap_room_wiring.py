@@ -4,8 +4,9 @@ adversarial fixes, owner OQ1-OQ3).
 
 The pure core is tested in tests/test_cap_room.py. This file pins the wiring:
 
-  A  (17)  AST, both ends: every production `allocate(` passes `rooms=` except `_plan` (the C5c
-           allowlist); every `postpass(` caller passes `port_df=`; every `run_daily_budget(` caller
+  A  (17)  AST, both ends: every production `allocate(` passes `rooms=` (no allowlist since C5c-2:
+           `_plan`'s call passes the variable `rooms`, NOT_WIRED only when its caller passes no
+           `port_df`); every `postpass(` caller passes `port_df=`; every `run_daily_budget(` caller
            passes `room_frame=`; the stamps (`group_room`, `sector`) are on every CLEAR survivor,
            every overflow survivor and every ENTER_NOW card;
   B  (18)  the one-way boundary in both price directions;
@@ -130,10 +131,10 @@ def _is_run_budget(call):
         isinstance(f, ast.Attribute) and f.attr == "run_daily_budget")
 
 
-# The ONE production allocate call whose `rooms=` can still be NOT_WIRED: `_plan` (Analysis / Research /
-# the Watchlist page) passes `rooms=rooms`, which is `cap_room.NOT_WIRED` until its caller passes
-# `port_df` (C5c-1 built the pure core; C5c-2 wires the app callers and empties this allowlist).
-_ROOMS_ALLOWLIST = {("budget_view.py", "_plan")}
+# No production allocate call is exempt from `rooms=` (C5c-2 wired every app caller of `_plan` and
+# emptied this allowlist). `_plan` passes the variable `rooms`, which is `cap_room.NOT_WIRED` only
+# when a caller passes no `port_df` (the pure default); `_budget_downstream_plan` requires it.
+_ROOMS_ALLOWLIST = set()
 
 
 def _plan_rooms_args():
@@ -145,16 +146,16 @@ def _plan_rooms_args():
     return out
 
 
-def test_17_every_production_allocate_passes_rooms_except_the_allowlisted_plan():
+def test_17_every_production_allocate_passes_rooms():
     calls = _scan(_is_allocate)
     assert {(f, fn) for f, fn, _k in calls} >= {
         ("budget_view.py", "postpass"), ("budget_view.py", "_plan"),
         ("headless_alert_engine.py", "_run_daily_budget")}
-    # every call passes `rooms=` (C5c-1); the allowlisted one passes the variable `rooms`, which
-    # defaults to NOT_WIRED, and nothing else may
+    # every call passes `rooms=`; `_plan`'s passes the variable `rooms` (NOT_WIRED only without a
+    # `port_df`), and nothing is allowlisted
     assert {(f, fn) for f, fn, kw in calls if "rooms" not in kw} == set()
     assert _plan_rooms_args() == ["rooms"]
-    assert _ROOMS_ALLOWLIST == {("budget_view.py", "_plan")}
+    assert _ROOMS_ALLOWLIST == set()
     # the cron's two passes both pass it
     assert sum(1 for f, fn, kw in calls if fn == "_run_daily_budget" and "rooms" in kw) == 2
 

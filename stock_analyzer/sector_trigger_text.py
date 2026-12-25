@@ -136,7 +136,7 @@ def body(rec: dict, state: dict) -> str:
                 "largest sector.")
     if band == "under_cap":
         return (f"No trim: this sector is under your {c:.0f}% sector cap. Any size 🏠 "
-                "Grow Today or a buy email gives a stock keeps its sector at or under "
+                "Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a stock keeps its sector at or under "
                 f"{c:.0f}% at the price it was sized at.")
     if band == "other":
         return (f"No trim: {UNCLASSIFIED_SECTOR} holds the names the app couldn't place in "

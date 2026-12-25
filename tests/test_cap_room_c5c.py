@@ -190,10 +190,11 @@ def test_24_research_buy_today_iff_analysis_sizes_one_share_with_rooms(name, tec
         assert row["room_unread"] in ("group", "sector")
     else:   # an unreadable frame: every size is withheld, with the frame's own reason on the row
         assert row["status"] == "budget_unknown" and row["ps"] is None
-        assert row["note"] == bv._unknown_note(bv.ROOMS_FRAME_WHY)
+        assert row["note"] == bv._unknown_note(bv.ROOMS_FRAME_WHY) and row["rooms_frame"] is True
         assert view["badge"] == "No decision" and view["tone"] == "grey"
-        assert view["title"].startswith("No decision — today's new-position budget couldn't be checked")
-        assert view["body"] == row["note"] and bv.ROOMS_FRAME_WHY in view["body"]
+        # the reason once, in the title; the body says what clears it (never the generic line)
+        assert view["title"] == "No decision — " + bv.ROOMS_FRAME_WHY
+        assert view["body"] == "It clears when 🏠 Home rebuilds your holdings."
 
 
 def test_24_research_gate_names_the_unread_side_only_from_a_ready_plan():

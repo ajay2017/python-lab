@@ -25,6 +25,10 @@ pre-change output (checked when the fixture was regenerated); five new `*_raw` c
 market values proportional to the weights, so the HIGH / band / OK sector branches are in the
 grid too.
 
+Regenerated for C5c-2 on 2026-12-25: only the OK sector card's sentence changed ("Any size 🏠 Grow
+Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a stock keeps its sector ...");
+every other field of every rec is byte-identical.
+
 C2a: `build_risk_bundle` publishes `concentration_recs`; `build_daily_briefing` takes
 `concentration_recs=` and uses it wherever `risk_recs` is None; `tuneup_note` words the
 "Tune-up checks are off" disclosure; the sector rec carries `trim_unscored` (U2) and the
@@ -307,7 +311,7 @@ def test_ok_and_band_recs_carry_no_trim_payload_and_blank_advice_fields():
                                "sector cap and under the 38% sector trim trigger.")
     assert ok["recommendation"] == (
         "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size 🏠 Grow "
-        "Today or a buy email gives a stock keeps its sector at or under 35% at the price it "
+        "Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a stock keeps its sector at or under 35% at the price it "
         "was sized at. At 35% new buys in a sector are held; at 38% 🏠 Act Today trims your "
         "largest sector back to 25% of what stays invested.")
     assert band["recommendation"] == (

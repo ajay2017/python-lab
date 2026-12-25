@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import math
 
-from stock_analyzer import act_sell_cover, buy_decision, sell_trigger_prefill
+from stock_analyzer import act_sell_cover, budget_view, buy_decision, daily_budget, sell_trigger_prefill
 
 _SELL_LABELS = ("Sell", "Strong Sell")
 # The "Not an entry today" / "Not an add today" banners carry a reason body and a source line;
@@ -249,6 +249,48 @@ def add_button(ticker, held_add, act_sold, *, breached=False, sized=None, button
     except Exception:
         return {"show": False, "shares": None,
                 "caption": "📒 Add button hidden — Grow Today's add call isn't available."}
+
+
+_ADD_BUDGET_UNREAD = "No add decision: today's budget couldn't be checked — open 🏠 Home to rebuild it."
+_ADD_BUDGET_NO_ROW = ("No add decision: today's Grow Today budget has no size for it — open 🏠 Home to "
+                      "rebuild today's budget.")
+
+
+def budgeted_add_button(ticker, button, held_add, cache, today) -> dict:
+    """``add_button``'s dict with the Add prefill taken from TODAY'S BUDGET (AddPrefillRawSize).
+
+    ``button`` is ``add_button``'s result. A hidden button is returned unchanged. A shown one
+    carries the raw memo Brief's size (``held_add["item"]["sizing"]``, budget-free); that count
+    is never the prefill. The shares come from Home's published budget (``cache`` =
+    ``_new_position_budget_cache``): ``budget_view.grow_list_known(cache, today)`` must hold, and
+    the count is ``daily_budget.apply_to_sizing(raw sizing, cache["per_ticker"][TICKER])["shares"]``
+    (sized / partial / reserved: that count). No usable count (exhausted, called, released, a
+    sector / group room hold): the button is hidden and the caption is "No add today: " plus the Grow
+    card's own ``budget_view.unsized_reason``. No entry for the ticker: hidden, ``_ADD_BUDGET_NO_ROW``.
+    A budget that is not known for today (None, another day, no Grow list): hidden,
+    ``_ADD_BUDGET_UNREAD``.
+    Never raises (a failure reads as the unread budget)."""
+    if not isinstance(button, dict) or button.get("show") is not True:
+        return button
+    unread = {"show": False, "shares": None, "caption": _ADD_BUDGET_UNREAD}
+    try:
+        if not budget_view.grow_list_known(cache, today):
+            return unread
+        t = str(ticker).strip().upper()
+        per = {str(k).upper(): v for k, v in cache["per_ticker"].items()}
+        entry = per.get(t)
+        item = held_add.get("item") if isinstance(held_add, dict) else None
+        raw = item.get("sizing") if isinstance(item, dict) else None
+        if not isinstance(entry, dict) or not isinstance(raw, dict):
+            return {"show": False, "shares": None, "caption": _ADD_BUDGET_NO_ROW}
+        sized = daily_budget.apply_to_sizing(raw, entry)
+        shares = act_sell_cover.valid_shares(sized.get("shares"))
+        if shares is not None:
+            return {"show": True, "shares": shares, "caption": None}
+        why = budget_view.unsized_reason(sized, cache.get("state") == "called")
+        return {"show": False, "shares": None, "caption": f"No add today: {why}."}
+    except Exception:
+        return unread
 
 
 # ───────────────────── the Buy-tab stop tile (A6 C7b, BuyTabStopLabelHeld) ──────────────

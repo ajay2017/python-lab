@@ -666,13 +666,6 @@ ROOMS_FRAME_WHY = ("the sector and group caps can't be measured until 🏠 Home 
 # The stamps an ask carries for the rooms (`buy_size.ask_for`, `watchlist_asks`, `wl_plan_cache`).
 _ROOM_STAMP_KEYS = ("sector", "sector_exempt", "group_room")
 
-
-def _copy_room_stamps(src, dst) -> None:
-    """Copy the room stamps `src` carries onto `dst` (only the ones present; `group_room` is copied)."""
-    for k in _ROOM_STAMP_KEYS:
-        if k in src:
-            v = src[k]
-            dst[k] = dict(v) if k == "group_room" and isinstance(v, dict) else v
 WL_MIRROR_NOTE = "Same size as on 📋 Watchlist"
 WL_MISSING_NOTE = ("Doesn't yet count 📋 Watchlist's Ready-to-Enter names — open "
                    "📋 Watchlist to include them.")
@@ -684,6 +677,14 @@ WL_REQUIRED_WHY = "📋 Watchlist's Ready-to-Enter names aren't counted yet — 
 ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST = False
 
 _SIZED_STATUSES = (daily_budget.SIZED, daily_budget.BUDGET_PARTIAL)
+
+
+def _copy_room_stamps(src, dst) -> None:
+    """Copy the room stamps `src` carries onto `dst` (only the ones present; `group_room` is copied)."""
+    for k in _ROOM_STAMP_KEYS:
+        if k in src:
+            v = src[k]
+            dst[k] = dict(v) if k == "group_room" and isinstance(v, dict) else v
 
 
 def _iso(d):
@@ -1240,10 +1241,14 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         frame = cap_room.frame_of(port_df)
         if frame.get("state") != "ok":
             frame = None
-            if basis["state"] == "ok" and cands:
+            # Only when the trade log and the emailed sizes were read: a failed read there keeps
+            # allocate's own (more fundamental) reason.
+            if basis["state"] == "ok" and cands and logged is not None and allocs is not None:
                 for c in cands:
-                    results[c["ticker"]] = _ps_result(
-                        daily_budget.BUDGET_UNKNOWN, None, _unknown_note(ROOMS_FRAME_WHY))
+                    # `rooms_frame`: 🏠 Research titles it with ROOMS_FRAME_WHY (`buy_size.research_gate`).
+                    results[c["ticker"]] = dict(
+                        _ps_result(daily_budget.BUDGET_UNKNOWN, None, _unknown_note(ROOMS_FRAME_WHY)),
+                        rooms_frame=True)
                 return {"state": "unknown", "reason": ROOMS_FRAME_WHY, "summary": None,
                         "results": results}
         else:

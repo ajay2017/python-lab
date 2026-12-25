@@ -273,8 +273,8 @@ def build(
                 "problem": "", "root_cause": "", "root_tickers": [],
                 "recommendation": (
                     f"No trim: {top_sec} is {txt}% of your holdings, under your "
-                    f"{SECTOR_CEILING:.0f}% sector cap. Any size 🏠 Grow Today or a buy "
-                    f"email gives a stock keeps its sector at or under "
+                    f"{SECTOR_CEILING:.0f}% sector cap. Any size 🏠 Grow Today, 📋 Watchlist, "
+                    f"📈 Analysis, 🏠 Research or a buy email gives a stock keeps its sector at or under "
                     f"{SECTOR_CEILING:.0f}% at the price it was sized at. At "
                     f"{SECTOR_CEILING:.0f}% new buys in a sector are held; at "
                     f"{SECTOR_TRIM_TRIGGER:.0f}% 🏠 Act Today trims your largest sector "

@@ -40,7 +40,7 @@ TAIL = (" No group trim: the app sells on stops, Sell calls and the sector and s
 PRE = (f"{HEAD} ANT, CRWD, OKTA move together and are 31.8% of your holdings "
        "(linked as of the Fri Dec 18 close; weights at today's prices), under your 35% group cap. "
        "No add to these three is held for group weight today; any size Grow Today gives one of "
-       "them, and any size Grow Today or a buy email gives a new buy that moves with them, keeps "
+       "them, and any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a new buy that moves with them, keeps "
        "the group at or under 35% after the trade; a new buy is held when the holdings it moves "
        "with together reach 35%, or when its link to them can't be measured.")
 PLAIN = PRE + TAIL
@@ -77,7 +77,7 @@ def test_without_a_budget_the_under_cap_line_is_the_plain_sizing_rule():
 
 def test_room_after_todays_buys():
     b = _budget([_grp(TOP, 3.0, 2.0)])
-    assert _line(b) == PRE + (" After today's emailed and sized buys, the group cap limits a further "
+    assert _line(b) == PRE + (" After today's emailed and 🏠 Grow Today buys, the group cap limits a further "
                               "buy into the group to 3.0% of your holdings today.") + TAIL
 
 
@@ -89,7 +89,7 @@ def test_room_with_nothing_committed_yet():
 
 def test_room_all_used_by_todays_buys():
     b = _budget([_grp(TOP, 0.0, 2.0)])
-    assert _line(b) == PRE + (" Today's emailed and sized buys use the rest of the group's room, so "
+    assert _line(b) == PRE + (" Today's emailed and 🏠 Grow Today buys use the rest of the group's room, so "
                               "the group cap allows no further buy into the group today.") + TAIL
 
 
@@ -131,7 +131,7 @@ def test_the_at_cap_and_other_branches_ignore_the_budget():
     nog["groups"] = []
     assert cw.group_line(nog, budget=b, today=WED) == cw.group_line(nog)
     assert cw.group_line(nog).endswith(
-        " Any size Grow Today or a buy email gives a new buy keeps the holdings it moves with at or "
+        " Any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a new buy keeps the holdings it moves with at or "
         "under 35% after the trade.")
 
 
@@ -148,7 +148,7 @@ def test_the_tolerance_boundary_on_left_and_committed():
     assert "the group cap allows no buy into the group today" in _line(_budget([_grp(TOP, tol, tol)]))
     assert "limits a buy into the group to under 0.1%" in _line(_budget([_grp(TOP, 2e-9, tol)]))
     assert "allows no further buy into the group today" in _line(_budget([_grp(TOP, tol, 2e-9)]))
-    assert "After today's emailed and sized buys, the group cap limits a further buy" in _line(
+    assert "After today's emailed and 🏠 Grow Today buys, the group cap limits a further buy" in _line(
         _budget([_grp(TOP, 2e-9, 2e-9)]))
 
 
@@ -359,22 +359,30 @@ def test_the_user_guide_states_the_new_buy_sizing_and_the_room_line():
     guide = src[src.index('elif page == "📖 User Guide":'):]
     assert ("under it, no add is held for group weight, a new buy is held only when the holdings it "
             "moves with together reach 35% or its links can't be measured, and any size 🏠 Grow "
-            "Today or a buy email gives keeps the group at or under 35% after the trade. When "
+            "Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under 35% after the trade. When "
             "today's buys already reach the group, the line also states how much of your holdings "
             "a further buy into it can be, or that no further buy into it is sized today.") in guide
-    assert ("**Grow Today and the buy emails size every new buy to keep its sector and its group at "
-            "or under 35% (since 2026-12-25):** any size 🏠 Grow Today, the 9:45 morning email or the 11:30 pick email "
-            "gives a new buy or an add keeps, after the trade, its sector and its correlated group "
+    assert ("**🏠 Grow Today, the buy emails, 📋 Watchlist, 📈 Analysis and 🏠 Research size every new "
+            "buy to keep its sector and its group at or under 35% (since 2026-12-25):** any size "
+            "🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research, the 9:45 morning email or the "
+            "11:30 pick email gives a new buy or an add keeps, after the trade, its sector and its correlated group "
             "at or under 35% of your holdings (measured on your holdings before the trade), "
             "counting today's other buys: the other sizes on the same list, emailed sizes you haven't logged or marked \"Not buying "
             "today\", and buys already logged.") in guide
     assert "A sector between 25% and 35% gets no separate caption on the card: the size is the " \
            "decision." in guide
-    assert ("📈 Analysis, 🏠 Research and 📋 Watchlist still check the caps only before the trade, "
-            "until a later update sizes them into the same rooms.") in guide
+    assert ("📈 Analysis and 🏠 Research size each name on its own against the room left after "
+            "today's 🏠 Grow Today, 📋 Watchlist and emailed sizes, so two names you look at there are "
+            "not added together; 📋 Watchlist sizes its Ready to Enter names together, highest "
+            "composite first. A name whose sector or group can't be read reads \"No decision\" with "
+            "the reason and what clears it. If 🏠 Home's last rebuild couldn't load market data, "
+            "or the refresh after a trade didn't finish, 📈 Analysis sizes no new buy of its own, and "
+            "📋 Watchlist none while it reads 🏠 Home's old holdings, until 🏠 Home rebuilds your "
+            "holdings (a 🏠 Grow Today name still shows Grow Today's size).") in guide
+    assert "still check the caps only before the trade" not in guide
     assert "under it, adds aren't held for group weight" not in guide
     # the paragraph follows the pair sentence it extends
-    assert guide.index("on each correlated pair. **Grow Today and the buy emails size every new buy") > 0
+    assert guide.index("on each correlated pair. **🏠 Grow Today, the buy emails, 📋 Watchlist") > 0
 
 
 def test_the_eleven_thirty_pick_email_time_is_the_crons_own():
