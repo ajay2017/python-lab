@@ -681,4 +681,12 @@ def test_the_pure_module_has_no_io_clock_or_constants():
     tree = ast.parse(src)
     imports = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     froms = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert imports == {"json"} and froms == {"__future__"}
+    # C3a-1 (`decide`) adds the pure session / sort helpers; still no I/O, clock, db, streamlit or
+    # constants import
+    assert imports == {"json"}
+    assert froms <= {"__future__", "datetime", "stock_analyzer", "stock_analyzer.asset_type",
+                     "stock_analyzer.market_time"}
+    named = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+             and n.module == "stock_analyzer" for a in n.names}
+    assert named == {"daily_budget", "group_cap", "session_label", "session_phase",
+                     "trade_entry_checks"}
