@@ -9,6 +9,9 @@ the correlated-group cap:
 
   in_lane(ticker, budget, allocs, today)  True / False / None: is the name 🏠 Grow Today's
                                           own call today (its list, or today's emailed picks)
+  lane_budget(budget, memo, today, epoch) Home's budget cache when its Grow Today list may be
+                                          read as the lane today (the memo is today's and at
+                                          the current epoch), else None (A6 C9a-2)
   hold(bundle)                            the entry R:R as a hold dict, or None on a pass
   apply(decision, ...)                    the decision with the R:R hold applied (a NEW dict);
                                           stamps the lane it used as ``rr_in_lane``
@@ -98,6 +101,34 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
         if grow_known and allocs_known:
             return False
         return None
+    except Exception:
+        return None
+
+
+def lane_budget(budget, memo, today, epoch):
+    """Home's `_new_position_budget_cache` when its Grow Today list may be read as Grow
+    Today's lane today, else None (A6 C9a-2, owner U2 2026-12-24).
+
+    After a trade or a sector edit, `_refresh_portfolio_cache_after_trade` bumps the epoch
+    and republishes the cache at the NEW epoch from the PRE-trade memo Brief (app.py
+    ~3773-3792), so the cache's day and stamp read current while `grow_tickers` is
+    pre-trade. The memo is the only record of which book the list was built for.
+
+    Returns `budget` only when `memo` is a dict, memo["date"] equals today's ISO date, and
+    memo["epoch"] and `epoch` are real ints (not bool) and equal. Otherwise None: `in_lane`'s
+    Grow leg reads unknown and the stretch / R:R legs apply until Home rebuilds. The
+    emailed-allocation leg is unaffected. Pure; never raises (-> None)."""
+    try:
+        if not isinstance(memo, dict):
+            return None
+        _today_iso = today.isoformat() if hasattr(today, "isoformat") else str(today)
+        if memo["date"] != _today_iso:
+            return None
+        m_epoch = memo["epoch"]
+        for e in (m_epoch, epoch):
+            if not isinstance(e, int) or isinstance(e, bool):
+                return None
+        return budget if m_epoch == epoch else None
     except Exception:
         return None
 

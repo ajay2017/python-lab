@@ -174,7 +174,9 @@ def _compose(bundle, sctx, news, book, run, ticker=TICKER, epoch=EPOCH):
                           beta_fit=book["beta_fit"], holdings_state=book["holdings_state"])
             # Batch 1e C1: the entry R:R leg sits between the fit holds and the group cap.
             d = erh.apply(d, ticker=ticker, bundle=bundle,
-                          lane=erh.in_lane(tk, book.get("budget"), book.get("allocs"), TODAY))
+                          lane=erh.in_lane(
+                              tk, erh.lane_budget(book.get("budget"), book.get("memo"), TODAY, epoch),
+                              book.get("allocs"), TODAY))
     return d
 
 

@@ -139,8 +139,11 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
         held = tk in book["held_set"]
         # B3 (entry timing C1): ONE lane read per decision, shared by the price-stretch check
         # (inside the entry check) and the R:R leg below, so the two can never disagree on
-        # whether this is Grow Today's own name. Unknown (None) applies both legs.
-        _lane = entry_rr_hold.in_lane(tk, book.get("budget"), book.get("allocs"), today)
+        # whether this is Grow Today's own name. Unknown (None) applies both legs. The lane
+        # reads Grow's list only from a Brief at the current epoch (A6 C9a-2).
+        _lane_budget = entry_rr_hold.lane_budget(
+            book.get("budget"), book.get("memo"), today, epoch)
+        _lane = entry_rr_hold.in_lane(tk, _lane_budget, book.get("allocs"), today)
         out = _entry_elig.analysis_entry_decision(
             bundle=bundle, basis=basis, label=label, held=held,
             run_ctx=run["run_ctx"], sector=sctx["sector"],

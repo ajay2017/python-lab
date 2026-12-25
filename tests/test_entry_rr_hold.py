@@ -433,8 +433,13 @@ def test_decide_calls_the_rr_leg_between_the_fit_hold_and_the_group_cap():
     i = _BD_SRC.index("entry_rr_hold.in_lane(")
     assert i < _BD_SRC.index("analysis_entry_decision(") < a
     lane_line = _BD_SRC[i:_BD_SRC.index("\n", i)]
-    assert 'book.get("budget")' in lane_line and 'book.get("allocs")' in lane_line
+    assert "_lane_budget" in lane_line and 'book.get("allocs")' in lane_line
     assert "today" in lane_line
+    # A6 C9a-2: the budget handed to in_lane is wrapped by lane_budget (memo + epoch gate)
+    j = _BD_SRC.index("entry_rr_hold.lane_budget(")
+    assert j < i
+    wrap = _BD_SRC[j:i]
+    assert 'book.get("budget")' in wrap and 'book.get("memo")' in wrap
 
 
 def test_app_has_no_weak_entry_caption_and_reads_the_tile():
