@@ -37,7 +37,7 @@ Order (relative order of today's kinds is kept, so existing pins hold): `holding
 **K2 `manual_stops_unread`.**
 - **Verified gap:** Home shows a red `st.error(MANUAL_STOPS_UNREADABLE_BANNER)` (`app.py` ~6947-6950), but the header still reads "✅ you're set". Stop breaches are checked against the automatic stops only, because the local copy becomes `{}`.
 - **short:** "stop check couldn't fully run"
-- **text:** "Your manual stops couldn't be read, so stop breaches were checked against the automatic stops only: a breach of a tighter manual stop would show no card. Check your broker's stop orders."
+- **text:** "Your manual stops couldn't be read, so stop breaches were checked against the automatic stops only. Every sale at a crossed automatic stop stands: the stop in force is never below the automatic one. No decision on a sale at or near a manual stop above the automatic one: if one has been crossed, no card shows. A raise-stop call is measured from the automatic stop: where your manual stop is already higher, keep yours. This clears when 🏠 Home reads your manual stops again (refresh 🏠 Home)." (VerifyWithBrokerLines 2026-12-25; was "…would show no card. Check your broker's stop orders.")
   - K3 names fold in: " {T} has no automatic stop, so it had no stop check at all." / " {A and B} have no automatic stop, so they had no stop check at all."
 - **Source:** `_manual_stops_unreadable` (`app.py` ~6927).
 - **Cron:** already covered (`manual_stops_unreadable` is a red lane failure, `cron_runner.py` ~767-770).
