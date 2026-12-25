@@ -884,9 +884,9 @@ def live_book_sig(rows, *, load_failed):
 def split_read(verified_view, why, book, partial) -> dict:
     """The verified Act Today read {"view", "why", "book", "partial"} (forced choice 3: a
     partial read is never handed out as a view). `view` is `verified_view` only while the book
-    is CURRENT; every other state reads view None, so the legacy readers of `["view"]`
-    (`_verified_act_today_sell_cover`, `_verified_act_today_sells`, the beta card) read "not
-    verified" whenever the book is not current. CURRENT with no verified view keeps the legacy
+    is CURRENT; every other state reads view None, so every reader of `["view"]` (the cover
+    maps built from it by `act_sell_cover.view_sell_cover`, the beta card) reads "not verified"
+    whenever the book is not current. CURRENT with no verified view keeps the legacy
     `why` ("offline" when none was given: fail closed). CHANGED: why "stale" and the
     `partial`; UNREAD: why "stale", no partial; OFFLINE, or a `book` that is not a dict with a
     known state: why "offline", no partial, and the book reads {"state": OFFLINE, ...}. A valid

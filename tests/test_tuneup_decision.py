@@ -749,7 +749,7 @@ def _ns(session, *, cash_rec=None, cash_boom=False, view_fn=None):
     }
     for fn in ("_coord_cache_state", "_coord_epoch", "_holdings_pairs_sig", "_live_book_sig",
                "_current_book_state", "_frame_current", "_verified_act_today_read",
-               "_verified_act_today_sell_cover", "_beta_card_called", "_ra_beta_decision",
+               "_beta_card_called", "_ra_beta_decision",
                "_ra_beta_card_view"):
         exec(compile(_app_func(fn), "<app.py>", "exec"), ns)
     return ns
@@ -820,15 +820,6 @@ def test_read_is_none_and_never_raises_when_the_view_build_fails(caplog):
         got = _ns(_session(act=[_ro("OKTA", 2)]), view_fn=boom)["_verified_act_today_read"]()
     assert got is None
     assert any("Act Today sell cross-check failed" in r.getMessage() for r in caplog.records)
-
-
-def test_the_cover_accessor_is_unchanged_over_the_read():
-    ns = _ns(_session(act=[_stop("SNDK")]))
-    assert ns["_verified_act_today_sell_cover"]() == {"SNDK": {"exit": True, "shares": None}}
-    for kw in (dict(epoch=4, stamp=3), dict(brief_offline=True), dict(memo=False)):
-        assert _ns(_session(act=[_stop("SNDK")], **kw))["_verified_act_today_sell_cover"]() is None
-    assert _ns(_session(act=[_ro("OKTA", 2)]), view_fn=lambda **_k: 1 / 0
-               )["_verified_act_today_sell_cover"]() is None
 
 
 # -- C1.4: the Risk Analysis card's decision, executed -------------------------------

@@ -1397,7 +1397,7 @@ def test_research_block_helpers_are_defined_above_home():
     src = _APP.read_text(encoding="utf-8")
     i_home = src.index('\nif page == "🏠 Home":')
     for name in ("def _buy_book_inputs() -> dict:", "def _buy_check_run_ctx(need_ctx, pdf) -> dict:",
-                 "def _verified_act_today_sells():"):
+                 "def _verified_act_today_read():"):
         assert src.index(name) < i_home, name
 
 

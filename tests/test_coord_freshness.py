@@ -556,7 +556,8 @@ class TestRegistryGapsC2:
         """MEASURED by grep of `_home_synth_cache` per `elif page ==` block:
         Summary, Signals, Risk Analysis, Portfolio Overview, Analysis,
         Watchlist, Trade Journal. 🔔 Catalyst Watch reads it only through
-        `_verified_act_today_sells`, which fails closed on a stale
+        `stale_withhold.playbook_card` over `_verified_act_today_read`
+        (A6 C8a; it was `_verified_act_today_sells`), which fails closed on a stale
         `_reduce_calls` (its caption is the disclosure; Opus review 2026-11-25),
         so it stays out for the same reason `_reduce_calls` does."""
         surfaces = {s for s, keys in cf.SURFACE_KEYS.items() if "_home_synth_cache" in keys}

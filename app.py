@@ -6796,8 +6796,9 @@ def _verified_act_today_read():
     itself failed.
 
     The one place the Act Today view is built and verified (A4 C1 guard 6: the 🔗 Risk
-    Analysis beta card reads the VIEW, the cover-map callers read it through
-    `_verified_act_today_sell_cover`). Render-only wiring: the five gate legs are
+    Analysis beta card reads the VIEW; every page that names an Act Today sell reads this
+    one read, through `stale_withhold` (🔗 Risk Analysis's single-name card takes
+    `act_sell_cover.view_sell_cover` of the view itself)). Render-only wiring: the five gate legs are
     `act_sell_mention.verified_view` (reduce cache ready, the session's Brief online,
     `_reduce_calls` fresh for the current book, Home's build date = today ET, an online Act
     Today view). The view is built the way 🔗 Risk Analysis built it (EW C3): from Home's
@@ -6807,8 +6808,8 @@ def _verified_act_today_read():
     A6 C2: `book` is `stale_withhold.book_state` of Home's memo against the live holdings
     (CURRENT / CHANGED / UNREAD / OFFLINE), and `view` is handed out only while the book is
     CURRENT (`stale_withhold.split_read`). On a CHANGED book `partial` is the
-    `stale_withhold.PartialRead` of the calls that still stand (never a view dict: the legacy
-    readers of `["view"]` read "not verified"); in every other state it is None.
+    `stale_withhold.PartialRead` of the calls that still stand (never a view dict: every
+    reader of `["view"]` reads "not verified"); in every other state it is None.
 
     `view` is the verified view, or None with `why` naming the leg that failed:
       "stale"    the book changed since Home's check, or it isn't today's build (the freshness /
@@ -6870,41 +6871,6 @@ def _verified_act_today_read():
         _vs_logging.getLogger(__name__).warning(
             "Act Today sell cross-check failed: %s", _vs_err, exc_info=True)
         return None
-
-
-def _verified_act_today_sell_cover():
-    """{TICKER: {"exit", "shares"}} for the names today's Act Today call sells, or None =
-    couldn't check.
-
-    U6b: ONE gate for every page that says "this name has an Act Today sell" (📡
-    Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis). A6 C6: ⚖️ Rebalancer and the 🥧 drill-down no
-    longer call this: they read `_verified_act_today_read()` through `stale_withhold`
-    (`rebalance_add` / `drill_sell`), which also states the calls that stand after a trade.
-    A6 C7: 📈 Analysis and `_decision_view_inputs` read it through `stale_withhold.analysis_read`.
-    A6 C8a: 🔔 Catalyst reads `stale_withhold.playbook_card` over the verified read too.
-    DeferSizeBlind: the pages that defer a trim of their own (🔗 Risk Analysis) also need the
-    sell's SIZE, so the map carries it (`act_sell_cover`); the pages that only name the
-    sell use `_verified_act_today_sells()` (this map's key set). Render-only wiring: the
-    gate and the view come from `_verified_act_today_read` (`act_sell_mention.verified_view`);
-    the map is `act_sell_cover.view_sell_cover` of that verified view. None never becomes an
-    empty map. A failure logs a warning and returns None."""
-    _vs_read = _verified_act_today_read()
-    if _vs_read is None or _vs_read["view"] is None:
-        return None
-    return act_sell_cover.view_sell_cover(_vs_read["view"])
-
-
-def _verified_act_today_sells():
-    """The upper-cased tickers today's Act Today call sells, or None = couldn't check.
-
-    The key set of `_verified_act_today_sell_cover` (same gate, same view): the pages
-    that only NAME a sell read this. A6 C7: 📈 Analysis's Trade
-    Plan for a held name (AnalysisHoldVsActTrim: it also drops the add clause / add-on sizing for
-    a sold name) and `_decision_view_inputs` read `stale_withhold.analysis_read` instead. A6 C8a:
-    🔔 Catalyst reads `stale_withhold.playbook_card` instead, so no page calls this now (kept
-    defined: row ActTodayLegacyAccessorsUnused). None never becomes an empty set."""
-    _vs_cover = _verified_act_today_sell_cover()
-    return None if _vs_cover is None else set(_vs_cover)
 
 
 # ── Dock digest and Live Prices pane for pages other than Home (C1b) ──
@@ -51258,7 +51224,7 @@ elif page == "📖 User Guide":
                 """
 Once your trades are logged and reconciled (see *First run* above), your daily routine is short:
 
-1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today". Within the same day, after your holdings change on another page (a trade logged, deleted or imported, or a rebuild), 🧾 Summary's Act Today, Risk Posture and reduce/exit vetoes show only the calls that still stand and say *No decision* on the rest (since 2026-12-24), 🧑‍⚖️ The Judge says *No decision on T* instead of a coherence gap, and 📡 Signals shows only the cards and alerts that still stand, says *No decision* on the rest (its 🧩 Diversification tab and buy ideas too), and never goes green on the Brief Home built before that change, and 🥧 Portfolio Overview's Position Drill-Down, Opportunity Signals, Sector Gaps and ⚖️ Rebalancer keep only an Act Today sale that still stands and say *No add decision* on every add; 📈 Analysis and 🏠 Research a Stock keep only an Act Today sale that still stands on a held name and say *No decision on T* on everything else, with no Hold box and no add size (the same when 🏠 Home hasn't checked today's holdings yet, for example on a weekend or before Home builds in the morning); until you open 🏠 Home again (🔄 Refresh from Home), this visit doesn't save the weekly portfolio record.
+1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today". Within the same day, after your holdings change on another page (a trade logged, deleted or imported, or a rebuild), 🧾 Summary's Act Today, Risk Posture and reduce/exit vetoes show only the calls that still stand and say *No decision* on the rest (since 2026-12-24), 🧑‍⚖️ The Judge says *No decision on T* instead of a coherence gap, and 📡 Signals shows only the cards and alerts that still stand, says *No decision* on the rest (its 🧩 Diversification tab and buy ideas too), and never goes green on the Brief Home built before that change, and 🥧 Portfolio Overview's Position Drill-Down, Opportunity Signals, Sector Gaps and ⚖️ Rebalancer keep only an Act Today sale that still stands and say *No add decision* on every add; 📈 Analysis and 🏠 Research a Stock keep only an Act Today sale that still stands on a held name and say *No decision on T* on everything else, with no Hold box and no add size (the same when 🏠 Home hasn't checked today's holdings yet, for example on a weekend or before Home builds in the morning); until you open 🏠 Home again (🔄 Refresh from Home), this visit doesn't save the weekly portfolio record. Since 2026-12-25 each page that states a decision from 🏠 Home's last check (🧾 Summary, 🧑‍⚖️ The Judge, 📡 Signals & Advice, 🔗 Risk Analysis, 🥧 Portfolio Overview, 📈 Analysis, 📋 Watchlist, 📒 Trade Journal, 🔔 Catalyst Watch, 🎯 My Edge) opens with one ⚠️ line that says what is withheld and why, with one 🔄 Refresh from Home button at the top of the page (no button when your holdings couldn't be read); 🏠 Research a Stock states it in its own box on 🏠 Home. A page that shows only figures (🧩 Intelligence, 🏆 Health, 🌐 Macro, 🪞 Trade Review, 💰 Account, 📅 Economic Calendar) states no decision: its line says only why its holdings may not match your last change (for example, that they are from 🏠 Home's last finished build when market data couldn't load).
 
 2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If a sell check couldn't run or read old data, a warning under the Act Today header names the holding or the check; on a day with no Act Today card the header itself turns amber (**"⚠️ Act Today — …"**, for example *stop check couldn't fully run*, *ANT has no stop*, *ANT couldn't be checked*, *exit check read old S&P 500 data* or *pre-commitment check couldn't run*): that is not an all-clear, so check those holdings at your broker. If the lane reads *"✅ Nothing to act on — you're set for today"*, still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done with decisions. Everything else is monitoring, or 🔧 Portfolio Tune-up context that sells nothing by itself.
 

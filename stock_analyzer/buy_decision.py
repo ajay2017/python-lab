@@ -297,8 +297,9 @@ def held_sell_line(ticker, sells, held_stop, *, price=None, gap_missing=False,
                    unread_text=None) -> dict:
     """``{"state": "sold" | "breached" | "not_sold" | "unknown", "line": str | None}``: the sell call a
     HELD Sell / Strong Sell name's Trade Plan shows, RELAYED from the published Act Today
-    decision (``sells`` = app.py ``_verified_act_today_sells()``: a set of tickers, or None
-    when today's sell check couldn't be verified). Never a sell call of this page's own.
+    decision (``sells`` = ``stale_withhold.analysis_read``'s ``"sells"``: on a CURRENT book every
+    ticker in the verified view's sell cover, on a CHANGED book ``{ticker}`` when its sale still
+    stands; None when it couldn't be verified or is withheld after a trade). Never a sell call of this page's own.
 
     sold      Act Today sells the name today -> ``line`` None: the page already names that
               call (``act_sell_mention.analysis_plan_note``'s warning), so no second box.

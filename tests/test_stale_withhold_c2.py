@@ -174,7 +174,7 @@ def test_memo_hit_republishes_and_stamps_reduce_calls():
 
 def test_verified_read_accessors_are_defined_before_the_dock_digest():
     order = [n.name for n in TREE.body if isinstance(n, ast.FunctionDef)]
-    for name in ("_verified_act_today_read", "_verified_act_today_sell_cover"):
+    for name in ("_verified_act_today_read",):
         assert order.index(name) < order.index("_render_dock_digest"), name
 
 

@@ -287,7 +287,8 @@ def risk_analysis_line(rec, cover) -> dict:
     RaSectorCapCoverParity): the same decision 🏠 Home's card renders. `rec` is the raw
     risk_advisor `sector_concentration` rec (it carries every field the Brief copies onto
     its flag, so `decide` reads it as-is); `cover` = the verified Act Today sell cover
-    (`_verified_act_today_sell_cover`), None = couldn't check.
+    (`stale_withhold.risk_sector_card`'s "cover", `act_sell_cover.view_sell_cover` of the
+    verified read's view), None = couldn't check.
 
       {"state": "unverified", "text": caption}  cover None: the sales weren't checked
       {"state": "line",       "text": decide's line}

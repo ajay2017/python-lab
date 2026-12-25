@@ -1,9 +1,13 @@
 """U6b C2 + C3 (docs/plans/signals-catalyst-act-trim-mention-u6b.md, sections 2.2, 4 and 7 items
 7-9): the app.py wiring of `act_sell_mention` (render only; app.py has no unit tests).
 
-* The shared `_verified_act_today_sells()` helper is EXECUTED here: its source is cut out of
-  app.py by AST and run against a stubbed session, so the real gate legs (reduce cache state,
-  session Brief offline, book epoch, Home's build date) are exercised, not just grepped.
+* The one verified read, `_verified_act_today_read()`, is EXECUTED here: its source is cut out
+  of app.py by AST and run against a stubbed session, so the real gate legs (reduce cache state,
+  session Brief offline, book epoch, Home's build date) are exercised, not just grepped. The
+  legacy cover / sells accessors (`_verified_act_today_sell_cover`, `_verified_act_today_sells`)
+  were deleted in A6 C12 (row ActTodayLegacyAccessorsUnused); the stale / offline / never-raises
+  legs of the read are pinned in tests/test_tuneup_decision.py, and the tests below keep the
+  cover-map guards (None vs empty, risk card and covered loser ignored) over the read's view.
 * Grep / AST pins for the four call sites (📡 Signals, 🔔 Catalyst Watch, 🔗 Risk Analysis,
   ⚖️ Rebalancer), the `act_elsewhere` render branch, the card tags and lines, and that no
   new line is rendered through `unsafe_allow_html`.
@@ -53,8 +57,8 @@ def _func_src(name: str) -> str:
     return source_segment(_src(), node)
 
 
-def _helper(session: dict, *, today=_TODAY, now=_NOW, view_fn=None):
-    """`_verified_act_today_sells` cut out of app.py and bound to a stubbed session."""
+def _read_fn(session: dict, *, today=_TODAY, now=_NOW, view_fn=None):
+    """`_verified_act_today_read` cut out of app.py and bound to a stubbed session."""
     ns = {
         "st": SimpleNamespace(session_state=session),
         "_get_or_offline": get_or_offline,
@@ -67,14 +71,20 @@ def _helper(session: dict, *, today=_TODAY, now=_NOW, view_fn=None):
         "_today_et": lambda: today,
         "_now_et": lambda: now,
     }
-    # A4 C1: the gate + view moved into `_verified_act_today_read`; the cover helper reads it.
-    # A6 C2: plus the book-state helpers it calls.
+    # The gate + view live in `_verified_act_today_read`; plus the book-state helpers it calls.
     for fn in ("_coord_cache_state", "_coord_epoch", "_holdings_pairs_sig", "_live_book_sig",
-               "_current_book_state", "_frame_current", "_verified_act_today_read",
-               "_verified_act_today_sell_cover", "_verified_act_today_sells"):
+               "_current_book_state", "_frame_current", "_verified_act_today_read"):
         exec(compile(_func_src(fn), "<app.py>", "exec"), ns)
-    ns["_cover_helper"] = ns["_verified_act_today_sell_cover"]
-    return ns["_verified_act_today_sells"]
+    return ns["_verified_act_today_read"]
+
+
+def _cover(session: dict, **kw):
+    """{TICKER: {"exit", "shares"}} the verified read's view sells, or None = couldn't check
+    (what the deleted `_verified_act_today_sell_cover` returned; None never becomes {})."""
+    read = _read_fn(session, **kw)()
+    if read is None or read["view"] is None:
+        return None
+    return asc.view_sell_cover(read["view"])
 
 
 def _session(*, built=_TODAY, epoch=3, stamp=3, act=None, rev=None, reduce_calls=None,
@@ -105,101 +115,33 @@ def _session(*, built=_TODAY, epoch=3, stamp=3, act=None, rev=None, reduce_calls
 _SELL = [{"kind": "deterioration_trim", "ticker": "SNOW"}]
 
 
-# -- the helper, executed -------------------------------------------------------------------
+# -- the verified read's cover map, executed ---------------------------------------------------
 
-def test_helper_returns_the_act_sell_set_when_every_leg_holds():
-    assert _helper(_session(act=_SELL))() == {"SNOW"}
-
-
-def test_the_cover_helper_executes_and_its_key_set_is_the_sells_helper():
+def test_the_cover_map_names_the_act_sells_when_every_leg_holds():
     s = _session(act=[{"kind": "deterioration_trim", "ticker": "SNOW", "trim_shares": 3},
                       {"kind": "stop_breach", "ticker": "TGT"}])
-    keys_fn = _helper(s)
-    cover_fn = keys_fn.__globals__["_cover_helper"]
-    assert cover_fn() == {"SNOW": {"exit": False, "shares": 3},
-                          "TGT": {"exit": True, "shares": None}}
-    assert keys_fn() == set(cover_fn()) == {"SNOW", "TGT"}
+    assert _cover(s) == {"SNOW": {"exit": False, "shares": 3},
+                         "TGT": {"exit": True, "shares": None}}
+    assert set(_cover(_session(act=_SELL))) == {"SNOW"}
 
 
-@pytest.mark.parametrize("name,kw", [
-    ("memo from yesterday", dict(built=_TODAY - timedelta(days=1))),
-    ("the session's Brief failed", dict(brief_offline=True)),
-    ("a trade logged after the build", dict(epoch=4, stamp=3)),
-    ("the memo's bundle is the offline stub", dict(bundle_offline=True)),
-])
-def test_the_cover_helper_is_none_when_it_could_not_check_never_an_empty_map(name, kw):
-    s = _session(act=_SELL, **kw)
-    keys_fn = _helper(s)
-    assert keys_fn.__globals__["_cover_helper"]() is None, name
-    assert keys_fn() is None, name
-
-
-def test_the_cover_helper_checked_and_clean_is_the_empty_map_not_none():
-    keys_fn = _helper(_session())
-    got = keys_fn.__globals__["_cover_helper"]()
+def test_the_cover_map_checked_and_clean_is_the_empty_map_not_none():
+    got = _cover(_session())
     assert got == {} and got is not None
 
 
-def test_helper_checked_and_clean_is_the_empty_set_not_none():
-    got = _helper(_session())()
-    assert got == set() and got is not None
-
-
-def test_helper_evening_et_build_is_today_even_though_utc_is_tomorrow():
-    # 21:00 ET on the 25th; the memo date is the ET date, compared with the ET date.
-    assert _helper(_session(act=_SELL), now=_NOW)() == {"SNOW"}
-
-
-@pytest.mark.parametrize("name,kw", [
-    ("memo from yesterday", dict(built=_TODAY - timedelta(days=1))),
-    ("memo from a Friday seen on a Saturday", dict(built=date(2026, 11, 20))),
-    ("memo with no date", dict(built=None)),
-    ("no memo at all", dict(memo=False)),
-    ("a trade logged after the build (epoch moved on)", dict(epoch=4, stamp=3)),
-    ("the reduce cache was never stamped", dict(stamp=None)),
-    ("the session's Brief failed", dict(brief_offline=True)),
-    ("the memo's bundle is the offline stub", dict(bundle_offline=True)),
-])
-def test_helper_returns_none_when_it_could_not_check(name, kw):
-    s = _session(act=_SELL, **kw)
-    if kw.get("stamp", 0) is None:
-        s["_coord_stamps"] = {}
-    assert _helper(s)() is None, name
-
-
-def test_helper_returns_none_when_the_reduce_cache_is_missing_or_offline():
-    s = _session(act=_SELL)
-    del s["_reduce_calls"]
-    assert _helper(s)() is None
-    s = _session(act=_SELL)
-    s["_reduce_calls"] = None
-    assert _helper(s)() is None
-
-
-def test_helper_returns_none_and_never_raises_when_the_view_build_fails(caplog):
-    def boom(**_kw):
-        raise RuntimeError("view build failed")
-    with caplog.at_level("WARNING"):
-        got = _helper(_session(act=_SELL), view_fn=boom)()
-    assert got is None
-    assert any("Act Today sell cross-check failed" in r.getMessage() for r in caplog.records)
-
-
-def test_helper_ignores_a_risk_attribution_card_and_a_covered_loser():
+def test_the_cover_map_ignores_a_risk_attribution_card_and_a_covered_loser():
     s = _session(act=[{"kind": "risk", "ticker": "SNOW", "action": "RISK"}],
                  rev=[{"icon": "📅", "ticker": "SNOW",
                        "action": {"type": "WATCH", "covered_by": "SNOW"}}],
                  reduce_calls={"SNOW": {}})
-    assert _helper(s)() == set()
+    assert _cover(s) == {}
 
 
 # -- helper wiring pins (grep / AST) --------------------------------------------------------
 
-def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_caller():
-    # DeferSizeBlind: the gate + view live in the cover helper; `_verified_act_today_sells`
-    # is its key set (one gate, one view).
-    # A4 C1: the gate + view moved into `_verified_act_today_read` (`act_sell_mention.verified_view`);
-    # the cover helper is that view's cover map.
+def test_the_read_reads_the_documented_inputs_and_the_legacy_accessors_are_gone():
+    # A4 C1: the gate + view live in `_verified_act_today_read` (`act_sell_mention.verified_view`).
     h = _func_src("_verified_act_today_read")
     assert '_coord_cache_state("_reduce_calls")' in h
     assert '"_daily_brief_offline"' in h
@@ -209,28 +151,8 @@ def test_helper_reads_the_documented_inputs_and_is_defined_before_its_first_call
     assert "act_today_view(" in h
     assert "except Exception as _vs_err:" in h and "getLogger(__name__).warning(" in h
     assert h.rstrip().endswith("return None")
-    cov = _func_src("_verified_act_today_sell_cover")
-    assert "_verified_act_today_read()" in cov and "act_sell_cover.view_sell_cover(" in cov
-    src = _src()
-    keys = _func_src("_verified_act_today_sells")
-    assert "_verified_act_today_sell_cover()" in keys and "set(_vs_cover)" in keys
-    assert "None if _vs_cover is None else" in keys
-    cdef_at = src.index("def _verified_act_today_sell_cover():")
-    ccalls = [i for i in range(len(src)) if src.startswith("_verified_act_today_sell_cover()", i)]
-    assert len(ccalls) == 2        # def + the key-set helper (A6 C8b: Risk Analysis's sector Hard Cap card reads the page's `_ra_read` through `stale_withhold.risk_sector_card`; it was a third call, B1 C6); (the single-name card reads `_verified_act_today_read` through `_ra_cover` since A4 C3a-i, and the beta card reads `_verified_act_today_read` through `_ra_beta_card_view` since A4 C1); 📈 Analysis reads through `stale_withhold.analysis_read` since A6 C7 (it was the journal-button read, batch 1b C1b); the ⚖️ Rebalancer reads `_verified_act_today_read` itself since A4 C3a-iii, and the 🥧 Position Drill-Down reads it through `stale_withhold.drill_sell` since A6 C6
-    assert ccalls[0] == cdef_at + len("def ")
-    assert all(c > cdef_at for c in ccalls)
-    def_at = src.index("def _verified_act_today_sells():")
-    # Catalyst (it only NAMES a sell; 📡 Signals reads `_verified_act_today_read` once since
-    # A4 C3a-ii and derives its sells set from the cover) + 📈 Analysis (AnalysisHoldVsActTrim, 2026-11-30:
-    # a conditional read, `_an_act_sells = _verified_act_today_sells() if _sa_holding else None`)
-    # + `_decision_view_inputs` (batch 1b C1a: `_vi_sells`, the one read 🏠 Research a Stock and
-    # the 📈 Analysis decision line share; it was Research's own `_qr_sells` before)
-    # A6 C7: 📈 Analysis (`_an_act_sells`) and `_decision_view_inputs` (`_vi_sells`) now read
-    # `stale_withhold.analysis_read`; A6 C8a: 🔔 Catalyst (`_pb_sells`) reads
-    # `stale_withhold.playbook_card`, so no page assigns from it now (kept defined).
-    assert def_at > 0
-    assert src.count("= _verified_act_today_sells()") == 0
+    # A6 C12: the legacy cover / sells accessors are gone; no name, call or comment points at them
+    assert "_verified_act_today_sell" not in _src()
 
 
 def test_the_four_surfaces_call_the_shared_helper():
@@ -380,10 +302,8 @@ def test_the_new_text_is_rendered_only_by_st_info_or_st_caption():
 
 
 def test_navigation_is_untouched_by_the_new_code():
-    for fn in ("_verified_act_today_sells", "_verified_act_today_sell_cover",
-               "_verified_act_today_read"):
-        h = _func_src(fn)
-        assert "nav_page" not in h and "_pending_page" not in h
+    h = _func_src("_verified_act_today_read")
+    assert "nav_page" not in h and "_pending_page" not in h
 
 
 # -- C3: Risk Analysis and the Rebalancer move onto the shared gate ----------------------------
@@ -409,8 +329,8 @@ def test_a_day_old_memo_gives_risk_analysis_no_brief_owns_and_the_shared_caption
     fresh = _session(act=_SELL)
     # (a deterioration_trim here carries no count: unknown size, the card stays with a line;
     # an exit would defer it)
-    assert _risk_state(_helper(fresh).__globals__["_cover_helper"]()) == "unknown"
-    sells = _helper(old).__globals__["_cover_helper"]()
+    assert _risk_state(_cover(fresh)) == "unknown"
+    sells = _cover(old)
     assert sells is None
     # the page then shows the unverified state, and app.py swaps in the shared caption
     assert _risk_state(sells) == "unverified"
@@ -435,7 +355,7 @@ def test_a_day_old_memo_relays_no_rebalancer_decision():
     s_old["_port_df_enriched"] = s_ok["_port_df_enriched"]
     book = pd.DataFrame([{"Ticker": "AAA", "Weight (%)": 18.0, "Shares": 180},
                          {"Ticker": "BBB", "Weight (%)": 16.0, "Shares": 160}])
-    fresh_sells = _helper(s_ok).__globals__["_cover_helper"]()
+    fresh_sells = _cover(s_ok)
     assert set(fresh_sells) == {"AAA"}
     plan_fresh = reb.build_rebalance_plan(pd.DataFrame(_two_trims()), 100_000.0,
                                           act_sell_cover=fresh_sells, port_df=book)
@@ -443,7 +363,7 @@ def test_a_day_old_memo_relays_no_rebalancer_decision():
     states = {r["ticker"]: r["decision"]["state"] for r in plan_fresh["overweight"]}
     assert states == {"AAA": snd.STATE_ACT_SELLS, "BBB": snd.STATE_NONE}
 
-    old_sells = _helper(s_old).__globals__["_cover_helper"]()
+    old_sells = _cover(s_old)
     assert old_sells is None
     plan_old = reb.build_rebalance_plan(pd.DataFrame(_two_trims()), 100_000.0,
                                         act_sell_cover=old_sells, port_df=book)
@@ -455,7 +375,7 @@ def test_a_day_old_memo_relays_no_rebalancer_decision():
 
 def test_a_stale_book_still_withholds_both_surfaces():
     s = _session(act=_SELL, epoch=5, stamp=4)
-    assert _helper(s)() is None
+    assert _cover(s) is None
 
 
 def test_the_helper_uses_the_stop_recovery_constant_not_a_literal():

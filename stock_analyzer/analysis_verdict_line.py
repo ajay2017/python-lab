@@ -132,8 +132,11 @@ def held_hold_box(breached, breach_caption) -> "str | None":
 
 def sell_button(ticker, cover, *, held_shares=None, breached=False, unread_text=None) -> dict:
     """``{"show", "shares", "caption"}``: whether a HELD name's "📒 Sell per Act Today" button is
-    drawn. ``cover`` is app.py ``_verified_act_today_sell_cover()`` (``{TICKER: {"exit",
-    "shares"}}``; None = couldn't check). The button is Act Today's own call and nothing else:
+    drawn. ``cover`` is the ``"cover"`` from ``stale_withhold.analysis_read`` / ``drill_sell``
+    (CURRENT book: ``act_sell_cover.view_sell_cover`` of the verified read's view; CHANGED book: the
+    cover of a sale that still stands, from ``stale_withhold.relay_input``) or 📡 Signals' per-card
+    cover (``signals_card_decision._button``) (``{TICKER: {"exit", "shares"}}``; None = couldn't
+    check). The button is Act Today's own call and nothing else:
 
     * the ticker is in ``cover`` -> show; ``shares`` is the cover's whole-share count, else the
       whole holding (``held_shares``) when the entry is a full exit, else None (the owner types
