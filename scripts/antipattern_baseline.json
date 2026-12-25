@@ -169,7 +169,6 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_manual_stops\", {}) or {}": 2,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_port_risk_cache\") or {}": 5,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_reduce_calls\") or {}": 2,
-      "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_risk_high_alerts_cache\", []) or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_risk_pairs_cache\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_scanner_results_meta\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fst.session_state.get(\"_tj_drift_state\") or {}": 1,
@@ -729,8 +728,7 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"revisions\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"risk_metrics\") or {}": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"t_signals\") or {}": 1,
-      "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"targets\") or {}": 1,
-      "OFFLINE_SENTINEL_COLLAPSE\u001fportfolio_ctx.get(\"active_high_risk_alerts\") or []": 1
+      "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"targets\") or {}": 1
     }
   }
 }

@@ -114,82 +114,32 @@ def test_gate_no_beta_breach_when_ticker_beta_missing():
     assert _portfolio_risk_gate(None, ctx) is None
 
 
-def test_gate_soft_sector_elevated():
+def test_gate_sector_elevated_band_returns_no_gate():
+    # A6 C9a-1 (owner U1 2026-12-24): the "consider a half-size entry" line is deleted.
     ctx = {"sector_weight_pct": 26.0, "sector_of_ticker": "Technology"}  # >= 25.0 elevated, < 35 ceiling
-    gate = _portfolio_risk_gate(1.0, ctx)
-    assert gate is not None
-    assert gate["severity"] == "soft"
+    assert _portfolio_risk_gate(1.0, ctx) is None
 
 
-def test_gate_soft_beta_elevated_pair():
+def test_gate_beta_elevated_pair_returns_no_gate():
+    # A6 C9a-1: the "use conservative sizing" line is deleted.
     ctx = {"portfolio_beta": 1.35}  # > PORTFOLIO_BETA_ELEVATED (1.3), < CEILING (1.4)
-    gate = _portfolio_risk_gate(1.6, ctx)  # > TICKER_BETA_HIGH (1.5), < CRITICAL (1.8)
-    assert gate is not None
-    assert gate["severity"] == "soft"
+    assert _portfolio_risk_gate(1.6, ctx) is None  # > TICKER_BETA_HIGH (1.5), < CRITICAL (1.8)
 
 
-def test_gate_soft_active_high_risk_alerts():
+def test_gate_active_high_risk_alerts_are_no_longer_read():
+    # A6 C9a-1: the "Active HIGH risk alert ... consider sizing down" block is deleted.
     ctx = {"active_high_risk_alerts": ["Concentration Risk"]}
-    gate = _portfolio_risk_gate(1.0, ctx)
-    assert gate is not None
-    assert gate["severity"] == "soft"
-    assert "Concentration Risk" in gate["reason"]
+    assert _portfolio_risk_gate(1.0, ctx) is None
 
 
-def test_high_risk_alert_caution_does_not_read_as_a_precondition():
-    """It said "resolve in Portfolio → Risk Advisor first." — a blocking
-    instruction — on a card this function deliberately KEEPS at ENTER_NOW,
-    whose action block says "Open the position". Two opposing imperatives, no
-    way to tell which governed. Found on a production screenshot 2026-08-28.
-
-    The fix is the copy, not the severity: making it genuinely blocking would
-    suppress every watchlist entry for as long as any HIGH alert stands, which
-    is an investment-policy decision and not this one."""
-    gate = _portfolio_risk_gate(1.0, {"active_high_risk_alerts": ["Concentration Risk"]})
-    reason = gate["reason"]
-    assert "Risk Advisor first" not in reason
-    # Still names the alert, and still points at where to clear it.
-    assert "Concentration Risk" in reason
-    # The destination must be a page that EXISTS. There is no nav page named
-    # "Risk Advisor" — verified against app.py's nav; the real path is
-    # 🔗 Risk Analysis → Action Plan. Sending a user to a page name the app
-    # does not have is a small fabrication, and it was copied verbatim at two
-    # other sites, so pin the correct one rather than just "some pointer".
-    assert "Risk Analysis" in reason
-    assert "Risk Advisor" not in reason
-    # But offers a way to PROCEED, like its three siblings do.
-    assert " or " in reason
-    # Not the sector concern's exact affordance: the two commonly co-occur and
-    # are joined into one string, so identical wording read as two independent
-    # halvings.
-    assert "half-size" not in reason
-
-
-def test_no_soft_concern_reads_as_a_blocking_precondition():
-    """The CLASS, not the one string. Every soft concern rides on a card whose
-    action stays ENTER_NOW, so each must state its condition and then offer a
-    way to proceed — the pattern the three original siblings established
-    ("consider a half-size entry", "use conservative sizing", "pick the
-    higher-conviction setup, or wait a day"). A bare imperative here silently
-    contradicts the recommendation it is attached to.
-
-    HONEST SCOPE (narrowed after Opus review, 2026-08-28). This is a VOCABULARY
-    proxy, not the invariant its name suggests. It genuinely regresses the bug
-    it was written for — the old copy contained none of these words, verified by
-    mutation — and it survives a rewrite of the wording, so it is not a plain
-    change-detector. But it does NOT prove the class: "reduce exposure or
-    de-risk first." and "Consider closing the position first." are both flat
-    preconditions that would PASS. The invariant is not lexically testable in
-    either direction — the current copy itself contains "before opening" — so a
-    negative-keyword check would be equally brittle.
-
-    Claiming more than this would make it the thing it is guarding against: a
-    test that reads as a ratchet while proving something weaker."""
+def test_the_grow_overlap_soft_concern_reads_as_a_choice_not_a_blocking_precondition():
+    """Every soft concern rides on a card whose action stays ENTER_NOW, so it must state its
+    condition and then offer a way to proceed. HONEST SCOPE: a vocabulary proxy only (narrowed after
+    Opus review, 2026-08-28); it does not prove the class. After A6 C9a-1 the Grow Today sector
+    overlap is the one soft concern left that reads as a choice (the provider-label lines are
+    instructions about the sector map and are pinned in tests/test_a6_c9a_watchlist_soft.py)."""
     _AFFORDANCES = ("consider", "conservative", "half-size", " or ")
     cases = {
-        "sector":      {"sector_of_ticker": "Tech", "sector_weight_pct": SECTOR_ELEVATED},
-        "beta":        {"portfolio_beta": PORTFOLIO_BETA_ELEVATED + 0.01},
-        "high_alerts": {"active_high_risk_alerts": ["Concentration Risk"]},
         "grow_today":  {"sector_of_ticker": "Energy", "grow_today_sectors": {"Energy"}},
     }
     for label, ctx in cases.items():
@@ -335,10 +285,18 @@ def test_enter_now_downgrades_to_near_entry_on_hard_portfolio_breach():
 
 
 def test_enter_now_keeps_action_but_adds_soft_caution():
-    ctx = {"sector_weight_pct": 27.0, "sector_of_ticker": "Technology"}
+    ctx = {"sector_of_ticker": "Technology", "grow_today_sectors": {"Technology"}}
     rec = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=ctx)
     assert rec["action"] == "ENTER_NOW"
     assert rec["portfolio_caution"] is not None
+
+
+def test_enter_now_in_the_old_sector_band_carries_no_caution():
+    # A6 C9a-1 (owner U1 2026-12-24): the 25-35% sector band's half-size line is deleted.
+    ctx = {"sector_weight_pct": 27.0, "sector_of_ticker": "Technology"}
+    rec = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=ctx)
+    assert rec["action"] == "ENTER_NOW"
+    assert rec["portfolio_caution"] is None
 
 
 def test_enter_now_never_files_a_soft_caution_as_a_pending_condition():
@@ -354,15 +312,15 @@ def test_enter_now_never_files_a_soft_caution_as_a_pending_condition():
 
     The caution is NOT lost: portfolio_caution carries the identical text into
     an amber banner above, which is the more prominent of the two surfaces."""
-    ctx = {"sector_weight_pct": SECTOR_ELEVATED + 2.0, "sector_of_ticker": "Technology"}
+    # A6 C9a-1: the sector-band line this used to pin is deleted; the Grow Today overlap line
+    # is the soft caution that still rides on an ENTER_NOW card.
+    ctx = {"sector_of_ticker": "Technology", "grow_today_sectors": {"Technology"}}
     rec = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=ctx)
     assert rec["action"] == "ENTER_NOW"
     assert rec["conditions_missing"] == []
-    # Still disclosed, just once and in the right place. Pins the sector FIGURE:
-    # `or "%" in ...` would be near-tautological, since 3 of the 4 soft strings
-    # contain a percent sign.
+    # Still disclosed, just once and in the right place. Pins the sector NAME.
     assert rec["portfolio_caution"]
-    assert f"{SECTOR_ELEVATED + 2.0:.0f}" in rec["portfolio_caution"]
+    assert "**Technology**" in rec["portfolio_caution"]
 
 
 def test_a_downgraded_card_DOES_still_list_its_blocker():
@@ -541,8 +499,8 @@ def test_g05_sector_hard_breach_card_carries_suppression_kind_sector():
 
 def test_g05_sector_at_exact_ceiling_fires_but_elevated_does_not():
     """Boundary: SECTOR_CEILING (35.0, hard) fires the downgrade;
-    SECTOR_ELEVATED (25.0, soft) keeps ENTER_NOW with a caution only —
-    the roadmap B2 framing correction (§8a) pins this distinction."""
+    SECTOR_ELEVATED (25.0) keeps ENTER_NOW with no caution at all (A6 C9a-1 deleted the
+    soft half-size line) — the roadmap B2 framing correction (§8a) pins this distinction."""
     ctx_hard = {"sector_weight_pct": SECTOR_CEILING, "sector_of_ticker": "Technology"}
     rec_hard = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=ctx_hard)
     assert rec_hard["action"] == "NEAR_ENTRY"
@@ -1343,22 +1301,24 @@ def test_beta_unknown_nan_ticker_beta_is_unread_not_a_pass():
 
 
 # absent `fit_state` key = today's decisions exactly. Literal expected shapes
-# (severity, kind-if-hard) per (ctx, ticker_beta), written from the pre-C2a rules.
+# (severity, kind-if-hard) per (ctx, ticker_beta), written from the pre-C2a rules. A6 C9a-1
+# (2026-12-24): the three size hedges are deleted, so the rows that were ("soft", None) from the
+# sector band, the beta pair or an active HIGH alert now read None (no gate).
 _LEGACY_TABLE = [
     (None, 1.0, None),
     ({}, 2.0, None),
     ({"portfolio_beta": None}, 2.0, None),
     ({"portfolio_beta": 1.5}, None, None),
-    ({"portfolio_beta": 1.5}, 1.8, ("soft", None)),    # ticker beta not > CRITICAL: only the soft pair
+    ({"portfolio_beta": 1.5}, 1.8, None),    # ticker beta not > CRITICAL: no hard gate
     ({"portfolio_beta": 1.5}, 2.0, ("hard", "beta")),
-    ({"portfolio_beta": 1.4}, 2.0, ("soft", None)),    # port beta not > CEILING: only the soft pair
+    ({"portfolio_beta": 1.4}, 2.0, None),    # port beta not > CEILING: no hard gate
     ({"sector_weight_pct": 36.0, "sector_of_ticker": "Technology"}, 1.0, ("hard", "sector")),
     ({"sector_weight_pct": 35.0, "sector_of_ticker": "Technology"}, 1.0, ("hard", "sector")),
-    ({"sector_weight_pct": 34.99, "sector_of_ticker": "Technology"}, 1.0, ("soft", None)),
+    ({"sector_weight_pct": 34.99, "sector_of_ticker": "Technology"}, 1.0, None),
     ({"sector_classified": False}, 1.0, ("hard", "sector_unknown")),
     ({"sector_classified": False, "sector_weight_pct": 40.0}, 1.0, ("hard", "sector")),
-    ({"portfolio_beta": 1.35}, 1.6, ("soft", None)),
-    ({"active_high_risk_alerts": ["Concentration Risk"]}, 1.0, ("soft", None)),
+    ({"portfolio_beta": 1.35}, 1.6, None),
+    ({"active_high_risk_alerts": ["Concentration Risk"]}, 1.0, None),
 ]
 
 

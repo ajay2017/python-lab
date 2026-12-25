@@ -34385,9 +34385,7 @@ elif page == "📋 Watchlist":
         _wl_port_df if _wl_fit_source != watchlist_fit_source.SOURCE_FLAT else None)
     _wl_port_beta = _wl_beta_fit["portfolio_beta"]
     _wl_fit_state = _wl_beta_fit["fit_state"]
-    _wl_high_alerts = st.session_state.get("_risk_high_alerts_cache", []) or []
-    _wl_grow_sectors_raw = st.session_state.get("_grow_today_sectors_cache")
-    _wl_grow_sectors = set(_wl_grow_sectors_raw or [])
+    _wl_grow_sectors_raw = _get_or_offline(st.session_state, "_grow_today_sectors_cache")
     # {sector: {tickers}} of today's Grow Today picks, so the sector soft-caution
     # can skip the case where the pick in that sector is THIS ticker (nothing to
     # choose between). Today's memo brief only; None = unknown -> caution stays.
@@ -34398,15 +34396,20 @@ elif page == "📋 Watchlist":
     )
     _wl_gt_sector_tickers = _budget_view.grow_sector_tickers(
         _get_or_offline(_wl_syn_b, "grow_today"))
+    # A6 C9a-1: Grow Today's sector set feeds the sector-overlap caution only while it still stands
+    # (not after a trade); the verdict and its line come from stale_withhold.watchlist_soft.
+    _wl_soft = stale_withhold.watchlist_soft(
+        _verified_act_today_read(),
+        grow_sectors=_wl_grow_sectors_raw,
+        grow_freshness=coord_freshness.classify(
+            st.session_state.get("_coord_stamps"), _coord_epoch(), "_grow_today_sectors_cache"),
+        grow_sector_tickers=_wl_gt_sector_tickers)
 
-    # WatchlistOfflineMislabel: name the cause that is actually offline (Brief / Grow
-    # sectors / Risk Advisor, incl. an unmeasurable book), not one merged "Brief offline".
+    # WatchlistOfflineMislabel: name the cause that is actually offline (the Brief or Grow
+    # Today's sectors), not one merged "Brief offline".
     _wl_offline = watchlist_offline.decide(
         brief_offline=st.session_state.get("_daily_brief_offline", False),
-        grow_sectors=_wl_grow_sectors_raw,
-        risk_high_alerts=st.session_state.get("_risk_high_alerts_cache"),
-        risk_coverage=watchlist_offline.todays_risk_coverage(
-            _wl_syn, _today_et().isoformat(), epoch=_coord_epoch()))
+        grow_sectors=_wl_grow_sectors_raw)
     if _wl_offline is not None:
         st.warning(
             f"**{_wl_offline['title']}** — "
@@ -34588,9 +34591,8 @@ elif page == "📋 Watchlist":
             "sector_label_source":     _wl_ctx["label_source"],
             "sector_provider_label":   _wl_ctx.get("provider_label"),
             "portfolio_beta":          _wl_port_beta,
-            "active_high_risk_alerts": _wl_high_alerts,
-            "grow_today_sectors":      _wl_grow_sectors,
-            "grow_today_sector_tickers": _wl_gt_sector_tickers,
+            "grow_today_sectors":      _wl_soft["grow_sectors"],
+            "grow_today_sector_tickers": _wl_soft["grow_sector_tickers"],
             # C2b: switches on the C2a abstentions (fit_unknown / beta_unknown).
             "fit_state":               _wl_fit_state,
         }
@@ -34969,6 +34971,14 @@ elif page == "📋 Watchlist":
         if _wl_cfx is not None:
             st.caption("📐 " + _wl_cfx.replace("$", "\\$"))
 
+    # A6 C9a-1: the sector-overlap caution's input was withheld after a trade; one Refresh button
+    # when an ENTER_NOW / ENTRY_HELD card below states that line.
+    if _wl_soft["refresh"]:
+        if any(_r.get("action") in ("ENTER_NOW", "ENTRY_HELD") for _r in _wl_view):
+            # Review N1: the rows are collapsed by default, so the button states its own reason.
+            st.caption(_wl_soft["line"])
+            _render_stale_refresh("wl_soft")
+
     # ── Per-ticker rows ────────────────────────────────────────────────────────
     _wl_held_hdr_done = False
     _wl_held_hdr_closed = False
@@ -35293,6 +35303,12 @@ elif page == "📋 Watchlist":
                     f"</div>",
                     unsafe_allow_html=True,
                 )
+
+            # A6 C9a-1: the sector-overlap caution's input was withheld (a trade since Home's
+            # last check, or Grow Today's sectors unread): say so. Plain text; never changes the call.
+            _wl_sl = stale_withhold.watchlist_soft_line(_wl_soft, _wr.get("action"))
+            if _wl_sl:
+                st.info(_wl_sl)
 
             # Pre-purchase deterioration disclosure (2026-09-16, ENVA incident
             # follow-on to F-39i's Grow Today fix) — set ONLY on the clean

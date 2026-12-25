@@ -42,30 +42,31 @@ def test_the_watchlist_page_names_the_cause_through_decide():
     assert "Today's Brief offline" not in APP          # the wording lives in watchlist_offline
     i = APP.index("watchlist_offline.decide(")
     seg = APP[i - 200:i + 900]
-    # the three inputs are the three terms of the old flag, read the same way
+    # the two inputs are the Brief flag and Grow Today's sectors (A6 C9a-1 deleted the risk-alert leg)
     assert 'st.session_state.get("_daily_brief_offline", False)' in seg
     assert "grow_sectors=_wl_grow_sectors_raw" in seg
-    assert 'st.session_state.get("_risk_high_alerts_cache")' in seg
-    assert "risk_coverage=watchlist_offline.todays_risk_coverage(" in seg
+    assert "_risk_high_alerts_cache" not in seg
+    assert "risk_coverage=" not in seg
     assert '" ".join(_wl_offline["lines"]).replace("$", "\\\\$")' in seg   # $ escaped
 
 
-def test_the_decide_call_takes_the_three_cause_inputs_and_the_old_flag_is_gone():
+def test_the_decide_call_takes_the_two_cause_inputs_and_the_old_flag_is_gone():
     assert "_wl_brief_offline" not in APP          # the merged flag is dead; decide() replaced it
     i = APP.index("watchlist_offline.decide(")
     call = ast.parse(APP[i:].split("\n    if _wl_offline is not None:")[0].strip())
     kw = {k.arg: ast.unparse(k.value) for k in call.body[0].value.keywords}
     assert kw["brief_offline"] == "st.session_state.get('_daily_brief_offline', False)"
     assert kw["grow_sectors"] == "_wl_grow_sectors_raw"
-    assert kw["risk_high_alerts"] == "st.session_state.get('_risk_high_alerts_cache')"
+    assert sorted(kw) == ["brief_offline", "grow_sectors"]
 
 
 def test_both_coverage_call_sites_pass_the_coordination_epoch():
-    # Watchlist, Analysis and (since sell-check 3C C3) 🔗 Risk Analysis' banner / plan.
+    # Analysis and (since sell-check 3C C3) 🔗 Risk Analysis' banner / plan; the Watchlist's call went
+    # with its risk-alert caution (A6 C9a-1).
     calls = [n for n in ast.walk(_tree())
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "todays_risk_coverage"]
-    assert len(calls) == 3
+    assert len(calls) == 2
     for c in calls:
         assert [ast.unparse(k.value) for k in c.keywords if k.arg == "epoch"] == ["_coord_epoch()"]
 
@@ -118,11 +119,9 @@ def test_flag_true_always_yields_a_banner():
     """Every case where the old merged flag fired shows a banner (decide is never None)."""
     for brief in (False, True):
         for sectors in (None, [], ["Tech"]):
-            for alerts in (None, [], ["x"]):
-                flag = bool(brief) or sectors is None or alerts is None
-                got = wo.decide(brief_offline=brief, grow_sectors=sectors,
-                                risk_high_alerts=alerts, risk_coverage=None)
-                assert (got is not None) == flag, (brief, sectors, alerts)
+            flag = bool(brief) or sectors is None
+            got = wo.decide(brief_offline=brief, grow_sectors=sectors)
+            assert (got is not None) == flag, (brief, sectors)
 
 
 # ═════ HeldFlatOverflowHeaders: Grow Today's held path ═════

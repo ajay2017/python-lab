@@ -192,10 +192,11 @@ def test_empty_book_is_sized_and_has_no_fit_unknown():
 def test_soft_only_keeps_the_size():
     out = _apply(weight=SECTOR_ELEVATED, pb=PORTFOLIO_BETA_CEILING, tb=TICKER_BETA_CRITICAL)
     assert out["offer_size"] is True and out["hold"] is None
-    # the control: the Watchlist's own gate reads these as soft, not hard
+    # the control: the Watchlist's own gate reads these as no hard gate (A6 C9a-1 deleted the soft
+    # half-size / conservative-sizing lines that used to ride here, so it returns no gate at all)
     gate = wa._portfolio_risk_gate(
         TICKER_BETA_CRITICAL, afh.portfolio_ctx(_sctx(SECTOR_ELEVATED), _bf(PORTFOLIO_BETA_CEILING)))
-    assert gate is not None and gate["severity"] == "soft"
+    assert gate is None
 
 
 # ═════════════════ 3. boundaries (every value from constants.py) ═════════════
@@ -659,7 +660,7 @@ def test_portfolio_ctx_keys_equal_the_watchlists_gate_context_minus_soft_keys():
             found.append({k.value for k in node.value.keys
                           if isinstance(k, ast.Constant) and isinstance(k.value, str)})
     assert len(found) == 1, "expected exactly one `_wl_pctx = {...}` literal in app.py"
-    soft_only = {"active_high_risk_alerts", "grow_today_sectors", "grow_today_sector_tickers"}
+    soft_only = {"grow_today_sectors", "grow_today_sector_tickers"}   # A6 C9a-1: the alerts key is gone
     assert soft_only <= found[0]
     ours = set(afh.portfolio_ctx(_sctx(1.0), _bf(1.0)))
     assert ours == found[0] - soft_only

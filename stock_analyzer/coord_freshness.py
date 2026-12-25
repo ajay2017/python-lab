@@ -144,11 +144,10 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     },
     "_risk_high_alerts_cache": {
         "producer": "home", "tier": TIER_DECISION,
-        "why": "drives the SIDEBAR NAV BADGE (module scope, app.py ~2804, so every "
-               "page) AND 📋 Watchlist's active-risk-alert caution (~22736/22743). "
-               "The widest-reach cache here. MAPPED to the `wl` surface as of "
-               "2026-08-28, when Watchlist gained a banner; the nav badge half "
-               "still reaches no banner and never will, which is chrome, not a gap",
+        "why": "read by the SIDEBAR NAV BADGE only (module scope, app.py ~4607, so every "
+               "page), since A6 C9a-1 (2026-12-24) deleted 📋 Watchlist's "
+               "active-risk-alert caution. It maps to no surface (unmapped), which is "
+               "chrome, not a gap",
     },
     "_risk_advisor_recs_cache": {
         "producer": "home", "tier": TIER_DECISION,
@@ -165,7 +164,7 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     },
     "_grow_today_sectors_cache": {
         "producer": "home", "tier": TIER_GATE,
-        "why": "sector-overlap GATE input on 📋 Watchlist (app.py ~22736), which "
+        "why": "sector-overlap GATE input on 📋 Watchlist (withheld after a trade by `stale_withhold.watchlist_soft`, A6 C9a-1), which "
                "that page's own banner calls a gate on Ready-to-Enter. I first "
                "tiered this DECORATIVE as 'an adornment' — wrong, and the wrong "
                "direction: under this registry's own definition (can let through "
@@ -285,9 +284,9 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "Overview, 📈 Analysis, 📋 Watchlist and 📒 Trade Journal. The add "
                "verdicts on Analysis / Portfolio Overview already gate on the memo's "
                "epoch (they read 'unknown' when it is behind); the reads that go quiet "
-               "on a pre-trade memo are 📒 Trade Journal's Grow Today hold note on a "
-               "BUY confirm, 📋 Watchlist's sector-caution skip and overflow caption "
-               "(date-checked only), and 📡 Signals' 'Brief says sell' headline, which "
+               "on a pre-trade memo are 📋 Watchlist's sector-caution skip (book-checked by "
+               "stale_withhold.watchlist_soft since A6 C9a-1; date-checked only on an "
+               "offline Act Today read) and overflow caption (date-checked only), and 📡 Signals' 'Brief says sell' headline, which "
                "can name a pre-trade sell",
     },
     # The sidebar alert badges (module scope, every page). Written beside
@@ -647,7 +646,7 @@ SURFACE_KEYS: dict[str, tuple] = {
     "ec":    (),
     "me":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
               "_reduce_calls"),
-    "wl":    ("_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
+    "wl":    ("_grow_today_sectors_cache", "_port_risk_cache",
               "_new_position_budget_cache", "_home_synth_cache",
               # ClusterWeightUncapped C2b: the group read the Watchlist downgrades an Enter Now from
               "_group_cap_cache"),

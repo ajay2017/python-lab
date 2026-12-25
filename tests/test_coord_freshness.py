@@ -270,9 +270,11 @@ class TestSurfaceNarrowing:
         # _group_cap_cache added with ClusterWeightUncapped C2a: the Watchlist downgrades an
         # ENTER_NOW into a group at the cap (G-39, wired in C2b) from Home's group read.
         assert set(cf.keys_for_surface("wl")) == {
-            "_grow_today_sectors_cache", "_port_risk_cache", "_risk_high_alerts_cache",
+            "_grow_today_sectors_cache", "_port_risk_cache",
             "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache",
         }
+        # A6 C9a-1 (2026-12-24): `_risk_high_alerts_cache` left this surface with 📋 Watchlist's
+        # active-risk-alert caution; it stays registered for the sidebar nav badge (unmapped).
 
     def test_every_registered_surface_lists_only_real_registry_keys(self):
         for suffix, keys in cf.SURFACE_KEYS.items():
@@ -513,6 +515,8 @@ class TestSurfaceMapCoversTheWidenedRegistry:
         unmapped = set(cf.PORTFOLIO_DEPENDENT_KEYS) - mapped
         assert unmapped == {
             "_n_danger_cache", "_n_warning_cache", "_earnings_posture_alerts_cache",
+            # A6 C9a-1: only the sidebar nav badge reads it now (📋 Watchlist's caution is deleted)
+            "_risk_high_alerts_cache",
         }
 
 
@@ -682,10 +686,9 @@ class TestApplyStampsRefusesTheOfflineSentinel:
         nf = cf.not_fresh_keys(stamps, 1, cf.keys_for_surface("wl"))
         assert nf == {
             "_grow_today_sectors_cache": cf.ABSENT,
-            "_risk_high_alerts_cache": cf.ABSENT,
             "_port_risk_cache": cf.STALE,
             # never published in this scenario -> absent (silent), like the
-            # two failed producers above; mapped to `wl` by the daily budget.
+            # failed producer above (`_risk_high_alerts_cache` left this surface, A6 C9a-1); mapped to `wl` by the daily budget.
             "_new_position_budget_cache": cf.ABSENT,
             # R3 RegistryGaps: Home's memo is also mapped to `wl`, and this
             # scenario never published it either.

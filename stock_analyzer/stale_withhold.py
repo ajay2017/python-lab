@@ -40,6 +40,8 @@ C8b: 🎯 My Edge (`orphan_add`), the 🔗 Risk Analysis sector card (`risk_sect
 🧾 Summary Portfolio Thesis (`thesis_view`).
 Part 9 (C9b): 📒 Trade Journal BUY confirm (`journal_buy_note`): which holds on the name still
 stand after a trade (📋 Watchlist's held-today cache and Grow Today's per-ticker / whole-day holds).
+Part 10 (C9a): 📋 Watchlist's sector-overlap caution (`watchlist_soft`, `watchlist_soft_line`): whether
+Grow Today's sector set may still feed the card after a trade, and the line the card states when not.
 
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
@@ -1874,3 +1876,83 @@ def journal_buy_note(ticker, *, held_cache, held_cache_freshness, grow, brief_da
         return _jn(None)
     except Exception:
         return _jn(_JOURNAL_FALLBACK, withheld=True)
+
+
+# ═══════════════ Part 10 (C9a): 📋 Watchlist's sector-overlap caution ═══════════════
+_WL_SOFT_NOUN = "sector-overlap caution"
+_WL_SOFT_NONE = "No sector-overlap caution decision today: the check couldn't run."
+
+
+def _wl_sector_set(raw):
+    """`raw` (Grow Today's `_grow_today_sectors_cache`) as a set of sector names, or None when it
+    isn't a list / tuple / set / frozenset of strings (None = couldn't be read; a bare string is
+    never split into letters). Never raises."""
+    try:
+        if not isinstance(raw, (list, tuple, set, frozenset)):
+            return None
+        items = list(raw)
+        if all(isinstance(x, str) for x in items):
+            return set(items)
+        return None
+    except Exception:
+        return None
+
+
+def _wl_soft_out(grow_sectors, tickers, reason) -> dict:
+    if reason is None:
+        return {"grow_sectors": grow_sectors, "grow_sector_tickers": tickers, "withheld": False,
+                "reason": None, "line": None, "refresh": False}
+    if reason == "none":
+        line, refresh = _WL_SOFT_NONE, False
+    else:
+        line, refresh = text(reason, noun=_WL_SOFT_NOUN), True
+    return {"grow_sectors": set(), "grow_sector_tickers": None, "withheld": True,
+            "reason": reason, "line": line, "refresh": refresh}
+
+
+def watchlist_soft(read, *, grow_sectors, grow_freshness, grow_sector_tickers=None) -> dict:
+    """What 📋 Watchlist may hand the card builder as Grow Today's sector set (the sector-overlap
+    caution's input): {"grow_sectors" (set), "grow_sector_tickers", "withheld", "reason", "line",
+    "refresh"}. `read` is the verified Act Today read; `grow_sectors` the raw
+    `_grow_today_sectors_cache` (None = couldn't be read) and `grow_freshness` its
+    `coord_freshness.classify`. Reasons, in this order: a CHANGED book -> "changed"; an UNREAD
+    book -> "unread"; a STALE cache -> "changed" (each withheld with a "🔄 Refresh from Home."
+    line); sectors that can't be read -> "none" (the check couldn't run, no button); else the set
+    stands (a CURRENT book, or an OFFLINE / unknown one, follows the cache's own freshness alone).
+    A withheld read hands over an empty set and no ticker map. The caution is a SOFT line only:
+    withholding it never changes the card's action. Never raises: an exception reads "none"."""
+    try:
+        book = _known_book(read)
+        state = book.get("state") if book is not None else None
+        if state == CHANGED:
+            return _wl_soft_out(None, None, "changed")
+        if state == UNREAD:
+            return _wl_soft_out(None, None, "unread")
+        if grow_freshness == STALE:
+            return _wl_soft_out(None, None, "changed")
+        sectors = _wl_sector_set(grow_sectors)
+        if sectors is None:
+            return _wl_soft_out(None, None, "none")
+        return _wl_soft_out(sectors, grow_sector_tickers, None)
+    except Exception:
+        return _wl_soft_out(None, None, "none")
+
+
+def watchlist_soft_line(soft, action) -> str | None:
+    """The line a Watchlist card states under its caution block: `soft["line"]` on an ENTER_NOW
+    card whatever the reason; on an ENTRY_HELD card only when a refresh is offered (the book
+    changed or was unread: a hold that stands needs no extra sentence about a caution that
+    couldn't run); None for any other action or a read with no line. Never raises."""
+    try:
+        if not isinstance(soft, dict):
+            return None
+        line = soft.get("line")
+        if not isinstance(line, str) or not line:
+            return None
+        if action == "ENTER_NOW":
+            return line
+        if action == "ENTRY_HELD" and soft.get("refresh") is True:
+            return line
+        return None
+    except Exception:
+        return None

@@ -19,11 +19,8 @@ def _today_et() -> _date:
 
 from stock_analyzer.constants import (
     PORTFOLIO_BETA_CEILING,
-    PORTFOLIO_BETA_ELEVATED,
-    TICKER_BETA_HIGH,
     TICKER_BETA_CRITICAL,
     SECTOR_CEILING,
-    SECTOR_ELEVATED,
     SINGLE_NAME_CEILING,
     COMPOSITE_BUY,
     COMPOSITE_HOLD,
@@ -188,7 +185,6 @@ def _portfolio_risk_gate(ticker_beta, portfolio_ctx: dict | None,
 
     sector_wt    = _f(portfolio_ctx.get("sector_weight_pct"))
     port_beta    = portfolio_ctx.get("portfolio_beta")
-    high_alerts  = portfolio_ctx.get("active_high_risk_alerts") or []
     sector_name  = portfolio_ctx.get("sector_of_ticker") or "this sector"
     grow_sectors = portfolio_ctx.get("grow_today_sectors") or set()
 
@@ -324,52 +320,13 @@ def _portfolio_risk_gate(ticker_beta, portfolio_ctx: dict | None,
             }
 
     # ── Soft concerns: warn but keep ENTER_NOW ───────────────────────────────
+    # The three size hedges that stood here (a sector-band half-size line, a beta-pair
+    # conservative-sizing line and an active-HIGH-alert line) were deleted per owner
+    # Q6 2026-12-21 / A6 C9a-1 (U1 2026-12-24): the card's ENTER_NOW and its size are the decision, with no
+    # replacement text and no size multiplier. G-05 / G-06 / LEVERAGE_LIMIT_X and the
+    # drawdown tier stay hard above; the 25-35% sector band's size bound is group-cap
+    # C5c (lane A, before tripwire (i)).
     soft: list[str] = []
-    if sector_wt >= SECTOR_ELEVATED:
-        soft.append(
-            f"{sector_name} already at {sector_wt:.0f}% of portfolio — consider a half-size entry."
-        )
-    if (port_beta is not None and ticker_beta is not None
-            and port_beta > PORTFOLIO_BETA_ELEVATED and ticker_beta > TICKER_BETA_HIGH):
-        soft.append(
-            f"Portfolio beta {port_beta:.2f} + ticker β {ticker_beta:.2f} — use conservative sizing."
-        )
-    if high_alerts:
-        # Phrased as an adjustment, not a precondition (2026-08-28). This read
-        # "— resolve in Portfolio → Risk Advisor first.", which is a BLOCKING
-        # instruction, on a card this same function deliberately keeps at
-        # ENTER_NOW (see the docstring above) and whose action block says
-        # "Open the position". The user was handed two opposing imperatives on
-        # one card and no way to tell which governed. Its three siblings here
-        # all state the condition and then offer a way to PROCEED — a half-size
-        # entry, conservative sizing, pick-one-or-wait — and this was the lone
-        # outlier. The alert itself is about the BOOK, not this ticker, so
-        # "resolve it first" could also stall every new entry for as long as any
-        # HIGH alert stands. Making the gate genuinely blocking is a separate
-        # investment-policy decision (it would suppress all watchlist entries
-        # while portfolio beta is flagged) and is NOT what this changes.
-        #
-        # Opus review confirmed soft is CORRECT, not merely deferred, for two
-        # reasons worth keeping: `high_alerts` is heterogeneous (beta, Sharpe,
-        # volatility, drawdown, tail ratio, sector — several of them TRAILING
-        # book statistics), and it is not ticker-aware, so a HIGH "Technology
-        # hard cap breach" would block an Energy candidate that DILUTES the
-        # breach. The conditions that do warrant a hard block are already
-        # hard-blocked above, ticker-aware. Matches F-104 in requirements.md.
-        #
-        # "sizing down", not "a half-size entry": the sector concern above
-        # already says half-size and the two commonly co-occur (a HIGH
-        # concentration alert usually rides with an elevated sector weight),
-        # so identical wording read as two independent halvings.
-        # "🔗 Risk Analysis → Action Plan" because there is NO page named
-        # "Risk Advisor" — verified against the nav. The old pointer named a
-        # destination that does not exist under that name.
-        soft.append(
-            f"Active HIGH risk alert{'s' if len(high_alerts) > 1 else ''} "
-            f"({', '.join(high_alerts[:2])}) — this adds to a book already "
-            "flagged for risk; consider sizing down, or clear it in "
-            "🔗 Risk Analysis → Action Plan before opening."
-        )
     # Same-sector overlap with Grow Today: following both stacks sector
     # exposure. Checks the RAW sector_of_ticker (never the "this sector"
     # display fallback used elsewhere in this function) and explicitly
@@ -470,11 +427,11 @@ def _build_watchlist_recommendation(
     portfolio_ctx (optional): {
         "sector_of_ticker": str, "sector_weight_pct": float,
         "portfolio_beta": float | None,
-        "active_high_risk_alerts": list[str],   # titles of HIGH risk recs
     }
     When supplied, ENTER_NOW is gated against portfolio-level risk state so the
     advisor never blindly says "enter" while a hard concentration or beta limit
-    is breached.
+    is breached. The soft concerns that remain are the Grow Today sector overlap
+    and the provider-label lines.
 
     spy_df (optional): benchmark history threaded into
         exit_advisor.candidate_deterioration_flag() for the warn-only

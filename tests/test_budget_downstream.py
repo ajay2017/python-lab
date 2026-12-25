@@ -517,7 +517,8 @@ def test_watchlist_sizes_every_enter_now_ask_before_any_card_renders():
 
 def test_watchlist_passes_the_same_ticker_map_to_the_advisor():
     seg = _segment(_app_src(), 'elif page == "📋 Watchlist":', "# PAGE — THESIS")
-    assert '"grow_today_sector_tickers": _wl_gt_sector_tickers' in seg
+    assert '"grow_today_sector_tickers": _wl_soft["grow_sector_tickers"]' in seg   # A6 C9a-1: via the withhold read
+    assert "grow_sector_tickers=_wl_gt_sector_tickers" in seg
     assert "_budget_view.grow_sector_tickers(" in seg
 
 
