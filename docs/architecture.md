@@ -156,6 +156,7 @@ python-lab/
     ├── regime_stress.py            Regime-Aware Adversarial Stress Testing Phase 1 (F-200): build_regime_scenario_inputs + generate_regime_scenario — composes structural_scanner.blast_radius() + macro_calendar's FRED regime detector + cross_asset's USD signal into 1 Haiku call/day naming the compound scenario most likely to hurt this portfolio; regime_scenario_cache table; zero new quant modeling; awareness-only, never gates
     ├── portfolio_intelligence.py    🧩 Portfolio Intelligence page panels (correlation clustering, risk-budget, factor tilt, regime fit); awareness-only lenses on multi-source data
     ├── portfolio_health.py         Portfolio Construction Health Score (5 sub-scores: concentration/balance/diversification/factor/signal → grade A–F)
+    ├── health_decisions.py         F-384: 🏆 Health's improvement lines relay the app's decisions (beta, correlation, score sales, sector spread 'no rule'); withheld on a changed book
     ├── concentration.py            Concentration & sizing discipline: single-name ceiling enforcement + high-beta cluster awareness (pure logic)
     ├── cross_asset.py              Cross-Asset Pulse — 7-signal macro stress (credit/VIX-term/dollar/copper/3m10y/WTI-ROC/10Y-yield-move → 0–7 stress score; awareness-only, Risk tab + Brief one-liner; F-09c)
     ├── watchlist_advisor.py        Watchlist analysis with ENTER_NOW portfolio-risk gate
@@ -3219,7 +3220,13 @@ Returns `{overall, grade, grade_label, sub_scores, improvements, n_available, di
 **`compute_portfolio_dynamics(port_df, trades_df)`**  
 Returns per-position tenure, return efficiency, cohort aggregates, engine alignment counts, and vitality %. Reads first BUY date per ticker from `trades_df` to compute months held; annualised return = `P&L% × (12 / months_held)` (clamped to ≥ 0.5 months). Verdict tiers derived from `COMPOSITE_BUY` / `COMPOSITE_HOLD` / `COMPOSITE_SELL`. Zero API calls.
 
-**Session state consumed (read-only):** `_port_df_enriched`, `_div_score_cache`, `_avg_corr_cache`, `_highbeta_share`, `_fragility_cache`, `_port_risk_cache`, `trades_df`.
+**`compute_health_score(..., decision_lines=None)` (F-384, 2026-12-25).** The concentration line stays `sector_no_trim.health_line`; the four other improvement lines come from `decision_lines[key]` (built by `health_decisions.build`), else `health_decisions.offline_line(key)`; each improvement carries `refresh`. `below_buy_lists(port_df)` holds the one `Score >= COMPOSITE_BUY` comparison shared by the Signal Integrity sub-score and its line. Grade and sub-scores are unchanged by `decision_lines`.
+
+**Session state consumed (read-only):** `_port_df_enriched`, `_div_score_cache`, `_avg_corr_cache`, `_highbeta_share`, `_fragility_cache`, `_port_risk_cache`, `trades_df`; for the F-384 decision lines (through `health_decisions.build`, read with `get_or_offline`): `_risk_advisor_recs_cache` (raw), `_group_cap_cache`, `_corr_add_blocks_cache`, `_new_position_budget_cache`, and 🏠 Act Today's verified read (`_verified_act_today_read`).
+
+### `stock_analyzer/health_decisions.py` (F-384)
+
+Pure gate module for 🏆 Health's improvement lines: `beta_line`, `correlation_line`, `score_line`, `spread_line`, `offline_line`, `concentration_withheld`, `build(*, recs, beta_decision, group_read, add_view, budget, today, read, port_df)` → `{dimension: {"text", "refresh"}}` (plus `"concentration"` only when withheld). Relays, never decides: beta from `tuneup_decision` / `risk_card_decision`, correlation from `cluster_watch` (group line + add pauses incl. the left-out list), score sales per name from `held_sell_relay.decide` with the exit / trim split from `act_sell_cover`, the sector trim plan from `sector_cap_cover.plan_rows`; a changed / unread book withholds every line that reads Home's frame (`stale_withhold.text`, refresh True). Thresholds only from constants (`COMPOSITE_BUY`, `COMPOSITE_HOLD`); never raises.
 
 ### `stock_analyzer/portfolio_intelligence.py`
 
