@@ -814,6 +814,8 @@ before tuning. See §6.29 (`judgment_opinions` table) and
 
 Features publish to `st.session_state` when they own a piece of decision state; downstream features read it. When the producer fails, the consumer treats the absence as an "offline" state — not as "no constraint."
 
+**After a trade (A6, F-372, 2026-12-25).** A cache stamped at an older `_coord_epoch` still describes the book from before the trade. Decision consumers no longer read such a cache under a disclaimer: they go through `stale_withhold` (`book_state` over 🏠 Home's memo `book_sig` / date / epoch, `filtered_brief` / `PartialRead` for the calls that still stand, `banner` for the page-top line and the one 🔄 Refresh from Home button). `coord_freshness.decide_stale_banner` is the caption tier only (non-Home producers and figure pages). The memo carries `book_sig` (`home_currency.holdings_signature`); `_sw_return_to` / `_sw_refresh_run` are navigation flags, not caches.
+
 | Cache key | Producer | Consumers | Purpose |
 |---|---|---|---|
 | `_snapshot_stamp` / `_snapshot_expired_from` | 🏠 Home branch entry; `_refresh_portfolio_cache_after_trade` (`home_currency.republish_stamp`: keeps an existing stamp) | Module-top expiry (`home_currency.plan_expiry`, before the sidebar); `_render_portfolio_not_loaded` (`not_loaded_reason`) | R3 C3 / F-260g: on an ET date change or the 09:30 open, every Home-produced cache (`home_currency.expiry_keys()`) is popped so other pages fall to "Open 🏠 Home" with a dated reason; detail in docs/coordination-caches.md |
