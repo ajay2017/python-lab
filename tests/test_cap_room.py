@@ -881,7 +881,8 @@ def test_the_plan_relay_carries_the_room_from_the_watchlist_to_analysis(monkeypa
     real = db.allocate
     monkeypatch.setattr(
         db, "allocate",
-        lambda *a, **k: real(*a, rooms={"frame": frame, "meta": meta, "extra_committed": None}, **k))
+        lambda *a, **k: real(*a, **{**k, "rooms": {"frame": frame, "meta": meta,
+                                                   "extra_committed": None}}))
 
     def plan(asks, **kw):
         return bv.plan_downstream(_INPUTS, pd.DataFrame(columns=_COLS), {}, cache, _TODAY, _NOW,

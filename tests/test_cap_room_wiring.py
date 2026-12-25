@@ -130,9 +130,19 @@ def _is_run_budget(call):
         isinstance(f, ast.Attribute) and f.attr == "run_daily_budget")
 
 
-# The ONE production allocate call without `rooms=`: C5c wires `_plan` (Analysis / Research / the
-# Watchlist page) and deletes this allowlist entry.
+# The ONE production allocate call whose `rooms=` can still be NOT_WIRED: `_plan` (Analysis / Research /
+# the Watchlist page) passes `rooms=rooms`, which is `cap_room.NOT_WIRED` until its caller passes
+# `port_df` (C5c-1 built the pure core; C5c-2 wires the app callers and empties this allowlist).
 _ROOMS_ALLOWLIST = {("budget_view.py", "_plan")}
+
+
+def _plan_rooms_args():
+    """The `rooms=` expression of `_plan`'s allocate call(s), unparsed."""
+    out = []
+    for call, fn in _calls(parse_file_cached(ROOT / "stock_analyzer" / "budget_view.py")):
+        if fn == "_plan" and _is_allocate(call):
+            out += [ast.unparse(k.value) for k in call.keywords if k.arg == "rooms"]
+    return out
 
 
 def test_17_every_production_allocate_passes_rooms_except_the_allowlisted_plan():
@@ -140,8 +150,11 @@ def test_17_every_production_allocate_passes_rooms_except_the_allowlisted_plan()
     assert {(f, fn) for f, fn, _k in calls} >= {
         ("budget_view.py", "postpass"), ("budget_view.py", "_plan"),
         ("headless_alert_engine.py", "_run_daily_budget")}
-    without = {(f, fn) for f, fn, kw in calls if "rooms" not in kw}
-    assert without == _ROOMS_ALLOWLIST, without
+    # every call passes `rooms=` (C5c-1); the allowlisted one passes the variable `rooms`, which
+    # defaults to NOT_WIRED, and nothing else may
+    assert {(f, fn) for f, fn, kw in calls if "rooms" not in kw} == set()
+    assert _plan_rooms_args() == ["rooms"]
+    assert _ROOMS_ALLOWLIST == {("budget_view.py", "_plan")}
     # the cron's two passes both pass it
     assert sum(1 for f, fn, kw in calls if fn == "_run_daily_budget" and "rooms" in kw) == 2
 

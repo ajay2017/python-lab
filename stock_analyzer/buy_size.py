@@ -18,9 +18,11 @@ Every threshold lives in constants.py (imported here) or in the modules called. 
 from __future__ import annotations
 
 from stock_analyzer import budget_view as _budget_view
+from stock_analyzer import cap_room as _cap_room
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import risk as _risk
 from stock_analyzer import sizing_path as _sizing_path
+from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import (
     NET_CAPITAL_POSITION_CAP_PCT,
     RISK_PCT_PER_TRADE,
@@ -88,6 +90,16 @@ def ask_for(ticker, result, decision, *, held_set, portfolio_value, net_capital,
     out["ps"] = ps
     out["ask"] = {"ticker": ticker, "composite": result.get("total"),
                   "price": price, "ps": ps}
+    # ClusterWeightUncapped C5c: the stamps the post-trade sector / group rooms read
+    # (`cap_room.meta_of`), each only when its source is present (an unstamped ask reads as
+    # UNKNOWN downstream and is withheld, never sized past a cap).
+    sctx = decision.get("sctx")
+    if isinstance(sctx, dict):
+        out["ask"]["sector"] = sctx.get("sector") if sctx.get("classified") else None
+    if result.get("asset_type") == ASSET_TYPE_ETF:
+        out["ask"]["sector_exempt"] = True
+    if "group_room" in decision:
+        out["ask"]["group_room"] = decision["group_room"]
     return out
 
 
@@ -154,7 +166,8 @@ def research_gate(size, ticker) -> "dict | None":
     "portfolio_value", "net_capital"}``: Research's own sizing, the one 📈 Analysis runs. In
     order: no size / ask -> grey "couldn't be checked"; the F-255 size is under one share ->
     by cause (ceiling / net-capital cap: amber, with the Analysis caption's text as the body;
-    no portfolio value / bad stop: grey); no plan, an unknown plan or row -> grey; the plan's row
+    no portfolio value / bad stop: grey); a row whose sector or group couldn't be read
+    (`room_unread`, C5c) -> grey, naming which; no plan, an unknown plan or row -> grey; the plan's row
     sized (>= 1 share, a mirror included) -> None; otherwise amber "Not a buy today" with the
     reason ("today's room left is less than one share of T" when 0 < left < the ask's price,
     else the Grow Today card's own short reason, ``budget_view.unsized_reason``). Never raises:
@@ -171,6 +184,14 @@ def research_gate(size, ticker) -> "dict | None":
             return _unchecked()
         results = get_or_offline(plan, "results")
         row = results.get(t) if isinstance(results, dict) else None
+        # ClusterWeightUncapped C5c: a plan that ran but could not read this name's sector or group
+        # says so (no "Buy today" on a size past a cap it couldn't measure), before the generic view.
+        if (isinstance(row, dict) and row.get("room_unread") in (_cap_room.KIND_GROUP,
+                                                                 _cap_room.KIND_SECTOR)
+                and plan.get("state") != "unknown"):
+            return _view("No decision", "grey",
+                         "No decision — " + _cap_room.unknown_reason(row["room_unread"]),
+                         _budget_view.room_unread_clear_line(row["room_unread"]))
         if (plan.get("state") == "unknown" or not isinstance(row, dict)
                 or row.get("status") == _daily_budget.BUDGET_UNKNOWN):
             reason = plan.get("reason")

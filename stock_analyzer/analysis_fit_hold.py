@@ -256,7 +256,8 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
     hold stands untouched, the group step never runs behind it) and a read is wired
     (`group_read` not None). `candidate` is the ticker's held_data-shaped bundle (its close
     frame decides which holdings it moves with; a longer history than the page's gives more
-    daily returns). A CLEAR decision changes nothing. Otherwise a copy with `offer_size` False
+    daily returns). A CLEAR decision comes back as a copy that only gains `group_room` (the
+    `group_cap.room_stamp` the post-trade room reads). Otherwise a copy with `offer_size` False
     and a hold shaped like the fit holds ({"check", "reason", "clears_when", "gate_value"}):
     `check` is "group" (a firm hold, gate_value = the group's weight) or "group_unmeasured" /
     "group_unread" (no decision); `reason` is the decision's text without its lead, so the
@@ -268,7 +269,16 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
     try:
         d = group_cap_surfaces.decide_for(group_read, ticker, candidate)
         if d["decision"] == group_cap.CLEAR:
-            return decision
+            # ClusterWeightUncapped C5c: a CLEAR decision carries the group stamp the post-trade room
+            # reads (`cap_room.meta_of`); nothing else about it changes. A copy, never the input.
+            cleared = dict(decision)
+            for _k in ("holds", "unchecked", "passed"):
+                v = cleared.get(_k)
+                if isinstance(v, list):
+                    cleared[_k] = list(v)
+            cleared["group_room"] = group_cap.room_stamp(
+                d, group_read.get("as_of") if isinstance(group_read, dict) else None)
+            return cleared
         hold_ = {"check": d["check"], "reason": _no_stop(group_cap_surfaces.clause(d)),
                  "clears_when": _plain(d["clears_when"]), "gate_value": d.get("lo")}
     except Exception:

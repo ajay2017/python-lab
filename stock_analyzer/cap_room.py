@@ -391,7 +391,9 @@ class Ledger:
     candidate itself), merged transitively: used = the held market value of every member + the dollars
     charged to the merged bucket. Charged = today's emailed-not-logged allocations (`live_allocs`),
     the caller's `extra_committed` ({ticker: dollars}, the cron's pass-2 carry), and every size
-    `spend` records. A buy LOGGED today is already in the frame's market value: its group is merged
+    `spend` records. A live row flagged `pseudo` True (`budget_view._plan`'s Grow Today / Watchlist
+    sizes, which were never emailed) is charged the same but never named in a bucket's `holders`
+    (the "Emailed, not logged yet" note). A buy LOGGED today is already in the frame's market value: its group is merged
     (so the whole group is one bucket) and no dollars are charged. `meta` = {ticker: meta dict} for
     every name this run decided; a name it lacks reads its allocation row's stamp, then
     `orphan_meta`. An UNKNOWN sector / group on an emailed allocation is charged to EVERY bucket of
@@ -453,7 +455,10 @@ class Ledger:
         for k, row in (live_allocs or {}).items():
             t = _norm(k)
             if t and isinstance(row, dict):
-                self._seed(t, row.get("dollars"), row.get("shares"))
+                # a `pseudo` row (`budget_view._plan`'s Grow Today / Watchlist sizes, not emailed) is
+                # charged its dollars like any other but never named as an emailed holder
+                self._seed(t, row.get("dollars"), row.get("shares"),
+                           holder=row.get("pseudo") is not True)
         for k, usd in (extra_committed or {}).items():
             t = _norm(k)
             if t:
@@ -509,7 +514,7 @@ class Ledger:
             self._bucket[t] = keep
         return keep
 
-    def _seed(self, t, dollars, shares) -> None:
+    def _seed(self, t, dollars, shares, holder=True) -> None:
         d = _num(dollars)
         if d is None or d <= 0:
             return
@@ -518,17 +523,21 @@ class Ledger:
         sec, grp = m["sector"], m["group"]
         if sec is UNKNOWN:
             self._unk_sec += d
-            self._unk_sec_hold.append(h)
+            if holder:
+                self._unk_sec_hold.append(h)
         elif sec is not None:
             self._sec_comm[sec] = self._sec_comm.get(sec, 0.0) + d
-            self._sec_hold.setdefault(sec, []).append(h)
+            if holder:
+                self._sec_hold.setdefault(sec, []).append(h)
         if grp is UNKNOWN:
             self._unk_grp += d
-            self._unk_grp_hold.append(h)
+            if holder:
+                self._unk_grp_hold.append(h)
         else:
             bid = self._merge(self._joined(grp, t) if isinstance(grp, frozenset) else {t})
             self._buckets[bid]["committed"] += d
-            self._buckets[bid]["holders"].append(h)
+            if holder:
+                self._buckets[bid]["holders"].append(h)
 
     # -- the rooms
     def _closure(self, t, g):

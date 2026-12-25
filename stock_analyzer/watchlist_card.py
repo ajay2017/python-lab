@@ -70,10 +70,10 @@ def build_card(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, n
         classified=sector_ctx["classified"], news_items=news_items, grow_lane=grow_lane)
     card = build_watchlist_recommendation(
         ticker, bundle, portfolio_ctx=pctx, entry_ctx=entry_ctx, group_read=group_read)
-    return _stamp_room(card, ticker, bundle, sector_ctx, group_read)
+    return stamp_room(card, ticker, bundle, sector_ctx, group_read)
 
 
-def _stamp_room(card, ticker, bundle, sector_ctx, group_read):
+def stamp_room(card, ticker, bundle, sector_ctx, group_read):
     """ClusterWeightUncapped C5b: an ENTER_NOW card carries what the post-trade sector / group room
     needs (`cap_room.meta_of`): `sector` (the gate's own resolved sector, None when unclassified),
     `sector_exempt` True for an ETF (its entry carries no `asset_type`), and `group_room` (the

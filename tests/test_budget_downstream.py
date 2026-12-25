@@ -1000,9 +1000,11 @@ def test_r3_analysis_reruns_with_its_own_inputs_not_stored_results():
     seg = src[src.index("def _plan("):src.index("def grow_sector_tickers")]
     rerun = seg[seg.index("wl_res = _plan("):seg.index("if wl_res[\"state\"]")]
     # the re-run is fed THIS call's inputs, in the Watchlist's own call shape
+    # (C5c-1: the asks are normalised once above as `wl_asks_n`, and the frame is forwarded)
     for needle in ("inputs, trades_df, allocs, cache, today, now",
-                   '_norm_asks(wl_cache["asks"])', "False)"):
+                   "wl_asks_n, False", "port_df=port_df"):
         assert needle in rerun, needle
+    assert 'wl_asks_n = _norm_asks(wl_cache["asks"]) if wl_known else {}' in seg
     assert 'wl_cache["results"]' not in src
 
 

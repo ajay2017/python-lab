@@ -328,7 +328,10 @@ def test_apply_group_is_a_no_op_unless_a_size_is_on_offer_and_a_read_is_wired():
     on = _offering()
     assert afh.apply_group(on, ticker="XYZ", candidate=cand, group_read=None) == on
     clear = afh.apply_group(on, ticker="XYZ", candidate={"df": _free_df()}, group_read=r)
-    assert clear == on and clear["offer_size"] is True
+    # C5c-1: a CLEAR decision only gains the group stamp the post-trade room reads
+    assert clear is not on and clear["offer_size"] is True
+    assert "group_room" not in on and set(clear) - set(on) == {"group_room"}
+    assert {k: v for k, v in clear.items() if k != "group_room"} == on
     for bad in (None, "x", 3):
         assert afh.apply_group(bad, ticker="XYZ", candidate=cand, group_read=r) == bad
 

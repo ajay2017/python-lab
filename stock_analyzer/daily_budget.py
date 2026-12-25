@@ -101,7 +101,8 @@ CUT_BY_LEVERAGE = "leverage"
 # The post-trade sector / group rooms (ClusterWeightUncapped C5a, `cap_room`): `cut_by` "group" /
 # "sector" marks a budget_partial the room cut; `exhausted_by` "group_room" / "sector_room" = the room
 # buys under one share, "group_floor" / "sector_floor" = a sliver under BUDGET_PARTIAL_MIN_FRACTION of its
-# F-255 size (spends nothing). Live since C5b (the callers pass `rooms=`; `_plan` stays NOT_WIRED until C5c).
+# F-255 size (spends nothing). Live since C5b (the callers pass `rooms=`). `budget_view._plan` passes `rooms=`
+# too (C5c-1): NOT_WIRED unless its caller passes `port_df`, which no app.py caller does yet (C5c-2 wires them).
 CUT_BY_GROUP = "group"
 CUT_BY_SECTOR = "sector"
 EXHAUSTED_BY_GROUP = "group_room"

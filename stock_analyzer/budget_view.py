@@ -659,6 +659,20 @@ GROW_TODAY_UNSIZED_PREFIX = "In Grow Today today. "
 GROW_TODAY_MIRROR_NOTE = "Same size as today's Grow Today card — see 🏠 Home"
 HOME_NOT_LOADED_WHY = "today's Grow Today list isn't loaded — open 🏠 Home first"
 GROW_OFFLINE_WHY = "today's Grow Today list couldn't be built"
+# ClusterWeightUncapped C5c: the holdings frame the post-trade sector / group rooms are measured on
+# couldn't be read (or, on 📈 Analysis / 🏠 Research, is stale): every size is withheld.
+ROOMS_FRAME_WHY = ("the sector and group caps can't be measured until 🏠 Home rebuilds your "
+                   "holdings")
+# The stamps an ask carries for the rooms (`buy_size.ask_for`, `watchlist_asks`, `wl_plan_cache`).
+_ROOM_STAMP_KEYS = ("sector", "sector_exempt", "group_room")
+
+
+def _copy_room_stamps(src, dst) -> None:
+    """Copy the room stamps `src` carries onto `dst` (only the ones present; `group_room` is copied)."""
+    for k in _ROOM_STAMP_KEYS:
+        if k in src:
+            v = src[k]
+            dst[k] = dict(v) if k == "group_room" and isinstance(v, dict) else v
 WL_MIRROR_NOTE = "Same size as on 📋 Watchlist"
 WL_MISSING_NOTE = ("Doesn't yet count 📋 Watchlist's Ready-to-Enter names — open "
                    "📋 Watchlist to include them.")
@@ -813,6 +827,54 @@ def _unknown_note(why):
     return hold_reasons.budget_note(hold_reasons.BUDGET_UNKNOWN, {"why": why})
 
 
+# AnalysisPlanGapsShowSize (b): a plan with no row for an asked ticker sizes nothing (never the
+# raw F-255 size); 📈 Analysis states this note beside the withheld size.
+MISSING_ROW_NOTE = _unknown_note("no budget result for this ticker")
+
+
+# The columns of a Home `bucket_of` row a Grow Today pseudo-allocation carries (`cap_room.row_stamp`).
+_BUCKET_KEYS = ("sector", "sector_exempt", "group_set")
+
+
+def _room_unread_kind(rooms, cand, entry, result):
+    """"sector" / "group" when `allocate` withheld this candidate's size ONLY because that side of
+    its rooms couldn't be read, else None. Read off the entry's own reason (the sector first, the
+    order `allocate` checks them), so a released, reserved or no-price entry is never overridden."""
+    if (rooms is cap_room.NOT_WIRED or not isinstance(entry, dict)
+            or entry.get("status") != daily_budget.BUDGET_UNKNOWN
+            or result.get("status") != daily_budget.BUDGET_UNKNOWN or not cap_room.usable(rooms)):
+        return None
+    meta = rooms["meta"].get(str(cand.get("ticker") or "").upper())
+    if not isinstance(meta, dict):
+        return None
+    for key, kind in (("sector", cap_room.KIND_SECTOR), ("group", cap_room.KIND_GROUP)):
+        if meta.get(key) is cap_room.UNKNOWN and entry.get("reason") == cap_room.unknown_reason(kind):
+            return kind
+    return None
+
+
+# What clears a size withheld because its sector / group couldn't be read (the clearing action
+# differs by kind). The ONE place the clauses live: `room_unread_note` and `buy_size.research_gate`
+# both read it, so the two can't drift.
+ROOM_UNREAD_CLEARS = {
+    cap_room.KIND_GROUP: "it clears when 🏠 Home's group check reads it",
+    cap_room.KIND_SECTOR: "set its sector in the app to clear it",
+}
+
+
+def room_unread_note(kind) -> str:
+    """The note of a size withheld because the ask's `kind` ("sector" / "group") couldn't be read
+    for its cap (ClusterWeightUncapped C5c): the reason text comes from `cap_room`, the clearing
+    clause from `ROOM_UNREAD_CLEARS`."""
+    return f"No decision on a size: {cap_room.unknown_reason(kind)} — {ROOM_UNREAD_CLEARS[kind]}."
+
+
+def room_unread_clear_line(kind) -> str:
+    """The same clearing clause as a sentence of its own (the Research view's body)."""
+    clause = ROOM_UNREAD_CLEARS[kind]
+    return clause[0].upper() + clause[1:] + "."
+
+
 def _from_entry(ps, entry, called):
     """Result for one non-Grow-Today ask from its `allocate` per_ticker entry."""
     entry = entry if isinstance(entry, dict) else {}
@@ -942,9 +1004,11 @@ def wl_plan_cache(asks, today, epoch) -> "dict | None":
         if not tk:
             continue
         ps = a.get("ps")
-        out.append({"ticker": tk, "composite": a.get("composite"),
-                    "price": a.get("price"),
-                    "ps": dict(ps) if isinstance(ps, dict) else None})
+        entry = {"ticker": tk, "composite": a.get("composite"),
+                 "price": a.get("price"),
+                 "ps": dict(ps) if isinstance(ps, dict) else None}
+        _copy_room_stamps(a, entry)
+        out.append(entry)
     return {"day": _iso(today), "epoch": epoch, "asks": out}
 
 
@@ -999,7 +1063,7 @@ def _is_sized_ps(ps):
 
 def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
                     mirror_gt=False, independent=False, need_wl=False,
-                    wl_cache=None, epoch=None) -> dict:
+                    wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED) -> dict:
     """Size Watchlist / Analysis asks from what is LEFT of today's budget.
 
     Order (plan decision 4): emailed allocations (locked) -> Grow Today picks +
@@ -1022,18 +1086,24 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
     part of the order: its sized/partial dollars are charged after Grow Today's,
     and a ticker it sized MIRRORS the Watchlist's count. When `wl_cache` is not
     today's / this epoch's, each size carries `caveat` (WL_MISSING_NOTE), or is
-    withheld when ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST is True."""
+    withheld when ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST is True.
+
+    `port_df` (ClusterWeightUncapped C5c): `cap_room.NOT_WIRED` (the default) sizes without the
+    post-trade sector / group rooms, exactly as before; otherwise the holdings frame the rooms are
+    measured on (None / an unreadable frame withholds every size that would need a room: a plan
+    whose asks are sized says `ROOMS_FRAME_WHY`). Each ask carries its own `sector` /
+    `sector_exempt` / `group_room` stamps; Home's `bucket_of` stamps Grow Today's sizes."""
     asks_n = _norm_asks(asks)
     if independent:
         results = {}
         for a in asks_n.values():
             sub = plan_downstream(inputs, trades_df, allocs, cache, today, now,
                                   [a], mirror_gt=mirror_gt, need_wl=need_wl,
-                                  wl_cache=wl_cache, epoch=epoch)
+                                  wl_cache=wl_cache, epoch=epoch, port_df=port_df)
             results.update(sub["results"])
         base = plan_downstream(inputs, trades_df, allocs, cache, today, now, [],
                                mirror_gt=mirror_gt, need_wl=need_wl,
-                               wl_cache=wl_cache, epoch=epoch)
+                               wl_cache=wl_cache, epoch=epoch, port_df=port_df)
         base["results"] = results
         if isinstance(base.get("summary"), dict):
             # the base run had no asks; `limited` is about THESE asks' results
@@ -1044,7 +1114,7 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
         return base
     try:
         return _plan(inputs, trades_df, allocs, cache, today, now, asks_n,
-                     mirror_gt, need_wl, wl_cache, epoch)
+                     mirror_gt, need_wl, wl_cache, epoch, port_df=port_df)
     except Exception:
         res = {}
         for tk, a in asks_n.items():
@@ -1056,7 +1126,7 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
 
 
 def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
-          need_wl=False, wl_cache=None, epoch=None):
+          need_wl=False, wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED):
     bi = inputs if isinstance(inputs, dict) else {}
     logged = daily_budget.buys_on_et_day(trades_df, today)
     basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
@@ -1067,13 +1137,14 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
     called_gt = bool(known and cache.get("state") == "called")
     wl_known = bool(need_wl and wl_plan_known(wl_cache, today, epoch))
     per_wl: dict = {}
+    wl_asks_n = _norm_asks(wl_cache["asks"]) if wl_known else {}
     if wl_known:
         # Decision-4 order: re-run the Watchlist's own plan, with the SAME call
         # shape the Watchlist page uses (joint, not mirrored), against THIS
         # call's basis / trades / allocations / Home cache -- never a stored
         # result. Its sized/partial dollars are charged below, ahead of Analysis.
         wl_res = _plan(inputs, trades_df, allocs, cache, today, now,
-                       _norm_asks(wl_cache["asks"]), False)
+                       wl_asks_n, False, port_df=port_df)
         if wl_res["state"] != "unknown":
             for wtk, r in wl_res["results"].items():
                 wps = r.get("ps")
@@ -1138,9 +1209,13 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
               and not (tk in real_alloc and tk not in logged_keys)):
             results[tk] = _wl_result(ps, per_wl[tk], called_gt)
         else:
-            cands.append({"ticker": tk, "composite": a.get("composite"),
-                          "momentum": None, "is_etf": False,
-                          "price": a.get("price"), "sizing": ps})
+            cand = {"ticker": tk, "composite": a.get("composite"),
+                    "momentum": None, "is_etf": False,
+                    "price": a.get("price"), "sizing": ps}
+            # ClusterWeightUncapped C5c: the ask's own stamps, for the post-trade rooms (`is_etf`
+            # stays False: the sort order is unchanged; an ETF rides `sector_exempt`).
+            _copy_room_stamps(a, cand)
+            cands.append(cand)
 
     # Without today's Grow Today list the leftover is unknowable (its picks may
     # already have used the room). Only a checkable, un-called basis reaches
@@ -1155,10 +1230,35 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
         return {"state": "unknown", "reason": why, "summary": None,
                 "results": results}
 
+    # ClusterWeightUncapped C5c: the post-trade sector / group rooms. `cap_room.NOT_WIRED` (the
+    # `port_df` default) = no rooms, byte-identical to before. A wired call whose holdings frame
+    # can't be read withholds every size that needs a room (a checkable, un-called basis only:
+    # an unknown / called basis keeps its own, more fundamental reason).
+    rooms = cap_room.NOT_WIRED
+    frame = None
+    if port_df is not cap_room.NOT_WIRED:
+        frame = cap_room.frame_of(port_df)
+        if frame.get("state") != "ok":
+            frame = None
+            if basis["state"] == "ok" and cands:
+                for c in cands:
+                    results[c["ticker"]] = _ps_result(
+                        daily_budget.BUDGET_UNKNOWN, None, _unknown_note(ROOMS_FRAME_WHY))
+                return {"state": "unknown", "reason": ROOMS_FRAME_WHY, "summary": None,
+                        "results": results}
+        else:
+            rooms = cap_room.build_rooms(frame, cands)
+    # Home's `bucket_of` ({TICKER: row_stamp}) stamps Grow Today's own sizes with their buckets.
+    bucket_raw = cache.get("bucket_of") if known else None
+    bucket = ({str(k).upper(): v for k, v in bucket_raw.items() if isinstance(v, dict)}
+              if isinstance(bucket_raw, dict) else {})
+
     # Grow Today's own non-locked sizes consume room ahead of these asks. They
     # enter `allocate` as pseudo-allocations (locked), unless a logged buy or a
     # real emailed allocation already accounts for the ticker (a logged buy
-    # replaces its allocation; never double-counted).
+    # replaces its allocation; never double-counted). A `pseudo` row is charged to its
+    # buckets (Home's `bucket_of` stamp; none = the Ledger's worst-case orphan rule) but is
+    # never named as an emailed holder.
     allocs_aug = None
     pseudo_total = 0.0
     if allocs is not None:
@@ -1170,7 +1270,10 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     and tk not in have and tk not in done):
                 usd, sh = _num(e.get("dollars")), _num(e.get("shares"))
                 if usd and usd > 0 and sh and sh >= 1:
-                    allocs_aug[tk] = {"shares": sh, "dollars": usd}
+                    row = bucket.get(tk)
+                    row = row if isinstance(row, dict) else {}
+                    allocs_aug[tk] = {"shares": sh, "dollars": usd, "pseudo": True,
+                                      **{k: row[k] for k in _BUCKET_KEYS if k in row}}
                     pseudo_total += usd
         # The Watchlist's own sized/partial dollars come next in the order
         # (Analysis only): charged like Grow Today's, never double-counted.
@@ -1180,13 +1283,21 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     and tk not in have and tk not in done):
                 usd, sh = _num(e.get("dollars")), _num(e.get("shares"))
                 if usd and usd > 0 and sh and sh >= 1:
-                    allocs_aug[tk] = {"shares": sh, "dollars": usd}
+                    stamp = (cap_room.row_stamp(cap_room.meta_of(
+                        wl_asks_n.get(tk), is_etf=False, frame=frame)) if frame is not None else {})
+                    allocs_aug[tk] = {"shares": sh, "dollars": usd, "pseudo": True, **stamp}
                     pseudo_total += usd
-    res = daily_budget.allocate(basis, logged, allocs_aug, cands)
+    res = daily_budget.allocate(basis, logged, allocs_aug, cands, rooms=rooms)
     called = res["state"] == "called"
     for c in cands:
         tk = c["ticker"]
         results[tk] = _from_entry(c["sizing"], res["per_ticker"].get(tk), called)
+        unread = _room_unread_kind(rooms, c, res["per_ticker"].get(tk), results[tk])
+        if unread is not None:
+            # ClusterWeightUncapped C5c: a sector / group the rooms couldn't read is "no decision on
+            # a size", named so 🏠 Research says it (never the generic "budget couldn't be checked").
+            results[tk] = dict(_ps_result(daily_budget.BUDGET_UNKNOWN, None, room_unread_note(unread)),
+                               room_unread=unread)
         if need_wl and not wl_known and results[tk]["ps"] is not None:
             if ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST:
                 results[tk] = _ps_result(daily_budget.BUDGET_UNKNOWN, None,
@@ -1339,6 +1450,10 @@ def watchlist_asks(recs, held, sold_today, portfolio_value, sizing_fn) -> list:
                 ps = sizing_fn(r["price"], r["stop"])
             except Exception:
                 pass
-        asks.append({"ticker": r["ticker"], "composite": r.get("score"),
-                     "price": r.get("price"), "ps": ps})
+        ask = {"ticker": r["ticker"], "composite": r.get("score"),
+               "price": r.get("price"), "ps": ps}
+        # ClusterWeightUncapped C5c: the stamps the post-trade rooms read (`cap_room.meta_of`),
+        # only when the card carries them.
+        _copy_room_stamps(r, ask)
+        asks.append(ask)
     return asks
