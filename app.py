@@ -19220,7 +19220,7 @@ elif page == "🧾 Summary":
             _sm_act["mode"] == "normal" and (_sm_daily_brief is None or _sm_brief_offline)):
         # Fail LOUD, not calm: a crashed Brief build must never render as
         # "Nothing to act on" — _sm_act_bucket stays None so Zone 4's own
-        # fallback below correctly shows "Not computed" rather than a
+        # fallback below correctly shows "No decision" rather than a
         # fabricated all-clear.
         if _sm_brief_offline:
             st.warning(
@@ -19512,8 +19512,12 @@ elif page == "🧾 Summary":
     # badge — but collapsing the sentinel at the READ would also erase it for the
     # branches where the difference is the whole point.
     _sm_reduce_map: dict = {} if _sm_reduce is None else _sm_reduce
+    # A6 C10b: the strip above already states "No decision" for a book that isn't current, so the
+    # reduce/exit line is drawn only where it adds a cause (`summary_reduce_line` is None when not).
+    _sm_reduce_line = stale_withhold.summary_reduce_line(_sm_act, _sm_rv)
     if _sm_reduce is None:
-        st.caption("⚪ " + _sm_rv["text"])
+        if _sm_reduce_line:
+            st.caption("⚪ " + _sm_reduce_line)
     elif len(_sm_reduce) > 0:
         # Explicit len() rather than truthiness: None / empty / non-empty are
         # three genuinely different states here (not checked / checked-and-none /
@@ -19535,8 +19539,8 @@ elif page == "🧾 Summary":
             )
         if _sm_done:
             st.caption("🛡️ " + risk_off_session.add_pause_text(sorted(_sm_done), _today_et()))
-    if _sm_rv["state"] == stale_withhold.CHANGED:
-        st.warning(_sm_rv["text"])
+    if _sm_rv["state"] == stale_withhold.CHANGED and _sm_reduce_line:
+        st.warning(_sm_reduce_line)
 
     # ── 🧭 Elsewhere in DRISHTA — 2×2 pointer grid (plan:
     # docs/plans/summary-page-pointer-cards.md). Four cards: Engine Track
@@ -19896,18 +19900,15 @@ elif page == "🧾 Summary":
                 # No fragility dial AND no Brief — we genuinely cannot tell.
                 # Rendering a green all-clear here would be a safety claim on
                 # zero evidence (blocking review finding, 2026-08-28).
+                # A6 C10b: the card says "No decision" and the short reason from the same
+                # source as the Act Today strip (`summary_card_reason`), not its own wording.
+                _sm_ph_reason = stale_withhold.summary_card_reason(_sm_act["mode"])
                 st.markdown(
-                    "<div style='color:#9ca3af;font-size:0.95em'>Not computed</div>",
+                    "<div style='font-size:1.15em;font-weight:600;color:#f59e0b'>No decision</div>"
+                    "<div style='color:#9ca3af;font-size:0.82em;margin-top:4px'>"
+                    f"{_safe_html(_sm_ph_reason)}</div>",
                     unsafe_allow_html=True,
                 )
-                # Two distinct reasons collapse to the same None here — say
-                # the right one. A crashed build (Home WAS visited this
-                # session) telling the user to "visit Home" is misleading;
-                # they already did.
-                if _sm_brief_offline:
-                    st.caption("Today's Brief failed to build — Act Today wasn't checked this run.")
-                else:
-                    st.caption("Needs today's Brief — visit 🏠 Home.")
             else:
                 # Fallback reads the ALREADY-DECIDED protective items, via the
                 # same canonical classifier the Act Today chips use — so this
@@ -19928,8 +19929,8 @@ elif page == "🧾 Summary":
                         unsafe_allow_html=True,
                     )
                     # A6 C4: after a trade these are only the calls that still stand.
-                    if _sm_act["mode"] == "changed" and isinstance(_sm_act["line"], str):
-                        st.caption(_sm_act["line"])
+                    if _sm_act["mode"] == "changed":
+                        st.caption(stale_withhold.summary_card_reason("changed", kept=True))
                 elif _sm_ro_text:
                     # RiskOffUnchecked (C4) / 3C C4b: the Brief was built but a sell check
                     # couldn't fully run (the heading says which), so no green "No
@@ -19948,7 +19949,7 @@ elif page == "🧾 Summary":
                         "<div style='font-size:1.15em;font-weight:600;color:#f59e0b'>"
                         "No decision</div>"
                         "<div style='color:#9ca3af;font-size:0.82em;margin-top:4px'>"
-                        "your holdings changed after 🏠 Home's last check</div>",
+                        f"{_safe_html(stale_withhold.summary_card_reason('changed'))}</div>",
                         unsafe_allow_html=True,
                     )
                 else:
@@ -20048,7 +20049,8 @@ elif page == "🧾 Summary":
                     st.caption("Couldn't be computed from today's correlation data — "
                                "see 🔗 Risk Analysis.")
                 else:
-                    st.caption("Needs today's Brief — visit 🏠 Home.")
+                    # A6 C10b: no Brief, so the same short reason as the other cards.
+                    st.caption(stale_withhold.summary_card_reason(_sm_act["mode"]))
             # Was the only one of the four with no nav link, which is both a
             # missing affordance and why this card sat visibly shorter than its
             # neighbours. Points at 🧩 Intelligence rather than 🔗 Risk Analysis
@@ -20071,10 +20073,11 @@ elif page == "🧾 Summary":
             st.markdown("**🚫 Active Vetoes**")
             if _sm_reduce is None:
                 st.markdown(
-                    "<div style='color:#9ca3af;font-size:0.95em'>Not checked</div>",
+                    "<div style='color:#9ca3af;font-size:0.95em'>No decision</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption(_sm_rv["text"])
+                # A6 C10b: the short reason, from the same source as the Act Today strip.
+                st.caption(stale_withhold.summary_card_reason(_sm_rv["state"]))
             elif len(_sm_reduce) > 0:
                 # RiskOffRepeatsAfterLog C1b: hold entries (today's risk-off trim done) are said
                 # apart from the active calls, in a neutral line.
@@ -20096,14 +20099,14 @@ elif page == "🧾 Summary":
                     st.caption("🛡️ " + risk_off_session.add_pause_text(sorted(_sm_card_done), _today_et()))
                 # A6 C4: after a trade these are only the calls that still stand.
                 if _sm_rv["state"] == stale_withhold.CHANGED:
-                    st.caption(_sm_rv["text"])
+                    st.caption(stale_withhold.summary_card_reason("changed", kept=True))
             elif _sm_rv["state"] == stale_withhold.CHANGED:
                 # A6 C4: nothing stands after a trade, which is never "None active".
                 st.markdown(
                     "<div style='color:#9ca3af;font-size:0.95em'>No decision</div>",
                     unsafe_allow_html=True,
                 )
-                st.caption(_sm_rv["text"])
+                st.caption(stale_withhold.summary_card_reason("changed"))
             else:
                 # R7 C11: the green needs a Brief built today at the current book and a
                 # FRESH `_reduce_calls`; after a trade it steps down (the banner above

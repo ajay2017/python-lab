@@ -43,10 +43,11 @@ stand after a trade (📋 Watchlist's held-today cache and Grow Today's per-tick
 Part 10 (C9a): 📋 Watchlist's sector-overlap caution (`watchlist_soft`, `watchlist_soft_line`): whether
 Grow Today's sector set may still feed the card after a trade, and the line the card states when not.
 
-Part 11 (C10): the A4 relay modules (tuneup / risk card / single-name / signals card) read their
-`unread` argument through `withheld_reason` and word it with `text`; `unread_reason` is what
+Part 11 (C10a, C10b): the A4 relay modules (tuneup / risk card / single-name / signals card) read
+their `unread` argument through `withheld_reason` and word it with `text`; `unread_reason` is what
 app.py passes from a read; `tail` and the `_WHY_*` clauses are the one source `text`, `summary_act`
-and `reduce_view` build from.
+and `reduce_view` build from. C10b: 🧾 Summary's reduce/exit line (`summary_reduce_line`) and its
+pointer cards' short reason (`summary_card_reason`) come from the same clauses.
 
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
@@ -995,10 +996,12 @@ def _reduce_offline() -> dict:
 def reduce_view(reduce_calls, book) -> dict:
     """The reduce/exit calls that stand, for 🧾 Summary's vetoes / badges and 🧑‍⚖️ The Judge's
     audit: {"state", "calls", "n_withheld", "text"}. `reduce_calls` is the `_reduce_calls`
-    cache ({TICKER: item}; None = offline).
+    cache ({TICKER: item}; None = offline on a CURRENT / CHANGED book, never published on an
+    UNREAD one).
 
-    OFFLINE (a book that is not a dict with a known state, an OFFLINE book, or `reduce_calls`
-    not a dict): calls None, the offline text. UNREAD: calls None, the unread text. CURRENT:
+    OFFLINE (a book that is not a dict with a known state, an OFFLINE book, or a CURRENT /
+    CHANGED book over a `reduce_calls` that is not a dict): calls None, the offline text.
+    UNREAD (whatever the cache; checked before it, A6 C10b): calls None, the unread text. CURRENT:
     `calls` is a copy of the cache (keys as given; {} is checked and clean), no text. CHANGED:
     `calls` keeps only the names `reduce_read` says still stand ("call" or "hold"), `n_withheld`
     counts the rest, and `text` states the withholding ("No reduce/exit decision on any other
@@ -1009,11 +1012,16 @@ def reduce_view(reduce_calls, book) -> dict:
         if not isinstance(book, dict) or book.get("state") not in _BOOK_STATES:
             return _reduce_offline()
         state = book.get("state")
-        if state == OFFLINE or not isinstance(reduce_calls, dict):
+        if state == OFFLINE:
             return _reduce_offline()
+        # A6 C10b review: UNREAD before the cache check. A cache never published (None) sits
+        # under an UNREAD book (`book_state` reads a published-offline cache as OFFLINE first),
+        # and that is "Home hasn't checked", never "Act Today couldn't be built".
         if state == UNREAD:
             return {"state": UNREAD, "calls": None, "n_withheld": 0,
                     "text": text("unread", noun="reduce/exit")}
+        if not isinstance(reduce_calls, dict):
+            return _reduce_offline()
         if state == CURRENT:
             return {"state": CURRENT, "calls": dict(reduce_calls), "n_withheld": 0,
                     "text": None}
@@ -1034,6 +1042,44 @@ def reduce_view(reduce_calls, book) -> dict:
                 "n_withheld": len(reduce_calls) - len(kept), "text": txt}
     except Exception:
         return _reduce_offline()
+
+
+def summary_reduce_line(act, rv) -> str | None:
+    """🧾 Summary's reduce/exit line under the Act Today strip (`act` is `summary_act`'s dict,
+    `rv` is `reduce_view`'s). None when the strip already stated "No decision" for the book (act
+    mode "changed" / "unread" / "offline") and `rv` is not CURRENT: the strip's line covers the
+    reduce/exit calls ("or on anything else"). Otherwise `rv`'s text; None when `rv` has no
+    non-empty str text. A junk `act` shows `rv`'s text (fail loud). Never raises (an exception
+    reads None)."""
+    try:
+        t = rv.get("text") if isinstance(rv, dict) else None
+        if not isinstance(t, str) or not t:
+            return None
+        mode = act.get("mode") if isinstance(act, dict) else None
+        stated = isinstance(mode, str) and mode in (CHANGED, UNREAD, OFFLINE)
+        if stated and rv.get("state") != CURRENT:
+            return None
+        return t
+    except Exception:
+        return None
+
+
+def summary_card_reason(mode, *, kept=False) -> str:
+    """The reason a 🧾 Summary pointer card gives under its "No decision" heading (one source
+    with `text`). `mode` is a `summary_act` mode or a `reduce_view` state: "changed" reads
+    `_WHY_CHANGED` (with `kept` True, "No decision on anything else: ..." as the strip says it),
+    "unread" reads `_WHY_UNREAD`, anything else ("offline", "normal" with no Brief, junk) reads
+    `_WHY_OFFLINE`. `kept` changes nothing outside "changed". Never raises."""
+    try:
+        if isinstance(mode, str) and mode == CHANGED:
+            if kept is True:
+                return f"No decision on anything else: {_WHY_CHANGED}."
+            return _WHY_CHANGED
+        if isinstance(mode, str) and mode == UNREAD:
+            return _WHY_UNREAD
+        return _WHY_OFFLINE
+    except Exception:
+        return _WHY_OFFLINE
 
 
 def judge_row_text(reduce_calls, book, ticker) -> str:
@@ -1115,7 +1161,7 @@ def relay_input(read, ticker, scope) -> dict:
     "changed"}. `scope` is "name" (a review card) or "book" (a trim card; any other value reads
     "book").
 
-    Not CHANGED (a bad read, an unknown book, CURRENT, UNREAD, OFFLINE): HEAD's inputs, exactly
+    Not CHANGED (a bad read, an unknown book, CURRENT, UNREAD, OFFLINE): HEAD's inputs
     (`changed` False). CHANGED (OQ4: never "none"): a full exit stands (A, any scope; the held
     share count is trusted only on an untouched name); on a name-level card a kept partial sale
     stands as a floor (B: the cover carries Home's count, the rider says the rest is "No
@@ -1403,8 +1449,9 @@ def opp_reduce(reduce_calls, book) -> dict:
 
     CURRENT: the calls, `_OPP_CURRENT` (the add is Grow Today's call, never this page's). CHANGED:
     the calls that still stand, the changed "No add decision" text, refresh. UNREAD: no names, the
-    unread text, refresh. OFFLINE (book or cache) or an exception: no names, the offline text, no
-    refresh. Never raises."""
+    unread text, refresh (whatever the cache holds: on an UNREAD book a missing cache was never
+    published, A6 C10b). OFFLINE (the book, or a cache that isn't a dict under a CURRENT / CHANGED
+    book) or an exception: no names, the offline text, no refresh. Never raises."""
     try:
         rv = reduce_view(reduce_calls, book)
         state = rv.get("state")

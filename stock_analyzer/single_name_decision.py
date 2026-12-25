@@ -148,9 +148,10 @@ def decide(ticker, weight_pct, shares, cover, *, earnings_days=None, n_positions
     report; `n_positions` = the holding count (the earnings-week line scales with it);
     `conditional` = `act_sell_cover.conditional_trim_tickers(view)`; `unread` = the Act Today read
     isn't for the current book: "changed" / "unread" (A6 C10), read through
-    `stale_withhold.withheld_reason` (a legacy truthy flag reads "changed"). `surface` = "home" on 🏠 Home (the mismatch text then says Home's
-    next build re-checks it, since Home has no refresh to offer); any other value (the default
-    "card", later "rebalancer") offers "🔄 Refresh from Home". Never raises: anything unexpected is the "couldn't run" decision."""
+    `stale_withhold.withheld_reason` (a legacy truthy flag reads "changed"). `surface` = "home"
+    on 🏠 Home (the mismatch text then says Home's next build re-checks it, since Home has no
+    refresh to offer); any other value (the default "card", later "rebalancer") offers
+    "🔄 Refresh from Home". Never raises: anything unexpected is the "couldn't run" decision."""
     try:
         t = str(ticker).strip().upper()
         w, s = _pos(weight_pct), _pos(shares)

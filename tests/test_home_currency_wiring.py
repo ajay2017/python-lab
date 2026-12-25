@@ -286,7 +286,9 @@ def test_changed_book_line_is_shown_only_inside_if_mode_is_changed():
 
 def test_zone4_green_no_protective_calls_is_the_else_of_elif_sm_pre_trade():
     (pre,) = _ifs_with_test("_sm_pre_trade")
-    assert "your holdings changed after" in ast.unparse(pre.body[-1])
+    # A6 C10b: the "changed" reason comes from `stale_withhold.summary_card_reason`, not a literal.
+    assert "summary_card_reason" in ast.unparse(pre.body[-1])
+    assert "'changed'" in ast.unparse(pre.body[-1])
     assert "No decision" in ast.unparse(pre.body[-1])
     assert "No protective calls" not in ast.unparse(pre.body)
     assert "No protective calls" in ast.unparse(pre.orelse)
