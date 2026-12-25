@@ -188,7 +188,7 @@ def _head_decide(t, w, s, read, ed):
     v = read.get("view") if isinstance(read, dict) else None
     return snd.decide(t, w, s, act_sell_cover.view_sell_cover(v), earnings_days=ed, n_positions=10,
                       conditional=act_sell_cover.conditional_trim_tickers(v),
-                      unread=isinstance(read, dict) and read.get("why") == "stale",
+                      unread=sw.unread_reason(read) or False,
                       surface="rebalancer")
 
 
@@ -251,7 +251,7 @@ def test_plan_act_read_head_identical(read):
     v = read.get("view") if isinstance(read, dict) else None
     legacy = _plan(act_sell_cover=act_sell_cover.view_sell_cover(v),
                    conditional=act_sell_cover.conditional_trim_tickers(v),
-                   act_unread=isinstance(read, dict) and read.get("why") == "stale")
+                   act_unread=sw.unread_reason(read) or False)
     assert _plan(act_read=read) == legacy
 
 

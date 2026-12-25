@@ -12,7 +12,6 @@ result and never raises) so app.py stays render-only. Does not import `risk_advi
 predicates are mirrored here and pinned to it by tests/test_risk_card_decision.py, so
 `risk_advisor` can import this module without a cycle):
 
-  unread_text(noun)                 -> the stale-after-trade text for one metric
   card_names(item)                  -> the upper-cased names a card lists, in order
   decide_card(rtype, names, cover, *, unread)  -> {"state","reason","text","names","hold_line"}
   decide_cards(items, cover, *, unread)        -> {rtype: decision} (first HIGH / MEDIUM per type)
@@ -20,7 +19,7 @@ predicates are mirrored here and pinned to it by tests/test_risk_card_decision.p
                                     the Brief's Sharpe card names the same names (Risk Analysis)
   ok_caption(rec, *, beta_decision) -> the OK card's decision line | None
   unmeasured_metrics(port_risk)     -> nouns of the metrics that couldn't be measured
-  banner_view(recs, decisions, *, beta_view, port_risk) -> {"tone","text"}
+  banner_view(recs, decisions, *, beta_view, port_risk, withheld=None) -> {"tone","text"}
   beta_tile / vol_tile / sharpe_tile / dd_tile (value) -> (label, delta_color) | None
   plan_tile_labels(), ROOT_BADGE_COLOUR, the PORTFOLIO_*_TIP texts
 
@@ -32,7 +31,7 @@ share count in any produced text (🙈 Hide values masks shares; the strings ren
 """
 from __future__ import annotations
 
-from stock_analyzer import act_sell_cover
+from stock_analyzer import act_sell_cover, stale_withhold
 from stock_analyzer.constants import (
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
@@ -61,10 +60,7 @@ STATE_ACT_SELLS = "act_sells"
 STATE_NO_SALE = "no_sale"
 STATE_NO_RULE = "no_rule"
 
-# One wording source with `tuneup_decision.UNREAD_TEXT` (a test pins the equality for "beta").
-_UNREAD_TEMPLATE = ("No {noun} decision: 🏠 Home's last check isn't for your current book today "
-                    "(your holdings changed after it, or it hasn't run today). "
-                    "🔄 Refresh from Home.")
+# The stale-after-trade text is `stale_withhold.text(reason, noun=...)` (A6 C10).
 # Same wording as `tuneup_decision.UNCHECKED_ERROR_TEXT` (pinned by a test); copied so this
 # module never imports tuneup_decision (-> risk_advisor).
 UNCHECKED_BETA_TEXT = "No beta decision today: this check couldn't run."
@@ -142,15 +138,6 @@ def _num(v) -> float | None:
     return None if f != f else f
 
 
-def _is_unread(flag) -> bool:
-    """Fail toward unread: anything but exactly False / None reads unread when truthy (a numpy
-    bool, 1, a non-empty str), and a flag whose truth value raises reads unread."""
-    try:
-        return flag is not None and flag is not False and bool(flag)
-    except Exception:
-        return True
-
-
 def _cond_names(conditional) -> list:
     """`conditional` as upper-cased unique tickers; None, a bare str / bytes / dict or a
     non-iterable makes no claim (an empty list)."""
@@ -160,11 +147,6 @@ def _cond_names(conditional) -> list:
         return _dedup_names(list(conditional))
     except Exception:
         return []
-
-
-def unread_text(noun) -> str:
-    """The stale-after-trade text for one metric ("beta" gives `tuneup_decision.UNREAD_TEXT`)."""
-    return _UNREAD_TEMPLATE.format(noun=noun)
 
 
 def card_names(item) -> tuple:
@@ -197,8 +179,8 @@ def decide_card(rtype, names, cover, *, unread=False, conditional=None) -> dict:
 
     volatility / tail_risk   state "no_rule": the same text whatever the cover or `unread` (no
                              buy or sale rule reads either metric).
-    sharpe / drawdown        unread (`unread` truthy and not exactly False / None, reason "stale";
-                             a flag whose truth value raises reads unread) -> unchecked, reason "view"
+    sharpe / drawdown        unread (`unread` is "changed" / "unread", or a legacy truthy flag read
+                             "changed"; reason "stale"; `stale_withhold.withheld_reason`) -> unchecked, reason "view"
                              (cover None = Act Today couldn't be built) -> unchecked, reason "error"
                              (a non-dict cover, or anything raising) -> act_sells (Act Today exits
                              or sells at least one listed name) -> no_sale. Cards never sell.
@@ -217,8 +199,9 @@ def decide_card(rtype, names, cover, *, unread=False, conditional=None) -> dict:
         if rtype not in ("sharpe", "drawdown"):
             return _result(STATE_UNCHECKED, "error", _UNCHECKED_ERROR.format(noun=noun))
         nm = _dedup_names(names) if isinstance(names, (list, tuple)) else []
-        if _is_unread(unread):
-            return _result(STATE_UNREAD, "stale", unread_text(noun), nm)
+        r = stale_withhold.withheld_reason(unread)
+        if r is not None:
+            return _result(STATE_UNREAD, "stale", stale_withhold.text(r, noun=noun), nm)
         if cover is None:
             text = (_UNCHECKED_VIEW.format(noun=noun, names=_join(nm)) if nm
                     else _UNCHECKED_VIEW_NO_NAMES.format(noun=noun))
@@ -363,7 +346,7 @@ def _str_or_none(v):
     return v if isinstance(v, str) and v.strip() else None
 
 
-def banner_view(recs, decisions, *, beta_view, port_risk) -> dict:
+def banner_view(recs, decisions, *, beta_view, port_risk, withheld=None) -> dict:
     """The risk banner -> {"tone": "info" | "warning" | "success", "text"}.
 
     One line per HIGH / MEDIUM rec of type beta or a `METRIC_TYPES` type, in rec order
@@ -372,8 +355,14 @@ def banner_view(recs, decisions, *, beta_view, port_risk) -> dict:
     `decisions[type]` (+ the Sharpe `hold_line`); a missing decision reads "this check couldn't
     run". `recs` None (the cards couldn't be built) is info. A metric that couldn't be measured
     never reads as clean: with lines it adds a last line, without lines it is info, and the green
-    check needs everything measured."""
+    check needs everything measured.
+    `withheld` ("changed" / "unread", or a legacy truthy flag read "changed"; A6 C10): the book
+    is not the one 🏠 Home last checked, so the banner is ONE warning line, "No risk-metric
+    decision: ...", whatever the recs (no per-card repeat, no green "no card fires")."""
     try:
+        r = stale_withhold.withheld_reason(withheld)
+        if r is not None:
+            return {"tone": "warning", "text": stale_withhold.text(r, noun="risk-metric")}
         if not isinstance(recs, (list, tuple)):
             return {"tone": "info", "text": BANNER_OFFLINE_TEXT}
         decisions = decisions if isinstance(decisions, dict) else {}

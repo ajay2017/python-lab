@@ -69,7 +69,7 @@ def test_the_decisions_are_read_once_above_the_tabs():
     for needle in ("_ra_read = _verified_act_today_read()",
                    "_ra_cover = act_sell_cover.view_sell_cover(_ra_view)",
                    "_ra_cond = act_sell_cover.conditional_trim_tickers(_ra_view)",
-                   '_ra_unread = _ra_read is not None and _ra_read["why"] == "stale"',
+                   "_ra_unread = stale_withhold.unread_reason(_ra_read)",  # A6 C10
                    "_ra_beta_rec = tuneup_decision.find_beta_rec(_risk_advisor_recs_raw)",
                    "_ra_beta_view = (_ra_beta_card_view(_ra_beta_rec, total_val)",
                    "_ra_beta_dec = _ra_beta_decision(_ra_beta_rec, _ra_read)",

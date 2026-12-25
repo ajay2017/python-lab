@@ -29,16 +29,14 @@ Guards implemented here (the numbering of the design's risk check):
            read (None, so unchecked), never guessed from the `act_name_collapse.RIDER_KEY` hosts.
 
 The first matching state wins: unread, risk_off, unchecked, act_sells_subject, no_trim.
-`UNREAD_TEXT` is the shared source for the stale-after-trade wording: StaleAfterTrade's planned
-`stale_withhold` (lane A step A6) adopts it, or replaces it; whichever ships second wires into
-the other.
+The stale-after-trade text is `stale_withhold.text(reason, noun="beta")` (A6 C10).
 
 Every threshold in a text is imported from `constants.py` (no literal here). No `$`, `**` or
 share count in any produced text (🙈 Hide values masks shares; the strings render unmasked).
 """
 from __future__ import annotations
 
-from stock_analyzer import act_name_collapse, act_sell_cover
+from stock_analyzer import act_name_collapse, act_sell_cover, stale_withhold
 from stock_analyzer.constants import (
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
@@ -55,8 +53,6 @@ STATE_NO_TRIM = "no_trim"
 _STATES = frozenset({STATE_UNREAD, STATE_RISK_OFF, STATE_UNCHECKED, STATE_ACT_SELLS,
                      STATE_NO_TRIM})
 
-UNREAD_TEXT = ("No beta decision: 🏠 Home's last check isn't for your current book today (your "
-               "holdings changed after it, or it hasn't run today). 🔄 Refresh from Home.")
 RISK_OFF_TEXT = "No beta trim today: today's beta sale is 🏠 Act Today's risk-off trim of {names}."
 # Time-neutral ("already sold", not "today"): the source, the Brief's `risk_off_done_tickers`,
 # counts sales since the last session, so on a closed day "today" would be wrong.
@@ -188,7 +184,8 @@ def decide(view, *, subject=None, risk_off_unchecked=None, unread=False,
            risk_off_done=None, risk_off_held=None) -> dict:
     """What the beta card says today -> {"state", "reason", "text", "names"}; first match wins.
 
-      unread                 `unread` is True (🏠 Home's check isn't for today's book).
+      unread                 `unread` is "changed" / "unread" (🏠 Home's check isn't for today's
+                             book; a legacy truthy flag reads "changed").
       risk_off               today's Act Today carries a risk-off trim (reason "act"), or the
                              caller says it was sold today (`risk_off_done`, reason "done"),
                              or its next trim is held by the risk-off pace after a risk-off
@@ -202,8 +199,9 @@ def decide(view, *, subject=None, risk_off_unchecked=None, unread=False,
       no_trim                everything checked; the app sells no beta today.
     Any error reads as unchecked / "error"."""
     try:
-        if unread is True:
-            return _result(STATE_UNREAD, "stale", UNREAD_TEXT)
+        r = stale_withhold.withheld_reason(unread)
+        if r is not None:
+            return _result(STATE_UNREAD, "stale", stale_withhold.text(r, noun="beta"))
         names = risk_off_names(view)
         if names:
             return _result(STATE_RISK_OFF, "act", RISK_OFF_TEXT.format(names=_join(names)), names)

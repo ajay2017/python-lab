@@ -43,6 +43,11 @@ stand after a trade (📋 Watchlist's held-today cache and Grow Today's per-tick
 Part 10 (C9a): 📋 Watchlist's sector-overlap caution (`watchlist_soft`, `watchlist_soft_line`): whether
 Grow Today's sector set may still feed the card after a trade, and the line the card states when not.
 
+Part 11 (C10): the A4 relay modules (tuneup / risk card / single-name / signals card) read their
+`unread` argument through `withheld_reason` and word it with `text`; `unread_reason` is what
+app.py passes from a read; `tail` and the `_WHY_*` clauses are the one source `text`, `summary_act`
+and `reduce_view` build from.
+
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
 """
@@ -360,6 +365,16 @@ _TAILS = {
     "home": "It is re-checked on Home's next build.",
 }
 _NO_BUTTON_TAIL = "Open 🏠 Home."               # any surface with no button (dock, sidebar)
+# The three reason clauses (A6 C10): `text` and the Summary helpers build from these.
+_WHY_CHANGED = f"your holdings or sectors changed after {_HOME}'s last check"
+_WHY_UNREAD = f"{_HOME} hasn't checked today's holdings yet"
+_WHY_OFFLINE = "🏠 Act Today couldn't be built, so today's sales couldn't be checked"
+
+
+def tail(surface) -> str:
+    """The sentence ending a withheld-decision text for `surface` ("page", "home"; anything
+    else, including a non-str, reads "Open 🏠 Home."). Never raises."""
+    return _TAILS.get(surface, _NO_BUTTON_TAIL) if isinstance(surface, str) else _NO_BUTTON_TAIL
 
 
 def _head(noun, ticker) -> str:
@@ -385,8 +400,7 @@ def text(reason, *, noun=None, ticker=None, sold=False, surface="page",
     try:
         head = _head(noun, ticker)
         if reason not in ("changed", "unread"):
-            return (f"{head} today: 🏠 Act Today couldn't be built, so today's sales "
-                    "couldn't be checked.")
+            return f"{head} today: {_WHY_OFFLINE}."
         if producer != "home":
             page = str(producer).strip()
             if page == _INTELLIGENCE:
@@ -396,16 +410,15 @@ def text(reason, *, noun=None, ticker=None, sold=False, surface="page",
                 return f"{head}: {page} hasn't checked today's holdings yet. Open {page} to re-check."
             return (f"{head}: your holdings or sectors changed after {page}'s last check. "
                     f"Open {page} to re-check.")
-        tail = _TAILS.get(surface, _NO_BUTTON_TAIL) if isinstance(surface, str) else _NO_BUTTON_TAIL
+        end = tail(surface)
         if reason == "unread":
-            return f"{head}: {_HOME} hasn't checked today's holdings yet. {tail}"
+            return f"{head}: {_WHY_UNREAD}. {end}"
         t = str(ticker or "").strip().upper() if ticker is not None else ""
         if sold and t:
-            return f"{head}: {t} sold since {_HOME}'s last check. {tail}"
-        return f"{head}: your holdings or sectors changed after {_HOME}'s last check. {tail}"
+            return f"{head}: {t} sold since {_HOME}'s last check. {end}"
+        return f"{head}: {_WHY_CHANGED}. {end}"
     except Exception:
-        return ("No decision today: 🏠 Act Today couldn't be built, so today's sales "
-                "couldn't be checked.")
+        return f"No decision today: {_WHY_OFFLINE}."
 
 
 # ═══════════════ Part 2 (C1b): which calls stand after a trade ═══════════════
@@ -963,8 +976,7 @@ def summary_act(read) -> dict:
                         f"{_HOME}'s last check or on anything else: your holdings or "
                         f"sectors changed after it. {_TAILS['page']}")
             elif nk > 0:
-                line = (f"No decision on anything else: your holdings or sectors changed "
-                        f"after {_HOME}'s last check. {_TAILS['page']}")
+                line = f"No decision on anything else: {_WHY_CHANGED}. {_TAILS['page']}"
             else:
                 line = text("changed")
             return {"mode": "changed", "view": p.kept, "line": line,
@@ -1014,8 +1026,8 @@ def reduce_view(reduce_calls, book) -> dict:
             if ok:
                 kept[k] = v
         if kept:
-            txt = (f"No reduce/exit decision on any other name: your holdings or sectors "
-                   f"changed after {_HOME}'s last check. {_TAILS['page']}")
+            txt = (f"No reduce/exit decision on any other name: {_WHY_CHANGED}. "
+                   f"{_TAILS['page']}")
         else:
             txt = text("changed", noun="reduce/exit")
         return {"state": CHANGED, "calls": kept,
@@ -1086,7 +1098,7 @@ def _head_relay(read) -> dict:
             "conditional": act_sell_cover.conditional_trim_tickers(v),
             "watch_close": (conditional_exit.conditional_tickers(active)
                             if isinstance(active, list) else None),
-            "unread": isinstance(read, dict) and read.get("why") == "stale",
+            "unread": unread_reason(read) or False,
             "text": None, "rider": None, "held_shares_ok": True, "changed": False}
 
 
@@ -1109,7 +1121,9 @@ def relay_input(read, ticker, scope) -> dict:
     stands as a floor (B: the cover carries Home's count, the rider says the rest is "No
     decision") and an untouched conditional ("watch the close" / report-day) call relays with a
     rider on the rest (C); anything else is "No decision" (D: `unread` True with the withheld
-    text, no cover). No `$`, `**` or share count in any text (🙈 Hide values). Never raises."""
+    text, no cover). When the book is not CHANGED, `unread` is False or "unread" ("changed" only
+    for a legacy read with no book; A6 C10); the CHANGED D case stays True with its text in
+    `text`. No `$`, `**` or share count in any text (🙈 Hide values). Never raises."""
     try:
         book = read.get("book") if isinstance(read, dict) else None
         if not isinstance(book, dict) or book.get("state") != CHANGED:
@@ -1165,6 +1179,42 @@ def _known_book(read):
     if isinstance(book, dict) and book.get("state") in _BOOK_STATES:
         return book
     return None
+
+
+def withheld_reason(flag) -> str | None:
+    """How an A4 module reads its `unread` argument: the reason ("changed" / "unread") or None
+    when nothing is withheld. A "changed" / "unread" str passes through; None / False read None;
+    any other truthy value (True, 1, a numpy True, "current", "offline", any other str) reads
+    "changed" (fail closed); a truth value that raises reads "changed". Never raises."""
+    try:
+        if isinstance(flag, str) and flag in (CHANGED, UNREAD):
+            return flag
+        if flag is None or flag is False:
+            return None
+        return CHANGED if bool(flag) else None
+    except Exception:
+        return CHANGED
+
+
+def unread_reason(read) -> str | None:
+    """What app.py passes an A4 module as `unread`, from the verified Act Today read: "changed"
+    (a CHANGED book), "unread" (an UNREAD book) or None (CURRENT / OFFLINE, or no usable read).
+    A legacy read with no known book and `why == "stale"` reads "changed" (fail closed). Never
+    returns "current" / "offline". Never raises (an exception reads "changed")."""
+    try:
+        book = _known_book(read)
+        if book is not None:
+            st = book.get("state")
+            if st == CHANGED:
+                return CHANGED
+            if st == UNREAD:
+                return UNREAD
+            return None
+        if isinstance(read, dict) and read.get("why") == "stale":
+            return CHANGED
+        return None
+    except Exception:
+        return CHANGED
 
 
 def _kept_alerts(alert_list, p, book):
@@ -1412,8 +1462,7 @@ _ADD_HELD_CAPTION = "📒 Add button hidden — no add today (see the hold above
 # quoted (C7b: `stop_breach_timing.directive(when, UNKNOWN_SHARES)` reads "Sell all your shares ...").
 UNKNOWN_SHARES = "your"
 # `text()`'s own last-resort sentence, as a literal for `analysis_read`'s last-resort row.
-_LAST_RESORT_TEXT = ("No decision today: 🏠 Act Today couldn't be built, so today's sales "
-                     "couldn't be checked.")
+_LAST_RESORT_TEXT = f"No decision today: {_WHY_OFFLINE}."
 
 
 def _analysis_row(*, book, state, sells, why, cover, act_sold, held_shares_ok, frame_shares_ok,

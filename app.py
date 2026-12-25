@@ -7142,8 +7142,8 @@ def _beta_card_called(gross_book):
 def _ra_beta_decision(rec, read):
     """Today's beta decision (`tuneup_decision.decide`) over `read` = `_verified_act_today_read()`
     (A4 C1 / C2): the beta card's, and the OK-beta caption's (`rec` None / an `ok_beta` rec has
-    no subject). A stale read (the book changed since Home's check, or it isn't today's build)
-    is the "unread" state; an offline read (reduce cache, Brief or view could not be built, or
+    no subject). A CHANGED / UNREAD read is the unread state, worded by its reason
+    (`stale_withhold.unread_reason`, A6 C10); an offline read (reduce cache, Brief or view could not be built, or
     the read failed) is "No beta decision", never "refresh". Render-only wiring."""
     _rb_view = None if read is None else read["view"]
     _rb_brief = None if read is None else read["brief"]
@@ -7153,7 +7153,7 @@ def _ra_beta_decision(rec, read):
         risk_off_unchecked=_get_or_offline(_rb_brief, "risk_off_unchecked"),
         risk_off_done=_get_or_offline(_rb_brief, "risk_off_done_tickers"),
         risk_off_held=_get_or_offline(_rb_brief, "risk_off_held_tickers"),
-        unread=read is not None and read["why"] == "stale",
+        unread=stale_withhold.unread_reason(read),
     )
 
 
@@ -22389,7 +22389,7 @@ elif page == "🔗 Risk Analysis":
     _ra_view = None if _ra_read is None else _ra_read["view"]
     _ra_cover = act_sell_cover.view_sell_cover(_ra_view)
     _ra_cond = act_sell_cover.conditional_trim_tickers(_ra_view)
-    _ra_unread = _ra_read is not None and _ra_read["why"] == "stale"
+    _ra_unread = stale_withhold.unread_reason(_ra_read)  # A6 C10: "changed" / "unread" / None
     _ra_beta_rec = tuneup_decision.find_beta_rec(_risk_advisor_recs_raw)
     _ra_beta_view = (_ra_beta_card_view(_ra_beta_rec, total_val)
                      if _ra_beta_rec is not None else None)
@@ -22624,7 +22624,8 @@ elif page == "🔗 Risk Analysis":
             # the Action Plan cards carry, read once above); a metric that couldn't be measured
             # is named, never a green check. Plain markdown (no HTML); "$" escaped.
             _ra_banner = risk_card_decision.banner_view(
-                _risk_advisor_recs_raw, _ra_card_dec, beta_view=_ra_beta_view, port_risk=_pr)
+                _risk_advisor_recs_raw, _ra_card_dec, beta_view=_ra_beta_view, port_risk=_pr,
+                withheld=_ra_unread)
             _ra_banner_txt = _ra_banner["text"].replace("$", "\\$")
             if _ra_banner["tone"] == "warning":
                 st.warning(_ra_banner_txt)

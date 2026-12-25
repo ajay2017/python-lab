@@ -45,7 +45,6 @@ from __future__ import annotations
 from stock_analyzer import (
     act_sell_cover,
     analysis_verdict_line,
-    risk_card_decision,
     single_name_decision,
     stale_withhold,
 )
@@ -80,15 +79,18 @@ def decide(act, cover, *, conditional=None, watch_close=None, unread=False) -> "
     card type or a non-dict `act`. `cover` = `act_sell_cover.view_sell_cover(view)` (None = the Act
     Today view couldn't be built); `conditional` = `act_sell_cover.conditional_trim_tickers(view)`;
     `watch_close` = `conditional_exit.conditional_tickers(view["active"])` (names Act Today exits
-    only if they close below the stop); `unread` = the Act Today read isn't for the current book. Never raises: anything unexpected
-    is the "couldn't run" decision with no button."""
+    only if they close below the stop); `unread` = the Act Today read isn't for the current book:
+    "changed" / "unread" (A6 C10), read through `stale_withhold.withheld_reason` (a legacy truthy
+    flag reads "changed"). Never raises: anything unexpected is the "couldn't run" decision with
+    no button."""
     try:
         if not isinstance(act, dict) or act.get("type") not in _TYPES:
             return None
         t = str(act.get("ticker") or "").strip().upper()
         if not t:
             return _error()
-        unread_now = single_name_decision._is_unread(unread)
+        reason = stale_withhold.withheld_reason(unread)
+        unread_now = reason is not None
         if (act.get("type") == "trim" and not unread_now and isinstance(cover, dict)
                 and act_sell_cover.cover_for(cover, t) is None
                 and single_name_decision._in_conditional(watch_close, t)):
@@ -100,7 +102,7 @@ def decide(act, cover, *, conditional=None, watch_close=None, unread=False) -> "
                 n_positions=act.get("n_positions", 0),
                 conditional=conditional, unread=unread, surface="card")
         else:
-            d = _review(t, cover, unread_now, conditional, watch_close)
+            d = _review(t, cover, reason, conditional, watch_close)
         btn = _no_btn() if unread_now else _button(t, cover, act)
         return {**d, "sell_button": btn}
     except Exception:  # noqa: BLE001 — a decision helper never raises into a render
@@ -112,15 +114,16 @@ def _watch_close_result(t) -> dict:
             "text": _watch_close_text(t), "hold_line": None, "refresh": False}
 
 
-def _review(t, cover, unread_now, conditional=None, watch_close=None) -> dict:
-    """The decision for a bearish-signal review card on `t` (first match; see the module doc)."""
+def _review(t, cover, withheld, conditional=None, watch_close=None) -> dict:
+    """The decision for a bearish-signal review card on `t` (first match; see the module doc).
+    `withheld` = `stale_withhold.withheld_reason(unread)` ("changed" / "unread" / None)."""
     def res(state, reason, text, refresh=False):
         return {"state": state, "reason": reason, "text": text, "hold_line": None,
                 "refresh": refresh}
 
-    if unread_now:
+    if withheld is not None:
         return res(single_name_decision.STATE_UNREAD, "stale",
-                   risk_card_decision.unread_text("sell"), refresh=True)
+                   stale_withhold.text(withheld, noun="sell"), refresh=True)
     if not isinstance(cover, dict):
         return res(single_name_decision.STATE_UNCHECKED, "view",
                    analysis_verdict_line._SELL_CHECK_UNREAD)

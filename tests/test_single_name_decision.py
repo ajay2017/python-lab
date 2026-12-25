@@ -11,8 +11,8 @@ import re
 
 import pytest
 
-from stock_analyzer import risk_card_decision
 from stock_analyzer import single_name_decision as snd
+from stock_analyzer import stale_withhold as sw
 from stock_analyzer.constants import SINGLE_NAME_CEILING as CEIL
 from stock_analyzer.constants import SINGLE_NAME_TRIM_TRIGGER as TRIG
 
@@ -44,7 +44,7 @@ def test_result_shape():
 def test_unread_wins_over_everything(w):
     r = _d(w, cover={T: {"exit": True, "shares": None}}, unread=True, conditional={T})
     assert r["state"] == "unread"
-    assert r["text"] == risk_card_decision.unread_text("single-name")
+    assert r["text"] == sw.text("changed", noun="single-name")
     assert r["refresh"] is True
     assert r["hold_line"] is None
 

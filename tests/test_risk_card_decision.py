@@ -17,6 +17,7 @@ import pytest
 
 from stock_analyzer import risk_card_decision as rcd
 from stock_analyzer import severity
+from stock_analyzer import stale_withhold as sw
 from stock_analyzer import tuneup_decision as td
 from stock_analyzer.act_today_view import act_today_view
 from stock_analyzer.constants import (
@@ -76,12 +77,12 @@ def _ro(ticker="SNDK"):
 # -- one wording source ---------------------------------------------------------------
 
 def test_unread_text_is_the_tuneup_wording():
-    assert rcd.unread_text("beta") == td.UNREAD_TEXT
+    assert td.decide(None, unread="changed")["text"] == sw.text("changed", noun="beta")
 
 
 def test_unread_text_names_the_metric():
-    assert rcd.unread_text("Sharpe").startswith("No Sharpe decision: 🏠 Home's last check")
-    assert rcd.unread_text("drawdown").endswith("🔄 Refresh from Home.")
+    assert sw.text("changed", noun="Sharpe").startswith("No Sharpe decision: ")
+    assert sw.text("changed", noun="drawdown").endswith("🔄 Refresh from Home.")
 
 
 def test_beta_error_text_is_the_tuneup_wording():
@@ -124,7 +125,7 @@ def test_card_names_bad_input_is_empty(bad):
 def test_unread_wins_before_the_cover(rtype, noun):
     d = rcd.decide_card(rtype, ("AAA",), None, unread=True)
     assert (d["state"], d["reason"]) == ("unread", "stale")
-    assert d["text"] == rcd.unread_text(noun)
+    assert d["text"] == sw.text("changed", noun=noun)
     assert d["hold_line"] is None
 
 
@@ -410,7 +411,7 @@ def test_banner_beta_unread_line_and_partial_view():
     dec = td.decide(None, unread=True)
     bv = td.beta_card_view(rec, dec)
     b = rcd.banner_view(recs, {}, beta_view=bv, port_risk=_pr())
-    assert b["text"].split("\n")[1] == f"- T-beta: {td.UNREAD_TEXT}"
+    assert b["text"].split("\n")[1] == f"- T-beta: {sw.text('changed', noun='beta')}"
     # no hold / called line when absent
     b2 = rcd.banner_view(recs, {}, beta_view={"decision": "BD"}, port_risk=_pr())
     assert b2["text"].split("\n")[1] == "- T-beta: BD"
@@ -658,7 +659,7 @@ def test_tooltips_have_no_banned_literals(name):
 # -- phrase guard over every produced text --------------------------------------------
 
 def _all_texts() -> list[str]:
-    out = [rcd.unread_text(n) for n in ("beta", "Sharpe", "drawdown")]
+    out = [sw.text("changed", noun=n) for n in ("beta", "Sharpe", "drawdown")]
     out += list(_TIPS.values())
     out += [rcd.UNCHECKED_BETA_TEXT]
     out += [t for t in rcd.plan_tile_labels()]
@@ -823,8 +824,8 @@ def test_unread_flag_that_raises_reads_unread():
             raise RuntimeError("x")
 
     assert rcd.decide_card("drawdown", ("AAA",), {}, unread=Boom())["state"] == "unread"
-    assert rcd.decide_card("drawdown", ("AAA",), {}, unread=Boom())["text"] == rcd.unread_text(
-        "drawdown")
+    assert rcd.decide_card("drawdown", ("AAA",), {}, unread=Boom())["text"] == sw.text(
+        "changed", noun="drawdown")
 
 
 # -- N2: the unread beta decision stands alone on the OK caption ------------------------
@@ -832,7 +833,7 @@ def test_unread_flag_that_raises_reads_unread():
 def test_ok_beta_caption_unread_decision_is_the_text_alone():
     dec = td.decide(None, unread=True)
     assert dec["state"] == "unread"
-    assert rcd.ok_caption({"type": "ok_beta"}, beta_decision=dec) == td.UNREAD_TEXT
+    assert rcd.ok_caption({"type": "ok_beta"}, beta_decision=dec) == sw.text("changed", noun="beta")
 
 
 def test_ok_beta_caption_other_states_keep_the_lead():

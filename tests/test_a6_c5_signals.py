@@ -42,7 +42,7 @@ def _head_inputs(read):
     return dict(cover=act_sell_cover.view_sell_cover(v),
                 conditional=act_sell_cover.conditional_trim_tickers(v),
                 watch_close=conditional_exit.conditional_tickers(act) if isinstance(act, list) else None,
-                unread=isinstance(read, dict) and read.get("why") == "stale")
+                unread=sw.unread_reason(read) or False)
 
 
 # The CHANGED world used below: BBB touched; AAA exit, EEE partial trim, DDD watch-the-close (untouched);

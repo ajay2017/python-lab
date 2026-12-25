@@ -47,7 +47,6 @@ from stock_analyzer import (
     act_sell_cover,
     concentration_trim,
     held_trim_owner,
-    risk_card_decision,
     stale_withhold,
     standing_trim_settle,
     trim_sizing,
@@ -97,12 +96,9 @@ def _days(x):
 
 
 def _is_unread(flag) -> bool:
-    """Fail toward unread: anything but exactly False / None reads unread when truthy, and a flag
-    whose truth value raises reads unread (the same reading as `risk_card_decision`)."""
-    try:
-        return flag is not None and flag is not False and bool(flag)
-    except Exception:  # noqa: BLE001
-        return True
+    """Fail toward unread: "changed" / "unread" or any other truthy flag reads unread, and a flag
+    whose truth value raises reads unread (`stale_withhold.withheld_reason`, A6 C10)."""
+    return stale_withhold.withheld_reason(flag) is not None
 
 
 def _in_conditional(conditional, t) -> bool:
@@ -122,8 +118,7 @@ def _weight_unread_text(t) -> str:
 
 def _refresh_tail(surface) -> str:
     # On 🏠 Home itself there is no refresh to offer: Home's own next build re-checks it.
-    return ("It is re-checked on Home's next build." if surface == "home"
-            else "🔄 Refresh from Home.")
+    return stale_withhold.tail("home" if surface == "home" else "page")
 
 
 def _mismatch_text(t, surface="card") -> str:
@@ -152,7 +147,8 @@ def decide(ticker, weight_pct, shares, cover, *, earnings_days=None, n_positions
     (None = the Act Today view couldn't be built); `earnings_days` = THIS ticker's days to its
     report; `n_positions` = the holding count (the earnings-week line scales with it);
     `conditional` = `act_sell_cover.conditional_trim_tickers(view)`; `unread` = the Act Today read
-    isn't for the current book. `surface` = "home" on 🏠 Home (the mismatch text then says Home's
+    isn't for the current book: "changed" / "unread" (A6 C10), read through
+    `stale_withhold.withheld_reason` (a legacy truthy flag reads "changed"). `surface` = "home" on 🏠 Home (the mismatch text then says Home's
     next build re-checks it, since Home has no refresh to offer); any other value (the default
     "card", later "rebalancer") offers "🔄 Refresh from Home". Never raises: anything unexpected is the "couldn't run" decision."""
     try:
@@ -161,8 +157,11 @@ def decide(ticker, weight_pct, shares, cover, *, earnings_days=None, n_positions
         hold = (f"Adds held: 📈 Grow Today adds nothing to {t} while it is at or above "
                 f"{SINGLE_NAME_CEILING:.0f}%."
                 if w is not None and w >= SINGLE_NAME_CEILING else None)
-        if _is_unread(unread):
-            return _result(STATE_UNREAD, "stale", risk_card_decision.unread_text("single-name"),
+        r = stale_withhold.withheld_reason(unread)
+        if r is not None:
+            return _result(STATE_UNREAD, "stale",
+                           stale_withhold.text(r, noun="single-name",
+                                               surface=("home" if surface == "home" else "page")),
                            refresh=True)
         if not isinstance(cover, dict):
             return _result(STATE_UNCHECKED, "view",

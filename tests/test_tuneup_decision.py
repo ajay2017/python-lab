@@ -101,7 +101,8 @@ def _single_card(ticker="SNDK", shares=3):
 def test_unread_wins_over_everything():
     d = td.decide(ROOT_VIEW, subject="SNDK", risk_off_unchecked=["X"], unread=True,
                   risk_off_done=["OKTA"])
-    assert d == {"state": td.STATE_UNREAD, "reason": "stale", "text": td.UNREAD_TEXT, "names": ()}
+    assert d == {"state": td.STATE_UNREAD, "reason": "stale",
+                 "text": _sw.text("changed", noun="beta"), "names": ()}
 
 
 def test_risk_off_over_unchecked():
@@ -153,9 +154,6 @@ def test_risk_off_done_none_and_empty_fall_through_nonempty_list_is_done():
 
 
 def test_each_exact_string_pinned_once():
-    assert td.UNREAD_TEXT == ("No beta decision: 🏠 Home's last check isn't for your current book "
-                              "today (your holdings changed after it, or it hasn't run today). "
-                              "🔄 Refresh from Home.")
     assert td.RISK_OFF_TEXT == ("No beta trim today: today's beta sale is 🏠 Act Today's "
                                 "risk-off trim of {names}.")
     assert td.RISK_OFF_DONE_TEXT == ("No beta trim today: 🏠 Act Today's risk-off trim of {names}, "
@@ -842,7 +840,7 @@ def _ra(session, rec=_BETA_REC, gross=100_000.0, **kw):
 def test_ra_stale_read_is_the_unread_state_with_a_refresh_button():
     v = _ra(_session(act=[_ro("OKTA", 2)], epoch=4, stamp=3))
     assert v["state"] == td.STATE_UNREAD and v["refresh"] is True
-    assert v["decision"] == td.UNREAD_TEXT
+    assert v["decision"] == _sw.text("changed", noun="beta")
 
 
 @pytest.mark.parametrize("name,kw", [
