@@ -2855,90 +2855,58 @@ def _bump_coord_epoch() -> None:
 
 def _render_portfolio_stale_banner(key_suffix: str = "") -> None:
     """
-    Non-blocking companion to _render_portfolio_not_loaded: holdings HAVE
-    been loaded this session, but have since changed (a trade logged
-    elsewhere) without a Home revisit to rebuild _port_df_enriched. Warns
-    rather than silently showing outdated shares/values — the page still
-    renders below with whatever is cached.
-
-    Also covers a second staleness cause (2026-08-04 audit finding): a later
-    Home rerun this session hit a data-load failure. Home's own st.stop()
-    on that path returns before _port_df_enriched is republished, so it
-    keeps serving the pre-outage snapshot with nothing marking it stale —
-    _home_data_outage_at flags that case too.
+    The ONE page-top banner (A6 C11): what this page states, once, at its top, when the
+    book changed after 🏠 Home's last check, Home hasn't checked today's holdings, the refresh
+    after a logged change failed, or Home's rebuild couldn't load market data. Render-only
+    wiring: the decision (which statement, which lines, whether the one 🔄 Refresh from Home
+    button is drawn, claimed or absent, whether the frame notices follow) is
+    `stale_withhold.banner`; a decision surface states the withheld decision, a figure surface
+    states only that its holdings are from before the last change, and a second caption line
+    names the other stale caches. Replaces the pre-C11 stack of separate warnings, which stated a
+    caveat but no decision.
     """
     # A published None means the last build couldn't read the manual stops
-    # (`{}` would mean "none set"). Checked first: it precedes the early return below.
+    # (`{}` would mean "none set"). Checked first: it is a different failure from the book's.
     if "_manual_stops" in st.session_state and st.session_state["_manual_stops"] is None:
         st.error(MANUAL_STOPS_UNREADABLE_BANNER)
 
-    # A crashed republisher is louder than a stale cache, so it goes first.
-    # Rendering this is the point: _refresh_error used to be written and read
-    # nowhere, which made a crashed refresh indistinguishable from a successful
-    # no-op — the same dead-diagnostic problem already logged against
-    # _gate_ledger_save_result / _rec_log_save_result.
-    _refresh_err = st.session_state.get("_refresh_error")
-    if _refresh_err:
-        st.warning(
-            f"⚠️ The post-trade refresh did not complete ({_refresh_err}). The "
-            "figures below may predate your last trade. Revisit 🏠 Home to rebuild."
-        )
-
-    _outage_at = st.session_state.get("_home_data_outage_at")
-    if _outage_at:
-        st.warning(
-            f"⚠️ The last data refresh (at {_outage_at}) failed for one or "
-            "more holdings — the figures below may reflect an earlier, "
-            "pre-outage snapshot. Revisit 🏠 Home to retry."
-        )
-        _render_stale_refresh(f"outage_{key_suffix or 'default'}")
-        return
-    _pd_dropped = getattr(st.session_state.get("_last_port_df"), "attrs", {}).get("dropped_holdings") or []
-    _pd_dropped_text = _dropped_holdings_banner_text(_pd_dropped)
-    if _pd_dropped_text:
-        st.warning(_pd_dropped_text)
-
-    _pd_withheld = getattr(st.session_state.get("_last_port_df"), "attrs", {}).get("score_withheld") or []
-    # Batch 1b C1a (Q2): 📈 Analysis (key_suffix "an") doesn't draw this portfolio-wide notice;
-    # its per-ticker "🚫 Verdict withheld" banner covers the analysed name. The decision is
-    # `util.withheld_notice_text`.
-    _pd_withheld_text = _withheld_notice_text(_pd_withheld, key_suffix)
-    if _pd_withheld_text:
-        st.info(_pd_withheld_text)
-
-    if not _portfolio_snapshot_stale():
-        # Holdings themselves are current — but the caches DERIVED from them
-        # may not be. Weakest branch deliberately last: an outage or a changed
-        # holdings signature is a bigger claim and should win.
-        # Narrowed to the caches THIS surface actually reads (measured per
-        # page, not assumed). Without it, 🪞 Trade Review / 📅 Economic Calendar
-        # / 🌐 Macro — which read none of these — would warn about dimensions
-        # they never display, including a suppression clause that is false on a
-        # page showing no suggestions. A banner that fabricates its own scope
-        # is the defect class this feature exists to close.
-        _nf = coord_freshness.not_fresh_keys(
-            st.session_state.get("_coord_stamps"), _coord_epoch(),
-            coord_freshness.keys_for_surface(key_suffix),
-        )
-        _decided = coord_freshness.decide_stale_banner(_nf)
-        if _decided:
-            _sev, _msg = _decided
-            (st.warning if _sev == "warn" else st.caption)(
-                ("⚠️ " if _sev == "warn" else "") + _msg
-            )
-            # Offer the Home jump ONLY when a Home-produced cache is actually
-            # stale. Sending the user to Home to clear a 🎯 My Edge or 🧩
-            # Intelligence cache changes nothing, and the banner would still be
-            # there when they came back — a control that visibly does not work.
-            if _sev == "warn" and "home" in coord_freshness.stale_producers(_nf):
-                _render_stale_refresh(f"coord_{key_suffix or 'default'}")
-        return
-    st.warning(
-        "⚠️ Your holdings changed since this was last loaded (a trade was "
-        "logged elsewhere this session) — the figures below may be out of "
-        "date. Revisit 🏠 Home to refresh."
+    # N1 (review B1): the count of Home's calls still standing on names you did NOT trade, from the
+    # verified Act Today read (the dock's `n_kept` also counts a re-decided stop on a traded name).
+    try:
+        _bn_kept = stale_withhold.kept_untouched_count(_verified_act_today_read())
+    except Exception:
+        _bn_kept = None
+    _bn = stale_withhold.banner(
+        surface=key_suffix,
+        book=_current_book_state(_get_or_offline(st.session_state, "_home_synth_cache")),
+        holdings_read=_live_book_sig() is not None,
+        frame_current=_frame_current(),
+        frame_stale=_portfolio_snapshot_stale(),
+        refresh_error=st.session_state.get("_refresh_error"),
+        outage_at=st.session_state.get("_home_data_outage_at"),
+        stamps=st.session_state.get("_coord_stamps"),
+        epoch=_coord_epoch(),
+        kept_count=_bn_kept,
     )
-    _render_stale_refresh(f"pnl_{key_suffix or 'default'}")
+    for _bn_line in _bn["lines"]:
+        (st.warning if _bn_line["tone"] == "warning" else st.caption)(_bn_line["text"])
+    if _bn["button"] == "draw":
+        _render_stale_refresh(f"banner_{key_suffix or 'default'}")
+    elif _bn["button"] == "suppress":
+        _claim_stale_refresh()
+    if _bn["frame_notices"]:
+        _pd_dropped = getattr(st.session_state.get("_last_port_df"), "attrs", {}).get("dropped_holdings") or []
+        _pd_dropped_text = _dropped_holdings_banner_text(_pd_dropped)
+        if _pd_dropped_text:
+            st.warning(_pd_dropped_text)
+
+        _pd_withheld = getattr(st.session_state.get("_last_port_df"), "attrs", {}).get("score_withheld") or []
+        # Batch 1b C1a (Q2): 📈 Analysis (key_suffix "an") doesn't draw this portfolio-wide notice;
+        # its per-ticker "🚫 Verdict withheld" banner covers the analysed name. The decision is
+        # `util.withheld_notice_text`.
+        _pd_withheld_text = _withheld_notice_text(_pd_withheld, key_suffix)
+        if _pd_withheld_text:
+            st.info(_pd_withheld_text)
 
 
 def _budget_strict_trades():
@@ -3761,6 +3729,9 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         st.session_state["_acct_gate_cache"]   = _basis
         st.session_state["_portfolio_value"]   = _value
         st.session_state["_refresh_error"]     = None
+        # A6 C11 R3: the frame was just republished by a finished rebuild, so an earlier rebuild failure's
+        # stamp no longer describes it (it would keep the page-top banner stating an outage).
+        st.session_state.pop("_home_data_outage_at", None)
         # R3 C3: keep an existing Home stamp (this rebuilds only the frame keys, so
         # re-dating it would vouch for Home's pre-open tone / sectors / Brief); stamp
         # the day it is BUILT (never the trade's date) only when there is none.
@@ -6812,6 +6783,13 @@ def _render_stale_refresh(key_suffix: str) -> None:
         st.rerun()
 
 
+def _claim_stale_refresh() -> None:
+    """Take this run's one 🔄 Refresh slot WITHOUT drawing the button (A6 C11): the page-top banner
+    says the holdings couldn't be read, and Refresh from Home can't fix that, so no later in-card
+    call may draw one either. Same nav flag `_render_stale_refresh` sets (not a coordination cache)."""
+    st.session_state["_sw_refresh_run"] = st.session_state.get("_home_dock_run_n")
+
+
 def _verified_act_today_read():
     """{"view", "brief", "why", "book", "partial"} for today's Act Today, or None = the read
     itself failed.
@@ -8617,6 +8595,9 @@ if page == "🏠 Home":
     except Exception as _dk_re:
         print(f"[market_trend] dock chips redraw failed: {type(_dk_re).__name__}: {_dk_re}")
     st.session_state.pop("_home_data_outage_at", None)  # this load succeeded — clear any outage flag
+    # A6 C11: only the post-trade republisher ever cleared `_refresh_error`; a good Home build rebuilt
+    # the frame the error said was behind, so the page-top banner stops stating a failed refresh.
+    st.session_state.pop("_refresh_error", None)
 
     # ── Stock split detection ─────────────────────────────────────────────────
     # M3a: the SAME broker snapshot and pending imports every surface passes. The cache key
@@ -34453,9 +34434,10 @@ elif page == "📋 Watchlist":
         st.warning(_wl_beta_note)
 
     # STALE is a different claim from the OFFLINE banner above, and the two
-    # cannot contradict each other — but NOT for the reason first written here.
-    # The original comment said decide_stale_banner() is "silent on ABSENT by
-    # design", which is true and yet did not deliver the invariant: a FAILED
+    # cannot contradict each other. The page-top banner (A6 C11,
+    # `stale_withhold.banner`) states this page's decision after a trade; its caption
+    # line (`coord_freshness.decide_stale_banner`, the caption tier) is silent on ABSENT
+    # by design, which alone did not deliver the invariant: a FAILED
     # producer publishes the None sentinel, and `_stamp_coord` used to stamp on
     # PRESENCE, so the sentinel was stamped and later read STALE. This page is
     # where that became visible, because both banners render here: one said the
@@ -34464,7 +34446,8 @@ elif page == "📋 Watchlist":
     # drops any prior stamp — so a failed producer reads ABSENT and only the
     # OFFLINE banner above speaks. Ordered second because "the gates could not
     # run at all" is the stronger claim than "the gates ran on pre-trade data".
-    # Both must precede the recommendations they qualify.
+    # Both must precede the recommendations they qualify. This page's Enter Now fit checks
+    # are self-built (A6 OQ3), so its book line states "from Home" scope only.
     _render_portfolio_stale_banner(key_suffix="wl")
 
     # ── Shared new-entry check: per-run context (docs/plans/shared-entry-check.md) ──
@@ -50028,16 +50011,20 @@ elif page == "🔔 Catalyst Watch":
     # (stashed in session) — so this is the SAME rich content the old Home
     # 'Earnings' tab showed, now living here. If Home hasn't been opened this
     # session, prompt rather than re-deriving (avoids a heavy duplicate load).
+    _cw_pdf = st.session_state.get("_last_port_df")
+    _cw_hd  = st.session_state.get("_last_held_data")
+    _cw_loaded = not (_cw_pdf is None or _cw_hd is None or (hasattr(_cw_pdf, "empty") and _cw_pdf.empty))
+    # A6 C11: the page-top banner sits ABOVE the tabs (a banner inside the Positions tab is invisible
+    # from 📡 Radar / 🧭 Entry Candidates); drawn only once the portfolio is loaded, as before.
+    if _cw_loaded:
+        _render_portfolio_stale_banner(key_suffix="cw")
     _cw_tab_hold, _cw_tab_radar, _cw_tab_entry = st.tabs(["📋 Positions", "📡 Radar", "🧭 Entry Candidates"])
 
     with _cw_tab_hold:
         st.markdown("## 📊 Your Positions — Earnings")
-        _cw_pdf = st.session_state.get("_last_port_df")
-        _cw_hd  = st.session_state.get("_last_held_data")
-        if _cw_pdf is None or _cw_hd is None or (hasattr(_cw_pdf, "empty") and _cw_pdf.empty):
+        if not _cw_loaded:
             _render_portfolio_not_loaded(show_home_button=True, key_suffix="cw")
         else:
-            _render_portfolio_stale_banner(key_suffix="cw")
             _render_holdings_earnings(_cw_pdf, _cw_hd)
             _cw_hold_tk = sorted({
                 str(r.get("Ticker", "")).strip().upper()

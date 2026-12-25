@@ -447,6 +447,13 @@ def tier_of(key: str) -> str | None:
 def decide_stale_banner(not_fresh: dict | None) -> tuple | None:
     """(severity, message) or None. Pure — the renderer does no deciding.
 
+    A6 C11: this is the CAPTION TIER only. The page-top banner
+    (`stale_withhold.banner`) states the page's own decision about the book (changed /
+    unread / refresh failed / rebuild failed) and calls this for its second line, which
+    names only the figures that still describe the book from before the last trade and
+    the page that re-checks them. It makes no claim about the holdings and carries no
+    "suppress" clause: a withheld decision is stated by the page-top banner, not here.
+
     Severity is tiered rather than uniform, per an explicit user decision
     (2026-08-28): every logged trade makes these caches technically stale, but
     a 3-share add to an 18-name book does not move beta or correlation, and a
@@ -471,21 +478,15 @@ def decide_stale_banner(not_fresh: dict | None) -> tuple | None:
 
     dims, plural = _dimension_names(stale)
     msg = (
-        "Your holdings are current. "
         f"{dims} below still {'describe' if plural else 'describes'} the book "
         "from before your last trade."
     )
-    if gate_bearing:
-        msg += (
-            " That includes a check that can SUPPRESS a suggestion, so an "
-            "action may be shown here that the app would otherwise hold back."
-        )
     producers = stale_producers(stale)
     labels = [PRODUCER_LABELS[p] for p in sorted(producers) if p in PRODUCER_LABELS]
     if len(labels) == 1:
-        msg += f" Revisit {labels[0]} to refresh."
+        msg += f" Open {labels[0]} to re-check."
     elif labels:
-        msg += f" Revisit {' and '.join(labels)} to refresh."
+        msg += f" Open {' and '.join(labels)} to re-check."
     return severity, msg
 
 
@@ -601,8 +602,10 @@ SURFACE_KEYS: dict[str, tuple] = {
     # `_reduce_calls`, app.py ~19302) name "Reduce/Exit calls" when stale. "cw" (🔔
     # Catalyst Watch) does NOT: its EXIT / REDUCE cards are built live from the current
     # book, and its Act Today mention fails closed when `_reduce_calls` is stale (the
-    # unverified caption is the disclosure), so a "from before your last trade … can
-    # SUPPRESS" warning there would be false (Opus review 2026-11-25).
+    # unverified caption is the disclosure), so a "from before your last trade" warning
+    # naming Reduce/Exit calls there would be false (Opus review 2026-11-25). (A6 C11: the
+    # warning is now `decide_stale_banner`'s caption tier only; the page-top
+    # `stale_withhold.banner` states the page's decision.)
     "aa":    ("_actions_cache", "_alert_list_cache", "_concentration_recs_cache",
               "_div_recs_cache", "_grow_composites",
               "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache",
@@ -626,8 +629,11 @@ SURFACE_KEYS: dict[str, tuple] = {
     "ph":    ("_avg_corr_cache", "_div_score_cache", "_fragility_cache", "_highbeta_share",
               "_port_risk_cache", "_corr_coverage_cache", "_corr_unchecked_cache"),
     "macro": (),
+    # A6 C11 N2: `_wl_budget_plan_cache` is NOT listed: plan_downstream checks the plan's own
+    # day / epoch and rejects a stale plan (budget_view WL_MISSING_NOTE), so a "Watchlist
+    # share counts below still describe the book" caption on 📈 was false.
     "an":    ("_port_risk_cache",
-              "_reduce_calls", "_new_position_budget_cache", "_wl_budget_plan_cache",
+              "_reduce_calls", "_new_position_budget_cache",
               "_home_synth_cache",
               # ClusterWeightUncapped C2b: the group read Analysis holds a not-held buy from
               "_group_cap_cache"),

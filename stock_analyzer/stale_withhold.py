@@ -49,6 +49,12 @@ app.py passes from a read; `tail` and the `_WHY_*` clauses are the one source `t
 and `reduce_view` build from. C10b: 🧾 Summary's reduce/exit line (`summary_reduce_line`) and its
 pointer cards' short reason (`summary_card_reason`) come from the same clauses.
 
+Part 12 (C11a): the one page-top banner (`banner`, `DECISION_SURFACES`): what a page states, once, at
+its top after the book changed, Home's rebuild or the post-trade refresh failed, or Home hasn't checked
+today's holdings. A decision surface states the withheld decision; a figure surface states only that
+its holdings are from before the last change; a caption line names the other stale caches
+(`coord_freshness.decide_stale_banner`, the caption tier).
+
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
 """
@@ -62,8 +68,8 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from stock_analyzer import (
-    act_sell_cover, conditional_exit, decision_bucket, home_currency, stop_breach_timing,
-    trim_sizing,
+    act_sell_cover, conditional_exit, coord_freshness, decision_bucket, home_currency,
+    stop_breach_timing, trim_sizing,
 )
 from stock_analyzer.act_today_view import act_today_view as _act_today_view
 from stock_analyzer.act_today_view import is_offline_brief
@@ -2052,3 +2058,237 @@ def watchlist_soft_line(soft, action) -> str | None:
         return None
     except Exception:
         return None
+
+
+# ═══════════════ Part 12 (C11): the one page-top banner ═══════════════
+# What a page states, once, at its top (A6 C11, spec c:/tmp/a6_handoff/a6_c11_spec.md incl. its
+# adversarial pass). Line A is the page-scope statement; line B is the caption tier
+# (`coord_freshness.decide_stale_banner`) for the other stale caches. A DECISION surface states the
+# withheld decision; a FIGURE surface (it shows figures from Home's frame and states no Home decision)
+# states only that its holdings are from before the last change. An unknown suffix, including "", is a
+# decision surface (fail toward the stronger statement). No `$`, `**`, `<` or `>`, and no count.
+DECISION_SURFACES = frozenset({"judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw"})
+_FIGURE_SURFACES = frozenset({"pi", "ph", "macro", "tr", "acct", "ec"})
+# A page that PRODUCES some registry keys never states those as stale on itself (🎯 My Edge
+# re-publishes its own mirrors after its banner): surface suffix -> `PORTFOLIO_DEPENDENT_KEYS` producer.
+_SELF_PRODUCER = {"me": "my_edge"}
+
+_NO_DECISION_LAST = f"No decision below from {_HOME}'s last check on anything that depends on your whole book"
+_WHY_CHANGED_AFTER_IT = "your holdings or sectors changed after it"
+_COULDNT_LOAD = "couldn't load market data for one or more holdings"
+_STOP_NAMED = (f" A stop exit {_HOME} called on a name you traded is re-checked from your new share "
+               f"count.")
+_STOP_ANY = f" A stop exit {_HOME} called is re-checked from your new share count."
+_KEPT = f" A call {_HOME} made from one name's own data, on a name you didn't trade, still stands."
+_CLAUSE_REFRESH = " and the refresh after your last change didn't finish"
+_CLAUSE_FRAME = f" and {_HOME} hasn't rebuilt your holdings since"
+_FRAME_STALE_FIG = (f"⚠️ The holdings below are from before your last change: {_HOME} hasn't rebuilt "
+                    f"them since. {_TAILS['page']}")
+_REFRESH_FIG = (f"⚠️ The holdings below are from before your last change: the refresh after it didn't "
+                f"finish. {_TAILS['page']}")
+_REFRESH_DEC = (f"⚠️ {_NO_DECISION_LAST}: the refresh after your last change didn't finish. "
+                f"{_TAILS['page']}")
+_HOLDINGS_UNREAD_TEXT = f"⚠️ No decision below on anything from {_HOME}: your holdings couldn't be read."
+_BANNER_EXC_TEXT = (f"⚠️ {_NO_DECISION_LAST}: this page couldn't check it against your holdings. "
+                    f"{_TAILS['page']}")
+# The same last resort on a figure surface, which states no Home decision.
+_BANNER_EXC_FIG_TEXT = (f"⚠️ The holdings below couldn't be checked against your last change. "
+                        f"{_TAILS['page']}")
+
+
+def kept_untouched_count(read):
+    """How many of Home's calls still stand on a name you did NOT trade, for the banner's kept
+    sentence (A6 C11 review B1): None unless the verified read (`_verified_act_today_read()`) is a
+    CHANGED book with a `PartialRead` built on it and a known touched set; else the number of its
+    kept active cards whose subject is a non-empty name outside `touched`. `PartialRead.n_kept` is
+    NOT this count: it also includes a re-decided stop breach on a traded name. Never raises
+    (an exception reads None)."""
+    try:
+        book = read.get("book") if isinstance(read, dict) else None
+        if not isinstance(book, dict) or book.get("state") != CHANGED:
+            return None
+        p = _partial_on(read)
+        touched = _norm_names(book.get("touched"))
+        if p is None or touched is None or not isinstance(p.kept, dict):
+            return None
+        active = p.kept.get("active")
+        if not isinstance(active, list):
+            return None
+        n = 0
+        for it in active:
+            t = subject(it).upper() if isinstance(it, dict) else ""
+            if t and t not in touched:
+                n += 1
+        return n
+    except Exception:
+        return None
+
+
+def _b_out(state, lines, button, frame_notices) -> dict:
+    return {"state": state, "lines": tuple(lines), "button": button,
+            "frame_notices": bool(frame_notices)}
+
+
+def _b_line(tone, txt) -> dict:
+    return {"tone": tone, "text": txt}
+
+
+def _b_set(v) -> bool:
+    """A failure stamp / message that is present: not None and not the empty string."""
+    return v is not None and not (isinstance(v, str) and v == "")
+
+
+def _b_rebuild(at) -> str:
+    """"the rebuild at {at}" for a real stamp, else "the last rebuild" (a junk stamp)."""
+    if isinstance(at, str) and at.strip():
+        return f"the rebuild at {at.strip()}"
+    return "the last rebuild"
+
+
+def _b_names(touched) -> str:
+    """The " or on ..." phrase: None (every holding may be touched) reads "any single holding"."""
+    if touched is None:
+        return " or on any single holding"
+    if not touched:
+        return ""
+    names = sorted(touched)
+    return " or on " + (names[0] if len(names) == 1
+                        else ", ".join(names[:-1]) + " and " + names[-1])
+
+
+def _b_changed_text(touched, clause, stop, kept) -> str:
+    return (f"⚠️ {_NO_DECISION_LAST}{_b_names(touched)}: {_WHY_CHANGED_AFTER_IT}{clause}.{stop}{kept} "
+            f"{_TAILS['page']}")
+
+
+def _b_clause(err, outage, outage_at, frame_stale) -> str:
+    if err:
+        return _CLAUSE_REFRESH
+    if outage:
+        return f" and {_b_rebuild(outage_at)} {_COULDNT_LOAD}"
+    if frame_stale is True:
+        return _CLAUSE_FRAME
+    return ""
+
+
+def _b_home_behind(stamps, epoch) -> bool:
+    return any(coord_freshness.classify(stamps, epoch, k) == STALE
+               for k in coord_freshness.keys_for_producer("home"))
+
+
+def _b_line_a(decision, bstate, book, holdings_read, frame_current, frame_stale, kept_count,
+              err, outage, outage_at, stamps, epoch):
+    """(state, text, button) of the page-scope line, or None."""
+    tail = _TAILS["page"]
+    if not decision:
+        if err:
+            return "refresh_error", _REFRESH_FIG, "draw"
+        if outage:
+            opening = _b_rebuild(outage_at)
+            opening = opening[:1].upper() + opening[1:]
+            return ("outage", f"⚠️ {opening} {_COULDNT_LOAD}, so the holdings below are from its last "
+                              f"finished build. {tail}", "draw")
+        if frame_stale is True:
+            return "frame_stale", _FRAME_STALE_FIG, "draw"
+        return None
+    if bstate == UNREAD:
+        if holdings_read is not True:
+            return "holdings_unread", _HOLDINGS_UNREAD_TEXT, "suppress"
+        also = f", and {_b_rebuild(outage_at)} {_COULDNT_LOAD}" if outage else ""
+        return ("unread", f"⚠️ No decision below on anything from {_HOME}: {_WHY_UNREAD}{also}. {tail}",
+                "draw")
+    clause = _b_clause(err, outage, outage_at, frame_stale)
+    if bstate == CHANGED:
+        touched = _norm_names(book.get("touched"))
+        # R1: a stop exit is re-decided only from a live frame; touched None (every name) re-decides
+        # every stop breach, touched empty (a sector / epoch bump) none.
+        stop = ""
+        if frame_current is True and (touched is None or len(touched) > 0):
+            stop = _STOP_ANY if touched is None else _STOP_NAMED
+        kept = ""
+        if (touched is not None and isinstance(kept_count, int)
+                and not isinstance(kept_count, bool) and kept_count > 0):
+            kept = _KEPT
+        return "changed", _b_changed_text(touched, clause, stop, kept), "draw"
+    # CURRENT / OFFLINE / an unknown book: Home's own caches can still be behind a trade whose
+    # memo has not been re-read (the touched-None form: no stop sentence, no kept sentence).
+    if _b_home_behind(stamps, epoch):
+        return "changed", _b_changed_text(None, clause, "", ""), "draw"
+    if err:
+        return "refresh_error", _REFRESH_DEC, "draw"
+    if outage:
+        opening = _b_rebuild(outage_at)
+        opening = opening[:1].upper() + opening[1:]
+        return ("outage", f"⚠️ {opening} {_COULDNT_LOAD}, so anything below is from {_HOME}'s last "
+                          f"finished check. {tail}", "draw")
+    return None
+
+
+def _b_line_b(surf, stamps, epoch, line_a_drawn):
+    """(tone, text) of the caption tier, or None: the STALE caches this surface reads, less the keys
+    its own page produces and, under line A, Home's keys (line A already states those)."""
+    nf = coord_freshness.not_fresh_keys(stamps, epoch, coord_freshness.keys_for_surface(surf))
+    self_prod = _SELF_PRODUCER.get(surf)
+    keep = {}
+    for k, v in nf.items():
+        if v != STALE:
+            continue
+        prod = coord_freshness.PORTFOLIO_DEPENDENT_KEYS.get(k, {}).get("producer")
+        if self_prod is not None and prod == self_prod:
+            continue
+        if line_a_drawn and prod == "home":
+            continue
+        keep[k] = v
+    decided = coord_freshness.decide_stale_banner(keep)
+    if not decided:
+        return None
+    sev, msg = decided
+    return ("warning", "⚠️ " + msg) if sev == "warn" else ("caption", msg)
+
+
+def banner(*, surface, book, holdings_read, frame_current, frame_stale, refresh_error, outage_at,
+           stamps, epoch, kept_count) -> dict:
+    """The page-top banner for one surface: {"state", "lines", "button", "frame_notices"}.
+
+    `surface` is the `_render_portfolio_stale_banner` key suffix; `book` is `book_state`'s dict (a
+    junk book reads as unknown); `holdings_read` is whether the live holdings signature could be read;
+    `frame_current` is `_frame_current()` and `frame_stale` is `_portfolio_snapshot_stale()` (True /
+    False); `refresh_error` / `outage_at` are the session's `_refresh_error` / `_home_data_outage_at`
+    (None or "" = none); `stamps` / `epoch` are the coordination stamps and epoch; `kept_count` is the
+    count of Home's calls that still stand on untouched names (an int above 0, else no sentence).
+
+    "state": "changed", "unread", "holdings_unread", "refresh_error", "outage" or "frame_stale" (line A
+    drawn), "caption" (line B only) or None. "lines": 0-2 {"tone": "warning" | "caption", "text"}, line
+    A first. "button": "draw" (the page draws 🔄 Refresh from Home), "suppress" (it claims the slot and
+    draws none: the holdings couldn't be read) or None (a caption never draws one). "frame_notices":
+    whether the page also states its dropped-holdings / withheld notices (False under a rebuild
+    failure, which already says the figures are old).
+
+    A decision surface (`DECISION_SURFACES` and any unknown suffix) states, in order: the book is
+    UNREAD (holdings unreadable reads "holdings_unread"); CHANGED; Home's own caches behind the book on
+    a CURRENT / OFFLINE / unknown one (the touched-None "changed" line; OFFLINE with nothing stale says
+    nothing); a failed refresh; a failed rebuild. A figure surface states only a failed refresh, a
+    failed rebuild or a frame behind the live holdings, never a Home decision. Line B is the caption
+    tier for the other stale caches. Pure; never raises: an exception reads the generic "changed" line
+    with the Refresh button (fail closed)."""
+    try:
+        surf = surface if isinstance(surface, str) else ""
+        decision = surf not in _FIGURE_SURFACES
+        bstate = book.get("state") if isinstance(book, dict) else None
+        err, outage = _b_set(refresh_error), _b_set(outage_at)
+        a = _b_line_a(decision, bstate, book, holdings_read, frame_current, frame_stale,
+                      kept_count, err, outage, outage_at, stamps, epoch)
+        b = _b_line_b(surf, stamps, epoch, a is not None)
+        lines = []
+        if a is not None:
+            lines.append(_b_line("warning", a[1]))
+        if b is not None:
+            lines.append(_b_line(b[0], b[1]))
+        if a is not None:
+            return _b_out(a[0], lines, a[2], not outage)
+        return _b_out("caption" if b is not None else None, lines, None, not outage)
+    except Exception:
+        if isinstance(surface, str) and surface in _FIGURE_SURFACES:
+            # a figure surface states no Home decision, even as a last resort
+            return _b_out("frame_stale", [_b_line("warning", _BANNER_EXC_FIG_TEXT)], "draw", True)
+        return _b_out(CHANGED, [_b_line("warning", _BANNER_EXC_TEXT)], "draw", True)

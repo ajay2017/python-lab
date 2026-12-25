@@ -67,7 +67,9 @@ class TestDecideStaleBanner:
     def test_gate_bearing_stale_escalates_to_warn(self):
         sev, msg = cf.decide_stale_banner({"_reduce_calls": cf.STALE})
         assert sev == "warn"
-        assert "SUPPRESS" in msg
+        # A6 C11: the banner states the page's decision (stale_withhold.banner); this is the
+        # caption tier only, so the "SUPPRESS" clause is gone.
+        assert "SUPPRESS" not in msg
 
     def test_decorative_only_stays_a_quiet_caption(self):
         """The user's explicit 2026-08-28 decision: tier by cache type so the
@@ -89,12 +91,12 @@ class TestDecideStaleBanner:
         assert "_corr_df_cache" not in msg
         assert "correlation" in msg.lower()
 
-    def test_holdings_are_stated_current_so_the_two_banners_do_not_contradict(self):
-        """This branch runs only when _portfolio_snapshot_stale() is False, so
-        the copy must not imply the holdings themselves are out of date — the
-        stronger branch above it owns that claim."""
+    def test_the_caption_tier_no_longer_states_the_holdings_current(self):
+        """A6 C11: the page-top banner (stale_withhold.banner) owns every claim about the
+        book; this caption tier says only which figures describe the book from before the
+        last trade, so it must not assert "Your holdings are current" beside it."""
         _, msg = cf.decide_stale_banner({"_reduce_calls": cf.STALE})
-        assert "holdings are current" in msg.lower()
+        assert "holdings are current" not in msg.lower()
 
     def test_singular_and_plural_agree(self):
         _, one = cf.decide_stale_banner({"_leverage_cache": cf.STALE})
@@ -184,7 +186,8 @@ class TestSurfaceNarrowing:
 
     def test_a_surface_reading_a_suppressor_still_warns(self):
         """📈 Analysis, 🎯 My Edge and 🧑‍⚖️ The Judge read _reduce_calls, so the
-        suppression clause is TRUE there and must survive narrowing.
+        warning tier (gate-bearing) must survive narrowing. (A6 C11: the "SUPPRESS"
+        clause itself is gone from the message; the severity is the pin.)
 
         `judge` added 2026-08-28: The Judge feeds _reduce_calls straight into
         audit_coherence as the set it checks protective vetoes against, so a
@@ -197,7 +200,7 @@ class TestSurfaceNarrowing:
                 cf.not_fresh_keys(self._stale(), 2, cf.keys_for_surface(suffix))
             )
             assert sev == "warn", suffix
-            assert "SUPPRESS" in msg, suffix
+            assert "SUPPRESS" not in msg, suffix
 
     def test_analysis_no_longer_claims_the_mirror_caches_but_my_edge_does(self):
         """Option B C2 (#27) removed 📈 Analysis's Investor Mirror banner, so nothing on
@@ -254,10 +257,9 @@ class TestSurfaceNarrowing:
             cf.not_fresh_keys(self._stale(), 2, cf.keys_for_surface("wl"))
         )
         assert sev == "warn"
-        # The suppression clause is what makes this a warning rather than a
-        # caption, and it is TRUE here: a stale sector-overlap gate can let
-        # through a Ready-to-Enter the app would otherwise hold back.
-        assert "SUPPRESS" in msg
+        # A6 C11: the gate-bearing tier is what makes this a warning; the "SUPPRESS"
+        # clause is no longer in the message.
+        assert "SUPPRESS" not in msg
         # Copy discipline: a banner on the sizing surface must name dimensions,
         # never session_state keys.
         for _k in cf.keys_for_surface("wl"):
@@ -517,6 +519,10 @@ class TestSurfaceMapCoversTheWidenedRegistry:
             "_n_danger_cache", "_n_warning_cache", "_earnings_posture_alerts_cache",
             # A6 C9a-1: only the sidebar nav badge reads it now (📋 Watchlist's caution is deleted)
             "_risk_high_alerts_cache",
+            # A6 C11 N2: its only reader (`_budget_downstream_plan` -> budget_view.plan_downstream)
+            # checks the plan's own day / epoch and withholds or caveats a stale plan, so a
+            # 📈 Analysis caption about it was false. Self-checked, not forgotten.
+            "_wl_budget_plan_cache",
         }
 
 

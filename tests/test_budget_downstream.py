@@ -674,7 +674,9 @@ def test_b1_registry_and_surface_wiring():
     from stock_analyzer import coord_freshness as cf
     k = "_wl_budget_plan_cache"
     assert cf.tier_of(k) == cf.TIER_GATE
-    assert k in cf.keys_for_surface("an")
+    # A6 C11 N2: the banner's caption tier no longer reads it on 📈 Analysis; plan_downstream
+    # checks the plan's day/epoch itself (budget_view WL_MISSING_NOTE)
+    assert k not in cf.keys_for_surface("an")
     assert k in cf.keys_for_producer("watchlist")
     assert "watchlist" in cf.PRODUCER_LABELS
 
