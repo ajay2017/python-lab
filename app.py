@@ -11258,7 +11258,7 @@ if page == "🏠 Home":
     # computed, HIT restored), so 🔗 Risk Analysis and 📡 Signals pair lines state today's pause.
     try:
         st.session_state["_corr_add_blocks_cache"] = cluster_watch.add_blocks_cache_entry(
-            _cluster_add_blocks, _pair_add_blocks,
+            _cluster_add_blocks, _pair_add_blocks, corr_coverage=_corr_cov,   # Health: the SAME coverage Grow Today got
             day=_sig_now.date(), epoch=_coord_epoch())
     except Exception:
         st.session_state["_corr_add_blocks_cache"] = None
@@ -28742,6 +28742,24 @@ elif page == "🏆 Health":
     _ph_fragility = st.session_state.get("_fragility_cache")
     _ph_port_risk = st.session_state.get("_port_risk_cache") or {}
 
+    # HealthOtherDimensionCopy C2: each improvement line is the app's own decision for that
+    # dimension, relayed from its owner (health_decisions.build, plan docs/plans/health-decision-lines.md),
+    # built ONCE per render over the SAME frame (`_ph_pdf`) the sub-scores read. `recs` is the raw,
+    # unstripped risk-advisor list (the G-01 hold names come from the beta rec).
+    from stock_analyzer import health_decisions
+    _ph_read     = _verified_act_today_read()
+    _ph_recs     = _get_or_offline(st.session_state, "_risk_advisor_recs_cache")   # None = offline
+    _ph_beta_dec = _ra_beta_decision(tuneup_decision.find_beta_rec(_ph_recs), _ph_read)
+    _ph_group    = group_cap_surfaces.read_from_cache(
+        _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())
+    _ph_add_view = cluster_watch.add_blocks_from_cache(
+        cache=_get_or_offline(st.session_state, "_corr_add_blocks_cache"), today=_today_et(),
+        epoch=_coord_epoch())
+    _ph_lines = health_decisions.build(
+        recs=_ph_recs, beta_decision=_ph_beta_dec, group_read=_ph_group, add_view=_ph_add_view,
+        budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
+        today=_today_et(), read=_ph_read, port_df=_ph_pdf)
+
     _ph_result = compute_health_score(
         port_df      = _ph_pdf,
         div_score_val= _ph_div_score,
@@ -28753,6 +28771,7 @@ elif page == "🏆 Health":
         # `or {}` -- None must stay "unknown" so the sub-score is withheld.
         corr_coverage  = st.session_state.get("_corr_coverage_cache"),
         corr_unchecked = st.session_state.get("_corr_unchecked_cache"),
+        decision_lines = _ph_lines,
     )
 
     _ph_overall = _ph_result["overall"]
@@ -28771,7 +28790,7 @@ elif page == "🏆 Health":
     _ph_bubble_pct = max(3.0, min(_ph_score_num, 97.0))
 
     _ph_gauge_notes = {
-        "A": "Excellent construction — maintain this discipline as your book evolves.",
+        "A": "Excellent construction. The grade itself sells or holds nothing.",
         "B": "Solid foundation. The lowest-scoring dimensions are listed below.",
         "C": "Structural gaps present. The grade itself sells or holds nothing.",
         "D": "Significant concerns across multiple dimensions. The grade itself sells or holds nothing.",
@@ -28833,9 +28852,10 @@ elif page == "🏆 Health":
     _ph_dim_notes = {
         "concentration": (
             "Too much weight in one name or sector amplifies the impact of a single "
-            "bad move on your whole book. Score is 100 below the elevated threshold "
-            "(10% single-name, 25% sector), then falls to 0 at the hard cap "
-            "(15% / 35%) — only the elevated-to-cap band is penalised."
+            "bad move on your whole book. Score is 100 up to the elevated level "
+            f"(a sector's is {SECTOR_ELEVATED:.0f}%), then falls to 0 at the hard cap "
+            f"({SINGLE_NAME_CEILING:.0f}% for a name, {SECTOR_CEILING:.0f}% for a sector) "
+            "— only the elevated-to-cap band is penalised."
             f" The score sells or holds nothing: at the caps new buys are held, and 🏠 Act Today "
             f"trims a name above {SINGLE_NAME_TRIM_TRIGGER:.0f}% and your largest sector from "
             f"{SECTOR_TRIM_TRIGGER:.0f}%."
@@ -28856,13 +28876,16 @@ elif page == "🏆 Health":
         ),
         "factor_exposure": (
             "A high-beta, fragile book amplifies market moves in both directions. "
-            "In a routine -10% pullback a fragile book can fall 2-3x that — "
-            "this score rewards calm, balanced beta."
+            f"Fragile means portfolio beta at or above {PORTFOLIO_BETA_CEILING:.1f}: in a "
+            f"{abs(FRAGILITY_PULLBACK_PCT):g}% market pullback the book falls about beta times "
+            "that. This score rewards calm, balanced beta. "
+            "The score sells or holds nothing: the app's only beta sale is "
+            "🏠 Act Today's risk-off trim."
         ),
         "signal_integrity": (
-            "Tracks how much of your book weight the engine still endorses at "
-            "Buy quality (composite ≥ 65). Holding deteriorating names without "
-            "acting erodes long-run returns — this score penalises drift."
+            "Tracks how much of your book weight sits in holdings scored "
+            f"{COMPOSITE_BUY} or higher, the score 📈 Grow Today's adds need. "
+            "The score sells or holds nothing."
         ),
     }
 
@@ -29005,24 +29028,28 @@ elif page == "🏆 Health":
                         f"**{_ph_sid['n_below_hold']}**"
                     )
 
-    # ── Priority improvements ─────────────────────────────────────────────────
-    st.markdown("#### Priority improvements")
+    # ── The app's decisions on the lowest-scoring dimensions ──────────────────
+    # HealthOtherDimensionCopy C2: count-aware heading (one dimension can be all that scored),
+    # the decision first, the fact box under it.
+    if len(_ph_improv) == 1:
+        st.markdown("#### The app's decisions on your lowest-scoring dimension")
+    else:
+        st.markdown("#### The app's decisions on your two lowest-scoring dimensions")
     if not _ph_improv:
-        st.success(
-            "No major structural concerns — all construction dimensions score above the "
-            "attention threshold. Keep monitoring as positions and regime evolve.",
-            icon="✅",
-        )
+        st.info("No decision: no dimension could be scored.", icon="ℹ️")
     else:
         # 2026-09-24 app review E1: each card's copy names a destination page
         # ("Check the concentration section on Portfolio Overview", etc.) but
         # had no way to click there — a missing affordance, not just prose.
+        # HealthOtherDimensionCopy C2: the button opens the page that owns the call the line states
+        # (sector spread's only related call is 📡 Signals & Advice's Diversification tab; a score
+        # line's sale is 🏠 Act Today's).
         _ph_dest_page = {
             "concentration":    "🥧 Portfolio Overview",
-            "sector_balance":   "🏠 Home",
+            "sector_balance":   "📡 Signals & Advice",
             "diversification":  "🔗 Risk Analysis",
             "factor_exposure":  "🔗 Risk Analysis",
-            "signal_integrity": "📡 Signals & Advice",
+            "signal_integrity": "🏠 Home",
         }
         for _ph_imp in _ph_improv:
             _ph_imp_color = score_color(_ph_imp["score"])
@@ -29045,8 +29072,8 @@ elif page == "🏆 Health":
                     {_ph_icons.get(_ph_imp['dimension'],'')} {_ph_imp['label']}
                     &nbsp;·&nbsp;{_ph_imp['score']:.0f}/100
                   </span>
+                  <div style="font-size:13px;color:#e5e7eb;margin-top:6px;">{_safe_html(_ph_imp['action'])}</div>
                   {_ph_specific_html}
-                  <span style="font-size:13px;color:#d1d5db;">{_safe_html(_ph_imp['action'])}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -29057,6 +29084,9 @@ elif page == "🏆 Health":
             ):
                 st.session_state["_pending_page"] = _ph_dest
                 st.rerun()
+        # A withheld line (the book changed since 🏠 Home's check): the one Refresh button.
+        if any(_ph_i.get("refresh") is True for _ph_i in _ph_improv):
+            _render_stale_refresh("ph_imp")
 
     if _ph_result["n_available"] < 5:
         # A-M2: a dimension can now be missing because its data was judged
@@ -51270,7 +51300,7 @@ elif page == "📖 User Guide":
                 """
 Once your trades are logged and reconciled (see *First run* above), your daily routine is short:
 
-1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today". Within the same day, after your holdings change on another page (a trade logged, deleted or imported, or a rebuild), 🧾 Summary's Act Today, Risk Posture and reduce/exit vetoes show only the calls that still stand and say *No decision* on the rest (since 2026-12-24), 🧑‍⚖️ The Judge says *No decision on T* instead of a coherence gap, and 📡 Signals shows only the cards and alerts that still stand, says *No decision* on the rest (its 🧩 Diversification tab and buy ideas too), and never goes green on the Brief Home built before that change, and 🥧 Portfolio Overview's Position Drill-Down, Opportunity Signals, Sector Gaps and ⚖️ Rebalancer keep only an Act Today sale that still stands and say *No add decision* on every add; 📈 Analysis and 🏠 Research a Stock keep only an Act Today sale that still stands on a held name and say *No decision on T* on everything else, with no Hold box and no add size (the same when 🏠 Home hasn't checked today's holdings yet, for example on a weekend or before Home builds in the morning); until you open 🏠 Home again (🔄 Refresh from Home), this visit doesn't save the weekly portfolio record. Since 2026-12-25 each page that states a decision from 🏠 Home's last check (🧾 Summary, 🧑‍⚖️ The Judge, 📡 Signals & Advice, 🔗 Risk Analysis, 🥧 Portfolio Overview, 📈 Analysis, 📋 Watchlist, 📒 Trade Journal, 🔔 Catalyst Watch, 🎯 My Edge) opens with one ⚠️ line that says what is withheld and why, with one 🔄 Refresh from Home button at the top of the page (no button when your holdings couldn't be read); 🏠 Research a Stock states it in its own box on 🏠 Home. A page that shows only figures (🧩 Intelligence, 🏆 Health, 🌐 Macro, 🪞 Trade Review, 💰 Account, 📅 Economic Calendar) states no decision: its line says only why its holdings may not match your last change (for example, that they are from 🏠 Home's last finished build when market data couldn't load).
+1. **Open 🏠 Home — read Today's Brief.** This is your starting point every session. The Brief computes fresh signals on everything you hold and everything the scanner found, then sorts it into offense (left) and defense (right). You don't need to visit any other page unless the Brief points you there. Other pages show what Home's last build found, and only while that build is from the same ET day and the same side of the 9:30 AM open (the 4:00 PM close doesn't count). Once the date changes or the open passes, everything from that build is cleared and pages that need it ask you to open 🏠 Home again (most say when your holdings were last loaded), so a tab left open overnight never shows yesterday's sell calls or a green "Nothing to act on today". Within the same day, after your holdings change on another page (a trade logged, deleted or imported, or a rebuild), 🧾 Summary's Act Today, Risk Posture and reduce/exit vetoes show only the calls that still stand and say *No decision* on the rest (since 2026-12-24), 🧑‍⚖️ The Judge says *No decision on T* instead of a coherence gap, and 📡 Signals shows only the cards and alerts that still stand, says *No decision* on the rest (its 🧩 Diversification tab and buy ideas too), and never goes green on the Brief Home built before that change, and 🥧 Portfolio Overview's Position Drill-Down, Opportunity Signals, Sector Gaps and ⚖️ Rebalancer keep only an Act Today sale that still stands and say *No add decision* on every add; 📈 Analysis and 🏠 Research a Stock keep only an Act Today sale that still stands on a held name and say *No decision on T* on everything else, with no Hold box and no add size (the same when 🏠 Home hasn't checked today's holdings yet, for example on a weekend or before Home builds in the morning); until you open 🏠 Home again (🔄 Refresh from Home), this visit doesn't save the weekly portfolio record. Since 2026-12-25 each page that states a decision from 🏠 Home's last check (🧾 Summary, 🧑‍⚖️ The Judge, 📡 Signals & Advice, 🔗 Risk Analysis, 🥧 Portfolio Overview, 🏆 Health, 📈 Analysis, 📋 Watchlist, 📒 Trade Journal, 🔔 Catalyst Watch, 🎯 My Edge) opens with one ⚠️ line that says what is withheld and why, with one 🔄 Refresh from Home button at the top of the page (no button when your holdings couldn't be read); 🏠 Research a Stock states it in its own box on 🏠 Home. A page that shows only figures (🧩 Intelligence, 🌐 Macro, 🪞 Trade Review, 💰 Account, 📅 Economic Calendar) states no decision: its line says only why its holdings may not match your last change (for example, that they are from 🏠 Home's last finished build when market data couldn't load).
 
 2. **Act on the 🔴 Act Today lane first.** These are the only genuine trade decisions for today — a stop breached, a sell/trim signal, a deterioration exit. If a sell check couldn't run or read old data, a warning under the Act Today header names the holding or the check; on a day with no Act Today card the header itself turns amber (**"⚠️ Act Today — …"**, for example *stop check couldn't fully run*, *ANT has no stop*, *ANT couldn't be checked*, *exit check read old S&P 500 data* or *pre-commitment check couldn't run*): that is not an all-clear, so check those holdings at your broker. If the lane reads *"✅ Nothing to act on — you're set for today"*, still read any news-feed banner above it: a holding the news check didn't cover has no all-clear on news. With neither, you're done with decisions. Everything else is monitoring, or 🔧 Portfolio Tune-up context that sells nothing by itself.
 
@@ -51840,7 +51870,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🌐 Macro** — two tabs. **📈 Market and sector trend** (opens first, and works before 🏠 Home has loaded your book) labels the S&P 500, the Nasdaq and each sector fund **Rising**, **Weakening**, **Falling** or **Steady** from the closes up to the last completed trading day (the caption names that close; the index tiles elsewhere are live, this is not). A sector fund is Weakening when it is below its 50-day average or its 4-week return trails the S&P 500's by more than 3 points, and Falling when both hold for 3 trading days in a row; Rising means above a 50-day average that is itself rising, with neither Weakening sign. The S&P 500 and Nasdaq use their 200-day average in place of the S&P comparison, so they can't read Rising while below it, and say "correction" or "bear market" when 10% or 20% below their 52-week closing high. A summary line names the Falling and Rising sectors with your share in each, then two tables give the 4-week return, the gap to the S&P 500, how long it has been above or below its 50-day average, the drop from the high, the label, your weight (from Home's last build) and the 1-week / 3-month / 6-month returns. The labels describe what has happened, never a forecast, and change no pick, size or stop. 🧭 Market-Risk Posture reads SPY with dividends included, so near the 200-day line the S&P row here can read "below" for a few days while Posture is still clear; when they differ, this page is the more cautious one. **📡 Macro signals** (after Home has loaded your book; loads by itself, kept up to 30 minutes): the ETF-proxy regime read (rates from TLT, volatility from VIX, market from SPY over 3 months), the **Sector Rotation Playbook: what usually leads in this regime** (a fixed map of what tends to do well or badly in that kind of market, not a read of current prices), and how your holdings line up with it (tailwind / neutral / headwind; that is the map, not each sector's trend). Under the Playbook heading a chart, **Playbook vs what actually happened**, plots each sector fund's 4-week gap to the S&P 500 against the map's side (right = **Usually favoured**, left = **Usually lags**), with dot colour = the trend label and dot size = your weight (your share of your holdings' value in that fund's sector(s), at 🏠 Home's last build); the **Usually favoured** / **Usually lags** cards below list the same sectors with their trend chip. A card and its dot get an amber **⚠ trend disagrees** marker only when a favoured sector is Falling or a lagging sector is Rising (Weakening and Steady are never flagged, and nothing is flagged when the trend couldn't be read); the map is unchanged and the marker changes no pick, size or stop.
 - **📊 Predictive Analytics** — your personal edge map: does a higher composite score actually deliver more alpha *for you*? Six live lenses — Score Calibration, Discretion Value, Signal Breakdown, Sector Alpha, Sentiment Alignment, and Entry Timing — plus a synthesis panel ("What This Means For You") that turns the data into short **watch / caution observations** about your own history, never size-up/skip instructions (the live gates own entry and sizing). **Scope, stated on a line under the title:** only gated BUY calls (New Position / Add to Winner / Watchlist Enter Now) scored under the *current* composite weights; awareness-only Buy Candidate rows, rows scored under older weights (or with no recorded weights version), and ETFs are excluded and counted. **Every count is distinct tickers**, each at its first surfacing (your acted row if you bought it) — a name the scanner re-surfaced for 20 days counts once, not 20 times. The **personal threshold** on Score Calibration is the lowest composite floor where every band at or above it with enough tickers beat SPY *both* on average *and* in at least half of its tickers; thinner bands above it are listed as "not counted". Outcomes run from the call to today's price, and acted outcomes are marked from your fill to today, as if still held — not realized P&L. Entry Timing asks a narrower question: does momentum running far ahead of the composite score at the moment a pick fires predict a rough first few days? Its Day+1 / Day+5 / Day+20 are fixed horizons (1, 5 and 20 trading days after the call). Opt-in (click "Analyze") since it fetches forward prices per pick. Awareness only; never gates. **Read the coverage line at the top before trusting any figure on this page.** It states how many matured recommendations could actually be scored and — for those that could not — exactly why, one reason at a time: sold positions (excluded by design, since realized P&L spans a holding period no single market window can benchmark), recommendations with no current price, ones with no entry price logged, and ones the SPY benchmark couldn't cover. The missing-price bucket is the one worth watching: a failed price lookup tends to happen on delisted, acquired or renamed tickers, so those exclusions are **not random** and the names are listed so you can see them. If more matured recommendations were dropped than scored, an amber note says so — every average on the page describes only the ones that could be scored.
 - **🥧 Portfolio Overview** — allocation breakdown, P&L attribution, a **⚖️ Rebalancing** tab (drift against equal or custom target weights; it sizes no sale and no buy: each overweight row states today's decision from 🏠 Act Today, and adds are Grow Today's call), a **🧭 Sector Gaps** pointer (sectors you're underweight/unheld that could genuinely diversify this book, linking to the full Diversification Advisor), and Analytics (relative strength, sector rotation, rankings, and a **Portfolio vs. S&P 500** real-sector benchmark tilt — uses each holding's actual market sector, not this app's thematic groupings) for your current holdings. Its 📈 Performance tab's 📊 Diagnostics cards measure each position against the S&P 500 and its sector fund, and each card states 🏠 Act Today's call for that name (a sale, a sale only if a condition holds — the stock closes below its stop, or the company hasn't reported yet — no sale, or no decision when the check couldn't run, the score is withheld or your holdings changed since the last check); the page makes no sale call of its own.
-- **🏆 Health** — construction health score (A–F) across five dimensions (concentration, sector balance, diversification, beta/fragility, signal integrity), plus Portfolio Dynamics: interactive scatter, tenure cohorts, engine alignment donut, and Sleeping Capital / Working Hardest efficiency panels with a Weekly/Monthly/Yearly period toggle. Awareness only — never gates.
+- **🏆 Health** — construction health score (A–F) across five dimensions (concentration, sector balance, diversification, beta/fragility, signal integrity), plus Portfolio Dynamics: interactive scatter, tenure cohorts, engine alignment donut, and Sleeping Capital / Working Hardest efficiency panels with a Weekly/Monthly/Yearly period toggle. Under the cards, **The app's decisions on your two lowest-scoring dimensions** (one, when only one dimension could be scored) states for each the call the app itself makes, relayed from the page that owns it: the sector and single-name caps' trim or hold (concentration), the correlated-group cap and the names 📈 Grow Today pauses adds on (diversification), the beta decision 🔗 Risk Analysis states (beta / fragility), what 🏠 Act Today does about each holding scored under the Buy threshold and that Grow Today adds only to a holding at or above it (signal integrity), and *no sector-spread rule* (sector balance). After a trade, or when 🏠 Home hasn't checked today's holdings, those lines say *No decision* and why, with one 🔄 Refresh from Home button. The grade itself sells or holds nothing.
 - **🎯 My Edge** — six retrospective-only tabs, no recommendations or gates: **📐 Benchmark Mirror** (money-weighted return vs. a shadow SPY/QQQ portfolio using your real cash flows), **🔬 Workflow ROI**, **📅 Decision Quality**, **🧬 Behavioral Fingerprint** (sample-gated Buy-side and Exit Signal Response patterns), **🪞 Investor Mirror** (conviction alignment, disposition-effect checks, Sizing Alpha, and Premature-Exit Cost), and **🧭 Self vs Engine** (Buy-side and Sell-side alpha comparing your own calls to the engine's). Answers "am I beating passive," "does prep pay off," "am I improving" — never scores anything that feeds a recommendation elsewhere. The Benchmark Mirror's figures are live (current prices); the close-based answer to "am I ahead of SPY" is on 🧾 Summary.
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the app's decision about today's beta sale (🏠 Act Today's risk-off trim) and the names 📈 Grow Today holds adds to, with no trade size of its own. The banner under the dashboard metrics states each flagged card's decision (and names any metric that couldn't be measured, never a green check), and the Sharpe, volatility, drawdown and tail-risk cards state theirs the same way as the Tune-up lane does.
 - **🧩 Intelligence** — what your ownership MEANS in aggregate, not position-by-position. **🕸️ Correlation Clusters** groups positions that tend to move together, even through an indirect chain (A correlates with B, B correlates with C → shown as one 3-name cluster) — the pairwise heatmap on Risk Analysis never shows this transitive grouping. A holding with fewer than 20 trading days of history is left out of the clusters and named under them, and when too few shared days remain no clusters are shown. **⚖️ Risk Budget** shows which positions consume the most portfolio *volatility*, not just capital — a small, volatile, correlated position can quietly dominate your risk even at a modest dollar weight; the chart compares each position's capital weight against its share of realized portfolio risk. **📐 Factor Tilt** (button-gated — the one panel here that fetches fresh data) shows directional exposure to 5 style factors (Momentum, Value, Quality, Low Volatility, Growth) via correlation to factor-proxy ETFs over a trailing 6-month window — a book can look sector-diversified while still being deeply exposed to one factor. **🧬 Structural Scan** composes the three panels above into a Blast Radius Map (live, no click needed — estimates what a -20% shock to your biggest risk contributors would cost the whole book) plus an on-demand Haiku narrative naming your portfolio's single most dangerous structural pattern in plain English, and (further down the same tab) a **Hidden Same-Bet Detector** — an on-demand check for positions that look diversified by sector and price correlation but secretly bet on the same underlying assumption, classifying each finding as unverified/possible/confirmed against the correlation data above. **🧭 Signal Coherence** (a 5th tab) mechanically joins three existing per-ticker surfaces — the composite score's own direction, the weekly Thesis Review status, and the most recent Bull/Bear debate verdict — and surfaces only names where they genuinely disagree; no synthesized explanation, just the raw signals side by side. Explicitly directional, not precise. Awareness only — never gates or reorders; composite score still decides which name to act on.
@@ -51873,9 +51903,11 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 | Sector Balance | Shannon entropy of sector weights — a single-sector book scores near 0; a well-spread book scores near 100 |
 | Diversification | How uncorrelated your holdings are — `(1 − avg_correlation) × 100`; high correlation drags this down |
 | Beta / Fragility | Lower beta + calmer fragility regime → higher score; a high-beta-heavy book in a fragile tape scores poorly |
-| Signal Integrity | Percentage of your book weight currently at or above the Buy threshold (composite ≥ 65) — tracks how many of your positions the engine still endorses |
+| Signal Integrity | Percentage of your book weight currently at or above the Buy threshold — the score 📈 Grow Today's adds need. The score sells or holds nothing |
 
 The overall grade is a straight average. A B or better means the portfolio is solidly constructed for the moment; a C or below marks a structural gap. The grade itself sells or holds nothing.
+
+**The app's decisions on your two lowest-scoring dimensions** (under the score cards) state the call the app itself makes for each, never advice, relayed from the page that owns the call: concentration (the sector and single-name caps' trim or hold), diversification (the correlated-group cap and the names 📈 Grow Today pauses adds on for correlation), beta / fragility (the beta decision 🔗 Risk Analysis states: 🏠 Act Today's risk-off trim is the app's only beta sale, plus the names Grow Today adds nothing to), signal integrity (what 🏠 Act Today does about each holding scored under the Buy threshold: its sale, a conditional sale, or none, and that Grow Today adds only to a holding at or above the Buy threshold) and sector balance (no sector-spread rule: neither Grow Today nor Act Today acts on how many sectors you hold). Each line shows the call first and the figures behind the score under it. After a trade, or when 🏠 Home hasn't checked today's holdings, a line says *No decision* and why, and one 🔄 Refresh from Home button rebuilds it. The button under each line opens the page that owns the call.
 
 ---
 

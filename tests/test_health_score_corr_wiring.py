@@ -46,6 +46,18 @@ def test_exactly_one_health_score_call_site():
     assert len(_health_calls()) == 1
 
 
+def test_health_score_is_passed_the_decision_lines():
+    """HealthOtherDimensionCopy C2: without `decision_lines=` every non-concentration line reads
+    "couldn't run" on every visit -- safe, but it silently kills the decisions."""
+    (call,) = _health_calls()
+    kws = {k.arg: k.value for k in call.keywords}
+    assert "decision_lines" in kws, "compute_health_score is no longer passed decision_lines="
+    val = kws["decision_lines"]
+    assert isinstance(val, ast.Name) and val.id == "_ph_lines", (
+        "decision_lines= must be the health_decisions.build(...) result (_ph_lines)"
+    )
+
+
 @pytest.mark.parametrize("kwarg, key", [
     ("corr_coverage", "_corr_coverage_cache"),
     ("corr_unchecked", "_corr_unchecked_cache"),
