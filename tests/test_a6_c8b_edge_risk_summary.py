@@ -173,7 +173,9 @@ def test_risk_sector_card_wiring():
     loop = src.index("for _rec_i, _rec in enumerate(_sorted_recs):")
     reset = src.index("_ra_sec = None", loop)
     assert reset < src.index('stale_withhold.risk_sector_card(_ra_read', loop)
-    el = src.index('elif _rtype == "sector_concentration" and _ra_sec is not None and _ra_sec["withheld"]:')
+    # RiskAdvisorElevatedVsRoom C3: the same branch also renders the "Buys Held, No Trim" card's line
+    el = src.index('elif _rtype == "sector_concentration" and _ra_sec is not None and '
+                   '(_ra_sec["withheld"] or _ra_snt is not None):')
     btn = src.index('_render_stale_refresh("ra_sec_unread")', el)
     assert "not _ra_refresh_drawn" in src[el:btn]
     # Escaped inline inside the f-string, so the antipattern gate credits it.
@@ -182,7 +184,7 @@ def test_risk_sector_card_wiring():
     single = src.index('elif _rtype == "single_name_concentration":', loop)
     assert single < el < src.index("\n                        else:\n", el)
     # the three captions (cover line, unscored note, unpriced note) render only when not withheld
-    keep = src.index('if not _ra_sec["withheld"]:', loop)
+    keep = src.index('if not _ra_sec["withheld"] and _ra_snt is None:', loop)
     end = src.index("# A4 C1: the beta card's strings", keep)
     for cap in ("sector_cap_cover.risk_analysis_line(_rec, _ra_sec[\"cover\"])",
                 '_rec.get("trim_unscored_note")', "sector_unpriced.sell_card_note("):

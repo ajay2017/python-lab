@@ -706,7 +706,7 @@ def test_redeploy_block_renders_the_optional_line_from_decide_under_its_heading(
 
 def test_user_guide_describes_the_cash_basis_without_a_new_literal():
     text = _APP.read_text(encoding="utf-8")
-    i = text.index("When a single sector grows past the **35% hard cap**")
+    i = text.index("When your largest sector reaches the **38% sector trim trigger**")   # RiskAdvisorElevatedVsRoom C3
     guide = text[i:text.index('"""', i)]
     assert "even if you keep the proceeds as cash" in guide
     assert "Where to redeploy — optional" in guide

@@ -865,10 +865,10 @@ def test_synth_schema_version_is_bumped_for_report_day_ahead():
     # is now "was 72:", C2a's "was 71:", batch 1d's "was 70:"
     # 76 -> 77 by A4 C3b-1; FixedPctTrimRepeatsAfterLog C1's entry is now "was 76:"
     # 77 -> 78 by FixedPct C2; A4 C3b-1's entry is now "was 77:"
-    assert m and int(m.group(1)) == 80
+    assert m and int(m.group(1)) == 81
     # 79 -> 80 by A6 C2: its reason is first (the pattern's group 2 runs to the first colon, so it
     # carries the "; was 79" link text); SellSignalEitherOr's entry is now "was 79:"
-    assert m.group(2).startswith("A6 C2")
+    assert m.group(2).startswith("RiskAdvisorElevatedVsRoom C3")   # 80 -> 81 by RiskAdvisorElevatedVsRoom C3; A6 C2 is now "was 80:"
     assert "was 79: SellSignalEitherOr: " in src
     # FixedPct C2's entry is "was 78:"
     assert "was 78: FixedPct C2, fixed trims count sales since the last high" in src

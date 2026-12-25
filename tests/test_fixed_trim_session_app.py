@@ -57,7 +57,7 @@ def test_schema_version_is_78_and_keeps_this_row_as_was_76():
     # this row's is the "was 76:" link.
     line = _schema_line()
     # 79 -> 80 by A6 C2: its reason is first, SellSignalEitherOr's is now the "was 79:" link
-    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 80  # bumped: A6 C2, ")
+    assert line.strip().startswith("_SYNTH_SCHEMA_VER = 81  # bumped: RiskAdvisorElevatedVsRoom C3, ")
     assert "; was 79: SellSignalEitherOr: " in line
     assert "; was 78: FixedPct C2, fixed trims count sales since the last high" in line
     assert "; was 77: A4 C3b-1: " in line
