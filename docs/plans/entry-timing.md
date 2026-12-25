@@ -35,4 +35,6 @@ The design and its adversarial check are in [lane-b-design-risk-check.md](lane-b
 
 **Retire rule after ship (E6):** retire the stretch leg if, at a read meeting the same floors, the held cell's beat-SPY share is not below the clear cell's (rule A's retire rule; no ±15 pp dead zone).
 
+**Note for the E6 reads (A6 C9a-2, `ff21b8f4`, 2026-12-24):** since C9a-2 the page lane (📋 Watchlist, 📈 Analysis, 🔍 Research, redeploy) reads Grow Today's list only from a 🏠 Home Brief at the current coordination epoch. Between a logged trade (or a sector edit) and Home's next build, a stretched Grow Today pick reads stretch-held on 📋 Watchlist, and when stretch is its only hold that visit can write a G-40 Watchlist row (gate_ledger.py ~283). So after the trend hold lifts, the held cell can include names Grow Today itself called. 🎯 My Edge is unaffected (`app_aligned` wins over `gate_held`, self_track_record.py ~237). Check for such rows (a G-40 row on a ticker in that day's Grow Today list) before the 2027-02-15 read.
+
 **Run:** `python scripts/entry_stretch_readout.py C:\tmp\enter_now_2026-12-15.csv`. The lead runs it once after the C0 commit, and the result goes into this file's Status. No Opus review: nothing is wired into a decision, and no `_GATE_FILES` member changes.
