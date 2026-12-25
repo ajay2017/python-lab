@@ -7,7 +7,6 @@ docs/plans/test-automation.md for scope.
 import pandas as pd
 
 from stock_analyzer import perf_advisor as pa
-from stock_analyzer.constants import COMPOSITE_HOLD
 import pytest
 
 pytestmark = pytest.mark.fast
@@ -274,56 +273,174 @@ def _attr_row(ticker="AAA", category="Alpha Generator", h_ret=10.0, spy_ret=0.0,
     }
 
 
+def _relay(state="no_sell", text="No sell today — Act Today doesn't sell AAA.", refresh=False):
+    return {"state": state, "text": text, "refresh": refresh}
+
+
+_NO_SELL = _relay()
+_SELLS = _relay("sells", "Sell today: the sale of AAA on 🏠 Act Today.")
+_COND = _relay("conditional", "If AAA hasn't reported yet, make the sale on its card.")
+_NO_DEC = _relay("no_decision", "No decision on AAA: its composite score is withheld.")
+
+
+def _recs(rows, decisions=None, pv=100000, period="3M"):
+    return pa.build_perf_recommendations(pd.DataFrame(rows), pv, period, decisions=decisions)
+
+
 def test_build_perf_recommendations_empty_attr_df_returns_empty():
     assert pa.build_perf_recommendations(pd.DataFrame(), 100000) == []
 
 
-def test_build_perf_recommendations_none_portfolio_value_returns_empty():
-    attr_df = pd.DataFrame([_attr_row()])
-    assert pa.build_perf_recommendations(attr_df, None) == []
-
-
-def test_build_perf_recommendations_zero_portfolio_value_returns_empty():
-    attr_df = pd.DataFrame([_attr_row()])
-    assert pa.build_perf_recommendations(attr_df, 0) == []
-
-
-def test_build_perf_recommendations_negative_portfolio_value_returns_empty():
-    attr_df = pd.DataFrame([_attr_row()])
-    assert pa.build_perf_recommendations(attr_df, -1000) == []
-
-
-def test_build_perf_recommendations_alpha_generator_priority_ok():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Generator")])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert len(recs) == 1
-    assert recs[0]["priority"] == "OK"
-    assert recs[0]["type"] == "alpha_generator"
-    assert "AAA" in recs[0]["title"]
-
-
-def test_build_perf_recommendations_sector_rider_priority_monitor():
-    attr_df = pd.DataFrame([_attr_row(category="Sector Rider", alpha_sec=1.0)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert recs[0]["priority"] == "MONITOR"
-    assert recs[0]["type"] == "sector_rider"
-
-
-def test_build_perf_recommendations_sector_rider_title_omits_sector_when_alpha_sec_none():
-    row = _attr_row(category="Sector Rider")
-    row["Alpha vs Sector (%)"] = None
-    attr_df = pd.DataFrame([row])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert "Sector Tailwind" in recs[0]["title"]
-
-
-def test_build_perf_recommendations_sector_not_compared_card():
-    attr_df = pd.DataFrame([_attr_row(category="Sector Not Compared", alpha_sec=None, sect_ret=None)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
+@pytest.mark.parametrize("pv", [None, 0, -1000])
+def test_missing_portfolio_value_is_a_stated_no_decision_never_a_silent_empty(pv):
+    recs = pa.build_perf_recommendations(pd.DataFrame([_attr_row()]), pv)
     assert len(recs) == 1
     r = recs[0]
+    assert r["type"] == "no_decision" and r["priority"] == "NO_DECISION"
+    assert r["recommendation"].startswith("No decision on the position cards:")
+    assert r["expanded"] is True and r["metrics"] == {}
+
+
+def test_every_card_recommendation_is_the_relay_text_and_priority_comes_from_the_state():
+    rows = [_attr_row(ticker="G", category="Alpha Generator"),
+            _attr_row(ticker="R", category="Sector Rider", alpha_sec=1.0),
+            _attr_row(ticker="N", category="Sector Not Compared", alpha_sec=None, sect_ret=None),
+            _attr_row(ticker="D", category="Alpha Destroyer", alpha_spy=-20.0)]
+    decisions = {"G": _NO_SELL, "R": _COND, "N": _NO_DEC, "D": _SELLS}
+    by = {r["ticker"]: r for r in _recs(rows, decisions)}
+    assert by["G"]["recommendation"] == _NO_SELL["text"] and by["G"]["priority"] == "NO_SELL"
+    assert by["R"]["recommendation"] == _COND["text"] and by["R"]["priority"] == "CONDITIONAL"
+    assert by["N"]["recommendation"] == _NO_DEC["text"] and by["N"]["priority"] == "NO_DECISION"
+    assert by["D"]["recommendation"] == _SELLS["text"] and by["D"]["priority"] == "SELL"
+    assert by["G"]["type"] == "alpha_generator" and by["D"]["type"] == "alpha_destroyer"
+
+
+def test_register_regression_score_50_alpha_minus_20_no_sale_is_the_relay_text_not_trim():
+    # The old card said "Trim 40–50% … immediately" here (score 50 is a Hold-zone name).
+    row = _attr_row(category="Alpha Destroyer", alpha_spy=-20.0, alpha_sec=-18.0, score=50.0)
+    r = _recs([row], {"AAA": _NO_SELL})[0]
+    assert r["recommendation"] == _NO_SELL["text"]
+    blob = " ".join(str(v) for v in r.values() if not isinstance(v, dict))
+    assert "Trim" not in blob and "40" not in blob
+
+
+@pytest.mark.parametrize("score", [30.0, 43.9, 44.0, 54.9, 55.0, 59.9, 60.0, None])
+def test_the_score_never_changes_a_cards_structure(score):
+    row = _attr_row(category="Alpha Destroyer", alpha_spy=-10.0, score=score)
+    r = _recs([row], {"AAA": _NO_SELL})[0]
+    assert (r["priority"], r["recommendation"], r["expanded"], r["refresh"]) == (
+        "NO_SELL", _NO_SELL["text"], False, False)
+    assert r["expected_outcome"] == "" and r["institutional_lens"] == ""
+
+
+def test_alpha_minus_16_and_minus_14_share_one_priority():
+    a = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-16.0, alpha_sec=-14.0)],
+              {"AAA": _NO_SELL})[0]
+    b = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-14.0, alpha_sec=-12.0)],
+              {"AAA": _NO_SELL})[0]
+    assert a["priority"] == b["priority"] == "NO_SELL"
+    assert a["expanded"] is b["expanded"] is False
+
+
+@pytest.mark.parametrize("decisions", [None, {}, {"OTHER": _SELLS}, {"AAA": None},
+                                       {"AAA": {"state": "bogus", "text": "x"}},
+                                       {"AAA": {"state": "sells", "text": ""}}, "x"])
+def test_a_missing_or_malformed_decision_fails_closed_to_couldnt_run(decisions):
+    r = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0)], decisions)[0]
+    assert r["priority"] == "NO_DECISION"
+    assert "couldn't run" in r["recommendation"]
+    assert "No sell today" not in r["recommendation"]
+
+
+def test_decisions_lookup_is_case_insensitive_on_the_ticker():
+    r = _recs([_attr_row(ticker="aaa", category="Alpha Destroyer", alpha_spy=-10.0)],
+              {"AAA": _SELLS})[0]
+    assert r["priority"] == "SELL"
+
+
+def test_expanded_is_set_for_a_sale_a_conditional_or_a_refresh_only():
+    rows = [_attr_row(ticker=t, category="Alpha Destroyer", alpha_spy=-10.0)
+            for t in ("S", "C", "U", "UR", "N")]
+    decisions = {"S": _SELLS, "C": _COND, "U": _NO_DEC,
+                 "UR": _relay("no_decision", "No decision on UR: refresh.", True), "N": _NO_SELL}
+    by = {r["ticker"]: r for r in _recs(rows, decisions)}
+    assert [by[t]["expanded"] for t in ("S", "C", "U", "UR", "N")] == [True, True, False, True, False]
+    assert by["UR"]["refresh"] is True and by["U"]["refresh"] is False
+
+
+def test_sort_is_priority_then_destroyer_rider_not_compared_generator():
+    rows = [
+        _attr_row(ticker="GEN_NS", category="Alpha Generator"),
+        _attr_row(ticker="RID_NS", category="Sector Rider", alpha_sec=1.0),
+        _attr_row(ticker="NC_NS", category="Sector Not Compared", alpha_sec=None),
+        _attr_row(ticker="DES_NS", category="Alpha Destroyer", alpha_spy=-10.0),
+        _attr_row(ticker="GEN_S", category="Alpha Generator"),
+        _attr_row(ticker="DES_C", category="Alpha Destroyer", alpha_spy=-10.0),
+        _attr_row(ticker="DES_U", category="Alpha Destroyer", alpha_spy=-10.0),
+    ]
+    decisions = {"GEN_NS": _NO_SELL, "RID_NS": _NO_SELL, "NC_NS": _NO_SELL, "DES_NS": _NO_SELL,
+                 "GEN_S": _SELLS, "DES_C": _COND, "DES_U": _NO_DEC}
+    out = [r["ticker"] for r in _recs(rows, decisions)]
+    assert out == ["GEN_S", "DES_C", "DES_U", "DES_NS", "RID_NS", "NC_NS", "GEN_NS"]
+
+
+def test_in_line_produces_no_rec():
+    assert _recs([_attr_row(category="In Line")], {"AAA": _NO_SELL}) == []
+
+
+def test_no_card_carries_sale_advice_or_a_thesis_verdict_of_its_own():
+    rows = [_attr_row(ticker="G", category="Alpha Generator"),
+            _attr_row(ticker="R", category="Sector Rider", alpha_sec=1.0),
+            _attr_row(ticker="N", category="Sector Not Compared", alpha_sec=None, sect_ret=None),
+            _attr_row(ticker="D1", category="Alpha Destroyer", alpha_spy=-20.0, score=70.0),
+            _attr_row(ticker="D2", category="Alpha Destroyer", alpha_spy=-10.0, score=50.0),
+            _attr_row(ticker="D3", category="Alpha Destroyer", alpha_spy=-10.0, score=30.0)]
+    decisions = {t: _NO_SELL for t in ("G", "R", "N", "D1", "D2", "D3")}
+    for r in _recs(rows, decisions):
+        assert r["expected_outcome"] == "" and r["institutional_lens"] == ""
+        blob = " ".join(str(v) for k, v in r.items() if k not in ("metrics", "recommendation"))
+        for bad in ("Trim", "Exit or", "Redeploy", "Rotat", "Consider", "Monitor", "reduce",
+                    "30-day", "thesis", "Hold confidently", "candidate to add", "ratchet",
+                    "No action", "bleed", "Opportunity"):
+            assert bad not in blob, (r["ticker"], bad)
+
+
+def test_withheld_score_stays_none_and_reads_withheld_never_zero():
+    attr = pa.compute_attribution(
+        pd.DataFrame([_port_row("AAA", 20, 5000, score=None, signal="❔ Verdict Withheld")]),
+        {"AAA": {"df": _closes([100, 100, 100, 100, 100, 90])}}, _closes([100] * 6), 5)
+    assert attr.iloc[0]["Score"] is None or pd.isna(attr.iloc[0]["Score"])
+    r = pa.build_perf_recommendations(attr, 100000, decisions={"AAA": _NO_DEC})[0]
+    assert "withheld" in r["root_cause"].lower() and "0/100" not in r["root_cause"]
+
+
+def test_compute_attribution_keeps_a_real_score_and_a_zero_score():
+    spy = _closes([100] * 6)
+    held = {"AAA": {"df": _closes([100, 100, 100, 100, 100, 90])},
+            "BBB": {"df": _closes([100, 100, 100, 100, 100, 90])}}
+    port = pd.DataFrame([_port_row("AAA", 20, 5000, score=0.0), _port_row("BBB", 20, 5000, score=42.0)])
+    res = pa.compute_attribution(port, held, spy, 5).set_index("Ticker")
+    assert res.loc["AAA", "Score"] == 0.0 and res.loc["BBB", "Score"] == 42.0
+
+
+def test_root_cause_states_the_score_as_a_measurement_with_no_signal_prefix():
+    r = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, score=65.0, signal="HOLD")],
+              {"AAA": _NO_SELL})[0]
+    assert r["root_cause"] == "Composite score 65/100 (HOLD)."
+    assert "Signal:" not in r["root_cause"]
+
+
+def test_sector_rider_title_omits_sector_when_alpha_sec_none():
+    row = _attr_row(category="Sector Rider")
+    row["Alpha vs Sector (%)"] = None
+    r = _recs([row], {"AAA": _NO_SELL})[0]
+    assert "Sector Tailwind" in r["title"]
+
+
+def test_sector_not_compared_card():
+    r = _recs([_attr_row(category="Sector Not Compared", alpha_sec=None, sect_ret=None)],
+              {"AAA": _NO_SELL})[0]
     assert r["type"] == "sector_not_compared"
-    assert r["priority"] == "MONITOR"
     assert r["title"] == "AAA — Beat SPY by +10.0%; sector fund not compared"
     assert r["metrics"]["vs XLK"] == "—"
     assert "XLK" in r["problem"] and "couldn't be read" in r["problem"]
@@ -331,11 +448,11 @@ def test_build_perf_recommendations_sector_not_compared_card():
 
 
 def test_sector_not_compared_card_makes_no_unmeasured_sector_claim():
-    attr_df = pd.DataFrame([_attr_row(category="Sector Not Compared", alpha_sec=None, sect_ret=None)])
-    r = pa.build_perf_recommendations(attr_df, 100000)[0]
-    text = " ".join(str(v) for k, v in r.items() if k != "metrics").lower()
+    r = _recs([_attr_row(category="Sector Not Compared", alpha_sec=None, sect_ret=None)],
+              {"AAA": _NO_SELL})[0]
+    text = " ".join(str(v) for k, v in r.items() if k not in ("metrics", "recommendation")).lower()
     text += " ".join(r["metrics"].values()).lower()
-    assert "sector momentum" in text  # only inside the "can't say whether" disclaimer
+    assert "isn't known whether this is stock-specific or sector-wide" in text
     assert "primarily sector momentum" not in text
     assert "outperforming the market" not in text
     assert "riding that wave" not in text
@@ -348,75 +465,64 @@ def test_frame_none_becomes_nan_and_card_shows_dash_not_zero():
             _attr_row(ticker="BBB", category="Alpha Generator", alpha_sec=8.0, sect_ret=2.0)]
     attr_df = pd.DataFrame(rows)
     assert attr_df["Alpha vs Sector (%)"].isna().iloc[0]
-    recs = {r["ticker"]: r for r in pa.build_perf_recommendations(attr_df, 100000)}
+    recs = {r["ticker"]: r for r in pa.build_perf_recommendations(
+        attr_df, 100000, decisions={"AAA": _NO_SELL, "BBB": _NO_SELL})}
     assert recs["AAA"]["metrics"]["vs XLK"] == "—"
     assert "0.0%" not in recs["AAA"]["metrics"]["vs XLK"]
     assert "Sector Tailwind" in recs["AAA"]["title"]
     assert recs["BBB"]["metrics"]["vs XLK"] == "+8.0%"
 
 
-def test_build_perf_recommendations_alpha_destroyer_high_priority_below_neg15():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-16.0, alpha_sec=-14.0)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert recs[0]["priority"] == "HIGH"
+def test_metrics_include_dollar_impact():
+    r = _recs([_attr_row(category="Alpha Generator", dollar_alpha=750.0)], {"AAA": _NO_SELL})[0]
+    assert any("750" in v for v in r["metrics"].values())
 
 
-def test_build_perf_recommendations_alpha_destroyer_medium_priority_above_neg15():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, alpha_sec=-8.0)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert recs[0]["priority"] == "MEDIUM"
+def test_alpha_destroyer_dollar_tile_is_a_measurement_not_an_opportunity_cost():
+    r = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, mval=5000.0)],
+              {"AAA": _NO_SELL}, period="6M")[0]
+    assert r["metrics"]["$ vs SPY (6M)"] == "-$500"
+    assert "Opportunity Cost" not in r["metrics"]
+    assert "opportunity" not in r["problem"].lower()
+    assert "$500" in r["problem"] and "behind SPY" in r["problem"]
 
 
-def test_build_perf_recommendations_alpha_destroyer_thesis_solid_when_score_high():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, score=65.0)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert "fundamentals still solid" in recs[0]["root_cause"]
-    assert "30-day review" in recs[0]["recommendation"]
+def test_alpha_destroyer_sector_clause_signs_the_dollar_difference():
+    neg = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, alpha_sec=-8.0, mval=5000.0)],
+                {"AAA": _NO_SELL})[0]["problem"]
+    pos = _recs([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, alpha_sec=2.0, mval=5000.0)],
+                {"AAA": _NO_SELL})[0]["problem"]
+    assert "$400 less than holding XLK" in neg
+    assert "$100 more than holding XLK" in pos
 
 
-def test_build_perf_recommendations_alpha_destroyer_thesis_borderline_at_hold_floor():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, score=float(COMPOSITE_HOLD))])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert "borderline" in recs[0]["root_cause"]
-    assert "Trim 40" in recs[0]["recommendation"]
+def test_decision_label_follows_the_priority():
+    rows = [_attr_row(ticker=t, category="Alpha Destroyer", alpha_spy=-10.0) for t in "SCUN"]
+    by = {r["ticker"]: r["decision_label"] for r in _recs(
+        rows, {"S": _SELLS, "C": _COND, "U": _NO_DEC, "N": _NO_SELL})}
+    assert by == {"S": "Sell", "C": "Conditional sale", "U": "No decision", "N": "No sell today"}
 
 
-def test_build_perf_recommendations_alpha_destroyer_thesis_broken_below_hold_floor():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, score=float(COMPOSITE_HOLD) - 1)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert "broken thesis" in recs[0]["root_cause"]
-    assert "Exit or reduce" in recs[0]["recommendation"]
+def test_no_decision_label_names_a_day():
+    # The timing lives in the decision text (a next-open sale on a Saturday is not "today").
+    assert all("today" not in v.lower() or k == "NO_SELL"
+               for k, v in pa.DECISION_LABEL_BY_PRIORITY.items())
+    assert pa.DECISION_LABEL_BY_PRIORITY["SELL"] == "Sell"
 
 
-def test_build_perf_recommendations_in_line_produces_no_rec():
-    attr_df = pd.DataFrame([_attr_row(category="In Line")])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert recs == []
+def test_perf_advisor_source_carries_no_score_band_or_alpha_literals():
+    import ast
+    import inspect
+    tree = ast.parse(inspect.getsource(pa))
+    nums = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+            and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)}
+    for lit in (60, 55, 15, 44):   # (3 is the 3-close history minimum; the sector 3.0 is a constant)
+        assert lit not in nums, lit
 
 
-def test_build_perf_recommendations_sort_order_high_medium_monitor_ok():
-    attr_df = pd.DataFrame([
-        _attr_row(ticker="OK1", category="Alpha Generator"),
-        _attr_row(ticker="MON1", category="Sector Rider", alpha_sec=1.0),
-        _attr_row(ticker="MON2", category="Sector Not Compared", alpha_sec=None),
-        _attr_row(ticker="MED1", category="Alpha Destroyer", alpha_spy=-10.0, score=65.0),
-        _attr_row(ticker="HIGH1", category="Alpha Destroyer", alpha_spy=-20.0, score=65.0),
-    ])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert [r["ticker"] for r in recs] == ["HIGH1", "MED1", "MON1", "MON2", "OK1"]
-
-
-def test_build_perf_recommendations_metrics_include_dollar_impact():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Generator", dollar_alpha=750.0)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    metrics = recs[0]["metrics"]
-    assert any("750" in v for v in metrics.values())
-
-
-def test_build_perf_recommendations_alpha_destroyer_opportunity_cost_metric():
-    attr_df = pd.DataFrame([_attr_row(category="Alpha Destroyer", alpha_spy=-10.0, mval=5000.0)])
-    recs = pa.build_perf_recommendations(attr_df, 100000)
-    assert recs[0]["metrics"]["Opportunity Cost"] == "-$500"
+def test_sector_alpha_boundary_is_the_governed_constant():
+    from stock_analyzer.constants import PERF_SECTOR_ALPHA_PCT
+    assert PERF_SECTOR_ALPHA_PCT == 3.0
 
 
 # ── PerfWindowCollapse: date-aligned window, left_out, band constant ───────

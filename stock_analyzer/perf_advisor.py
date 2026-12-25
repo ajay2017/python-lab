@@ -1,19 +1,49 @@
 """
 Performance attribution and diagnostics advisor.
 
-Computes per-position alpha vs SPY and sector ETF for a selected period,
-categorises each holding, then generates prioritised action recommendations
-with dollar impact, thesis status, and institutional context.
+Computes per-position alpha vs SPY and sector ETF for a selected period and
+categorises each holding. The position cards state the MEASUREMENT (returns,
+alpha, dollar difference vs holding SPY, composite score) and ONE decision per
+name: 🏠 Act Today's sell call, relayed through `held_sell_relay.decide` and
+passed in as ``decisions`` (PerfDiagSellZoneEitherOr C1, owner OQ1 2026-12-24:
+relay only). This module issues no sale advice of its own: the category (an
+alpha band against SPY and the sector fund) picks a card's title, metrics, and
+the order within a decision state, never a call.
 """
 
 import pandas as pd
-from stock_analyzer.constants import COMPOSITE_HOLD, PERF_ALPHA_BAND_PCT
+from stock_analyzer import held_sell_relay, score_text
+from stock_analyzer.constants import PERF_ALPHA_BAND_PCT, PERF_SECTOR_ALPHA_PCT
 from stock_analyzer.perf_backtest import _START_SLACK_SESSIONS
 
 
 # Beat SPY by the band but the sector fund's return wasn't read (M2 C5,
 # PerfSectorNaN): neither "Alpha Generator" nor "Sector Rider" can be claimed.
 CAT_SECTOR_NOT_COMPARED = "Sector Not Compared"
+
+# The card priority, from the DECISION state `held_sell_relay` returns (never from a band).
+PRIORITY_BY_STATE = {
+    held_sell_relay.SELLS: "SELL",
+    held_sell_relay.CONDITIONAL: "CONDITIONAL",
+    held_sell_relay.NO_DECISION: "NO_DECISION",
+    held_sell_relay.NO_SELL: "NO_SELL",
+}
+# The short label drawn in front of a card's title: the decision, first (NQ2).
+DECISION_LABEL_BY_PRIORITY = {
+    "SELL": "Sell",
+    "CONDITIONAL": "Conditional sale",
+    "NO_DECISION": "No decision",
+    "NO_SELL": "No sell today",
+}
+_PRIORITY_ORDER = {"SELL": 0, "CONDITIONAL": 1, "NO_DECISION": 2, "NO_SELL": 3}
+# Within a priority: Destroyer > Rider > Not Compared > Generator.
+_TYPE_ORDER = {"alpha_destroyer": 0, "sector_rider": 1, "sector_not_compared": 2,
+               "alpha_generator": 3}
+
+NO_PORTFOLIO_VALUE_TEXT = (
+    "No decision on the position cards: the portfolio value couldn't be read, so no card is "
+    "drawn this time."
+)
 
 
 def _f(val, default=0.0):
@@ -132,7 +162,7 @@ def compute_attribution(
         weight = weight_v
         mval   = mval_v
         sector = str(row.get("Sector", "Other"))
-        score  = _f(row.get("Score"))
+        score  = _opt(row.get("Score"))   # None stays None: a withheld score is never a 0
         signal = str(row.get("Signal", ""))
 
         if closes is None:
@@ -181,7 +211,7 @@ def compute_attribution(
         if alpha_spy >= PERF_ALPHA_BAND_PCT:
             if alpha_sec is None:
                 category = CAT_SECTOR_NOT_COMPARED
-            elif alpha_sec >= 3:
+            elif alpha_sec >= PERF_SECTOR_ALPHA_PCT:
                 category = "Alpha Generator"
             else:
                 category = "Sector Rider"
@@ -249,26 +279,88 @@ def left_out_note(left_out: list, period_label: str) -> str | None:
     return "Left out: " + "; ".join(parts) + "."
 
 
+def _score_phrase(score, signal) -> str:
+    """"Composite score 70/100 (BUY)" / "Composite score withheld": a measurement, never a call.
+    A None score is withheld, never read as 0."""
+    sig = str(signal).strip() if signal is not None else ""
+    if score is None:
+        return "Composite score withheld"
+    txt = f"Composite score {score_text.composite_score_text(score)}/100"
+    return f"{txt} ({sig})" if sig else txt
+
+
+def _relay_for(decisions, ticker) -> dict:
+    """The relay decision for one card, fail-closed: a missing map, a missing entry or a malformed
+    one is the "couldn't run" decision (never a silent "no sell")."""
+    try:
+        if isinstance(decisions, dict):
+            key = str(ticker).strip().upper()
+            d = decisions.get(key)
+            if d is None:
+                d = decisions.get(ticker)
+            if (isinstance(d, dict) and d.get("state") in PRIORITY_BY_STATE
+                    and isinstance(d.get("text"), str) and d["text"]):
+                return d
+    except Exception:  # noqa: BLE001
+        pass
+    return held_sell_relay.no_decision_result()
+
+
+def _card(relay, **fields) -> dict:
+    pri = PRIORITY_BY_STATE[relay["state"]]
+    refresh = relay.get("refresh") is True
+    return {
+        "priority": pri,
+        "decision_label": DECISION_LABEL_BY_PRIORITY[pri],
+        "decision_state": relay["state"],
+        "expanded": relay["state"] in (held_sell_relay.SELLS, held_sell_relay.CONDITIONAL)
+        or refresh,
+        "refresh": refresh,
+        **fields,
+        "recommendation": relay["text"],
+        "expected_outcome": "",
+        "institutional_lens": "",
+    }
+
+
 def build_perf_recommendations(
     attr_df: pd.DataFrame,
     portfolio_value: float,
     period_label: str = "3M",
+    *,
+    decisions: dict | None = None,
 ) -> list[dict]:
     """
-    Returns ranked recommendation dicts from the attribution DataFrame.
-    Each dict: priority, type, ticker, title, metrics, problem,
-               root_cause, recommendation, expected_outcome, institutional_lens
+    Returns the position cards from the attribution DataFrame, one per measured holding in a
+    non-"In Line" category. Each dict: priority, decision_label, decision_state, expanded,
+    refresh, type, ticker, title, metrics, problem, root_cause, recommendation,
+    expected_outcome, institutional_lens.
+
+    ``decisions`` is ``{TICKER: held_sell_relay.decide(...)}`` built by the caller from 🏠 Act Today's
+    verified read. Every card's ``recommendation`` is that relay text (a missing map or entry fails
+    closed to the "couldn't run" text); ``priority`` comes from the decision state (SELL /
+    CONDITIONAL / NO_DECISION / NO_SELL), never from the alpha band; ``expanded`` is set for a
+    sale, a conditional sale or a card that offers 🔄 Refresh from Home (``refresh``).
+    ``expected_outcome`` / ``institutional_lens`` are kept as keys and always empty. The cards sort
+    by priority, then Destroyer > Rider > Not Compared > Generator.
+
+    A missing portfolio value returns one "No decision on the position cards" card instead of
+    nothing (the page draws it, never a silent empty list). An empty attribution frame is [].
     """
     if attr_df.empty:
         return []
 
-    # Don't fabricate a $50k portfolio when the real value is missing —
-    # downstream dollar-alpha math would be plausibly-shaped but unrelated
-    # to the user's actual capital. Bail with empty list so the caller can
-    # render an "Insights unavailable — portfolio value missing" banner.
+    # Don't fabricate a $50k portfolio when the real value is missing — the dollar figures
+    # would be plausibly-shaped but unrelated to the user's actual capital. State it.
     if portfolio_value is None or portfolio_value <= 0:
-        return []
-    pv = portfolio_value
+        return [{
+            "priority": "NO_DECISION", "decision_label": DECISION_LABEL_BY_PRIORITY["NO_DECISION"],
+            "decision_state": held_sell_relay.NO_DECISION, "expanded": True, "refresh": False,
+            "type": "no_decision", "ticker": "", "title": "No decision on the position cards",
+            "metrics": {}, "problem": "", "root_cause": "",
+            "recommendation": NO_PORTFOLIO_VALUE_TEXT,
+            "expected_outcome": "", "institutional_lens": "",
+        }]
     recs: list[dict] = []
 
     for _, row in attr_df.iterrows():
@@ -283,198 +375,110 @@ def build_perf_recommendations(
         sect_ret_v = _opt(row["Sector Ret (%)"])
         dollar_alpha = _f(row["Dollar Alpha ($)"])
         mval      = _f(row["Market Value"])
-        score     = _f(row["Score"])
+        score     = _opt(row["Score"])      # None = withheld; never read as 0
         signal    = str(row["Signal"])
         sector    = row["Sector"]
         etf       = row["ETF"]
+        relay     = _relay_for(decisions, ticker)
+        sphrase   = _score_phrase(score, signal)
 
         # ── ALPHA GENERATORS ─────────────────────────────────────────────────
         if category == "Alpha Generator":
-            recs.append({
-                "priority": "OK",
-                "type":     "alpha_generator",
-                "ticker":   ticker,
-                "title":    f"{ticker} — Genuine Alpha Generator ({alpha_spy:+.1f}% vs SPY)",
-                "metrics": {
+            recs.append(_card(
+                relay,
+                type="alpha_generator",
+                ticker=ticker,
+                title=f"{ticker} — Genuine Alpha Generator ({alpha_spy:+.1f}% vs SPY)",
+                metrics={
                     "Holding Return":  f"{h_ret:+.1f}%",
                     "vs S&P 500":      f"{alpha_spy:+.1f}%",
                     f"vs {etf}":       f"{alpha_sec_v:+.1f}%" if alpha_sec_v is not None else "—",
                     f"$ Added ({period_label})": f"+${abs(dollar_alpha):,.0f}",
                 },
-                "problem": "",
-                "root_cause": (
-                    f"Score {score:.0f}/100 · Signal: {signal}. "
+                problem="",
+                root_cause=(
+                    f"{sphrase}. "
                     f"Outperforming both SPY ({alpha_spy:+.1f}%) and sector ETF {etf}"
                     + (f" ({alpha_sec_v:+.1f}%)" if alpha_sec_v is not None else "")
-                    + f" — this is stock-specific strength, not just sector momentum."
+                    + " — this is stock-specific strength, not just sector momentum."
                 ),
-                "recommendation": (
-                    f"Hold confidently. If composite score remains above 60, this is a candidate "
-                    "to add on any meaningful pullback — not to chase the current price. "
-                    "Ensure the ratchet stop is updated to protect the accumulated gains."
-                ),
-                "expected_outcome": (
-                    f"${abs(dollar_alpha):,.0f} of outperformance generated vs holding SPY at this weight over {period_label}. "
-                    "Holding genuine alpha generators through their run is the primary driver of long-term outperformance."
-                ),
-                "institutional_lens": (
-                    "Idiosyncratic alpha — outperformance above the sector ETF — is the rarest result in a portfolio. "
-                    "Factor research teams distinguish three return layers: market beta (free, get it from SPY), "
-                    "sector beta (cheap, get it from an ETF), and stock-specific alpha (what you research and earn). "
-                    f"{ticker} is delivering on all three. "
-                    "The discipline is in recognising this and letting it run — not taking profits too early out of anxiety."
-                ),
-            })
+            ))
 
         # ── SECTOR RIDERS ─────────────────────────────────────────────────────
         elif category == "Sector Rider":
-            recs.append({
-                "priority": "MONITOR",
-                "type":     "sector_rider",
-                "ticker":   ticker,
-                "title":    f"{ticker} — Sector Rider, Not Alpha ({alpha_spy:+.1f}% vs SPY, {alpha_sec_v:+.1f}% vs {etf})" if alpha_sec_v is not None else f"{ticker} — Sector Tailwind Driving Return",
-                "metrics": {
+            recs.append(_card(
+                relay,
+                type="sector_rider",
+                ticker=ticker,
+                title=(f"{ticker} — Sector Rider, Not Alpha ({alpha_spy:+.1f}% vs SPY, {alpha_sec_v:+.1f}% vs {etf})"
+                       if alpha_sec_v is not None else f"{ticker} — Sector Tailwind Driving Return"),
+                metrics={
                     "Holding Return": f"{h_ret:+.1f}%",
                     "vs S&P 500":     f"{alpha_spy:+.1f}%",
                     f"vs {etf}":      f"{alpha_sec_v:+.1f}%" if alpha_sec_v is not None else "—",
                     f"$ vs SPY ({period_label})": f"+${abs(dollar_alpha):,.0f}",
                 },
-                "problem": (
+                problem=(
                     f"**{ticker}** is up {h_ret:+.1f}% vs SPY's {spy_ret:+.1f}% — looks like outperformance. "
                     + (f"But vs its sector ETF ({etf}: {sect_ret_v:+.1f}%), it's only {alpha_sec_v:+.1f}%. " if alpha_sec_v is not None and sect_ret_v is not None else "")
                     + "This gain is primarily sector momentum, not stock-specific skill."
                 ),
-                "root_cause": (
-                    f"Score {score:.0f}/100 · Signal: {signal}. "
+                root_cause=(
+                    f"{sphrase}. "
                     f"The {sector} sector is outperforming the market — {ticker} is largely riding that wave."
                 ),
-                "recommendation": (
-                    "No immediate action — the position is working. But be aware: "
-                    f"your edge here is sector positioning, not stock picking. "
-                    f"If {sector} rotates out of favor, this gain may reverse faster than the sector ETF. "
-                    f"Consider whether {etf} directly would give cleaner sector exposure "
-                    "with less single-stock earnings risk."
-                ),
-                "expected_outcome": (
-                    f"Monitor {etf} momentum. If the sector ETF starts lagging SPY, "
-                    "this position will typically be the first to feel the rotation."
-                ),
-                "institutional_lens": (
-                    "Confusing beta return with alpha is the most common performance attribution mistake. "
-                    f"A stock that gained {h_ret:.0f}% when its sector gained "
-                    + (f"{sect_ret_v:.0f}% " if sect_ret_v is not None else "similarly ")
-                    + "generated minimal idiosyncratic alpha. "
-                    "Institutional PMs are ruthless about this distinction: sector returns are 'free' — "
-                    "you can get them cheaper from an ETF. Stock-specific alpha is what you're paid to generate. "
-                    "If you can't articulate why this stock outperformed its sector, "
-                    "the honest answer is that it didn't."
-                ),
-            })
+            ))
 
         # ── SECTOR NOT COMPARED (sector fund return unread) ──────────────────
         elif category == CAT_SECTOR_NOT_COMPARED:
-            recs.append({
-                "priority": "MONITOR",
-                "type":     "sector_not_compared",
-                "ticker":   ticker,
-                "title":    f"{ticker} — Beat SPY by {alpha_spy:+.1f}%; sector fund not compared",
-                "metrics": {
+            recs.append(_card(
+                relay,
+                type="sector_not_compared",
+                ticker=ticker,
+                title=f"{ticker} — Beat SPY by {alpha_spy:+.1f}%; sector fund not compared",
+                metrics={
                     "Holding Return": f"{h_ret:+.1f}%",
                     "vs S&P 500":     f"{alpha_spy:+.1f}%",
                     f"vs {etf}":      "—",
                     f"$ vs SPY ({period_label})": f"+${abs(dollar_alpha):,.0f}",
                 },
-                "problem": (
+                problem=(
                     f"{ticker} is up {h_ret:+.1f}% vs SPY's {spy_ret:+.1f}%. Its sector fund "
                     f"({etf}) return couldn't be read this time, so it isn't known whether "
                     "this is stock-specific or sector-wide."
                 ),
-                "root_cause": f"Score {score:.0f}/100 · Signal: {signal}.",
-                "recommendation": (
-                    "No action from this card: the sector comparison is missing, so it can't "
-                    "say whether the gain is skill or sector momentum."
-                ),
-                "expected_outcome": "",
-                "institutional_lens": "",
-            })
+                root_cause=f"{sphrase}.",
+            ))
 
         # ── ALPHA DESTROYERS ──────────────────────────────────────────────────
         elif category == "Alpha Destroyer":
-            priority = "HIGH" if alpha_spy <= -15 else "MEDIUM"
-
-            opp_cost = abs(alpha_spy / 100 * mval)  # $ lost vs holding SPY
-            etf_opp_cost = abs(alpha_sec_v / 100 * mval) if alpha_sec_v is not None else None
-
-            # Thesis assessment from composite score
-            if score >= 60:
-                thesis = (
-                    f"Score {score:.0f}/100 — fundamentals still solid. "
-                    "This may be temporary technical weakness or a positioning headwind, not thesis failure."
-                )
-                action = (
-                    f"Hold position but set a 30-day review trigger. "
-                    "If composite score drops below 55 OR the alpha gap widens further, reduce immediately. "
-                    "The fundamentals justify patience; the performance does not justify complacency."
-                )
-            elif score >= COMPOSITE_HOLD:
-                thesis = (
-                    f"Score {score:.0f}/100 — borderline. Fundamental conviction is fading "
-                    "and price action confirms the weakness."
-                )
-                action = (
-                    f"Trim 40–50% of the position immediately. "
-                    f"Redeploy into {etf} (maintains {sector} exposure without single-stock drag) "
-                    "or the highest-scoring name in the same sector. "
-                    "Keep a residual position only if you have a specific near-term catalyst."
-                )
-            else:
-                thesis = (
-                    f"Score {score:.0f}/100 — both performance and fundamentals are weak. "
-                    "This is a broken thesis, not a temporary setback."
-                )
-                action = (
-                    f"Exit or reduce to a minimum position. "
-                    f"Rotating into {etf} maintains {sector} exposure while stopping the alpha bleed. "
-                    "Institutional rotation rule: when a position underperforms its sector by more than 15% "
-                    "AND has a score below 44, the thesis is statistically broken."
-                )
-
-            recs.append({
-                "priority": priority,
-                "type":     "alpha_destroyer",
-                "ticker":   ticker,
-                "title":    f"{ticker} — Alpha Destroyer ({alpha_spy:.1f}% vs SPY over {period_label})",
-                "metrics": {
+            lag_usd = abs(alpha_spy / 100 * mval)  # $ behind holding SPY at the same weight
+            sec_usd = abs(alpha_sec_v / 100 * mval) if alpha_sec_v is not None else None
+            sec_part = ""
+            if alpha_sec_v is not None and sec_usd is not None:
+                sec_part = (f" Vs sector ETF {etf}: {alpha_sec_v:+.1f}% "
+                            f"(${sec_usd:,.0f} {'less' if alpha_sec_v < 0 else 'more'} than "
+                            f"holding {etf}).")
+            recs.append(_card(
+                relay,
+                type="alpha_destroyer",
+                ticker=ticker,
+                title=f"{ticker} — Alpha Destroyer ({alpha_spy:.1f}% vs SPY over {period_label})",
+                metrics={
                     "Holding Return":  f"{h_ret:+.1f}%",
                     "vs S&P 500":      f"{alpha_spy:+.1f}%",
                     f"vs {etf}":       f"{alpha_sec_v:+.1f}%" if alpha_sec_v is not None else "—",
-                    "Opportunity Cost": f"-${opp_cost:,.0f}",
+                    f"$ vs SPY ({period_label})": f"-${lag_usd:,.0f}",
                 },
-                "problem": (
-                    f"**{ticker}** returned {h_ret:+.1f}% vs SPY's {spy_ret:+.1f}% over {period_label}. "
-                    f"That's **{alpha_spy:.1f}% of underperformance** — a direct opportunity cost of "
-                    f"**${opp_cost:,.0f}** vs holding SPY at the same weight."
-                    + (f" Vs sector ETF {etf}, the gap is {alpha_sec_v:.1f}% (≈${etf_opp_cost:,.0f})." if alpha_sec_v is not None and etf_opp_cost is not None else "")
+                problem=(
+                    f"**{ticker}** returned {h_ret:+.1f}% vs SPY's {spy_ret:+.1f}% over {period_label}: "
+                    f"**{abs(alpha_spy):.1f}% behind SPY**, **${lag_usd:,.0f}** less than holding "
+                    "SPY at the same weight."
+                    + sec_part
                 ),
-                "root_cause": thesis,
-                "recommendation": action,
-                "expected_outcome": (
-                    f"Stopping the alpha bleed now avoids compounding a ${opp_cost:,.0f} gap further. "
-                    f"Rotating into {etf} would have generated approximately ${opp_cost:,.0f} more over {period_label} "
-                    "while maintaining the same sector exposure — with lower single-stock risk."
-                ),
-                "institutional_lens": (
-                    "The opportunity cost question is the most powerful forcing function in portfolio management: "
-                    f"'What would I have made holding {etf} instead of {ticker}?' "
-                    f"The answer is ${opp_cost:,.0f} more, with less work and less single-stock risk. "
-                    "Institutional PM review process explicitly quantifies opportunity cost every quarter, "
-                    "not to trigger automatic selling, but to force a conscious decision: "
-                    "'I am choosing to hold this underperformer. Here is my specific thesis for recovery.' "
-                    "Without that explicit thesis, holding becomes hope. Hope is not a strategy."
-                ),
-            })
+                root_cause=f"{sphrase}.",
+            ))
 
-    # Sort: HIGH → MEDIUM → MONITOR → OK
-    _order = {"HIGH": 0, "MEDIUM": 1, "MONITOR": 2, "OK": 3}
-    recs.sort(key=lambda x: _order.get(x["priority"], 4))
+    recs.sort(key=lambda x: (_PRIORITY_ORDER.get(x["priority"], 4),
+                             _TYPE_ORDER.get(x["type"], 4)))
     return recs

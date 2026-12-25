@@ -429,9 +429,10 @@ def test_app_home_calls_pass_the_memo_signature_clock():
     caps = _calls_named(tree, "held_exit_stop_caption")
     # Four calls: the Exit Plan tab, 📈 Analysis's decision line (its breach caption; batch 1b
     # C1a), the 🥧 Position Drill-Down's no-sell-button breach line (batch 1b C1b review) and
-    # the held Hold branch's breach caption (batch 1b C1c, HeldHoldBoxOnBreach); all pass the
+    # the held Hold branch's breach caption (batch 1b C1c, HeldHoldBoxOnBreach) and the fifth,
+    # 📊 Performance Diagnostics' per-card breach input (PerfDiagSellZoneEitherOr C1); all pass the
     # clock as the third argument.
-    assert len(caps) == 4 and all(len(c.args) == 3 for c in caps)
+    assert len(caps) == 5 and all(len(c.args) == 3 for c in caps)
 
 
 def test_daily_briefing_threads_the_clock_into_both_act_today_calls():

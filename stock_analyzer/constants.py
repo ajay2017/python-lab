@@ -416,10 +416,18 @@ PULLBACK_SPY_MAX_DOWN   = 1.0   # SPY intraday drop ceiling — above this = rou
 # relative performance as Outperforming / In Line / Underperforming on the
 # Performance + Relative Strength views. Awareness/display only — never a gate.
 # Also the band perf_advisor.compute_attribution uses for 📊 Diagnostics'
-# Alpha Generator / Sector Rider / Alpha Destroyer category (2026-11-22), which
-# picks the position card's advice text (Trim / Exit wording for a destroyer):
-# changing it moves that advice.
+# Alpha Generator / Sector Rider / Alpha Destroyer category (2026-11-22). The
+# category picks the card's title, metrics, and the order within a decision
+# state; the card's decision line is 🏠 Act Today's call for the name (held_sell_relay),
+# never a function of this band. Changing it moves the category, not a sale.
 PERF_ALPHA_BAND_PCT = 5.0
+
+# How far a position must beat its sector fund (percentage points) over the
+# period, once it has beaten SPY by PERF_ALPHA_BAND_PCT, to be called an Alpha
+# Generator rather than a Sector Rider (perf_advisor.compute_attribution).
+# Display-only category boundary; moved here unchanged from a bare 3 (value not
+# a policy change). Never a gate.
+PERF_SECTOR_ALPHA_PCT = 3.0
 
 # Minimum reward:risk for an entry to be considered favourable. The composite
 # score answers "is this a good STOCK to own?"; R:R answers "is THIS price a

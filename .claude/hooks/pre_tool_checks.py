@@ -1690,6 +1690,13 @@ _GATE_FILES = {
     # emailed buys (worst case when a row's sector or group is unreadable). `daily_budget.allocate`
     # sizes every new buy to the smallest room, so a wrong room sizes a buy past a cap or withholds a buy.
     "stock_analyzer/cap_room.py",
+    # Added 2026-12-25 (PerfDiagSellZoneEitherOr C1, docs/plans/perf-diag-sell-relay.md):
+    # `held_sell_relay` decides what 📊 Performance Diagnostics states about selling one held name
+    # (Act Today's call relayed; a live stop breach outside the cover; a withheld score; a Sell-signal
+    # name's outcome), and `perf_advisor` is now a decision surface: its cards state that call, the
+    # category picks only title, metrics and the order within a decision state.
+    "stock_analyzer/held_sell_relay.py",
+    "stock_analyzer/perf_advisor.py",
     # Added 2026-12-23 (LeverageLimits C5-1, CashAsOfFrozenConnection, docs/plans/c5-frozen-cash.md):
     # decides from the cash row alone whether Robinhood's cash figure is an older copy than its save
     # time (a floor that tightens the basis and the leverage gross), or unread (sizes withheld).

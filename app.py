@@ -79,6 +79,7 @@ from stock_analyzer.sentiment import analyze_news, sentiment_score_0_100
 from stock_analyzer.scoring import combined_score, recommendation
 from stock_analyzer.risk import atr_stop_loss, position_sizing, sizing_unavailable_reason, compute_all_risk, compute_portfolio_risk_metrics, rate_sensitivity_per_ticker, capital_equivalent_risk, beta_vs_market
 from stock_analyzer.perf_advisor import compute_attribution, build_perf_recommendations, left_out_note
+from stock_analyzer import held_sell_relay   # PerfDiagSellZoneEitherOr C1: 📊 Diagnostics relays Act Today's sell call
 from stock_analyzer.earnings_advisor import build_earnings_playbook, analyst_fields as _analyst_fields
 from stock_analyzer import earnings_intel as _earn_intel
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation, sort_key_for_action
@@ -27863,8 +27864,9 @@ elif page == "🥧 Portfolio Overview":
             st.markdown("### 📊 Performance Diagnostics")
             st.caption(
                 "Breaks down portfolio performance into per-position alpha vs SPY and vs the sector ETF benchmark. "
-                "Distinguishes genuine stock-picking skill from sector-driven returns — "
-                "and identifies exactly which positions are generating vs destroying alpha."
+                "Distinguishes stock-specific returns from sector-driven returns — "
+                "and measures which positions are ahead of or behind the S&P 500. "
+                "Each position card states 🏠 Act Today's call for the name."
             )
 
             try:
@@ -27907,7 +27909,42 @@ elif page == "🥧 Portfolio Overview":
                     if _attr_left_note:
                         st.caption(_attr_left_note)
                 else:
-                    _perf_recs = build_perf_recommendations(_attr_df, total_val, _perf_period)
+                    # PerfDiagSellZoneEitherOr C1: each card states 🏠 Act Today's call for its
+                    # name (`held_sell_relay.decide`), the same breach inputs the 🥧 drill-down
+                    # passes; a name whose decision can't be built is left out of the map and
+                    # the card fails closed to "couldn't run". This page sizes no sale itself.
+                    _pd_read = _verified_act_today_read()
+                    _pd_decisions: dict = {}
+                    _pd_clock = _now_et()   # one clock for the caption and the timing
+                    for _, _pd_r in _attr_df.iterrows():
+                        _pd_t = str(_pd_r["Ticker"]).strip().upper()
+                        try:
+                            _pd_m = port_df[port_df["Ticker"] == _pd_r["Ticker"]]
+                            _pd_row = _pd_m.iloc[0] if not _pd_m.empty else None
+                            _pd_hd = held_data.get(_pd_r["Ticker"])
+                            _pd_px = _pd_hd.get("current_price") if isinstance(_pd_hd, dict) else None
+                            _pd_br = None
+                            _pd_cap = None
+                            _pd_bt = None
+                            if _pd_row is not None:
+                                _pd_br = buy_decision.stop_breached(
+                                    _pd_px, _pos_or_zero(_pd_row.get("Stop")),
+                                    gap_missing=bool(pd.isna(_pd_row.get("Gap to Stop (%)"))))
+                                if _pd_br:
+                                    _pd_cap = _held_stop_view.held_exit_stop_caption(
+                                        _pd_row.to_dict(), _pd_px, _pd_clock)
+                                    try:
+                                        _pd_bt = _stop_breach_timing.decide_for_row(
+                                            _pd_row, _pd_clock, stop=_pd_row.get("Stop"))
+                                    except Exception:
+                                        _pd_bt = None   # reads as the caption's own fallback
+                            _pd_decisions[_pd_t] = held_sell_relay.decide(
+                                _pd_read, _pd_t, _pd_r["Signal"],
+                                breached=_pd_br, breach_caption=_pd_cap, breach_timing=_pd_bt)
+                        except Exception:
+                            pass
+                    _perf_recs = build_perf_recommendations(
+                        _attr_df, total_val, _perf_period, decisions=_pd_decisions)
 
                     # ── Summary KPIs ──────────────────────────────────────────────
                     _net_alpha_dollar = float(_attr_df["Dollar Alpha ($)"].sum())
@@ -28020,27 +28057,43 @@ elif page == "🥧 Portfolio Overview":
                     )
 
                     # ── Position Diagnostics cards ────────────────────────────────
+                    # NQ2 (PerfDiagSellZoneEitherOr C1): the decision comes first, in the
+                    # expander title and at the top of each card; the alpha numbers are
+                    # labelled measurements, never a call.
                     if _perf_recs:
                         st.divider()
-                        st.markdown("#### 🎯 Position Diagnostics & Actions")
+                        st.markdown("#### 🎯 Position Diagnostics")
+                        # The 🔄 button draws once per run (`_render_stale_refresh`); the
+                        # page-top banner usually drew it first.
+                        if any(_prec.get("refresh") for _prec in _perf_recs):
+                            _render_stale_refresh("pa_perfdiag")
 
                         for _prec in _perf_recs:
                             _pri   = _prec["priority"]
-                            _ptype = _prec["type"]
-                            _icon  = {"OK": "✅", "MONITOR": "⚠️",
-                                      "HIGH": "🔴", "MEDIUM": "🟡"}.get(_pri, "📌")
-                            _bclr  = {"HIGH": "#ff4444", "MEDIUM": "#ffbb33",
-                                      "MONITOR": "#ffbb33", "OK": "#00C851"}.get(_pri, "#888")
-                            _expand = _pri in ("HIGH", "MEDIUM")
-                            # Display-only label — standardize MONITOR to "Watch"
-                            # (Consistency #2); _pri itself keeps driving the icon/color
-                            # lookups and the _expand check above.
-                            _pri_label = "Watch" if _pri == "MONITOR" else _pri
+                            _icon  = {"SELL": "🔴", "CONDITIONAL": "🟡", "NO_DECISION": "⚪",
+                                      "NO_SELL": "✅"}.get(_pri, "📌")
+                            _bclr  = {"SELL": "#ff4444", "CONDITIONAL": "#ffbb33",
+                                      "NO_DECISION": "#888", "NO_SELL": "#00C851"}.get(_pri, "#888")
 
                             with st.expander(
-                                f"{_icon} **{_pri_label}** · {_prec['title']}",
-                                expanded=_expand,
+                                f"{_icon} **{_prec['decision_label']}** · {_prec['title']}",
+                                expanded=bool(_prec.get("expanded")),
                             ):
+                                # The decision, first.
+                                if _prec.get("recommendation"):
+                                    st.markdown(
+                                        f"<div style='padding:10px 14px;background:#0d2137;"
+                                        f"border-radius:6px;border-left:4px solid {_safe_html(_bclr)};"
+                                        f"margin-bottom:10px'>"
+                                        f"<span style='font-size:0.72em;color:#4a9eff;"
+                                        f"font-weight:700;letter-spacing:0.09em;"
+                                        f"text-transform:uppercase'>Today's decision</span><br>"
+                                        f"<span style='color:#eee;font-size:0.9em'>"
+                                        f"{_md_bold(_prec['recommendation'])}</span>"
+                                        f"</div>",
+                                        unsafe_allow_html=True,
+                                    )
+
                                 # Metrics mini-strip
                                 if _prec.get("metrics"):
                                     _mc = st.columns(len(_prec["metrics"]))
@@ -28049,61 +28102,27 @@ elif page == "🥧 Portfolio Overview":
                                         # "$"; the % tiles don't. 🙈 Hide values masks the money.
                                         _mcol.metric(_mlbl, _m(_mval_s) if "$" in str(_mval_s) else _mval_s)
 
-                                # Problem banner (action cards only)
+                                # Measurement banner (not a call)
                                 if _prec.get("problem"):
                                     st.markdown(
                                         f"<div style='padding:10px 14px;background:#1a1a1a;"
-                                        f"border-radius:6px;border-left:4px solid {_bclr};"
+                                        f"border-radius:6px;border-left:4px solid {_safe_html(_bclr)};"
                                         f"margin:10px 0'>"
                                         f"<span style='font-size:0.72em;color:#888;font-weight:700;"
                                         f"letter-spacing:0.09em;text-transform:uppercase'>"
-                                        f"The Problem</span><br>"
+                                        f"vs S&P 500, {_safe_html(_perf_period)}</span><br>"
                                         f"<span style='color:#eee'>{_md_bold(_prec['problem'])}</span>"
                                         f"</div>",
                                         unsafe_allow_html=True,
                                     )
 
-                                _col_l, _col_r = st.columns([1, 1])
-
-                                with _col_l:
-                                    if _prec.get("root_cause"):
-                                        st.markdown("**Thesis Status**")
-                                        st.markdown(
-                                            f"<div style='color:#bbb;font-size:0.88em'>"
-                                            f"{_md_bold(_prec['root_cause'])}</div>",
-                                            unsafe_allow_html=True,
-                                        )
-
-                                with _col_r:
-                                    if _prec.get("recommendation"):
-                                        st.markdown(
-                                            f"<div style='padding:10px 14px;background:#0d2137;"
-                                            f"border-radius:6px;border-left:4px solid #4a9eff;"
-                                            f"margin-bottom:10px'>"
-                                            f"<span style='font-size:0.72em;color:#4a9eff;"
-                                            f"font-weight:700;letter-spacing:0.09em;"
-                                            f"text-transform:uppercase'>Recommendation</span><br>"
-                                            f"<span style='color:#eee;font-size:0.9em'>"
-                                            f"{_md_bold(_prec['recommendation'])}</span>"
-                                            f"</div>",
-                                            unsafe_allow_html=True,
-                                        )
-                                    if _prec.get("expected_outcome"):
-                                        st.markdown(
-                                            f"<div style='padding:10px 14px;background:#0d1a0d;"
-                                            f"border-radius:6px;border-left:4px solid #00C851'>"
-                                            f"<span style='font-size:0.72em;color:#00C851;"
-                                            f"font-weight:700;letter-spacing:0.09em;"
-                                            f"text-transform:uppercase'>Expected Outcome</span><br>"
-                                            f"<span style='color:#ccc;font-size:0.88em'>"
-                                            f"{_md_bold(_prec['expected_outcome'])}</span>"
-                                            f"</div>",
-                                            unsafe_allow_html=True,
-                                        )
-
-                                if _prec.get("institutional_lens"):
-                                    with st.expander("Why this matters"):
-                                        st.markdown(_prec['institutional_lens'])
+                                if _prec.get("root_cause"):
+                                    st.markdown("**Score and sector**")
+                                    st.markdown(
+                                        f"<div style='color:#bbb;font-size:0.88em'>"
+                                        f"{_md_bold(_prec['root_cause'])}</div>",
+                                        unsafe_allow_html=True,
+                                    )
 
             except Exception as _de:
                 st.warning(f"Performance Diagnostics unavailable: {_de}")
@@ -51808,7 +51827,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🧵 Thesis** — read-only consolidation of five features per ticker: your saved **Thesis** (what you believed at entry), **F-1 Review** (AI verdict: Intact / Weakening / Broken), **Thesis Red Team** (erosion score + counter-evidence), **Multi-Agent Debate** (Bull/Bear/Judge verdict), **Analyst Coverage** (saved research + consensus), and **Pre-Mortem** (your stated risk case + breached triggers). Every evidence line carries a **provenance tag** (📊 fact / 🧮 derived / 🏦 analyst opinion / 🤖 AI inference / 🖊 your words) so you always know what kind of claim you're looking at. Missing data is disclosed honestly (e.g. "No debate on record," "Erosion not computed today") rather than silently omitted. A **tension banner** surfaces when the engine composite, F-1 verdict, analyst consensus, and debate verdict genuinely disagree with each other — awareness only, never a gate. **"What changed since last review"** now shows a real diff comparing your two most recent evidence snapshots, reporting material composite moves, erosion shifts, analyst price-target cuts, newly-saved research, market-regime changes, and F-1 verdict changes; when insufficient history exists or no change crossed a threshold, it discloses that honestly instead. Awareness only; never gates or recommends.
 - **🌐 Macro** — two tabs. **📈 Market and sector trend** (opens first, and works before 🏠 Home has loaded your book) labels the S&P 500, the Nasdaq and each sector fund **Rising**, **Weakening**, **Falling** or **Steady** from the closes up to the last completed trading day (the caption names that close; the index tiles elsewhere are live, this is not). A sector fund is Weakening when it is below its 50-day average or its 4-week return trails the S&P 500's by more than 3 points, and Falling when both hold for 3 trading days in a row; Rising means above a 50-day average that is itself rising, with neither Weakening sign. The S&P 500 and Nasdaq use their 200-day average in place of the S&P comparison, so they can't read Rising while below it, and say "correction" or "bear market" when 10% or 20% below their 52-week closing high. A summary line names the Falling and Rising sectors with your share in each, then two tables give the 4-week return, the gap to the S&P 500, how long it has been above or below its 50-day average, the drop from the high, the label, your weight (from Home's last build) and the 1-week / 3-month / 6-month returns. The labels describe what has happened, never a forecast, and change no pick, size or stop. 🧭 Market-Risk Posture reads SPY with dividends included, so near the 200-day line the S&P row here can read "below" for a few days while Posture is still clear; when they differ, this page is the more cautious one. **📡 Macro signals** (after Home has loaded your book; loads by itself, kept up to 30 minutes): the ETF-proxy regime read (rates from TLT, volatility from VIX, market from SPY over 3 months), the **Sector Rotation Playbook: what usually leads in this regime** (a fixed map of what tends to do well or badly in that kind of market, not a read of current prices), and how your holdings line up with it (tailwind / neutral / headwind; that is the map, not each sector's trend). Under the Playbook heading a chart, **Playbook vs what actually happened**, plots each sector fund's 4-week gap to the S&P 500 against the map's side (right = **Usually favoured**, left = **Usually lags**), with dot colour = the trend label and dot size = your weight (your share of your holdings' value in that fund's sector(s), at 🏠 Home's last build); the **Usually favoured** / **Usually lags** cards below list the same sectors with their trend chip. A card and its dot get an amber **⚠ trend disagrees** marker only when a favoured sector is Falling or a lagging sector is Rising (Weakening and Steady are never flagged, and nothing is flagged when the trend couldn't be read); the map is unchanged and the marker changes no pick, size or stop.
 - **📊 Predictive Analytics** — your personal edge map: does a higher composite score actually deliver more alpha *for you*? Six live lenses — Score Calibration, Discretion Value, Signal Breakdown, Sector Alpha, Sentiment Alignment, and Entry Timing — plus a synthesis panel ("What This Means For You") that turns the data into short **watch / caution observations** about your own history, never size-up/skip instructions (the live gates own entry and sizing). **Scope, stated on a line under the title:** only gated BUY calls (New Position / Add to Winner / Watchlist Enter Now) scored under the *current* composite weights; awareness-only Buy Candidate rows, rows scored under older weights (or with no recorded weights version), and ETFs are excluded and counted. **Every count is distinct tickers**, each at its first surfacing (your acted row if you bought it) — a name the scanner re-surfaced for 20 days counts once, not 20 times. The **personal threshold** on Score Calibration is the lowest composite floor where every band at or above it with enough tickers beat SPY *both* on average *and* in at least half of its tickers; thinner bands above it are listed as "not counted". Outcomes run from the call to today's price, and acted outcomes are marked from your fill to today, as if still held — not realized P&L. Entry Timing asks a narrower question: does momentum running far ahead of the composite score at the moment a pick fires predict a rough first few days? Its Day+1 / Day+5 / Day+20 are fixed horizons (1, 5 and 20 trading days after the call). Opt-in (click "Analyze") since it fetches forward prices per pick. Awareness only; never gates. **Read the coverage line at the top before trusting any figure on this page.** It states how many matured recommendations could actually be scored and — for those that could not — exactly why, one reason at a time: sold positions (excluded by design, since realized P&L spans a holding period no single market window can benchmark), recommendations with no current price, ones with no entry price logged, and ones the SPY benchmark couldn't cover. The missing-price bucket is the one worth watching: a failed price lookup tends to happen on delisted, acquired or renamed tickers, so those exclusions are **not random** and the names are listed so you can see them. If more matured recommendations were dropped than scored, an amber note says so — every average on the page describes only the ones that could be scored.
-- **🥧 Portfolio Overview** — allocation breakdown, P&L attribution, a **⚖️ Rebalancing** tab (drift against equal or custom target weights; it sizes no sale and no buy: each overweight row states today's decision from 🏠 Act Today, and adds are Grow Today's call), a **🧭 Sector Gaps** pointer (sectors you're underweight/unheld that could genuinely diversify this book, linking to the full Diversification Advisor), and Analytics (relative strength, sector rotation, rankings, and a **Portfolio vs. S&P 500** real-sector benchmark tilt — uses each holding's actual market sector, not this app's thematic groupings) for your current holdings.
+- **🥧 Portfolio Overview** — allocation breakdown, P&L attribution, a **⚖️ Rebalancing** tab (drift against equal or custom target weights; it sizes no sale and no buy: each overweight row states today's decision from 🏠 Act Today, and adds are Grow Today's call), a **🧭 Sector Gaps** pointer (sectors you're underweight/unheld that could genuinely diversify this book, linking to the full Diversification Advisor), and Analytics (relative strength, sector rotation, rankings, and a **Portfolio vs. S&P 500** real-sector benchmark tilt — uses each holding's actual market sector, not this app's thematic groupings) for your current holdings. Its 📈 Performance tab's 📊 Diagnostics cards measure each position against the S&P 500 and its sector fund, and each card states 🏠 Act Today's call for that name (a sale, a sale only if a condition holds — the stock closes below its stop, or the company hasn't reported yet — no sale, or no decision when the check couldn't run, the score is withheld or your holdings changed since the last check); the page makes no sale call of its own.
 - **🏆 Health** — construction health score (A–F) across five dimensions (concentration, sector balance, diversification, beta/fragility, signal integrity), plus Portfolio Dynamics: interactive scatter, tenure cohorts, engine alignment donut, and Sleeping Capital / Working Hardest efficiency panels with a Weekly/Monthly/Yearly period toggle. Awareness only — never gates.
 - **🎯 My Edge** — six retrospective-only tabs, no recommendations or gates: **📐 Benchmark Mirror** (money-weighted return vs. a shadow SPY/QQQ portfolio using your real cash flows), **🔬 Workflow ROI**, **📅 Decision Quality**, **🧬 Behavioral Fingerprint** (sample-gated Buy-side and Exit Signal Response patterns), **🪞 Investor Mirror** (conviction alignment, disposition-effect checks, Sizing Alpha, and Premature-Exit Cost), and **🧭 Self vs Engine** (Buy-side and Sell-side alpha comparing your own calls to the engine's). Answers "am I beating passive," "does prep pay off," "am I improving" — never scores anything that feeds a recommendation elsewhere. The Benchmark Mirror's figures are live (current prices); the close-based answer to "am I ahead of SPY" is on 🧾 Summary.
 - **🔗 Risk Analysis** — portfolio-level risk diagnostics: beta/Sharpe/Sortino/VaR, the Market-Risk Posture dial, correlation heatmap, rate sensitivity, stress testing (including an optional **🎯 Regime-Aware Adversarial Scenario** — see below), and (Action Plan tab) **🧭 Regime Fit** — compares your current beta and cash cushion to a target that shifts with the detected macro regime, naming your top beta contributors on a breach. A holding with fewer than 20 trading days since its first close (a recent IPO, say) is left out of the portfolio risk figures and its weight is spread over your other holdings; a note under the dashboard names it. If such holdings add up to more than 10% of your book, the figures read unavailable instead of being computed on too little of it: the dashboard says **"Portfolio Risk Dashboard not shown"** and why (not a failed build), and the 📋 Action Plan tab still lists the sector and single-name size-limit cards. A holding past 20 trading days that started trading partway through the 6-month window counts the same way on the days up to its first close: if it is more than 10% of your book, the figures can stay unavailable until the share of your book left out, averaged over the whole window, is 10% or less (the larger the holding, the longer that takes), and the note names it with its day count. A holding with fewer than 20 trading days since its first close is left out of the correlation pairs, clusters and diversification score and named under them; each other pair is measured on all the days both stocks traded. When even that leaves too few shared days, no pairs, clusters or score are shown and adds that crossed the line stay paused until correlation can be measured (the pause lives in Grow Today). Awareness only — it never resizes, trims, or gates anything; you decide whether and how fast to close the gap. The **beta card**, when your portfolio beta breaches its target, states the app's decision about today's beta sale (🏠 Act Today's risk-off trim) and the names 📈 Grow Today holds adds to, with no trade size of its own. The banner under the dashboard metrics states each flagged card's decision (and names any metric that couldn't be measured, never a green check), and the Sharpe, volatility, drawdown and tail-risk cards state theirs the same way as the Tune-up lane does.
