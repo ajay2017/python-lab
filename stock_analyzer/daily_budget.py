@@ -426,15 +426,24 @@ def budget_basis(gross_book, net_capital, basis_state, cash_balance,
 
 
 def candidate_sort_key(c) -> tuple:
-    """(is_etf, -composite, -momentum, ticker); a missing composite/momentum
-    sorts last within its group. Deterministic, so cron and app agree."""
+    """(tier, is_etf, -composite, -momentum, ticker); a missing composite/momentum
+    sorts last within its group. Deterministic, so cron and app agree.
+
+    `tier` (BuyWindowSplit Part 2 C3a-2, Q-C) is the candidate's own `tier` field, default 0 when
+    absent or unreadable: a Watchlist lane card is -1 (a name holding an emailed size, ahead of
+    Grow Today's candidates) or 1 (Still Ready, after them). It leads the key so a lower tier sorts
+    first whatever the ETF flag, and an ETF is still last WITHIN its tier. A candidate set where
+    none carries a tier has the same constant first element everywhere, so its order is exactly
+    what the key gave before the field existed."""
     c = c if isinstance(c, dict) else {}
 
     def _neg(v):
         n = _num(v)
         return float("inf") if n is None else -n
 
-    return (bool(c.get("is_etf")), _neg(c.get("composite")),
+    tier = _num(c.get("tier"))
+    return (0 if tier is None else tier,
+            bool(c.get("is_etf")), _neg(c.get("composite")),
             _neg(c.get("momentum")), str(c.get("ticker") or "").upper())
 
 

@@ -390,6 +390,20 @@ def _position_size_for_render(
     return out
 
 
+def lane_sizer(portfolio_value, net_capital=None):
+    """The F-255 sizer a Watchlist lane card gets (BuyWindowSplit Part 2 C3a-2): a function
+    `(price, stop, entry_lo, entry_hi) -> sizing dict` for `watchlist_lane.merge`, the same
+    `_position_size_for_render` call Grow Today's picks use (a fresh name: no `existing_value`),
+    with the same guard `_grow_today` applies: `{}` (no size, nothing to explain) when the price or
+    the portfolio value is not positive. The Home wiring (C3b) merges the lane outside the memoized
+    Brief, so the sizer is built where the portfolio value and net capital are known."""
+    def _size(price, stop, entry_lo, entry_hi):
+        return (_position_size_for_render(portfolio_value, price, stop, entry_lo, entry_hi,
+                                          net_capital=net_capital)
+                if price > 0 and portfolio_value > 0 else {})
+    return _size
+
+
 def _gate_wt(row) -> float:
     """Weight a concentration GATE compares against the 15%/35% ceilings.
 

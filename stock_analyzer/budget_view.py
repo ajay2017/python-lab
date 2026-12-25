@@ -44,7 +44,7 @@ import pandas as pd
 
 from stock_analyzer import (
     act_today_view, broker_frame, budget_room, cap_room, daily_budget, effective_capital,
-    hold_reasons, leverage_limits,
+    hold_reasons, leverage_limits, watchlist_lane,
 )
 from stock_analyzer.constants import (
     DAILY_NEW_POSITION_BUDGET_PCT,
@@ -57,6 +57,7 @@ BUDGET_CARD_FLAGS = ("budget_unknown", "budget_exhausted", "budget_capped",
                      "budget_reserved")
 
 _WHY_CRASH = "the budget check failed"
+_WHY_LANE_UNBUDGETED = "the day budget couldn't check this Watchlist name"
 _MASK = "••••••"
 _USD_RE = re.compile(r"\$[\d,]+")
 
@@ -113,11 +114,83 @@ def _price_of(item, kind, tk, price_map):
     return None
 
 
-def collect_candidates(grow, price_map=None) -> list:
+def lane_cards(grow) -> "list | None":
+    """The Watchlist lane's ENTER_NOW cards (BuyWindowSplit Part 2 C3a-2): `grow["watchlist_lane"]`
+    is a `watchlist_lane.decide` result (merged by `watchlist_lane.merge`). A list (maybe empty =
+    checked, none) only when the lane is wired AND its state is "ok" with a well-formed card list;
+    None for everything else (not wired, closed / held / not_yet / unread, a malformed lane): the
+    `lane_tickers` meaning. What `allocate` is offered is `lane_offered` (a not-ok lane's emailed
+    cards too)."""
+    lane = grow.get("watchlist_lane") if isinstance(grow, dict) else None
+    if not isinstance(lane, dict) or lane.get("state") != watchlist_lane.STATE_OK:
+        return None
+    cards = lane.get("cards")
+    if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
+        return None
+    return [c for c in cards
+            if c.get("action") == "ENTER_NOW" and str(c.get("ticker") or "").strip()]
+
+
+def _lane_listed(grow) -> list:
+    """Every dict card of `grow["watchlist_lane"]` whatever its state (the sizes `postpass` must
+    settle); [] when there is no lane or its card list is malformed."""
+    lane = grow.get("watchlist_lane") if isinstance(grow, dict) else None
+    cards = lane.get("cards") if isinstance(lane, dict) else None
+    if not isinstance(cards, list) or any(not isinstance(c, dict) for c in cards):
+        return []
+    return cards
+
+
+def lane_offered(grow, allocs=None) -> list:
+    """The lane cards `allocate` is offered as candidates (C3a-2 review fix 1). An "ok" lane: every
+    ENTER_NOW card (`lane_cards`). A lane in any other state (not_yet / unread: `decide` still
+    returns the emailed names): only a card with `emailed` True whose ticker holds an UNRELEASED row
+    in `allocs` (the strict allocations read; None / not a dict = none), so `allocate` returns its
+    budget_reserved size (never re-sized) and its room is charged to its own buckets. No other card
+    of a lane that isn't ok is ever offered. [] = nothing offered (not wired, closed / held, ...)."""
+    lane = grow.get("watchlist_lane") if isinstance(grow, dict) else None
+    if not isinstance(lane, dict):
+        return []
+    cards = _lane_listed(grow)
+    enter = [c for c in cards
+             if c.get("action") == "ENTER_NOW" and str(c.get("ticker") or "").strip()]
+    if lane.get("state") == watchlist_lane.STATE_OK:
+        return enter
+    if not isinstance(allocs, dict):
+        return []
+    live = {str(k).strip().upper() for k, v in allocs.items()
+            if isinstance(v, dict) and not v.get("released_at")}
+    return [c for c in enter
+            if c.get("emailed") is True and str(c.get("ticker")).strip().upper() in live]
+
+
+def _lane_tier(card) -> float:
+    """A lane card's own `tier`; a card without a readable one is locked when it holds an emailed
+    size, else Still Ready."""
+    t = _num(card.get("tier"))
+    if t is not None:
+        return t
+    return watchlist_lane.TIER_LOCKED if card.get("emailed") else watchlist_lane.TIER_STILL_READY
+
+
+def collect_candidates(grow, price_map=None, *, include_lane=False, allocs=None) -> list:
     """daily_budget candidate dicts for Grow Today's new picks and adds.
     A pick's composite is `composite_score` (its momentum is `score`); an
     add-to-winner's `score` IS its composite (same convention as the rec-log
-    rows). Adds COUNT toward the budget (owner decision 1)."""
+    rows). Adds COUNT toward the budget (owner decision 1).
+
+    `include_lane=True` (BuyWindowSplit Part 2 C3a-2) appends the Watchlist lane's ENTER_NOW cards
+    (`lane_cards`) as kind `entry` candidates, after Grow Today's own: composite = the card's
+    `score`, momentum None, `is_etf` from the card, price = the card's own price (then `price_map`),
+    `sizing` = the card's F-255 sizing (`watchlist_lane.merge` attaches it), the card's `tier`
+    (-1 locked / 1 Still Ready) so `daily_budget.candidate_sort_key` orders locked -> Grow -> Still
+    Ready, its `sector` / `sector_exempt` / `group_room` room stamps, and `lane` True so a caller
+    can tell it from a Grow Today candidate. A locked card (it holds an emailed size) is still a
+    candidate: `allocate` returns its allocation as budget_reserved (never re-sized, charged once
+    to its own buckets). A ticker Grow Today already decided is not offered twice. Only an "ok"
+    lane offers its cards; a lane in another state offers just its emailed cards that hold an
+    unreleased row in `allocs` (`lane_offered`). The default (False) returns exactly what it always
+    did."""
     out = []
     if not isinstance(grow, dict):
         return out
@@ -145,6 +218,22 @@ def collect_candidates(grow, price_map=None) -> list:
                 if stamp_key in it:
                     cand[stamp_key] = it.get(stamp_key)
             out.append(cand)
+    if include_lane:
+        seen = {c["ticker"] for c in out}
+        for card in lane_offered(grow, allocs):
+            tk = str(card.get("ticker") or "").strip().upper()
+            if tk in seen:
+                continue
+            seen.add(tk)
+            cand = {
+                "ticker": tk, "composite": card.get("score"), "momentum": None,
+                "is_etf": bool(card.get("is_etf")),
+                "price": _price_of(card, "entry", tk, price_map),
+                "sizing": card.get("sizing"),
+                "tier": _lane_tier(card), "lane": True,
+            }
+            _copy_room_stamps(card, cand)
+            out.append(cand)
     return out
 
 
@@ -168,6 +257,20 @@ def _withhold_all(brief, why):
                     sz, {"status": daily_budget.BUDGET_UNKNOWN, "reason": why})
             new_list.append(it)
         new_grow[key] = new_list
+    lane = grow.get("watchlist_lane")
+    if isinstance(lane, dict) and isinstance(lane.get("cards"), list):
+        # C3a-2: a lane card's size is withheld the same way (its buy call is untouched)
+        new_lane = dict(lane)
+        new_cards = []
+        for it in lane["cards"]:
+            sz = it.get("sizing") if isinstance(it, dict) else None
+            if isinstance(sz, dict) and "shares" in sz:
+                it = dict(it)
+                it["sizing"] = daily_budget.apply_to_sizing(
+                    sz, {"status": daily_budget.BUDGET_UNKNOWN, "reason": why})
+            new_cards.append(it)
+        new_lane["cards"] = new_cards
+        new_grow["watchlist_lane"] = new_lane
     out = dict(brief)
     out["grow_today"] = new_grow
     return out
@@ -185,16 +288,35 @@ def grow_items(grow) -> list:
     return out
 
 
-def grow_rooms(grow, port_df):
+def lane_room_items(grow, allocs=None) -> list:
+    """The Watchlist lane's cards as `cap_room.build_rooms` items (C3a-2): each card copied, an ETF
+    card (`is_etf`, which `watchlist_lane.decide` also sets from the run record) stamped
+    `asset_type` "etf" so its sector is exempt exactly as `allocate`'s own candidate meta reads it.
+    The cards `lane_offered` offers (an ok lane's, or a not-ok lane's emailed ones); else empty."""
+    out = []
+    for card in lane_offered(grow, allocs):
+        it = dict(card)
+        if it.get("is_etf"):
+            it["asset_type"] = "etf"
+        out.append(it)
+    return out
+
+
+def grow_rooms(grow, port_df, include_lane=False, allocs=None):
     """The `rooms` input of `daily_budget.allocate` for Home's Grow Today (ClusterWeightUncapped
     C5b): `cap_room.NOT_WIRED` when `port_df` is `cap_room.NOT_WIRED` (the pre-C5 behaviour, tests
     only); otherwise the frame of `port_df` (None / a bad frame = unreadable, which withholds every
     size) and the meta of every Grow Today item with the run's candidate links (`grow["room_links"]`,
-    OQ3) applied. The cron builds the same thing through `cap_room.build_rooms`."""
+    OQ3) applied. The cron builds the same thing through `cap_room.build_rooms`. `include_lane`
+    (C3a-2) adds the Watchlist lane's cards after Grow Today's items (a Grow Today item wins a
+    ticker), so `bucket_of` stamps a lane size with its own buckets; False = exactly as before."""
     if port_df is cap_room.NOT_WIRED:
         return cap_room.NOT_WIRED
+    items = grow_items(grow)
+    if include_lane:
+        items = items + lane_room_items(grow, allocs)
     return cap_room.build_rooms(
-        cap_room.frame_of(port_df), grow_items(grow),
+        cap_room.frame_of(port_df), items,
         grow.get("room_links") if isinstance(grow, dict) else None)
 
 
@@ -244,8 +366,11 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
         logged = daily_budget.buys_on_et_day(trades_df, today)
         basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
         grow = brief.get("grow_today") if isinstance(brief, dict) else None
-        cands = collect_candidates(grow, price_map)
-        rooms = grow_rooms(grow, port_df)
+        # C3a-2: the Watchlist lane's cards (merged into `grow["watchlist_lane"]`) are candidates too,
+        # ordered by `tier`; a lane candidate carries `lane` True and is never a Grow Today ticker.
+        cands = collect_candidates(grow, price_map, include_lane=True, allocs=allocs)
+        lane_set = {c["ticker"] for c in cands if c.get("lane")}
+        rooms = grow_rooms(grow, port_df, include_lane=True, allocs=allocs)
         res = daily_budget.allocate(basis, logged, allocs, cands, rooms=rooms)
         per = res["per_ticker"]
 
@@ -265,6 +390,27 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
                         it["sizing"] = daily_budget.apply_to_sizing(sz, per.get(tk))
                     new_list.append(it)
                 new_grow[key] = new_list
+            listed = _lane_listed(grow)
+            if listed:
+                new_cards = []
+                for it in listed:
+                    sz = it.get("sizing")
+                    tk = str(it.get("ticker") or "").strip().upper()
+                    if tk in lane_set and isinstance(sz, dict) and sz:
+                        it = dict(it)
+                        it["sizing"] = daily_budget.apply_to_sizing(sz, per.get(tk))
+                    elif isinstance(sz, dict) and "shares" in sz:
+                        # Fail-closed sweep (C3a-2 review fix 1): a lane card in ANY state with a raw
+                        # F-255 size that the budget was not asked about (a not-ok lane's unlocked
+                        # card, a card hidden because Grow Today already has the ticker) never
+                        # leaves here carrying that size.
+                        it = dict(it)
+                        it["sizing"] = daily_budget.apply_to_sizing(
+                            sz, {"status": daily_budget.BUDGET_UNKNOWN, "reason": _WHY_LANE_UNBUDGETED})
+                    new_cards.append(it)
+                new_lane = dict(grow["watchlist_lane"])
+                new_lane["cards"] = new_cards
+                new_grow["watchlist_lane"] = new_lane
             new_brief = dict(brief)
             new_brief["grow_today"] = new_grow
 
@@ -279,6 +425,10 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
                 limited = limited or any(
                     isinstance(it, dict) and budget_room.limited_sizing(it.get("sizing"))
                     for it in (lst if isinstance(lst, list) else []))
+            # every lane card in any state: the same set the sweep above settled
+            limited = limited or any(
+                budget_room.limited_sizing(it.get("sizing"))
+                for it in _lane_listed(new_brief["grow_today"]))
         cache = {
             "state": res["state"],
             "reason": res.get("reason") or basis.get("reason"),
@@ -309,9 +459,18 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
             # "unknown", never "no picks" ([] is the checked-and-empty answer).
             # An offline-stub brief carries `grow_today: {}` (a dict) but was
             # never built -- that is UNKNOWN, not "checked, no picks".
+            # Grow Today's own tickers ONLY: a lane name never joins this list (G-40 and the R:R
+            # leg read it through `entry_rr_hold.in_lane`; the lane is `lane_tickers`).
             "grow_tickers": (None if (not isinstance(grow, dict)
                                       or act_today_view.is_offline_brief(brief))
-                             else sorted({c["ticker"] for c in cands})),
+                             else sorted({c["ticker"] for c in cands if not c.get("lane")})),
+            # C3a-2: the Watchlist lane's names this render offered the budget (locked and Still Ready).
+            # None = the lane isn't wired or isn't an "ok" one (unknown, never "none"); [] = checked,
+            # none ENTER_NOW. Only `_plan`'s one-share-count rule reads the union with `grow_tickers`.
+            "lane_tickers": (None if (not isinstance(grow, dict)
+                                      or act_today_view.is_offline_brief(brief)
+                                      or lane_cards(grow) is None)
+                             else sorted(lane_set)),
             "grow_state": ("offline" if act_today_view.is_offline_brief(brief)
                            else ("ok" if isinstance(grow, dict) else "none")),
             "day": today.isoformat() if hasattr(today, "isoformat") else str(today),
@@ -1133,6 +1292,11 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
     basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
     known = grow_list_known(cache, today)
     gt_set = {str(t).upper() for t in cache["grow_tickers"]} if known else set()
+    # C3a-2: the one-share-count-per-ticker rule reads Grow Today's tickers UNION the Watchlist lane's
+    # (`lane_tickers`: None / absent = the lane isn't wired or isn't ok, which adds nothing). The union
+    # lives here only; `grow_tickers` itself stays Grow Today's, which G-40 / the R:R leg read.
+    if known and isinstance(cache.get("lane_tickers"), list):
+        gt_set |= {str(t).upper() for t in cache["lane_tickers"]}
     per_gt = ({str(k).upper(): v for k, v in cache["per_ticker"].items()}
               if known else {})
     called_gt = bool(known and cache.get("state") == "called")

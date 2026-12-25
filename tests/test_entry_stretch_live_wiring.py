@@ -88,8 +88,10 @@ def test_t14_the_cron_cache_equals_the_apps_grow_tickers_for_the_same_brief():
     assert hae._grow_lane_cache(_GROW, _D)["grow_tickers"] == _app_cache(_GROW, _D)["grow_tickers"]
     # the app side's one expression, pinned in its source (budget_view.postpass)
     src = (ROOT / "stock_analyzer" / "budget_view.py").read_text(encoding="utf-8")
-    assert 'sorted({c["ticker"] for c in cands})' in src
-    assert "collect_candidates(grow, price_map)" in src
+    # C3a-2: the app's candidates also carry the Watchlist lane (`lane` True); Grow Today's own
+    # tickers are the same set the cron's `collect_candidates(grow)` gives (a lane name never joins)
+    assert 'sorted({c["ticker"] for c in cands if not c.get("lane")})' in src
+    assert "collect_candidates(grow, price_map, include_lane=True, allocs=allocs)" in src
 
 
 @pytest.mark.parametrize("allocs", [

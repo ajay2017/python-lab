@@ -268,6 +268,14 @@ Changed:
 Missed risks:
 - The email depends on page visits through D-B (a population event).
 - The Trade Journal note reads only `_wl_held_cache` (feed it Home's withdrawn names).
+- **C3a-2 review notes for C3b (Opus reviewer r1, 2026-12-25).**
+  - **No version bump in C3a-2:** both sizing versions stay 11 (the adversarial "Order" line: C3b bumps; the earlier C3a 11→12 text is superseded).
+  - **No `build_daily_briefing` kwarg:** it was removed in the fix round, per adversarial Fix B. C3b merges in `_publish_new_position_budget`, outside the memoized brief, through `watchlist_lane.merge(raw_grow, decide(...), daily_briefing.lane_sizer(portfolio_value, net_capital))` before `postpass`, at every republish site (trade, release, both brief paths).
+  - **One `allocs` read** feeds both `decide` and `postpass`. Otherwise a tier -1 card whose row is missing from postpass's read is sized fresh, ahead of Grow.
+  - **Bought today (Opus reviewer r2):** `budget_view.lane_offered` doesn't drop tickers bought today, and `allocate` reserves only when the ticker isn't in `logged_n` (daily_budget ~624). So a lane card for a name bought today would get a fresh size from what's left, at tier -1, ahead of Grow. It can't happen while the `held` set C3b passes to `decide` includes today's buys. In C3b, either pass a `held` that includes them (and pin it) or drop `logged` tickers in postpass before offering (`logged` is already computed there).
+  - **Wording:** `_gt_result` (budget_view ~1040-1066) reaches a lane ticker through the `_plan` union and would say "Grow Today's card shows N" / GROW_TODAY_SIZED_NOTE for a name that isn't a Grow Today pick. Word lane names as the Watchlist lane's size in C3b / C4.
+  - **`sizing_failed`** (`watchlist_lane._sized_card`): render it as a stated "no size: sizing failed" line, never an ENTER_NOW card with no size and no reason.
+  - **`room_links`:** `group_cap_surfaces.attach_room_links` measures only Grow's new / overflow picks, so a lane name that moves with a Grow pick isn't one post-trade group. Logged as LaneNamesNoRoomLinks (L; H when tripwire (i) fires). Extend the links in C3b if cheap.
 - The ETF test is vacuous for now (WatchlistEtfNoCall).
 - An EDT 10:45 allocation shrinks a Still Ready size (fix with MorningEmailShrinkResend before 2027-03-14).
 - Redeploy F-324: does it cover lane targets?

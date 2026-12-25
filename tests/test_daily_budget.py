@@ -93,7 +93,8 @@ def test_etf_after_stock_even_with_higher_composite():
     r = db.allocate(OK, {}, {}, cands)
     assert r["per_ticker"]["STK"]["status"] == "sized"
     assert r["per_ticker"]["SPY"]["status"] == "budget_partial"
-    assert db.candidate_sort_key(cands[0])[0] is True
+    # key = (tier, is_etf, -composite, -momentum, ticker): is_etf is index 1 since C3a-2
+    assert db.candidate_sort_key(cands[0])[1] is True
 
 
 def test_missing_composite_last_and_ticker_tiebreak():
@@ -101,7 +102,7 @@ def test_missing_composite_last_and_ticker_tiebreak():
                   key=db.candidate_sort_key)
     assert [k["ticker"] for k in keys] == ["AAA", "BBB", "ZZZ"]
     nan_key = db.candidate_sort_key({"ticker": "N", "composite": float("nan")})
-    assert nan_key[1] == float("inf")
+    assert nan_key[2] == float("inf")      # -composite is index 2 since C3a-2 (tier leads)
 
 
 def test_logged_buy_deducted():

@@ -164,8 +164,8 @@ def read_run(raw, day) -> dict:
 
 # ═════════════════ C3a-1: the lane decision (pure, not wired) ═════════════════
 # decide(...) answers "what does the Watchlist lane say today?" from the stored run record, the
-# emailed allocations and the cards a caller built. Nothing calls it yet (C3a-2 wires it into the
-# budget view / brief, C3b into Home). Its output never carries a lane name into `grow_tickers`
+# emailed allocations and the cards a caller built. Nothing calls it yet (C3a-2 built the budget
+# half: `merge` + `budget_view`; C3b wires both into Home). Its output never carries a lane name into `grow_tickers`
 # (G-40 / the R:R leg read that list): the lane's own names are `lane_tickers`.
 
 STATE_NOT_YET = "not_yet"
@@ -511,15 +511,58 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
             "reserved_shares": sh, "reserved_dollars": dol,
             "line": f"{tk}: no decision today ({why}).{_room_text(sh) if alloc else ''}"})
 
-    def _order(c):
-        k = daily_budget.candidate_sort_key({"ticker": c["ticker"], "composite": c.get("score"),
-                                             "momentum": None, "is_etf": c["is_etf"]})
-        return (c["tier"],) + k
-    sized.sort(key=_order)
+    # `candidate_sort_key` leads with the tier (C3a-2), so this order is the budget's own order.
+    sized.sort(key=lambda c: daily_budget.candidate_sort_key(
+        {"ticker": c["ticker"], "composite": c.get("score"), "momentum": None,
+         "is_etf": c["is_etf"], "tier": c["tier"]}))
     if banner is not None and any(c["emailed"] for c in sized):
         banner += _KEEP
     return _result(state, cards=sized, withdrawn=withdrawn, no_decision=no_decision,
                    cooled=cooled, banner=banner)
+
+
+def _sized_card(card, size_fn) -> dict:
+    """A copy of one lane card with its F-255 `sizing` attached (`size_fn(price, stop, entry_lo,
+    entry_hi)`, the same sizer Grow Today's picks use). A card that already carries a `sizing`
+    key keeps it. A sizer that raises leaves `sizing` None and `sizing_failed` True: the card
+    stays a buy call with no size, never a crash."""
+    out = dict(card)
+    if size_fn is None or "sizing" in out:
+        return out
+    try:
+        out["sizing"] = size_fn(_num(out.get("price")) or 0.0, _num(out.get("stop")) or 0.0,
+                                out.get("entry_lo"), out.get("entry_hi"))
+    except Exception:
+        out["sizing"] = None
+        out["sizing_failed"] = True
+    return out
+
+
+def merge(grow, lane_result, size_fn=None):
+    """`grow` with `lane_result` (a `decide` result) merged in as `grow["watchlist_lane"]`, each
+    card carrying its F-255 sizing (`size_fn`, see `_sized_card`). Pure: returns a NEW dict and
+    never mutates `grow`, `lane_result` or a card.
+
+    `lane_result` None = the lane is not wired: `grow` is returned as is, with no key (the output
+    is byte-identical to a build without it). A `lane_result` that is not a well-formed `decide`
+    result merges an "unread" lane (no card, a banner), never a half-read one. A `grow` that is not
+    a dict is returned unchanged. `grow_tickers` / `new_picks` / `add_positions` and every other
+    Grow Today key stay untouched: a lane name never joins a Grow Today list (G-40 reads them)."""
+    if not isinstance(grow, dict) or lane_result is None:
+        return grow
+    try:
+        cards = lane_result.get("cards") if isinstance(lane_result, dict) else None
+        if (not isinstance(lane_result, dict) or not isinstance(cards, list)
+                or any(not isinstance(c, dict) for c in cards)):
+            lane = _result(STATE_UNREAD, banner=_b_inputs("today's Watchlist"))
+        else:
+            lane = dict(lane_result)
+            lane["cards"] = [_sized_card(c, size_fn) for c in cards]
+    except Exception:
+        lane = _result(STATE_UNREAD, banner=_b_inputs("today's Watchlist"))
+    out = dict(grow)
+    out["watchlist_lane"] = lane
+    return out
 
 
 def decide(record, today, now_et, scan_state, cards, grow, held, sold_today, allocs) -> dict:
