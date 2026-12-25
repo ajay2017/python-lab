@@ -3575,16 +3575,18 @@ def _effective_net_capital(gross_book, *, port_df=None, holdings_df=_NC_UNSET,
         leverage_ctx=_leverage_tier_ctx())
 
 
-def _publish_new_position_budget(raw_brief, ncap, price_map=None):
+def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None):
     """Budget-adjust a RAW Daily Brief and publish `_new_position_budget_cache`
     (None whenever the budget couldn't be checked -- never {}). Returns the
     brief to render; the raw brief (the `_home_synth_cache` copy) is never
     mutated. Render-only wiring: the decision is `budget_view.postpass`.
     `ncap` is `_effective_net_capital`'s dict; only `ncap["budget_inputs"]`
-    (the raw journal net + the Robinhood frame) reaches the budget."""
+    (the raw journal net + the Robinhood frame) reaches the budget.
+    `port_df` (ClusterWeightUncapped C5b) is the holdings frame the caller priced: the
+    post-trade sector / group rooms are built from it (None = unreadable: every size is withheld)."""
     _out = _budget_view.postpass(
         raw_brief, ncap["budget_inputs"], _budget_strict_trades(), _budget_strict_allocations(),
-        _today_et(), _now_et(), price_map,
+        _today_et(), _now_et(), price_map, port_df=port_df,
     )
     st.session_state["_new_position_budget_cache"] = _out["cache"]
     if _out.get("crashed"):
@@ -3660,6 +3662,7 @@ def _release_budget_allocation_ui(tk):
         _publish_new_position_budget(
             _rl_brief, _rl_nc,
             _budget_price_map(st.session_state.get("_port_df_enriched")),
+            st.session_state.get("_port_df_enriched"),
         )
     except Exception:
         st.session_state["_new_position_budget_cache"] = None
@@ -3791,7 +3794,7 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
                 if _get_or_offline(_rb_memo, "date") == _today_et().isoformat() else None
             )
             _publish_new_position_budget(
-                _rb_brief, _rb_nc, _budget_price_map(port_df),
+                _rb_brief, _rb_nc, _budget_price_map(port_df), port_df,
             )
         except Exception:
             st.session_state["_new_position_budget_cache"] = None
@@ -9995,7 +9998,7 @@ if page == "🏠 Home":
         # budget. Same call as the MISS path below, so the two cannot drift.
         _daily_brief_raw = _daily_brief
         _daily_brief = _publish_new_position_budget(
-            _daily_brief_raw, _f255_nc, _budget_price_map(port_df),
+            _daily_brief_raw, _f255_nc, _budget_price_map(port_df), port_df,
         )
         # A6 C2 (the C1a caller contract): a memo HIT republishes `_reduce_calls` and
         # `_brief_news_flags_cache` from the Brief this run serves, as the MISS path does, so the
@@ -10491,7 +10494,7 @@ if page == "🏠 Home":
         # publishes the budget cache for the other surfaces.
         _daily_brief_raw = _daily_brief
         _daily_brief = _publish_new_position_budget(
-            _daily_brief_raw, _f255_nc, _budget_price_map(port_df),
+            _daily_brief_raw, _f255_nc, _budget_price_map(port_df), port_df,
         )
 
         # Cache sectors Grow Today is already filling so the Watchlist (a separate page)

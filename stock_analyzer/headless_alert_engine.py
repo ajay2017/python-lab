@@ -26,6 +26,7 @@ import pytz
 from stock_analyzer import db
 from stock_analyzer import broker_qty_check
 from stock_analyzer import broker_sync
+from stock_analyzer import cap_room   # ClusterWeightUncapped C5b: the post-trade sector / group rooms
 from stock_analyzer import sell_card_owner
 from stock_analyzer import sell_signal_trim   # SellSignalEitherOr: a Strong Sell before earnings is a full exit
 from stock_analyzer import act_window as _act_window
@@ -1263,7 +1264,10 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     today = today or datetime.now(_ET).date()
     built_at = datetime.now(_ET).isoformat()
     if scanner_results is None or getattr(scanner_results, "empty", True):
-        return {"picks": [], "built_at": built_at, "errors": ["no scanner results"]}
+        out = {"picks": [], "built_at": built_at, "errors": ["no scanner results"]}
+        if isinstance(ctx, dict) and ctx.get("ok") and ctx.get("port_df") is not None:
+            out["cap_room_frame"] = cap_room.frame_of(ctx["port_df"])   # a Watchlist-only budget still has rooms
+        return out
 
     if ctx is None:
         ctx = _build_context(today)
@@ -1526,6 +1530,8 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
     except Exception as e:
         return {"picks": [], "built_at": built_at,
                 "errors": errors + [f"build_daily_briefing failed: {e}"],
+                # C5b: the holdings frame the post-trade rooms read (same `port_df` the Brief used)
+                "cap_room_frame": cap_room.frame_of(port_df),
                 # The tone/macro reads were already made: the Watchlist email
                 # still shares them (one tone read per run).
                 "entry_context": {"market_context": market_context,
@@ -1657,6 +1663,9 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             "fixed_trim": fixed_trim,
             # Daily new-position budget basis inputs (see run_daily_budget).
             "budget_inputs": budget_inputs,
+            # C5b: the holdings frame the post-trade sector / group rooms read, built from the SAME
+            # `port_df` the Brief above used (run_daily_budget's `room_frame`).
+            "cap_room_frame": cap_room.frame_of(port_df),
             # One log line for the net-capital check (the cron logs it).
             "net_capital_check": _effective_capital.log_line(_f255_eff),
             # grow_today dict — gate_ledger.build_suppression_rows reads the
@@ -2691,7 +2700,7 @@ def _budget_candidate(item: dict, kind: str) -> dict:
         comp, mom = item.get("score"), None
     else:
         comp, mom = item.get("composite_score"), item.get("score")
-    return {
+    cand = {
         "ticker":    str(item.get("ticker") or "").strip().upper(),
         "composite": comp,
         "momentum":  mom,
@@ -2699,16 +2708,34 @@ def _budget_candidate(item: dict, kind: str) -> dict:
         "price":     item.get("price"),
         "sizing":    item.get("sizing"),
     }
+    # ClusterWeightUncapped C5b: the stamps the post-trade rooms read, copied only when the item
+    # carries them (an unstamped item is the candidate it always was).
+    for stamp_key in ("sector", "sector_exempt", "group_room"):
+        if stamp_key in item:
+            cand[stamp_key] = item.get(stamp_key)
+    return cand
 
 
-def run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
+def run_daily_budget(today, now, budget_inputs, emailed, others=(), *,
+                     room_frame=cap_room.NOT_WIRED, known_items=(), room_links=None) -> dict:
     """Never-raises wrapper around `_run_daily_budget`. If the budget pass
     itself crashes, every size it was meant to bound is WITHHELD (status
     budget_unknown) rather than left at its un-budgeted F-255 size -- an
     unchecked budget must never read as an unlimited one -- and the result
-    carries `crashed` so the lane can fail its heartbeat."""
+    carries `crashed` so the lane can fail its heartbeat.
+
+    ClusterWeightUncapped C5b (keyword-only): `room_frame` = `compute_morning_picks`'s
+    `cap_room_frame` (the post-trade sector / group rooms); `cap_room.NOT_WIRED` (the default) =
+    no rooms, the pre-C5 sizes; None or a frame that isn't ok withholds every size and says so in
+    `budget["room_unknown"]` (["frame"]). `known_items` = every other item this run decided (the
+    rest of the picks, overflow picks, go-picks) so an emailed size whose name isn't sized here
+    still resolves its buckets; `room_links` = Grow Today's `grow["room_links"]` (OQ3). The result
+    gains `budget["room_unknown"]` (None = not wired / nothing unbounded, else the names, or
+    ["frame"]), `budget["rooms"]` (the room ledger's summary, None when not wired) and, only when a
+    stamp column was missing in the database, a top-level `stamps_dropped` True."""
     try:
-        return _run_daily_budget(today, now, budget_inputs, emailed, others)
+        return _run_daily_budget(today, now, budget_inputs, emailed, others,
+                                 room_frame, known_items, room_links)
     except Exception as exc:
         why = "the budget check failed"
         for _k, it in list(emailed) + list(others):
@@ -2721,13 +2748,15 @@ def run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
                            "used_list": None, "left": None, "leverage_left": None,
                            "over_line_pct": None,
                            "save_failed": False,
+                           "room_unknown": None, "rooms": None,
                            "basis_source": None, "broker_gap": None,
                            "broker_rec": None},
                 "per_ticker": {}, "save_failed": False, "save_error": None,
                 "written": 0, "crashed": f"{type(exc).__name__}: {str(exc)[:120]}"}
 
 
-def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
+def _run_daily_budget(today, now, budget_inputs, emailed, others=(),
+                      room_frame=cap_room.NOT_WIRED, known_items=(), room_links=None) -> dict:
     """Size a lane's candidates against today's new-position budget and (for
     the EMAILED set) write the allocations. Never raises.
 
@@ -2781,9 +2810,28 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
 
     emailed = [(k, it) for k, it in emailed if isinstance(it, dict)]
     others = [(k, it) for k, it in others if isinstance(it, dict)]
+    # C5b: the post-trade sector / group rooms. `meta` comes from EVERY item this run decided (the
+    # emailed set first, then the others, then `known_items`), with the OQ3 links applied, so an
+    # emailed size for a name this pass doesn't size still resolves its buckets; a missing frame or
+    # stamp is `room_unknown` (the lane goes red) and withholds that size.
+    wired = room_frame is not cap_room.NOT_WIRED
+    rooms1 = rooms2 = cap_room.NOT_WIRED
+    room_unknown = None
+    if wired:
+        rooms1 = cap_room.build_rooms(
+            room_frame,
+            [it for _k, it in emailed + others] + [it for it in (known_items or ())
+                                                   if isinstance(it, dict)],
+            room_links)
+        rooms2 = rooms1
+        # named BEFORE the sizes are rewritten below: a withheld size has no `shares` to read.
+        # A missing frame is NOT named here: "frame" is reported below only when the frame is what
+        # withheld the sizes (the budget stopped earlier for another reason = no false red).
+        if cap_room.usable(rooms1):
+            room_unknown = cap_room.unknown_names(rooms1, [it for _k, it in emailed + others])
     res1 = _daily_budget.allocate(
         basis, logged, allocs,
-        [_budget_candidate(it, k) for k, it in emailed])
+        [_budget_candidate(it, k) for k, it in emailed], rooms=rooms1)
 
     # Pass 2 sees pass 1's NEW consumption as if already allocated (or, for a
     # ticker the owner already bought today, as logged $ -- allocate() never
@@ -2802,9 +2850,13 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
                     committed2 += ent["dollars"]
                 else:
                     alloc2[tk] = {"shares": ent["shares"], "dollars": ent["dollars"]}
+    if wired:
+        # pass 1's sizes for names already LOGGED today are in neither the holdings nor the
+        # allocations: carry them to pass 2's rooms (an alloc2 entry is already charged)
+        rooms2 = {**rooms1, "extra_committed": cap_room.carry(res1, logged) or None}
     res2 = _daily_budget.allocate(
         basis, logged2, alloc2,
-        [_budget_candidate(it, k) for k, it in others], committed=committed2)
+        [_budget_candidate(it, k) for k, it in others], committed=committed2, rooms=rooms2)
 
     per = dict(res2["per_ticker"])
     per.update(res1["per_ticker"])  # emailed wins on any (never expected) overlap
@@ -2831,13 +2883,18 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
                 "source":          _BUDGET_SOURCE.get(kind, "scan:morning"),
                 "basis_dollars":   basis.get("basis"),
                 "budget_pct":      DAILY_NEW_POSITION_BUDGET_PCT,
+                # C5b (OQ1): the buckets this size was decided under, so a later run charges it
+                # to the right sector and group; legacy rows (no stamp) are charged worst case
+                **(({**cap_room.row_stamp(rooms1["meta"].get(tk)),
+                     "sizing_version": _daily_budget.BUDGET_SIZING_VERSION}) if wired else {}),
             })
-    save_failed, save_error = False, None
+    save_failed, save_error, stamps_dropped = False, None, False
     if rows:
         try:
             out = db.save_budget_allocations(rows)
         except Exception as exc:
             out = {"error": f"raised: {str(exc)[:120]}"}
+        stamps_dropped = bool(out.get("stamps_dropped"))   # C5b: the DDL isn't applied yet
         # Contract (plan, chunk-3): error alone misses the no-DB path (error
         # None, saved 0) and dropped rows (an emailed size never recorded).
         # A forced run (ALERT_FORCE) on a weekend/holiday has every row dropped
@@ -2864,6 +2921,12 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
                   or basis.get("reason"))
     elif res1["state"] == "called":
         reason = basis.get("reason")
+    # C5b: a size the rooms couldn't bound (no frame, or no sector / group stamp) is withheld; the
+    # lane reads this and goes red. None = the rooms weren't wired.
+    if wired:
+        if (not room_unknown and res1["state"] == "unknown"
+                and res1.get("reason") == cap_room.UNMEASURED_REASON):
+            room_unknown = ["frame"]     # the ledger couldn't be built from a usable-looking input
     over_pct = None
     b_amt = _f(basis.get("basis"))
     if (res1["state"] == "ok" and b_amt and b_amt > 0
@@ -2879,6 +2942,8 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
         "leverage_left": res1.get("leverage_left"),
         "over_line_pct": over_pct,
         "save_failed": save_failed,
+        "room_unknown": room_unknown,
+        "rooms": res1.get("rooms") if wired else None,
         # BuyWindowSplit 1a-ii: `allocs` / `logged` are this run's reads from BEFORE
         # save_budget_allocations, so a name this run just wrote is not a holder.
         # `limited` looks at the EMAILED set only (the others are rec-log only).
@@ -2889,7 +2954,8 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=()) -> dict:
         **_effective_capital.broker_fields(basis),
     }
     return {"budget": budget, "per_ticker": per, "save_failed": save_failed,
-            "save_error": save_error, "written": 0 if save_failed else len(rows)}
+            "save_error": save_error, "written": 0 if save_failed else len(rows),
+            "stamps_dropped": stamps_dropped}
 
 
 def pullback_read(spy_6mo, fragility, threshold: float, today: date | None = None) -> dict:

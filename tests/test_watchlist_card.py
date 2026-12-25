@@ -124,10 +124,18 @@ def _old(c):
 
 
 # ═════════════ equivalence with the pre-refactor inline code ═════════════
+_C5B_STAMPS = ("sector", "sector_exempt", "group_room")
+
+
+def _unstamped(card):
+    """The card without the ClusterWeightUncapped C5b stamps an ENTER_NOW card now carries."""
+    return {k: v for k, v in card.items() if k not in _C5B_STAMPS}
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_build_card_equals_the_old_inline_card(name):
     c = CASES[name]
-    assert _new(c) == _old(c)
+    assert _unstamped(_new(c)) == _old(c)
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -136,7 +144,7 @@ def test_a_precomputed_sector_ctx_gives_the_same_card(name):
     sctx = sector_gate_context(
         c["ticker"], c["data"].get("sector") if isinstance(c["data"], dict) else None,
         c["port_df"])
-    assert _new(c, sector_ctx=sctx) == _new(c) == _old(c)
+    assert _unstamped(_new(c, sector_ctx=sctx)) == _unstamped(_new(c)) == _old(c)
 
 
 def test_the_fixtures_reach_the_branches_they_are_named_for():
@@ -148,6 +156,43 @@ def test_the_fixtures_reach_the_branches_they_are_named_for():
     assert _new(CASES["beta_unknown_unread_book_beta"])["suppression_kind"] == "beta_unknown"
     assert _new(CASES["unclassified_sector"])["suppression_kind"] == "sector_unknown"
     assert _new(CASES["no_fit_state_unknown"])["suppression_kind"] == "fit_unknown"
+
+
+_OK_READ = {"state": "not_applicable"}          # decide_for: CLEAR, no held group to join
+
+
+def test_c5b_an_enter_now_card_gains_the_room_stamps_and_other_actions_do_not():
+    c = dict(CASES["enter_now"], group_read=_OK_READ)
+    card = _new(c)
+    assert card["action"] == "ENTER_NOW"
+    assert card["sector"] == "Technology"
+    assert card["group_room"] == {"set": None, "as_of": None, "worst": False}
+    assert "sector_exempt" not in card
+    near = _new(dict(CASES["near_entry"], group_read=_OK_READ))
+    assert near["action"] == "NEAR_ENTRY"
+    assert not any(k in near for k in _C5B_STAMPS)
+    # no read (not wired): the card carries a sector but no group stamp (reads as UNKNOWN downstream)
+    assert "group_room" not in _new(CASES["enter_now"])
+
+
+def test_c5b_an_etf_bundle_is_stamped_sector_exempt():
+    etf = dict(CASES["enter_now"], data=_bundle(asset_type="etf"), group_read=_OK_READ)
+    card = _new(etf)
+    assert card["action"] == "ENTER_NOW" and card["sector_exempt"] is True
+
+
+def test_c5b_the_advisors_clear_and_the_stamps_clear_agree(monkeypatch):
+    from stock_analyzer import group_cap, group_cap_surfaces
+    d_clear = {"decision": group_cap.CLEAR, "hi_set": ["SNDK"], "unmeasured": []}
+    d_held = {"decision": group_cap.HELD, "check": group_cap.CHECK_GROUP, "ticker": "ZQXV",
+              "group": ["SNDK"], "hi": 40.0, "reason": "Not buying today: x", "hi_set": ["SNDK"]}
+    for d, enter in ((d_clear, True), (d_held, False)):
+        monkeypatch.setattr(group_cap_surfaces, "decide_for", lambda *_a, _d=d, **_k: _d)
+        card = _new(dict(CASES["enter_now"], group_read=_OK_READ))
+        assert (card["action"] == "ENTER_NOW") is enter       # the advisor's last step
+        assert ("group_room" in card) is enter                # the stamp is set only on the same CLEAR
+        if enter:
+            assert card["group_room"]["set"] == ["SNDK"]
 
 
 def test_a_group_read_passes_through_to_the_advisor(monkeypatch):

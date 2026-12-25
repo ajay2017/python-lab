@@ -78,7 +78,10 @@ from stock_analyzer.sold_today import _et_trade_dates
 # a broker row with no stamp withholds every size.
 # Version 10 (LeverageLimits C4): the leverage room uses LEVERAGE_LIMIT_DRAWDOWN_X in the drawdown tier;
 # a stored rec_shares can be smaller or None where v9 sized it.
-BUDGET_SIZING_VERSION = 10
+# Version 11 (ClusterWeightUncapped C5b, 2026-12-24): every size also fits under the post-trade sector and
+# group rooms (`cap_room`: SECTOR_CEILING / GROUP_CEILING), so a stored rec_shares can be smaller or None where
+# v10 sized it; the allocation row carries the sector / group stamps and this version.
+BUDGET_SIZING_VERSION = 11
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"
@@ -98,7 +101,7 @@ CUT_BY_LEVERAGE = "leverage"
 # The post-trade sector / group rooms (ClusterWeightUncapped C5a, `cap_room`): `cut_by` "group" /
 # "sector" marks a budget_partial the room cut; `exhausted_by` "group_room" / "sector_room" = the room
 # buys under one share, "group_floor" / "sector_floor" = a sliver under BUDGET_PARTIAL_MIN_FRACTION of its
-# F-255 size (spends nothing). Not live until `allocate(rooms=...)` is wired (C5b).
+# F-255 size (spends nothing). Live since C5b (the callers pass `rooms=`; `_plan` stays NOT_WIRED until C5c).
 CUT_BY_GROUP = "group"
 CUT_BY_SECTOR = "sector"
 EXHAUSTED_BY_GROUP = "group_room"
@@ -474,7 +477,8 @@ def allocate(basis_result, logged, allocations, candidates, *, committed=0.0,
     a released one is charged nothing. The remainder floor applies to a room cut too (a floored cut
     spends nothing). Room fields on an entry: `room_label`, `room_cap`, `room_at_cap`, `room_worst`
     (a worst-case charge on an unreadable emailed allocation did the cutting), `room_used`
-    (today's emailed / sized buys use part of the bucket), `room_holders`.
+    (without today's charges the room would have bought a share), `room_merged` (at the cap only through a name
+    bought today), `room_holders`.
     `state`: "ok" | "unknown" | "called". A "called" state names its cause in
     `called_by` ("leverage" = at or above `LEVERAGE_LIMIT_X`, `leverage_limits`; None = net
     capital at or below zero); each per_ticker entry of a called state copies it.
@@ -654,8 +658,14 @@ def allocate(basis_result, logged, allocations, candidates, *, committed=0.0,
             alt = _shares_in(f255_sh, price, min(others + [info["dollars_ex_unknown"]]))
             room_fields = {"room_label": info["label"], "room_cap": info["cap"],
                            "room_at_cap": info["at_cap"],
+                           # a group at the cap only because it merged through a name bought today
+                           "room_merged": bool(info.get("at_cap_merged")),
                            "room_worst": bool(info["unknown"] > 0 and alt > sh),
-                           "room_used": bool(info["used_today"]),
+                           # today's buys used the room only when, WITHOUT today's charges, it would
+                           # have bought at least one share (the holdings alone leave less = "under
+                           # one share", not "today's other buys use it")
+                           "room_used": _shares_in(f255_sh, price,
+                                                   info.get("dollars_ex_today", 0.0)) >= 1,
                            "room_holders": info["holders"]}
         if sh < 1:
             per[tk] = _entry(BUDGET_EXHAUSTED)
@@ -730,7 +740,8 @@ def apply_to_sizing(sizing, entry) -> dict:
     "group_room" / "group_floor" / "sector_room" / "sector_floor", ClusterWeightUncapped C5a)
     carries `budget_room_held`, `budget_room_kind` ("group" / "sector"), `budget_room_by` ("room" /
     "floor"), `budget_room_label`, `budget_room_cap`, `budget_room_at_cap`, `budget_room_worst`,
-    `budget_room_used` (today's emailed / sized buys use part of the bucket) and
+    `budget_room_used` (without today's charges the room would have bought at least one share),
+    `budget_room_merged` (a group at the cap only because it merged through a name bought today) and
     `budget_room_holders` (the floor kind also `budget_floor_shares` / `budget_full_shares`); a
     partial the room cut (`cut_by` "group" / "sector") carries `budget_room_capped`, the kind, label,
     cap and `budget_room_worst`. `budget_exhausted` / `budget_capped` stay set either way."""
@@ -767,6 +778,7 @@ def apply_to_sizing(sizing, entry) -> dict:
             out["budget_room_at_cap"] = bool(entry.get("room_at_cap"))
             out["budget_room_worst"] = bool(entry.get("room_worst"))
             out["budget_room_used"] = bool(entry.get("room_used"))
+            out["budget_room_merged"] = bool(entry.get("room_merged"))
             holders = entry.get("room_holders")
             out["budget_room_holders"] = list(holders) if isinstance(holders, (list, tuple)) else []
             if floored:

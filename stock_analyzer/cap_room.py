@@ -16,6 +16,9 @@ the bucket at or under its cap (inclusive, the same 1e-9 tolerance as the other 
   * `Ledger`             -- the buckets: seeded from the holdings and today's emailed / logged buys,
                             asked `room_for` a candidate, charged by `spend`.
   * `post_buy`           -- the post-trade bucket percentages of one buy (the Trade Journal preview).
+  * `row_stamp` / `meta_from_row` -- the allocation row's sector / sector_exempt / group_set columns (C5b).
+  * `build_rooms` / `unknown_names` / `failure_line` / `carry` / `rooms_log_suffix` / `grow_extras`
+                         -- the production wiring shared by the app and the cron (C5b).
   * `link_candidates` / `apply_links` -- OQ3: candidates that move together are ONE group.
 
 Basis: the pre-trade gross `Sum of Market Value` (the SECTOR_CEILING / GROUP_CEILING basis, one
@@ -140,7 +143,8 @@ def meta_of(item, *, is_etf, frame=None) -> dict:
     """{"sector": str | None | UNKNOWN, "group": frozenset | None | UNKNOWN, "group_worst": bool}
     for one candidate (a Grow Today pick / add, a Watchlist entry, a go-pick).
 
-    Sector: an ETF is None (exempt, as G-16 / G-05); a name the `frame` holds takes the frame's sector
+    Sector: an ETF (or an item stamped `sector_exempt` True: a Watchlist ETF card, whose entry
+    carries no `asset_type`) is None (exempt, as G-16 / G-05); a name the `frame` holds takes the frame's sector
     (an add to an "Other" holding is None, exempt); otherwise the item's own `sector`, and a blank or
     "Other" one is UNKNOWN (unreachable today: `sector_unknown_picks` and the Watchlist's
     `sector_unknown` hold stop those names first, so it fails closed).
@@ -151,7 +155,7 @@ def meta_of(item, *, is_etf, frame=None) -> dict:
     try:
         it = item if isinstance(item, dict) else {}
         t = _norm(it.get("ticker"))
-        if is_etf:
+        if is_etf or it.get("sector_exempt") is True:
             sec = None
         elif _frame_ok(frame) and t in frame["mv"]:
             sec = frame["sector"].get(t)
@@ -188,6 +192,23 @@ def stamp_fields(meta) -> dict:
         return {"sector": None, "group_set": None}
 
 
+def row_stamp(meta) -> dict:
+    """The columns an emailed allocation row carries in the database (C5b, the OQ1 DDL
+    `docs/sql/new-position-budget-allocations-room-stamps.sql`): {"sector": the sector name, None
+    when exempt or UNKNOWN; "sector_exempt": True = no sector room applies (an ETF, an add to an
+    unclassified holding), False = a real sector, None = not recorded (UNKNOWN); "group_set": a
+    sorted list ([] = joins no held group), None = UNKNOWN}. A boolean column, not a literal, so a
+    sector can never be mistaken for the marker. `meta_from_row` reads it back. Never raises."""
+    try:
+        m = meta if isinstance(meta, dict) else {}
+        sec, grp = m.get("sector", UNKNOWN), m.get("group", UNKNOWN)
+        return {"sector": None if sec is UNKNOWN or sec is None else str(sec),
+                "sector_exempt": None if sec is UNKNOWN else sec is None,
+                "group_set": (None if grp is UNKNOWN else [] if grp is None else sorted(grp))}
+    except Exception:
+        return {"sector": None, "sector_exempt": None, "group_set": None}
+
+
 def meta_from_row(row) -> dict:
     """The meta an allocation row's stamp fields give (`stamp_fields`'s inverse). A row with no
     `sector` / `group_set` (a legacy row, or one written before the stamp existed) is UNKNOWN on
@@ -195,8 +216,9 @@ def meta_from_row(row) -> dict:
     try:
         r = row if isinstance(row, dict) else {}
         sec_raw = r.get("sector")
-        if sec_raw == EXEMPT_STAMP:
-            sec = None
+        flag = r.get("sector_exempt")
+        if flag is True or (flag is None and sec_raw == EXEMPT_STAMP):
+            sec = None           # the db column (`row_stamp`) or, with no column, the literal (`stamp_fields`)
         else:
             s = "" if sec_raw is None else str(sec_raw).strip()
             sec = UNKNOWN if _is_blank_sector(s) else s
@@ -524,7 +546,9 @@ class Ledger:
         (the same without the worst-case charges), "unknown" (the worst-case dollars in `used`),
         "label" (the sentence noun phrase), "cap", "at_cap" (the bucket alone is at or over the cap),
         "holders" ([{"ticker", "shares"}] of the emailed names using the bucket), "used_today"
-        (today's emailed / sized buys use part of it)}; None = no such
+        (today's emailed / sized buys are charged to it), "dollars_ex_today" (what the holdings alone
+        leave), "at_cap_merged" (a group at the cap only because it merged through a name bought
+        today: the candidate's own stamped set is under it)}; None = no such
         room applies (an exempt sector, a pick that joins no held group). A sector or group that
         is UNKNOWN fails closed (zero room, worst-case flags); callers withhold the size first."""
         out = {"group": None, "sector": None}
@@ -545,8 +569,13 @@ class Ledger:
                 label = (f"the group it could join ({members})" if m.get("group_worst")
                          else f"the {members} group")
                 holders = [h for i in ids for h in self._buckets[i]["holders"]] + self._unk_grp_hold
+                # the candidate's own stamped set (no merge through today's buys): when the closure
+                # is at the cap and this alone is not, the bucket is at the cap only because it
+                # merged through a name bought today
+                own = (grp | {t}) if isinstance(grp, frozenset) else {t}
+                own_mv = sum(self._mv.get(x, 0.0) for x in own)
                 out["group"] = self._room(KIND_GROUP, cap_d, mv, committed, self._unk_grp, label,
-                                          holders)
+                                          holders, merged=own_mv < cap_d - _TOL)
             if sec is UNKNOWN:
                 out["sector"] = self._closed(KIND_SECTOR, "its sector")
             elif sec is not None:
@@ -560,21 +589,25 @@ class Ledger:
         return out
 
     @staticmethod
-    def _room(kind, cap_d, mv, committed, unknown, label, holders) -> dict:
+    def _room(kind, cap_d, mv, committed, unknown, label, holders, merged=False) -> dict:
         used = mv + committed + unknown
+        at_cap = mv >= cap_d - _TOL
         return {"kind": kind, "dollars": max(0.0, cap_d - used),
                 "dollars_ex_unknown": max(0.0, cap_d - (used - unknown)),
+                # what the holdings alone leave (no charge of today's): `allocate` turns it into
+                # shares at the candidate's price to say whether today's buys used the room
+                "dollars_ex_today": max(0.0, cap_d - mv),
                 "unknown": unknown, "label": label, "cap": _CAP[kind],
-                "at_cap": mv >= cap_d - _TOL, "holders": holders,
+                "at_cap": at_cap, "at_cap_merged": bool(at_cap and merged), "holders": holders,
                 # today's charges (emailed and sized buys, worst-case ones included) are part of the
                 # shortfall: without them the room is just what the holdings leave
                 "used_today": (committed + unknown) > _TOL}
 
     @staticmethod
     def _closed(kind, label) -> dict:
-        return {"kind": kind, "dollars": 0.0, "dollars_ex_unknown": 0.0, "unknown": 1.0,
-                "label": label, "cap": _CAP[kind], "at_cap": False, "holders": [],
-                "used_today": True}
+        return {"kind": kind, "dollars": 0.0, "dollars_ex_unknown": 0.0, "dollars_ex_today": 0.0,
+                "unknown": 1.0, "label": label, "cap": _CAP[kind], "at_cap": False,
+                "at_cap_merged": False, "holders": [], "used_today": True}
 
     def spend(self, ticker, dollars, meta=None) -> None:
         """Charge `dollars` of a size just given to `ticker`: its sector bucket, and its group
@@ -645,6 +678,136 @@ def build_ledger(rooms, logged, allocations, released=()):
         return led if led.ok else None
     except Exception:
         return None
+
+
+# ── the production wiring (C5b): one builder for the app and the cron ─────────
+def item_is_etf(item) -> bool:
+    """True for a Grow Today / Watchlist / go-pick item that is an ETF (`asset_type` "etf": the
+    rule `budget_view.collect_candidates` and `headless_alert_engine._budget_candidate` share)."""
+    return isinstance(item, dict) and item.get("asset_type") == "etf"
+
+
+def build_rooms(frame, items, links=None, extra_committed=None) -> dict:
+    """The `rooms` input of `daily_budget.allocate` for ONE run, the same builder in the app
+    (`budget_view.postpass`) and the cron (`headless_alert_engine`) so both give identical per-ticker
+    results on identical inputs. `items` = every item this run decided (a Grow Today pick, add or
+    overflow pick, a Watchlist entry, a go-pick; the first one for a ticker wins): each one's meta
+    is `meta_of` (its own stamps; a held name takes the frame's sector). `links` = `link_candidates`'s
+    result (OQ3): applied BEFORE the meta is handed over, so `rooms["meta"]` already holds every
+    linked candidate's direct neighbours. Never mutates its inputs; never raises (a failure leaves
+    the meta empty, so every candidate reads UNKNOWN and is withheld)."""
+    meta: dict = {}
+    try:
+        for it in items or ():
+            t = _norm(it.get("ticker")) if isinstance(it, dict) else None
+            if t and t not in meta:
+                meta[t] = meta_of(it, is_etf=item_is_etf(it), frame=frame)
+        if isinstance(links, dict) and links:
+            meta = apply_links(meta, links)
+    except Exception:
+        meta = {}
+    return {"frame": frame, "meta": meta, "extra_committed": extra_committed}
+
+
+def unknown_names(rooms, items) -> list:
+    """Sorted tickers among `items` whose size the rooms can't bound: a non-marker sizing (it has
+    `shares`) whose sector or group is UNKNOWN in `rooms["meta"]`; ["frame"] when `rooms` isn't
+    usable (no frame, or a frame that isn't ok). The cron's `room_unknown` (a lane failure)."""
+    try:
+        if not usable(rooms):
+            return ["frame"]
+        meta = rooms["meta"]
+        out = set()
+        for it in items or ():
+            if not isinstance(it, dict):
+                continue
+            sz = it.get("sizing")
+            t = _norm(it.get("ticker"))
+            if not t or not isinstance(sz, dict) or "shares" not in sz:
+                continue
+            m = meta.get(t)
+            if not isinstance(m, dict) or m.get("sector") is UNKNOWN or m.get("group") is UNKNOWN:
+                out.add(t)
+        return sorted(out)
+    except Exception:
+        return ["frame"]
+
+
+def failure_line(room_unknown) -> "str | None":
+    """The lane-failure line when a run's sector / group rooms couldn't be read (the cron's
+    `group_unread` precedent): None for an empty / missing list; "frame" = no rooms at all."""
+    try:
+        names = [str(n) for n in (room_unknown or ()) if str(n).strip()]
+        if not names:
+            return None
+        if names == ["frame"]:
+            return ("room_unknown: the sector and group caps couldn't be measured (the holdings "
+                    "frame wasn't readable) -- every buy size was withheld this run")
+        return (f"room_unknown: the sector or group couldn't be read for {', '.join(names)} -- "
+                "their buy sizes were withheld this run")
+    except Exception:
+        return None
+
+
+def carry(res, logged) -> dict:
+    """{TICKER: dollars} of the sizes a pass gave to names already LOGGED today (a logged name is
+    never an allocation, so its new size is in neither the holdings nor the allocations): the
+    cron's pass 2 charges them through `extra_committed`. `res` = an `allocate` result. Empty when
+    the pass didn't size anything or `logged` isn't a dict. Never raises."""
+    out: dict = {}
+    try:
+        lg = {_norm(k) for k in (logged or {})} if isinstance(logged, dict) else set()
+        per = res.get("per_ticker") if isinstance(res, dict) and res.get("state") == "ok" else None
+        for tk, ent in (per or {}).items():
+            t = _norm(tk)
+            d = _num(ent.get("dollars")) if isinstance(ent, dict) else None
+            if (t in lg and d and d > 0
+                    and ent.get("status") in ("sized", "budget_partial")):
+                out[t] = out.get(t, 0.0) + d
+    except Exception:
+        return {}
+    return out
+
+
+def _rows_of(summary, key):
+    """The list under `summary[key]`, or `()` when it isn't a list (log-only reader)."""
+    v = summary.get(key)
+    return v if isinstance(v, (list, tuple)) else ()
+
+
+def grow_extras(payload):
+    """`(overflow_picks, room_links)` from a morning payload's `grow` dict: `([], None)` when the
+    payload has no usable grow. The cron's `known_items` / `room_links` inputs (C5b)."""
+    grow = payload.get("grow") if isinstance(payload, dict) else None
+    if not isinstance(grow, dict):
+        return [], None
+    ov = grow.get("overflow_picks")
+    return (list(ov) if isinstance(ov, (list, tuple)) else []), grow.get("room_links")
+
+
+def rooms_log_suffix(summary, unknown=None) -> str:
+    """The cron's log suffix for the rooms: ` · rooms: sector Tech 24.1%+3.2% today, 7.7% left;
+    group ANT, CRWD 30.0%+1.0% today, 4.0% left (worst)`. Only buckets today's buys are charged to
+    (or a worst-case charge sits on) are listed; ` · rooms: no sector or group charged today` when
+    none is; ` · rooms: n/a` when `summary` is None (the rooms weren't built). `unknown` (the run's
+    `room_unknown`) adds ` room_unknown=a,b`. Never raises."""
+    try:
+        tail = f" room_unknown={','.join(str(u) for u in unknown)}" if unknown else ""
+        if not isinstance(summary, dict):
+            return " · rooms: n/a" + tail
+        parts = []
+        for r in _rows_of(summary, "sectors"):
+            if r.get("committed_pct", 0) > 0:
+                parts.append(f"sector {r['sector']} {r['used_pct']:.1f}%+{r['committed_pct']:.1f}% "
+                             f"today, {r['left_pct']:.1f}% left")
+        for r in _rows_of(summary, "groups"):
+            if r.get("committed_pct", 0) > 0 or r.get("worst"):
+                parts.append(f"group {r['label']} {r['used_pct']:.1f}%+{r['committed_pct']:.1f}% "
+                             f"today, {r['left_pct']:.1f}% left" + (" (worst)" if r.get("worst") else ""))
+        return (" · rooms: " + ("; ".join(parts) if parts else "no sector or group charged today")
+                + tail)
+    except Exception:
+        return " · rooms: n/a"
 
 
 def post_buy(frame, ticker, sector, group_set, dollars) -> dict:

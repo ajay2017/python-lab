@@ -278,12 +278,19 @@ def test_6b_room_used_is_true_only_when_todays_buys_are_in_the_shortfall():
     shared = _run([_c("T", 80, 4, 100.0, group=None)], rows, allocs={"M": row})["per_ticker"]["T"]
     assert shared["status"] == "budget_partial" and shared["shares"] == 1
     assert shared["room_used"] is True
-    full = _run([_c("T", 80, 4, 100.0, group=None)], [("X", 3480.0, "Tech"), ("Y", 6520.0, "Energy")],
-                allocs={"M": row})["per_ticker"]["T"]                            # 20 left, 100 used
-    assert full["status"] == "budget_exhausted" and full["room_used"] is True
+    full = _run([_c("T", 80, 4, 100.0, group=None)], [("X", 3300.0, "Tech"), ("Y", 6700.0, "Energy")],
+                allocs={"M": _alloc("M", 2, 100.0, sector="Tech", group=None)})["per_ticker"]["T"]
+    assert full["status"] == "budget_exhausted" and full["room_used"] is True      # 200 room, all used
     sz = db.apply_to_sizing(_sz(4, 100.0), full)
     assert sz["budget_room_used"] is True
     assert "today's other buys in Tech use the room left" in hr.room_note_from_sizing(sz)
+    # carried wording item (1): the HOLDINGS alone leave 20 dollars (under one 100-dollar share), so
+    # today's emailed size is not what stopped the buy: "under one share", not "other buys use it"
+    tiny = _run([_c("T", 80, 4, 100.0, group=None)], [("X", 3480.0, "Tech"), ("Y", 6520.0, "Energy")],
+                allocs={"M": row})["per_ticker"]["T"]                            # 20 left, 100 used
+    assert tiny["status"] == "budget_exhausted" and tiny["room_used"] is False
+    note = hr.room_note_from_sizing(db.apply_to_sizing(_sz(4, 100.0), tiny))
+    assert "other buys" not in note and "is under one share" in note
 
 
 def test_7_orphans_charge_their_own_bucket_or_every_bucket_and_worst_is_flagged_only_when_it_cut():
@@ -429,7 +436,9 @@ def _corpus_digest(n=400, seed=20261224):
 _PRE_C5A_DIGEST = "86c218c4e3783f531e2be55a1f771fcfe986fcb903c7a55b6646a7821da37423"
 
 
-def test_10_not_wired_is_byte_identical_to_the_pre_c5a_results_on_a_fixed_corpus():
+def test_10_not_wired_is_byte_identical_to_the_pre_c5a_results_on_a_fixed_corpus(monkeypatch):
+    # the one deliberate difference since C5a is the stored version stamp (10 -> 11, C5b)
+    monkeypatch.setattr(db, "BUDGET_SIZING_VERSION", 10)
     assert _corpus_digest() == _PRE_C5A_DIGEST
 
 
@@ -694,14 +703,30 @@ _LEGACY_FLAGS = ("budget_unknown", "budget_leverage_held", "budget_exhausted",
                  "budget_leverage_capped", "budget_capped", "budget_reserved")
 
 
-def test_14_the_two_existing_rec_tables_stay_equal_until_c5b_moves_the_cron_tuple():
-    # C5a leaves cron_runner._rec_budget_state alone (C5b adds the four room codes there); the
-    # shared flags must agree meanwhile, and the room codes are NOT in the cron table yet.
-    for n in range(len(_LEGACY_FLAGS) + 1):
-        for combo in itertools.combinations(_LEGACY_FLAGS, n):
-            sz = {f: True for f in combo}
-            assert bv.rec_budget_state(sz) == cr._rec_budget_state(sz), combo
-    assert cr._rec_budget_state({"budget_room_held": True}) is None
+_ROOM_FLAGS = ("budget_room_held", "budget_room_capped")
+
+
+def test_14_the_three_rec_tables_are_equal_including_the_room_codes():
+    # C5b moved the cron tuple: the app's table, the cron's table and `BUDGET_CODES` agree on every
+    # flag combination, room flags included, for both kinds (room-held before exhausted, room-capped
+    # before capped; the C5a pin of the gap is retired).
+    flags = _LEGACY_FLAGS + _ROOM_FLAGS
+    seen = set()
+    for kind in ("group", "sector", None):
+        for n in range(len(flags) + 1):
+            for combo in itertools.combinations(flags, n):
+                sz = {f: True for f in combo}
+                if kind:
+                    sz["budget_room_kind"] = kind
+                a, c = bv.rec_budget_state(sz), cr._rec_budget_state(sz)
+                assert a == c, (kind, combo)
+                if a is not None:
+                    seen.add(a)
+    assert seen == set(hr.BUDGET_CODES)
+    assert cr._rec_budget_state({"budget_room_held": True, "budget_room_kind": "group",
+                                 "budget_exhausted": True}) == hr.BUDGET_GROUP_HELD
+    assert cr._rec_budget_state({"budget_room_capped": True, "budget_room_kind": "sector",
+                                 "budget_capped": True}) == hr.BUDGET_SECTOR_CAPPED
 
 
 # ═══ test 15: wording ═════════════════════════════════════════════════════════

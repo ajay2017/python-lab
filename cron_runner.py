@@ -119,6 +119,7 @@ from stock_analyzer import llm
 from stock_analyzer import llm_health
 from stock_analyzer import llm_usage
 from stock_analyzer import budget_room
+from stock_analyzer import cap_room   # ClusterWeightUncapped C5b: the post-trade sector / group rooms
 from stock_analyzer import macro_read
 from stock_analyzer import morning_email
 from stock_analyzer import trend_hold
@@ -201,10 +202,16 @@ def _rec_budget_state(sz) -> "str | None":
     row of the batch carries a value)."""
     if not isinstance(sz, dict):
         return None
+    # ClusterWeightUncapped C5b: the post-trade room codes read BEFORE the generic flag a room cut
+    # also sets (budget_room_held before budget_exhausted, budget_room_capped before budget_capped):
+    # the same precedence as budget_view.rec_budget_state, so an app-written and a cron-written row agree.
+    _kind = sz.get("budget_room_kind")
     for _flag, _code in (("budget_unknown", hold_reasons.BUDGET_UNKNOWN),
                          ("budget_leverage_held", hold_reasons.BUDGET_LEVERAGE_HELD),
+                         ("budget_room_held", hold_reasons.room_code(_kind, True)),
                          ("budget_exhausted", hold_reasons.BUDGET_EXHAUSTED),
                          ("budget_leverage_capped", hold_reasons.BUDGET_LEVERAGE_CAPPED),
+                         ("budget_room_capped", hold_reasons.room_code(_kind, False)),
                          ("budget_capped", hold_reasons.BUDGET_PARTIAL),
                          ("budget_reserved", hold_reasons.BUDGET_RESERVED)):
         if sz.get(_flag):
@@ -3457,17 +3464,32 @@ def _run_scan(now_et, force: bool) -> int:
             _other_keys.add(_pk)
             _other_items.append(("pick", _p))
     if _emailed_items or _other_items:
+        # C5b: the post-trade sector / group rooms. `known_items` = the rest of what this run decided
+        # (every Go pick, the overflow picks), so an emailed size for a name this pass doesn't size
+        # still resolves its buckets; a missing frame or stamp reddens the lane (`room_unknown`).
+        _ov_now, _links_now = cap_room.grow_extras(payload)
         _bud = run_daily_budget(now_et.date(), now_et, payload.get("budget_inputs"),
-                                _emailed_items, _other_items)
+                                _emailed_items, _other_items,
+                                room_frame=payload.get("cap_room_frame"),
+                                known_items=list(hi) + _ov_now,
+                                room_links=_links_now)
         _b = _bud["budget"]
         _log(f"budget: state={_b.get('state')} pct_used={_b.get('pct_used')} "
              f"left={_b.get('left')} written={_bud.get('written')}"
              + (f" · reason={_b.get('reason')}" if _b.get("reason") else "")
-             + _effective_capital.budget_log_suffix(_b))
+             + _effective_capital.budget_log_suffix(_b)
+             + cap_room.rooms_log_suffix(_b.get("rooms"), _b.get("room_unknown")))
         if _bud.get("crashed"):
             failures.append(f"budget: {_bud['crashed']}")
         if _bud.get("save_failed"):
             failures.append(f"budget_allocations: {_bud.get('save_error')}")
+        if _bud.get("stamps_dropped"):
+            _log("budget: the allocation room-stamp columns are missing (DDL not applied) -- "
+                 "today's emailed sizes were saved without them and read worst case")
+        _room_fail = cap_room.failure_line(_b.get("room_unknown"))
+        if _room_fail:
+            _log(f"ROOM UNKNOWN — {_room_fail}")
+            failures.append(_room_fail)
     _budget_for_email = _bud["budget"] if _bud else None
 
     # ── Recommendation logging (Self Track Record — cron coverage fix) ─────────
@@ -4146,17 +4168,32 @@ def _run_intraday(now_et, force: bool) -> int:
                 _so = spy_data.get("open")
                 if _sc and _so and _so > 0:
                     spy_drop_pct = round((_sc - _so) / _so * 100, 2)
+            # C5b: the entries inherit the go-picks' group / sector stamps (`{**go_pick, ...}`);
+            # this lane never computes the Watchlist, so 09:45's Watchlist allocations resolve from
+            # their own row stamps. A missing frame or stamp reddens the lane (`room_unknown`).
+            _ov_id, _links_id = cap_room.grow_extras(payload)
             _id_bud = run_daily_budget(now_et.date(), now_et, payload.get("budget_inputs"),
-                                       [("intraday", _e) for _e in entries])
+                                       [("intraday", _e) for _e in entries],
+                                       room_frame=payload.get("cap_room_frame"),
+                                       known_items=list(picks) + _ov_id,
+                                       room_links=_links_id)
             _id_b = _id_bud["budget"]
             _log(f"intraday budget: state={_id_b.get('state')} left={_id_b.get('left')} "
                  f"written={_id_bud.get('written')}"
                  + (f" · reason={_id_b.get('reason')}" if _id_b.get("reason") else "")
-                 + _effective_capital.budget_log_suffix(_id_b))
+                 + _effective_capital.budget_log_suffix(_id_b)
+                 + cap_room.rooms_log_suffix(_id_b.get("rooms"), _id_b.get("room_unknown")))
             if _id_bud.get("crashed"):
                 _id_failures.append(f"budget: {_id_bud['crashed']}")
             if _id_bud.get("save_failed"):
                 _id_failures.append(f"budget_allocations: {_id_bud.get('save_error')}")
+            if _id_bud.get("stamps_dropped"):
+                _log("intraday budget: the allocation room-stamp columns are missing (DDL not "
+                     "applied) -- saved without them")
+            _id_room_fail = cap_room.failure_line(_id_b.get("room_unknown"))
+            if _id_room_fail:
+                _log(f"ROOM UNKNOWN — {_id_room_fail}")
+                _id_failures.append(_id_room_fail)
             # IntradayNoUnpricedLine: the same amber line the 09:45 emails carry, from the
             # fit state this run's own compute built; forwarded ONLY when non-empty.
             _id_unpriced_kw = {}

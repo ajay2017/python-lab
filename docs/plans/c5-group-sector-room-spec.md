@@ -1,6 +1,6 @@
 # ClusterWeightUncapped C5 + SectorCapPreTradeOnly: post-trade group and sector rooms (spec)
 
-**Status:** 2026-12-24. DESIGNED + DECIDED (lane B). The Opus planner gave PROCEED WITH CHANGES. A separate adversarial Opus pass gave SHIP-TO-OWNER WITH CHANGES (its section is at the end and overrides the planner text where they differ). The owner answered OQ1–OQ3 as recommended, 2026-12-24:
+**Status:** 2026-12-24: **C5b BUILT** (lane B; F-381; Opus FIX-FIRST round 1: 16 stale test pins and a false-red `room_unknown` on a no-scanner-results run, then a confirming round) after **C5a** `b2f6d41b`. Docs (C5e scope minus C5d's User Guide) landed with C5b: F-381, G-16 / G-39g notes, architecture paragraph + constants rows, coordination-caches room fields, register (SectorCapPreTradeOnly closed; CandidatePairUnmeasured M · buy and RiskAdvisorElevatedVsRoom M · money logged), shipped-log, live-checks, user-manual, tripwire (i) note. Next: C5d (group line + OQ2 captions + User Guide), C5c (lane A, before tripwire (i)). Earlier: DESIGNED + DECIDED (lane B). The Opus planner gave PROCEED WITH CHANGES. A separate adversarial Opus pass gave SHIP-TO-OWNER WITH CHANGES (its section is at the end and overrides the planner text where they differ). The owner answered OQ1–OQ3 as recommended, 2026-12-24:
 - **OQ1:** stamp `sector` and `group_set` on the allocation row when it is written. The owner runs one SQL before C5b; only rows from before the deploy are charged worst case.
 - **OQ2:** the buy decides the 25–35% band. Sizes keep the sector at or under 35%. C5d replaces both `sector_elevated_warning` captions (picks daily_briefing.py ~2335, adds ~3306) with the room's line. A new row makes Risk Advisor's elevated card say no trim below 35%.
 - **OQ3:** measure links among the same run's Grow Today candidates in C5a and merge linked buys in the room. A Grow pick linked to a Watchlist entry stays a named M residual.
@@ -23,6 +23,8 @@ C5a review (Opus, FIX-FIRST round 1, 2026-12-24):
 - C5a confirming round (SHIP, 0 blocking). Two non-blocking wording items, carried to C5b:
   - (1) `used_today` should mean "without today's charges the room would buy at least one share", computed in `allocate` where the price is known, not `committed + unknown > tol`.
   - (2) When a bucket is at the cap only because it merged through a name bought today, the at-cap note should say "would be at or above".
+
+**OQ1 DDL APPLIED 2026-12-24 ~20:30 ET (owner):** docs/sql/new-position-budget-allocations-room-stamps.sql. The verify query showed 48 rows with all four new columns NULL. C5a shipped as b2f6d41b; C5b is building.
 
 Build order: BWS C2 commits → C-H (lane A) → C5a (pure core + OQ3 helper; no cron_runner.py) → owner DDL → C5b (stamp write/read, `_rec_budget_state`, lane red on `room_unknown`, versions 11) → C5c (lane A, after A6 C9–C12, before the trend-hold lift) → C5d (OQ2) → C5e docs → BWS C3a → C3b (version 12).
 

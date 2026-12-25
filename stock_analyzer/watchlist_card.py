@@ -18,6 +18,8 @@ each caller keeps its own try / except around the call.
 """
 from __future__ import annotations
 
+from stock_analyzer import group_cap, group_cap_surfaces
+from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.entry_eligibility import watchlist_ticker_ctx
 from stock_analyzer.sector_fit import sector_gate_context
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation
@@ -66,8 +68,34 @@ def build_card(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, n
     entry_ctx = watchlist_ticker_ctx(
         run_ctx, sector=sector_ctx["sector"],
         classified=sector_ctx["classified"], news_items=news_items, grow_lane=grow_lane)
-    return build_watchlist_recommendation(
+    card = build_watchlist_recommendation(
         ticker, bundle, portfolio_ctx=pctx, entry_ctx=entry_ctx, group_read=group_read)
+    return _stamp_room(card, ticker, bundle, sector_ctx, group_read)
+
+
+def _stamp_room(card, ticker, bundle, sector_ctx, group_read):
+    """ClusterWeightUncapped C5b: an ENTER_NOW card carries what the post-trade sector / group room
+    needs (`cap_room.meta_of`): `sector` (the gate's own resolved sector, None when unclassified),
+    `sector_exempt` True for an ETF (its entry carries no `asset_type`), and `group_room` (the
+    group decision's stamp). The stamp comes from `decide_for` over the same read and bundle the
+    advisor's last step decided with, a pure function, so it IS that decision; a decision that is
+    not CLEAR (the advisor would have held the card) or any failure leaves `group_room` off, which
+    reads as UNKNOWN downstream (the size is withheld, never sized past a cap). Other cards are
+    returned as they are. A copy; the card is never mutated."""
+    if not isinstance(card, dict) or card.get("action") != "ENTER_NOW":
+        return card
+    out = dict(card)
+    out["sector"] = sector_ctx["sector"] if sector_ctx.get("classified") else None
+    if isinstance(bundle, dict) and bundle.get("asset_type") == ASSET_TYPE_ETF:
+        out["sector_exempt"] = True
+    try:
+        if isinstance(group_read, dict):
+            d = group_cap_surfaces.decide_for(group_read, ticker, bundle)
+            if isinstance(d, dict) and d.get("decision") == group_cap.CLEAR:
+                out["group_room"] = group_cap.room_stamp(d, group_read.get("as_of"))
+    except Exception:
+        pass
+    return out
 
 
 def lane_read(grow, today) -> dict:

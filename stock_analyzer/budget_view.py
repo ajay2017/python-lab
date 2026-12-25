@@ -43,7 +43,7 @@ import re
 import pandas as pd
 
 from stock_analyzer import (
-    act_today_view, broker_frame, budget_room, daily_budget, effective_capital,
+    act_today_view, broker_frame, budget_room, cap_room, daily_budget, effective_capital,
     hold_reasons, leverage_limits,
 )
 from stock_analyzer.constants import (
@@ -173,7 +173,55 @@ def _withhold_all(brief, why):
     return out
 
 
-def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> dict:
+def grow_items(grow) -> list:
+    """Every item Grow Today decided (new picks, adds, overflow picks), list-safe: what the
+    post-trade rooms read a name's sector and group stamp from (an overflow pick is not sized here
+    but its emailed size, if any, is an allocation the rooms charge to its own buckets)."""
+    out: list = []
+    if isinstance(grow, dict):
+        for key in ("new_picks", "add_positions", "overflow_picks"):
+            lst = grow.get(key)
+            out.extend(it for it in (lst if isinstance(lst, list) else []) if isinstance(it, dict))
+    return out
+
+
+def grow_rooms(grow, port_df):
+    """The `rooms` input of `daily_budget.allocate` for Home's Grow Today (ClusterWeightUncapped
+    C5b): `cap_room.NOT_WIRED` when `port_df` is `cap_room.NOT_WIRED` (the pre-C5 behaviour, tests
+    only); otherwise the frame of `port_df` (None / a bad frame = unreadable, which withholds every
+    size) and the meta of every Grow Today item with the run's candidate links (`grow["room_links"]`,
+    OQ3) applied. The cron builds the same thing through `cap_room.build_rooms`."""
+    if port_df is cap_room.NOT_WIRED:
+        return cap_room.NOT_WIRED
+    return cap_room.build_rooms(
+        cap_room.frame_of(port_df), grow_items(grow),
+        grow.get("room_links") if isinstance(grow, dict) else None)
+
+
+def rooms_cache(res, rooms) -> "dict | None":
+    """The `rooms` field of `_new_position_budget_cache`: {"state": "ok", "reason": None,
+    "groups": [...], "sectors": [...]} (`cap_room.Ledger.summary`, percentages of the gross) when
+    the rooms were built and sized; None when they weren't wired or couldn't be built (the offline
+    sentinel, never an empty summary)."""
+    summ = res.get("rooms") if isinstance(res, dict) else None
+    if rooms is cap_room.NOT_WIRED or not isinstance(summ, dict):
+        return None
+    return {"state": "ok", "reason": None, **summ}
+
+
+def bucket_of(cands, rooms, res) -> "dict | None":
+    """{TICKER: {"sector", "sector_exempt", "group_set"}} (`cap_room.row_stamp`) of every
+    candidate this render sized, from the rooms' meta, so C5c can charge Grow Today's sizes to
+    their buckets. None exactly when `rooms_cache(res, rooms)` is None (the rooms weren't wired, or
+    couldn't be built or sized): the two cache fields share one "couldn't check" meaning."""
+    if rooms_cache(res, rooms) is None or not cap_room.usable(rooms):
+        return None
+    meta = rooms["meta"]
+    return {c["ticker"]: cap_room.row_stamp(meta.get(c["ticker"])) for c in cands}
+
+
+def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
+             port_df=cap_room.NOT_WIRED) -> dict:
     """Budget `brief`'s Grow Today picks + adds. Returns
     {"brief": new brief (the input is never mutated), "cache": dict | None,
      "crashed": str | None}.
@@ -181,7 +229,10 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> di
     `inputs` is `effective_capital.resolve(...)["budget_inputs"]` (the raw
     journal pair + the Robinhood frame); `trades_df` is the STRICT trades read
     (None = unreadable) and `allocs` the strict allocations read (None =
-    unreadable) -- either None withholds every budget-consuming size. `today`
+    unreadable) -- either None withholds every budget-consuming size. `port_df`
+    (ClusterWeightUncapped C5b) is the holdings frame the Brief was priced from: it builds the
+    post-trade sector and group rooms (`grow_rooms`); `cap_room.NOT_WIRED` (the default, tests
+    only) sizes without them, None / an unreadable frame withholds every size. `today`
     a plain ET date, `now` a tz-aware datetime. `brief` may be None / an
     offline stub (no `grow_today` dict): the budget is still computed (the
     other surfaces read it) and the brief is returned untouched.
@@ -194,7 +245,8 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> di
         basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
         grow = brief.get("grow_today") if isinstance(brief, dict) else None
         cands = collect_candidates(grow, price_map)
-        res = daily_budget.allocate(basis, logged, allocs, cands)
+        rooms = grow_rooms(grow, port_df)
+        res = daily_budget.allocate(basis, logged, allocs, cands, rooms=rooms)
         per = res["per_ticker"]
 
         new_brief = brief
@@ -245,6 +297,10 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None) -> di
             "over_budget": bool(res.get("over_budget")),
             "over_line_pct": _over_line_pct(res, basis),
             "per_ticker": per,
+            # C5b: the post-trade sector / group rooms (None = not built) and every candidate's
+            # bucket stamp, so C5c can charge Grow Today's sizes to their buckets.
+            "rooms": rooms_cache(res, rooms),
+            "bucket_of": bucket_of(cands, rooms, res),
             "holders": budget_room.holders(allocs, logged),
             "limited": limited,
             # Every Grow Today candidate (pick or add) this render sized, so the
@@ -667,7 +723,8 @@ def scale_ps(ps, new_shares) -> dict:
 _LEVERAGE_EXHAUSTED_BY = (daily_budget.EXHAUSTED_BY_LEVERAGE,
                           daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR)
 # The post-trade sector / group room's entry fields a result / relay copies (C5a).
-_ROOM_FIELDS = ("room_label", "room_cap", "room_at_cap", "room_worst", "room_used", "room_holders")
+_ROOM_FIELDS = ("room_label", "room_cap", "room_at_cap", "room_merged", "room_worst", "room_used",
+                "room_holders")
 
 
 def _room_ctx(entry) -> dict:
@@ -676,7 +733,7 @@ def _room_ctx(entry) -> dict:
                                             daily_budget.EXHAUSTED_BY_SECTOR_FLOOR)
     return {"by": "floor" if floored else "room", "label": entry.get("room_label"),
             "cap": entry.get("room_cap"), "at_cap": entry.get("room_at_cap"),
-            "worst": entry.get("room_worst"), "used": entry.get("room_used"),
+            "merged": entry.get("room_merged"), "worst": entry.get("room_worst"), "used": entry.get("room_used"),
             "holders": entry.get("room_holders"),
             "n": entry.get("floor_shares"), "m": entry.get("uncapped_shares")}
 

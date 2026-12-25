@@ -604,8 +604,9 @@ def test_render_adapter_sized_add_copies_the_room_fields():
 
 # ── 10. budget ────────────────────────────────────────────────────────────────
 
-def test_versions_are_nine_and_equal():
-    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 10
+def test_versions_are_eleven_and_equal():
+    # 10 -> 11 with ClusterWeightUncapped C5b (the post-trade sector / group rooms)
+    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 11
 
 
 @pytest.mark.parametrize("marker", [

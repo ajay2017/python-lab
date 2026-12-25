@@ -136,8 +136,8 @@ def test_apply_floor_flags_and_no_size_keys():
     assert base["shares"] == 8   # input never mutated
 
 
-def test_sizing_version_bumped_to_nine_in_both_places():
-    assert db.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 10
+def test_sizing_version_bumped_to_eleven_in_both_places():
+    assert db.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 11
 
 
 def test_rec_budget_state_unchanged_for_a_floor_cut_name():

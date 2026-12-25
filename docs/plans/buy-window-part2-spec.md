@@ -114,7 +114,7 @@ ORDER BY rec_date;
   - `collect_candidates(grow, include_lane=False)`; `postpass` passes True.
   - Kind `entry`: composite = card score; momentum None; `is_etf` from the bundle; price = live; sizing via `daily_briefing._position_size_for_render`.
   - `postpass` publishes an unchanged `grow_tickers` plus `lane_tickers`; `_plan`'s one-count rule reads the union.
-- Versions 10 → 11 (both). Regenerate the golden file.
+- Versions 11 → 12 (both; C5b took 10 → 11 on 2026-12-24). Regenerate the golden file.
 - Tests:
   - every state;
   - 09:29 held, 09:30 sized;

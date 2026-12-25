@@ -176,7 +176,9 @@ def test_loader_selects_the_display_columns_in_the_one_read(monkeypatch):
     orig = _Query.select
     monkeypatch.setattr(_Query, "select", lambda self, cols: seen.append(cols) or orig(self, cols))
     db.load_budget_allocations_or_none(TRADING_DAY)
-    assert seen == ["ticker,shares,dollars,source,created_at,released_at"]
+    # C5b: the display columns plus the room stamps, in the one read (the legacy select is the fallback)
+    assert seen == ["ticker,shares,dollars,source,created_at,released_at,"
+                    "sector,sector_exempt,group_set,sizing_version"]
 
 
 @pytest.mark.parametrize("extra", [

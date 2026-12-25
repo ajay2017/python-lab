@@ -15,6 +15,7 @@ import pytest
 
 import cron_runner as cr
 from stock_analyzer import morning_email as me
+from tests.test_cron_daily_budget import _FRAME, _STAMP
 
 _ET = cr._ET
 NOW = _ET.localize(datetime.datetime(2026, 10, 16, 9, 45))          # a Friday, EDT
@@ -53,7 +54,7 @@ def _sizing(price=100.0, shares=10):
 
 def _pick(tk, comp=80.0, shares=10, price=100.0, verdict="go"):
     return {"ticker": tk, "composite_score": comp, "score": 70.0, "price": price,
-            "sector": "Tech", "conviction": "High", "thesis": "t", "asset_type": "stock",
+            "sector": "Tech", "group_room": dict(_STAMP), "conviction": "High", "thesis": "t", "asset_type": "stock",
             "xref": {"verdict": verdict, "verdict_reconciled": {"verdict": verdict}},
             "sizing": _sizing(price, shares)}
 
@@ -62,7 +63,8 @@ def _entry(tk, comp=70.0, shares=10, price=100.0):
     return {"ticker": tk, "score": comp, "price": price, "rr": 2.5, "stop": 94.0,
             "entry_lo": 99.0, "entry_hi": 101.0, "summary": "s",
             "sizing": _sizing(price, shares), "economics": {},
-            "net_capital": 10000.0, "capital_basis": "levered"}
+            "net_capital": 10000.0, "capital_basis": "levered",
+            "sector": "Tech", "group_room": dict(_STAMP)}
 
 
 _UNSET = object()
@@ -100,6 +102,7 @@ class Run:
         self.payload = {"picks": picks, "errors": [], "built_at": "2026-10-16T09:45:00",
                         "diag": {"tone": "bull"}, "book_drift": None,
                         "macro_coverage": None, "grow": {}, "budget_inputs": budget_inputs,
+                        "cap_room_frame": _FRAME,
                         **(morning_extra or {})}
         mp.setattr(cr, "compute_morning_picks", lambda **_k: self.payload)
 
@@ -167,10 +170,10 @@ class Run:
                     "dropped_invalid": 0})
         real_budget = cr.run_daily_budget
 
-        def _budget(today, now, bi, emailed, others=()):
+        def _budget(today, now, bi, emailed, others=(), **kw):
             self.budget_calls.append((today, bi, [(k, it.get("ticker")) for k, it in emailed],
                                       [(k, it.get("ticker")) for k, it in others]))
-            return real_budget(today, now, bi, emailed, others)
+            return real_budget(today, now, bi, emailed, others, **kw)
         mp.setattr(cr, "run_daily_budget", _budget)
 
         real_wash = cr._wash_notes_for_email

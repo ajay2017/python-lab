@@ -208,8 +208,9 @@ def _ledger_composite(composites, ticker):
 #   8 = LeverageLimits B-core (2026-12-23): sizes also fit the leverage room (`LEVERAGE_LIMIT_X` x the budget's net-capital basis - gross), so a stored rec_shares can be smaller or None where v7 sized it.
 #   9 = LeverageLimits C5 (2026-12-24): a broker cash row whose own SnapTrade refresh stamp is more than SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS before its save ages from the stamp, lowers a journal basis by the BUYs since it and raises the broker leverage gross by those Robinhood's positions are short of; a broker row with no stamp withholds every size.
 #  10 = LeverageLimits C4 (2026-12-24): drawdown tier.
+#  11 = ClusterWeightUncapped C5b (2026-12-24): sizes also fit the post-trade sector and group rooms (`cap_room`: SECTOR_CEILING / GROUP_CEILING), so a stored rec_shares can be smaller or None where v10 sized it.
 # Bump this whenever the formula changes; do NOT reuse a number.
-SIZING_FORMULA_VERSION = 10
+SIZING_FORMULA_VERSION = 11
 
 
 def _position_size_for_render(
@@ -6068,6 +6069,8 @@ def build_daily_briefing(
         _group_cands = group_cap_surfaces.candidate_bundles(grow_composites, etf_candidates)
         grow = group_cap_surfaces.apply_grow_safely(grow, group_read, _group_cands, _held_prices)
         grow = group_cap_surfaces.hold_overflow(grow, group_read, _group_cands)
+        # C5b (OQ3): candidates that move together are one group in the post-trade room
+        grow = group_cap_surfaces.attach_room_links(grow, group_read, _group_cands, today)
         grow = group_cap_surfaces.annotate_trend_held(grow, group_read, _group_cands)
     # EW C3: a single-name card on a name the Brief SELLS defers to that sell (with a
     # visible caption via `portfolio_tuneup_deferred`); never raw reduce_call keys.

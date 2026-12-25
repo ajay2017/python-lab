@@ -211,7 +211,8 @@ def _why(plan, row, ask, t) -> str:
                  "released_at": row.get("released_at"),
                  "leverage_max": row.get("leverage_max"), "cut_by": row.get("cut_by")}
         # ClusterWeightUncapped C5a: the post-trade room's own fields (a room hold names its bucket).
-        for k in ("room_label", "room_cap", "room_at_cap", "room_worst", "room_used", "room_holders"):
+        for k in ("room_label", "room_cap", "room_at_cap", "room_merged", "room_worst", "room_used",
+                  "room_holders"):
             if k in row:
                 entry[k] = row[k]
         # The leverage limit's called state names itself on the plan's summary; the row

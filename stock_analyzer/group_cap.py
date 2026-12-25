@@ -676,7 +676,9 @@ def apply_to_grow(grow, read, candidates=None, add_prices=None) -> dict | None:
     Otherwise each new pick (a stock or an ETF) and each add that is not CLEAR leaves
     new_picks / add_positions for the group_held lists as a would-be-call record (the key set of
     trend_hold._held_item; gate id G-39g only for a firm hold) plus a card copy without sizing.
-    overflow_picks and flat_day_held are untouched. `grow` not a dict is returned as given."""
+    overflow_picks and flat_day_held are untouched. Every CLEAR survivor is a COPY carrying
+    `group_room` (`room_stamp`: the held names its decision's `hi` rests on). `grow` not a dict is
+    returned as given."""
     if not isinstance(grow, dict):
         return grow
     out = dict(grow)
@@ -705,7 +707,9 @@ def apply_to_grow(grow, read, candidates=None, add_prices=None) -> dict | None:
             tk = _norm(it.get("ticker"))
             d = decide(read, tk, held=held, candidate=None if held else cands.get(tk))
             if d["decision"] == CLEAR:
-                keep.append(it)
+                # ClusterWeightUncapped C5b: the survivor carries the group it was decided under,
+                # for the post-trade room (`cap_room.meta_of`); a copy, the input item is untouched
+                keep.append({**it, "group_room": room_stamp(d, rd.get("as_of"))})
                 continue
             view = _add_view(it, add_prices) if held else _pick_view(it)
             bucket = out["group_held_adds"] if held else out["group_held_picks"]

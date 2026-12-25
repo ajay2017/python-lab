@@ -140,7 +140,8 @@ def _run_scan(monkeypatch, mp_feed, wl_feed):
     monkeypatch.setattr(cr.db, "save_scanner_cache", lambda *_a, **_k: True)
     payload = {"picks": [_bud._pick("AAA", 80)], "errors": [], "built_at": "x",
                "diag": {"tone": "bull"}, "book_drift": None, "macro_coverage": None,
-               "grow": {}, "budget_inputs": _bud.BUDGET_INPUTS, "news_feed": mp_feed}
+               "grow": {}, "budget_inputs": _bud.BUDGET_INPUTS, "news_feed": mp_feed,
+               "cap_room_frame": _bud._FRAME}
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     monkeypatch.setattr(cr, "compute_watchlist_entries", lambda **_k: {
         "entries": [_bud._entry("WLB", 70)], "built_at": "x", "errors": [],
@@ -204,7 +205,8 @@ def _run_intraday(monkeypatch, feed, picks):
                                  # 09:47 ET (EDT) on the run day: a post-open scan (beta-gate C3)
                                  "scanned_at": "2026-10-16T13:47:00+00:00"})
     payload = {"picks": picks, "errors": [], "built_at": "x", "book_drift": None,
-               "macro_coverage": None, "budget_inputs": _bud.BUDGET_INPUTS, "news_feed": feed}
+               "macro_coverage": None, "budget_inputs": _bud.BUDGET_INPUTS, "news_feed": feed,
+               "cap_room_frame": _bud._FRAME}
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     monkeypatch.setattr(ie, "fetch_intraday_prices",
                         lambda t: {x: {"current": 98.0, "open": 100.0} for x in t})

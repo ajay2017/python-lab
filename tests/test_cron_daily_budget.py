@@ -23,7 +23,7 @@ import pandas as pd
 import pytest
 
 import cron_runner as cr
-from stock_analyzer import daily_budget, hold_reasons, notify
+from stock_analyzer import cap_room, daily_budget, hold_reasons, notify
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer.daily_briefing import SIZING_FORMULA_VERSION
 
@@ -41,6 +41,14 @@ BUDGET_INPUTS = {"gross_book": 14000.0, "net_capital": 10000.0,
 FRESH_CASH = dict(BUDGET_INPUTS, cash_as_of="2026-10-16T13:45:00+00:00")
 
 
+# ClusterWeightUncapped C5b: the cron reads the holdings frame and every name's sector / group stamp.
+# Tech holds nothing here, so the 35% sector room (4,900 of 14,000) never binds these 4,000 dollars.
+_FRAME = cap_room.frame_of(pd.DataFrame(
+    [("HOLD1", 1000.0, "Energy"), ("HOLD2", 13000.0, "Financials")],
+    columns=["Ticker", "Market Value", "Sector"]))
+_STAMP = {"set": None, "as_of": None, "worst": False}
+
+
 def _sizing(price=100.0, shares=24):
     return {"shares": shares, "total_cost": round(shares * price, 2),
             "stop": 94.0, "stop_pct": 6.0, "port_pct": 17.1, "risk_budget": 100.0,
@@ -52,13 +60,14 @@ def _sizing(price=100.0, shares=24):
 def _pick(tk, comp, shares=24, price=100.0):
     return {"ticker": tk, "composite_score": comp, "score": 70.0, "price": price,
             "sector": "Tech", "conviction": "High", "thesis": "t",
-            "asset_type": "stock",
+            "asset_type": "stock", "group_room": dict(_STAMP),
             "xref": {"verdict": "go", "verdict_reconciled": {"verdict": "go"}},
             "sizing": _sizing(price, shares)}
 
 
 def _entry(tk, comp, shares=24, price=100.0):
     return {"ticker": tk, "score": comp, "price": price, "rr": 2.5, "stop": 94.0,
+            "sector": "Tech", "group_room": dict(_STAMP),
             "entry_lo": 99.0, "entry_hi": 101.0, "summary": "s",
             "sizing": _sizing(price, shares), "economics": {},
             "net_capital": 10000.0, "capital_basis": "levered"}
@@ -80,7 +89,7 @@ class Scan:
 
     def __init__(self, monkeypatch, picks, entries=None, *, allocations=_NO_ROWS,
                  trades="empty", save=_ok_save, wl_raises=False,
-                 budget_inputs=BUDGET_INPUTS, wl_unavailable=False):
+                 budget_inputs=BUDGET_INPUTS, wl_unavailable=False, frame=_FRAME):
         from datetime import date as _date
         from stock_analyzer import reference_data as rd
         from stock_analyzer import scanner as real_scanner
@@ -103,7 +112,7 @@ class Scan:
         payload = {"picks": picks, "errors": [], "built_at": "2026-10-16T09:45:00",
                    "diag": {"tone": "bull"}, "book_drift": None,
                    "macro_coverage": None, "grow": {},
-                   "budget_inputs": budget_inputs}
+                   "budget_inputs": budget_inputs, "cap_room_frame": frame}
         mp.setattr(cr, "compute_morning_picks", lambda **_k: payload)
 
         def _wl(**_k):
@@ -417,7 +426,8 @@ def _run_intraday(monkeypatch, picks, *, allocations, save=_ok_save, trades="emp
                                  # 09:47 ET (EDT) on the run day: a post-open scan (beta-gate C3)
                                  "scanned_at": "2026-10-16T13:47:00+00:00"})
     payload = {"picks": picks, "errors": [], "built_at": "x", "book_drift": None,
-               "macro_coverage": None, "budget_inputs": BUDGET_INPUTS}
+               "macro_coverage": None, "budget_inputs": BUDGET_INPUTS,
+               "cap_room_frame": _FRAME}
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     monkeypatch.setattr(ie, "fetch_intraday_prices",
                         lambda t: {x: {"current": 98.0, "open": 100.0} for x in t})
@@ -498,7 +508,8 @@ def _run_intraday_real(monkeypatch, picks, prices, spy=None):
                                  "scan_date": "2026-10-16",
                                  "scanned_at": "2026-10-16T13:47:00+00:00"})
     payload = {"picks": picks, "errors": [], "built_at": "x", "book_drift": None,
-               "macro_coverage": None, "budget_inputs": BUDGET_INPUTS}
+               "macro_coverage": None, "budget_inputs": BUDGET_INPUTS,
+               "cap_room_frame": _FRAME}
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     book = {t: {"current": c, "open": o} for t, (c, o) in prices.items()}
     book["SPY"] = spy or {"current": 500.0, "open": 500.0}
@@ -629,7 +640,7 @@ def test_morning_card_exhausted_keeps_the_pick_wording():
 # ── 10. versioning + row hygiene + crash fallback ───────────────────────────
 
 def test_sizing_formula_version_matches_the_budget_version():
-    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 10
+    assert SIZING_FORMULA_VERSION == daily_budget.BUDGET_SIZING_VERSION == 11
 
 
 def test_non_budget_row_keeps_its_pre_budget_key_set():

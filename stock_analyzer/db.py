@@ -4015,6 +4015,41 @@ def _budget_day_iso(x) -> "str | None":
     return None
 
 
+# ClusterWeightUncapped C5b (docs/plans/c5-group-sector-room-spec.md, owner OQ1): the room stamps an
+# emailed allocation carries, added by docs/sql/new-position-budget-allocations-room-stamps.sql.
+# Until the owner applies it both the writer and the loader retry WITHOUT the columns (the C5-2a
+# precedent, `ACCOUNT_CASH_AS_OF_COL`): a row written then, or read then, has no stamp keys, and
+# `cap_room.meta_from_row` reads such a row as UNKNOWN (charged worst case), never as "no bucket".
+BUDGET_ALLOC_STAMP_COLS = ("sector", "sector_exempt", "group_set", "sizing_version")
+_ALLOC_STAMP_REPROBE_S = 900   # private plumbing, not policy: how long a missing-column read skips the wide select
+_alloc_stamp_missing_at = None   # time.monotonic() of the last missing-column error, else None
+
+
+def _alloc_stamp_col_error(e: Exception) -> bool:
+    """True when `e` is a missing-column error that NAMES one of the room-stamp columns."""
+    t = str(e).lower()
+    return _is_missing_column_error(e) and any(c in t for c in BUDGET_ALLOC_STAMP_COLS)
+
+
+def _alloc_stamp_cols(r: dict) -> dict:
+    """The sanitized stamp columns of one allocation row (writer side): sector = a stripped string
+    or None, sector_exempt = a real bool or None, group_set = a sorted list of upper-case tickers
+    (an empty list stays empty: it means "joins no held group") or None, sizing_version = an int
+    or None. A value of the wrong type is None (= not recorded, read as worst case)."""
+    sec = r.get("sector")
+    sec = sec.strip() or None if isinstance(sec, str) else None
+    ex = r.get("sector_exempt")
+    ex = ex if isinstance(ex, bool) else None
+    gs = r.get("group_set")
+    if isinstance(gs, (list, tuple, set, frozenset)):
+        gs = sorted({str(x).strip().upper() for x in gs if str(x).strip()})
+    else:
+        gs = None
+    sv = r.get("sizing_version")
+    sv = sv if isinstance(sv, int) and not isinstance(sv, bool) else None
+    return {"sector": sec, "sector_exempt": ex, "group_set": gs, "sizing_version": sv}
+
+
 def save_budget_allocations(rows: list[dict]) -> dict:
     """Persist pushed-size allocations to new_position_budget_allocations.
 
@@ -4035,6 +4070,11 @@ def save_budget_allocations(rows: list[dict]) -> dict:
     - ticker upper-cased (None/"" -> dropped); dollars must be finite and > 0
       (else dropped, counted in dropped_invalid); an unknown source drops too.
       shares/price/composite/basis/pct are finite floats or NULL.
+    - C5b: a row may carry the room stamps (`sector`, `sector_exempt`, `group_set`,
+      `sizing_version`; `_alloc_stamp_cols`). They are written only when some row of the batch
+      carries one (every row of the batch then gets all four, so the keys stay uniform); if the
+      columns don't exist yet (DDL not applied) the upsert is retried ONCE without them and the
+      result carries `stamps_dropped` True (a key present only then).
     - UPSERT with on_conflict="budget_date,ticker", ignore_duplicates=True
       (FIRST WRITER WINS). Deliberately NO TypeError fallback to a plain
       upsert: that would flip to last-writer-wins and overwrite a size the
@@ -4073,6 +4113,7 @@ def save_budget_allocations(rows: list[dict]) -> dict:
     _warn_non_trading("save_budget_allocations", _non_trading)
 
     payload: list[dict] = []
+    stamped = any(k in r for r in normalized for k in BUDGET_ALLOC_STAMP_COLS)
     for r in normalized:
         tk = str(r.get("ticker") or "").strip().upper()
         src = str(r.get("source") or "").strip()
@@ -4080,7 +4121,7 @@ def save_budget_allocations(rows: list[dict]) -> dict:
         if not tk or dollars is None or src not in _BUDGET_ALLOC_SOURCES:
             dropped += 1
             continue
-        payload.append({
+        payload.append({**(_alloc_stamp_cols(r) if stamped else {}),
             "budget_date":     r["budget_date"],
             "ticker":          tk,
             "dollars":         dollars,
@@ -4094,13 +4135,34 @@ def save_budget_allocations(rows: list[dict]) -> dict:
     if not payload:
         return _ret(dropped=dropped, nontrading=_non_trading)
     payload = _sanitize_for_write(payload, "save_budget_allocations")
-    try:
-        res = _client().table("new_position_budget_allocations").upsert(
-            payload, on_conflict="budget_date,ticker", ignore_duplicates=True,
+
+    def _upsert(rows_):
+        return _client().table("new_position_budget_allocations").upsert(
+            rows_, on_conflict="budget_date,ticker", ignore_duplicates=True,
         ).execute()
+
+    global _alloc_stamp_missing_at
+    stamps_dropped = False
+    try:
+        try:
+            res = _upsert(payload)
+        except Exception as exc:
+            if not (stamped and _alloc_stamp_col_error(exc)):
+                raise
+            # DDL not applied: the same first-writer-wins upsert without the stamp columns
+            _alloc_stamp_missing_at = time.monotonic()
+            print("new_position_budget_allocations: room-stamp columns missing (DDL not applied); "
+                  "writing without them -- apply docs/sql/new-position-budget-allocations-room-stamps.sql")
+            payload = [{k: v for k, v in p.items() if k not in BUDGET_ALLOC_STAMP_COLS}
+                       for p in payload]
+            stamps_dropped = True
+            res = _upsert(payload)
         data = getattr(res, "data", None)
-        return _ret(len(payload), len(payload), None, dropped, _non_trading,
-                    len(data) if isinstance(data, list) else None)
+        out = _ret(len(payload), len(payload), None, dropped, _non_trading,
+                   len(data) if isinstance(data, list) else None)
+        if stamps_dropped:
+            out["stamps_dropped"] = True
+        return out
     except Exception as exc:
         _record_db_error(f"budget_allocations_upsert: {str(exc)[:100]}")
         return _ret(len(payload), 0, str(exc)[:200], dropped, _non_trading)
@@ -4136,12 +4198,7 @@ def load_budget_allocations_or_none(day) -> dict | None:
     if d is None:
         return None
     try:
-        data = (
-            _client().table("new_position_budget_allocations")
-            .select("ticker,shares,dollars,source,created_at,released_at")
-            .eq("budget_date", d).order("ticker")
-            .limit(_BUDGET_ALLOC_PAGE_SIZE).execute().data
-        )
+        data = _load_budget_allocation_rows(d)
         if data is None or len(data) >= _BUDGET_ALLOC_PAGE_SIZE:
             return None
         out: dict = {}
@@ -4173,9 +4230,51 @@ def load_budget_allocations_or_none(day) -> dict | None:
                     return None
             out[tk] = {"shares": sh, "dollars": dollars, "source": src,
                        "created_at": ts, "released_at": rel}
+            # C5b: the room stamps, only when the columns were selected (a key absent = the DDL
+            # isn't applied; present with None = SQL NULL; both read UNKNOWN downstream). A
+            # `group_set` that isn't a list (a JSON string is parsed; anything else) reads None.
+            if any(k in r for k in BUDGET_ALLOC_STAMP_COLS):
+                gs = r.get("group_set")
+                if isinstance(gs, str):
+                    try:
+                        import json as _json
+                        gs = _json.loads(gs)
+                    except Exception:
+                        gs = None
+                out[tk] = {**out[tk], **_alloc_stamp_cols({**r, "group_set": gs})}   # (a dict merge, not a DB write)
         return out
     except Exception:
         return None
+
+
+def _load_budget_allocation_rows(d):
+    """`new_position_budget_allocations` rows of ET day `d` (an ISO string), selecting the C5b
+    room-stamp columns when they exist. A missing-column error NAMING a stamp column retries the
+    legacy select (and skips the wide one for `_ALLOC_STAMP_REPROBE_S`); any other error
+    propagates to the caller's own except (None, the offline sentinel)."""
+    global _alloc_stamp_missing_at
+    legacy = "ticker,shares,dollars,source,created_at,released_at"
+    wide = legacy + "," + ",".join(BUDGET_ALLOC_STAMP_COLS)
+
+    def _q(cols):
+        return (_client().table("new_position_budget_allocations").select(cols)
+                .eq("budget_date", d).order("ticker")
+                .limit(_BUDGET_ALLOC_PAGE_SIZE).execute().data)
+
+    t0 = _alloc_stamp_missing_at     # read once: another thread may clear the flag between reads
+    if t0 is not None and time.monotonic() - t0 < _ALLOC_STAMP_REPROBE_S:
+        return _q(legacy)
+    try:
+        rows = _q(wide)
+    except Exception as e:
+        if _alloc_stamp_col_error(e):
+            _alloc_stamp_missing_at = time.monotonic()
+            print("new_position_budget_allocations: room-stamp columns missing (DDL not applied); "
+                  "reading the legacy columns")
+            return _q(legacy)
+        raise
+    _alloc_stamp_missing_at = None
+    return rows
 
 
 def release_budget_allocation(day, ticker, now_et) -> dict:

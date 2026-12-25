@@ -630,7 +630,7 @@ def _scan(monkeypatch, *, morning, wle, gl_result=None, gl_raises=False,
     monkeypatch.setattr(cr.db, "save_gate_suppressions", _save_gl)
     budget_calls: list = []
 
-    def _budget(today, now, bi, emailed, others=()):
+    def _budget(today, now, bi, emailed, others=(), **_kw):
         budget_calls.append([(k, it.get("ticker")) for k, it in emailed])
         return {"budget": {"state": "ok", "left": 1.0, "pct_used": 0.0},
                 "per_ticker": {}, "save_failed": False, "written": 0}

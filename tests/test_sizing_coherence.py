@@ -613,7 +613,9 @@ class TestNetCapitalCap:
         # 6 -> 7 with BuyWindowSplit 1a (a budget-cut size under the remainder floor is no size).
         # 7 -> 8 with LeverageLimits B-core (every size also fits the leverage room).
         # 8 -> 9 with LeverageLimits C5 (a frozen broker cash copy ages from its own stamp; no stamp withholds).
-        assert SIZING_FORMULA_VERSION == 10
+        # 9 -> 10 with LeverageLimits C4 (the drawdown tier);
+        # 10 -> 11 with ClusterWeightUncapped C5b (every size also fits the post-trade sector / group rooms).
+        assert SIZING_FORMULA_VERSION == 11
 
     def test_net_capital_none_is_byte_identical_to_pre_f255_output(self):
         """_position_size_for_render(..., net_capital=None) (the default, and

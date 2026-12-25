@@ -16,7 +16,7 @@ import cron_runner as cr
 from tests._ast_cache import shared_tree
 from tests.test_one_morning_email_cron import Run, _entry, _pick
 from tests.test_cron_daily_budget import BUDGET_INPUTS as ID_BUDGET_INPUTS
-from tests.test_cron_daily_budget import _TRADE_COLS, _ok_save
+from tests.test_cron_daily_budget import _FRAME, _TRADE_COLS, _ok_save
 from tests.test_cron_daily_budget import _pick as _id_pick
 
 pytestmark = pytest.mark.fast
@@ -163,7 +163,8 @@ def _intraday(monkeypatch, picks, allocs):
                                  "scan_date": "2026-10-16",
                                  "scanned_at": "2026-10-16T13:47:00+00:00"})
     payload = {"picks": picks, "errors": [], "built_at": "x", "book_drift": None,
-               "macro_coverage": None, "budget_inputs": ID_BUDGET_INPUTS}
+               "macro_coverage": None, "budget_inputs": ID_BUDGET_INPUTS,
+               "cap_room_frame": _FRAME}
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     monkeypatch.setattr(ie, "fetch_intraday_prices",
                         lambda t: {x: {"current": 98.0, "open": 100.0} for x in t})

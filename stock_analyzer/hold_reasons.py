@@ -378,7 +378,9 @@ def _room_note(status, ctx) -> str:
                 f"{kind} cap buys only {'?' if n is None else n} of its "
                 f"{'?' if m is None else m} shares, under {_floor_pct()}% of its full size.")
     if ctx.get("at_cap"):
-        return (f"Not buying today: {_room_label(kind, ctx)} is at or above your {cap:g}% "
+        # "would be": the group is at the cap only because it joins through a name bought today
+        verb = "would be" if ctx.get("merged") else "is"
+        return (f"Not buying today: {_room_label(kind, ctx)} {verb} at or above your {cap:g}% "
                 f"{kind} cap at today's prices.")
     if not ctx.get("used"):
         # nothing bought today is in it: the holdings alone leave less than one share of room
@@ -412,6 +414,7 @@ def room_note_from_sizing(sz) -> "str | None":
         return budget_note(room_code(kind, True), {
             "by": sz.get("budget_room_by"), "label": sz.get("budget_room_label"),
             "cap": sz.get("budget_room_cap"), "at_cap": sz.get("budget_room_at_cap"),
+            "merged": sz.get("budget_room_merged"),
             "worst": sz.get("budget_room_worst"), "used": sz.get("budget_room_used"),
             "holders": sz.get("budget_room_holders"),
             "n": sz.get("budget_floor_shares"), "m": sz.get("budget_full_shares")})
@@ -445,7 +448,8 @@ def budget_note(status, ctx=None) -> str:
     `released_note_text(ctx["clock"])`, also after the called branch. The four post-trade room
     codes (`BUDGET_GROUP_HELD` / `BUDGET_SECTOR_HELD` / `BUDGET_GROUP_CAPPED` / `BUDGET_SECTOR_CAPPED`,
     ClusterWeightUncapped C5a) read from `ctx`: `label` (the sentence noun phrase), `cap` (default
-    the constant), `n` / `m` (shares), and for a held one `by` ("floor"), `at_cap`, `holders`
+    the constant), `n` / `m` (shares), and for a held one `by` ("floor"), `at_cap` (with `merged`:
+    "would be at or above", the group is at the cap only through a name bought today), `holders`
     ([{"ticker", "shares"}] of the emailed buys using the room) and `worst` (the rider)."""
     ctx = ctx if isinstance(ctx, dict) else {}
     if status in _ROOM_HELD_KIND or status in _ROOM_CAPPED_KIND:

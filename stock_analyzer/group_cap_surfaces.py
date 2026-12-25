@@ -22,7 +22,7 @@ from collections.abc import Mapping
 
 import pandas as pd
 
-from stock_analyzer import group_cap
+from stock_analyzer import cap_room, group_cap
 from stock_analyzer.constants import GROUP_CEILING
 
 GROUP_BUCKETS = ("group_held_picks", "group_held_adds", "group_held_other")
@@ -198,7 +198,8 @@ def hold_overflow(grow, read, candidates):
     """Moves each `overflow_picks` item the group cap does not clear to `group_held_other`
     (carrying the decision's reason and clears_when; never ledgered). A new dict; `grow` is never
     mutated. The key is always present. A grow that is not a dict is returned as given; a day
-    already held (entry_hold set, or a bear tone) moves nothing."""
+    already held (entry_hold set, or a bear tone) moves nothing. A name that stays is a copy
+    carrying `group_room` (`group_cap.room_stamp`, the post-trade room's input, C5b)."""
     if not isinstance(grow, dict):
         return grow
     out = dict(grow)
@@ -213,13 +214,41 @@ def hold_overflow(grow, read, candidates):
             continue
         d = decide_for(read, it.get("ticker"), cands.get(group_cap._norm(it.get("ticker"))))
         if d["decision"] == group_cap.CLEAR:
-            keep.append(it)
+            # ClusterWeightUncapped C5b: the survivor carries its group stamp (a copy)
+            keep.append({**it, "group_room": group_cap.room_stamp(
+                d, read.get("as_of") if isinstance(read, dict) else None)})
             continue
         out["group_held_other"].append({
             **it, "gate_id": None, "check": d["check"],
             "reason": d["reason"], "clears_when": d["clears_when"]})
     if "overflow_picks" in grow:
         out["overflow_picks"] = keep
+    return out
+
+
+def attach_room_links(grow, read, candidates, today):
+    """OQ3 (ClusterWeightUncapped C5b): a NEW grow carrying `room_links` = `cap_room.link_candidates`
+    over the CLEAR, priced, not-held names Grow Today sized picks from (the surviving `new_picks`
+    and `overflow_picks`), measured on the candidate bundles the group pass already loaded, so the
+    post-trade room merges candidates that move together into one group. Added only when two or
+    more names are measured; otherwise `grow` is returned as given. A name with no usable bundle
+    reads as an unmeasured pair (the worst case), never as unlinked. A grow that is not a dict, or
+    a day already held, is returned as given. Never mutates `grow`."""
+    if not isinstance(grow, dict) or _day_held(grow):
+        return grow
+    held = read.get("held_weights") if isinstance(read, dict) else None
+    held_names = {group_cap._norm(k) for k in held} if isinstance(held, dict) else set()
+    names: list = []
+    for key in ("new_picks", "overflow_picks"):
+        for it in _lst(grow.get(key)):
+            t = group_cap._norm(it.get("ticker")) if isinstance(it, dict) else None
+            if (t and t not in held_names and t not in names
+                    and group_cap._price_of(it.get("price")) is not None):
+                names.append(t)
+    if len(names) < 2:
+        return grow
+    out = dict(grow)
+    out["room_links"] = cap_room.link_candidates(names, _norm_map(candidates), today)
     return out
 
 
