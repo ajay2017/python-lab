@@ -38,10 +38,13 @@ The C2 call (app.py, 🏆 Health page; lane A), once per render:
     _ph_lines = health_decisions.build(
         recs=_ph_recs, beta_decision=_ph_beta_dec, group_read=_ph_group, add_view=_ph_add_view,
         budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-        today=_today_et(), read=_ph_read,
+        today=_today_et(), read=_ph_read, allocs=_budget_strict_allocations(),
         port_df=st.session_state.get("_port_df_enriched"))     # = `_ph_pdf`, the frame the Health
                                                                # block's compute_health_score gets
     portfolio_health.compute_health_score(..., decision_lines=_ph_lines)
+
+`allocs=_budget_strict_allocations()` (ClusterWeightUncapped C5c-3) lets the group line state no room
+number that a buy email written after 🏠 Home's last check may have used.
 
 `recs` must be the UNSTRIPPED `_risk_advisor_recs_cache` list (the G-01 hold names come from the raw
 beta rec). Each improvement then carries `refresh` (True when its line is a withheld one): draw
@@ -197,7 +200,7 @@ def _why(reason, default) -> str:
     return r[:-1] if r.endswith(".") else r
 
 
-def _group_part(group_read, budget, today) -> str:
+def _group_part(group_read, budget, today, allocs=cluster_watch.ALLOCS_NOT_PASSED) -> str:
     """The group cap's decision: `cluster_watch.group_line` verbatim for a readable read, and also
     for Home's OWN unread read (a non-blank reason that isn't the "Home isn't loaded" one: Grow
     Today really does hold every buy and add then). A stale-cache read (Home's not-loaded reason)
@@ -205,11 +208,11 @@ def _group_part(group_read, budget, today) -> str:
     from stock_analyzer import budget_view            # lazy: budget_view imports a wide set
     state = group_read.get("state") if isinstance(group_read, dict) else None
     if state in ("ok", "not_applicable"):
-        return cluster_watch.group_line(group_read, budget, today)
+        return cluster_watch.group_line(group_read, budget, today, allocs=allocs)
     reason = group_read.get("reason") if isinstance(group_read, dict) else None
     if (state == "unread" and _str_or_none(reason) is not None
             and reason != budget_view.HOME_NOT_LOADED_WHY):
-        return cluster_watch.group_line(group_read, budget, today)
+        return cluster_watch.group_line(group_read, budget, today, allocs=allocs)
     why = _why(reason, "the group check didn't complete")
     return f"No group-cap decision here: {why}."
 
@@ -261,7 +264,8 @@ def _pause_part(add_view) -> str:
     return PAUSE_P3_TEXT
 
 
-def correlation_line(group_read, add_view, budget=None, today=None) -> dict:
+def correlation_line(group_read, add_view, budget=None, today=None,
+                     allocs=cluster_watch.ALLOCS_NOT_PASSED) -> dict:
     """Diversification: the group cap's decision (`cluster_watch.group_line` verbatim when the read
     is readable) then one add-pause sentence from 🏠 Home's G-25 / G-26 maps and the holdings left
     out of the correlation read. No sale on correlation, by policy. `refresh` False (the texts name
@@ -271,7 +275,7 @@ def correlation_line(group_read, add_view, budget=None, today=None) -> dict:
             pause = _pause_part(add_view)
         except Exception:
             pause = PAUSE_P5_TEXT
-        return _line(f"{_group_part(group_read, budget, today)} {pause}")
+        return _line(f"{_group_part(group_read, budget, today, allocs)} {pause}")
     except Exception:
         return offline_line("diversification")
 
@@ -467,7 +471,8 @@ def score_line(port_df, read) -> dict:
 
 # ── assembly ─────────────────────────────────────────────────────────────────
 
-def build(*, recs, beta_decision, group_read, add_view, budget, today, read, port_df) -> dict:
+def build(*, recs, beta_decision, group_read, add_view, budget, today, read, port_df,
+          allocs=cluster_watch.ALLOCS_NOT_PASSED) -> dict:
     """{dimension: {"text", "refresh"}} for `portfolio_health.compute_health_score(decision_lines=)`:
     keys sector_balance, diversification, factor_exposure, signal_integrity always, and
     "concentration" ONLY when the book is CHANGED / UNREAD (the F-383 line reads 🏠 Home's
@@ -489,7 +494,8 @@ def build(*, recs, beta_decision, group_read, add_view, budget, today, read, por
                                      if reason else beta_line(recs, beta_decision))),
         ("diversification", lambda: (_line(stale_withhold.text(reason, noun="correlation"), True)
                                      if reason
-                                     else correlation_line(group_read, add_view, budget, today))),
+                                     else correlation_line(group_read, add_view, budget, today,
+                                                           allocs))),
         ("signal_integrity", lambda: score_line(port_df, read)),
     ):
         try:

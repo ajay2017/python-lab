@@ -318,7 +318,8 @@ def test_both_callers_pass_exactly_budget_and_today():
     assert len(calls) == 2
     for c in calls:
         assert len(c.args) == 1
-        assert [k.arg for k in c.keywords] == ["budget", "today"]
+        # C5c-3: the 🕸 tab call also passes `allocs=` (pinned in tests/test_cap_room_c5c3.py).
+        assert [k.arg for k in c.keywords][:2] == ["budget", "today"]
         kw = {k.arg: ast.unparse(k.value) for k in c.keywords}
         assert kw["budget"] == "_get_or_offline(st.session_state, '_new_position_budget_cache')"
         assert kw["today"] == "_today_et()"

@@ -121,7 +121,27 @@ def _others_text(others: list, cap) -> str:
     return f" Other groups: {'; '.join(_o(c) for c in others)}."
 
 
-def _room_view(budget, today, top_tickers):
+ALLOCS_NOT_PASSED = object()    # `allocs` not given: no allocation check (🏠 Home's own call)
+
+_LATER = (" No room figure here: a buy email came after 🏠 Home's last check and may have used some "
+          "of the group's room.")
+_UNCHECKED = (" No room figure here: today's buy emails couldn't be checked against 🏠 Home's last "
+              "check.")
+
+
+def budget_alloc_stamp(allocs):
+    """C5c-3: the allocation map a budget was built from, as the sorted unique upper-cased tickers
+    (str keys) of a dict; None when `allocs` isn't a dict. 🏠 Home stores it on the published
+    budget as `alloc_tickers`. Never raises (None on any failure)."""
+    try:
+        if not isinstance(allocs, dict):
+            return None
+        return sorted({k.upper() for k in allocs if isinstance(k, str)})
+    except Exception:
+        return None
+
+
+def _room_view(budget, today, top_tickers, allocs=ALLOCS_NOT_PASSED):
     """The room of the top group from `_new_position_budget_cache`, or None (the "none" view).
 
     Only the PUBLISHED `rooms.groups[].left_pct` is ever stated (one freshness per number), never
@@ -129,7 +149,9 @@ def _room_view(budget, today, top_tickers):
     or unknown budget sized nothing), its rooms were built, and exactly one bucket holds EVERY
     name of the top group (a held group has no bucket until a buy today touches it; a partial
     match or a group split across buckets states no number). Returns {"left", "committed",
-    "extras", "worst"} (extras = the bucket's members beyond the top group's names). Never raises."""
+    "extras", "worst"} (extras = the bucket's members beyond the top group's names), or
+    {"withheld": "later" | "unchecked"} when `allocs` was passed, a room number would be stated
+    (`left > _TOL`) and the allocations aren't all ones the budget counted (C5c-3). Never raises."""
     try:
         if not isinstance(budget, dict) or today is None:
             return None
@@ -155,6 +177,13 @@ def _room_view(budget, today, top_tickers):
         left, committed = g.get("left_pct"), g.get("committed_pct")
         if not (_real(left) and _real(committed)):
             return None
+        if allocs is not ALLOCS_NOT_PASSED and left > _TOL:
+            stamp = budget.get("alloc_tickers")
+            if not isinstance(allocs, dict) or not isinstance(stamp, list):
+                return {"withheld": "unchecked"}
+            counted = {str(t).upper() for t in stamp}
+            if any(str(k).upper() not in counted for k in allocs):
+                return {"withheld": "later"}
         return {"left": float(left), "committed": float(committed),
                 "extras": sorted(members - top), "worst": bool(g.get("worst"))}
     except Exception:
@@ -166,6 +195,8 @@ def _room_text(view, cap) -> str:
     `_room_view`. "" when there is no view."""
     if view is None:
         return ""
+    if "withheld" in view:
+        return _LATER if view["withheld"] == "later" else _UNCHECKED
     left, committed = view["left"], view["committed"]
     x = "under 0.1%" if left < 0.05 else f"{left:.1f}%"
     text = ""
@@ -187,7 +218,7 @@ def _room_text(view, cap) -> str:
     return text + (_RIDER if view["worst"] else "")
 
 
-def _line_impl(read, budget=None, today=None) -> str:
+def _line_impl(read, budget=None, today=None, allocs=ALLOCS_NOT_PASSED) -> str:
     if not isinstance(read, dict):
         return _unread_line(None)
     state = read.get("state")
@@ -246,11 +277,11 @@ def _line_impl(read, budget=None, today=None) -> str:
                 f"any size Grow Today gives one of them, and any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives "
                 f"a new buy that moves with them, keeps the group at or under {cap:g}% after the "
                 "trade; " + _NEW_BUY.format(cap=cap, links="its link to them")
-                + _room_text(_room_view(budget, today, top["tickers"]), cap))
+                + _room_text(_room_view(budget, today, top["tickers"], allocs), cap))
     return head + _others_text(groups[1:], cap) + _TAIL
 
 
-def group_line(read, budget=None, today=None) -> str:
+def group_line(read, budget=None, today=None, allocs=ALLOCS_NOT_PASSED) -> str:
     """Plain text for st.caption (no `$`, no markdown, no HTML): the group cap's decision for the
     book, from a `group_cap.read` dict. States, in this precedence: unread (incl. a malformed
     read), not applicable, a holding that can't be measured (no decision while one exists), no
@@ -263,9 +294,20 @@ def group_line(read, budget=None, today=None) -> str:
     (`budget["day"]` equals `today.isoformat()`, ET), is state "ok" and has one room bucket that
     holds the whole top group, the room left in it after today's emailed and 🏠 Grow Today buys. A budget
     that is absent, stale, called, unbuilt, or whose bucket doesn't match adds nothing (the
-    cards and the 📐 line own those causes); a trend-held day has no bucket, so no number."""
+    cards and the 📐 line own those causes); a trend-held day has no bucket, so no number.
+
+    C5c-3: `allocs` (today's strict allocation map, `_budget_strict_allocations()`) is passed by the
+    🕸 tab and 🏆 Health, which can be read after 🏠 Home built the budget; 🏠 Home's own Notices
+    call does not pass it. When passed and a room NUMBER would be stated, it is stated only if
+    `allocs` is a dict and every ticker in it is in the budget's `alloc_tickers` stamp
+    (`budget_alloc_stamp` of the map Home built it from). The table is first-writer-wins per
+    (day, ticker) and a row only ever gains `released_at` (which frees room), so a covered map
+    can't have used more room than the budget counted. Otherwise the number is replaced by a
+    clause saying why (a later email, or allocations that couldn't be checked). The number-free
+    sentences ("no further buy", "no room left") are kept: a later email only uses more room.
+    Not passed = unchanged."""
     try:
-        return _line_impl(read, budget, today)
+        return _line_impl(read, budget, today, allocs)
     except Exception:
         return _unread_line(None)
 

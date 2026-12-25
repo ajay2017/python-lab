@@ -3561,10 +3561,15 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None):
     (the raw journal net + the Robinhood frame) reaches the budget.
     `port_df` (ClusterWeightUncapped C5b) is the holdings frame the caller priced: the
     post-trade sector / group rooms are built from it (None = unreadable: every size is withheld)."""
+    _allocs = _budget_strict_allocations()
     _out = _budget_view.postpass(
-        raw_brief, ncap["budget_inputs"], _budget_strict_trades(), _budget_strict_allocations(),
+        raw_brief, ncap["budget_inputs"], _budget_strict_trades(), _allocs,
         _today_et(), _now_et(), price_map, port_df=port_df,
     )
+    # C5c-3: stamp the budget with the allocations it counted, so a later page (🕸 tab, 🏆 Health)
+    # states a room number only for allocations this budget counted.
+    if isinstance(_out.get("cache"), dict):
+        _out["cache"]["alloc_tickers"] = cluster_watch.budget_alloc_stamp(_allocs)
     st.session_state["_new_position_budget_cache"] = _out["cache"]
     if _out.get("crashed"):
         import logging
@@ -25025,10 +25030,13 @@ elif page == "🧩 Intelligence":
         # today the read says so (not loaded).
         _pi_group_read = group_cap_surfaces.read_from_cache(
             _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())
+        # This tab can be read after a later email wrote an allocation (C5c-3): the line states no room
+        # number for an allocation Home's budget didn't count.
         st.caption(cluster_watch.group_line(
             _pi_group_read,
             budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-            today=_today_et()).replace("$", "\\$"))
+            today=_today_et(),
+            allocs=_budget_strict_allocations()).replace("$", "\\$"))
         if _pi_corr_df is None or (hasattr(_pi_corr_df, "empty") and _pi_corr_df.empty):
             if _pi_view["state"] == "withheld":
                 st.warning(_pi_view["notes"][0])
@@ -28758,7 +28766,8 @@ elif page == "🏆 Health":
     _ph_lines = health_decisions.build(
         recs=_ph_recs, beta_decision=_ph_beta_dec, group_read=_ph_group, add_view=_ph_add_view,
         budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-        today=_today_et(), read=_ph_read, port_df=_ph_pdf)
+        today=_today_et(), read=_ph_read, port_df=_ph_pdf,
+        allocs=_budget_strict_allocations())
 
     _ph_result = compute_health_score(
         port_df      = _ph_pdf,

@@ -103,7 +103,8 @@ def test_build_is_given_the_verified_read_and_the_raw_recs():
     blk = _health_block()
     (build,) = _calls(blk, attr="build", owner="health_decisions")
     assert {k.arg for k in build.keywords} == {
-        "recs", "beta_decision", "group_read", "add_view", "budget", "today", "read", "port_df"}
+        "recs", "beta_decision", "group_read", "add_view", "budget", "today", "read", "port_df",
+        "allocs"}   # C5c-3: the strict allocations, so the group room is guarded like the 🕸 tab's
     assert isinstance(_kw(build, "read"), ast.Name) and _kw(build, "read").id == "_ph_read"
     assert isinstance(_kw(build, "recs"), ast.Name) and _kw(build, "recs").id == "_ph_recs"
     # the recs are the raw, unstripped Home cache, read through get_or_offline (None = offline)
