@@ -466,12 +466,35 @@ def test_build_improvements_picks_top_2_lowest_scores():
     assert [r["dimension"] for r in result] == ["concentration", "sector_balance"]
 
 
-def test_build_improvements_low_bucket_below_40_mid_at_or_above():
-    scored_asc = [("sector_balance", 39.9), ("diversification", 40.0)]
+def test_build_improvements_line_is_the_decision_line_at_any_score():
+    # HealthOtherDimensionCopy: the action is `decision_lines[key]["text"]`, never score-bucketed copy
+    lines = {"sector_balance": {"text": "SPREAD LINE", "refresh": False},
+             "diversification": {"text": "CORR LINE", "refresh": True}}
     sub_scores = {"sector_balance": {"detail": {}}, "diversification": {"detail": {}}}
-    result = ph._build_improvements(scored_asc, sub_scores)
-    assert result[0]["action"] == ph._IMPROVEMENT["sector_balance"]["low"]
-    assert result[1]["action"] == ph._IMPROVEMENT["diversification"]["mid"]
+    for lo, hi in ((10.0, 90.0), (39.9, 40.0), (90.0, 95.0)):
+        result = ph._build_improvements([("sector_balance", lo), ("diversification", hi)],
+                                        sub_scores, lines)
+        assert [r["action"] for r in result] == ["SPREAD LINE", "CORR LINE"]
+        assert [r["refresh"] for r in result] == [False, True]
+
+
+def test_improvement_copy_table_and_score_bucket_are_gone():
+    assert not hasattr(ph, "_IMPROVEMENT")
+    import inspect
+    assert "< 40" not in inspect.getsource(ph._build_improvements)
+
+
+def test_build_improvements_missing_none_or_non_str_line_reads_offline():
+    from stock_analyzer import health_decisions as hd
+    sub_scores = {k: {"detail": {}} for k in
+                  ("sector_balance", "diversification", "factor_exposure", "signal_integrity")}
+    scored = [("sector_balance", 1.0), ("diversification", 2.0)]
+    for lines in (None, {}, {"sector_balance": None, "diversification": {"text": 5}},
+                  {"sector_balance": {"text": "  "}, "diversification": "x"}, "junk"):
+        r = ph._build_improvements(scored, sub_scores, lines)
+        assert r[0]["action"] == hd.offline_line("sector_balance")["text"]
+        assert r[1]["action"] == hd.offline_line("diversification")["text"]
+        assert not r[0]["refresh"] and not r[1]["refresh"]
 
 
 def test_concentration_improvement_is_the_decision_line_in_any_bucket():
@@ -482,8 +505,20 @@ def test_concentration_improvement_is_the_decision_line_in_any_bucket():
         (r,) = ph._build_improvements([("concentration", score)],
                                       {"concentration": {"detail": detail}})
         assert r["action"] == sector_no_trim.health_line(detail)
-    assert "concentration" not in ph._IMPROVEMENT
-    assert "trim before adding" not in str(ph._IMPROVEMENT)
+        assert r["refresh"] is False
+    # decision_lines without a concentration key leaves it alone
+    (r,) = ph._build_improvements([("concentration", 10.0)], {"concentration": {"detail": detail}},
+                                  {"sector_balance": {"text": "x", "refresh": False}})
+    assert r["action"] == sector_no_trim.health_line(detail)
+
+
+def test_concentration_is_withheld_when_the_decision_lines_say_so():
+    detail = {"sector_raw_pct": 36.0, "sector_raw_name": "Tech", "max_name_wt": 12.0,
+              "worst_name": "AAA"}
+    lines = {"concentration": {"text": "No concentration decision: held.", "refresh": True}}
+    (r,) = ph._build_improvements([("concentration", 10.0)], {"concentration": {"detail": detail}},
+                                  lines)
+    assert r["action"] == "No concentration decision: held." and r["refresh"] is True
 
 
 def test_concentration_score_detail_carries_the_raw_top_real_sector():

@@ -170,6 +170,30 @@ def journal_lines(cc, ticker, sector, port_df) -> dict:
 _UNREADABLE = "No concentration decision here: the sector or single-name weight couldn't be read."
 
 
+def _no_real_sector_line(d, nb) -> str:
+    """HealthUnreadableAllOther: no holding has a real sector (every one is unclassified), which
+    `concentration_band.raw_sector_pcts` reads as {} (checked) and not None (unreadable). The
+    sector cap has nothing to measure, so no sector trim or hold is made; the single-name band
+    still decides. `d["sector_no_real"]` is True and `nb` is a readable name band."""
+    c = SECTOR_CEILING
+    n15, n18 = SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER
+    n = d.get("worst_name")
+    w = float(d.get("max_name_wt"))
+    if nb == _band.TRIM:
+        name = (f"{n} is {w:.1f}% of your book, over the {n18:.0f}% single-name trim "
+                f"trigger: adds to it are held, and 🏠 Act Today states today's trim of "
+                f"it back to {n15:.0f}%.")
+    elif nb == _band.AT_CAP:
+        name = (f"{n} is {w:.1f}% of your book, at or above the {n15:.0f}% single-name "
+                f"cap: adds to it are held, and no trim is made at or below {n18:.0f}%.")
+    else:
+        return (f"No sector or single-name trim or hold: none of your holdings has a sector "
+                f"set yet, so the {c:.0f}% sector cap has nothing to measure, and your largest "
+                f"name ({n}, {w:.1f}%) is under the {n15:.0f}% single-name cap.")
+    return (f"{name} No sector trim or hold: none of your holdings has a sector set yet, and a "
+            f"holding without one is outside the {c:.0f}% sector cap.")
+
+
 def health_line(detail) -> str:
     """The 🏆 Health concentration action line, from `portfolio_health._concentration_score`'s
     `detail`. Plain text (the app escapes it). Order: sector TRIM, name TRIM, sector AT_CAP,
@@ -179,6 +203,8 @@ def health_line(detail) -> str:
         d = detail if isinstance(detail, dict) else {}
         sb = _band.sector_band(d.get("sector_raw_pct"))
         nb = _band.name_band(d.get("max_name_wt"))
+        if sb is None and nb is not None and d.get("sector_no_real") is True:
+            return _no_real_sector_line(d, nb)
         if sb is None or nb is None:
             return _UNREADABLE
         c, t, e = SECTOR_CEILING, SECTOR_TRIM_TRIGGER, SECTOR_ELEVATED

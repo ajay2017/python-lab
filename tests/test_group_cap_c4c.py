@@ -452,8 +452,11 @@ def test_the_cache_is_only_read_through_get_or_offline():
 def test_the_map_cache_is_registered_as_a_home_gate_cache_read_by_ra_and_aa():
     ent = coord_freshness.PORTFOLIO_DEPENDENT_KEYS["_corr_add_blocks_cache"]
     assert ent["producer"] == "home" and ent["tier"] == coord_freshness.TIER_GATE
-    assert ent["why"] == ("the G-25 / G-26 add-pause maps Grow Today checked; 🔗 Risk Analysis and "
-                          "📡 Signals pair lines state today's pause from it")
+    assert ent["why"] == ("the G-25 / G-26 add-pause maps Grow Today checked (and the holdings left "
+                          "out of the correlation read); 🔗 Risk Analysis and 📡 Signals pair lines "
+                          "and 🏆 Health's Diversification line state today's pause from it")
+    assert "ph" not in coord_freshness.SURFACE_KEYS or \
+        "_corr_add_blocks_cache" not in coord_freshness.SURFACE_KEYS["ph"]   # Health publishes nothing
     assert coord_freshness._DIMENSION_LABELS["_corr_add_blocks_cache"] == "correlation add pauses"
     for suffix in ("ra", "aa"):
         assert "_corr_add_blocks_cache" in coord_freshness.SURFACE_KEYS[suffix], suffix

@@ -783,3 +783,90 @@ def test_plan_rows_and_caption_use_percent_of_invested_not_pp():
     assert "the $ and % of invested holdings are the target" in src
     assert "the $/pp are the target" not in src
 
+
+# ── plan_rows: the names Home's 🔎 Rebalance plan renders (HealthOtherDimensionCopy) ───────────
+
+def _legacy_flag():
+    """A flag with no size fields at all (a legacy memoized one)."""
+    return dict(_flag(), trim_target_dollar=None, trim_target_pp=None, sector_value=None,
+                trim_basis=None)
+
+
+def _rows_of(flag, cover):
+    d = scc.decide(flag, cover)
+    return [r["ticker"] for r in trim_allocation(d["candidates"], d["net_target_dollar"],
+                                                 flag.get("trim_target_denom"))["rows"]]
+
+
+def test_plan_rows_sized_stops_at_the_target_so_the_second_candidate_is_not_in_the_plan():
+    f = _flag()                                   # X = 20,000: the first name (20,000) meets it
+    r = scc.plan_rows(f, {})
+    assert r == {"names": ["AAA"], "sized": True, "readable": True,
+                 "members": ["AAA", "BBB", "CCC"]}
+
+
+def test_plan_rows_sized_spans_names_until_the_target_is_met():
+    f = _flag(sector_value=50_000.0)              # X > 20,000 + 10,000: both candidates, with a shortfall
+    r = scc.plan_rows(f, {})
+    assert r["names"] == ["AAA", "BBB"] and r["sized"] is True
+
+
+def test_plan_rows_covered_by_exits_is_no_plan():
+    r = scc.plan_rows(_flag(), _exit("AAA"))
+    assert scc.decide(_flag(), _exit("AAA"))["covered"] is True
+    assert r["names"] == [] and r["readable"] is True
+
+
+def test_plan_rows_netted_target_uses_the_netted_candidates():
+    f = _flag()
+    r = scc.plan_rows(f, _exit("BBB"))            # 10,000 left to trim; BBB is dropped as an exit
+    assert r["names"] == ["AAA"] == _rows_of(f, _exit("BBB")) and r["sized"] is True
+
+
+def test_plan_rows_legacy_flag_with_no_target_is_the_unsized_display_top():
+    f = _legacy_flag()
+    r = scc.plan_rows(f, {})
+    assert r["names"] == ["AAA", "BBB"] and r["sized"] is False and r["readable"] is True
+    many = dict(f, trim_candidates=[{"ticker": t, "score": 40.0, "market_value": 1.0}
+                                    for t in ("A1", "B1", "C1", "D1", "E1")])
+    from stock_analyzer.constants import DIVERSIFY_DISPLAY_TOP
+    assert scc.plan_rows(many, {})["names"] == ["A1", "B1", "C1"][:DIVERSIFY_DISPLAY_TOP]
+
+
+def test_plan_rows_legacy_flag_exited_member_is_not_netted_and_is_a_plain_candidate_still():
+    f = _legacy_flag()
+    r = scc.plan_rows(f, _exit("AAA"))            # not netted: the card's candidates are unchanged
+    assert r["names"] == ["AAA", "BBB"] and r["sized"] is False
+
+
+@pytest.mark.parametrize("sector_value", [20_000.0, 33_000.0, 40_000.0, 50_000.0, 70_000.0])
+@pytest.mark.parametrize("cover", [{}, _exit("AAA"), _exit("BBB"), _sell("AAA", 3), _sell("BBB")])
+def test_plan_rows_names_equal_the_trim_allocation_rows_home_renders(sector_value, cover):
+    f = _flag(sector_value=sector_value)
+    d = scc.decide(f, cover)
+    r = scc.plan_rows(f, cover)
+    if d["covered"] or not d["candidates"]:
+        assert r["names"] == []
+    elif d["net_target_dollar"] and _rows_of(f, cover):
+        assert r["names"] == _rows_of(f, cover) and r["sized"] is True
+
+
+@pytest.mark.parametrize("flag", [None, 5, "x", [], {}, {"trim_candidates": "x"},
+                                  {"trim_candidates": [1, 2]}, {"trim_candidates": None}])
+def test_plan_rows_unreadable_flag_is_not_readable_and_names_nothing(flag):
+    assert scc.plan_rows(flag, {}) == {"names": [], "sized": False, "readable": False,
+                                       "members": None}
+
+
+@pytest.mark.parametrize("cover", [None, 5, "x", []])
+def test_plan_rows_without_a_cover_dict_is_not_readable(cover):
+    assert scc.plan_rows(_flag(), cover)["readable"] is False
+
+
+def test_plan_rows_never_raises_on_junk_fields():
+    f = dict(_flag(), trim_target_dollar="x", trim_target_denom=object(), sector_value=object())
+    r = scc.plan_rows(f, {})
+    assert set(r) == {"names", "sized", "readable", "members"}
+    bad = dict(_flag(), trim_candidates=[{"ticker": None, "market_value": "x"},
+                                         {"ticker": "ok", "market_value": float("nan")}])
+    assert scc.plan_rows(bad, {})["readable"] in (True, False)

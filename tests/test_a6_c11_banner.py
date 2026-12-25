@@ -41,8 +41,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 _APP = _ROOT / "app.py"
 ET = ZoneInfo("America/New_York")
 
-DECISION = ("judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw")
-FIGURE = ("pi", "ph", "macro", "tr", "acct", "ec")
+DECISION = ("judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph")   # ph: HealthOtherDimensionCopy
+FIGURE = ("pi", "macro", "tr", "acct", "ec")
 _SURFACES_ALL = [s for s in cf.SURFACE_KEYS if s != "dock"] + ["", "brand_new_page"]
 _UNKNOWN = ("", "brand_new_page")
 
@@ -472,25 +472,34 @@ def test_09_no_figure_line_states_a_decision(surface):
 
 
 # ═══ 10 the caption tier on a figure page ════════════════════════════════════════════════════════════════
-def test_10_ph_states_a_stale_cache_as_a_caption_with_no_button():
-    stamps = dict(_FRESH, **{"_port_risk_cache": EPOCH - 1})
-    r = _b(surface="ph", book=CUR, stamps=stamps)
-    _one(r, "caption", ("Portfolio risk and beta below still describes the book from before your last trade. "
+def test_10_pi_states_a_stale_cache_as_a_caption_with_no_button():
+    stamps = dict(_FRESH, **{"_corr_df_cache": EPOCH - 1})
+    r = _b(surface="pi", book=CUR, stamps=stamps)
+    _one(r, "caption", ("Correlation below still describes the book from before your last trade. "
                         "Open 🏠 Home to re-check."), button=None, tone="caption")
 
 
-def test_10_ph_with_the_full_stale_set_is_all_caption_tier_no_button():
-    r = _b(surface="ph", book=CUR, stamps=dict(_STALE))
+def test_10_pi_with_the_full_stale_set_is_all_caption_tier_no_button():
+    r = _b(surface="pi", book=CUR, stamps=dict(_STALE))
     assert r["state"] == "caption" and r["button"] is None
     assert [ln["tone"] for ln in r["lines"]] == ["caption"]
 
 
 def test_10_the_caption_text_is_decide_stale_banner_with_its_tone():
-    nf = cf.not_fresh_keys(dict(_STALE), EPOCH, cf.keys_for_surface("ph"))
+    nf = cf.not_fresh_keys(dict(_STALE), EPOCH, cf.keys_for_surface("pi"))
     sev, msg = cf.decide_stale_banner(nf)
-    r = _b(surface="ph", book=CUR, stamps=dict(_STALE))
+    r = _b(surface="pi", book=CUR, stamps=dict(_STALE))
     assert r["lines"][0]["text"] == (("⚠️ " if sev == "warn" else "") + msg)
     assert r["lines"][0]["tone"] == ("warning" if sev == "warn" else "caption")
+
+
+def test_10_ph_is_a_decision_surface_so_a_stale_home_cache_states_no_decision_with_a_button():
+    # HealthOtherDimensionCopy (owner 2026-12-25): 🏆 Health states the app's decisions, so a Home
+    # cache behind the book is a "No decision below" line with the Refresh button, not a caption.
+    assert "ph" in sw.DECISION_SURFACES and "ph" not in sw._FIGURE_SURFACES
+    r = _b(surface="ph", book=CUR, stamps=dict(_FRESH, **{"_port_risk_cache": EPOCH - 1}))
+    assert r["state"] == "changed" and r["button"] == "draw"
+    assert "No decision below" in r["lines"][0]["text"]
 
 
 # ═══ 11 line B drops the Home keys under line A ══════════════════════════════════════════════════════════
@@ -678,7 +687,7 @@ def test_16_n7_exception_text_on_every_decision_surface(surface):
 _FIG_EXC_TEXT = f"⚠️ The holdings below couldn't be checked against your last change. {T}"
 
 
-@pytest.mark.parametrize("surface", ["pi", "ph"])      # the figure surfaces that read registry keys
+@pytest.mark.parametrize("surface", ["pi"])      # the figure surface that reads registry keys
 def test_16_review_n1_exception_text_on_a_figure_surface_states_no_home_decision(surface):
     r = _b(surface=surface, book=CUR, stamps=_BoomMap())
     _shape(r)

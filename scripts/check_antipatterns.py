@@ -256,6 +256,9 @@ _DISCLAIMER_PHRASES = (
     # VerifyWithBrokerLines (2026-12-25): the hand-off to the owner's broker that stands in for
     # a decision ("verify against your broker before acting"). State what is in force instead.
     "verify against your broker", "verify on your broker", "check your broker",
+    # HealthOtherDimensionCopy (2026-12-25): "review the exit advisor for trim candidates" sent the
+    # owner to a screen instead of stating the app's call. State the decision instead.
+    "the exit advisor for",
 )
 _DISCLAIMER_WINDOW = 50   # characters of the literal kept on each side of a match, for the key
 

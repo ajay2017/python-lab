@@ -55,7 +55,7 @@ import math
 import numbers
 
 from stock_analyzer import act_sell_cover, act_sell_mention, sector_trim_size
-from stock_analyzer.constants import SECTOR_ELEVATED
+from stock_analyzer.constants import DIVERSIFY_DISPLAY_TOP, SECTOR_ELEVATED
 
 # The only `trim_basis` values risk_advisor writes: the equity basis (the sale also
 # leaves the denominator) and the dormant net-capital basis (it does not).
@@ -304,3 +304,60 @@ def risk_analysis_line(rec, cover) -> dict:
     if line:
         return {"state": "line", "text": line}
     return {"state": "none", "text": None}
+
+
+def plan_rows(flag, cover) -> dict:
+    """The names 🏠 Home's 🔎 Rebalance plan renders as the sector trim (HealthOtherDimensionCopy),
+    by the same rule the card uses (`decide` first, then the plan block in app.py):
+
+      covered (today's full exits already bring the sector to `SECTOR_ELEVATED` kept as cash)
+                      -> no trim block, names []
+      a net target in dollars and an allocation with rows
+                      -> the tickers of `portfolio.trim_allocation(candidates, net_target_dollar,
+                         trim_target_denom)` (greedy, lowest score first, stops at the target),
+                         `sized` True
+      otherwise (no target, e.g. a legacy flag, or an allocation with no row)
+                      -> the first `DIVERSIFY_DISPLAY_TOP` candidates, `sized` False
+      no candidates   -> names []
+
+    Returns {"names": [TICKER, ...], "sized": bool, "readable": bool, "members": [TICKER, ...] | None}.
+    `readable` False = the flag or cover can't be read (not dicts, `trim_candidates` not a list of
+    dicts, or any error): names [], so the caller states "no decision" instead of silence.
+    `members` = every holding of the sector (`sector_members`, else the legacy fallback),
+    upper-cased, for a caller that must name only the holdings the plan could concern; None when
+    the flag carries no readable member list. Pure; never raises."""
+    out = {"names": [], "sized": False, "readable": False, "members": None}
+    try:
+        if not isinstance(flag, dict) or not isinstance(cover, dict):
+            return out
+        raw = flag.get("trim_candidates")
+        if not isinstance(raw, list) or any(not isinstance(c, dict) for c in raw):
+            if isinstance(flag.get("sector_members"), list):      # still names the sector's holdings
+                out["members"] = [m["ticker"] for m in _members(flag)]
+            return out
+        d = decide(flag, cover)
+        out["members"] = [m["ticker"] for m in _members(flag)]
+        out["readable"] = True
+        if d["covered"]:
+            return out
+        cands = [c for c in (d["candidates"] or []) if isinstance(c, dict)]
+        if not cands:
+            return out
+        rows: list = []
+        if d["net_target_dollar"]:
+            from stock_analyzer.portfolio import trim_allocation     # lazy: portfolio is heavy
+            alloc = trim_allocation(cands, d["net_target_dollar"], flag.get("trim_target_denom"))
+            got = alloc.get("rows")
+            rows = got if isinstance(got, list) else []
+        picked = ([r.get("ticker") for r in rows] if rows
+                  else [c.get("ticker") for c in cands[:DIVERSIFY_DISPLAY_TOP]])
+        names: list = []
+        for t in picked:
+            n = _norm(t)
+            if n and n not in names:
+                names.append(n)
+        out["names"] = names
+        out["sized"] = bool(rows)
+        return out
+    except Exception:
+        return {"names": [], "sized": False, "readable": False, "members": None}

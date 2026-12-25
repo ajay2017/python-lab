@@ -228,8 +228,9 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     # is today and its epoch current. None = Home's read failed or a trade cleared it (never {}).
     "_corr_add_blocks_cache": {
         "producer": "home", "tier": TIER_GATE,
-        "why": "the G-25 / G-26 add-pause maps Grow Today checked; 🔗 Risk Analysis and "
-               "📡 Signals pair lines state today's pause from it",
+        "why": "the G-25 / G-26 add-pause maps Grow Today checked (and the holdings left out of "
+               "the correlation read); 🔗 Risk Analysis and 📡 Signals pair lines and "
+               "🏆 Health's Diversification line state today's pause from it",
     },
     # Added with the dock's other-page Notices line (C1b): what 🏠 Home's last
     # finished build said about Act Today and the Needs-a-look line, read by the

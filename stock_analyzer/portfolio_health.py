@@ -130,6 +130,9 @@ def _concentration_score(port_df: pd.DataFrame) -> dict:
     # number the advisor and G-16 read. The score above keeps its rounded input (an L row).
     _raw = concentration_band.raw_sector_pcts(port_df)
     _raw_name, _raw_pct = (max(_raw.items(), key=lambda x: x[1]) if _raw else (None, None))
+    # HealthUnreadableAllOther: {} = checked, no holding has a real sector (all unclassified);
+    # None = couldn't be read. Both leave `sector_raw_pct` None, so the flag keeps them apart.
+    _no_real = isinstance(_raw, dict) and not _raw
 
     return {
         "score": score,
@@ -137,6 +140,7 @@ def _concentration_score(port_df: pd.DataFrame) -> dict:
             "sector_raw_pct": _raw_pct,
             "sector_raw_name": _raw_name,
             "sector_raw_text": concentration_band.pct_text(_raw_pct),
+            "sector_no_real": _no_real,
             "max_name_wt": round(max_name_wt, 1),
             "worst_name": worst_name,
             "max_sector_wt": round(max_sector_wt, 1),
@@ -279,6 +283,47 @@ def _factor_exposure_score(
     }
 
 
+def _buy_mask(port_df: pd.DataFrame):
+    """The ONE `Score >= COMPOSITE_BUY` comparison: a boolean Series (NaN compares False).
+    `_signal_integrity_score` weighs the book with it and `below_buy_lists` names the names
+    from it, so the score and the decision line can never read a different side of the line."""
+    return port_df["Score"] >= COMPOSITE_BUY
+
+
+def below_buy_lists(port_df) -> tuple[list[str], list[str]] | None:
+    """(below, unscored): the tickers scored under `COMPOSITE_BUY`, lowest score first (ties by
+    ticker), and the tickers with no score (NaN / missing), each upper-cased and de-duplicated.
+    None when the frame can't be read (no frame, no `Ticker` / `Score` column, or an error), which
+    a caller must word as "couldn't be read", never as "none below". Never raises."""
+    try:
+        if port_df is None or port_df.empty:
+            return None
+        if "Score" not in port_df.columns or "Ticker" not in port_df.columns:
+            return None
+        buy = _buy_mask(port_df)
+        scored = port_df["Score"].notna()
+        below_rows = port_df[scored & ~buy]
+        unscored_rows = port_df[~scored]
+        pairs = sorted(
+            ((float(sc), str(t).strip().upper())
+             for t, sc in zip(below_rows["Ticker"].tolist(), below_rows["Score"].tolist())
+             if t is not None and str(t).strip()),
+            key=lambda x: (x[0], x[1]),
+        )
+        below: list[str] = []
+        for _, t in pairs:
+            if t not in below:
+                below.append(t)
+        unscored: list[str] = []
+        for t in sorted(str(x).strip().upper() for x in unscored_rows["Ticker"].tolist()
+                        if x is not None and str(x).strip()):
+            if t not in unscored and t not in below:
+                unscored.append(t)
+        return below, unscored
+    except Exception:
+        return None
+
+
 def _signal_integrity_score(port_df: pd.DataFrame) -> dict:
     if port_df.empty or "Score" not in port_df.columns:
         return {"score": None, "detail": {}}
@@ -288,7 +333,7 @@ def _signal_integrity_score(port_df: pd.DataFrame) -> dict:
     if total_wt <= 0:
         return {"score": None, "detail": {}}
 
-    buy_wt = float(port_df.loc[port_df["Score"] >= COMPOSITE_BUY, wt_col].sum())
+    buy_wt = float(port_df.loc[_buy_mask(port_df), wt_col].sum())
     pct_buy = buy_wt / total_wt * 100
 
     valid = port_df.dropna(subset=["Score"])
@@ -298,6 +343,7 @@ def _signal_integrity_score(port_df: pd.DataFrame) -> dict:
         else None
     )
     n_below_hold = int((port_df["Score"] < COMPOSITE_HOLD).sum())
+    _lists = below_buy_lists(port_df)
 
     return {
         "score": round(pct_buy, 1),
@@ -307,59 +353,18 @@ def _signal_integrity_score(port_df: pd.DataFrame) -> dict:
             "n_below_hold": n_below_hold,
             "buy_threshold": COMPOSITE_BUY,
             "hold_floor": COMPOSITE_HOLD,
+            # HealthOtherDimensionCopy: the names under the Buy line / with no score (None = the
+            # lists couldn't be read); the 🏆 Health decision line names them.
+            "below_buy": _lists[0] if _lists is not None else None,
+            "unscored": _lists[1] if _lists is not None else None,
         },
     }
 
 
-# ── Improvement action copy ───────────────────────────────────────────────────
-
-# The concentration action line is the app's decision, worded by `sector_no_trim.health_line`
-# (RiskAdvisorElevatedVsRoom); it has no low / mid copy here.
-_IMPROVEMENT: dict[str, dict[str, str]] = {
-    "sector_balance": {
-        "low": (
-            "The portfolio spans too few sectors. Prioritise names from "
-            "underrepresented sectors on your next Grow Today entry."
-        ),
-        "mid": (
-            "Sector spread could be wider. When selecting from Grow Today candidates, "
-            "favour names in sectors currently below 15 % weight."
-        ),
-    },
-    "diversification": {
-        "low": (
-            "Correlations between holdings are high — many positions move together. "
-            "Review the High-Correlation Pairs on Risk Analysis and consider names "
-            "with lower pairwise correlation."
-        ),
-        "mid": (
-            "Average correlation is moderate. Before adding the next position, "
-            "check its correlation to your existing book on Risk Analysis."
-        ),
-    },
-    "factor_exposure": {
-        "low": (
-            "The portfolio is fragile: high beta amplifies drawdowns in a routine "
-            "pullback. Reduce high-beta exposure before the next entry, or review "
-            "the exit advisor for trim candidates."
-        ),
-        "mid": (
-            "Beta is elevated. Avoid adding high-beta names until the book "
-            "settles — check the Market-Risk Posture dial on Risk Analysis."
-        ),
-    },
-    "signal_integrity": {
-        "low": (
-            "Most book weight is below the Buy composite threshold — the engine no "
-            "longer endorses many holdings as fresh entries. Review the exit advisor "
-            "for active deterioration signals."
-        ),
-        "mid": (
-            "A meaningful portion of the book is below the Buy threshold. Check the "
-            "exit advisor for Watch or Trim candidates."
-        ),
-    },
-}
+# ── Improvement lines ─────────────────────────────────────────────────────────
+# Every improvement line is the app's DECISION on that dimension, worded in `health_decisions`
+# (HealthOtherDimensionCopy, owner 2026-12-25). There is no advice copy here: a dimension with no
+# decision line reads `health_decisions.offline_line`.
 
 _DIMENSION_LABELS: dict[str, str] = {
     "concentration":   "Concentration",
@@ -454,31 +459,57 @@ def _build_specific(key: str, detail: dict) -> str | None:
     if key == "signal_integrity":
         pct     = detail.get("pct_buy_weight")
         n_below = detail.get("n_below_hold", 0)
+        buy_t   = detail.get("buy_threshold", COMPOSITE_BUY)
+        hold_t  = detail.get("hold_floor", COMPOSITE_HOLD)
         parts = []
         if pct is not None:
-            parts.append(f"<strong>{pct:.0f}%</strong> of book weight in Buy zone (≥65)")
+            parts.append(f"<strong>{pct:.0f}%</strong> of book weight in Buy zone (≥{buy_t:g})")
         if n_below > 0:
-            parts.append(f"<strong>{n_below}</strong> position(s) below Hold floor (&lt;44)")
+            parts.append(f"<strong>{n_below}</strong> position(s) below Hold floor (&lt;{hold_t:g})")
         return " &nbsp;·&nbsp; ".join(parts) or None
     return None
 
 
-def _build_improvements(scored: list[tuple[str, float]], sub_scores: dict) -> list[dict]:
+def _line_of(decision_lines, key) -> dict | None:
+    """`decision_lines[key]` as {"text", "refresh"} when it is a dict with a non-blank str text,
+    else None (a missing / None / non-str line reads as the offline line)."""
+    if not isinstance(decision_lines, dict):
+        return None
+    ln = decision_lines.get(key)
+    if isinstance(ln, dict) and isinstance(ln.get("text"), str) and ln["text"].strip():
+        return {"text": ln["text"], "refresh": ln.get("refresh") is True}
+    return None
+
+
+def _build_improvements(scored: list[tuple[str, float]], sub_scores: dict,
+                        decision_lines=None) -> list[dict]:
+    """The top two lowest-scoring dimensions, each with the app's decision line for it.
+
+    `decision_lines` is `health_decisions.build(...)`'s result ({dimension: {"text", "refresh"}});
+    a dimension with no usable line reads `health_decisions.offline_line(key)`. Concentration
+    is the F-383 line (`sector_no_trim.health_line`) unless `decision_lines["concentration"]`
+    withholds it (a changed / unread book). The line never depends on the score, only the order
+    and the count do."""
+    from stock_analyzer import health_decisions      # lazy: it imports this module
     actions = []
     for key, score in scored[:2]:
-        bucket = "low" if score < 40 else "mid"
-        if key == "concentration":
-            # The app's decision, in any bucket (RiskAdvisorElevatedVsRoom).
+        given = _line_of(decision_lines, key)
+        if key == "concentration" and given is None:
+            # The app's decision, in any score band (RiskAdvisorElevatedVsRoom).
             _det = sub_scores[key].get("detail")
-            text = sector_no_trim.health_line(_det if isinstance(_det, dict) else {})
+            line = {"text": sector_no_trim.health_line(_det if isinstance(_det, dict) else {}),
+                    "refresh": False}
+        elif given is not None:
+            line = given
         else:
-            text = _IMPROVEMENT.get(key, {}).get(bucket, "")
-        if text:
+            line = health_decisions.offline_line(key)
+        if line.get("text"):
             actions.append({
                 "dimension": key,
                 "label": _DIMENSION_LABELS.get(key, key),
                 "score": score,
-                "action": text,
+                "action": line["text"],
+                "refresh": line.get("refresh") is True,
                 "specific": _build_specific(key, sub_scores[key].get("detail") or {}),
             })
     return actions
@@ -505,6 +536,7 @@ def compute_health_score(
     port_risk: dict | None,
     corr_coverage=None,
     corr_unchecked=None,
+    decision_lines=None,
 ) -> dict:
     """
     Compute five sub-scores + overall portfolio construction grade.
@@ -514,12 +546,18 @@ def compute_health_score(
     diversification sub-score is withheld unless that sample is trusted
     (audit A-M2) -- omitting `corr_coverage` therefore withholds it.
 
+    `decision_lines` is `health_decisions.build(...)`'s {dimension: {"text", "refresh"}}: each
+    improvement's action is the app's decision for that dimension (None reads every non-
+    concentration dimension as "couldn't run"). It never changes a score or the grade.
+
     Returns:
         overall        float | None   — average of available sub-scores (0–100)
         grade          str            — "A" … "F" or "?"
         grade_label    str            — human verdict
         sub_scores     dict           — keyed by dimension name
-        improvements   list[dict]     — top 1–2 priority actions
+        improvements   list[dict]     — the app's decision on the 1–2 lowest-scoring dimensions
+                                         ({"dimension", "label", "score", "action", "refresh",
+                                           "specific"})
         n_available    int            — how many sub-scores had data
     """
     port_beta = (port_risk or {}).get("beta")
@@ -539,7 +577,7 @@ def compute_health_score(
     grade, label = _grade(overall) if overall is not None else ("?", "Insufficient data")
 
     scored_asc = sorted(available, key=lambda x: x[1])
-    improvements = _build_improvements(scored_asc, sub_scores)
+    improvements = _build_improvements(scored_asc, sub_scores, decision_lines)
 
     return {
         "overall": overall,

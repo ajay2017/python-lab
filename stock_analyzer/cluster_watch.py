@@ -291,28 +291,51 @@ _NOT_PAUSED = "not paused by correlation today"
 _HELD_UNREAD = "held until the correlation check can run"
 
 
-def add_blocks_cache_entry(cluster_map, pair_map, *, day, epoch) -> dict:
+_NO_COVERAGE_ARG = object()
+
+
+def add_blocks_cache_entry(cluster_map, pair_map, *, day, epoch,
+                           corr_coverage=_NO_COVERAGE_ARG) -> dict:
     """The `_corr_add_blocks_cache` value: the G-25 (cluster) and G-26 (pair) add-pause maps Grow
     Today checked, with the ET day and portfolio epoch they describe. Each map keeps its own
     three-state meaning (None = couldn't check, {} = checked and clean, populated = firing).
-    Never raises."""
+
+    `corr_coverage` (HealthOtherDimensionCopy: pass the SAME coverage Home gives Grow Today): when
+    given, the entry also carries `left_out`, the RAW list of holdings the correlation read left
+    out (`corr_window.raw_left_out`, no count filter), because Grow Today holds an add on such a
+    name even when neither map names it. A coverage that is not a dict reads as [] (Grow Today
+    itself then holds nothing for it). When not given the key is absent: an unknown, which a
+    consumer reads as "the check didn't complete". Never raises."""
     try:
         d = _today_date(day).isoformat()
     except Exception:
         d = None
-    return {"day": d, "epoch": epoch, "cluster": cluster_map, "pair": pair_map}
+    entry = {"day": d, "epoch": epoch, "cluster": cluster_map, "pair": pair_map}
+    if corr_coverage is not _NO_COVERAGE_ARG:
+        try:
+            from stock_analyzer import corr_window       # lazy: keeps this module light
+            entry["left_out"] = [dict(x) for x in corr_window.raw_left_out(corr_coverage)]
+        except Exception:
+            entry["left_out"] = None
+    return entry
 
 
 def add_blocks_from_cache(cache, today, epoch) -> dict:
     """The maps in `_corr_add_blocks_cache`, only when the entry describes `today` (ET) and the
-    current portfolio epoch: {"state": "ok", "cluster": map|None, "pair": map|None}. Anything else
+    current portfolio epoch: {"state": "ok", "cluster": map|None, "pair": map|None}, plus
+    "left_out": [{"ticker", ...}] only when the entry carries a list of them (same day / epoch
+    check as the maps; an entry without the field, or with a non-list, has no "left_out" key,
+    which `health_decisions` reads as unknown and never as "none left out"). Anything else
     reads as {"state": "unread", "reason": <Home's not-loaded reason>}, so a consumer states that no
     add decision is made rather than decide from a stale or absent read. Never raises."""
     try:
         if (isinstance(cache, dict) and epoch is not None and cache.get("epoch") == epoch
                 and cache.get("day") == _today_date(today).isoformat()
                 and "cluster" in cache and "pair" in cache):
-            return {"state": "ok", "cluster": cache["cluster"], "pair": cache["pair"]}
+            out = {"state": "ok", "cluster": cache["cluster"], "pair": cache["pair"]}
+            if isinstance(cache.get("left_out"), list):
+                out["left_out"] = cache["left_out"]
+            return out
     except Exception:
         pass
     from stock_analyzer import budget_view            # lazy: budget_view imports a wide set
