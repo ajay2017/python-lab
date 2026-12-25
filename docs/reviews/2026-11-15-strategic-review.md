@@ -1,5 +1,7 @@
 # DRISHTA — Strategic review: from investment intelligence to financial independence
 
+**Status 2026-12-25:** §7 item 7 added, the golden-rule posture read (owner, after a read-only analysis of the "decides, not informs" rule). Still deferred: nothing here is approved for build.
+
 **Status 2026-11-15: DEFERRED by the owner. No changes now; revisit ~2027-02-15.** Owner's words: "keep it documented and we can come back after a few months to make these changes… I believe the App has the capability and provides the investor data as expected." Nothing in this document is approved for build. When it is picked up: re-measure first (§7), then the owner picks the order, then each item goes through `planner` → `implementer` → `reviewer` as CLAUDE.md requires.
 
 - **Date:** 2026-11-15, HEAD `d583b1b`.
@@ -201,6 +203,13 @@ Before choosing an order, read these against the figures in §3:
 4. **Returns:** monthly account return vs SPY for November to January (📄 Reports), and the total since 2026-06-25 vs the Benchmark Mirror.
 5. **App vs owner:** app-aligned vs self-initiated alpha (🎯 My Edge → Self Track Record).
 6. **Costs and capital:** margin interest paid since September, and whether any deposits were made.
+7. **Posture read (added 2026-12-25, owner):** decide whether the golden rule, "the app decides, it does not inform" (CLAUDE.md Operating posture; `docs/requirements.md` §2A), stays as written, is narrowed on named screens, or leads to changes in specific gates. The owner decides. The read uses only verdicts already fixed in advance and sets no new cut-offs.
+   - **Buy calls vs SPY:** the Enter Now base rate (the HEADLINE block of `scripts/enter_now_regime_readout.py`; record it, since the 2026-12-15 headline was lost from the terminal) and the trend hold's go-live check (`enter_now_readout.go_live_check`). Starting figure: the 2026-12-15 rule A pass cell, 84 episodes, 44.0% beat SPY at 30 sessions, median −1.36 pp (`docs/plans/entry-regime-check.md` Status).
+   - **Overrides:** 🎯 My Edge → Self vs Engine "Bought while held" (F-344; floor `BEHAVIORAL_MIN_SAMPLE_N` 8), compared with the trend hold's held calls (`enter_now_readout.ledger_held_calls`), not with app picks, which the hold leaves almost none of. Read it as of the G-40 ship date (2026-12-23, `c8eb5a79`) or split by `gate_held_buys.TREND_HOLD_GATES`, as the OverrideStarterSize row in `docs/bug-register.md` says.
+   - **What the holds cost:** the gate ledger per gate (🛑 The Road Not Taken; floors `GATE_LEDGER_MIN_CALLS` 8, `GATE_LEDGER_HORIZON_TRADING_DAYS` 30).
+   - **Read together with items already on this agenda:** item 5; the beta-adjusted protective-call record (`docs/queue.md`, SummaryTrackRecordHedge OQ1); the Q6 size-multiplier revisit (`docs/reviews/2026-12-20-awareness-only-sweep.md`, owner answers 2026-12-21).
+   - **Start from** the 2026-11-29 posture review's "asymmetric evidence bars" (`docs/reviews/2026-11-29-decision-posture-review.md` §3): the app issues buys with no measured base rate, while tightening rules must prove themselves.
+   - **Guard:** a "narrow" outcome is a ruling per screen with its evidence, never an exemption for a class of phrase. It does not reopen the 2026-12-20 Q13 blanket rule or SummaryTrackRecordHedge. A record that should change a call changes the rule itself, through a planner.
 
 If leverage stayed under the reference, holds lengthened and the account kept pace with SPY, §4.1 and §4.2 may matter less than this review assumed. Say so rather than build them anyway.
 
