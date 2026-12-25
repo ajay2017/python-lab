@@ -7841,10 +7841,7 @@ if page == "🏠 Home":
     # near _act_view's computation further down), so they never disagree on how
     # to describe "not checked". The full-book outage st.stop() below has its
     # own in-page wording (it points at the dock's Retry, not Refresh Signals).
-    _OFFLINE_ACT_MSG = (
-        "⚠️ Today's Brief couldn't be built this run — Act Today was NOT "
-        "checked. Refresh Signals to retry."
-    )
+    _OFFLINE_ACT_MSG = "⚠️ " + stale_withhold.HOME_OFFLINE_TEXT
 
     # ── Notices summary (Home redesign P1) — the placeholder it writes
     # (`_notices_summary_ph`, at the top of the dock's Notices tab) is declared
@@ -18429,14 +18426,24 @@ elif page == "🧑‍⚖️ The Judge":
         try:
             _jr = synthesize(_jo_today, track_record=_jg_track_record_map)
 
+            # A6 C11b: the overall line is built from the opinion list Home published, so after a
+            # trade (or a list from before it) it is withheld whole, never "no contradictions".
+            _jr_ov = stale_withhold.judge_overall(
+                _jr["overall_line"],
+                _current_book_state(_get_or_offline(st.session_state, "_home_synth_cache")),
+                coord_freshness.classify(
+                    st.session_state.get("_coord_stamps"), _coord_epoch(), "_judgment_opinions_today"),
+            )
             _posture_bg = "#f59e0b1a" if (
-                any(r["veto"] for r in _jr["tickers"].values()) or _jr["portfolio"]["veto"]
+                not _jr_ov["withheld"]
+                and (any(r["veto"] for r in _jr["tickers"].values()) or _jr["portfolio"]["veto"])
             ) else "#1e293b33"
             _posture_border = "#f59e0b" if _posture_bg == "#f59e0b1a" else "#94a3b8"
             st.markdown(
-                f"<div style='background:{_posture_bg};border-left:3px solid {_posture_border};"
+                f"<div style='background:{_safe_html(_posture_bg)};"
+                f"border-left:3px solid {_safe_html(_posture_border)};"
                 f"border-radius:8px;padding:10px 14px;margin:10px 0 16px'>"
-                f"<span style='font-weight:700;font-size:0.95em'>{_jr['overall_line']}</span>"
+                f"<span style='font-weight:700;font-size:0.95em'>{_safe_html(_jr_ov['text'])}</span>"
                 f"</div>",
                 unsafe_allow_html=True,
             )
@@ -18450,8 +18457,7 @@ elif page == "🧑‍⚖️ The Judge":
             st.error(
                 "⚠️ Couldn't synthesize today's opinions into a coherence "
                 "read — display issue only, no recommendation on any other "
-                "page is affected. Revisit 🏠 Home to rebuild this session's "
-                "opinion set."
+                "page is affected. " + stale_withhold.tail(None)
             )
 
     # Page order (2026-08-03 live-review reorder — action-first, reasoning-
@@ -19206,13 +19212,9 @@ elif page == "🧾 Summary":
         # "Nothing to act on" — _sm_act_bucket stays None so Zone 4's own
         # fallback below correctly shows "No decision" rather than a
         # fabricated all-clear.
-        if _sm_brief_offline:
-            st.warning(
-                "⚠️ Today's Brief couldn't be built this run — Act Today was NOT "
-                "checked. Refresh Signals to retry."
-            )
-        else:
-            st.warning(_sm_act["line"] or stale_withhold.text("offline"))
+        # A6 C11b: one sentence for every path (the old literal named Home's Refresh Signals button
+        # on a page that doesn't draw it).
+        st.warning(_sm_act["line"] or stale_withhold.text("offline"))
     else:
         if _sm_act["mode"] == "normal":
             from stock_analyzer.constants import STOP_RECOVERY_MARGIN_PCT as _SM_STOP_REC_MARGIN
@@ -23274,20 +23276,31 @@ elif page == "🔗 Risk Analysis":
                 _border_clr  = _sty["color"]
                 _expand      = False
 
+                # A6 C8b / C11b: the sector Hard Cap card's trim size is Home's pre-trade cache, so off
+                # a read CURRENT book it is withheld whole (`stale_withhold.risk_sector_card`, over the
+                # page's one Act Today read): the title, The Problem and Root Cause carry the same
+                # pre-trade facts as the size, so they give way too (a grey title, then the decision's
+                # absence in the right column).
+                if _rtype == "sector_concentration":
+                    _ra_sec = stale_withhold.risk_sector_card(_ra_read, _rec.get("sector"))
+
                 with st.expander(
-                    f"{_icon} **{_pri}** · {_rec['title']}",
+                    (f"⚪ {stale_withhold.risk_sector_title(_rec.get('sector'))}"
+                     if _ra_sec is not None and _ra_sec["withheld"]
+                     else f"{_icon} **{_pri}** · {_rec['title']}"),
                     expanded=_expand,
                 ):
                     # Problem banner
-                    st.markdown(
-                        f"<div style='padding:10px 14px;background:#1a1a1a;border-radius:6px;"
-                        f"border-left:4px solid {_border_clr};margin-bottom:14px'>"
-                        f"<span style='font-size:0.72em;color:#888;font-weight:700;"
-                        f"letter-spacing:0.09em;text-transform:uppercase'>The Problem</span><br>"
-                        f"<span style='color:#eee'>{_md_bold(_rec['problem'])}</span>"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
+                    if _ra_sec is None or not _ra_sec["withheld"]:
+                        st.markdown(
+                            f"<div style='padding:10px 14px;background:#1a1a1a;border-radius:6px;"
+                            f"border-left:4px solid {_border_clr};margin-bottom:14px'>"
+                            f"<span style='font-size:0.72em;color:#888;font-weight:700;"
+                            f"letter-spacing:0.09em;text-transform:uppercase'>The Problem</span><br>"
+                            f"<span style='color:#eee'>{_md_bold(_rec['problem'])}</span>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
 
                     # A4 C3a-i: the single-name card states today's decision in the right column
                     # (`single_name_decision`, over the page's one Act Today read above), so there
@@ -23305,11 +23318,8 @@ elif page == "🔗 Risk Analysis":
                     # are not in the trim order), as Home's card does. Text decided in
                     # concentration_recs.build; plain text, st.caption is not an HTML sink.
                     if _rtype == "sector_concentration":
-                        # A6 C8b: the card's own trim size is Home's pre-trade cache, so off a
-                        # read CURRENT book it is withheld whole (`stale_withhold.risk_sector_card`,
-                        # over the page's one Act Today read): the lines below and the right
-                        # column's size give way to "No <sector> trim decision: ...".
-                        _ra_sec = stale_withhold.risk_sector_card(_ra_read, _rec.get("sector"))
+                        # A6 C8b: `_ra_sec` (read above the expander): the lines below and the right
+                        # column's size give way to "No <sector> trim decision: ..." when withheld.
                         if not _ra_sec["withheld"]:
                             # B1 C6 (RaSectorCapCoverParity): what today's Act Today call already
                             # sells of this sector, the line Home's card shows for the same
@@ -23344,39 +23354,42 @@ elif page == "🔗 Risk Analysis":
 
                     # Left — root cause + offending tickers
                     with _left:
-                        # A4 C2 review note 4: no bare heading on a card with nothing under it
-                        # (the tail-risk card has no root-cause text and no root tickers).
-                        if (_rtype == "beta" or _rec.get("root_cause")
-                                or _rec.get("root_tickers")):
-                            st.markdown("**Root Cause**")
-                        if _rtype == "beta":
-                            # A4 C1: the advisor's root-cause text names a name to sell; the
-                            # card states what drives beta (`beta_card_view`), no sale.
-                            if _rbv["root_cause"]:
+                        # A6 C11b: a withheld sector card states no Root Cause (its weights and
+                        # members are the pre-trade facts the withheld size came from).
+                        if _ra_sec is None or not _ra_sec["withheld"]:
+                            # A4 C2 review note 4: no bare heading on a card with nothing under it
+                            # (the tail-risk card has no root-cause text and no root tickers).
+                            if (_rtype == "beta" or _rec.get("root_cause")
+                                    or _rec.get("root_tickers")):
+                                st.markdown("**Root Cause**")
+                            if _rtype == "beta":
+                                # A4 C1: the advisor's root-cause text names a name to sell; the
+                                # card states what drives beta (`beta_card_view`), no sale.
+                                if _rbv["root_cause"]:
+                                    st.markdown(
+                                        f"<div style='color:#bbb;font-size:0.88em;margin-bottom:8px'>"
+                                        f"{_safe_html(_rbv['root_cause'])}</div>",
+                                        unsafe_allow_html=True,
+                                    )
+                            elif _rec.get("root_cause"):
                                 st.markdown(
                                     f"<div style='color:#bbb;font-size:0.88em;margin-bottom:8px'>"
-                                    f"{_safe_html(_rbv['root_cause'])}</div>",
+                                    f"{_md_bold(_rec['root_cause'])}</div>",
                                     unsafe_allow_html=True,
                                 )
-                        elif _rec.get("root_cause"):
-                            st.markdown(
-                                f"<div style='color:#bbb;font-size:0.88em;margin-bottom:8px'>"
-                                f"{_md_bold(_rec['root_cause'])}</div>",
-                                unsafe_allow_html=True,
-                            )
-                        if _rec.get("root_tickers"):
-                            for _rt in _rec["root_tickers"]:
-                                # A4 C2: one watch colour for every card (a risk card is a watch
-                                # item, never the 🔴 tier; no per-metric band is compared here)
-                                _vc = risk_card_decision.ROOT_BADGE_COLOUR
-                                st.markdown(
-                                    f"<div style='background:#111;border-radius:4px;"
-                                    f"padding:6px 10px;margin-top:4px;font-size:0.82em'>"
-                                    f"<b style='color:#fff'>{_safe_html(_rt['ticker'])}</b>&nbsp;&nbsp;"
-                                    f"<span style='color:{_vc}'>{_safe_html(_rt['label'])}</span>"
-                                    f"</div>",
-                                    unsafe_allow_html=True,
-                                )
+                            if _rec.get("root_tickers"):
+                                for _rt in _rec["root_tickers"]:
+                                    # A4 C2: one watch colour for every card (a risk card is a watch
+                                    # item, never the 🔴 tier; no per-metric band is compared here)
+                                    _vc = risk_card_decision.ROOT_BADGE_COLOUR
+                                    st.markdown(
+                                        f"<div style='background:#111;border-radius:4px;"
+                                        f"padding:6px 10px;margin-top:4px;font-size:0.82em'>"
+                                        f"<b style='color:#fff'>{_safe_html(_rt['ticker'])}</b>&nbsp;&nbsp;"
+                                        f"<span style='color:{_vc}'>{_safe_html(_rt['label'])}</span>"
+                                        f"</div>",
+                                        unsafe_allow_html=True,
+                                    )
 
                     # Right — recommendation + expected outcome (the beta card: today's decision)
                     with _right:

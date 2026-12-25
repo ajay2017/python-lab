@@ -55,6 +55,10 @@ today's holdings. A decision surface states the withheld decision; a figure surf
 its holdings are from before the last change; a caption line names the other stale caches
 (`coord_freshness.decide_stale_banner`, the caption tier).
 
+Part 13 (C11b): three small folds that ride with the banner: `judge_overall` (🧑‍⚖️ The Judge's overall line
+after a trade), `HOME_OFFLINE_TEXT` (the one offline Act Today sentence Home states beside its 🔄 Refresh
+Signals button) and `risk_sector_title` (the 🔗 Risk Analysis sector card's title when the card is withheld).
+
 Pure: no Streamlit, no clock, no I/O. "Now" is passed in. Every function catches its own
 exceptions and never raises; a failure reads as the cautious state (OFFLINE / BOOK / False).
 """
@@ -2270,7 +2274,8 @@ def banner(*, surface, book, holdings_read, frame_current, frame_stale, refresh_
     nothing); a failed refresh; a failed rebuild. A figure surface states only a failed refresh, a
     failed rebuild or a frame behind the live holdings, never a Home decision. Line B is the caption
     tier for the other stale caches. Pure; never raises: an exception reads the generic "changed" line
-    with the Refresh button (fail closed)."""
+    with the Refresh button (fail closed); a figure surface reads its own fallback line instead (state
+    "figure_unchecked": the holdings below couldn't be checked against the last change, no Home decision)."""
     try:
         surf = surface if isinstance(surface, str) else ""
         decision = surf not in _FIGURE_SURFACES
@@ -2290,5 +2295,47 @@ def banner(*, surface, book, holdings_read, frame_current, frame_stale, refresh_
     except Exception:
         if isinstance(surface, str) and surface in _FIGURE_SURFACES:
             # a figure surface states no Home decision, even as a last resort
-            return _b_out("frame_stale", [_b_line("warning", _BANNER_EXC_FIG_TEXT)], "draw", True)
+            return _b_out("figure_unchecked", [_b_line("warning", _BANNER_EXC_FIG_TEXT)], "draw", True)
         return _b_out(CHANGED, [_b_line("warning", _BANNER_EXC_TEXT)], "draw", True)
+
+
+# ═══════════════ Part 13 (C11b): the three folds that ride with the banner ═══════════════
+HOME_OFFLINE_TEXT = f"No decision today: {_WHY_OFFLINE}. 🔄 Refresh Signals retries the build."
+_JUDGE_NO_LINE = "No coherence decision: the Judge's line couldn't be built."
+
+
+def judge_overall(line, book, opinions_freshness) -> dict:
+    """What 🧑‍⚖️ The Judge's overall line may state: {"text", "withheld"}. The line is built from the
+    opinion list Home published (`_judgment_opinions_today`), so after a trade it stands only when
+    that list is fresh and the book is not CHANGED / UNREAD. CHANGED book -> the changed text; UNREAD
+    book -> the unread text; a STALE list on any other book -> the changed text; an ABSENT list ->
+    the unread text with the no-button tail ("Open 🏠 Home."); a non-str / empty line -> "No coherence
+    decision: the Judge's line couldn't be built."; a FRESH list on a CURRENT / OFFLINE / unknown book
+    -> the line stands. Never raises."""
+    try:
+        bstate = book.get("state") if isinstance(book, dict) else None
+        if bstate == CHANGED:
+            return {"text": text("changed", noun="coherence"), "withheld": True}
+        if bstate == UNREAD:
+            return {"text": text("unread", noun="coherence"), "withheld": True}
+        if opinions_freshness == STALE:
+            return {"text": text("changed", noun="coherence"), "withheld": True}
+        if opinions_freshness == coord_freshness.ABSENT:
+            return {"text": text("unread", noun="coherence", surface=None), "withheld": True}
+        if not isinstance(line, str) or not line.strip():
+            return {"text": _JUDGE_NO_LINE, "withheld": True}
+        if opinions_freshness == FRESH:
+            return {"text": line, "withheld": False}
+        return {"text": text("unread", noun="coherence", surface=None), "withheld": True}
+    except Exception:
+        return {"text": _JUDGE_NO_LINE, "withheld": True}
+
+
+def risk_sector_title(sector) -> str:
+    """The 🔗 Risk Analysis sector card's title: "{sector} sector cap", or "Sector cap" when the sector
+    is blank or unreadable. Never raises."""
+    try:
+        s = str(sector).strip() if sector is not None else ""
+    except Exception:
+        s = ""
+    return f"{s} sector cap" if s else "Sector cap"
