@@ -19,9 +19,11 @@ from stock_analyzer.constants import (
     BUDGET_PARTIAL_MIN_FRACTION,
     COMPOSITE_BUY_FLAT_DAY,
     DAILY_NEW_POSITION_BUDGET_PCT,
+    GROUP_CEILING,
     GROW_MAX_PICKS_BULL,
     GROW_MAX_PICKS_DEFAULT,
     MOVER_MAX_PICKS,
+    SECTOR_CEILING,
 )
 
 PICK_CAP = "pick_cap"
@@ -148,8 +150,22 @@ BUDGET_LEVERAGE_HELD = "budget_leverage_held"
 # a free-text `rec_budget_state` value, so no DDL.
 BUDGET_LEVERAGE_CAPPED = "budget_leverage_capped"
 
-BUDGET_CODES = (BUDGET_PARTIAL, BUDGET_EXHAUSTED, BUDGET_RESERVED, BUDGET_UNKNOWN,
-                BUDGET_LEVERAGE_HELD, BUDGET_LEVERAGE_CAPPED)
+# Sizes the post-trade sector / group room held (no size) or cut (a smaller size)
+# (ClusterWeightUncapped C5a, `cap_room`); free-text `rec_budget_state` values, so no DDL.
+BUDGET_GROUP_HELD = "budget_group_held"
+BUDGET_GROUP_CAPPED = "budget_group_capped"
+BUDGET_SECTOR_HELD = "budget_sector_held"
+BUDGET_SECTOR_CAPPED = "budget_sector_capped"
+
+# Each room code is listed before the generic code it also sets (a room cut keeps `budget_exhausted` /
+# `budget_capped` set); `budget_view.rec_budget_state`'s tuple is the precedence.
+BUDGET_CODES = (BUDGET_GROUP_CAPPED, BUDGET_SECTOR_CAPPED, BUDGET_PARTIAL,
+                BUDGET_GROUP_HELD, BUDGET_SECTOR_HELD, BUDGET_EXHAUSTED, BUDGET_RESERVED,
+                BUDGET_UNKNOWN, BUDGET_LEVERAGE_HELD, BUDGET_LEVERAGE_CAPPED)
+
+_ROOM_HELD_KIND = {BUDGET_GROUP_HELD: "group", BUDGET_SECTOR_HELD: "sector"}
+_ROOM_CAPPED_KIND = {BUDGET_GROUP_CAPPED: "group", BUDGET_SECTOR_CAPPED: "sector"}
+_ROOM_CAP = {"group": GROUP_CEILING, "sector": SECTOR_CEILING}
 
 
 def _usd(x) -> str:
@@ -306,6 +322,107 @@ def released_note_text(clock=None) -> str:
             else "You marked this 'Not buying today'.")
 
 
+def room_code(kind, held) -> str:
+    """The `rec_budget_state` code of a post-trade room cut: `kind` "group" / "sector"; `held` True
+    = no size, False = a smaller size. Any other kind reads as the sector's."""
+    if kind == "group":
+        return BUDGET_GROUP_HELD if held else BUDGET_GROUP_CAPPED
+    return BUDGET_SECTOR_HELD if held else BUDGET_SECTOR_CAPPED
+
+
+def _shares_text(n) -> str:
+    return "? shares" if n is None else (f"{n} share" if n == 1 else f"{n} shares")
+
+
+def _room_cap_pct(kind, ctx) -> float:
+    try:
+        return float(ctx.get("cap"))
+    except (TypeError, ValueError):
+        return _ROOM_CAP[kind]
+
+
+def _room_label(kind, ctx) -> str:
+    return str(ctx.get("label") or "").strip() or ("its group" if kind == "group" else "its sector")
+
+
+def _room_worst_rider(kind, ctx) -> str:
+    return (f" This counts today's other emailed buys as if they were in this {kind}."
+            if ctx.get("worst") else "")
+
+
+def _room_holders_text(ctx) -> str:
+    """" Emailed, not logged yet: CVX 6 sh, WCC 3 sh." from `ctx["holders"]` ([{"ticker", "shares"}]);
+    "" when there are none, so the owner can see which emailed buys use the room."""
+    parts = []
+    holders = ctx.get("holders")
+    for h in (holders if isinstance(holders, (list, tuple)) else ()):
+        if isinstance(h, dict) and str(h.get("ticker") or "").strip():
+            sh = h.get("shares")
+            parts.append(f"{h['ticker']} {sh} sh" if sh else str(h["ticker"]))
+    return f" Emailed, not logged yet: {', '.join(parts)}." if parts else ""
+
+
+def _room_note(status, ctx) -> str:
+    """The note of a post-trade room code (`budget_note` routes here)."""
+    if status in _ROOM_CAPPED_KIND:
+        kind = _ROOM_CAPPED_KIND[status]
+        m = ctx.get("m")
+        return (f"Buy {_shares_text(ctx.get('n'))}, not {'?' if m is None else m}: cut so "
+                f"{_room_label(kind, ctx)} stays at or under your {_room_cap_pct(kind, ctx):g}% "
+                f"{kind} cap." + _room_worst_rider(kind, ctx))
+    kind = _ROOM_HELD_KIND[status]
+    cap = _room_cap_pct(kind, ctx)
+    if ctx.get("by") == "floor":
+        n, m = ctx.get("n"), ctx.get("m")
+        return (f"Not buying today: the room left in {_room_label(kind, ctx)} under your {cap:g}% "
+                f"{kind} cap buys only {'?' if n is None else n} of its "
+                f"{'?' if m is None else m} shares, under {_floor_pct()}% of its full size.")
+    if ctx.get("at_cap"):
+        return (f"Not buying today: {_room_label(kind, ctx)} is at or above your {cap:g}% "
+                f"{kind} cap at today's prices.")
+    if not ctx.get("used"):
+        # nothing bought today is in it: the holdings alone leave less than one share of room
+        return (f"Not buying today: the room left in {_room_label(kind, ctx)} under your {cap:g}% "
+                f"{kind} cap is under one share.")
+    return (f"Not buying today: today's other buys in {_room_label(kind, ctx)} use the room left "
+            f"under your {cap:g}% {kind} cap." + _room_holders_text(ctx)
+            + _room_worst_rider(kind, ctx))
+
+
+def room_unsized_why(kind, by=None, cap=None) -> str:
+    """The short no-size reason for a name a post-trade room held (risk footer, day view, scorecard
+    cell, Research box): `by` "floor" = the room buys under BUDGET_PARTIAL_MIN_FRACTION of its full
+    size, anything else = under one share. The cap from the constant unless `cap` is given."""
+    k = "group" if kind == "group" else "sector"
+    pct = _room_cap_pct(k, {"cap": cap})
+    if by == "floor":
+        return (f"the room left under your {pct:g}% {k} cap buys under {_floor_pct()}% of its "
+                "full size")
+    return f"the room left under your {pct:g}% {k} cap is under one share"
+
+
+def room_note_from_sizing(sz) -> "str | None":
+    """The note of a (budget-adjusted) sizing dict a post-trade room held or cut
+    (`budget_room_held` / `budget_room_capped`, `daily_budget.apply_to_sizing`), None for any
+    other sizing. The one reader the card, email and Research sites share."""
+    if not isinstance(sz, dict):
+        return None
+    kind = sz.get("budget_room_kind")
+    if sz.get("budget_room_held"):
+        return budget_note(room_code(kind, True), {
+            "by": sz.get("budget_room_by"), "label": sz.get("budget_room_label"),
+            "cap": sz.get("budget_room_cap"), "at_cap": sz.get("budget_room_at_cap"),
+            "worst": sz.get("budget_room_worst"), "used": sz.get("budget_room_used"),
+            "holders": sz.get("budget_room_holders"),
+            "n": sz.get("budget_floor_shares"), "m": sz.get("budget_full_shares")})
+    if sz.get("budget_room_capped"):
+        return budget_note(room_code(kind, False), {
+            "label": sz.get("budget_room_label"), "cap": sz.get("budget_room_cap"),
+            "worst": sz.get("budget_room_worst"), "n": sz.get("shares"),
+            "m": sz.get("budget_uncapped_shares")})
+    return None
+
+
 def _leverage_note(ctx) -> str:
     why = str(ctx.get("why") or "").strip()
     if not why:
@@ -325,8 +442,14 @@ def budget_note(status, ctx=None) -> str:
     `BUDGET_EXHAUSTED` with `ctx["floor"]` (the remainder floor) reads as "buys only
     n of its m shares", after the called branch. A `BUDGET_EXHAUSTED` with
     `ctx["released"]` (the owner's "Not buying today", BuyWindowSplit 1b) reads
-    `released_note_text(ctx["clock"])`, also after the called branch."""
+    `released_note_text(ctx["clock"])`, also after the called branch. The four post-trade room
+    codes (`BUDGET_GROUP_HELD` / `BUDGET_SECTOR_HELD` / `BUDGET_GROUP_CAPPED` / `BUDGET_SECTOR_CAPPED`,
+    ClusterWeightUncapped C5a) read from `ctx`: `label` (the sentence noun phrase), `cap` (default
+    the constant), `n` / `m` (shares), and for a held one `by` ("floor"), `at_cap`, `holders`
+    ([{"ticker", "shares"}] of the emailed buys using the room) and `worst` (the rider)."""
     ctx = ctx if isinstance(ctx, dict) else {}
+    if status in _ROOM_HELD_KIND or status in _ROOM_CAPPED_KIND:
+        return _room_note(status, ctx)
     if status == BUDGET_LEVERAGE_HELD or (
             status == BUDGET_EXHAUSTED and ctx.get("called_by") == leverage_limits.CALLED_BY):
         return _leverage_note(ctx)

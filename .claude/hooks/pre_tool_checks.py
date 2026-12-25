@@ -1684,6 +1684,12 @@ _GATE_FILES = {
     # never-downgrade merge, which the Home lane and the Grow Today greyed list will read; a wrong
     # state reads a failed run as a checked, empty Ready set.
     "stock_analyzer/watchlist_lane.py",
+    # Added 2026-12-24 (ClusterWeightUncapped C5a + SectorCapPreTradeOnly, docs/plans/c5-group-sector-room-spec.md):
+    # the post-trade sector and group rooms: how many dollars a buy may add to its sector and to the
+    # correlated group it joins before SECTOR_CEILING / GROUP_CEILING, charged for today's other
+    # emailed buys (worst case when a row's sector or group is unreadable). `daily_budget.allocate`
+    # sizes every new buy to the smallest room, so a wrong room sizes a buy past a cap or withholds a buy.
+    "stock_analyzer/cap_room.py",
     # Added 2026-12-23 (LeverageLimits C5-1, CashAsOfFrozenConnection, docs/plans/c5-frozen-cash.md):
     # decides from the cash row alone whether Robinhood's cash figure is an older copy than its save
     # time (a floor that tightens the basis and the leverage gross), or unread (sizes withheld).

@@ -68,7 +68,11 @@ def _budget_notes(sz: dict, budget: "dict | None" = None, is_pick: bool = True) 
         return ""
     called = isinstance(budget, dict) and budget.get("state") == "called"
     texts = []
-    if sz.get("budget_capped"):
+    _room = hold_reasons.room_note_from_sizing(sz)
+    if sz.get("budget_room_capped") and _room:
+        # ClusterWeightUncapped C5a: the sector / group room cut it, not what's left of the day budget.
+        texts.append(_room)
+    elif sz.get("budget_capped"):
         _n = int(sz["shares"]) if sz.get("shares") else "?"
         _m = (int(sz["budget_uncapped_shares"])
               if sz.get("budget_uncapped_shares") is not None else "?")
@@ -89,6 +93,9 @@ def _budget_notes(sz: dict, budget: "dict | None" = None, is_pick: bool = True) 
             {"why": sz.get("budget_reason"), "kind": sz.get("budget_leverage_by"),
              "limit": sz.get("budget_leverage_max"), "n": sz.get("budget_floor_shares"),
              "m": sz.get("budget_full_shares")}))
+    elif sz.get("budget_room_held") and _room:
+        # ClusterWeightUncapped C5a: the sector / group room held it, never "budget used up".
+        texts.append(_room)
     elif sz.get("budget_released"):
         # BuyWindowSplit 1b: defensive -- cron leaves a released name out of emails, but a
         # render must never call an owner-released size "budget used up".

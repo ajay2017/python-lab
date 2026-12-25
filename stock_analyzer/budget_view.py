@@ -75,10 +75,15 @@ def rec_budget_state(sz) -> "str | None":
     pre-budget key set). Same table as cron_runner._rec_budget_state."""
     if not isinstance(sz, dict):
         return None
+    # The post-trade room codes (ClusterWeightUncapped C5a) read BEFORE the generic flag a room cut
+    # also sets: budget_room_held before budget_exhausted, budget_room_capped before budget_capped.
+    kind = sz.get("budget_room_kind")
     for flag, code in (("budget_unknown", hold_reasons.BUDGET_UNKNOWN),
                        ("budget_leverage_held", hold_reasons.BUDGET_LEVERAGE_HELD),
+                       ("budget_room_held", hold_reasons.room_code(kind, True)),
                        ("budget_exhausted", hold_reasons.BUDGET_EXHAUSTED),
                        ("budget_leverage_capped", hold_reasons.BUDGET_LEVERAGE_CAPPED),
+                       ("budget_room_capped", hold_reasons.room_code(kind, False)),
                        ("budget_capped", hold_reasons.BUDGET_PARTIAL),
                        ("budget_reserved", hold_reasons.BUDGET_RESERVED)):
         if sz.get(flag):
@@ -128,12 +133,18 @@ def collect_candidates(grow, price_map=None) -> list:
                 comp, mom = it.get("composite_score"), it.get("score")
             else:
                 comp, mom = it.get("score"), None
-            out.append({
+            cand = {
                 "ticker": tk, "composite": comp, "momentum": mom,
                 "is_etf": it.get("asset_type") == "etf",
                 "price": _price_of(it, kind, tk, price_map),
                 "sizing": it.get("sizing"),
-            })
+            }
+            # ClusterWeightUncapped C5a: the sector and the group stamp the post-trade rooms read
+            # (only when the item carries them, so an unstamped item is the candidate it always was).
+            for stamp_key in ("sector", "group_room"):
+                if stamp_key in it:
+                    cand[stamp_key] = it.get(stamp_key)
+            out.append(cand)
     return out
 
 
@@ -292,6 +303,11 @@ def card_note(sz, kind, called=False) -> "str | None":
         # BuyWindowSplit 1b: the owner said "Not buying today" (allocate never emits it
         # in a called state, so no `called` context is needed).
         return budget_room.released_note(sz.get("budget_released_at"))
+    room_note = hold_reasons.room_note_from_sizing(sz)
+    if room_note:
+        # ClusterWeightUncapped C5a: the sector / group room held or cut it. Read ahead of the
+        # generic budget_exhausted / budget_capped a room cut also sets (never "budget used up").
+        return room_note
     if sz.get("budget_floor_held"):
         # BuyWindowSplit 1a: the remainder floor (a `called` context still wins in budget_note).
         return hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED, {
@@ -430,6 +446,10 @@ def _unsized_why(sz, called=False) -> str:
         if sz.get("budget_leverage_held"):
             return hold_reasons.leverage_unsized_why(
                 sz.get("budget_leverage_by"), sz.get("budget_leverage_max"))
+        # A post-trade sector / group room hold is never "budget used up" (C5a).
+        if sz.get("budget_room_held"):
+            return hold_reasons.room_unsized_why(
+                sz.get("budget_room_kind"), sz.get("budget_room_by"), sz.get("budget_room_cap"))
         # Same wording logic as the cards: a margin-called budget exhaustion and
         # a capital_infeasible with no one-share % both mean net capital <= 0.
         if sz.get("capital_infeasible") and sz.get("one_share_capital_pct") is None:
@@ -646,6 +666,19 @@ def scale_ps(ps, new_shares) -> dict:
 
 _LEVERAGE_EXHAUSTED_BY = (daily_budget.EXHAUSTED_BY_LEVERAGE,
                           daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR)
+# The post-trade sector / group room's entry fields a result / relay copies (C5a).
+_ROOM_FIELDS = ("room_label", "room_cap", "room_at_cap", "room_worst", "room_used", "room_holders")
+
+
+def _room_ctx(entry) -> dict:
+    """`hold_reasons.budget_note` context of a room-held entry (or a result / relay copy of it)."""
+    floored = entry.get("exhausted_by") in (daily_budget.EXHAUSTED_BY_GROUP_FLOOR,
+                                            daily_budget.EXHAUSTED_BY_SECTOR_FLOOR)
+    return {"by": "floor" if floored else "room", "label": entry.get("room_label"),
+            "cap": entry.get("room_cap"), "at_cap": entry.get("room_at_cap"),
+            "worst": entry.get("room_worst"), "used": entry.get("room_used"),
+            "holders": entry.get("room_holders"),
+            "n": entry.get("floor_shares"), "m": entry.get("uncapped_shares")}
 
 
 def _ps_result(status, ps=None, note=None, entry=None):
@@ -666,7 +699,17 @@ def _ps_result(status, ps=None, note=None, entry=None):
         out["leverage_max"] = entry.get("leverage_max")
     if isinstance(entry, dict) and entry.get("cut_by"):
         out["cut_by"] = entry.get("cut_by")
-        out["leverage_max"] = entry.get("leverage_max")
+        if entry.get("cut_by") == daily_budget.CUT_BY_LEVERAGE:
+            out["leverage_max"] = entry.get("leverage_max")
+    if isinstance(entry, dict) and (entry.get("exhausted_by") in daily_budget.ROOM_EXHAUSTED_BY
+                                    or entry.get("cut_by") in daily_budget.ROOM_CUT_BY):
+        # ClusterWeightUncapped C5a: the sector / group room's own fields ride the result.
+        if entry.get("exhausted_by") in daily_budget.ROOM_EXHAUSTED_BY:
+            out["exhausted_by"] = entry.get("exhausted_by")
+            out["floor_shares"] = entry.get("floor_shares")
+            out["uncapped_shares"] = entry.get("uncapped_shares")
+        for k in _ROOM_FIELDS:
+            out[k] = entry.get(k)
     if isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
         out["exhausted_by"] = daily_budget.EXHAUSTED_BY_RELEASED
         out["released_at"] = entry.get("released_at")
@@ -694,6 +737,11 @@ def _exhausted_note(called, entry=None):
                      else "floor"),
             "limit": entry.get("leverage_max"), "n": entry.get("floor_shares"),
             "m": entry.get("uncapped_shares")})
+    elif isinstance(entry, dict) and entry.get("exhausted_by") in daily_budget.ROOM_EXHAUSTED_BY:
+        # ClusterWeightUncapped C5a: the sector / group room's own hold, never "budget used".
+        return hold_reasons.budget_note(
+            hold_reasons.room_code(daily_budget.room_kind_of(entry["exhausted_by"]), True),
+            _room_ctx(entry))
     elif isinstance(entry, dict) and entry.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
         ctx["released"] = True
         ctx["clock"] = budget_room.released_clock(entry.get("released_at"))
@@ -735,6 +783,17 @@ def _from_entry(ps, entry, called):
             return _ps_result(status, out, hold_reasons.budget_note(
                 hold_reasons.BUDGET_LEVERAGE_CAPPED,
                 {"n": sh, "m": f255, "limit": entry.get("leverage_max")}), entry)
+        if entry.get("cut_by") in daily_budget.ROOM_CUT_BY:
+            kind = daily_budget.room_kind_of(cut_by=entry.get("cut_by"))
+            out["budget_room_capped"] = True
+            out["budget_room_kind"] = kind
+            out["budget_room_label"] = entry.get("room_label")
+            out["budget_room_cap"] = entry.get("room_cap")
+            out["budget_room_worst"] = bool(entry.get("room_worst"))
+            return _ps_result(status, out, hold_reasons.budget_note(
+                hold_reasons.room_code(kind, False),
+                {"n": sh, "m": f255, "label": entry.get("room_label"),
+                 "cap": entry.get("room_cap"), "worst": entry.get("room_worst")}), entry)
         return _ps_result(status, out, hold_reasons.budget_note(
             hold_reasons.BUDGET_PARTIAL, {"n": sh, "m": f255}))
     out["budget_reserved"] = True
@@ -985,9 +1044,17 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     # BuyWindowSplit 1b: ... and says "Not buying today" for a released one.
                     per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
                                        released_at=r.get("released_at"))
+                elif r.get("exhausted_by") in daily_budget.ROOM_EXHAUSTED_BY:
+                    # ClusterWeightUncapped C5a: ... and says the sector / group room for a name it held.
+                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
+                                       floor_shares=r.get("floor_shares"),
+                                       uncapped_shares=r.get("uncapped_shares"),
+                                       **{k: r.get(k) for k in _ROOM_FIELDS})
                 if r.get("cut_by"):
                     per_wl[wtk].update(cut_by=r.get("cut_by"),
                                        leverage_max=r.get("leverage_max"))
+                    if r.get("cut_by") in daily_budget.ROOM_CUT_BY:
+                        per_wl[wtk].update({k: r.get(k) for k in _ROOM_FIELDS})
     # Real emailed allocation + no logged buy: its size is the locked one, even
     # for a Grow Today ticker (the email may have landed after Home rendered).
     real_alloc = {str(k).upper() for k in (allocs or {})}

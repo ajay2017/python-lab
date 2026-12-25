@@ -56,7 +56,7 @@ from stock_analyzer.constants import (
     BUDGET_PARTIAL_MIN_FRACTION,
     DAILY_NEW_POSITION_BUDGET_PCT,
 )
-from stock_analyzer import cash_as_of as _cash_as_of, leverage_limits, sync_timing
+from stock_analyzer import cap_room, cash_as_of as _cash_as_of, leverage_limits, sync_timing
 from stock_analyzer.sold_today import _et_trade_dates
 
 # Stamped on every budget-processed sizing (version 4 = adds the daily budget;
@@ -95,8 +95,22 @@ EXHAUSTED_BY_RELEASED = "released"
 EXHAUSTED_BY_LEVERAGE = "leverage_room"
 EXHAUSTED_BY_LEVERAGE_FLOOR = "leverage_floor"
 CUT_BY_LEVERAGE = "leverage"
-# Which room binds a tie: the first wins (group room, cluster-weight-b-c.md C5, goes after "leverage").
-_ROOM_TIE_ORDER = ("leverage", "day")
+# The post-trade sector / group rooms (ClusterWeightUncapped C5a, `cap_room`): `cut_by` "group" /
+# "sector" marks a budget_partial the room cut; `exhausted_by` "group_room" / "sector_room" = the room
+# buys under one share, "group_floor" / "sector_floor" = a sliver under BUDGET_PARTIAL_MIN_FRACTION of its
+# F-255 size (spends nothing). Not live until `allocate(rooms=...)` is wired (C5b).
+CUT_BY_GROUP = "group"
+CUT_BY_SECTOR = "sector"
+EXHAUSTED_BY_GROUP = "group_room"
+EXHAUSTED_BY_GROUP_FLOOR = "group_floor"
+EXHAUSTED_BY_SECTOR = "sector_room"
+EXHAUSTED_BY_SECTOR_FLOOR = "sector_floor"
+ROOM_CUT_BY = (CUT_BY_GROUP, CUT_BY_SECTOR)
+ROOM_EXHAUSTED_BY = (EXHAUSTED_BY_GROUP, EXHAUSTED_BY_GROUP_FLOOR,
+                     EXHAUSTED_BY_SECTOR, EXHAUSTED_BY_SECTOR_FLOOR)
+# Which room binds a tie: the first wins, from the most account-level room to the least (a wording
+# choice only: the size is the smallest room's whichever is named).
+_ROOM_TIE_ORDER = ("leverage", "group", "sector", "day")
 PASSTHROUGH = "passthrough"
 
 CALLED_REASON = "net capital is at or below zero"
@@ -423,7 +437,22 @@ def _is_marker(sizing) -> bool:
     return not isinstance(sizing, dict) or "shares" not in sizing
 
 
-def allocate(basis_result, logged, allocations, candidates, *, committed=0.0) -> dict:
+def room_kind_of(exhausted_by=None, cut_by=None) -> "str | None":
+    """"group" / "sector" for an entry (or plan result) a post-trade room cut or held, else None."""
+    if exhausted_by in (EXHAUSTED_BY_GROUP, EXHAUSTED_BY_GROUP_FLOOR) or cut_by == CUT_BY_GROUP:
+        return cap_room.KIND_GROUP
+    if exhausted_by in (EXHAUSTED_BY_SECTOR, EXHAUSTED_BY_SECTOR_FLOOR) or cut_by == CUT_BY_SECTOR:
+        return cap_room.KIND_SECTOR
+    return None
+
+
+def _shares_in(f255_sh, price, room) -> int:
+    """Whole shares a `room` of dollars buys, never above the F-255 size."""
+    return min(int(f255_sh), int(math.floor(room / price + 1e-9)))
+
+
+def allocate(basis_result, logged, allocations, candidates, *, committed=0.0,
+             rooms=cap_room.NOT_WIRED) -> dict:
     """Size `candidates` against what is left of today's budget AND the room under the
     leverage limit (the smaller binds; a tie names leverage). See module docstring for
     input shapes. `committed` (default 0.0, a finite number >= 0 or the state is unknown)
@@ -434,6 +463,18 @@ def allocate(basis_result, logged, allocations, candidates, *, committed=0.0) ->
     {"state", "budget", "used_logged", "used_allocated", "used_list", "left",
      "leverage_room", "leverage_left", "pct_used", "per_ticker": {ticker: {"status",
      "shares", "dollars", "uncapped_shares", "reason"}}}; `left` stays the DAY budget's.
+    `rooms` (ClusterWeightUncapped C5a, `cap_room`): `cap_room.NOT_WIRED` (the default) = no sector /
+    group rooms, every result as before. A dict {"frame": `cap_room.frame_of`, "meta": {TICKER:
+    `cap_room.meta_of`} for every name this run decided, "extra_committed": {TICKER: dollars} or
+    None} adds two rooms to the loop: what the candidate's sector and its group (merged with every
+    group today's other buys joined) can still take before SECTOR_CEILING / GROUP_CEILING, in the
+    day-budget order (`_ROOM_TIE_ORDER`); the size is the smallest room's. A candidate whose sector
+    or group can't be read is budget_unknown (its reason names which); `rooms=None`, or a frame that
+    isn't ok, makes the state unknown. A reserved (emailed) size is charged once and never re-sized;
+    a released one is charged nothing. The remainder floor applies to a room cut too (a floored cut
+    spends nothing). Room fields on an entry: `room_label`, `room_cap`, `room_at_cap`, `room_worst`
+    (a worst-case charge on an unreadable emailed allocation did the cutting), `room_used`
+    (today's emailed / sized buys use part of the bucket), `room_holders`.
     `state`: "ok" | "unknown" | "called". A "called" state names its cause in
     `called_by` ("leverage" = at or above `LEVERAGE_LIMIT_X`, `leverage_limits`; None = net
     capital at or below zero); each per_ticker entry of a called state copies it.
@@ -473,6 +514,19 @@ def allocate(basis_result, logged, allocations, candidates, *, committed=0.0) ->
             not isinstance(v, dict) or not (_num(v.get("dollars")) or 0) > 0
             for v in allocations.values()):
         state, reason = "unknown", "an emailed size couldn't be read"
+    ledger = None
+    room_meta: dict = {}
+    if state == "ok" and rooms is not cap_room.NOT_WIRED:
+        # fails closed: rooms that were asked for but can't be built size nothing
+        rel0 = {str(k).upper() for k, v in allocations.items()
+                if isinstance(v, dict) and v.get("released_at")}
+        eff = cap_room.with_candidate_meta(
+            rooms, [c for c in cands if not _is_marker(c.get("sizing"))])
+        ledger = cap_room.build_ledger(eff, logged, allocations, rel0)
+        if ledger is None:
+            state, reason = "unknown", cap_room.UNMEASURED_REASON
+        else:
+            room_meta = eff["meta"]
     if state == "unknown" and not reason:
         reason = "a required input was unavailable"
 
@@ -565,45 +619,89 @@ def allocate(basis_result, logged, allocations, candidates, *, committed=0.0) ->
                 per[tk] = _entry(BUDGET_RESERVED, sh, round(sh * price, 2), f255_sh)
             continue
         f255_usd = f255_sh * price  # ONE dollar figure for check and charge
-        rooms = {"leverage": lev_left, "day": left}
-        room = min(rooms.values())
-        # Which room binds (a tie names the first of _ROOM_TIE_ORDER: leverage).
-        binding = min(_ROOM_TIE_ORDER, key=lambda k: (rooms[k], _ROOM_TIE_ORDER.index(k)))
+        room_ct = {}                 # the post-trade rooms that apply here: {"group"|"sector": room}
+        meta = None
+        if ledger is not None:
+            meta = room_meta.get(tk)
+            if not isinstance(meta, dict):        # unreachable: every candidate has meta
+                meta = {"sector": cap_room.UNKNOWN, "group": cap_room.UNKNOWN}
+            if meta.get("sector") is cap_room.UNKNOWN:
+                per[tk] = _entry(BUDGET_UNKNOWN, why=cap_room.unknown_reason(cap_room.KIND_SECTOR))
+                continue
+            if meta.get("group") is cap_room.UNKNOWN:
+                per[tk] = _entry(BUDGET_UNKNOWN, why=cap_room.unknown_reason(cap_room.KIND_GROUP))
+                continue
+            room_ct = {k: v for k, v in ledger.room_for(tk, meta).items() if v is not None}
+        room_set = {"leverage": lev_left, "day": left,
+                    **{k: v["dollars"] for k, v in room_ct.items()}}
+        room = min(room_set.values())
+        # Which room binds (a tie names the first of _ROOM_TIE_ORDER: leverage, group, sector, day).
+        binding = min((k for k in _ROOM_TIE_ORDER if k in room_set),
+                      key=lambda k: (room_set[k], _ROOM_TIE_ORDER.index(k)))
         if f255_usd <= room + 1e-9:
             sh = f255_sh
         else:
             # min() is a free safeguard: floor(room/price) < f255_sh here.
             sh = min(f255_sh, int(math.floor(room / price + 1e-9)))
+        room_hit = binding in room_ct       # a post-trade room (not leverage / day) binds
+        room_fields: dict = {}
+        if room_hit and (sh < f255_sh or sh < 1):
+            info = room_ct[binding]
+            # worst: a worst-case charge on an UNREADABLE emailed allocation did the cutting, i.e.
+            # without it the same room would have given a bigger size. Only the BINDING room's
+            # worst-case charge is backed out (the other rooms are taken as they are).
+            others = [v for k, v in room_set.items() if k != binding]
+            alt = _shares_in(f255_sh, price, min(others + [info["dollars_ex_unknown"]]))
+            room_fields = {"room_label": info["label"], "room_cap": info["cap"],
+                           "room_at_cap": info["at_cap"],
+                           "room_worst": bool(info["unknown"] > 0 and alt > sh),
+                           "room_used": bool(info["used_today"]),
+                           "room_holders": info["holders"]}
         if sh < 1:
             per[tk] = _entry(BUDGET_EXHAUSTED)
             if binding == "leverage":
                 per[tk].update(exhausted_by=EXHAUSTED_BY_LEVERAGE, leverage_max=lim)
+            elif room_hit:
+                per[tk].update(exhausted_by=(EXHAUSTED_BY_GROUP if binding == "group"
+                                             else EXHAUSTED_BY_SECTOR), **room_fields)
             continue
         if sh < f255_sh and sh + 1e-9 < BUDGET_PARTIAL_MIN_FRACTION * f255_sh:
             # Remainder floor (BuyWindowSplit 1a): too small a sliver to offer.
             # Spends nothing, so the room stays in `left` for the next candidate.
             per[tk] = _entry(BUDGET_EXHAUSTED, uncapped=f255_sh)
-            per[tk]["exhausted_by"] = (EXHAUSTED_BY_LEVERAGE_FLOOR if binding == "leverage"
-                                       else EXHAUSTED_BY_FLOOR)
+            per[tk]["exhausted_by"] = (
+                EXHAUSTED_BY_LEVERAGE_FLOOR if binding == "leverage" else
+                EXHAUSTED_BY_GROUP_FLOOR if binding == "group" else
+                EXHAUSTED_BY_SECTOR_FLOOR if binding == "sector" else EXHAUSTED_BY_FLOOR)
             per[tk]["floor_shares"] = sh
             if binding == "leverage":
                 per[tk]["leverage_max"] = lim
+            elif room_hit:
+                per[tk].update(room_fields)
             continue
         spent = sh * price
         left = max(0.0, left - spent)
         lev_left = max(0.0, lev_left - spent)
         used_list += spent
+        if ledger is not None:
+            ledger.spend(tk, spent, meta)
         per[tk] = _entry(SIZED if sh == f255_sh else BUDGET_PARTIAL,
                          sh, round(spent, 2), f255_sh)
         if sh < f255_sh and binding == "leverage":
             per[tk].update(cut_by=CUT_BY_LEVERAGE, leverage_max=lim)
+        elif sh < f255_sh and room_hit:
+            per[tk].update(cut_by=(CUT_BY_GROUP if binding == "group" else CUT_BY_SECTOR),
+                           **room_fields)
 
     pct_used = (used_logged + used_alloc + used_list) / basis * 100.0
-    return {"state": "ok", "budget": budget, "used_logged": used_logged,
-            "used_allocated": used_alloc, "used_list": used_list, "left": left,
-            "leverage_room": lev_room, "leverage_left": lev_left,
-            "pct_used": pct_used, "per_ticker": per,
-            "over_budget": used_logged + used_alloc > budget + 1e-9}
+    out = {"state": "ok", "budget": budget, "used_logged": used_logged,
+           "used_allocated": used_alloc, "used_list": used_list, "left": left,
+           "leverage_room": lev_room, "leverage_left": lev_left,
+           "pct_used": pct_used, "per_ticker": per,
+           "over_budget": used_logged + used_alloc > budget + 1e-9}
+    if ledger is not None:
+        out["rooms"] = ledger.summary()
+    return out
 
 
 _SIZE_KEYS = ("shares", "total_cost", "port_pct", "risk_budget", "ceiling_capped",
@@ -628,7 +726,14 @@ def apply_to_sizing(sizing, entry) -> dict:
     "remainder_floor") likewise carries `budget_floor_held`, `budget_floor_shares`
     (what the room would have bought) and `budget_full_shares` (its F-255 size).
     One the owner released (`exhausted_by` "released") carries `budget_released`
-    and `budget_released_at`."""
+    and `budget_released_at`. An entry a post-trade sector / group room held (`exhausted_by`
+    "group_room" / "group_floor" / "sector_room" / "sector_floor", ClusterWeightUncapped C5a)
+    carries `budget_room_held`, `budget_room_kind` ("group" / "sector"), `budget_room_by` ("room" /
+    "floor"), `budget_room_label`, `budget_room_cap`, `budget_room_at_cap`, `budget_room_worst`,
+    `budget_room_used` (today's emailed / sized buys use part of the bucket) and
+    `budget_room_holders` (the floor kind also `budget_floor_shares` / `budget_full_shares`); a
+    partial the room cut (`cut_by` "group" / "sector") carries `budget_room_capped`, the kind, label,
+    cap and `budget_room_worst`. `budget_exhausted` / `budget_capped` stay set either way."""
     base = dict(sizing) if isinstance(sizing, dict) else {}
     status = (entry or {}).get("status")
     if not base or status in (None, PASSTHROUGH):
@@ -649,6 +754,22 @@ def apply_to_sizing(sizing, entry) -> dict:
             out["budget_leverage_max"] = entry.get("leverage_max")
             out["budget_reason"] = entry.get("reason")
             if kind == "floor":
+                out["budget_floor_shares"] = entry.get("floor_shares")
+                out["budget_full_shares"] = entry.get("uncapped_shares")
+        elif entry.get("exhausted_by") in ROOM_EXHAUSTED_BY:
+            # ClusterWeightUncapped C5a: the sector / group room left no size.
+            floored = entry["exhausted_by"] in (EXHAUSTED_BY_GROUP_FLOOR, EXHAUSTED_BY_SECTOR_FLOOR)
+            out["budget_room_held"] = True
+            out["budget_room_kind"] = room_kind_of(entry["exhausted_by"])
+            out["budget_room_by"] = "floor" if floored else "room"
+            out["budget_room_label"] = entry.get("room_label")
+            out["budget_room_cap"] = entry.get("room_cap")
+            out["budget_room_at_cap"] = bool(entry.get("room_at_cap"))
+            out["budget_room_worst"] = bool(entry.get("room_worst"))
+            out["budget_room_used"] = bool(entry.get("room_used"))
+            holders = entry.get("room_holders")
+            out["budget_room_holders"] = list(holders) if isinstance(holders, (list, tuple)) else []
+            if floored:
                 out["budget_floor_shares"] = entry.get("floor_shares")
                 out["budget_full_shares"] = entry.get("uncapped_shares")
         elif entry.get("exhausted_by") == EXHAUSTED_BY_FLOOR:
@@ -696,6 +817,12 @@ def apply_to_sizing(sizing, entry) -> dict:
         if entry.get("cut_by") == CUT_BY_LEVERAGE:
             out["budget_leverage_capped"] = True
             out["budget_leverage_max"] = entry.get("leverage_max")
+        elif entry.get("cut_by") in ROOM_CUT_BY:
+            out["budget_room_capped"] = True
+            out["budget_room_kind"] = room_kind_of(cut_by=entry.get("cut_by"))
+            out["budget_room_label"] = entry.get("room_label")
+            out["budget_room_cap"] = entry.get("room_cap")
+            out["budget_room_worst"] = bool(entry.get("room_worst"))
     elif status == BUDGET_RESERVED:
         out["budget_reserved"] = True
     return out

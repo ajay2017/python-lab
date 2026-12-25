@@ -368,12 +368,16 @@ def _clause(u: dict, need) -> str:
 
 
 def _out(decision, ticker, *, group=(), lo=None, hi=None, room=None, linked=(), unmeasured=(),
-         reason=None, clears_when=None) -> dict:
+         reason=None, clears_when=None, hi_set=None) -> dict:
+    """`hi_set` (C5a, cap_room): the sorted held tickers whose weights make up `hi` (the whole
+    book while any holding is unmeasured), or None when no held name is behind it. It carries no
+    decision; `room_stamp` turns it into the stamp the post-trade room reads."""
     return {
         "decision": decision, "check": _CHECK_OF[decision], "ticker": ticker,
         "group": list(group), "lo": lo, "hi": hi, "room": room,
         "linked_to": list(linked), "unmeasured": list(unmeasured),
         "reason": reason, "clears_when": clears_when,
+        "hi_set": sorted(set(hi_set)) if hi_set else None,
     }
 
 
@@ -383,7 +387,7 @@ def _unread_decision(ticker, why) -> dict:
                 clears_when="the group check can run")
 
 
-def _held_decision(ticker, held, cap, group, lo, linked=(), tops=()) -> dict:
+def _held_decision(ticker, held, cap, group, lo, linked=(), tops=(), hi_set=None) -> dict:
     if held:
         reason = (f"Not an add today: {ticker} is in a correlated group ({_names(group)}) at "
                   f"{lo:.1f}% of your book, at or above your {cap:g}% group cap.")
@@ -398,15 +402,17 @@ def _held_decision(ticker, held, cap, group, lo, linked=(), tops=()) -> dict:
             reason = (f"Not buying today: {ticker} moves with {top} ({corr:.2f}), whose group is "
                       f"{lo:.1f}% of your book, at or above your {cap:g}% group cap.")
     return _out(HELD, ticker, group=group, lo=lo, linked=linked, reason=reason,
-                clears_when=f"the group is under {cap:g}% of your book")
+                clears_when=f"the group is under {cap:g}% of your book", hi_set=hi_set)
 
 
-def _nd_decision(ticker, held, cap, *, whys, group=(), lo=None, hi=None, linked=(), unmeasured=()) -> dict:
+def _nd_decision(ticker, held, cap, *, whys, group=(), lo=None, hi=None, linked=(), unmeasured=(),
+                 hi_set=None) -> dict:
     reason = (f"No {'add' if held else 'buy'} decision: {ticker}'s group could reach your "
               f"{cap:g}% group cap, because {'; '.join(whys)}.")
     return _out(NO_DECISION, ticker, group=group, lo=lo, hi=hi, linked=linked,
                 unmeasured=unmeasured, reason=reason,
-                clears_when="the group check can measure every holding it could join")
+                clears_when="the group check can measure every holding it could join",
+                hi_set=hi_set)
 
 
 def _unmeasured_whys(read, only=None) -> list:
@@ -452,35 +458,39 @@ def _decide_held(rd, t) -> dict:
     um_names = sorted(um)
     unknown = "a holding's weight couldn't be read"
     book = _sum_strict(hw.values())          # the worst case while any holding is unmeasured
+    whole = sorted(hw)                       # hi_set while any holding is unmeasured: the whole book
     if t in member_of:
         comp = comps[member_of[t]]
         members, lo = comp["tickers"], comp["lo"]
         grp = members if len(members) >= 2 else []
         if len(members) >= 2:
             if lo is None:
-                return _nd_decision(t, True, cap, whys=[unknown], group=grp)
+                return _nd_decision(t, True, cap, whys=[unknown], group=grp, hi_set=members)
             if lo >= cap:
-                return _held_decision(t, True, cap, members, lo)
+                return _held_decision(t, True, cap, members, lo, hi_set=members)
         elif not um:
-            return _out(CLEAR, t, lo=lo)
+            return _out(CLEAR, t, lo=lo, hi_set=members)
         hi = book if um else lo
+        hset = whole if um else members
         if hi is None:
             return _nd_decision(t, True, cap, whys=[unknown] + _unmeasured_whys(rd), group=grp,
-                                lo=lo, unmeasured=um_names)
+                                lo=lo, unmeasured=um_names, hi_set=hset)
         if hi >= cap:
             return _nd_decision(t, True, cap, whys=_unmeasured_whys(rd), group=grp, lo=lo, hi=hi,
-                                unmeasured=um_names)
-        return _out(CLEAR, t, group=grp, lo=lo, hi=hi, room=cap - hi, unmeasured=um_names)
+                                unmeasured=um_names, hi_set=hset)
+        return _out(CLEAR, t, group=grp, lo=lo, hi=hi, room=cap - hi, unmeasured=um_names,
+                    hi_set=hset)
     if t in um:
         lo = hw.get(t)
         if book is None:
             return _nd_decision(t, True, cap, whys=[unknown] + _unmeasured_whys(rd), lo=lo,
-                                unmeasured=um_names)
+                                unmeasured=um_names, hi_set=whole)
         if book >= cap:
             return _nd_decision(t, True, cap, whys=_unmeasured_whys(rd), lo=lo, hi=book,
-                                unmeasured=um_names)
-        return _out(CLEAR, t, lo=lo, hi=book, room=cap - book, unmeasured=um_names)
-    return _nd_decision(t, True, cap, whys=[f"the group check didn't include {t}"])
+                                unmeasured=um_names, hi_set=whole)
+        return _out(CLEAR, t, lo=lo, hi=book, room=cap - book, unmeasured=um_names,
+                    hi_set=whole)
+    return _nd_decision(t, True, cap, whys=[f"the group check didn't include {t}"], hi_set=[t])
 
 
 def _corr_on(a: pd.Series, b: pd.Series) -> float:
@@ -531,7 +541,11 @@ def _decide_candidate(rd, t, candidate) -> dict:
     um_held = sorted(u["ticker"] for u in rd["unmeasured"])
     m_names = sorted(h for h in pair_unm if member_of[h] in M)
     unmeasured = sorted(set(um_held) | set(pair_unm))
-    common = dict(group=group, lo=lo, hi=hi, linked=linked, unmeasured=unmeasured)
+    # the held names behind `hi`: the whole book while any holding is unmeasured, else the linked
+    # (L) and pair-unmeasured (M) components (C5a: the stamp the post-trade room reads)
+    hs = (sorted(rd["held_weights"]) if has_um
+          else sorted({x for i in (*L, *M) for x in comps[i]["tickers"]}))
+    common = dict(group=group, lo=lo, hi=hi, linked=linked, unmeasured=unmeasured, hi_set=hs)
     # a firm hold needs only `lo` (a known group at or above the cap), so an unknown weight
     # elsewhere in the book (`hi` None) never turns it into "no decision" (C2a carried fix)
     if L and lo is not None and lo >= cap:
@@ -540,7 +554,7 @@ def _decide_candidate(rd, t, candidate) -> dict:
             if member_of[h] not in seen_comp:
                 seen_comp.add(member_of[h])
                 tops.append((h, c))
-        return _held_decision(t, False, cap, group, lo, linked, tops)
+        return _held_decision(t, False, cap, group, lo, linked, tops, hi_set=hs)
     if lo is None or hi is None:
         whys = ["a holding's weight couldn't be read"]
         if lo is not None:
@@ -553,7 +567,58 @@ def _decide_candidate(rd, t, candidate) -> dict:
                         f"{t} has fewer than {need} shared daily returns with {_names(m_names)}")
         return _nd_decision(t, False, cap, whys=whys, **common)
     room = cap - hi if (L or M or has_um) else None
-    return _out(CLEAR, t, group=group, lo=lo, hi=hi, room=room, linked=linked, unmeasured=unmeasured)
+    return _out(CLEAR, t, group=group, lo=lo, hi=hi, room=room, linked=linked, unmeasured=unmeasured,
+                hi_set=hs)
+
+
+# ── the post-trade room's inputs (cap_room, C5a) ──────────────────────────────
+def room_stamp(d, as_of=None) -> "dict | None":
+    """The stamp a CLEARED name carries to the post-trade group room (`cap_room.meta_of`):
+    {"set": the sorted held tickers behind the decision's `hi` or None, "as_of", "worst": True when
+    that set came from an unmeasured holding or pair; cosmetic in one case: a pair-unmeasured name
+    that sits in an already linked group sets it though the set is firm, and only the label then
+    reads "the group it could join"}. `set` None = a new pick that joins no held
+    group (no group room applies to it). None for any decision that isn't CLEAR (a held / no-decision
+    / unread name is never sized, and a missing stamp reads as UNKNOWN downstream, never as "no
+    group"). Additive: it reads `hi_set` and `unmeasured`, it decides nothing."""
+    if not isinstance(d, dict) or d.get("decision") != CLEAR:
+        return None
+    hs = d.get("hi_set")
+    return {"set": list(hs) if hs else None, "as_of": as_of, "worst": bool(d.get("unmeasured"))}
+
+
+def pair_link(a, b, today, *, k=None) -> dict:
+    """Is the pair (`a`, `b`) linked by the group read's own rule? Each of `a` / `b` is a
+    held_data-shaped entry ({"df": frame} or {"history": frame}; None = no usable prices). The same
+    windows and line `_decide_candidate` draws between a candidate and a held name: for each of the
+    last GROUP_LINK_LOOKBACK_SESSIONS completed sessions before `today` (ET), the daily-return
+    correlation on shared dates with at least CORR_MIN_OBS_TRUSTED shared returns; at or above
+    CORR_HIGH_PAIRS_THRESHOLD in ANY window = linked. Returns {"state": "linked" | "clear" |
+    "unmeasured", "corr": the highest linking correlation or None}; "unmeasured" = no link in any
+    window and the newest window can't be measured. Never raises (a failure reads "unmeasured")."""
+    try:
+        need = CORR_MIN_OBS_TRUSTED
+        sessions = session_ends(today, GROUP_LINK_LOOKBACK_SESSIONS if k is None else k)
+        ca, cb = _closes_of(a), _closes_of(b)
+        best, newest_unm = None, True
+        for wi, s in enumerate(sessions):
+            ta = _trunc(ca, s) if ca is not None else None
+            tb = _trunc(cb, s) if ta is not None else None
+            v, unm = None, True
+            if ta is not None and tb is not None:
+                shared = ta.index.intersection(tb.index)
+                if len(shared) - 1 >= need:
+                    v = _corr_on(ta.loc[shared], tb.loc[shared])
+                    unm = not math.isfinite(v)
+            if wi == 0:
+                newest_unm = unm
+            if v is not None and math.isfinite(v) and v >= CORR_HIGH_PAIRS_THRESHOLD:
+                best = v if best is None else max(best, v)
+        if best is not None:
+            return {"state": "linked", "corr": best}
+        return {"state": "unmeasured" if newest_unm else "clear", "corr": None}
+    except Exception:
+        return {"state": "unmeasured", "corr": None}
 
 
 # ── Grow Today final pass ─────────────────────────────────────────────────────

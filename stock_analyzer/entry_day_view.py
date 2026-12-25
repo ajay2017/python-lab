@@ -462,7 +462,9 @@ def scorecard_no_size_text(status, called, called_by=None, exhausted_by=None) ->
     ``exhausted_by`` "leverage_room" / "leverage_floor": the room under the limit buys no
     size; LeverageLimits B; these read "not buying today: ..."), cut by the remainder floor (``exhausted_by`` "remainder_floor", when not
     called; BuyWindowSplit 1a), marked "Not buying today" by the owner (``exhausted_by``
-    "released"; BuyWindowSplit 1b), or couldn't be checked).  Any other status is a bare "—"."""
+    "released"; BuyWindowSplit 1b), held by a post-trade sector / group room (``exhausted_by``
+    "group_room" / "group_floor" / "sector_room" / "sector_floor"; ClusterWeightUncapped C5a; these read
+    "not buying today: ..."), or couldn't be checked).  Any other status is a bare "—"."""
     if status == daily_budget.BUDGET_EXHAUSTED:
         if called and called_by == leverage_limits.CALLED_BY:
             return f"— (not buying today: {hold_reasons.leverage_unsized_why()})"
@@ -470,6 +472,12 @@ def scorecard_no_size_text(status, called, called_by=None, exhausted_by=None) ->
             return f"— (not buying today: {hold_reasons.leverage_unsized_why('room')})"
         if exhausted_by == daily_budget.EXHAUSTED_BY_LEVERAGE_FLOOR:
             return f"— (not buying today: {hold_reasons.leverage_unsized_why('floor')})"
+        if exhausted_by in daily_budget.ROOM_EXHAUSTED_BY:
+            # ClusterWeightUncapped C5a: the sector / group room left no size (never in a called state).
+            floored = exhausted_by in (daily_budget.EXHAUSTED_BY_GROUP_FLOOR,
+                                       daily_budget.EXHAUSTED_BY_SECTOR_FLOOR)
+            return ("— (not buying today: " + hold_reasons.room_unsized_why(
+                daily_budget.room_kind_of(exhausted_by), "floor" if floored else "room") + ")")
         if exhausted_by == daily_budget.EXHAUSTED_BY_RELEASED:
             # BuyWindowSplit 1b: the owner marked it "Not buying today" (never in a called state).
             why = hold_reasons.released_unsized_why()
