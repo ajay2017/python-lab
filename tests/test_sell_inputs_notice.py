@@ -120,8 +120,16 @@ def test_k1_missing_unpriced_key_is_not_wired():
 
 # ═════════════════ K2 manual_stops_unread ═══════════════════════════════════════════
 _K2_TEXT = ("Your manual stops couldn't be read, so stop breaches were checked against the "
-            "automatic stops only: a breach of a tighter manual stop would show no card. "
-            "Check your broker's stop orders.")
+            "automatic stops only. Every sale at a crossed automatic stop stands: the stop in "
+            "force is never below the automatic one. No decision on a sale at or near a manual "
+            "stop above the automatic one: if one has been crossed, no card shows. A raise-stop "
+            "call is measured from the automatic stop: where your manual stop is already higher, "
+            "keep yours. This clears when 🏠 Home reads your manual stops again (refresh 🏠 Home).")
+
+
+def test_k2_text_has_no_broker_hand_off():
+    assert scn._K2_TEXT == _K2_TEXT
+    assert "broker" not in scn._K2_TEXT.lower()
 
 
 def test_k2_alone():

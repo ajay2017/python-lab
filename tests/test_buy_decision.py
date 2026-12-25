@@ -140,7 +140,7 @@ def _decide(bundle=None, sctx=None, news=GOOD_NEWS, book=None, run=None, ticker=
                      today=TODAY, now_et=NOW, epoch=epoch)
 
 
-_EXTRAS = ("basis", "label", "held", "unpriced", "sctx")
+_EXTRAS = ("basis", "label", "held", "unpriced", "sctx", "grow_lane")
 
 
 def _compose(bundle, sctx, news, book, run, ticker=TICKER, epoch=EPOCH):

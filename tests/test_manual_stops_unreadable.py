@@ -140,15 +140,26 @@ def test_app_build_sites_use_strict_read():
 
 def test_app_banner_text_exists_and_is_rendered_at_all_sites():
     assert "Your manual stops couldn't be read from the database" in _APP
-    assert "are the automatic ones only. A manual stop that is tighter than the automatic " in _APP
+    # VerifyWithBrokerLines: the banner states what is in force and what clears it
+    banner = re.search(r"MANUAL_STOPS_UNREADABLE_BANNER = \((.*?)\n\)", _APP, re.S).group(1)
+    flat = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', banner))
+    assert "every stop shown is the automatic one" in flat
+    assert "🔴 Act Today's stop calls use it" in flat
+    assert "Every sale at a crossed automatic stop stands" in flat
+    assert "the stop in force is never below the automatic one" in flat
+    assert "No decision on a sale at or near a manual stop above the automatic one" in flat
+    assert "where your manual stop is already higher, keep yours" in flat
+    assert "🏠 Home reads your manual stops again" in flat
+    assert "broker" not in flat.lower()
+    assert "$" not in flat
     # the pre-C3 claim is false now that the held stop can be breached
     assert "moves down with the" not in _APP
     assert "rarely triggers on its own" not in _APP
-    assert "check your broker's stop orders." in _APP
+    assert "check your broker's stop orders." not in _APP
     assert len(re.findall(r"MANUAL_STOPS_UNREADABLE_BANNER\)", _APP)) == 3
     assert "st.error(MANUAL_STOPS_UNREADABLE_BANNER)" in _APP
     assert "st.warning(MANUAL_STOPS_UNREADABLE_BANNER)" in _APP
-    assert "$" not in re.search(r"MANUAL_STOPS_UNREADABLE_BANNER = \((.*?)\n\)", _APP, re.S).group(1)
+    assert "$" not in banner
 
 
 def test_app_publishes_none_and_stale_banner_renders_it():

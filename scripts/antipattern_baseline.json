@@ -663,6 +663,9 @@
     "stock_analyzer/sector_trigger_text.py": {
       "DISCLAIMER_TEXT\u001fawareness only | r {}% after the trade. This is an early heads-up. Awareness only, no action required.": 1
     },
+    "stock_analyzer/sell_check_notice.py": {
+      "DISCLAIMER_TEXT\u001fcheck your broker | ding may have had no stop, exit or de-risk check. Check your broker before relying on today's calls.": 1
+    },
     "stock_analyzer/sentiment_velocity.py": {
       "OFFLINE_SENTINEL_COLLAPSE\u001fdata.get(\"news_raw\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fheld_data.get(ticker) or {}": 1,
@@ -693,6 +696,10 @@
       "OFFLINE_SENTINEL_COLLAPSE\u001fevidence.get(\"blast_radius\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fevidence.get(\"clusters\") or []": 1,
       "OFFLINE_SENTINEL_COLLAPSE\u001fevidence.get(\"weakest_links\") or []": 1
+    },
+    "stock_analyzer/tax_report.py": {
+      "DISCLAIMER_TEXT\u001fverify against your broker | tax advice** \u2014 informational reconciliation only; verify against your broker's 1099-B before filing.": 1,
+      "DISCLAIMER_TEXT\u001fverify against your broker | titute tax advice. Consult a tax professional and verify against your broker's official 1099-B before filing.*": 1
     },
     "stock_analyzer/thesis_advisor.py": {
       "DISCLAIMER_TEXT\u001fcontext only | Engine read (context only \u2014 do not restate as a recommendation):": 1,

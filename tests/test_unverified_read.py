@@ -1,0 +1,365 @@
+"""VerifyWithBrokerLines (2026-12-25): the four lines that used to say "verify against your broker"
+now state what is in force and what clears it.
+
+* `stock_analyzer.unverified_read`: the 🏠 Home price-cross-check banner tail, the 📈 Analysis
+  note, and the "verdict withheld" fundamentals-gap line (all pure, plain text).
+* The manual-stops invariant the banner / K2 wording rests on: a composed stop is never below
+  the automatic one.
+* `buy_decision.decide` carries `grow_lane` so 📈 Analysis can say which Grow Today answer a
+  withheld verdict leaves standing.
+* app.py wiring (AST / text only; app.py is never imported).
+"""
+import ast
+import datetime
+import itertools
+import pathlib
+import re
+
+import pytest
+
+from stock_analyzer import unverified_read as uvr
+from tests._ast_cache import shared_tree, source_segment
+from tests.test_buy_decision import EPOCH, TICKER, TODAY, _book, _decide   # fixtures reused
+
+pytestmark = pytest.mark.fast
+
+_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_APP_PATH = _ROOT / "app.py"
+_APP = _APP_PATH.read_text(encoding="utf-8")
+
+_BAD_PHRASES = ("$", "**", "broker", "verify", "caution", "before acting", "in a minute")
+
+
+def _row(prev_ok=True, live_ok=True, primary="finnhub"):
+    return {"ok": False, "prev_ok": prev_ok, "live_ok": live_ok, "primary_source": primary,
+            "validator": "yahoo_finance", "other_price": 10.0}
+
+
+def _assert_clean(text):
+    assert isinstance(text, str) and text
+    low = text.lower()
+    for p in _BAD_PHRASES:
+        assert p not in low, (p, text)
+
+
+# ═════════════════ (a) Home banner tail ═══════════════════════════════════════════════
+def test_home_prev_only_names_the_exclusion_and_the_stand():
+    t = uvr.xcheck_home_text({"ANT": _row(prev_ok=False)}, "today", "Finnhub")
+    assert t == (
+        "ANT's move today is left out of Day Shock and the day change shown for it while the "
+        "two prior closes disagree. "
+        "For every name above, the stop, value and P&L stand as shown, and so do "
+        "🔴 Act Today's calls on it: stop calls are made on Finnhub's live price and the daily "
+        "price history behind each stop. This banner clears when the sources agree.")
+    _assert_clean(t)
+
+
+def test_home_live_only_has_no_exclusion_sentence():
+    t = uvr.xcheck_home_text({"ANT": _row(live_ok=False)}, "today", "Finnhub")
+    assert "left out of Day Shock" not in t
+    assert t.startswith("For every name above, the stop, value and P&L stand as shown")
+    assert "calls on it:" in t
+    _assert_clean(t)
+
+
+def test_home_mixed_rows_name_only_the_prev_names_in_the_exclusion():
+    bad = {"CCC": _row(live_ok=False), "BBB": _row(prev_ok=False), "AAA": _row(prev_ok=False)}
+    t = uvr.xcheck_home_text(bad, "in the last session (Fri Dec 25)", "Finnhub")
+    assert t.startswith("AAA and BBB's move in the last session (Fri Dec 25) is left out of "
+                        "Day Shock and the day change shown for them while the two prior closes "
+                        "disagree.")
+    assert "calls on them:" in t       # the standing sentence covers all three rows
+    assert "CCC's move" not in t
+    _assert_clean(t)
+
+
+def test_home_three_names_join_with_commas_and_and():
+    bad = {n: _row(prev_ok=False) for n in ("A1", "B2", "C3")}
+    t = uvr.xcheck_home_text(bad, "today", "Finnhub")
+    assert t.startswith("A1, B2 and C3's move today")
+
+
+def test_home_when_phrase_falsy_reads_today():
+    for w in (None, "", "   ", 5):
+        t = uvr.xcheck_home_text({"ANT": _row(prev_ok=False)}, w, "Finnhub")
+        assert "ANT's move today is left out" in t
+
+
+def test_home_primary_label_falls_back():
+    for lab in (None, "", "  ", 3, ["x"]):
+        t = uvr.xcheck_home_text({"ANT": _row(live_ok=False)}, "today", lab)
+        assert "the primary source's live price" in t, lab
+
+
+@pytest.mark.parametrize("bad", [None, {}, [], "ANT", 5, {"ANT": None}, {"ANT": "x"},
+                                 {None: _row()}, {"": _row()}, {"nan": _row()},
+                                 {"$": _row()}, [_row()]])
+def test_home_none_without_a_usable_row(bad):
+    assert uvr.xcheck_home_text(bad, "today", "Finnhub") is None
+
+
+def test_home_skips_malformed_rows_but_keeps_the_good_one():
+    t = uvr.xcheck_home_text({"BAD": "x", "ANT": _row(prev_ok=False), "Z": None},
+                             "today", "Finnhub")
+    assert t.startswith("ANT's move today")
+    assert "BAD" not in t and "calls on it:" in t
+
+
+def test_home_ticker_markup_is_cleaned():
+    t = uvr.xcheck_home_text({" ant<b> ": _row(prev_ok=False)}, "today", "Finnhub")
+    assert t.startswith("ANTB's move today")
+    assert "<" not in t and "*" not in t and "$" not in t
+
+
+def test_home_prev_ok_must_be_False_not_just_falsy():
+    t = uvr.xcheck_home_text({"ANT": _row(prev_ok=None)}, "today", "Finnhub")
+    assert "left out of Day Shock" not in t
+
+
+# ═════════════════ primary source ═════════════════════════════════════════════════════
+def test_primary_source_is_the_first_named_one():
+    bad = {"A": {"primary_source": ""}, "B": _row(primary="fmp"), "C": _row(primary="finnhub")}
+    assert uvr.xcheck_primary_source(bad) == "fmp"
+
+
+@pytest.mark.parametrize("bad", [None, {}, [], {"A": None}, {"A": {"primary_source": None}},
+                                 {"A": {"primary_source": 5}}])
+def test_primary_source_none_when_unnamed(bad):
+    assert uvr.xcheck_primary_source(bad) is None
+
+
+# ═════════════════ (b) Analysis note ══════════════════════════════════════════════════
+def test_analysis_text_names_and_clears():
+    t = uvr.xcheck_analysis_text({"BBB": _row(live_ok=False), "AAA": _row(prev_ok=False)})
+    assert t == ("This page's calls for AAA and BBB stand as shown. "
+                 "This note clears when the sources agree.")
+    _assert_clean(t)
+
+
+def test_analysis_text_single_name():
+    assert uvr.xcheck_analysis_text({"ANT": _row()}).startswith("This page's calls for ANT stand")
+
+
+@pytest.mark.parametrize("bad", [None, {}, [], "x", {"A": None}, {"": _row()}])
+def test_analysis_none_without_a_usable_row(bad):
+    assert uvr.xcheck_analysis_text(bad) is None
+
+
+# ═════════════════ (c) fundamentals gap ═══════════════════════════════════════════════
+_R = (" 🔄 Refresh All Data in the sidebar re-reads them. This is a data gap, not a change "
+      "in the company.")
+
+
+def _gap(held=False, lane=None, book_known=True, refresh=False, ticker="ANT"):
+    return uvr.fundamentals_gap_text(ticker, held=held, lane=lane, book_known=book_known,
+                                     refresh_clears=refresh)
+
+
+def test_gap_held():
+    assert _gap(held=True, refresh=True) == (
+        "No add decision on ANT from this page until its fundamentals read again; "
+        "🏠 Grow Today's call on ANT stands as shown there." + _R)
+    assert _gap(held=True, refresh=False).endswith("stands as shown there.")
+
+
+def test_gap_held_beats_lane_and_unknown_book():
+    for lane in (True, False, None):
+        for known in (True, False):
+            assert _gap(held=True, lane=lane, book_known=known).startswith(
+                "No add decision on ANT")
+
+
+def test_gap_book_unknown():
+    assert _gap(book_known=False, lane=True, refresh=True) == (
+        "No buy or add decision on ANT until its fundamentals and your holdings read again." + _R)
+    assert _gap(book_known=False, lane=False).startswith("No buy or add decision on ANT")
+
+
+def test_gap_lane_true():
+    assert _gap(lane=True, refresh=True) == (
+        "This page's verdict is withheld; 🏠 Grow Today's call on ANT (or today's emailed "
+        "pick) was made on an earlier read and stands as shown there." + _R)
+    # Review r1 blocker: never claim a BUY call stands (a released / leverage-held / budget-held
+    # pick stays in grow_tickers with no size); relay whatever Grow Today shows.
+    assert "buy call" not in _gap(lane=True)
+
+
+def test_gap_lane_false():
+    assert _gap(lane=False) == (
+        "No buy decision on ANT until its fundamentals read again: 🏠 Grow Today has no buy "
+        "call on ANT today.")
+
+
+def test_gap_lane_unknown():
+    for lane in (None, "x", 1):
+        assert _gap(lane=lane, refresh=True) == (
+            "No buy decision on ANT from this page until its fundamentals read again; any "
+            "🏠 Grow Today call on ANT stands as shown there." + _R)
+
+
+def test_gap_refresh_claim_only_when_true():
+    for kw in (dict(held=True), dict(book_known=False), dict(lane=True), dict(lane=False),
+               dict(lane=None)):
+        assert "Refresh All Data" not in _gap(refresh=False, **kw)
+        assert "Refresh All Data" not in _gap(refresh=None, **kw)
+        assert "Refresh All Data" in _gap(refresh=True, **kw)
+
+
+def test_gap_book_known_must_be_True_to_be_known():
+    # an unreadable flag fails closed: no lane answer is relayed on it
+    assert _gap(book_known=None, lane=True).startswith("No buy or add decision on ANT")
+
+
+@pytest.mark.parametrize("ticker", [None, "", "  ", "nan", "None", "$", 5.5, object()])
+def test_gap_bad_ticker_reads_this_name_and_never_raises(ticker):
+    for kw in (dict(held=True), dict(book_known=False), dict(lane=True), dict(lane=False),
+               dict(lane=None)):
+        t = uvr.fundamentals_gap_text(ticker, held=kw.get("held", False), lane=kw.get("lane"),
+                                      book_known=kw.get("book_known", True), refresh_clears=True)
+        assert "this name" in t, (ticker, kw)
+
+
+def test_gap_ticker_is_cleaned_and_upper_cased():
+    assert "on ANT" in _gap(ticker=" ant ")
+    assert "<" not in _gap(ticker="a<b>") and "*" not in _gap(ticker="a*b")
+    assert "$" not in _gap(ticker="$a")
+
+
+def test_gap_none_ticker_names_this_name():
+    assert "on this name" in _gap(ticker=None, lane=False)
+
+
+@pytest.mark.parametrize("held,lane,known,refresh", list(itertools.product(
+    (True, False, None), (True, False, None), (True, False, None), (True, False, None))))
+def test_every_gap_output_is_clean(held, lane, known, refresh):
+    _assert_clean(uvr.fundamentals_gap_text("ANT", held=held, lane=lane, book_known=known,
+                                            refresh_clears=refresh))
+
+
+# the refresh claim is true only when Business Quality is the missing pillar and technical is not
+@pytest.mark.parametrize("bundle,want", [
+    ({"fundamentals_available": False, "val_available": False}, True),
+    ({"fundamentals_available": False}, True),
+    ({"fundamentals_available": False, "t_available": False}, False),
+    ({"val_available": False}, False),                          # valuation-only gap
+    ({"t_available": False}, False),
+    ({}, False), (None, False), ("x", False),
+    ({"asset_type": "etf", "etf_available": False}, False),
+])
+def test_refresh_clears_gap(bundle, want):
+    assert uvr.refresh_clears_gap(bundle) is want
+
+
+# ═════════════════ the manual-stop invariant the banner / K2 wording rests on ═════════
+def test_composed_stop_is_never_below_the_automatic_stop():
+    from stock_analyzer.held_stop import compose_with_manual
+    autos = (10.0, 50.25, 0.5)
+    for auto in autos:
+        for manual in (None, 0.0, -1.0, auto - 1.0, auto - 0.01, auto, auto + 0.01, auto + 5.0,
+                       float("nan")):
+            stop, _is_manual = compose_with_manual(auto, manual)
+            assert stop is not None and stop >= auto, (auto, manual, stop)
+    # a manual stop higher than the automatic one wins; a lower one never does
+    assert compose_with_manual(10.0, 11.0) == (11.0, True)
+    assert compose_with_manual(10.0, 9.0) == (10.0, False)
+
+
+# ═════════════════ buy_decision.decide carries grow_lane ══════════════════════════════
+def _lane_book(grow_tickers, allocs=None, **over):
+    return _book(budget={"day": TODAY.isoformat(), "grow_tickers": list(grow_tickers),
+                         "per_ticker": {}}, allocs=allocs, **over)
+
+
+def test_decide_carries_grow_lane_true():
+    d = _decide(book=_lane_book([TICKER], allocs={}))
+    assert d["grow_lane"] is True
+
+
+def test_decide_carries_grow_lane_false():
+    d = _decide(book=_lane_book([], allocs={}))
+    assert d["grow_lane"] is False
+
+
+def test_decide_carries_grow_lane_none_for_a_budget_from_another_day():
+    book = _book(budget={"day": (TODAY - datetime.timedelta(days=1)).isoformat(),
+                         "grow_tickers": [TICKER], "per_ticker": {}}, allocs={})
+    assert _decide(book=book)["grow_lane"] is None
+    assert _decide()["grow_lane"] is None                 # no budget at all
+
+
+def test_decide_grow_lane_equals_in_lane():
+    from stock_analyzer import entry_rr_hold as erh
+    for book in (_lane_book([TICKER], allocs={}), _lane_book([], allocs={}), _book()):
+        want = erh.in_lane(TICKER, erh.lane_budget(book.get("budget"), book.get("memo"), TODAY,
+                                                   EPOCH), book.get("allocs"), TODAY)
+        assert _decide(book=book)["grow_lane"] is want
+
+
+def test_crash_dict_has_grow_lane_none():
+    d = _decide(bundle={"rec": None})            # a malformed bundle makes decide fail closed
+    assert d.get("decide_crashed") is True
+    assert "grow_lane" in d and d["grow_lane"] is None
+
+
+# ═════════════════ app.py wiring (text / AST only) ════════════════════════════════════
+def test_app_imports_the_module():
+    assert re.search(r"^from stock_analyzer import unverified_read\b", _APP, re.M)
+
+
+def test_site2_home_banner_calls_xcheck_home_text():
+    tree = shared_tree(_APP_PATH)
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "xcheck_home_text"]
+    assert len(calls) == 1
+    src = source_segment(_APP, calls[0])
+    assert "_xc_bad" in src and "_move_when_phrase(" in src and "_provider_label(" in src
+    assert "Treat stops" not in _APP
+
+
+def test_site3_analysis_note_calls_xcheck_analysis_text():
+    tree = shared_tree(_APP_PATH)
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "xcheck_analysis_text"]
+    assert len(calls) == 1
+    assert "_an_bad" in source_segment(_APP, calls[0])
+    assert "Verify against your broker before acting" not in _APP
+
+
+def test_site4_gap_line_calls_fundamentals_gap_text_inside_safe_html_with_the_lane():
+    tree = shared_tree(_APP_PATH)
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "fundamentals_gap_text"]
+    assert len(calls) == 1
+    src = source_segment(_APP, calls[0])
+    assert ".get('grow_lane')" in src or '.get("grow_lane")' in src
+    # Review r1: pin the derivations, so a later edit can't silently flip one.
+    norm = src.replace('"', "'")
+    assert ".get('held') is True or _da_entry.get('unpriced') is True" in norm
+    assert ".get('holdings_unknown') is not True" in norm
+    assert ".get('decide_crashed') is not True" in norm
+    assert "refresh_clears_gap(r)" in norm
+    for kw in ("held", "lane", "book_known", "refresh_clears"):
+        assert any(k.arg == kw for k in calls[0].keywords), kw
+    # the call sits inside a _safe_html(...) call
+    outer = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+             and n.func.id == "_safe_html"
+             and any(c is calls[0] for c in ast.walk(n))]
+    assert outer, "fundamentals_gap_text must be wrapped in _safe_html"
+
+
+def test_old_broker_sentences_are_gone_from_app():
+    for old in ("verify against your broker", "verify on your broker",
+                "Verify against your broker", "check your broker's stop orders",
+                "momentarily missing here", "Treat stops / P&L"):
+        assert old not in _APP, old
+    assert "verify against your broker before trusting a stop" not in _APP
+
+
+def test_user_guide_states_the_new_banner_sentence():
+    assert ("a red banner names the ticker and says that its stop, value, P&L and "
+            "🔴 Act Today's calls stand as shown (stop calls use the primary source's live "
+            "price) until the sources agree") in _APP

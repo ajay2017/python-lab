@@ -178,8 +178,11 @@ def _stopless_rows(value, skip) -> list:
 
 
 _K2_TEXT = ("Your manual stops couldn't be read, so stop breaches were checked against the "
-            "automatic stops only: a breach of a tighter manual stop would show no card. "
-            "Check your broker's stop orders.")
+            "automatic stops only. Every sale at a crossed automatic stop stands: the stop in "
+            "force is never below the automatic one. No decision on a sale at or near a manual "
+            "stop above the automatic one: if one has been crossed, no card shows. A raise-stop "
+            "call is measured from the automatic stop: where your manual stop is already higher, "
+            "keep yours. This clears when 🏠 Home reads your manual stops again (refresh 🏠 Home).")
 
 
 def _manual_stops_item(rows):
