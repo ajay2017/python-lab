@@ -54,7 +54,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.daily_briefing import _grow_today
 from stock_analyzer.macro_calendar import HIGH, MEDIUM
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df, make_port_df_with_book
 from tests.test_daily_briefing import _etf_candidate, _scanner_df
 
 pytestmark = pytest.mark.fast
@@ -274,7 +274,12 @@ def _build_scenarios() -> dict:
 # ── execution + serialisation ───────────────────────────────────────────────
 
 def _run(s: dict) -> dict:
-    port_df = make_port_df(s["port_rows"]) if s["port_rows"] else None
+    # RiskAdvisorElevatedVsRoom: G-16 reads the RAW market-value share of the frame, so each held
+    # row's market value is proportional to its weight and a weightless Other row fills the book to
+    # 100k (an unset market value defaulted to 1000 a row, so a held row's share of the frame had
+    # no relation to its weight: 3 rows of 5% read as a 67% Tech sector).
+    port_df = make_port_df_with_book([{"market_value": r.get("weight", 10.0) * 1000.0, **r}
+                                      for r in s["port_rows"]]) if s["port_rows"] else None
     scanner = _scanner_df(s["rows"]) if s["rows"] else None
     ctx = {"tone": s["tone"], "sp500_pct": s["pct"], "nasdaq_pct": s["pct"] * 1.2,
            "leading_sectors": []}

@@ -37,6 +37,7 @@ from stock_analyzer import stop_breach_timing as _stop_breach_timing
 from stock_analyzer import revision_flag as _revision_flag
 from stock_analyzer import earnings_stop_cover as _esc
 from stock_analyzer import report_window as _report_window   # #25: has a name reporting today already reported?
+from stock_analyzer import concentration_band as _concentration_band
 from stock_analyzer import report_date_once as _report_date_once   # ReportDayAhead: the report date printed once
 from stock_analyzer.constants import (
     COMPOSITE_BUY,
@@ -1180,10 +1181,13 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     _macro_block_reasons:   dict = dict(_macro_map["reasons"]) if _macro_map else {}
 
     # Sector concentration gate — sectors already AT/ABOVE the hard cap. Opening
-    # or adding to a position in such a sector worsens a breach the Risk Advisor
-    # is simultaneously telling the user to TRIM (the ESTC case: a Strong-Buy add
-    # surfaced while its sector was 44% over the 35% cap). The deploy-capital
-    # signal must defer to the protect-capital signal. Mirrors the macro gate.
+    # or adding to a position in such a sector deepens a concentration the cap
+    # exists to stop (the ESTC case: a Strong-Buy add surfaced while its sector
+    # was 44% over the 35% cap). Since RiskAdvisorElevatedVsRoom (2026-12-25) the
+    # cap holds buys and the Risk Advisor trims only from SECTOR_TRIM_TRIGGER, so
+    # the hold stands alone: no add while the sector is at the cap. Mirrors the
+    # macro gate. The weight is the RAW market-value share (concentration_band),
+    # so it reads the same side of the cap as the dollars and the advisor do.
     _breached_sectors: set = set()
     _sector_wt_map: dict = {}
     if port_df is not None and not port_df.empty and "Weight (%)" in port_df.columns:
@@ -1193,6 +1197,9 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         # a phantom cap breach. Mirrors risk_advisor's UNCLASSIFIED_SECTOR exclusion.
         _sector_wt_map = {str(_s): _f(_w, 0) for _s, _w in _sec_wt.items()
                           if str(_s) != UNCLASSIFIED_SECTOR}
+        _raw_sec = _concentration_band.raw_sector_pcts(port_df)
+        if _raw_sec is not None:
+            _sector_wt_map = dict(_raw_sec)
         _breached_sectors = {_s for _s, _w in _sector_wt_map.items()
                              if _w >= SECTOR_CEILING}
 
@@ -2873,7 +2880,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                     })
                     continue
                 # Sector concentration gate — don't add to a position whose sector
-                # is over the hard cap (Risk Advisor is recommending a trim there).
+                # is at or over the hard cap (buys are held there; a trim comes only
+                # from SECTOR_TRIM_TRIGGER, RiskAdvisorElevatedVsRoom).
                 if _gate == "G-16":
                     sector_blocked_adds.append({
                         "ticker":  ticker,
@@ -2884,7 +2892,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                         "gap":     gap,
                         "reason":  (
                             f"{sector} sector ≥ {SECTOR_CEILING:.0f}% hard cap — "
-                            "trim the sector before adding. A Strong Buy here is a "
+                            "no add while it is there. A Strong Buy here is a "
                             "KEEP, not an add."
                         ),
                         "gate_id":        "G-16",

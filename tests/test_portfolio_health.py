@@ -467,11 +467,128 @@ def test_build_improvements_picks_top_2_lowest_scores():
 
 
 def test_build_improvements_low_bucket_below_40_mid_at_or_above():
-    scored_asc = [("concentration", 39.9), ("sector_balance", 40.0)]
-    sub_scores = {"concentration": {"detail": {}}, "sector_balance": {"detail": {}}}
+    scored_asc = [("sector_balance", 39.9), ("diversification", 40.0)]
+    sub_scores = {"sector_balance": {"detail": {}}, "diversification": {"detail": {}}}
     result = ph._build_improvements(scored_asc, sub_scores)
-    assert result[0]["action"] == ph._IMPROVEMENT["concentration"]["low"]
-    assert result[1]["action"] == ph._IMPROVEMENT["sector_balance"]["mid"]
+    assert result[0]["action"] == ph._IMPROVEMENT["sector_balance"]["low"]
+    assert result[1]["action"] == ph._IMPROVEMENT["diversification"]["mid"]
+
+
+def test_concentration_improvement_is_the_decision_line_in_any_bucket():
+    from stock_analyzer import sector_no_trim
+    detail = {"sector_raw_pct": 36.0, "sector_raw_name": "Tech", "max_name_wt": 12.0,
+              "worst_name": "AAA"}
+    for score in (10.0, 39.9, 40.0, 70.0):
+        (r,) = ph._build_improvements([("concentration", score)],
+                                      {"concentration": {"detail": detail}})
+        assert r["action"] == sector_no_trim.health_line(detail)
+    assert "concentration" not in ph._IMPROVEMENT
+    assert "trim before adding" not in str(ph._IMPROVEMENT)
+
+
+def test_concentration_score_detail_carries_the_raw_top_real_sector():
+    # a 50% Other bucket (40k of 80k) does not displace the real top sector (25%)
+    df = make_port_df([
+        {"ticker": "O1", "weight": 20.0, "sector": "Other", "market_value": 20_000.0},
+        {"ticker": "O2", "weight": 20.0, "sector": "Other", "market_value": 20_000.0},
+        {"ticker": "T1", "weight": 10.0, "sector": "Tech", "market_value": 10_000.0},
+        {"ticker": "T2", "weight": 10.0, "sector": "Tech", "market_value": 10_000.0},
+        {"ticker": "H1", "weight": 10.0, "sector": "Health", "market_value": 10_000.0},
+        {"ticker": "H2", "weight": 10.0, "sector": "Health", "market_value": 10_000.0},
+    ])
+    d = ph._concentration_score(df)["detail"]
+    assert d["sector_raw_name"] in ("Tech", "Health") and d["sector_raw_pct"] == 25.0
+    assert d["sector_raw_text"] == "25.0"
+
+
+def test_concentration_score_detail_raw_is_none_without_market_values():
+    df = make_port_df([{"ticker": "A", "weight": 12.0}]).drop(columns=["Market Value"])
+    d = ph._concentration_score(df)["detail"]
+    assert d["sector_raw_pct"] is None and d["sector_raw_name"] is None
+    assert d["sector_raw_text"] == "—"
+
+
+def _hl(sector_pct, name_wt, sector="Tech", name="AAA"):
+    from stock_analyzer import sector_no_trim
+    return sector_no_trim.health_line({
+        "sector_raw_pct": sector_pct, "sector_raw_name": sector,
+        "max_name_wt": name_wt, "worst_name": name})
+
+
+def test_health_line_sector_bands():
+    assert _hl(30.0, 12.0).startswith("No sector or single-name trim or hold: your largest sector (Tech, 30.0%)")
+    assert _hl(34.0, 12.0).startswith("No sector or single-name trim or hold:")
+    assert _hl(36.0, 12.0) == (
+        "Tech is 36.0% of your holdings, at or above your 35% sector cap: new buys in it are "
+        "held, and no trim is made below 38%.")
+    assert _hl(39.0, 12.0) == (
+        "Tech is 39.0% of your holdings, at or above the 38% sector trim trigger: new buys in "
+        "it are held, and 🏠 Act Today states today's trim of it back to 25% of what stays "
+        "invested.")
+
+
+def test_health_line_name_bands_and_combined_order():
+    assert _hl(30.0, 16.0) == (
+        "AAA is 16.0% of your book, at or above the 15% single-name cap: adds to it are held, "
+        "and no trim is made at or below 18%.")
+    assert _hl(30.0, 19.0) == (
+        "AAA is 19.0% of your book, over the 18% single-name trim trigger: adds to it are "
+        "held, and 🏠 Act Today states today's trim of it back to 15%.")
+    assert _hl(30.0, 12.0).count("single-name cap") == 1
+    # sector 36 (at cap) + name 19 (trim): the name's trim is named first
+    assert _hl(36.0, 19.0).startswith("AAA is 19.0% of your book, over the 18%")
+    # sector TRIM beats name TRIM
+    assert _hl(39.0, 19.0).startswith("Tech is 39.0% of your holdings, at or above the 38%")
+    # sector at cap beats name at cap
+    assert _hl(36.0, 16.0).startswith("Tech is 36.0% of your holdings, at or above your 35%")
+
+
+def test_health_line_unreadable_never_an_all_clear():
+    want = "No concentration decision here: the sector or single-name weight couldn't be read."
+    assert _hl(None, 12.0) == want
+    assert _hl(30.0, None) == want
+    assert _hl(float("nan"), 12.0) == want
+    from stock_analyzer import sector_no_trim
+    assert sector_no_trim.health_line({}) == want
+    assert sector_no_trim.health_line(None) == want
+    for t in (_hl(30.0, 12.0), _hl(36.0, 12.0), _hl(39.0, 19.0)):
+        assert "trim before adding" not in t and "warn" not in t.lower()
+
+
+def test_health_line_a_40_pct_other_bucket_does_not_trip_the_sector_band():
+    df = make_port_df([
+        {"ticker": "O1", "weight": 20.0, "sector": "Other", "market_value": 20_000.0},
+        {"ticker": "O2", "weight": 20.0, "sector": "Other", "market_value": 20_000.0},
+        {"ticker": "T1", "weight": 10.0, "sector": "Tech", "market_value": 10_000.0},
+        {"ticker": "T2", "weight": 10.0, "sector": "Tech", "market_value": 10_000.0},
+        {"ticker": "H1", "weight": 10.0, "sector": "Health", "market_value": 10_000.0},
+        {"ticker": "H2", "weight": 10.0, "sector": "Health", "market_value": 10_000.0},
+    ])
+    d = ph._concentration_score(df)["detail"]
+    d = dict(d, max_name_wt=12.0, worst_name="T1")
+    from stock_analyzer import sector_no_trim
+    assert sector_no_trim.health_line(d).startswith("No sector or single-name trim or hold:")
+
+
+def test_grade_labels_c_and_f():
+    assert ph._grade(55.0) == ("C", "Structural gaps")
+    assert ph._grade(10.0) == ("F", "Weak construction")
+    assert ph._grade(-5.0) == ("F", "Weak construction")      # the fallback
+    assert ph._grade(70.0)[1] == "Solid foundation"
+    assert ph._grade(40.0)[1] == "Structural concerns"
+
+
+def test_build_specific_concentration_prefers_the_raw_sector_and_pct_text():
+    detail = {"max_name_wt": 5.0, "worst_name": "AAPL", "max_sector_wt": 35.0,
+              "worst_sector": "Tech", "sector_raw_pct": 34.96, "sector_raw_name": "Health",
+              "sector_raw_text": "34.9", "name_ceiling": 15.0, "sector_ceiling": 35.0}
+    text = ph._build_specific("concentration", detail)
+    assert "Health" in text and "34.9%" in text and "Tech" not in text
+    # no raw fields: the rounded figures as before; the cap defaults come from the constants
+    legacy = {"max_name_wt": 5.0, "worst_name": "AAPL", "max_sector_wt": 30.0,
+              "worst_sector": "Tech"}
+    t2 = ph._build_specific("concentration", legacy)
+    assert "Tech" in t2 and "30.0%" in t2 and "(sector cap: 35.0%)" in t2
 
 
 # ── compute_health_score ────────────────────────────────────────────────────

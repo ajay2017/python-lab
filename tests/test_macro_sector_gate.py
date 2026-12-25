@@ -15,7 +15,7 @@ from stock_analyzer.constants import (
 from stock_analyzer.daily_briefing import _grow_today
 from stock_analyzer.macro_calendar import HIGH
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation
-from tests.conftest import find_item, make_port_df
+from tests.conftest import find_item, make_port_df, make_port_df_with_book
 
 pytestmark = pytest.mark.fast
 
@@ -378,7 +378,9 @@ def _composite(sector, total=COMPOSITE_BUY + 10, **kw):
 
 
 def _grow(sector, events, row_sector="Watchlist", total=COMPOSITE_BUY + 10, **ckw):
-    port = make_port_df([{"ticker": "HELD", "weight": 10.0, "sector": "Healthcare"}])
+    # RiskAdvisorElevatedVsRoom: G-16 reads the raw share of the frame, so the book carries a filler
+    port = make_port_df_with_book([{"ticker": "HELD", "weight": 10.0, "sector": "Healthcare",
+                                    "market_value": 10_000.0}])
     scanner = _scanner([{"ticker": "NEW", "sector": row_sector, "score": COMPOSITE_BUY + 10}])
     ev = None if events is None else [
         {"impact": HIGH, "date": (GT + timedelta(days=1)).isoformat(),

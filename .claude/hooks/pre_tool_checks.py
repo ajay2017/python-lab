@@ -2035,6 +2035,15 @@ _GATE_FILES = {
     # ONE session apart (a day move) or a gap, and words the missing day; a wrong call labels a
     # multi-day move as today's tone, so Grow Today buys on a down day or holds on a bull one.
     "stock_analyzer/index_move.py",
+    # Added 2026-12-25 (RiskAdvisorElevatedVsRoom C1): the one place that says which concentration
+    # band a sector / single-name weight is in (under the cap, held at the cap, trim) and how the
+    # raw sector share is read and printed; a wrong band holds a buy that fits or trims a sector
+    # that is under its trigger.
+    "stock_analyzer/concentration_band.py",
+    # Added 2026-12-25 (RiskAdvisorElevatedVsRoom C2): words the sector no-trim decision on Risk
+    # Analysis, the Trade Journal and Health and decides when it is withheld (unread Act Today
+    # read, unpriced holding); a wrong call states "no trim" on a book it could not check.
+    "stock_analyzer/sector_no_trim.py",
 }
 
 

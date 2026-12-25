@@ -24,7 +24,7 @@ from stock_analyzer.constants import (
     NEWS_SENTIMENT_NEGATIVE,
 )
 from stock_analyzer.daily_briefing import _grow_today
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share
 
 pytestmark = pytest.mark.fast
 

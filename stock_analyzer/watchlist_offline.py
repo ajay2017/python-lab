@@ -148,8 +148,10 @@ _PLAN_CARDS_OFF = "beta, Sharpe, volatility, drawdown and tail-risk cards"
 # Appended when the size-limit list holds no sector / single-name card. Not an all-clear:
 # a large holding with a low score is outside the single-name card (concentration_recs
 # emits it only for an unscored or not-weak name) and is flagged on Home's Brief instead,
-# and the unclassified rec exists only for an "Other" bucket at the Elevated level.
-PLAN_NO_CARD_SENTENCE = (" The size-limit checks raised no sector or single-name card here. A "
+# and the unclassified rec exists only for an "Other" bucket at the Elevated level. The sector
+# rec is always present for a book with a real sector (the OK "No Sector Trim" card included),
+# so an OK-only list is NOT a card (`has_breach` skips priority "OK").
+PLAN_NO_CARD_SENTENCE = (" The size-limit checks raised no sector trim or single-name card here. A "
                          "large holding with a low score is flagged on 🏠 Home's Brief instead.")
 # The "Well Managed" tile's help while the plan is size-limit-only.
 PLAN_WELL_MANAGED_HELP_SIZE_ONLY = ("Size-limit checks only: beta, Sharpe, volatility, "
@@ -250,7 +252,8 @@ def risk_action_plan_view(full, conc, risk_coverage) -> dict:
             why = ("the portfolio risk metrics couldn't be computed in 🏠 Home's last build. "
                    f"Revisit 🏠 Home to retry the {_PLAN_CARDS_OFF}.")
         note = lead + why
-        has_breach = any(isinstance(r, dict) and r.get("type") in _RA_CONC_TYPES for r in conc)
+        has_breach = any(isinstance(r, dict) and r.get("type") in _RA_CONC_TYPES
+                         and r.get("priority") != "OK" for r in conc)
         if not has_breach:
             note += PLAN_NO_CARD_SENTENCE
         return {"recs": conc, "note": note}

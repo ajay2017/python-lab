@@ -230,7 +230,7 @@ def test_build_with_largest_holding_breached_holds_both_cards_and_matches_signal
     # Signals parity: the REDUCE card there defers to a Brief Act Today item for this
     # sector; it must really exist now even when the sector's top name is breached.
     state = sector_trigger_text.card_state({"sector": "Tech"}, [dict(_REC)])
-    assert state["band"] == "hard_cap"
+    assert state["band"] == "trim"
     assert any(f.get("sector") == "Tech" for i in brief["act_today"]
                for f in (i.get("risk_flags") or []))
 

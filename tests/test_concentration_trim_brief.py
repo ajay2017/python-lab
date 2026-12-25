@@ -29,7 +29,7 @@ from stock_analyzer.constants import (
     TOLERANCE_WATCH,
     WEAK_LARGE_TRIM_TO_PCT,
 )
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share
 from tests.test_brief_consolidation_c2 import _SPY_DOWN, _held as _ro_held
 from tests.test_risk_off_pace import _OKTA_ROW_MON, _OKTA_SOLD_MON, _TUE, _TUE_EVENING
 from tests.test_risk_off_pace import _spy as _ro_spy

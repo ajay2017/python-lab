@@ -26,6 +26,11 @@ def test_sector_elevated_below_sector_ceiling():
     assert c.SECTOR_ELEVATED < c.SECTOR_CEILING
 
 
+def test_sector_trim_trigger_above_sector_ceiling():
+    # RiskAdvisorElevatedVsRoom: SECTOR_ELEVATED < SECTOR_CEILING < SECTOR_TRIM_TRIGGER.
+    assert c.SECTOR_ELEVATED < c.SECTOR_CEILING < c.SECTOR_TRIM_TRIGGER
+
+
 def test_single_name_ceiling_below_its_trim_trigger():
     assert c.SINGLE_NAME_CEILING < c.SINGLE_NAME_TRIM_TRIGGER
 

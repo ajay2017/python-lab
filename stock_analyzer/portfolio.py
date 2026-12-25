@@ -4,6 +4,8 @@ import numbers
 import numpy as np
 
 from stock_analyzer.constants import COMPOSITE_BUY, COMPOSITE_SELL, DIVERSIFY_SCAN_CAP, UNCLASSIFIED_SECTOR, SINGLE_NAME_CEILING, SINGLE_NAME_TRIM_TRIGGER, SECTOR_CEILING, SECTOR_REDUCE_TRIGGER, ATR_STOP_MULT, GAP_TO_STOP_ROUND_DECIMALS, CORR_HIGH_PAIRS_THRESHOLD, CORR_DANGER_PAIRS_THRESHOLD, APPROACHING_STOP_GAP_PCT, ALERT_PNL_PROFIT_TAKE_PCT, ALERT_PNL_STOP_LOSS_PCT, REBALANCE_ADD_MIN_SCORE, REBALANCE_ADD_UNDERSIZED_PCT, REBALANCE_REVIEW_GAP_PCT, DIVERSIFY_REDUCE_HIGH_URGENCY_PCT, DIVERSIFY_ADD_SKIP_PCT, DIVERSIFY_ADD_TARGET_PCT, PT_TARGET_LOOKBACK_DAYS, STOP_RATCHET_LEVELS, EARNINGS_IMMINENT_DAYS, EARNINGS_CRITICAL_DAYS, REDEPLOY_CORR_DIVERSIFIER_MAX, REDEPLOY_CORR_CORRELATED_MIN, CORR_MIN_OBS_TRUSTED, BETA_MIN_RETURNS
+from stock_analyzer.constants import SECTOR_ELEVATED, SECTOR_TRIM_TRIGGER
+from stock_analyzer import concentration_band as _concentration_band
 from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer import asset_type
 from stock_analyzer import owner_sectors
@@ -928,14 +930,31 @@ def alerts(
                 "msg": f"⛔ **{ticker}** bearish signal with {pnl:.1f}% loss — stop at ${row['Stop']:.2f}{_tier_note}",
             })
 
-    # Sector concentration
-    sector_exp = sector_exposure(portfolio_df)
-    for _, row in sector_exp.iterrows():
-        if row["Pct"] > SECTOR_CEILING:
-            result.append({
-                "level": "warning", "category": "concentration",
-                "msg": f"🏭 **{row['Sector']}** represents {row['Pct']:.0f}% of portfolio — high sector concentration",
-            })
+    # Sector concentration (RiskAdvisorElevatedVsRoom): the app's decision per sector,
+    # from the RAW market-value share (`concentration_band`); a sector under the cap has
+    # no line, the unclassified bucket is outside the cap.
+    _raw_al = _concentration_band.raw_sector_pcts(portfolio_df)
+    if _raw_al:
+        _al_top = max(_raw_al.values())
+        for _sec, _pct in _raw_al.items():
+            _bd = _concentration_band.sector_band(_pct)
+            if _bd not in (_concentration_band.AT_CAP, _concentration_band.TRIM):
+                continue
+            _txt = _concentration_band.pct_text(_pct)
+            if _pct < _al_top:
+                _msg = (f"🏭 **{_sec}** is {_txt}% of portfolio, at or above your "
+                        f"{SECTOR_CEILING:.0f}% sector cap: new buys in it are held. No trim: "
+                        f"🏠 Act Today sizes a sector trim only for your largest sector.")
+            elif _bd == _concentration_band.TRIM:
+                _msg = (f"🏭 **{_sec}** is {_txt}% of portfolio, at or above the "
+                        f"{SECTOR_TRIM_TRIGGER:.0f}% sector trim trigger: new buys in it are "
+                        f"held, and 🏠 Act Today states today's trim of it back to "
+                        f"{SECTOR_ELEVATED:.0f}% of what stays invested.")
+            else:
+                _msg = (f"🏭 **{_sec}** is {_txt}% of portfolio, at or above your "
+                        f"{SECTOR_CEILING:.0f}% sector cap: new buys in it are held. No trim "
+                        f"below {SECTOR_TRIM_TRIGGER:.0f}%.")
+            result.append({"level": "warning", "category": "concentration", "msg": _msg})
 
     # ── Data-driven alerts (require held_data) ────────────────────────────────
     if held_data:
@@ -2409,6 +2428,10 @@ def diversification_recommendations(
     held_tickers = set(port_df["Ticker"].tolist())
     sec_exp = sector_exposure(port_df)
     sector_pcts = dict(zip(sec_exp["Sector"], sec_exp["Pct"]))
+    # RiskAdvisorElevatedVsRoom: the sector's RAW share rides on each REDUCE rec as
+    # `current_pct_raw` (None when it can't be read: the unclassified bucket, or a frame
+    # with no readable market value), so the card prints the same number the advisor does.
+    _raw_div = _concentration_band.raw_sector_pcts(port_df)
 
     # ── REDUCE: overweight sectors ────────────────────────────────────────────
     for sector, pct in sector_pcts.items():
@@ -2463,6 +2486,7 @@ def diversification_recommendations(
                 "urgency":         "high" if pct > DIVERSIFY_REDUCE_HIGH_URGENCY_PCT else "medium",
                 "sector":          sector,
                 "current_pct":     round(pct, 1),
+                "current_pct_raw": None if _raw_div is None else _raw_div.get(sector),
                 "target_pct":      target_pct,
                 "reduce_pct":      reduce_pct,
                 "reduce_dollars":  round(portfolio_value * _reduce_frac / 100),
@@ -2470,7 +2494,7 @@ def diversification_recommendations(
                 "n_holdings":      _n_holdings,
                 "reason": (
                     f"{sector} is {pct:.1f}% of your portfolio, above the {SECTOR_REDUCE_TRIGGER:.0f}% "
-                    f"diversification trigger. Awareness only. "
+                    f"diversification trigger. "
                     f"Intra-sector correlation means these names move together on the same macro catalyst."
                 ),
             })

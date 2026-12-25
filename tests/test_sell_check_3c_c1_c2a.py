@@ -17,6 +17,14 @@ Regenerated for A4 C3a-i on 2026-12-22: only `recommendation` / `expected_outcom
 single-name concentration cards changed (blank: the card states its decision in
 `single_name_decision`, and 🏠 Act Today owns the sale).
 
+Regenerated for RiskAdvisorElevatedVsRoom C1 on 2026-12-25: only the sector concentration rec
+changed (the band rec / OK rec / the 38% trim trigger, raw market-value basis; new keys
+`sector_band` / `sector_pct`). The grid's existing cases keep their frames (market values that
+are NOT proportional to the weights), so every NON-sector rec in them is byte-identical to the
+pre-change output (checked when the fixture was regenerated); five new `*_raw` cases carry
+market values proportional to the weights, so the HIGH / band / OK sector branches are in the
+grid too.
+
 C2a: `build_risk_bundle` publishes `concentration_recs`; `build_daily_briefing` takes
 `concentration_recs=` and uses it wherever `risk_recs` is None; `tuneup_note` words the
 "Tune-up checks are off" disclosure; the sector rec carries `trim_unscored` (U2) and the
@@ -36,6 +44,7 @@ from stock_analyzer import risk_window
 from stock_analyzer.constants import (
     SECTOR_CEILING,
     SECTOR_ELEVATED,
+    SECTOR_TRIM_TRIGGER,
     SINGLE_NAME_CEILING,
 )
 from stock_analyzer.risk_advisor import build_risk_advisor_recommendations
@@ -123,6 +132,30 @@ def _grid_cases():
             {"ticker": "BBB", "weight": 10.0, "sector": "Tech", "score": 55},
             {"ticker": "ANT", "weight": 8.0, "sector": "Tech", "score": _NAN},
             {"ticker": "DDD", "weight": 8.0, "sector": "Health", "score": 65}]), None),
+    ] + _raw_grid_cases(old_buy)
+
+
+def _raw_grid_cases(old_buy):
+    """RiskAdvisorElevatedVsRoom: cases whose market values are proportional to the weights
+    (the sector band reads the raw market-value share), one per band plus the account basis."""
+    def raw(rows):
+        return [dict(r, market_value=r["weight"] * 1000.0) for r in rows]
+    tech = lambda ws, extra=(): raw(      # noqa: E731
+        [{"ticker": t, "weight": w, "sector": "Tech", "score": s, "beta": b}
+         for t, w, s, b in zip(("AAA", "BBB", "CCC"), ws, (70, 55, 40), (1.9, 1.6, 1.4))]
+        + [{"ticker": "DDD", "weight": 8.0, "sector": "Health", "score": 65, "beta": 0.6}]
+        + list(extra))
+    return [
+        ("raw_sector_under_cap_34_99", dict(rows=tech((12.0, 12.0, 10.99))), None),
+        ("raw_sector_at_cap_36", dict(rows=tech((12.0, 12.0, 12.0))), None),
+        ("raw_sector_trim_38", dict(rows=tech((13.0, 13.0, 12.0)), beta=2.0, sharpe=-0.3,
+                                    ann_volatility=40.0, sortino=-0.2, var_95_pct=-3.5,
+                                    cvar_95_pct=-9.0, max_drawdown=-35.0), old_buy),
+        ("raw_gate_denom_60k_trim", dict(rows=tech((12.0, 12.0, 11.0)), gate_denom=60_000.0),
+         old_buy),
+        ("raw_other_bucket_with_real_top_20", dict(rows=raw([
+            {"ticker": "AAA", "weight": 40.0, "sector": "Other", "score": 60},
+            {"ticker": "BBB", "weight": 20.0, "sector": "Tech", "score": 60}])), None),
     ]
 
 
@@ -173,42 +206,160 @@ def test_measured_book_output_is_identical_to_the_pre_move_grid():
 
 # ── C1: boundaries of the moved cards ─────────────────────────────────────────
 
-def test_build_none_when_it_cannot_be_built_and_empty_list_when_nothing_breached():
+def test_build_none_when_it_cannot_be_built_and_empty_list_when_there_is_no_real_sector():
     cr = _cr()
     assert cr.build(pd.DataFrame(), {}, _PV) is None
     ok = _book([{"ticker": "AAA", "weight": 10.0, "sector": "Tech"}])
     assert cr.build(ok, {}, 0.0) is None
     assert cr.build(ok, {}, -5.0) is None
     assert cr.build(ok, {}, None) is None
-    assert cr.build(ok, {}, _PV) == []
+    # a checked book with a real sector always carries its sector rec (the OK card here)
+    (rec,) = cr.build(ok, {}, _PV)
+    assert rec["type"] == "sector_concentration" and rec["priority"] == "OK"
+    # only the unclassified bucket (under its note level): nothing to say
+    other = _book([{"ticker": "AAA", "weight": 10.0, "sector": "Other"}])
+    assert cr.build(other, {}, _PV) == []
 
 
-def test_sector_boundaries_34_99_is_not_hard_cap_35_is_and_25_is_elevated():
+def _tech_mv(*mvs, pv=_PV, gate_denom=None):
+    """A Tech-only book whose market values total the given dollars (the band reads these).
+    Each figure is split over four names so no single name reaches the single-name cap."""
+    rows = []
+    for i, mv in enumerate(mvs):
+        for j in range(4):
+            rows.append({"ticker": f"T{i}{j}", "weight": mv / 4 / pv * 100.0, "sector": "Tech",
+                         "market_value": mv / 4, "score": 60.0})
+    return make_port_df(rows)
+
+
+def test_sector_boundaries_are_raw_market_value_over_the_portfolio_value():
     cr = _cr()
-    assert SECTOR_CEILING == 35.0 and SECTOR_ELEVATED == 25.0     # the grid below is built on these
-    below = _book([{"ticker": "A", "weight": 12.0}, {"ticker": "B", "weight": 12.0},
-                   {"ticker": "C", "weight": 10.99}])
-    (rec,) = cr.build(below, {}, _PV)
-    assert rec["type"] == "sector_concentration" and rec["priority"] == "MEDIUM"   # not the Hard Cap
-    at = _book([{"ticker": "A", "weight": 12.0}, {"ticker": "B", "weight": 12.0},
-                {"ticker": "C", "weight": 11.0}])
-    (rec,) = cr.build(at, {}, _PV)
-    assert rec["type"] == "sector_concentration" and rec["priority"] == "HIGH"
-    elev = _book([{"ticker": "A", "weight": 10.0}, {"ticker": "B", "weight": 10.0},
-                  {"ticker": "C", "weight": 5.0}])
-    (rec,) = cr.build(elev, {}, _PV)
-    assert rec["priority"] == "MEDIUM"
-    under = _book([{"ticker": "A", "weight": 10.0}, {"ticker": "B", "weight": 10.0},
-                   {"ticker": "C", "weight": 4.99}])
-    assert cr.build(under, {}, _PV) == []                         # 24.99: nothing
+    assert (SECTOR_ELEVATED, SECTOR_CEILING, SECTOR_TRIM_TRIGGER) == (25.0, 35.0, 38.0)
+    for mvs, pri, title in [
+        ((34_990.0,), "OK", "Tech 34.9% — No Sector Trim"),
+        ((35_000.0,), "MEDIUM", "Tech 35.0% — Buys Held, No Trim"),
+        ((37_990.0,), "MEDIUM", "Tech 37.9% — Buys Held, No Trim"),
+        ((38_000.0,), "HIGH", "Tech 38.0% — Sector Trim Trigger Reached"),
+        ((25_000.0,), "OK", "Tech 25.0% — No Sector Trim"),     # the old Elevated tier is gone
+        ((10_000.0, 10_000.0, 4_990.0), "OK", "Tech 24.9% — No Sector Trim"),
+    ]:
+        (rec,) = cr.build(_tech_mv(*mvs), {}, _PV)
+        assert rec["type"] == "sector_concentration", mvs
+        assert (rec["priority"], rec["title"]) == (pri, title), mvs
+        assert rec["sector_pct"] == pytest.approx(sum(mvs) / _PV * 100.0)
+
+
+def test_the_band_follows_the_raw_share_not_the_rounded_weight_column():
+    cr = _cr()
+    # weights 11.7 x 3 round to a 35.1 sum, the dollars say 34.996%: under the cap, OK
+    rows = [{"ticker": t, "weight": 11.7, "sector": "Tech", "market_value": mv, "score": 60.0}
+            for t, mv in zip("ABC", (11_660.0, 11_660.0, 11_676.0))]
+    (rec,) = cr.build(make_port_df(rows), {}, _PV)
+    assert rec["priority"] == "OK" and rec["title"] == "Tech 34.9% — No Sector Trim"
+    # weights 11.6 x 3 round to 34.8, the dollars say 35.1%: at the cap
+    rows = [{"ticker": t, "weight": 11.6, "sector": "Tech", "market_value": 11_700.0,
+             "score": 60.0} for t in "ABC"]
+    (rec,) = cr.build(make_port_df(rows), {}, _PV)
+    assert rec["priority"] == "MEDIUM" and rec["sector_band"] == "at_cap"
+    # the same at the trim trigger: 12.7 x 3 (38.1 rounded) vs 37.996 raw -> still no trim
+    rows = [{"ticker": t, "weight": 12.7, "sector": "Tech", "market_value": mv, "score": 60.0}
+            for t, mv in zip("ABC", (12_660.0, 12_660.0, 12_676.0))]
+    (rec,) = cr.build(make_port_df(rows), {}, _PV)
+    assert rec["priority"] == "MEDIUM" and rec["title"] == "Tech 37.9% — Buys Held, No Trim"
+    rows = [{"ticker": t, "weight": 12.6, "sector": "Tech", "market_value": 12_700.0,
+             "score": 60.0} for t in "ABC"]
+    (rec,) = cr.build(make_port_df(rows), {}, _PV)
+    assert rec["priority"] == "HIGH"
+
+
+def test_account_basis_bands_and_the_trim_size_use_the_gate_denominator():
+    cr = _cr()
+    for mv, pri in [(20_994.0, "OK"), (21_000.0, "MEDIUM"), (22_800.0, "HIGH")]:
+        (rec,) = cr.build(_tech_mv(mv), {}, _PV, gate_denom=60_000.0)
+        assert rec["priority"] == pri, mv
+    assert rec["trim_target_dollar"] == 7_800 and rec["trim_target_pp"] == 13.0
+    assert rec["trim_basis"] == "cash_net_capital"
+
+
+def test_equity_basis_trim_at_the_trigger_is_17_334():
+    (rec,) = _cr().build(_tech_mv(38_000.0), {}, _PV)
+    assert rec["trim_target_dollar"] == 17_334 and rec["trim_target_pp"] == 17.3
+    assert rec["trim_basis"] == "cash_equity"
+
+
+def test_ok_and_band_recs_carry_no_trim_payload_and_blank_advice_fields():
+    cr = _cr()
+    trim_keys = ("trim_candidates", "trim_excluded_recent", "trim_unscored", "trim_unscored_note",
+                 "trim_target_pp", "trim_target_dollar", "trim_target_denom", "sector_value",
+                 "trim_basis", "sector_members", "redeploy_sectors")
+    (ok,) = cr.build(_tech_mv(30_000.0), {}, _PV)
+    (band,) = cr.build(_tech_mv(36_000.0), {}, _PV)
+    for rec in (ok, band):
+        for k in trim_keys:
+            assert k not in rec, (rec["priority"], k)
+        assert rec["expected_outcome"] == "" and rec["institutional_lens"] == ""
+        assert rec["sector"] == "Tech" and "sector_band" in rec and "sector_pct" in rec
+    assert ok["problem"] == "" and ok["root_cause"] == "" and ok["root_tickers"] == []
+    assert ok["sector_band"] == "under_cap" and band["sector_band"] == "at_cap"
+    assert band["root_cause"].startswith("Largest Tech positions: ")
+    assert len(band["root_tickers"]) == 3
+    assert band["problem"] == ("**36.0% of your portfolio sits in Tech**, at or above your 35% "
+                               "sector cap and under the 38% sector trim trigger.")
+    assert ok["recommendation"] == (
+        "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size 🏠 Grow "
+        "Today or a buy email gives a stock keeps its sector at or under 35% at the price it "
+        "was sized at. At 35% new buys in a sector are held; at 38% 🏠 Act Today trims your "
+        "largest sector back to 25% of what stays invested.")
+    assert band["recommendation"] == (
+        "No trim: Tech is 36.0% of your holdings, at or above your 35% sector cap, so new "
+        "buys in it are held. 🏠 Act Today trims Tech back to 25% of what stays invested only "
+        "if it reaches 38%.")
+    for r in (ok, band):
+        assert "warn level" not in r["recommendation"] and "elevated" not in r["recommendation"].lower()
+
+
+def test_high_rec_strings_are_the_trim_trigger_wording():
+    (rec,) = _cr().build(_tech_mv(20_000.0, 20_000.0), {}, _PV)      # Tech 40.0%
+    assert rec["priority"] == "HIGH" and rec["sector_band"] == "trim"
+    assert rec["title"] == "Tech 40.0% — Sector Trim Trigger Reached"
+    assert rec["problem"].startswith(
+        "**40.0% of your portfolio sits in Tech**, at or above the 38% sector trim trigger. "
+        "A single sector-wide shock")
+    assert rec["recommendation"].startswith(
+        "Trim Tech exposure by approximately **$")
+    assert ("to bring it back to 25% of what stays invested, even if you keep the cash. "
+            "Grow Today's room for Tech then reopens up to 35%. If you redeploy, "
+            "under-represented sectors: no under-represented sectors detected. Trim the "
+            "lowest-conviction Tech names first — keep your best ideas, prune the marginal "
+            "ones.") in rec["recommendation"]
+    assert "from 40.0% to 25% of what stays invested" in rec["expected_outcome"]
+    for t in (rec["title"], rec["problem"], rec["recommendation"], rec["expected_outcome"]):
+        assert "warn level" not in t and "Hard Cap Breach" not in t and "institutional" not in t
+
+
+def test_priority_comes_from_sector_band_and_elevated_is_not_a_priority_tier():
+    import inspect
+    import re
+    src = inspect.getsource(_cr())
+    assert "concentration_band.sector_band(top_pct)" in src
+    assert "concentration_band.raw_sector_pcts(port_df, denom=_gd)" in src
+    # the priority block compares nothing against the sector constants
+    assert "top_wt" not in src and "sec_priority" not in src
+    # SECTOR_ELEVATED is only the trim TARGET, the unclassified note level and the redeploy cutoff
+    cmp_lines = [ln.strip() for ln in src.splitlines()
+                 if re.search(r"[<>]=?\s*SECTOR_ELEVATED", ln)]
+    assert len(cmp_lines) == 2, cmp_lines
+    assert not re.search(r"[<>]=?\s*SECTOR_CEILING", src)
 
 
 def test_single_name_boundaries_14_99_nothing_15_fires():
     cr = _cr()
     assert SINGLE_NAME_CEILING == 15.0
-    assert cr.build(_book([{"ticker": "A", "weight": 14.99, "sector": "Health"}]), {}, _PV) == []
-    (rec,) = cr.build(_book([{"ticker": "A", "weight": 15.0, "sector": "Health"}]), {}, _PV)
-    assert rec["type"] == "single_name_concentration" and rec["priority"] == "MEDIUM"
+    assert "single_name_concentration" not in _types(
+        cr.build(_book([{"ticker": "A", "weight": 14.99, "sector": "Health"}]), {}, _PV))
+    (rec,) = [r for r in cr.build(_book([{"ticker": "A", "weight": 15.0, "sector": "Health"}]),
+                                  {}, _PV) if r["type"] == "single_name_concentration"]
+    assert rec["priority"] == "MEDIUM"
     assert rec["root_tickers"][0]["ticker"] == "A"
 
 
@@ -330,14 +481,14 @@ def _tech(weights_scores):
 
 def test_trim_unscored_lists_an_unscored_member_and_no_unscored_means_empty():
     cr = _cr()
-    rec = _sector_rec(cr.build(_tech([("AAA", 12.0, 60), ("BBB", 12.0, 55), ("ANT", 11.0, _NAN)]),
+    rec = _sector_rec(cr.build(_tech([("AAA", 13.0, 60), ("BBB", 13.0, 55), ("ANT", 12.0, _NAN)]),
                                {}, _PV))
     assert [u["ticker"] for u in rec["trim_unscored"]] == ["ANT"]
-    assert rec["trim_unscored"][0]["weight"] == 11.0
+    assert rec["trim_unscored"][0]["weight"] == 12.0
     assert "ANT" not in [c["ticker"] for c in rec["trim_candidates"]]
     assert rec["trim_unscored_note"].startswith(
         "Not ranked in the trim order (score withheld): ANT.")
-    clean = _sector_rec(cr.build(_tech([("AAA", 12.0, 60), ("BBB", 12.0, 55), ("CCC", 11.0, 50)]),
+    clean = _sector_rec(cr.build(_tech([("AAA", 13.0, 60), ("BBB", 13.0, 55), ("CCC", 12.0, 50)]),
                                  {}, _PV))
     assert clean["trim_unscored"] == [] and clean["trim_unscored_note"] is None
 
@@ -354,66 +505,69 @@ def test_l1_line_when_selling_the_unscored_member_would_clear_the_cap_on_the_cas
     # Tech 38.0%: selling ANT (8.0%) and keeping the cash leaves 30000 / 92000 = 32.6%
     rec = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("BBB", 10.0, 55), ("ANT", 8.0, _NAN)]), {}, _PV))
     assert rec["priority"] == "HIGH"
-    assert _after_sale(rec, 8000.0) < SECTOR_CEILING
+    assert _after_sale(rec, 8000.0) < SECTOR_TRIM_TRIGGER
     assert ("If ANT were sold and the cash kept, the sector would be at 32.6% of what stays "
-            "invested, under the 35% cap: ANT (score withheld) is what puts it over."
-            ) in rec["trim_unscored_note"]
+            "invested, under the 38% sector trim trigger: ANT (score withheld) is what puts it "
+            "over.") in rec["trim_unscored_note"]
 
 
 def test_l1_line_is_decided_on_the_cash_basis_not_the_fixed_denominator_subtraction():
     cr = _cr()
-    # Tech 37.0%, ANT 2.5%: the old fixed-denominator reading said 34.5% (under the cap), but
-    # selling ANT and keeping the cash leaves 34500 / 97500 = 35.38%, still over: no L1 line.
-    rec = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("BBB", 14.5, 55), ("ANT", 2.5, _NAN)]), {}, _PV))
+    # Tech 40.0%, ANT 2.5%: the old fixed-denominator reading said 37.5% (under the trigger), but
+    # selling ANT and keeping the cash leaves 37500 / 97500 = 38.46%, still over: no L1 line.
+    rec = _sector_rec(cr.build(_tech([("AAA", 22.0, 60), ("BBB", 15.5, 55), ("ANT", 2.5, _NAN)]), {}, _PV))
     assert rec["priority"] == "HIGH"
-    assert _after_sale(rec, 2500.0) >= SECTOR_CEILING
+    assert _after_sale(rec, 2500.0) >= SECTOR_TRIM_TRIGGER
     assert "If " not in rec["trim_unscored_note"] and "ANT" in rec["trim_unscored_note"]
 
 
 def test_l1_boundary_pair_either_side_of_the_cap_through_post_sale_pct():
     cr = _cr()
-    # Tech 37.0%; the cash-basis cap-clearing size is ~3076.9, so ANT 3.0% is just over the line
-    # and ANT 3.1% just under it. Asserted through the module the card sizes with, so float
-    # error at exactly 35.0 cannot decide the test.
-    over = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("BBB", 14.0, 55), ("ANT", 3.0, _NAN)]), {}, _PV))
-    under = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("BBB", 13.9, 55), ("ANT", 3.1, _NAN)]), {}, _PV))
-    assert _after_sale(over, over["trim_unscored"][0]["market_value"]) >= SECTOR_CEILING
+    # Tech 40.0%; the cash-basis trigger-clearing size is ~3225.8, so ANT 3.2% is just over the
+    # line and ANT 3.3% just under it. Asserted through the module the card sizes with, so float
+    # error at exactly 38.0 cannot decide the test.
+    over = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("BBB", 16.8, 55), ("ANT", 3.2, _NAN)]), {}, _PV))
+    under = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("BBB", 16.7, 55), ("ANT", 3.3, _NAN)]), {}, _PV))
+    assert _after_sale(over, over["trim_unscored"][0]["market_value"]) >= SECTOR_TRIM_TRIGGER
     assert "If " not in over["trim_unscored_note"]
-    assert _after_sale(under, under["trim_unscored"][0]["market_value"]) < SECTOR_CEILING
+    assert _after_sale(under, under["trim_unscored"][0]["market_value"]) < SECTOR_TRIM_TRIGGER
     assert "If ANT were sold" in under["trim_unscored_note"]
 
 
 def test_l1_net_capital_basis_equals_the_plain_subtraction():
     cr = _cr()
-    # gate_denom 60000 < portfolio value: weights scale by pv / gate_denom, the denominator does not
-    # shrink. Tech = 21600 = 36.0% of 60000; ANT 1200 = 2.0% of 60000 -> 34.0% either way.
+    # gate_denom 60000 < portfolio value: the denominator does not shrink with the sale.
+    # Tech = 23000 = 38.33% of 60000; ANT 1500 = 2.5% of 60000 -> 21500 / 60000 = 35.83% either way.
     port = _book([
-        {"ticker": "AAA", "weight": 12.0, "score": 60, "sector": "Tech"},
-        {"ticker": "BBB", "weight": 8.4, "score": 55, "sector": "Tech"},
-        {"ticker": "ANT", "weight": 1.2, "score": _NAN, "sector": "Tech"},
+        {"ticker": "AAA", "weight": 12.5, "score": 60, "sector": "Tech"},
+        {"ticker": "BBB", "weight": 9.0, "score": 55, "sector": "Tech"},
+        {"ticker": "ANT", "weight": 1.5, "score": _NAN, "sector": "Tech"},
     ])
     rec = _sector_rec(cr.build(port, {}, _PV, gate_denom=60_000.0))
     assert rec["priority"] == "HIGH" and rec["trim_basis"] == "cash_net_capital"
-    assert round(_after_sale(rec, 1200.0, shrinks=False), 6) == 34.0
-    assert ("If ANT were sold and the cash kept, the sector would be at 34.0% of what stays "
-            "invested, under the 35% cap") in rec["trim_unscored_note"]
+    assert round(_after_sale(rec, 1500.0, shrinks=False), 4) == 35.8333
+    assert ("If ANT were sold and the cash kept, the sector would be at 35.8% of what stays "
+            "invested, under the 38% sector trim trigger") in rec["trim_unscored_note"]
 
 
-def test_l1_line_not_shown_on_an_elevated_sector_and_u2_line_still_is():
+def test_a_sector_under_the_trim_trigger_has_no_unscored_note_at_all():
     cr = _cr()
-    rec = _sector_rec(cr.build(_tech([("AAA", 10.0, 60), ("BBB", 10.0, 55), ("ANT", 6.0, _NAN)]), {}, _PV))
-    assert rec["priority"] == "MEDIUM"
-    assert rec["trim_unscored_note"] == "Not ranked in the trim order (score withheld): ANT."
+    # Tech 26% (OK) and 37% (at the cap, no trim): neither carries any trim payload or note
+    for ws in ([("AAA", 10.0, 60), ("BBB", 10.0, 55), ("ANT", 6.0, _NAN)],
+               [("AAA", 20.0, 60), ("BBB", 11.0, 55), ("ANT", 6.0, _NAN)]):
+        rec = _sector_rec(cr.build(_tech(ws), {}, _PV))
+        assert rec["priority"] in ("OK", "MEDIUM")
+        assert "trim_unscored_note" not in rec and "trim_unscored" not in rec
 
 
 def test_l1_line_names_several_unscored_members():
     cr = _cr()
-    rec = _sector_rec(cr.build(_tech([("AAA", 20.0, 60), ("ANT", 9.0, _NAN), ("NEW", 8.0, _NAN)]), {}, _PV))
+    rec = _sector_rec(cr.build(_tech([("AAA", 22.0, 60), ("ANT", 9.0, _NAN), ("NEW", 8.0, _NAN)]), {}, _PV))
     note = rec["trim_unscored_note"]
     assert "(score withheld): ANT, NEW." in note
-    assert ("If ANT and NEW were sold and the cash kept, the sector would be at 24.1% of what "
-            "stays invested, under the 35% cap: ANT and NEW (score withheld) are what put it "
-            "over.") in note
+    assert ("If ANT and NEW were sold and the cash kept, the sector would be at 26.5% of what "
+            "stays invested, under the 38% sector trim trigger: ANT and NEW (score withheld) "
+            "are what put it over.") in note
 
 
 def test_notes_carry_no_dollar_or_bold_markup():
@@ -535,9 +689,9 @@ def _bundle(port_df, trades_df=None):
         port_df, {}, {}, _PV, _PV, trades_df, _SPY_STUB, 0.04, 1.2, 1.8, -10.0)
 
 
-_HARD_CAP_BOOK = [
-    {"ticker": "AAA", "weight": 12.0}, {"ticker": "BBB", "weight": 12.0},
-    {"ticker": "CCC", "weight": 11.0},
+_HARD_CAP_BOOK = [        # Tech 38.0%: the sector trim trigger
+    {"ticker": "AAA", "weight": 13.0}, {"ticker": "BBB", "weight": 13.0},
+    {"ticker": "CCC", "weight": 12.0},
     {"ticker": "DDD", "weight": 15.0, "sector": "Health"},
 ]
 
@@ -617,7 +771,7 @@ def _sector_cards(items):
 
 def test_unmeasured_brief_still_gets_the_hard_cap_card_and_the_single_name_tuneup_card():
     cr = _cr()
-    port = _book(_HARD_CAP_BOOK)           # Tech 35.0 and DDD at 15.0
+    port = _book(_HARD_CAP_BOOK)           # Tech 38.0 and DDD at 15.0
     conc = cr.build(port, {}, _PV)
     b = _brief(port, None, conc, risk_coverage=_COV_UNMEASURED)
     assert len(_sector_cards(b["act_today"])) == 1
@@ -645,14 +799,20 @@ def test_the_flag_carries_trim_unscored_from_the_rec():
     assert "If ANT were sold" in flag["trim_unscored_note"]
 
 
-_ELEVATED_BOOK = [
+_ELEVATED_BOOK = [        # Tech 25%: the OK "No Sector Trim" card
     {"ticker": "AAA", "weight": 10.0}, {"ticker": "BBB", "weight": 10.0},
     {"ticker": "CCC", "weight": 5.0},
     {"ticker": "DDD", "weight": 15.0, "sector": "Health"},
 ]
+_AT_CAP_BOOK = [          # Tech 36%: the MEDIUM "Buys Held, No Trim" card, no Act card
+    {"ticker": "AAA", "weight": 12.0}, {"ticker": "BBB", "weight": 12.0},
+    {"ticker": "CCC", "weight": 12.0},
+    {"ticker": "DDD", "weight": 15.0, "sector": "Health"},
+]
 
 
-@pytest.mark.parametrize("rows,tier", [(_HARD_CAP_BOOK, "HIGH"), (_ELEVATED_BOOK, "MEDIUM")])
+@pytest.mark.parametrize("rows,tier", [(_HARD_CAP_BOOK, "HIGH"), (_ELEVATED_BOOK, "OK"),
+                                       (_AT_CAP_BOOK, "MEDIUM")])
 def test_l2_measured_and_unmeasured_give_identical_cards_only_the_note_differs(rows, tier):
     cr = _cr()
     port = _book(rows)
@@ -700,10 +860,10 @@ def test_effective_list_reaches_every_internal_use(monkeypatch):
     cr = _cr()
     # AAA breaches its stop so _breach_alternate_pass runs a second _act_today
     port = make_port_df([
-        {"ticker": "AAA", "weight": 12.0, "gap_to_stop": -3.0, "stop": 100.0, "price": 100.0,
-         "shares": 120, "score": 70.0},
-        {"ticker": "BBB", "weight": 12.0, "score": 70.0},
-        {"ticker": "CCC", "weight": 11.0, "score": 70.0},
+        {"ticker": "AAA", "weight": 13.0, "gap_to_stop": -3.0, "stop": 100.0, "price": 100.0,
+         "shares": 130, "score": 70.0, "market_value": 13_000.0},
+        {"ticker": "BBB", "weight": 13.0, "score": 70.0, "market_value": 13_000.0},
+        {"ticker": "CCC", "weight": 12.0, "score": 70.0, "market_value": 12_000.0},
     ])
     conc = cr.build(port, {}, _PV)
     assert conc and conc[0]["type"] == "sector_concentration"

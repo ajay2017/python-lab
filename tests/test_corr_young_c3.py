@@ -20,7 +20,7 @@ from stock_analyzer.constants import (
     DIVERSIFY_MODERATE_PCT, DIVERSIFY_WELL_PCT,
 )
 from stock_analyzer.daily_briefing import _grow_today
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share
 
 FLOOR = CORR_MIN_OBS_TRUSTED
 _TODAY = date(2026, 7, 27)

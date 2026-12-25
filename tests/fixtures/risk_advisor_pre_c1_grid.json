@@ -41,89 +41,17 @@
     "institutional_lens": ""
    },
    {
-    "priority": "HIGH",
+    "priority": "OK",
     "type": "sector_concentration",
-    "sector_members": [
-     {
-      "ticker": "AAA",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "BBB",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "CCC",
-      "market_value": 10000.0
-     }
-    ],
     "sector": "Tech",
-    "title": "Tech 35.0% \u2014 Hard Cap Breach",
-    "problem": "**35.0% of your portfolio sits in Tech** \u2014 above the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$35,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
-    "root_cause": "Largest Tech positions: **AAA** (12.0%)  \u00b7  **BBB** (12.0%)  \u00b7  **CCC** (11.0%).",
-    "root_tickers": [
-     {
-      "ticker": "AAA",
-      "value": 12.0,
-      "weight": 12.0,
-      "market_value": 10000.0,
-      "label": "12.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "BBB",
-      "value": 12.0,
-      "weight": 12.0,
-      "market_value": 10000.0,
-      "label": "12.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "CCC",
-      "value": 11.0,
-      "weight": 11.0,
-      "market_value": 10000.0,
-      "label": "11.0% weight  \u00b7  P&L +0.0%"
-     }
-    ],
-    "trim_candidates": [
-     {
-      "ticker": "CCC",
-      "score": 40.0,
-      "weight": 11.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "BBB",
-      "score": 55.0,
-      "weight": 12.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "AAA",
-      "score": 70.0,
-      "weight": 12.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     }
-    ],
-    "trim_excluded_recent": [],
-    "redeploy_sectors": [
-     {
-      "sector": "Health",
-      "weight": 8.0
-     }
-    ],
-    "trim_target_pp": 6.7,
-    "trim_target_dollar": 6667,
-    "trim_target_denom": 100000.0,
-    "sector_value": 30000.0,
-    "trim_basis": "cash_equity",
-    "recommendation": "Trim Tech exposure by approximately **$6,667 (6.7% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: Health (8.0%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$6,667** of Tech brings it from 35.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$667.",
+    "sector_band": "under_cap",
+    "sector_pct": 30.0,
+    "title": "Tech 30.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -233,89 +161,17 @@
     "institutional_lens": ""
    },
    {
-    "priority": "HIGH",
+    "priority": "OK",
     "type": "sector_concentration",
-    "sector_members": [
-     {
-      "ticker": "AAA",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "BBB",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "CCC",
-      "market_value": 10000.0
-     }
-    ],
     "sector": "Tech",
-    "title": "Tech 35.0% \u2014 Hard Cap Breach",
-    "problem": "**35.0% of your portfolio sits in Tech** \u2014 above the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$35,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
-    "root_cause": "Largest Tech positions: **AAA** (12.0%)  \u00b7  **BBB** (12.0%)  \u00b7  **CCC** (11.0%).",
-    "root_tickers": [
-     {
-      "ticker": "AAA",
-      "value": 12.0,
-      "weight": 12.0,
-      "market_value": 10000.0,
-      "label": "12.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "BBB",
-      "value": 12.0,
-      "weight": 12.0,
-      "market_value": 10000.0,
-      "label": "12.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "CCC",
-      "value": 11.0,
-      "weight": 11.0,
-      "market_value": 10000.0,
-      "label": "11.0% weight  \u00b7  P&L +0.0%"
-     }
-    ],
-    "trim_candidates": [
-     {
-      "ticker": "CCC",
-      "score": 40.0,
-      "weight": 11.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "BBB",
-      "score": 55.0,
-      "weight": 12.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "AAA",
-      "score": 70.0,
-      "weight": 12.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     }
-    ],
-    "trim_excluded_recent": [],
-    "redeploy_sectors": [
-     {
-      "sector": "Health",
-      "weight": 8.0
-     }
-    ],
-    "trim_target_pp": 6.7,
-    "trim_target_dollar": 6667,
-    "trim_target_denom": 100000.0,
-    "sector_value": 30000.0,
-    "trim_basis": "cash_equity",
-    "recommendation": "Trim Tech exposure by approximately **$6,667 (6.7% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: Health (8.0%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$6,667** of Tech brings it from 35.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$667.",
+    "sector_band": "under_cap",
+    "sector_pct": 30.0,
+    "title": "Tech 30.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -362,84 +218,17 @@
     "institutional_lens": ""
    },
    {
-    "priority": "MEDIUM",
+    "priority": "OK",
     "type": "sector_concentration",
-    "sector_members": [
-     {
-      "ticker": "AAA",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "BBB",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "CCC",
-      "market_value": 10000.0
-     }
-    ],
     "sector": "Tech",
-    "title": "Tech 35.0% \u2014 Elevated Sector Concentration",
-    "problem": "**35.0% of your portfolio sits in Tech** \u2014 approaching the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$34,990** of capital at once \u2014 diversification breaks down precisely when you need it.",
-    "root_cause": "Largest Tech positions: **AAA** (12.0%)  \u00b7  **BBB** (12.0%)  \u00b7  **CCC** (11.0%).",
-    "root_tickers": [
-     {
-      "ticker": "AAA",
-      "value": 12.0,
-      "weight": 12.0,
-      "market_value": 10000.0,
-      "label": "12.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "BBB",
-      "value": 12.0,
-      "weight": 12.0,
-      "market_value": 10000.0,
-      "label": "12.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "CCC",
-      "value": 11.0,
-      "weight": 10.99,
-      "market_value": 10000.0,
-      "label": "11.0% weight  \u00b7  P&L +0.0%"
-     }
-    ],
-    "trim_candidates": [
-     {
-      "ticker": "AAA",
-      "score": 60.0,
-      "weight": 12.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "BBB",
-      "score": 60.0,
-      "weight": 12.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "CCC",
-      "score": 60.0,
-      "weight": 11.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     }
-    ],
-    "trim_excluded_recent": [],
-    "redeploy_sectors": [],
-    "trim_target_pp": 6.7,
-    "trim_target_dollar": 6667,
-    "trim_target_denom": 100000.0,
-    "sector_value": 30000.0,
-    "trim_basis": "cash_equity",
-    "recommendation": "Trim Tech exposure by approximately **$6,667 (6.7% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: no under-represented sectors detected. Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$6,667** of Tech brings it from 35.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$667.",
+    "sector_band": "under_cap",
+    "sector_pct": 30.0,
+    "title": "Tech 30.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -486,84 +275,17 @@
     "institutional_lens": ""
    },
    {
-    "priority": "MEDIUM",
+    "priority": "OK",
     "type": "sector_concentration",
-    "sector_members": [
-     {
-      "ticker": "AAA",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "BBB",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "CCC",
-      "market_value": 10000.0
-     }
-    ],
     "sector": "Tech",
-    "title": "Tech 25.0% \u2014 Elevated Sector Concentration",
-    "problem": "**25.0% of your portfolio sits in Tech** \u2014 approaching the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$25,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
-    "root_cause": "Largest Tech positions: **AAA** (10.0%)  \u00b7  **BBB** (10.0%)  \u00b7  **CCC** (5.0%).",
-    "root_tickers": [
-     {
-      "ticker": "AAA",
-      "value": 10.0,
-      "weight": 10.0,
-      "market_value": 10000.0,
-      "label": "10.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "BBB",
-      "value": 10.0,
-      "weight": 10.0,
-      "market_value": 10000.0,
-      "label": "10.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "CCC",
-      "value": 5.0,
-      "weight": 5.0,
-      "market_value": 10000.0,
-      "label": "5.0% weight  \u00b7  P&L +0.0%"
-     }
-    ],
-    "trim_candidates": [
-     {
-      "ticker": "AAA",
-      "score": 60.0,
-      "weight": 10.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "BBB",
-      "score": 61.0,
-      "weight": 10.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "CCC",
-      "score": 62.0,
-      "weight": 5.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     }
-    ],
-    "trim_excluded_recent": [],
-    "redeploy_sectors": [],
-    "trim_target_pp": 6.7,
-    "trim_target_dollar": 6667,
-    "trim_target_denom": 100000.0,
-    "sector_value": 30000.0,
-    "trim_basis": "cash_equity",
-    "recommendation": "Trim Tech exposure by approximately **$6,667 (6.7% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: no under-represented sectors detected. Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$6,667** of Tech brings it from 25.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$667.",
+    "sector_band": "under_cap",
+    "sector_pct": 30.0,
+    "title": "Tech 30.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -606,6 +328,20 @@
     "root_cause": "",
     "root_tickers": [],
     "recommendation": "No drawdown action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "sector_concentration",
+    "sector": "Health",
+    "sector_band": "under_cap",
+    "sector_pct": 10.0,
+    "title": "Health 10.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Health is 10.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
     "expected_outcome": "",
     "institutional_lens": ""
    },
@@ -700,6 +436,20 @@
     "title": "40.0% Unclassified \u2014 Sector Tags Pending",
     "problem": "**40.0% of your portfolio (AAA, BBB)** has no sector classification, so it sits in the catch-all \"Other\" bucket. These names are excluded from sector concentration caps until they're tagged \u2014 a real sector overweight could hide here.",
     "recommendation": "These holdings need a sector mapping before concentration caps can cover them. They are NOT a real sector, so no trim is implied \u2014 this is a data-quality note, not a risk action."
+   },
+   {
+    "priority": "OK",
+    "type": "sector_concentration",
+    "sector": "Tech",
+    "sector_band": "under_cap",
+    "sector_pct": 10.0,
+    "title": "Tech 10.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 10.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
+    "institutional_lens": ""
    },
    {
     "priority": "MEDIUM",
@@ -804,8 +554,10 @@
      }
     ],
     "sector": "Tech",
-    "title": "Tech 58.3% \u2014 Hard Cap Breach",
-    "problem": "**58.3% of your portfolio sits in Tech** \u2014 above the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$35,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
+    "sector_band": "trim",
+    "sector_pct": 50.0,
+    "title": "Tech 50.0% \u2014 Sector Trim Trigger Reached",
+    "problem": "**50.0% of your portfolio sits in Tech**, at or above the 38% sector trim trigger. A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$30,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
     "root_cause": "Largest Tech positions: **AAA** (20.0%)  \u00b7  **BBB** (20.0%)  \u00b7  **CCC** (18.3%).",
     "root_tickers": [
      {
@@ -868,8 +620,8 @@
     "trim_target_denom": 60000.0,
     "sector_value": 30000.0,
     "trim_basis": "cash_net_capital",
-    "recommendation": "Trim Tech exposure by approximately **$15,000 (25.0% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: Health (13.3%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$15,000** of Tech brings it from 58.3% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$1,500.",
+    "recommendation": "Trim Tech exposure by approximately **$15,000 (25.0% of your invested holdings)** to bring it back to 25% of what stays invested, even if you keep the cash. Grow Today's room for Tech then reopens up to 35%. If you redeploy, under-represented sectors: Health (13.3%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
+    "expected_outcome": "Selling about **$15,000** of Tech brings it from 50.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$1,500.",
     "institutional_lens": ""
    },
    {
@@ -956,6 +708,20 @@
     "recommendation": "No drawdown action required.",
     "expected_outcome": "",
     "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "sector_concentration",
+    "sector": "Tech",
+    "sector_band": "under_cap",
+    "sector_pct": 10.0,
+    "title": "Tech 10.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 10.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
+    "institutional_lens": ""
    }
   ]
  },
@@ -1034,69 +800,17 @@
     "institutional_lens": ""
    },
    {
-    "priority": "HIGH",
+    "priority": "OK",
     "type": "sector_concentration",
-    "sector_members": [
-     {
-      "ticker": "NEWCO",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "OLDCO",
-      "market_value": 10000.0
-     }
-    ],
     "sector": "Tech",
-    "title": "Tech 40.0% \u2014 Hard Cap Breach",
-    "problem": "**40.0% of your portfolio sits in Tech** \u2014 above the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$40,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
-    "root_cause": "Largest Tech positions: **OLDCO** (20.0%)  \u00b7  **NEWCO** (20.0%).",
-    "root_tickers": [
-     {
-      "ticker": "OLDCO",
-      "value": 20.0,
-      "weight": 20.0,
-      "market_value": 10000.0,
-      "label": "20.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "NEWCO",
-      "value": 20.0,
-      "weight": 20.0,
-      "market_value": 10000.0,
-      "label": "20.0% weight  \u00b7  P&L +0.0%"
-     }
-    ],
-    "trim_candidates": [
-     {
-      "ticker": "OLDCO",
-      "score": 50.0,
-      "weight": 20.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     }
-    ],
-    "trim_excluded_recent": [
-     {
-      "ticker": "NEWCO",
-      "score": 40.0,
-      "weight": 20.0,
-      "market_value": 10000.0
-     }
-    ],
-    "redeploy_sectors": [
-     {
-      "sector": "Health",
-      "weight": 8.0
-     }
-    ],
-    "trim_target_pp": 0.0,
-    "trim_target_dollar": 0,
-    "trim_target_denom": 100000.0,
-    "sector_value": 20000.0,
-    "trim_basis": "cash_equity",
-    "recommendation": "Trim Tech exposure by approximately **$0 (0.0% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: Health (8.0%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$0** of Tech brings it from 40.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$0.",
+    "sector_band": "under_cap",
+    "sector_pct": 20.0,
+    "title": "Tech 20.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 20.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
     "institutional_lens": ""
    }
   ]
@@ -1143,81 +857,17 @@
     "institutional_lens": ""
    },
    {
-    "priority": "HIGH",
+    "priority": "OK",
     "type": "sector_concentration",
-    "sector_members": [
-     {
-      "ticker": "AAA",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "ANT",
-      "market_value": 10000.0
-     },
-     {
-      "ticker": "BBB",
-      "market_value": 10000.0
-     }
-    ],
     "sector": "Tech",
-    "title": "Tech 38.0% \u2014 Hard Cap Breach",
-    "problem": "**38.0% of your portfolio sits in Tech** \u2014 above the 35% institutional sector ceiling (elevated warn level 25%). A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$38,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
-    "root_cause": "Largest Tech positions: **AAA** (20.0%)  \u00b7  **BBB** (10.0%)  \u00b7  **ANT** (8.0%).",
-    "root_tickers": [
-     {
-      "ticker": "AAA",
-      "value": 20.0,
-      "weight": 20.0,
-      "market_value": 10000.0,
-      "label": "20.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "BBB",
-      "value": 10.0,
-      "weight": 10.0,
-      "market_value": 10000.0,
-      "label": "10.0% weight  \u00b7  P&L +0.0%"
-     },
-     {
-      "ticker": "ANT",
-      "value": 8.0,
-      "weight": 8.0,
-      "market_value": 10000.0,
-      "label": "8.0% weight  \u00b7  P&L +0.0%"
-     }
-    ],
-    "trim_candidates": [
-     {
-      "ticker": "BBB",
-      "score": 55.0,
-      "weight": 10.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     },
-     {
-      "ticker": "AAA",
-      "score": 60.0,
-      "weight": 20.0,
-      "pnl_pct": 0.0,
-      "market_value": 10000.0,
-      "price": 100.0
-     }
-    ],
-    "trim_excluded_recent": [],
-    "redeploy_sectors": [
-     {
-      "sector": "Health",
-      "weight": 8.0
-     }
-    ],
-    "trim_target_pp": 6.7,
-    "trim_target_dollar": 6667,
-    "trim_target_denom": 100000.0,
-    "sector_value": 30000.0,
-    "trim_basis": "cash_equity",
-    "recommendation": "Trim Tech exposure by approximately **$6,667 (6.7% of your invested holdings)** to bring the sector under the 25% warn level, even if you keep the cash. If you redeploy, under-represented sectors: Health (8.0%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
-    "expected_outcome": "Selling about **$6,667** of Tech brings it from 38.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$667.",
+    "sector_band": "under_cap",
+    "sector_pct": 30.0,
+    "title": "Tech 30.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 30.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
     "institutional_lens": ""
    },
    {
@@ -1232,6 +882,615 @@
       "value": 20.0,
       "weight": 20.0,
       "market_value": 10000.0,
+      "label": "20.0% weight  \u00b7  score 60"
+     }
+    ],
+    "trim_sized": true,
+    "trim_shares": 50,
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   }
+  ]
+ },
+ {
+  "case": "raw_sector_under_cap_34_99",
+  "recs": [
+   {
+    "priority": "OK",
+    "type": "ok_beta",
+    "title": "Beta 1.00 \u2014 Market Sensitivity Well Managed",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "beta_trim_excluded_recent": [],
+    "beta_levers": {
+     "target": null,
+     "trim": null
+    },
+    "recommendation": "No beta action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_sharpe",
+    "title": "Sharpe 1.20 \u2014 Strong Risk-Adjusted Returns",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No Sharpe action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_drawdown",
+    "title": "Max Drawdown -5% \u2014 Well Controlled",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No drawdown action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "sector_concentration",
+    "sector": "Tech",
+    "sector_band": "under_cap",
+    "sector_pct": 34.99,
+    "title": "Tech 34.9% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 34.9% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   }
+  ]
+ },
+ {
+  "case": "raw_sector_at_cap_36",
+  "recs": [
+   {
+    "priority": "OK",
+    "type": "ok_beta",
+    "title": "Beta 1.00 \u2014 Market Sensitivity Well Managed",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "beta_trim_excluded_recent": [],
+    "beta_levers": {
+     "target": null,
+     "trim": null
+    },
+    "recommendation": "No beta action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_sharpe",
+    "title": "Sharpe 1.20 \u2014 Strong Risk-Adjusted Returns",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No Sharpe action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_drawdown",
+    "title": "Max Drawdown -5% \u2014 Well Controlled",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No drawdown action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "MEDIUM",
+    "type": "sector_concentration",
+    "sector": "Tech",
+    "sector_band": "at_cap",
+    "sector_pct": 36.0,
+    "title": "Tech 36.0% \u2014 Buys Held, No Trim",
+    "problem": "**36.0% of your portfolio sits in Tech**, at or above your 35% sector cap and under the 38% sector trim trigger.",
+    "root_cause": "Largest Tech positions: **AAA** (12.0%)  \u00b7  **BBB** (12.0%)  \u00b7  **CCC** (12.0%).",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 12.0,
+      "weight": 12.0,
+      "market_value": 12000.0,
+      "label": "12.0% weight  \u00b7  P&L +0.0%"
+     },
+     {
+      "ticker": "BBB",
+      "value": 12.0,
+      "weight": 12.0,
+      "market_value": 12000.0,
+      "label": "12.0% weight  \u00b7  P&L +0.0%"
+     },
+     {
+      "ticker": "CCC",
+      "value": 12.0,
+      "weight": 12.0,
+      "market_value": 12000.0,
+      "label": "12.0% weight  \u00b7  P&L +0.0%"
+     }
+    ],
+    "recommendation": "No trim: Tech is 36.0% of your holdings, at or above your 35% sector cap, so new buys in it are held. \ud83c\udfe0 Act Today trims Tech back to 25% of what stays invested only if it reaches 38%.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   }
+  ]
+ },
+ {
+  "case": "raw_sector_trim_38",
+  "recs": [
+   {
+    "priority": "HIGH",
+    "type": "beta",
+    "title": "Portfolio Beta 2.00 \u2014 Amplifying Market Risk",
+    "problem": "Your portfolio moves **2.00\u00d7 the S&P 500**. In a 10% market correction you'd lose approximately **$20,000** versus **$10,000** for a market-weight index fund \u2014 **$7,000 of unnecessary extra loss** for the same market event. In a 20% bear-market correction that gap widens to **$14,000**.",
+    "root_cause": "Highest weighted-beta contributors: **AAA** (\u03b2 1.90)  \u00b7  **BBB** (\u03b2 1.60)  \u00b7  **CCC** (\u03b2 1.40). High-beta names dominate the book, amplifying both rallies and corrections.",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 1.9,
+      "weight": 13.0,
+      "market_value": 13000.0,
+      "label": "\u03b2 1.90  \u00b7  13.0% of portfolio",
+      "_contrib": 0.247
+     },
+     {
+      "ticker": "BBB",
+      "value": 1.6,
+      "weight": 13.0,
+      "market_value": 13000.0,
+      "label": "\u03b2 1.60  \u00b7  13.0% of portfolio",
+      "_contrib": 0.20800000000000002
+     },
+     {
+      "ticker": "CCC",
+      "value": 1.4,
+      "weight": 12.0,
+      "market_value": 12000.0,
+      "label": "\u03b2 1.40  \u00b7  12.0% of portfolio",
+      "_contrib": 0.16799999999999998
+     }
+    ],
+    "beta_trim_excluded_recent": [],
+    "trim_shares": null,
+    "beta_levers": {
+     "target": 1.3,
+     "trim": null
+    },
+    "recommendation": "No holding with a measured beta is above your portfolio's beta (2.00), so trimming any single one wouldn't lower it. A cash-funded add of a lower-beta name is the lever that lowers it: it dilutes the book rather than removing a source.",
+    "expected_outcome": "Full reduction to target 1.3 eliminates \u2248$7,000 / \u2248$14,000 of extra loss in 10% / 20% corrections.",
+    "institutional_lens": "Institutional risk teams impose a hard Beta ceiling of 1.4 for managed equity accounts, dropping to 1.3 during 'risk-off' macro regimes. Above 1.4, the asymmetry turns against you: high-beta stocks fall faster during corrections than they rise during rallies on a risk-adjusted basis. The PM's job is not to eliminate beta \u2014 it's to ensure you are being paid for it through a Sharpe Ratio that compensates for the extra volatility."
+   },
+   {
+    "priority": "HIGH",
+    "type": "sharpe",
+    "title": "Sharpe -0.30 \u2014 Risk Taken Is Not Being Rewarded",
+    "problem": "A Sharpe of **-0.30** means you earn **-0.30 units of return per unit of risk**. Your portfolio's annualised volatility is 40%.",
+    "root_cause": "No holding of at least 3% weight has a Sharpe below 0.7\u00d7 the portfolio's.",
+    "root_tickers": [],
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "HIGH",
+    "type": "volatility",
+    "title": "Annualised Volatility 40% \u2014 Elevated Portfolio Turbulence",
+    "problem": "At **40% annualised volatility**, your portfolio swings an average of **\u00b1$2,520 per day** (1 standard deviation). On a bad week (2 standard deviations), that's \u00b1$11,269.",
+    "root_cause": "High-volatility contributors: **AAA** (VaR 2.0%, 13% weight)  \u00b7  **BBB** (VaR 2.0%, 13% weight)",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 2.0,
+      "weight": 13.0,
+      "label": "Daily VaR 2.0%  \u00b7  13.0% of portfolio",
+      "_wt_var": 0.26
+     },
+     {
+      "ticker": "BBB",
+      "value": 2.0,
+      "weight": 13.0,
+      "label": "Daily VaR 2.0%  \u00b7  13.0% of portfolio",
+      "_wt_var": 0.26
+     }
+    ],
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "HIGH",
+    "type": "drawdown",
+    "title": "Max Drawdown -35% \u2014 Portfolio Spent Time Significantly Underwater",
+    "problem": "Your portfolio was **-35% below its peak** at its worst point within the last 6 months. A 35% drawdown requires a **54% rally** just to break even.",
+    "root_cause": "No holding's own 6-month max drawdown is deeper than 15%.",
+    "root_tickers": [],
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "HIGH",
+    "type": "tail_risk",
+    "title": "Fat Tail Risk \u2014 Crash Days Are 2.6\u00d7 Worse Than Normal Bad Days",
+    "problem": "On a normal bad day your VaR says you won't lose more than **$3,500 (3.5%)**. But your CVaR \u2014 the average loss on the *worst* 5% of days \u2014 is **$9,000 (9.0%)**. That's **2.6\u00d7 worse**. This fat-tail profile means your portfolio behaves normally most days but has unusually severe drawdowns when something goes wrong.",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "HIGH",
+    "type": "sector_concentration",
+    "sector_members": [
+     {
+      "ticker": "AAA",
+      "market_value": 13000.0
+     },
+     {
+      "ticker": "BBB",
+      "market_value": 13000.0
+     },
+     {
+      "ticker": "CCC",
+      "market_value": 12000.0
+     }
+    ],
+    "sector": "Tech",
+    "sector_band": "trim",
+    "sector_pct": 38.0,
+    "title": "Tech 38.0% \u2014 Sector Trim Trigger Reached",
+    "problem": "**38.0% of your portfolio sits in Tech**, at or above the 38% sector trim trigger. A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$38,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
+    "root_cause": "Largest Tech positions: **AAA** (13.0%)  \u00b7  **BBB** (13.0%)  \u00b7  **CCC** (12.0%).",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 13.0,
+      "weight": 13.0,
+      "market_value": 13000.0,
+      "label": "13.0% weight  \u00b7  P&L +0.0%"
+     },
+     {
+      "ticker": "BBB",
+      "value": 13.0,
+      "weight": 13.0,
+      "market_value": 13000.0,
+      "label": "13.0% weight  \u00b7  P&L +0.0%"
+     },
+     {
+      "ticker": "CCC",
+      "value": 12.0,
+      "weight": 12.0,
+      "market_value": 12000.0,
+      "label": "12.0% weight  \u00b7  P&L +0.0%"
+     }
+    ],
+    "trim_candidates": [
+     {
+      "ticker": "CCC",
+      "score": 40.0,
+      "weight": 12.0,
+      "pnl_pct": 0.0,
+      "market_value": 12000.0,
+      "price": 100.0
+     },
+     {
+      "ticker": "BBB",
+      "score": 55.0,
+      "weight": 13.0,
+      "pnl_pct": 0.0,
+      "market_value": 13000.0,
+      "price": 100.0
+     },
+     {
+      "ticker": "AAA",
+      "score": 70.0,
+      "weight": 13.0,
+      "pnl_pct": 0.0,
+      "market_value": 13000.0,
+      "price": 100.0
+     }
+    ],
+    "trim_excluded_recent": [],
+    "redeploy_sectors": [
+     {
+      "sector": "Health",
+      "weight": 8.0
+     }
+    ],
+    "trim_target_pp": 17.3,
+    "trim_target_dollar": 17334,
+    "trim_target_denom": 100000.0,
+    "sector_value": 38000.0,
+    "trim_basis": "cash_equity",
+    "recommendation": "Trim Tech exposure by approximately **$17,334 (17.3% of your invested holdings)** to bring it back to 25% of what stays invested, even if you keep the cash. Grow Today's room for Tech then reopens up to 35%. If you redeploy, under-represented sectors: Health (8.0%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
+    "expected_outcome": "Selling about **$17,334** of Tech brings it from 38.0% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$1,733.",
+    "institutional_lens": ""
+   }
+  ]
+ },
+ {
+  "case": "raw_gate_denom_60k_trim",
+  "recs": [
+   {
+    "priority": "OK",
+    "type": "ok_beta",
+    "title": "Beta 1.00 \u2014 Market Sensitivity Well Managed",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "beta_trim_excluded_recent": [],
+    "beta_levers": {
+     "target": null,
+     "trim": null
+    },
+    "recommendation": "No beta action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_sharpe",
+    "title": "Sharpe 1.20 \u2014 Strong Risk-Adjusted Returns",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No Sharpe action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_drawdown",
+    "title": "Max Drawdown -5% \u2014 Well Controlled",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No drawdown action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "HIGH",
+    "type": "sector_concentration",
+    "sector_members": [
+     {
+      "ticker": "AAA",
+      "market_value": 12000.0
+     },
+     {
+      "ticker": "BBB",
+      "market_value": 12000.0
+     },
+     {
+      "ticker": "CCC",
+      "market_value": 11000.0
+     }
+    ],
+    "sector": "Tech",
+    "sector_band": "trim",
+    "sector_pct": 58.333333,
+    "title": "Tech 58.3% \u2014 Sector Trim Trigger Reached",
+    "problem": "**58.3% of your portfolio sits in Tech**, at or above the 38% sector trim trigger. A single sector-wide shock (regulatory action, earnings cycle, macro regime change) hits roughly **$35,000** of capital at once \u2014 diversification breaks down precisely when you need it.",
+    "root_cause": "Largest Tech positions: **AAA** (20.0%)  \u00b7  **BBB** (20.0%)  \u00b7  **CCC** (18.3%).",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 20.0,
+      "weight": 20.0,
+      "market_value": 12000.0,
+      "label": "20.0% weight  \u00b7  P&L +0.0%"
+     },
+     {
+      "ticker": "BBB",
+      "value": 20.0,
+      "weight": 20.0,
+      "market_value": 12000.0,
+      "label": "20.0% weight  \u00b7  P&L +0.0%"
+     },
+     {
+      "ticker": "CCC",
+      "value": 18.3,
+      "weight": 18.333333333333336,
+      "market_value": 11000.0,
+      "label": "18.3% weight  \u00b7  P&L +0.0%"
+     }
+    ],
+    "trim_candidates": [
+     {
+      "ticker": "CCC",
+      "score": 40.0,
+      "weight": 18.3,
+      "pnl_pct": 0.0,
+      "market_value": 11000.0,
+      "price": 100.0
+     },
+     {
+      "ticker": "BBB",
+      "score": 55.0,
+      "weight": 20.0,
+      "pnl_pct": 0.0,
+      "market_value": 12000.0,
+      "price": 100.0
+     },
+     {
+      "ticker": "AAA",
+      "score": 70.0,
+      "weight": 20.0,
+      "pnl_pct": 0.0,
+      "market_value": 12000.0,
+      "price": 100.0
+     }
+    ],
+    "trim_excluded_recent": [],
+    "redeploy_sectors": [
+     {
+      "sector": "Health",
+      "weight": 13.3
+     }
+    ],
+    "trim_target_pp": 33.3,
+    "trim_target_dollar": 20000,
+    "trim_target_denom": 60000.0,
+    "sector_value": 35000.0,
+    "trim_basis": "cash_net_capital",
+    "recommendation": "Trim Tech exposure by approximately **$20,000 (33.3% of your invested holdings)** to bring it back to 25% of what stays invested, even if you keep the cash. Grow Today's room for Tech then reopens up to 35%. If you redeploy, under-represented sectors: Health (13.3%). Trim the lowest-conviction Tech names first \u2014 keep your best ideas, prune the marginal ones.",
+    "expected_outcome": "Selling about **$20,000** of Tech brings it from 58.3% to 25% of what stays invested even if you keep the cash, cutting your single-sector exposure by that amount. Sector-shock loss in a -10% Tech move drops by \u2248$2,000.",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "MEDIUM",
+    "type": "single_name_concentration",
+    "title": "AAA 20.0% \u2014 Single-Name Overweight",
+    "problem": "**AAA is 20.0% of your book** \u2014 above the 15% single-name ceiling. Conviction is fine (score 70); this is a SIZE limit. At this weight one bad print or downgrade on a single name can swing the whole portfolio \u2014 roughly **$12,000** rides on AAA alone.",
+    "root_cause": "AAA weight 20.0% (score 70 \u2014 a size issue, not a quality one).",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 20.0,
+      "weight": 20.0,
+      "market_value": 12000.0,
+      "label": "20.0% weight  \u00b7  score 70"
+     }
+    ],
+    "trim_sized": true,
+    "trim_shares": 30,
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "MEDIUM",
+    "type": "single_name_concentration",
+    "title": "BBB 20.0% \u2014 Single-Name Overweight",
+    "problem": "**BBB is 20.0% of your book** \u2014 above the 15% single-name ceiling. Conviction is fine (score 55); this is a SIZE limit. At this weight one bad print or downgrade on a single name can swing the whole portfolio \u2014 roughly **$12,000** rides on BBB alone.",
+    "root_cause": "BBB weight 20.0% (score 55 \u2014 a size issue, not a quality one).",
+    "root_tickers": [
+     {
+      "ticker": "BBB",
+      "value": 20.0,
+      "weight": 20.0,
+      "market_value": 12000.0,
+      "label": "20.0% weight  \u00b7  score 55"
+     }
+    ],
+    "trim_sized": true,
+    "trim_shares": 30,
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   }
+  ]
+ },
+ {
+  "case": "raw_other_bucket_with_real_top_20",
+  "recs": [
+   {
+    "priority": "OK",
+    "type": "ok_beta",
+    "title": "Beta 1.00 \u2014 Market Sensitivity Well Managed",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "beta_trim_excluded_recent": [],
+    "beta_levers": {
+     "target": null,
+     "trim": null
+    },
+    "recommendation": "No beta action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_sharpe",
+    "title": "Sharpe 1.20 \u2014 Strong Risk-Adjusted Returns",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No Sharpe action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "OK",
+    "type": "ok_drawdown",
+    "title": "Max Drawdown -5% \u2014 Well Controlled",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No drawdown action required.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "LOW",
+    "type": "unclassified_holdings",
+    "title": "40.0% Unclassified \u2014 Sector Tags Pending",
+    "problem": "**40.0% of your portfolio (AAA)** has no sector classification, so it sits in the catch-all \"Other\" bucket. These names are excluded from sector concentration caps until they're tagged \u2014 a real sector overweight could hide here.",
+    "recommendation": "These holdings need a sector mapping before concentration caps can cover them. They are NOT a real sector, so no trim is implied \u2014 this is a data-quality note, not a risk action."
+   },
+   {
+    "priority": "OK",
+    "type": "sector_concentration",
+    "sector": "Tech",
+    "sector_band": "under_cap",
+    "sector_pct": 20.0,
+    "title": "Tech 20.0% \u2014 No Sector Trim",
+    "problem": "",
+    "root_cause": "",
+    "root_tickers": [],
+    "recommendation": "No trim: Tech is 20.0% of your holdings, under your 35% sector cap. Any size \ud83c\udfe0 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. At 35% new buys in a sector are held; at 38% \ud83c\udfe0 Act Today trims your largest sector back to 25% of what stays invested.",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "MEDIUM",
+    "type": "single_name_concentration",
+    "title": "AAA 40.0% \u2014 Single-Name Overweight",
+    "problem": "**AAA is 40.0% of your book** \u2014 above the 15% single-name ceiling. Conviction is fine (score 60); this is a SIZE limit. At this weight one bad print or downgrade on a single name can swing the whole portfolio \u2014 roughly **$40,000** rides on AAA alone.",
+    "root_cause": "AAA weight 40.0% (score 60 \u2014 a size issue, not a quality one).",
+    "root_tickers": [
+     {
+      "ticker": "AAA",
+      "value": 40.0,
+      "weight": 40.0,
+      "market_value": 40000.0,
+      "label": "40.0% weight  \u00b7  score 60"
+     }
+    ],
+    "trim_sized": true,
+    "trim_shares": 250,
+    "recommendation": "",
+    "expected_outcome": "",
+    "institutional_lens": ""
+   },
+   {
+    "priority": "MEDIUM",
+    "type": "single_name_concentration",
+    "title": "BBB 20.0% \u2014 Single-Name Overweight",
+    "problem": "**BBB is 20.0% of your book** \u2014 above the 15% single-name ceiling. Conviction is fine (score 60); this is a SIZE limit. At this weight one bad print or downgrade on a single name can swing the whole portfolio \u2014 roughly **$20,000** rides on BBB alone.",
+    "root_cause": "BBB weight 20.0% (score 60 \u2014 a size issue, not a quality one).",
+    "root_tickers": [
+     {
+      "ticker": "BBB",
+      "value": 20.0,
+      "weight": 20.0,
+      "market_value": 20000.0,
       "label": "20.0% weight  \u00b7  score 60"
      }
     ],

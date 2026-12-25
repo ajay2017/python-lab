@@ -1,7 +1,11 @@
 """
-Concentration cards that need no risk metrics: unclassified-holdings note, sector
-Hard Cap / Elevated, and the single-name ceiling (sell-check batch 3C, chunk C1;
-docs/plans/sell-check-unread-3c.md).
+Concentration cards that need no risk metrics: unclassified-holdings note, the sector
+decision card (No Sector Trim / Buys Held, No Trim / Sector Trim Trigger Reached) and the
+single-name ceiling (sell-check batch 3C, chunk C1; docs/plans/sell-check-unread-3c.md).
+RiskAdvisorElevatedVsRoom (owner 2026-12-25): the sector card's band is read from the RAW
+market-value share (`concentration_band`), not the 1-dp weight column; only
+`SECTOR_TRIM_TRIGGER` makes it a trim (HIGH), `SECTOR_CEILING` up to it is the "Buys Held,
+No Trim" card (MEDIUM) and below the cap it is the "No Sector Trim" card (OK).
 
 Moved verbatim out of `risk_advisor.build_risk_advisor_recommendations`. These cards
 are pure weight arithmetic over `port_df` (weights, sector, score, price), the trade
@@ -13,8 +17,9 @@ use them for. `build_risk_advisor_recommendations` calls `build` and extends its
 with the result in the same position, so a measured book's output is unchanged.
 
 `build` returns None when the list cannot be built (empty `port_df`, no usable
-portfolio value; the offline sentinel, never a silent `[]`) and `[]` when the book was
-checked and nothing is breached.
+portfolio value; the offline sentinel, never a silent `[]`). A book with a real sector
+always carries one sector rec (OK, MEDIUM or HIGH); `[]` is a checked book with no real
+sector and nothing else to say.
 
 Plain-text notes only (no markup, no dollar signs); the app escapes at the HTML sink.
 """
@@ -25,12 +30,14 @@ from collections import defaultdict
 
 import pandas as pd
 
+from stock_analyzer import concentration_band
 from stock_analyzer import risk_window
 from stock_analyzer import sector_trim_size as _sector_trim_size
 from stock_analyzer.earnings_advisor import _today_et
 from stock_analyzer.constants import (
     SECTOR_CEILING,
     SECTOR_ELEVATED,
+    SECTOR_TRIM_TRIGGER,
     SINGLE_NAME_CEILING,
     UNCLASSIFIED_SECTOR,
     WEAK_CONVICTION_SCORE,
@@ -170,7 +177,7 @@ def build(
             # with a missing score must NOT masquerade as "lowest conviction" in
             # the trim ranking below. `_beta_ok` is a generic None-safe float.
             "score_raw":    _beta_ok(row.get("Score")),
-            "sector":       str(row.get("Sector", "Other")),
+            "sector":       str(row.get("Sector", "Other")).strip(),
         }
 
     # ── 6. SECTOR CONCENTRATION ──────────────────────────────────────────────
@@ -225,22 +232,21 @@ def build(
         })
 
     if real_sector_weights:
-        top_sec, _top_wt_eq = max(real_sector_weights.items(), key=lambda x: x[1])
-        # Account-basis (tighter-of-both): == equity weight when there's no margin.
-        top_wt = _top_wt_eq * _acct_f
-        if top_wt >= SECTOR_CEILING:
-            sec_priority = "HIGH"
-        elif top_wt >= SECTOR_ELEVATED:
-            sec_priority = "MEDIUM"
-        else:
-            sec_priority = None
+        # RiskAdvisorElevatedVsRoom (B3): the band is read from the RAW market-value
+        # share over the gate denominator (== sector_value / pv * 100 * _acct_f), never
+        # from the rounded weight column, so a rounded sum can't read the other side of
+        # a cap than the dollars do. Falls back to the rounded sum when the frame can't
+        # be read raw.
+        _tier = concentration_band.raw_sector_pcts(port_df, denom=_gd)
+        if not _tier:
+            _tier = {s: w * _acct_f for s, w in real_sector_weights.items()}
+        top_sec, top_pct = max(_tier.items(), key=lambda x: x[1])
+        band = concentration_band.sector_band(top_pct)
+        txt = concentration_band.pct_text(top_pct)
 
-        if sec_priority:
-            sec_top_holdings = sorted(
-                sector_holdings[top_sec],
-                key=lambda h: -h["weight"],
-            )[:3]
-            root_tickers = [
+        def _top_three():
+            _hold = sorted(sector_holdings[top_sec], key=lambda h: -h["weight"])[:3]
+            _roots = [
                 {
                     "ticker":       h["ticker"],
                     "value":        round(h["weight"] * _acct_f, 1),
@@ -248,12 +254,66 @@ def build(
                     "market_value": h["market_value"],
                     "label":        f"{h['weight'] * _acct_f:.1f}% weight  ·  P&L {h['pnl_pct']:+.1f}%",
                 }
-                for h in sec_top_holdings
+                for h in _hold
             ]
-            top_names_str = "  ·  ".join(
-                f"**{h['ticker']}** ({h['weight'] * _acct_f:.1f}%)"
-                for h in sec_top_holdings
+            _names = "  ·  ".join(
+                f"**{h['ticker']}** ({h['weight'] * _acct_f:.1f}%)" for h in _hold
             )
+            return _roots, _names
+
+        if band == concentration_band.UNDER:
+            # Checked and under the cap: the app's decision is "no sector trim", stated.
+            recs.append({
+                "priority": "OK",
+                "type":     "sector_concentration",
+                "sector":   top_sec,
+                "sector_band": band,
+                "sector_pct":  top_pct,
+                "title":    f"{top_sec} {txt}% — No Sector Trim",
+                "problem": "", "root_cause": "", "root_tickers": [],
+                "recommendation": (
+                    f"No trim: {top_sec} is {txt}% of your holdings, under your "
+                    f"{SECTOR_CEILING:.0f}% sector cap. Any size 🏠 Grow Today or a buy "
+                    f"email gives a stock keeps its sector at or under "
+                    f"{SECTOR_CEILING:.0f}% at the price it was sized at. At "
+                    f"{SECTOR_CEILING:.0f}% new buys in a sector are held; at "
+                    f"{SECTOR_TRIM_TRIGGER:.0f}% 🏠 Act Today trims your largest sector "
+                    f"back to {SECTOR_ELEVATED:.0f}% of what stays invested."
+                ),
+                "expected_outcome": "",
+                "institutional_lens": "",
+            })
+        elif band == concentration_band.AT_CAP:
+            # At or above the cap, under the trim trigger: buys are held, nothing is
+            # trimmed (the 15 / 18 single-name pattern). Carries no trim_* payload.
+            _band_roots, _band_names = _top_three()
+            recs.append({
+                "priority": "MEDIUM",
+                "type":     "sector_concentration",
+                "sector":   top_sec,
+                "sector_band": band,
+                "sector_pct":  top_pct,
+                "title":    f"{top_sec} {txt}% — Buys Held, No Trim",
+                "problem": (
+                    f"**{txt}% of your portfolio sits in {top_sec}**, at or above your "
+                    f"{SECTOR_CEILING:.0f}% sector cap and under the "
+                    f"{SECTOR_TRIM_TRIGGER:.0f}% sector trim trigger."
+                ),
+                "root_cause": f"Largest {top_sec} positions: {_band_names}.",
+                "root_tickers": _band_roots,
+                "recommendation": (
+                    f"No trim: {top_sec} is {txt}% of your holdings, at or above your "
+                    f"{SECTOR_CEILING:.0f}% sector cap, so new buys in it are held. "
+                    f"🏠 Act Today trims {top_sec} back to {SECTOR_ELEVATED:.0f}% of what "
+                    f"stays invested only if it reaches {SECTOR_TRIM_TRIGGER:.0f}%."
+                ),
+                "expected_outcome": "",
+                "institutional_lens": "",
+            })
+
+        if band == concentration_band.TRIM:
+            root_tickers, top_names_str = _top_three()
+            # Reached only at or above SECTOR_TRIM_TRIGGER (band TRIM).
             # SectorTrimCashDenom: the trim is sized on a CASH basis (the sector is at
             # or under SECTOR_ELEVATED after the sale even if the proceeds are not
             # redeployed), not on the old reinvest basis. S = the top sector's market
@@ -275,23 +335,23 @@ def build(
             if trim_dollar is not None:
                 _trim_phrase = (
                     f"by approximately **${trim_dollar:,.0f} "
-                    f"({trim_pp:.1f}% of your invested holdings)** to bring the sector "
-                    f"under the {SECTOR_ELEVATED:.0f}% warn level, even if you keep the cash."
+                    f"({trim_pp:.1f}% of your invested holdings)** to bring it back to "
+                    f"{SECTOR_ELEVATED:.0f}% of what stays invested, even if you keep the cash."
                 )
                 _outcome_phrase = (
                     f"Selling about **${trim_dollar:,.0f}** of {top_sec} brings it from "
-                    f"{top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% of what stays invested even if "
+                    f"{txt}% to {SECTOR_ELEVATED:.0f}% of what stays invested even if "
                     f"you keep the cash, cutting your single-sector exposure by that amount. "
                     f"Sector-shock loss in a -10% {top_sec} move drops "
                     f"by ≈${round(trim_dollar * 0.10):,.0f}."
                 )
             else:
                 _trim_phrase = (
-                    f"to bring the sector under the {SECTOR_ELEVATED:.0f}% warn level "
+                    f"to bring it back to {SECTOR_ELEVATED:.0f}% of what stays invested "
                     "(the dollar size couldn't be computed)."
                 )
                 _outcome_phrase = (
-                    f"Bringing {top_sec} from {top_wt:.1f}% to {SECTOR_ELEVATED:.0f}% "
+                    f"Bringing {top_sec} from {txt}% to {SECTOR_ELEVATED:.0f}% "
                     "cuts your single-sector exposure; the dollar size couldn't be computed."
                 )
             # Other sectors with low weight — natural redeployment targets (also
@@ -387,13 +447,14 @@ def build(
                     sum(_f(h["market_value"]) for h in _unscored),
                     denom_shrinks=not _acct_basis,
                 )
-                if sec_priority == "HIGH" and _after is not None and _after < SECTOR_CEILING:
+                if _after is not None and _after < SECTOR_TRIM_TRIGGER:
                     _one = len(_unscored) == 1
                     _and_names = _join_and([str(h["ticker"]) for h in _unscored])
                     trim_unscored_note += (
                         f" If {_and_names} were sold and the cash kept, "
-                        f"the sector would be at {_after:.1f}% of what stays invested, under "
-                        f"the {SECTOR_CEILING:g}% cap: {_and_names} (score withheld) "
+                        f"the sector would be at {concentration_band.pct_text(_after)}% of "
+                        f"what stays invested, under the {SECTOR_TRIM_TRIGGER:.0f}% sector "
+                        f"trim trigger: {_and_names} (score withheld) "
                         f"{'is' if _one else 'are'} what {'puts' if _one else 'put'} it over."
                     )
 
@@ -409,24 +470,20 @@ def build(
                 )
 
             recs.append({
-                "priority": sec_priority,
+                "priority": "HIGH",
                 "type":     "sector_concentration",
                 "sector_members": sector_members,
                 # Additive (SecTrig 2026-11-03): the sector this rec is about, so
                 # the Signals REDUCE card can defer to it without parsing `title`.
                 "sector":   top_sec,
-                "title": (
-                    f"{top_sec} {top_wt:.1f}% — "
-                    + ("Hard Cap Breach" if sec_priority == "HIGH"
-                       else "Elevated Sector Concentration")
-                ),
+                "sector_band": band,
+                "sector_pct":  top_pct,
+                "title": f"{top_sec} {txt}% — Sector Trim Trigger Reached",
                 "problem": (
-                    f"**{top_wt:.1f}% of your portfolio sits in {top_sec}** — "
-                    f"{'above' if sec_priority == 'HIGH' else 'approaching'} the "
-                    f"{SECTOR_CEILING:.0f}% institutional sector ceiling "
-                    f"(elevated warn level {SECTOR_ELEVATED:.0f}%)."
+                    f"**{txt}% of your portfolio sits in {top_sec}**, at or above the "
+                    f"{SECTOR_TRIM_TRIGGER:.0f}% sector trim trigger."
                     + f" A single sector-wide shock (regulatory action, earnings cycle, "
-                    f"macro regime change) hits roughly **${top_wt / 100.0 * _gd:,.0f}** of "
+                    f"macro regime change) hits roughly **${top_pct / 100.0 * _gd:,.0f}** of "
                     f"capital at once — diversification breaks down precisely when you need it."
                 ),
                 "root_cause": f"Largest {top_sec} positions: {top_names_str}.",
@@ -450,7 +507,8 @@ def build(
                 "sector_value":       sector_value,
                 "trim_basis":         trim_basis,
                 "recommendation": (
-                    f"Trim {top_sec} exposure {_trim_phrase} If you redeploy, "
+                    f"Trim {top_sec} exposure {_trim_phrase} Grow Today's room for "
+                    f"{top_sec} then reopens up to {SECTOR_CEILING:.0f}%. If you redeploy, "
                     f"under-represented sectors: {under_str}. Trim the lowest-conviction "
                     f"{top_sec} names first — keep your best ideas, prune the marginal ones."
                 ),

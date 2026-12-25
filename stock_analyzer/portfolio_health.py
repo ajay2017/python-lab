@@ -16,6 +16,7 @@ import math
 
 import pandas as pd
 
+from stock_analyzer import concentration_band, sector_no_trim
 from stock_analyzer.corr_window import left_out_note
 from stock_analyzer.portfolio import (
     CORR_SAMPLE_THIN, CORR_SAMPLE_TRUSTED, correlation_sample_state,
@@ -37,9 +38,9 @@ from stock_analyzer.constants import (
 _GRADE_BANDS: list[tuple[float, str, str]] = [
     (80, "A", "Well-constructed"),
     (65, "B", "Solid foundation"),
-    (50, "C", "Needs attention"),
+    (50, "C", "Structural gaps"),
     (35, "D", "Structural concerns"),
-    (0,  "F", "Action required"),
+    (0,  "F", "Weak construction"),
 ]
 
 _GRADE_COLORS: dict[str, str] = {
@@ -61,7 +62,7 @@ def _grade(score: float) -> tuple[str, str]:
     for threshold, letter, label in _GRADE_BANDS:
         if score >= threshold:
             return letter, label
-    return "F", "Action required"
+    return "F", "Weak construction"
 
 
 def score_color(s: float | None) -> str:
@@ -124,9 +125,18 @@ def _concentration_score(port_df: pd.DataFrame) -> dict:
 
     score = round(min(name_score, sector_score), 1)
 
+    # RiskAdvisorElevatedVsRoom: the decision text (`sector_no_trim.health_line`) reads the
+    # RAW share of the top REAL sector (the unclassified bucket is outside the cap), the same
+    # number the advisor and G-16 read. The score above keeps its rounded input (an L row).
+    _raw = concentration_band.raw_sector_pcts(port_df)
+    _raw_name, _raw_pct = (max(_raw.items(), key=lambda x: x[1]) if _raw else (None, None))
+
     return {
         "score": score,
         "detail": {
+            "sector_raw_pct": _raw_pct,
+            "sector_raw_name": _raw_name,
+            "sector_raw_text": concentration_band.pct_text(_raw_pct),
             "max_name_wt": round(max_name_wt, 1),
             "worst_name": worst_name,
             "max_sector_wt": round(max_sector_wt, 1),
@@ -303,17 +313,9 @@ def _signal_integrity_score(port_df: pd.DataFrame) -> dict:
 
 # ── Improvement action copy ───────────────────────────────────────────────────
 
+# The concentration action line is the app's decision, worded by `sector_no_trim.health_line`
+# (RiskAdvisorElevatedVsRoom); it has no low / mid copy here.
 _IMPROVEMENT: dict[str, dict[str, str]] = {
-    "concentration": {
-        "low": (
-            "A position or sector is at or near its hard cap — trim before adding new "
-            "exposure. Check the concentration section on Portfolio Overview."
-        ),
-        "mid": (
-            "Concentration is elevated. Review the largest name and sector before "
-            "your next entry to avoid a hard-cap block."
-        ),
-    },
     "sector_balance": {
         "low": (
             "The portfolio spans too few sectors. Prioritise names from "
@@ -382,9 +384,19 @@ def _build_specific(key: str, detail: dict) -> str | None:
         return None
     if key == "concentration":
         max_name   = detail.get("max_name_wt", 0)
-        max_sector = detail.get("max_sector_wt", 0)
-        cap_name   = detail.get("name_ceiling", 15)
-        cap_sector = detail.get("sector_ceiling", 35)
+        cap_name   = detail.get("name_ceiling", SINGLE_NAME_CEILING)
+        cap_sector = detail.get("sector_ceiling", SECTOR_CEILING)
+        # Prefer the raw top real sector and its floored text (RiskAdvisorElevatedVsRoom);
+        # a frame with no readable market value keeps the rounded figures.
+        _raw_pct = detail.get("sector_raw_pct")
+        if _raw_pct is not None and detail.get("sector_raw_name"):
+            max_sector = float(_raw_pct)
+            worst_sector = detail["sector_raw_name"]
+            sector_txt = detail.get("sector_raw_text") or concentration_band.pct_text(_raw_pct)
+        else:
+            max_sector = detail.get("max_sector_wt", 0)
+            worst_sector = detail.get("worst_sector")
+            sector_txt = f"{max_sector}"
         name_ratio   = max_name   / cap_name   if cap_name   else 0
         sector_ratio = max_sector / cap_sector if cap_sector else 0
         parts = []
@@ -395,9 +407,9 @@ def _build_specific(key: str, detail: dict) -> str | None:
                 f"(single-name cap: {cap_name}%)"
             )
             added_name = True
-        if sector_ratio >= name_ratio and detail.get("worst_sector"):
+        if sector_ratio >= name_ratio and worst_sector:
             parts.append(
-                f"<strong>{detail['worst_sector']}</strong> sector at {max_sector}% "
+                f"<strong>{worst_sector}</strong> sector at {sector_txt}% "
                 f"(sector cap: {cap_sector}%)"
             )
             added_sector = True
@@ -413,9 +425,9 @@ def _build_specific(key: str, detail: dict) -> str | None:
                 parts.append(
                     f"<strong>{detail['worst_name']}</strong> at {max_name}%"
                 )
-            elif not added_sector and detail.get("worst_sector"):
+            elif not added_sector and worst_sector:
                 parts.append(
-                    f"<strong>{detail['worst_sector']}</strong> sector at {max_sector}%"
+                    f"<strong>{worst_sector}</strong> sector at {sector_txt}%"
                 )
         return " &nbsp;·&nbsp; ".join(parts) or None
     if key == "sector_balance":
@@ -455,7 +467,12 @@ def _build_improvements(scored: list[tuple[str, float]], sub_scores: dict) -> li
     actions = []
     for key, score in scored[:2]:
         bucket = "low" if score < 40 else "mid"
-        text = _IMPROVEMENT.get(key, {}).get(bucket, "")
+        if key == "concentration":
+            # The app's decision, in any bucket (RiskAdvisorElevatedVsRoom).
+            _det = sub_scores[key].get("detail")
+            text = sector_no_trim.health_line(_det if isinstance(_det, dict) else {})
+        else:
+            text = _IMPROVEMENT.get(key, {}).get(bucket, "")
         if text:
             actions.append({
                 "dimension": key,

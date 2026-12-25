@@ -366,9 +366,11 @@ def test_portfolio_fit_sector_ceiling_breached():
 
 def test_portfolio_fit_sector_elevated_but_not_breached_has_no_note():
     # C5d (OQ2): a 25-35% sector gets no separate note; the buy's size is the decision.
+    # RiskAdvisorElevatedVsRoom: the fit reads the raw market-value share, so the frame holds the
+    # whole book (Tech 28% of 100k plus an Other row) instead of one row that is 100% of itself.
     port_df = pd.DataFrame({
-        "Ticker": ["X"], "Weight (%)": [28.0], "Market Value": [1000.0],
-        "Sector": ["Tech"], "Gate Weight (%)": [28.0],
+        "Ticker": ["X", "Y"], "Weight (%)": [28.0, 72.0], "Market Value": [28_000.0, 72_000.0],
+        "Sector": ["Tech", "Other"], "Gate Weight (%)": [28.0, 72.0],
     })
     result = cmp._portfolio_fit({"sector": "Tech"}, {}, _UNMAPPED_A, _UNMAPPED_B, port_df)
     assert result["a"] == ""
@@ -376,8 +378,8 @@ def test_portfolio_fit_sector_elevated_but_not_breached_has_no_note():
 
 def test_portfolio_fit_sector_below_elevated_no_note():
     port_df = pd.DataFrame({
-        "Ticker": ["X"], "Weight (%)": [10.0], "Market Value": [1000.0],
-        "Sector": ["Tech"], "Gate Weight (%)": [10.0],
+        "Ticker": ["X", "Y"], "Weight (%)": [10.0, 90.0], "Market Value": [10_000.0, 90_000.0],
+        "Sector": ["Tech", "Other"], "Gate Weight (%)": [10.0, 90.0],
     })
     result = cmp._portfolio_fit({"sector": "Tech"}, {}, _UNMAPPED_A, _UNMAPPED_B, port_df)
     assert result["a"] == ""

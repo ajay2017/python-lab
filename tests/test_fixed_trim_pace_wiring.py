@@ -33,7 +33,7 @@ from stock_analyzer.constants import (
     STOP_TIGHTEN_ATR_MULT,
 )
 from tests._ast_cache import parse_file_cached, source_segment
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share of the frame
 
 _ET = ZoneInfo("America/New_York")
 _MON = date(2026, 12, 21)

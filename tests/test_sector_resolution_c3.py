@@ -9,7 +9,7 @@ from stock_analyzer.portfolio import TICKER_SECTORS, resolve_sector
 from stock_analyzer.sector_fit import sector_gate_context
 from stock_analyzer.sector_vocab import CURATED_SECTORS, to_curated
 from stock_analyzer.watchlist_advisor import _portfolio_risk_gate
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share of the frame
 
 UNCURATED = "ZZZUNCUR"   # a ticker guaranteed absent from TICKER_SECTORS
 
@@ -84,12 +84,14 @@ def test_context_none(blank):
 
 def test_translated_candidate_weight_sums_curated_and_translated_held_rows():
     held = [("JPM", None), ("ZZZHELD", "Financial Services"), ("AAPL", None)]
-    rows = [{"ticker": t, "weight": w,
+    # market values proportional to weight (the fit reads the raw frame share); the book filler
+    # row (a weightless Other holding) is the fourth row
+    rows = [{"ticker": t, "weight": w, "market_value": w * 1000.0,
              "sector": resolve_sector(t, raw)}
             for (t, raw), w in zip(held, (10.0, 7.0, 20.0))]
     port_df = make_port_df(rows)
-    assert list(port_df["Sector"]) == ["Financials", "Financials",
-                                       TICKER_SECTORS["AAPL"]]
+    assert list(port_df["Sector"])[:3] == ["Financials", "Financials",
+                                           TICKER_SECTORS["AAPL"]]
     ctx = sector_gate_context(UNCURATED, "Financial Services", port_df)
     assert ctx["label_source"] == "translated"
     assert ctx["weight_pct"] == pytest.approx(17.0)

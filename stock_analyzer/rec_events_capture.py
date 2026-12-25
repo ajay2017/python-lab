@@ -61,8 +61,13 @@ failure can never blank the others (mirrors
                      (does NOT import) `risk_advisor.py`'s sector-
                      concentration branch (`risk_advisor.py:692-881`). At
                      most ONE row per day — like the live card, this names
-                     only the single WORST (highest-weight) real sector,
-                     never every sector over threshold. `ticker` = the
+                     only the single WORST (highest-raw-share) real sector,
+                     never every sector over threshold. Fires only at or above
+                     `SECTOR_TRIM_TRIGGER` on the RAW market-value share
+                     (`concentration_band.raw_sector_pcts`), the same rule that makes
+                     🏠 Act Today trim the sector (RiskAdvisorElevatedVsRoom,
+                     owner 2026-12-25); older rows fired from 25% and are
+                     graded only from 35% (see `rec_events_readout.TRIGGER_REGIMES`). `ticker` = the
                      lowest-conviction trim candidate in that sector (same
                      ranking the live card uses); the FULL trim-candidate
                      ticker list rides in `candidates` so attribution can
@@ -98,6 +103,7 @@ from typing import Callable
 import pandas as pd
 
 from stock_analyzer import beta_trim_size
+from stock_analyzer import concentration_band
 from stock_analyzer import concentration_trim
 from stock_analyzer import trim_sizing
 from stock_analyzer.sector_trim_size import cash_trim_dollars
@@ -106,6 +112,7 @@ from stock_analyzer.constants import (
     PORTFOLIO_BETA_ELEVATED,
     REBALANCE_TRIM_PNL_PCT,
     SECTOR_ELEVATED,
+    SECTOR_TRIM_TRIGGER,
     SINGLE_NAME_CEILING,
     SINGLE_NAME_TRIM_TRIGGER,
     UNCLASSIFIED_SECTOR,
@@ -553,23 +560,23 @@ def _build_single_name_conc_rows(
 def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str: str) -> "list[dict]":
     """At most ONE row per day — reproduces (does NOT import) risk_advisor.py's
     sector-concentration branch (risk_advisor.py:692-881), EQUITY-basis only.
-    Like the live card, this names only the single WORST (highest-weight)
-    real sector (UNCLASSIFIED_SECTOR excluded, same as the live card — a
+    Like the live card, this names only the single WORST (highest raw
+    market-value share) real sector (UNCLASSIFIED_SECTOR excluded, same as the live card — a
     concentration "breach" on the unclassified catch-all is a data-hygiene
     artifact, not a real correlated-sector risk), never every sector over
     threshold. `ticker` = the lowest-conviction trim candidate (score_raw
     ascending, same-day-BUY excluded); the FULL trim-candidate ticker list
     rides in `candidates` so attribution can credit a SELL of ANY of them.
-    Fires at SECTOR_ELEVATED (the live card's own MEDIUM-or-HIGH threshold —
-    matches when the card is shown at all, not just its HIGH escalation).
-    No row when there are zero score-eligible, not-same-day-bought
-    candidates in the worst sector (nothing to attribute).
+    Fires at SECTOR_TRIM_TRIGGER on the raw market-value share (the live
+    card's own HIGH threshold: the one point where 🏠 Act Today trims the
+    sector). The live MEDIUM "Buys Held, No Trim" and OK cards have no row:
+    nothing is recommended there. No row when there are zero score-eligible,
+    not-same-day-bought candidates in the worst sector (nothing to attribute).
     """
     if port_df is None or getattr(port_df, "empty", True):
         return []
     bought_today = _bought_today_tickers(trades_df, fired_date)
 
-    sector_weights: "dict[str, float]" = {}
     sector_holdings: "dict[str, list[dict]]" = {}
     for _, row in port_df.iterrows():
         ticker = str(row.get("Ticker", "") or "").strip().upper()
@@ -577,7 +584,6 @@ def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str
             continue
         sec = str(row.get("Sector", "") or "").strip() or UNCLASSIFIED_SECTOR
         w = _safe_float(row.get("Weight (%)")) or 0.0
-        sector_weights[sec] = sector_weights.get(sec, 0.0) + w
         sector_holdings.setdefault(sec, []).append({
             "ticker":    ticker,
             "weight":    w,
@@ -585,11 +591,11 @@ def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str
             "score_raw": _safe_float(row.get("Score")),
         })
 
-    real_sector_weights = {s: w for s, w in sector_weights.items() if s != UNCLASSIFIED_SECTOR}
-    if not real_sector_weights:
+    _raw = concentration_band.raw_sector_pcts(port_df)
+    if not _raw:
         return []
-    top_sec, top_wt = max(real_sector_weights.items(), key=lambda x: x[1])
-    if top_wt < SECTOR_ELEVATED:
+    top_sec, top_pct = max(_raw.items(), key=lambda x: x[1])
+    if top_pct < SECTOR_TRIM_TRIGGER:
         return []
 
     try:
@@ -620,7 +626,7 @@ def _build_sector_conc_rows(port_df, trades_df, fired_date: date, fired_date_str
         "fired_date":             fired_date_str,
         "source":                 _SOURCE,
         "metric_name":            "top_sector_pct",
-        "metric_before":          _safe_float(top_wt),
+        "metric_before":          _safe_float(top_pct),
         "metric_predicted_after": _safe_float(SECTOR_ELEVATED),
         "rec_dollars":            (_safe_float(math.ceil(cash_x))
                                    if cash_x is not None else None),

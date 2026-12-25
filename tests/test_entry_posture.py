@@ -15,7 +15,7 @@ from stock_analyzer.entry_posture import (
     new_entry_posture, page_home_state, redeploy_call, tone_state_for_page,
 )
 from stock_analyzer.rr_readout import fmt_ratio_vs, redeploy_headline
-from tests.conftest import find_item, make_port_df
+from tests.conftest import find_item, make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share
 
 pytestmark = pytest.mark.fast
 

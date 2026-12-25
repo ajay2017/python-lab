@@ -507,7 +507,12 @@ def test_g16_at_the_ceiling_binds_first_with_its_row():
 
 def test_just_under_the_g16_ceiling_is_fit_unpriced_and_writes_no_row():
     s = _pick_scn(1.0)
-    s["port_rows"] = [{"ticker": "ZHELD", "weight": SECTOR_CEILING - 0.01, "sector": "Energy"}]
+    # RiskAdvisorElevatedVsRoom: G-16 reads the raw market-value share of the frame, so the
+    # frame carries the real book (a weightless Other row) around the 34.99% Energy holding.
+    s["port_rows"] = [{"ticker": "ZHELD", "weight": SECTOR_CEILING - 0.01, "sector": "Energy",
+                       "market_value": (SECTOR_CEILING - 0.01) * 1000.0},
+                      {"ticker": "ZOTH", "weight": 0.0, "sector": "Other",
+                       "market_value": (100.0 - (SECTOR_CEILING - 0.01)) * 1000.0}]
     grow = _run(s, _fit_up({"UPX": "Energy"}))
     assert "ZNEWX" in _tickers(grow["fit_unpriced_picks"])
     assert grow["sector_blocked_picks"] == []

@@ -367,7 +367,9 @@ def _adds_book():
         {"ticker": "F4", "weight": 1.0, "sector": "Insurance"},
     ]
     assert 3 * (SINGLE_NAME_CEILING - 1) >= SECTOR_CEILING
-    return make_port_df(rows)
+    # RiskAdvisorElevatedVsRoom: G-16 reads the RAW market-value share of the frame, so each
+    # row's market value is proportional to its weight (Energy is 42 of 103 = 40.8%).
+    return make_port_df([{"market_value": r["weight"] * 1000.0, **r} for r in rows])
 
 
 def _adds_kwargs():

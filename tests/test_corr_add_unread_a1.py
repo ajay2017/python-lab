@@ -18,7 +18,7 @@ from stock_analyzer import (
 )
 from stock_analyzer.constants import ADD_WINNER_MIN_GAP_PCT, COMPOSITE_BUY, CORR_MIN_OBS_TRUSTED
 from stock_analyzer.daily_briefing import _grow_today
-from tests.conftest import make_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share
 from tests.test_corr_young_c3 import THIN_COV, OK_COV, _blocks
 
 pytestmark = pytest.mark.fast
@@ -142,7 +142,8 @@ def test_entry_check_binds_before_corr_unread():
 
 
 def test_g16_sector_cap_binds_before_corr_unread():
-    rows = [_winner(weight=20.0), _winner(ticker="BBB", weight=20.0, score=COMPOSITE_BUY + 3)]
+    rows = [_winner(weight=20.0, market_value=20_000.0),
+            _winner(ticker="BBB", weight=20.0, score=COMPOSITE_BUY + 3, market_value=20_000.0)]
     g = _grow(rows, corr_gate_wired=True)
     assert g["sector_blocked_adds"], "the scenario must breach the sector cap"
     assert all(h["check"] != "corr_unread" for h in g["entry_held_adds"])

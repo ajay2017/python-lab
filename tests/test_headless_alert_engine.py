@@ -1542,10 +1542,14 @@ def test_compute_watchlist_entries_app_cron_parity_same_helper_same_ctx():
     calling the helper directly with the SAME inputs the cron loop builds and
     confirming it matches what the loop actually used for its gate decision."""
     from stock_analyzer.sector_fit import sector_gate_context
-    port_df = pd.DataFrame([{
-        "Ticker": "HELD1", "Sector": _MAPPED_SECTOR,
-        "Weight (%)": 40.0, "Gate Weight (%)": 40.0, "Market Value": 40000.0,
-    }])
+    # the fit reads the raw market-value share of the frame (RiskAdvisorElevatedVsRoom), so the
+    # book carries the rest of itself as an Other row
+    port_df = pd.DataFrame([
+        {"Ticker": "HELD1", "Sector": _MAPPED_SECTOR,
+         "Weight (%)": 40.0, "Gate Weight (%)": 40.0, "Market Value": 40000.0},
+        {"Ticker": "HELD2", "Sector": "Other",
+         "Weight (%)": 60.0, "Gate Weight (%)": 60.0, "Market Value": 60000.0},
+    ])
     direct_ctx = sector_gate_context(_MAPPED_TICKER, "Technology", port_df)
     assert direct_ctx["sector"] == _MAPPED_SECTOR
     assert direct_ctx["classified"] is True

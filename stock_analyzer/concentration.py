@@ -64,6 +64,9 @@ def assess_add_concentration(
     post_name_wt = post_name_mv / post_total * 100.0
     post_sector_mv = sector_mv + new_mv
     post_sector_wt = post_sector_mv / post_total * 100.0
+    # Unrounded sector share (RiskAdvisorElevatedVsRoom: the Journal's sector line reads the
+    # RAW share, like the advisor and G-16; `post_sector_wt` stays the 1-dp display value).
+    post_sector_wt_raw = post_sector_wt
 
     name_breach = post_name_wt >= single_ceiling
     sector_hard = post_sector_wt >= sector_ceiling
@@ -92,6 +95,8 @@ def assess_add_concentration(
         "ticker": ticker,
         "post_name_wt": round(post_name_wt, 1),
         "post_sector_wt": round(post_sector_wt, 1),
+        "post_sector_wt_raw": post_sector_wt_raw,
+        "post_total": post_total,
         "name_breach": name_breach,
         "sector_hard": sector_hard,
         "sector_elevated": sector_elev,

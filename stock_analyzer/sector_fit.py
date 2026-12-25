@@ -21,6 +21,7 @@ macro-sector) comparison.
 """
 from __future__ import annotations
 
+from stock_analyzer import concentration_band
 from stock_analyzer import owner_sectors
 from stock_analyzer.constants import UNCLASSIFIED_SECTOR
 from stock_analyzer.portfolio import resolve_sector, TICKER_SECTORS
@@ -72,9 +73,11 @@ def sector_gate_context(ticker: str, provider_sector: str | None, port_df) -> di
         provider_label: the raw provider/row label gate_sector used (None when
                         none was usable); lets callers word "Financial
                         Services -> Financials".
-        weight_pct   : sum of the gate-weight column ("Gate Weight (%)" if
-                        present, else "Weight (%)" — same rule as
-                        daily_briefing._gate_wt_col) over
+        weight_pct   : the sector's RAW market-value share of the book
+                        (`concentration_band.raw_sector_pcts`); when the frame has
+                        no readable market value, the sum of the gate-weight column
+                        ("Gate Weight (%)" if present, else "Weight (%)" — same rule
+                        as daily_briefing._gate_wt_col) over
                         port_df["Sector"] == sector. This is the PHANTOM-
                         "Other"-BREACH GUARD: always 0.0 when unclassified,
                         when port_df is None/empty, or when port_df has no
@@ -104,11 +107,18 @@ def sector_gate_context(ticker: str, provider_sector: str | None, port_df) -> di
 
     weight_pct = 0.0
     if classified and port_df is not None and not port_df.empty and "Sector" in port_df.columns:
-        _gcol = "Gate Weight (%)" if "Gate Weight (%)" in port_df.columns else "Weight (%)"
-        try:
-            weight_pct = float(port_df[port_df["Sector"] == sector][_gcol].sum() or 0)
-        except Exception:
-            weight_pct = 0.0
+        # RiskAdvisorElevatedVsRoom (B3): the RAW market-value share, the same number the
+        # Risk Advisor and G-16 read, so a gate can't see a rounded sum on the other side of
+        # the cap. Falls back to the rounded weight-column sum when no market value is read.
+        _raw = concentration_band.raw_sector_pcts(port_df)
+        if _raw is not None:
+            weight_pct = float(_raw.get(sector, 0.0))
+        else:
+            _gcol = "Gate Weight (%)" if "Gate Weight (%)" in port_df.columns else "Weight (%)"
+            try:
+                weight_pct = float(port_df[port_df["Sector"] == sector][_gcol].sum() or 0)
+            except Exception:
+                weight_pct = 0.0
 
     return {
         "sector":       sector,

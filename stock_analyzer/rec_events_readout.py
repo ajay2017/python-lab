@@ -42,6 +42,7 @@ Pipeline:
 """
 from __future__ import annotations
 
+import math
 from datetime import date, timedelta
 from typing import Callable
 
@@ -63,6 +64,18 @@ _TRIM_TYPES = ("rebal_trim", "beta_trim", "single_name_concentration", "sector_c
 # ships; 🏠 Act Today's >18% trim has its own history, conc_trim).
 RETIRED_REC_TYPES: dict[str, str] = {"beta_trim": "2026-12-22",
                                      "single_name_concentration": "2026-12-22"}
+# rec_type -> ((first fired_date (ISO, ET) the trigger applies from | None = from the
+# start, the trigger % a row's `metric_before` must reach to count), ...), oldest first.
+# RiskAdvisorElevatedVsRoom (owner 2026-12-25): a sector call is graded only when it was
+# made at or above the sector trim trigger in force on its day, because the capture used to
+# fire from 25% (rounded) and the live card then trimmed from 35%; only a row at or above
+# today's trigger is a call 🏠 Act Today actually made. Every value is a LITERAL on purpose
+# (not an import of the constant): a later change of `SECTOR_TRIM_TRIGGER` must append a
+# row here with its own cutover date, never rewrite what an old day's row was graded
+# against. A test pins the last value to `SECTOR_TRIM_TRIGGER`.
+TRIGGER_REGIMES: dict = {
+    "sector_concentration": ((None, 35.0), ("2026-12-28", 38.0)),
+}
 _DIRECTION_FOR_TYPE = {
     "rebal_trim":                  "SELL",
     "beta_trim":                   "SELL",
@@ -143,6 +156,66 @@ def _traded_date_et(v) -> "date | None":
         return None
 
 
+# ── Trigger regimes ──────────────────────────────────────────────────────────
+
+def trigger_for(rec_type, d: "date | None") -> "float | None":
+    """The trigger % in force for `rec_type` on `d`; None when the type has no regime table
+    or `d` is None. The last regime whose start date is on or before `d` wins (a None start
+    applies from the beginning)."""
+    regimes = TRIGGER_REGIMES.get(rec_type) if isinstance(rec_type, str) else None
+    if not regimes or d is None:
+        return None
+    out = None
+    for start, val in regimes:
+        if start is None or d >= date.fromisoformat(start):
+            out = val
+    return out
+
+
+def in_trigger_regime(row: dict) -> bool:
+    """True when `row` was a call made at or above the trigger in force on its day.
+
+    A type with no regime table passes untouched. A row of a regime type with an
+    unparseable `fired_date`, or a None / non-finite `metric_before`, is OUT (an unprovable
+    call is never graded as one); otherwise it is kept iff `metric_before` >= the trigger
+    for its fired date."""
+    rt = row.get("rec_type")
+    if rt not in TRIGGER_REGIMES:
+        return True
+    d = _to_date(row.get("fired_date"))
+    mb = _safe_float(row.get("metric_before"))
+    if d is None or mb is None or not math.isfinite(mb):
+        return False
+    trig = trigger_for(rt, d)
+    return trig is not None and mb >= trig
+
+
+def regime_left_out_count(rows: "list[dict]", rec_type) -> int:
+    """Distinct tickers of `rec_type` with rows but no in-regime row."""
+    seen: set = set()
+    kept: set = set()
+    for r in rows or []:
+        if r.get("rec_type") != rec_type or not r.get("ticker"):
+            continue
+        seen.add(r["ticker"])
+        if in_trigger_regime(r):
+            kept.add(r["ticker"])
+    return len(seen - kept)
+
+
+def regime_caption(rec_type, rows: "list[dict]") -> "str | None":
+    """The line a screen showing `rec_type`'s numbers adds when calls were left out by
+    `in_trigger_regime`, else None (also None for a type with no regime table)."""
+    if not isinstance(rec_type, str) or rec_type not in TRIGGER_REGIMES:
+        return None
+    n = regime_left_out_count(rows, rec_type)
+    if n <= 0:
+        return None
+    return (f"Left out: {n} call{'s' if n != 1 else ''} recorded below the sector trim "
+            f"trigger in force on {'its' if n == 1 else 'their'} day; this readout grades "
+            f"only 🏠 Act Today sector trims.")
+
+
 # ── Collapse ─────────────────────────────────────────────────────────────────
 
 def collapse_by_rec_ticker(rows: "list[dict]") -> "list[dict]":
@@ -153,11 +226,14 @@ def collapse_by_rec_ticker(rows: "list[dict]") -> "list[dict]":
     (rec_type, ticker) that fires on 10 consecutive days collapses to ONE
     row, anchored at the earliest `fired_date` among them.
 
-    Rows missing `rec_type` or `ticker` are dropped (nothing to key on).
-    Order of the returned list is not guaranteed.
+    Rows missing `rec_type` or `ticker` are dropped (nothing to key on). A row outside its
+    type's trigger regime (`in_trigger_regime`) is dropped FIRST, so the collapse anchors on
+    the earliest IN-regime row. Order of the returned list is not guaranteed.
     """
     groups: "dict[tuple, list[dict]]" = {}
     for r in rows or []:
+        if not in_trigger_regime(r):
+            continue
         rt = r.get("rec_type")
         tk = r.get("ticker")
         if not rt or not tk:

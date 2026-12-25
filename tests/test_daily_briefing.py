@@ -56,7 +56,9 @@ from stock_analyzer.daily_briefing import (
 )
 from stock_analyzer.signal_reconciliation import effective_verdict_bucket
 from stock_analyzer import revision_flag as _revision_flag_mod
-from tests.conftest import find_item, make_port_df
+from tests.conftest import find_item
+from tests.conftest import make_port_df as _plain_port_df
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share
 
 pytestmark = pytest.mark.fast
 
@@ -241,7 +243,8 @@ def test_add_to_winner_suppressed_by_drift_trim_overweight():
 
 
 def test_add_to_winner_suppressed_at_sector_hard_cap():
-    port_df = make_port_df([_winner_row(weight=SECTOR_CEILING + 5.0, sector="Tech")])
+    port_df = make_port_df([_winner_row(weight=SECTOR_CEILING + 5.0, sector="Tech",
+                                        market_value=(SECTOR_CEILING + 5.0) * 1000.0)])
     items = _adds(port_df)
     assert find_item(items, "AAA") is None
 
@@ -263,7 +266,8 @@ def test_add_to_winner_in_elevated_sector_is_not_suppressed_and_has_no_caption_k
 # ── _grow_today: sector concentration (the reported SHOP live-brief bug) ────
 
 def test_grow_today_new_pick_suppressed_at_sector_hard_cap():
-    port_df = make_port_df([{"ticker": "HELD", "weight": SECTOR_CEILING + 5.0, "sector": "Tech"}])
+    port_df = make_port_df([{"ticker": "HELD", "weight": SECTOR_CEILING + 5.0, "sector": "Tech",
+                             "market_value": (SECTOR_CEILING + 5.0) * 1000.0}])
     scanner = _scanner_df([{"ticker": "NEW", "score": COMPOSITE_BUY + 10, "sector": "Tech"}])
     grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"})
     assert find_item(grow["new_picks"], "NEW") is None
@@ -298,7 +302,8 @@ def test_grow_today_new_pick_below_elevated_band_has_no_caption_key():
 # (composites[ticker]["sector"]) when the row label is a placeholder.
 
 def test_grow_today_unmapped_watchlist_extra_sector_blocked_by_real_sector():
-    port_df = make_port_df([{"ticker": "HELD", "weight": SECTOR_CEILING + 5.0, "sector": "Financials"}])
+    port_df = make_port_df([{"ticker": "HELD", "weight": SECTOR_CEILING + 5.0, "sector": "Financials",
+                             "market_value": (SECTOR_CEILING + 5.0) * 1000.0}])
     scanner = _scanner_df([{"ticker": "NEW", "score": COMPOSITE_BUY + 10, "sector": "Watchlist"}])
     composites = {
         "NEW": {"total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"}, "sector": "Financials",
@@ -1513,7 +1518,7 @@ def test_earnings_overweight_real_portfolio_none_fire_at_n7():
     # against this one) independently co-fires on every position >=10%
     # weight and contaminates which item find_item() sees after sorting.
     strong_score = WEAK_CONVICTION_SCORE + 20
-    port_df = make_port_df([
+    port_df = _plain_port_df([   # no filler row: the earnings-week floor reads the position count
         {"ticker": "BKNG", "weight": 12.9, "score": strong_score},
         {"ticker": "EOG",  "weight": 9.4,  "score": strong_score},
         {"ticker": "GD",   "weight": 15.5, "score": strong_score},
@@ -2405,7 +2410,7 @@ def test_held_tickers_helpers_tolerate_every_empty_shape():
         assert _has_positions(empty) is False
         assert _held_tickers(empty) == set()
         assert _port_rows(empty, "SAP").empty
-    held = make_port_df([{"ticker": "SAP"}])
+    held = _plain_port_df([{"ticker": "SAP"}])   # no filler row: the helper reads the real ticker set
     assert _has_positions(held) is True
     assert _held_tickers(held) == {"SAP"}
     assert len(_port_rows(held, "SAP")) == 1

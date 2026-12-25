@@ -26,6 +26,7 @@ from stock_analyzer.constants import (
     PORTFOLIO_VOL_MEDIUM_PCT,
     SECTOR_CEILING,
     SECTOR_ELEVATED,
+    SECTOR_TRIM_TRIGGER,
     SHARPE_DRAG_MIN_WEIGHT_PCT,
     SHARPE_DRAG_RELATIVE_MAX,
     SHARPE_HIGH_RISK_MAX,
@@ -347,18 +348,22 @@ def test_sector_hard_breach_above_ceiling():
     assert rec["priority"] == "HIGH"
 
 
-def test_sector_elevated_between_elevated_and_ceiling():
+def test_sector_between_elevated_and_ceiling_is_the_ok_no_trim_card():
+    # RiskAdvisorElevatedVsRoom: the old "Elevated" MEDIUM tier is gone; under the cap the
+    # sector rec is the OK "No Sector Trim" card.
     rows = [{"ticker": "AAA", "weight": SECTOR_ELEVATED + 2, "market_value": 27_000.0, "sector": "Tech"}]
     recs = _recs(rows)
     rec = find_rec(recs, "sector_concentration")
     assert rec is not None
-    assert rec["priority"] == "MEDIUM"
+    assert rec["priority"] == "OK" and rec["title"] == "Tech 27.0% — No Sector Trim"
 
 
-def test_sector_below_elevated_produces_no_rec():
+def test_sector_below_elevated_still_carries_the_ok_card():
     rows = [{"ticker": "AAA", "weight": SECTOR_ELEVATED - 5, "market_value": 20_000.0, "sector": "Tech"}]
     recs = _recs(rows)
-    assert find_rec(recs, "sector_concentration") is None
+    rec = find_rec(recs, "sector_concentration")
+    assert rec["priority"] == "OK" and rec["title"] == "Tech 20.0% — No Sector Trim"
+    assert "elevated" not in rec["recommendation"].lower()
 
 
 def test_unclassified_sector_excluded_from_top_pick_and_flagged_separately():
@@ -369,7 +374,8 @@ def test_unclassified_sector_excluded_from_top_pick_and_flagged_separately():
         {"ticker": "TECHNAME", "weight": 10.0, "market_value": 10_000.0, "sector": "Tech"},
     ]
     recs = _recs(rows)
-    assert find_rec(recs, "sector_concentration") is None  # Tech alone is nowhere near the caps
+    # Tech alone is nowhere near the caps: the OK card, never a trim
+    assert find_rec(recs, "sector_concentration")["priority"] == "OK"
     other_rec = find_rec(recs, "unclassified_holdings")
     assert other_rec is not None
     assert other_rec["priority"] == "LOW"
@@ -398,10 +404,10 @@ def test_sector_trim_is_sized_on_the_cash_basis_with_the_new_keys():
 
 
 def test_sector_trim_dollar_is_rounded_up_never_down():
-    rec = _sector_rec([{"ticker": "AAA", "weight": 33.333, "market_value": 33_333.0,
+    rec = _sector_rec([{"ticker": "AAA", "weight": 38.333, "market_value": 38_333.0,
                         "sector": "Tech"}])
     e = SECTOR_ELEVATED / 100.0
-    x = (33_333.0 - e * 100_000.0) / (1.0 - e)
+    x = (38_333.0 - e * 100_000.0) / (1.0 - e)
     assert x != int(x)
     assert rec["trim_target_dollar"] == math.ceil(x) > x
     assert isinstance(rec["trim_target_dollar"], int)
@@ -419,9 +425,9 @@ def test_sector_value_sums_every_member_of_the_top_sector():
     assert rec["sector_value"] == sum(m["market_value"] for m in rec["sector_members"])
 
 
-def test_sector_hard_cap_boundary_at_the_ceiling_is_high_and_sized():
-    rec = _sector_rec([{"ticker": "AAA", "weight": SECTOR_CEILING,
-                        "market_value": SECTOR_CEILING * 1_000.0, "sector": "Tech"}])
+def test_sector_trim_boundary_at_the_trigger_is_high_and_sized():
+    rec = _sector_rec([{"ticker": "AAA", "weight": SECTOR_TRIM_TRIGGER,
+                        "market_value": SECTOR_TRIM_TRIGGER * 1_000.0, "sector": "Tech"}])
     assert rec["priority"] == "HIGH"
     assert rec["trim_target_dollar"] > 0 and rec["trim_basis"] == "cash_equity"
 
@@ -467,13 +473,15 @@ def test_sector_trim_on_the_net_capital_basis_does_not_shrink_the_denominator():
     assert rec["trim_target_pp"] == round((40_000.0 - e * 80_000.0) / 80_000.0 * 100.0, 1)
 
 
-def test_sector_card_still_fires_on_weight_alone_unchanged():
-    below = _sector_rec([{"ticker": "AAA", "weight": SECTOR_ELEVATED - 0.5,
-                          "market_value": (SECTOR_ELEVATED - 0.5) * 1_000.0, "sector": "Tech"}])
-    assert below is None
-    at = _sector_rec([{"ticker": "AAA", "weight": SECTOR_ELEVATED,
-                       "market_value": SECTOR_ELEVATED * 1_000.0, "sector": "Tech"}])
-    assert at is not None and at["priority"] == "MEDIUM"
+def test_sector_card_band_follows_the_raw_share_alone():
+    def pri(w):
+        return _sector_rec([{"ticker": "AAA", "weight": w, "market_value": w * 1_000.0,
+                             "sector": "Tech"}])["priority"]
+    assert pri(SECTOR_ELEVATED) == "OK"
+    assert pri(SECTOR_CEILING - 0.5) == "OK"
+    assert pri(SECTOR_CEILING) == "MEDIUM"
+    assert pri(SECTOR_TRIM_TRIGGER - 0.5) == "MEDIUM"
+    assert pri(SECTOR_TRIM_TRIGGER) == "HIGH"
 
 
 # ── same-day-buy trim exclusion (trades_df) ───────────────────────────────────

@@ -171,7 +171,7 @@ def test_plan_dashboard_banner_keeps_its_em_dash_and_the_full_coverage_note():
                         + risk_window.coverage_note(UNMEASURED))
 
 
-NO_CARD = (" The size-limit checks raised no sector or single-name card here. A large holding "
+NO_CARD = (" The size-limit checks raised no sector trim or single-name card here. A large holding "
            "with a low score is flagged on 🏠 Home's Brief instead.")
 
 
@@ -192,6 +192,24 @@ def test_plan_note_never_claims_nothing_is_over_the_limit():
         for cov in (UNMEASURED, None, FULL):
             note = wo.risk_action_plan_view(None, conc, cov)["note"]
             assert "No sector is at" not in note and "no single name is at" not in note
+
+
+def _ok_sector(sector="Technology"):
+    # RiskAdvisorElevatedVsRoom: a checked book always carries its sector rec; the OK one is
+    # "No Sector Trim", which is not a card for this sentence's purpose.
+    return {"type": "sector_concentration", "priority": "OK", "sector": sector,
+            "sector_band": "under_cap", "title": "t", "problem": "", "recommendation": "r"}
+
+
+def test_plan_with_only_the_ok_sector_rec_still_says_no_card_and_renders():
+    for conc in ([_ok_sector()], [_ok_sector(), _unclassified()]):
+        v = wo.risk_action_plan_view(None, conc, UNMEASURED)
+        assert v["recs"] == conc
+        assert v["note"].endswith(NO_CARD)
+    # a band (MEDIUM, at_cap) rec is a card: no sentence
+    band = dict(_sector("MEDIUM"), sector_band="at_cap")
+    assert NO_CARD not in wo.risk_action_plan_view(None, [band], UNMEASURED)["note"]
+    assert NO_CARD not in wo.risk_action_plan_view(None, [_ok_sector(), _single()], None)["note"]
 
 
 def test_plan_breach_present_never_says_the_no_card_sentence():
@@ -273,22 +291,22 @@ def test_signals_falls_back_to_the_concentration_list_when_full_is_none():
 
 
 def test_signals_card_while_unmeasured_follows_home_not_unchecked():
-    rec = {"sector": "Technology", "current_pct": 37.0}
+    rec = {"sector": "Technology", "current_pct": 37.0, "current_pct_raw": 37.0}
     hard = wo.signals_sector_recs(None, [_sector("HIGH", "Technology")])
-    assert stt.card_state(rec, hard)["band"] == "hard_cap"
+    assert stt.card_state(rec, hard)["band"] == "trim"
     assert stt.card_state(rec, hard)["pointer"] == "See 🏠 Today's Brief"
-    elev = wo.signals_sector_recs(None, [_sector("MEDIUM", "Technology")])
-    assert stt.card_state(rec, elev) == {"band": "elevated", "show_size": False,
-                                         "pointer": "See 🔗 Risk Analysis"}
+    band = wo.signals_sector_recs(None, [dict(_sector("MEDIUM", "Technology"),
+                                              sector_band="at_cap")])
+    assert stt.card_state(rec, band) == {"band": "at_cap", "show_size": False, "pointer": None}
     nothing = wo.signals_sector_recs(None, [])
-    assert stt.card_state(rec, nothing)["band"] == "early"
+    assert stt.card_state(rec, nothing)["band"] == "unchecked"
     both_none = wo.signals_sector_recs(None, None)
     assert stt.card_state(rec, both_none)["band"] == "unchecked"
 
 
-def test_elevated_pointer_leads_to_a_plan_that_shows_the_card():
-    # "See 🔗 Risk Analysis" is never a dead end: the same conc list is the plan's recs.
-    conc = [_sector("MEDIUM", "Technology")]
+def test_at_cap_card_is_in_a_plan_that_shows_it():
+    # The Signals at-cap card is never a dead end: the same conc list is the plan's recs.
+    conc = [dict(_sector("MEDIUM", "Technology"), sector_band="at_cap")]
     assert wo.risk_action_plan_view(None, conc, UNMEASURED)["recs"] == conc
 
 

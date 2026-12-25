@@ -880,7 +880,10 @@ def test_two_held_names_labelled_unknown_do_not_form_a_hard_cap_sector():
 
     def _sector_recs(pdf):
         recs = concentration_recs.build(pdf, {}, 100_000.0)
-        return [r for r in (recs or []) if r.get("type") == "sector_concentration"]
+        # the advisor now always emits a sector rec when a real sector exists (an OK card when
+        # nothing is at the cap); a breach is a rec that is not OK
+        return [r for r in (recs or []) if r.get("type") == "sector_concentration"
+                and r.get("priority") != "OK"]
 
     # the old behaviour: the raw label "Unknown" is a one-sector bucket that trips the cap
     assert _sector_recs(_book_with(lambda t: "Unknown"))

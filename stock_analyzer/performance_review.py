@@ -326,6 +326,12 @@ def _build_recs_section(
         return {"status": "offline", "by_type": [], "enriched_rows": []}
 
     collapsed = rec_events_readout.collapse_by_rec_ticker(rec_events_rows)
+    # Rows of this period only, so a left-out-by-regime count never reaches outside the
+    # period the screen is showing.
+    _period_rows = [
+        r for r in rec_events_rows
+        if (_d := _to_date(r.get("fired_date"))) is not None and period_start <= _d <= period_end
+    ]
     windowed = []
     for r in collapsed:
         d = _to_date(r.get("fired_date"))
@@ -355,7 +361,10 @@ def _build_recs_section(
                 min_tickers=rec_min_tickers,
             )
             g["below_floor"] = g["n_calls"] < rec_min_calls or g["n_distinct_tickers"] < rec_min_tickers
-            g["footnotes"] = rec_events_readout.readout_footnotes(rt)
+            g["footnotes"] = list(rec_events_readout.readout_footnotes(rt))
+            _regime_note = rec_events_readout.regime_caption(rt, _period_rows)
+            if _regime_note:
+                g["footnotes"].append(_regime_note)
             if rt == "diversify_add":
                 # The only rec_type with a genuine alpha concept (§11's hard
                 # redline forbids porting this shape onto rebal_trim/

@@ -26,6 +26,7 @@ from stock_analyzer.constants import (
     PORTFOLIO_BETA_ELEVATED,
     REBALANCE_TRIM_PNL_PCT,
     SECTOR_ELEVATED,
+    SECTOR_TRIM_TRIGGER,
     SINGLE_NAME_CEILING,
     WEAK_CONVICTION_SCORE,
 )
@@ -448,12 +449,28 @@ def test_single_name_conc_multiple_tickers_each_evaluated_independently():
 # ── sector_concentration (2026-09-21 app-review Part 2 #1) ──────────────────
 
 def _sec_port_df():
+    """Tech 38.0% of a 100,000 book (market values proportional to the weights: the capture
+    reads the RAW market-value share, RiskAdvisorElevatedVsRoom), four other sectors under it."""
     return pd.DataFrame({
-        "Ticker":       ["AAA", "BBB", "CCC", "DDD"],
-        "Sector":       ["Tech", "Tech", "Tech", "Healthcare"],
-        "Weight (%)":   [15.0, 10.0, 5.0, 10.0],
-        "Market Value": [15000.0, 10000.0, 5000.0, 10000.0],
-        "Score":        [40.0, 60.0, 80.0, 70.0],
+        "Ticker":       ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"],
+        "Sector":       ["Tech", "Tech", "Tech", "Healthcare", "Energy", "Financials", "Staples"],
+        "Weight (%)":   [20.0, 12.0, 6.0, 15.0, 15.0, 15.0, 17.0],
+        "Market Value": [20000.0, 12000.0, 6000.0, 15000.0, 15000.0, 15000.0, 17000.0],
+        "Score":        [40.0, 60.0, 80.0, 70.0, 70.0, 70.0, 70.0],
+    })
+
+
+def _top_sector_df(top_mv, top_weight=None):
+    """Tech = `top_mv` dollars of a 100,000 book; the rest is spread over four sectors.
+    `top_weight` is the (possibly disagreeing) rounded weight column for Tech."""
+    rest = (100000.0 - top_mv) / 4
+    return pd.DataFrame({
+        "Ticker":       ["AAA", "B", "C", "D", "E"],
+        "Sector":       ["Tech", "Healthcare", "Energy", "Financials", "Staples"],
+        "Weight (%)":   [top_weight if top_weight is not None else top_mv / 1000.0]
+                        + [rest / 1000.0] * 4,
+        "Market Value": [top_mv] + [rest] * 4,
+        "Score":        [40.0, 70.0, 70.0, 70.0, 70.0],
     })
 
 
@@ -463,16 +480,16 @@ def test_sector_conc_fires_on_worst_real_sector_lowest_conviction_first():
     r = rows[0]
     assert r["rec_type"] == "sector_concentration"
     assert r["sector"] == "Tech"
-    # Tech = 15+10+5 = 30% >= SECTOR_ELEVATED(25) -- Healthcare (10%) doesn't qualify.
-    assert r["metric_before"] == pytest.approx(30.0)
+    # Tech = 38% raw >= SECTOR_TRIM_TRIGGER -- no other sector qualifies.
+    assert r["metric_before"] == pytest.approx(38.0)
     assert r["metric_predicted_after"] == pytest.approx(SECTOR_ELEVATED)
     # Lowest score_raw among Tech names (AAA=40) trims first.
     assert r["ticker"] == "AAA"
     assert r["candidates"] == ["AAA", "BBB", "CCC"]   # score-ascending order
-    # SectorTrimCashDenom: the cash-basis size (S = 30,000 of a 40,000 book), rounded up.
+    # SectorTrimCashDenom: the cash-basis size (S = 38,000 of a 100,000 book), rounded up.
     e = SECTOR_ELEVATED / 100.0
-    assert r["rec_dollars"] == math.ceil((30_000.0 - e * 40_000.0) / (1.0 - e))
-    assert r["rec_dollars"] > (30.0 - SECTOR_ELEVATED) / 100.0 * 40000.0   # not the reinvest size
+    assert r["rec_dollars"] == math.ceil((38_000.0 - e * 100_000.0) / (1.0 - e)) == 17_334
+    assert r["rec_dollars"] > (38.0 - SECTOR_ELEVATED) / 100.0 * 100000.0   # not the reinvest size
 
 
 def test_sector_conc_excludes_unclassified_sector_even_if_largest():
@@ -486,15 +503,27 @@ def test_sector_conc_excludes_unclassified_sector_even_if_largest():
     assert rec._build_sector_conc_rows(df, None, FIRED_DATE, "2026-09-15") == []
 
 
-def test_sector_conc_does_not_fire_below_elevated():
-    df = pd.DataFrame({
-        "Ticker":       ["AAA", "BBB"],
-        "Sector":       ["Tech", "Healthcare"],
-        "Weight (%)":   [SECTOR_ELEVATED - 1, 5.0],
-        "Market Value": [10000.0, 5000.0],
-        "Score":        [50.0, 60.0],
-    })
-    assert rec._build_sector_conc_rows(df, None, FIRED_DATE, "2026-09-15") == []
+def test_sector_conc_does_not_fire_below_the_trim_trigger():
+    # 25 / 35 / 37.99 raw: the old Elevated and Hard Cap levels no longer record a call
+    for mv in (SECTOR_ELEVATED * 1000.0, 35_000.0, 37_990.0):
+        assert rec._build_sector_conc_rows(_top_sector_df(mv), None, FIRED_DATE,
+                                           "2026-09-15") == []
+
+
+def test_sector_conc_fires_at_the_trigger_on_the_raw_share():
+    (r,) = rec._build_sector_conc_rows(_top_sector_df(38_000.0), None, FIRED_DATE, "2026-09-15")
+    assert r["metric_before"] == 38.0
+    assert SECTOR_TRIM_TRIGGER == 38.0
+
+
+def test_sector_conc_reads_the_raw_share_not_the_rounded_weight_column():
+    # rounded weight 38.1 but raw 37.996: no row
+    assert rec._build_sector_conc_rows(_top_sector_df(37_996.0, top_weight=38.1), None,
+                                       FIRED_DATE, "2026-09-15") == []
+    # rounded weight 37.8 but raw 38.1: a row, metric_before is the raw figure
+    (r,) = rec._build_sector_conc_rows(_top_sector_df(38_100.0, top_weight=37.8), None,
+                                       FIRED_DATE, "2026-09-15")
+    assert r["metric_before"] == pytest.approx(38.1)
 
 
 def test_sector_conc_excludes_same_day_bought_from_candidates():
@@ -703,7 +732,7 @@ def test_sector_conc_rec_dollars_matches_the_live_card_trim_target_dollar():
 def test_sector_conc_rec_dollars_is_none_when_the_size_cannot_be_computed(monkeypatch):
     monkeypatch.setattr(rec, "cash_trim_dollars", lambda *a, **k: None)
     r = rec._build_sector_conc_rows(_sec_port_df(), None, FIRED_DATE, "2026-09-15")[0]
-    assert r["rec_dollars"] is None and r["metric_before"] == pytest.approx(30.0)
+    assert r["rec_dollars"] is None and r["metric_before"] == pytest.approx(38.0)
 
 
 

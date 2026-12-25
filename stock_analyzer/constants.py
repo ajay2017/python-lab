@@ -159,8 +159,9 @@ LEVERAGE_GIVEBACK_DRAWDOWN_PCT = -10.0    # owner-confirmed 2026-10-02. Flow-adj
 LEVERAGE_GIVEBACK_LOOKBACK_DAYS = 21      # owner 2026-12-24 (LeverageLimits C4 Q1 = B, was 63): rolling window in NYSE sessions ending at the drawdown read's as-of session; 21 sessions sit inside ACCOUNT_SNAPSHOT_REPAIR_LOOKBACK_DAYS (35 calendar days), so a masked row in the window is still repairable. Gate input of the leverage limit's drawdown tier.
 
 # ── Concentration limits ─────────────────────────────────────────────────────
-SECTOR_CEILING    = 35.0         # hard sector cap (% of portfolio)
-SECTOR_ELEVATED   = 25.0         # soft warn above this
+SECTOR_CEILING    = 35.0         # hard sector cap: a real sector at or above it takes no new buy (G-16 / G-05) and buys are sized to stay at or under it (cap_room); not a trim trigger (SECTOR_TRIM_TRIGGER)
+SECTOR_ELEVATED   = 25.0         # the sector trim TARGET (Act Today trims back to this % of what stays invested); also the unclassified-holdings note's level, Health's 100-point edge and Trade Review's sector-mix warn level; no sector card or warning fires at it (owner 2026-12-25)
+SECTOR_TRIM_TRIGGER = 38.0       # owner 2026-12-25 (RiskAdvisorElevatedVsRoom Q1): 🏠 Act Today trims the largest real sector only at or above this % (raw market value / gate denominator, concentration_band), back to SECTOR_ELEVATED of what stays invested, cash kept. From SECTOR_CEILING up to it, new buys are held and nothing is trimmed (the 15 / 18 single-name pattern). Must stay above SECTOR_CEILING. rec_events sector rows fire here; changing it appends a row to rec_events_readout.TRIGGER_REGIMES.
 SINGLE_NAME_CEILING = 15.0       # hard single-name cap — no add-to-winner above this. Binds on the WHOLE position after an add (existing holding value + new shares), owner decision D1 2026-10-19; the denominator stays the pre-trade gross book.
 GROUP_CEILING = 35.0             # hard cap on one correlated group of holdings, % of the pre-trade gross book (the SECTOR_CEILING basis). Owner 2026-12-20 (ClusterWeightUncapped Q2, docs/plans/cluster-weight-b-c.md): a group at or above it takes no adds and no new buy that joins it (G-39 / G-39g; buys only, no group trim). Re-checked at the S&P 500 trend-hold lift; set alongside LeverageLimits B Q1.
 GROUP_LINK_LOOKBACK_SESSIONS = 5 # owner 2026-12-20 (ClusterWeightUncapped Q4): a link at or above CORR_HIGH_PAIRS_THRESHOLD in ANY of the last N completed sessions' windows keeps two holdings in one group (joins at once, leaves N sessions after its last link).
@@ -210,7 +211,7 @@ NET_CAPITAL_BROKER_GAP_NOTE_PCT = 1.0  # Owner decision 2026-11-14 (U4, same pla
 # least this % of the journal's. The lower figure always applies (tightening-only);
 # below 1% the budget room moves < 0.4% and the F-255 cap < 0.25% of net capital.
 SINGLE_NAME_TRIM_TRIGGER = 18.0  # soft trim trigger — position that grew past ceiling (price appreciation after entry)
-SECTOR_REDUCE_TRIGGER = 20.0     # sector diversification EARLY-AWARENESS trigger (not a cap): the 📡 Signals REDUCE card fires above it and sizes the trim back UNDER it (bug SecTrig, 2026-11-03)
+SECTOR_REDUCE_TRIGGER = 20.0     # the 📡 Signals sector card appears above it; it sizes no trim and states the sector cap's decision
 # diversification_recommendations() literals, named per 2026-07-29 audit
 # Medium finding (sat near-but-not-matching the ladder above with no comment).
 DIVERSIFY_REDUCE_HIGH_URGENCY_PCT = 30.0  # sector REDUCE rec above this pct = "high" urgency (else "medium")

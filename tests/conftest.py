@@ -461,6 +461,22 @@ def make_port_df(rows):
     return pd.DataFrame(data)
 
 
+def make_port_df_with_book(rows, pv=100_000.0):
+    """`make_port_df` plus one weightless "Other" filler holding that brings the frame's market
+    value to `pv` (RiskAdvisorElevatedVsRoom: G-16 / sector_fit read the RAW market-value share of
+    the frame, so a one-row test frame with a default market value would otherwise read as a
+    100% sector). A row that needs a sector at or over the cap gives its own `market_value`."""
+    df = make_port_df(rows)
+    if "Market Value" not in df.columns:
+        return df
+    filler = make_port_df([{
+        "ticker": "ZZFILL", "weight": 0.0, "sector": "Other", "score": 50.0, "signal": "Hold",
+        "shares": 1, "price": 1.0, "gap_to_stop": None,
+        "market_value": max(0.0, pv - float(df["Market Value"].sum())),
+    }])
+    return pd.concat([df, filler], ignore_index=True)
+
+
 def find_item(items, ticker):
     """First item dict for `ticker` (case-insensitive), or None."""
     ticker = str(ticker).upper()

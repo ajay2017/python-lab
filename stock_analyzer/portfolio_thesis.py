@@ -178,7 +178,7 @@ def _build_prose(claims: dict, engine_trust, today: date) -> str:
     elif conc == "single_name_elevated":
         parts.append(f"A single name is elevated above the {SINGLE_NAME_CEILING:.0f}% ceiling.")
     elif conc == "sector_elevated":
-        parts.append(f"A sector is elevated above the {SECTOR_CEILING:.0f}% ceiling.")
+        parts.append(f"A sector is at or above the {SECTOR_CEILING:.0f}% sector cap; 🔗 Risk Analysis states today's decision on it.")
 
     corr = claims["correlation_structure"]
     if corr == "unavailable":

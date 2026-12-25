@@ -663,7 +663,7 @@ def test_add_blocking_cards_held_label_and_precedence():
 
 def _grow(**kw):
     from stock_analyzer.constants import ADD_WINNER_MIN_GAP_PCT, COMPOSITE_BUY
-    from tests.conftest import make_port_df
+    from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share of the frame
     rows = [{"ticker": "HELDX", "weight": 5.0, "sector": "SecA", "score": COMPOSITE_BUY + 15,
              "signal": "Strong Buy", "gap_to_stop": ADD_WINNER_MIN_GAP_PCT + 2, "price": 100.0}]
     ctx = {"tone": "bull", "sp500_pct": 0.8, "nasdaq_pct": 0.9, "leading_sectors": []}

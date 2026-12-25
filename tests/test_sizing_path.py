@@ -25,7 +25,8 @@ from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
 )
 from stock_analyzer.daily_briefing import _grow_today, _position_size_for_render
-from tests.conftest import fresh_home_kw, make_port_df
+from tests.conftest import fresh_home_kw
+from tests.conftest import make_port_df_with_book as make_port_df   # RiskAdvisorElevatedVsRoom: G-16 reads the raw share of the frame
 
 pytestmark = pytest.mark.fast
 
