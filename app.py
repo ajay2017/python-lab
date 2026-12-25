@@ -21828,7 +21828,9 @@ elif page == "📡 Signals & Advice":
                 # (the detector Today's Brief uses); None = couldn't check.
                 # Sell-check 3C C3: while the full advisor list is None (portfolio risk
                 # unmeasured), the size-limit list stands in, so this card follows Home's
-                # Hard Cap / Elevated card instead of reading "couldn't be read".
+                # Risk Advisor sector card (🔗 Risk Analysis: No Sector Trim / Buys Held, No
+                # Trim; 🏠 Act Today: Sector Trim Trigger Reached) instead of reading
+                # "couldn't be read".
                 _sec_risk_recs = watchlist_offline.signals_sector_recs(
                     _get_or_offline(st.session_state, "_risk_advisor_recs_cache"),
                     _get_or_offline(st.session_state, "_concentration_recs_cache"))
@@ -21837,10 +21839,10 @@ elif page == "📡 Signals & Advice":
                         with st.container(border=True):
                             rc1, rc2 = st.columns([3, 1])
                             with rc1:
-                                # SecTrig: an early-awareness trigger, not a cap or a
-                                # reduce-by call; wording lives in sector_trigger_text.
-                                # Always amber: "awareness only" beside a red icon
-                                # contradicts itself; the 25% / 35% lines alarm elsewhere.
+                                # SecTrig: the card states the sector cap's decision and
+                                # sizes no trim (RiskAdvisorElevatedVsRoom C2/C3: the 🏠 Act
+                                # Today trim starts at SECTOR_TRIM_TRIGGER); wording and band
+                                # live in sector_trigger_text. Always amber.
                                 st.markdown(
                                     "<span style='color:#ffbb33;font-weight:bold'>🟡 "
                                     f"{_safe_html(_sector_trigger_text.title(rec))}"
@@ -23217,7 +23219,7 @@ elif page == "🔗 Risk Analysis":
                 _pri   = _rec["priority"]
                 _rtype = _rec["type"]
                 _tier  = _PRIORITY_TIER[_pri]
-                _ra_sec = None  # A6 C8b: set only by a sector Hard Cap card, never carried to the next card
+                _ra_sec = None  # A6 C8b: set only by a sector card (trim, or the C3 no-trim card), never carried to the next card
                 # RiskAdvisorElevatedVsRoom C3: the sector "No Sector Trim" (OK) / "Buys Held, No Trim"
                 # (MEDIUM) card states its decision from `sector_no_trim.card_line` (withheld whole
                 # off a read that isn't current or with a holding that couldn't be priced).
@@ -23257,7 +23259,7 @@ elif page == "🔗 Risk Analysis":
                 _border_clr  = _sty["color"]
                 _expand      = False
 
-                # A6 C8b / C11b: the sector Hard Cap card's trim size is Home's pre-trade cache, so off
+                # A6 C8b / C11b: the sector trim card's size is Home's pre-trade cache, so off
                 # a read CURRENT book it is withheld whole (`stale_withhold.risk_sector_card`, over the
                 # page's one Act Today read): the title, The Problem and Root Cause carry the same
                 # pre-trade facts as the size, so they give way too (a grey title, then the decision's
@@ -23296,7 +23298,7 @@ elif page == "🔗 Risk Analysis":
                     if isinstance(_ra_sn_note, str) and _ra_sn_note:
                         st.caption(_ra_sn_note)
 
-                    # Sell-check 3C C3: the Hard Cap card names members with no score (they
+                    # Sell-check 3C C3: the sector trim card names members with no score (they
                     # are not in the trim order), as Home's card does. Text decided in
                     # concentration_recs.build; plain text, st.caption is not an HTML sink.
                     if _rtype == "sector_concentration":
@@ -36923,8 +36925,11 @@ elif page == "📒 Trade Journal":
                                 _pb_cap_msg = (
                                     f"**{_pb_ticker}** is now ~**{_pb_cc['post_name_capital_pct']:.0f}%** "
                                     f"of your net capital (net-capital cap "
-                                    f"{int(NET_CAPITAL_POSITION_CAP_PCT)}%) — separate from the single-name "
-                                    "book cap above."
+                                    f"{int(NET_CAPITAL_POSITION_CAP_PCT)}%)"
+                                    # C3 review: the "above" points at the single-name line, so
+                                    # it is said only when that line is shown.
+                                    + (" — separate from the single-name book cap above."
+                                       if _pb_j["name"] else ".")
                                 ) if _pb_cc["capital_breach"] else None
                                 _pb_cc_msgs = [x for x in (_pb_j["name"], _pb_cap_msg, _pb_j["sector"]) if x]
                                 if _pb_cc_msgs:
@@ -51508,7 +51513,7 @@ It reads two things together: how far a name has fallen **from its highest point
 """.replace("{RISK_OFF_RETRIM_SPY_DROP_PCT}", f"{RISK_OFF_RETRIM_SPY_DROP_PCT:g}").replace("{RISK_OFF_RETRIM_MAX_SESSIONS}", str(int(RISK_OFF_RETRIM_MAX_SESSIONS))).replace("{MATERIAL_ADD_RESET_THRESHOLD}", f"{MATERIAL_ADD_RESET_THRESHOLD:g}")
             )
 
-        with st.expander("⚖️ When a sector is over the cap — the rebalance plan", expanded=False):
+        with st.expander("⚖️ When your largest sector reaches the trim trigger — the rebalance plan", expanded=False):
             st.markdown(
                 """
 When your largest sector reaches the **38% sector trim trigger**, the app raises a **Sector Trim Trigger Reached** card in **🔴 Act Today** — and, rather than a bare "trim your sector" nudge, it hands you a concrete plan you open with **🔎 Rebalance plan — what to trim, where to redeploy**:
@@ -51519,7 +51524,7 @@ When your largest sector reaches the **38% sector trim trigger**, the app raises
 
 **It advises; you decide.** The engine's conviction score sets the order (on the redeploy list, names that also clear the 2:1 R:R come first); correlation and analyst data only *annotate* (they never re-rank or gate). When a sector *must* be cut there are two honest schools — **trim the laggard** (momentum) or **take profit on the runner** (rebalance) — and the card names both and leaves the final call to you. Nothing is auto-sold.
 
-**A same-day buy gets a one-day grace period.** If you bought a name *today*, the trim plan holds it back from the list even if it's your weakest-conviction name in an over-cap sector — you won't see a buy recommended and, hours later on the same brief, that exact position flagged for a full exit. A "🕐 Held back from today's plan" note names it; it returns to normal trim ranking the next day. **Between 35% and 38% there is no sector trim.** At or above the 35% cap, new buys and adds in that sector are held, and 🔗 Risk Analysis shows a "Buys Held, No Trim" card for your largest sector; under 35% it shows a "No Sector Trim" card. Any size 🏠 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. After the trim to 25%, Grow Today's room for that sector reopens up to 35%.
+**A same-day buy gets a one-day grace period.** If you bought a name *today*, the trim plan holds it back from the list even if it's your weakest-conviction name in a sector at the trim trigger — you won't see a buy recommended and, hours later on the same brief, that exact position flagged for a full exit. A "🕐 Held back from today's plan" note names it; it returns to normal trim ranking the next day. **Between 35% and 38% there is no sector trim.** At or above the 35% cap, new buys and adds in that sector are held, and 🔗 Risk Analysis shows a "Buys Held, No Trim" card for your largest sector; under 35% it shows a "No Sector Trim" card. Any size 🏠 Grow Today or a buy email gives a stock keeps its sector at or under 35% at the price it was sized at. After the trim to 25%, Grow Today's room for that sector reopens up to 35%.
 """
             )
 

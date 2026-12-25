@@ -2044,6 +2044,11 @@ _GATE_FILES = {
     # Analysis, the Trade Journal and Health and decides when it is withheld (unread Act Today
     # read, unpriced holding); a wrong call states "no trim" on a book it could not check.
     "stock_analyzer/sector_no_trim.py",
+    # Added 2026-12-25 (VerifyWithBrokerLines, d5f0d6cd): words what stands while a price or
+    # fundamentals read is unverified (the 🏠 Home price cross-check banner, 📈 Analysis's note and
+    # withheld-fundamentals line, which relays Grow Today's call); a wrong line states a call stands
+    # that Act Today / Grow Today does not make, or hides one it does.
+    "stock_analyzer/unverified_read.py",
 }
 
 
