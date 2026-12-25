@@ -434,6 +434,9 @@ def test_the_user_guide_sentence_is_inside_the_user_guide_block():
             "🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under 35% after the trade. "
             "When today's buys already reach the group, the line also states how much of your "
             "holdings a further buy into it can be, or that no further buy into it is sized today. "
+            "On the 🕸 Correlation Clusters tab and 🏆 Health that figure is left out, with the reason, "
+            "when a buy email came after 🏠 Home's last check (it may have used some of the room) or "
+            "today's buy emails couldn't be read; 🏠 Home's own line always counts them. "   # C5c-3
             "There is no group trim. While a holding can't be measured yet, or the check can't run, "
             "the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk "
             "Analysis state \"No trim on this pair\" on each correlated pair.")
