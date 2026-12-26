@@ -275,7 +275,31 @@ Missed risks:
   - **Bought today (Opus reviewer r2):** `budget_view.lane_offered` doesn't drop tickers bought today, and `allocate` reserves only when the ticker isn't in `logged_n` (daily_budget ~624). So a lane card for a name bought today would get a fresh size from what's left, at tier -1, ahead of Grow. It can't happen while the `held` set C3b passes to `decide` includes today's buys. In C3b, either pass a `held` that includes them (and pin it) or drop `logged` tickers in postpass before offering (`logged` is already computed there).
   - **Wording:** `_gt_result` (budget_view ~1040-1066) reaches a lane ticker through the `_plan` union and would say "Grow Today's card shows N" / GROW_TODAY_SIZED_NOTE for a name that isn't a Grow Today pick. Word lane names as the Watchlist lane's size in C3b / C4.
   - **`sizing_failed`** (`watchlist_lane._sized_card`): render it as a stated "no size: sizing failed" line, never an ENTER_NOW card with no size and no reason.
+  - **Price dispute (XcheckBuyHold, owner-approved 2026-12-25, lane A C0 → C1 → C2 before C3b):** C1 adds `entry_eligibility.check_price_dispute` (last in `DEFAULT_CHECKS`; `price_check` None = not wired, no hold; `grow_lane` True = no hold; held names never run it), `price_dispute_hold.ticker_input` and `watchlist_card.build_card(..., price_check=None)`. C2 adds app.py's per-ticker `_price_xcheck_one`, returning {"rows", "measured_at"}. C3b passes `price_check=ticker_input(T, _price_xcheck_one(T), paused=...)` for each not-held, non-lane lane candidate. The card then reads ENTRY_HELD, and `watchlist_lane.decide` sizes only ENTER_NOW, so the hold applies once. Cron and Grow Today don't pass it (XcheckGrowTodaySize, lane B, a C3b / C5 input). Spec: lane A's XcheckBuyHold build spec (`docs/plans/xcheck-buy-hold.md` once lane A's C3 docs land).
   - **`room_links`:** `group_cap_surfaces.attach_room_links` measures only Grow's new / overflow picks, so a lane name that moves with a Grow pick isn't one post-trade group. Logged as LaneNamesNoRoomLinks (L; H when tripwire (i) fires). Extend the links in C3b if cheap.
+- **C3b FINAL DESIGN (2026-12-25; Opus planner PROCEED WITH CHANGES, then a separate adversarial Opus pass "show the owner, with changes"; owner OQ1-OQ3 all as recommended). Supersedes the earlier C3b text.**
+  - **Owner decisions:**
+    - **OQ1:** Grow Today's risk holds block a Watchlist lane buy. VETO = `redeploy_buy_check._GROW_PICK_HOLD_BUCKETS` (incl. `flat_day_held`, `group_held_picks` / `_adds`, `group_held_other`) + `composite_skipped` + `etf_screened_out` + `trend_held_picks`. PACING = `overflow_picks` only. `composite_unavailable` = the lane decides on its own card (Grow's row relabelled). IGNORED: `unevaluated_leads`, `trend_held_other`. Class test: `_GROW_PICK_HOLD_BUCKETS` ⊆ VETO, and every ticker-list key classified. `grow_vetoes` runs after the day-hold check (watchlist_lane.py ~436-443). A missing key reads unread.
+    - **OQ2:** `entry_rr_hold.in_lane` counts only allocations with `source` in {`scan:morning`, `intraday`}. A `scan:watchlist` row no longer exempts a name from G-40, the R:R leg or the price dispute, on any surface. A failing emailed Watchlist name reads "no longer a buy today", its room stays reserved, and the withdrawn line points to the "Not buying today" release. The same commit updates `unverified_read.fundamentals_gap_text` (grow_lane False would otherwise say "Grow Today has no buy call on T today" while Home's lane shows T), with a test. It also pre-registers in the G-40 plan the rule for a ticker-day in both the clear-at-email cell and a later app held row. The R:R effect is on Analysis / Research only (the Watchlist card already re-checks R:R live). From EDT the 10:45 run drops it too, so MorningEmailShrinkResend stays due before 2027-03-14.
+    - **OQ3:** room links for lane names (LaneNamesNoRoomLinks) are built as their own commit, C3b-8, before tripwire (i).
+  - **Adversarial additions (adopted):**
+    - **The 09:45 race:** an ok record counts only once today's scan heartbeat `last_run_at` ≥ `record.at`. Until then it reads not_yet, with emailed names at their locked size. Re-read the allocations when the heartbeat is newer than the cached allocations read.
+    - **The trade path:** with a moved epoch, unlocked lane cards pass without `group_room` (room unread, no size, reason stated). Locked names keep their reserved size. The release path (same epoch) reuses the cards. `_wl_lane_inputs_cache` stores card dicts only.
+    - **Held-day lines:** "📋 No Watchlist buy while 🏠 Grow Today holds new buys (above)."; pre-open: "No Watchlist buy before the 9:45 scan." Cooled / no_decision lines skip only VETO-list names, never an emailed name.
+    - **The version bump:** 11 → 12 in C3b-4, plus a dated architecture note (cron rows stamped 12 carry no cron sizing change).
+    - **Timing:** C3b-4 + C3b-5 in one push. C3b (all of it) and C4 must ship before tripwire (i). C3b-1 doesn't go live alone if the trend hold could lift first.
+    - **The price-dispute class** (held vs abstention) is agreed with lane A and pinned.
+  - **Order:**
+    1. Lane A's XcheckBuyHold C0 → C1 → C2 + C1b.
+    2. C3b-1 (`entry_rr_hold.in_lane` + `unverified_read.fundamentals_gap_text`, after lane A's C1 because it claims `unverified_read.py`).
+    3. C3b-2 (pure lane rules).
+    4. C3b-3 (`watchlist_lane_view.py`).
+    5. C3b-4 + C3b-5 (Home wiring + render, one push).
+    6. C3b-6 (Home ledger rows).
+    7. C3b-7 (opt-ins).
+    8. C3b-8 (room links).
+    9. C3b-9 (docs).
+  - **Design files:** c:/tmp/c3b_handoff/planner.md and adversarial.md (session handoff; this note is the durable record).
 - The ETF test is vacuous for now (WatchlistEtfNoCall).
 - An EDT 10:45 allocation shrinks a Still Ready size (fix with MorningEmailShrinkResend before 2027-03-14).
 - Redeploy F-324: does it cover lane targets?
