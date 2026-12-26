@@ -4181,9 +4181,16 @@ def load_budget_allocations_or_none(day) -> dict | None:
     string -- see _budget_day_iso), shaped
     {TICKER: {"shares": float | None, "dollars": float, "source": str | None,
     "created_at": str | None, "released_at": str | None}}. `daily_budget.allocate()`
-    reads shares, dollars and `released_at`; `source` / `created_at` (stripped,
-    empty -> None) are display-only (budget_room's "held by" line, the Watchlist's
-    "Emailed at 9:45 AM"), and a missing or bad one NEVER makes the read None.
+    reads shares, dollars and `released_at`; `created_at` (stripped, empty -> None)
+    is display-only (the Watchlist's "Emailed at 9:45 AM"). `source` (stripped,
+    empty -> None) decides the lane per ticker: since BuyWindowSplit Part 2 C3b-1
+    (2026-12-25) `entry_rr_hold.in_lane` counts only `scan:morning` / `intraday` rows as
+    Grow Today's, and since C3b-4 (2026-12-26) 🏠 Home's 📋 Watchlist lane reads
+    `scan:watchlist` rows as its emailed names (also budget_room's "held by" line). A
+    missing or bad `source` or `created_at` NEVER makes the read None. A missing `source`
+    adds no name to the 📋 Watchlist lane and `in_lane` reads it as unknown, so the Grow
+    Today skip never applies; the row still counts as used budget and still locks that
+    name's size.
     Released rows (BuyWindowSplit 1b: the owner tapped "Not buying today") STAY in
     the map with `released_at` set (stripped; blank / missing -> None):
     `daily_budget.allocate` and `budget_room.holders` treat them as consuming
