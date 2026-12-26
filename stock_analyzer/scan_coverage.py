@@ -6,7 +6,7 @@
 trading: none of them shows in a ranking, so a name that never surfaced used to read the same
 as a name that was checked and didn't qualify. This module turns the record, and the frame
 itself, into the lines the Scanner page and Grow Today show. Every line states the call
-("no momentum call on these" on the Scanner, "no buy decision on these today" on Grow), never
+("no momentum call on these" on the Scanner, "no Grow Today pick from these today" on Grow), never
 a bare disclaimer.
 
 Pure: no Streamlit, no database, no network, no clock. Plain text only (no HTML); a `$` is
@@ -391,7 +391,7 @@ def sector_view(df, *, universe_all, watchlist=None, held=None,
 
 def _sector_line(not_ranked: "list[dict]", n_expected: int, grow: bool) -> str:
     """`not_ranked` here is the raw (unescaped) rows; the one `_esc` is at the end."""
-    call = "no buy decision on these today" if grow else "no momentum call on these"
+    call = "no Grow Today pick from these today" if grow else "no momentum call on these"
     k = len(not_ranked)
     groups: dict[str, list[str]] = {}
     for r in not_ranked:

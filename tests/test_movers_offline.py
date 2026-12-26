@@ -9,7 +9,8 @@ tests/test_sector_returns_offline.py):
     the surrounding except; popped when the block does not run), memoizes it in the
     `_home_synth_cache` bundle and restores it with a `True` default;
   * Grow Today counts the discovery universe only when `_movers_checked is True`
-    (never `"_movers_candidates" in st.session_state`) and discloses the False case.
+    (never `"_movers_candidates" in st.session_state`) and discloses the False case
+    (A7 C2e: both through `scan_coverage`, called from `_render_grow_scan_coverage`).
 """
 from __future__ import annotations
 
@@ -86,9 +87,14 @@ def test_cached_scan_movers_is_the_five_minute_none_wrapper():
         for t in tries for stmt in t.body for c in ast.walk(stmt)
     )
     handlers = [h for t in tries for h in t.handlers]
+    # A7 C2e: a partial read (`PartialMoversRead`) comes back as its frame, cached these
+    # same 5 minutes; every OTHER failure is the generic `Exception` handler -> None.
     assert handlers and all(
-        isinstance(h.type, ast.Name) and h.type.id == "Exception" for h in handlers)
-    handler_returns = [r.value for h in handlers for r in ast.walk(h)
+        isinstance(h.type, ast.Name) and h.type.id in ("PartialMoversRead", "Exception")
+        for h in handlers)
+    generic = [h for h in handlers if h.type.id == "Exception"]
+    assert generic, "a failed read must still land in an `except Exception` -> None"
+    handler_returns = [r.value for h in generic for r in ast.walk(h)
                        if isinstance(r, ast.Return)]
     assert handler_returns and all(
         isinstance(v, ast.Constant) and v.value is None for v in handler_returns)
@@ -164,20 +170,43 @@ def test_funnel_no_longer_uses_in_as_liveness_for_movers():
                 and n.left.value == "_movers_candidates"
                 and any(isinstance(op, (ast.In, ast.NotIn)) for op in n.ops)):
             raise AssertionError('"_movers_candidates" in st.session_state is a liveness test')
-    assigns = [n for n in ast.walk(_TREE) if isinstance(n, ast.Assign)
-               and any(isinstance(t, ast.Name) and t.id == "_movers_ran" for t in n.targets)]
-    assert len(assigns) == 1
-    src = ast.unparse(assigns[0].value)
-    assert _KEY in src and "is True" in src
+    # A7 C2e: the three-state flag is read once, by `_render_grow_scan_coverage`, from
+    # `st.session_state["_movers_checked"]` and handed to `scan_coverage` (which counts the
+    # discovery universe only when it `is True`); the old `_movers_ran` local is gone.
+    assert not [n for n in ast.walk(_TREE) if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "_movers_ran" for t in n.targets)]
+    helper = [n for n in ast.walk(_TREE)
+              if isinstance(n, ast.FunctionDef) and n.name == "_render_grow_scan_coverage"]
+    assert len(helper) == 1
+    reads = [n for n in ast.walk(helper[0]) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) == "st.session_state.get"
+             and n.args and isinstance(n.args[0], ast.Constant) and n.args[0].value == _KEY]
+    assert len(reads) == 1
+    assigned = [a.targets[0].id for a in ast.walk(helper[0]) if isinstance(a, ast.Assign)
+                and a.value is reads[0] and isinstance(a.targets[0], ast.Name)]
+    assert len(assigned) == 1
+    fed = [c for c in ast.walk(helper[0]) if isinstance(c, ast.Call)
+           and ast.unparse(c.func) in ("scan_coverage.funnel_reach", "scan_coverage.movers_view")
+           and any(isinstance(a, ast.Name) and a.id == assigned[0] for a in c.args)]
+    assert len(fed) == 2, "the flag must feed both funnel_reach and movers_view"
 
 
 def test_grow_today_discloses_a_failed_movers_scan():
-    strings = {n.value for n in ast.walk(_TREE)
-               if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-    assert (
+    # The "not checked" text lives in `scan_coverage` now (A7 C2e), not as a literal in app.py;
+    # Grow Today draws it through `movers_view` when the flag is False.
+    from stock_analyzer import scan_coverage
+    assert scan_coverage._NOT_CHECKED_TEXT == (
         "⚠️ Breakout movers not checked: the discovery list's day moves couldn't be read, "
         "so no breakout mover is in today's picks. The Brief's next refresh retries it "
         "(🔄 Refresh Signals retries it at once)."
-    ) in strings
-    tests = [ast.unparse(n.test) for n in ast.walk(_TREE) if isinstance(n, ast.If)]
-    assert any(_KEY in t and "is False" in t for t in tests)
+    )
+    assert scan_coverage.movers_view(False, None)["line"] == scan_coverage._NOT_CHECKED_TEXT
+    helper = [n for n in ast.walk(_TREE)
+              if isinstance(n, ast.FunctionDef) and n.name == "_render_grow_scan_coverage"]
+    assert len(helper) == 1
+    assert any(isinstance(c, ast.Call) and ast.unparse(c.func) == "scan_coverage.movers_view"
+               for c in ast.walk(helper[0]))
+    strings = {n.value for n in ast.walk(_TREE)
+               if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    assert not any(s.startswith("⚠️ Breakout movers not checked") for s in strings), (
+        "the caption text has one home: scan_coverage._NOT_CHECKED_TEXT")

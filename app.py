@@ -123,6 +123,7 @@ from stock_analyzer import unverified_read   # VerifyWithBrokerLines: what stand
 from stock_analyzer import price_dispute_hold   # XcheckBuyHold C2: a not-held name whose two price sources disagree is held from a new entry
 from stock_analyzer import gate_held_buys as _gate_held_buys   # TrendHeldBuys C6: Log Trade held-name caption
 from stock_analyzer import held_list_view   # A7 C2f: first-K / rest split behind every capped Grow Today held block
+from stock_analyzer import scan_coverage   # A7 C2e: what the sector scan and the movers scan read, for Grow Today's coverage lines and the movers cache
 from stock_analyzer import conditional_exit
 from stock_analyzer import protective_coverage
 from stock_analyzer import exit_signal_capture as _exit_signal_capture
@@ -214,6 +215,7 @@ from stock_analyzer.constants import (
     VALUATION_COVERAGE_FRESH_DAYS, VALUATION_PT_MIN_ANALYSTS, VALUATION_PT_MAX_TARGET_RATIO,
     DB_OUTAGE_SAFE_PAGES,
     DB_RELOAD_RETRY_SEC,
+    ROSTER_STALE_MAX_SESSIONS,   # A7 C2e: the System Trust liveness-sweep caption names the stale-session bar
     POSITION_SETTLING_DAYS,
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
@@ -5771,6 +5773,14 @@ def load_all(ticker: str, period: str = "6mo") -> dict:
         _spy = None
     return load_bundle(ticker, period, spy_df=_spy, rfr=_get_rfr())
 
+class PartialMoversRead(Exception):
+    """A movers read under `scan_coverage.MOVERS_CACHE_LONG_MIN_READ_PCT` coverage: raised out of
+    the 30-minute cache so it is not stored there; `_cached_scan_movers` returns its frame (5 min)."""
+    def __init__(self, frame):
+        super().__init__("partial movers read")
+        self.frame = frame
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def _scan_movers_ok(exclude_key: tuple, min_gain: float, universe_items: tuple):
     """Cached wrapper around scan_movers_checked over the discovery universe.
@@ -5779,6 +5789,9 @@ def _scan_movers_ok(exclude_key: tuple, min_gain: float, universe_items: tuple):
     st.cache_data never stores a failure for 30 minutes (ScanMoversEmptyCached,
     2026-11-22). An empty frame here means prices were read and no gainer
     cleared the bar. `_cached_scan_movers` below turns the raise into None.
+    A read under `scan_coverage.MOVERS_CACHE_LONG_MIN_READ_PCT` coverage raises
+    `PartialMoversRead` carrying its frame, so a partial read is not stored for
+    30 minutes either (A7 C2e).
 
     exclude_key is a sorted tuple (hashable for the cache) of tickers already
     covered elsewhere — the curated SECTOR_UNIVERSE plus held + watchlist.
@@ -5795,7 +5808,14 @@ def _scan_movers_ok(exclude_key: tuple, min_gain: float, universe_items: tuple):
     """
     universe = {bucket: list(tickers) for bucket, tickers in universe_items}
     tickers = discovery_tickers(exclude=set(exclude_key), universe=universe)
-    return scan_movers_checked(tickers, min_day_gain_pct=min_gain)
+    # A7 C2e review NB-2: an empty list (the discovery roster's resolve failed) is "not
+    # checked", never a read: the raise turns into None -> _movers_checked False.
+    if not tickers:
+        raise RuntimeError("no discovery tickers to scan")
+    df = scan_movers_checked(tickers, min_day_gain_pct=min_gain)
+    if not scan_coverage.movers_cache_long(df.attrs):
+        raise PartialMoversRead(df)
+    return df
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -5805,9 +5825,12 @@ def _cached_scan_movers(exclude_key: tuple, min_gain: float, universe_items: tup
     Returns a DataFrame (empty = checked, no movers today) or None (the price
     download failed: couldn't check). A failure is cached for 5 minutes only,
     so the Brief's next refresh retries it instead of waiting out the 30-min
-    success TTL (template: `_fetch_sector_returns`)."""
+    success TTL (template: `_fetch_sector_returns`). A partial read comes back
+    as its frame (`PartialMoversRead.frame`) and is cached the same 5 minutes."""
     try:
         return _scan_movers_ok(exclude_key, min_gain, universe_items)
+    except PartialMoversRead as _p:
+        return _p.frame
     except Exception as _e:
         print(f"[movers] discovery scan failed: {type(_e).__name__}: {_e}")
         return None
@@ -9824,6 +9847,10 @@ if page == "🏠 Home":
         # key and reads as checked (same convention as `leading_checked`);
         # None = the movers block didn't run for that build.
         _movers_checked    = _b.get("_movers_checked", True)
+        # A7 C2e: the movers read record + the full movers count. `.get()`: a memo
+        # built before this commit lacks them (None = unrecorded, by design).
+        _movers_coverage   = _b.get("_movers_coverage")
+        _movers_found_n    = _b.get("_movers_found_n")
         _daily_brief       = _b["_daily_brief"]
         # G-25 — restore the SAME live-cluster computation the MISS path
         # computed once (never a second independent recomputation); the
@@ -9870,8 +9897,12 @@ if page == "🏠 Home":
         st.session_state["_movers_candidates"]        = _movers_candidates
         if _movers_checked is None:
             st.session_state.pop("_movers_checked", None)
+            st.session_state.pop("_movers_coverage", None)
+            st.session_state.pop("_movers_found_n", None)
         else:
             st.session_state["_movers_checked"]       = _movers_checked
+            st.session_state["_movers_coverage"]      = _movers_coverage
+            st.session_state["_movers_found_n"]       = _movers_found_n
         st.session_state["_grow_today_sectors_cache"] = _b["_grow_today_sectors_cache"]
         st.session_state["_leading_sectors_cache"]    = _b["_leading_sectors_cache"]
         # `.get()`: a bundle memoized before the schema bump lacks the key (None = not checked).
@@ -10361,6 +10392,11 @@ if page == "🏠 Home":
                 # The candidate list below stays a list either way (decision
                 # unchanged: no movers); Grow Today discloses the False case.
                 st.session_state["_movers_checked"] = _movers_df is not None
+                # A7 C2e: the read record (None when the frame is None / carries no
+                # attrs) and the FULL movers count (never the shortlist head).
+                st.session_state["_movers_coverage"] = scan_coverage.read_record(_movers_df)
+                st.session_state["_movers_found_n"] = (
+                    len(_movers_df) if _movers_df is not None else None)
                 if _movers_df is not None and not _movers_df.empty:
                     for _, _mrow in _movers_df.head(MOVER_SHORTLIST_SIZE).iterrows():
                         _mt = str(_mrow["Ticker"]).upper()
@@ -10394,12 +10430,16 @@ if page == "🏠 Home":
                 st.session_state["_movers_candidates"] = _movers_candidates
             except Exception:
                 st.session_state["_movers_checked"] = False
+                st.session_state["_movers_coverage"] = None
+                st.session_state["_movers_found_n"] = None
                 st.session_state["_movers_candidates"] = []
         else:
             # No scanner results -> the movers block did not run this build, so
             # an earlier run's flag must not claim the discovery list was
             # (or wasn't) read for this one.
             st.session_state.pop("_movers_checked", None)
+            st.session_state.pop("_movers_coverage", None)
+            st.session_state.pop("_movers_found_n", None)
 
         # Build Daily Briefing (synthesises all intelligence — computed once before tabs).
         try:
@@ -11090,6 +11130,8 @@ if page == "🏠 Home":
                 "_grow_composites":   st.session_state.get("_grow_composites", {}),
                 "_movers_candidates": st.session_state.get("_movers_candidates", []),
                 "_movers_checked": st.session_state.get("_movers_checked"),
+                "_movers_coverage": st.session_state.get("_movers_coverage"),
+                "_movers_found_n": st.session_state.get("_movers_found_n"),
                 "_grow_composites_coverage": st.session_state.get("_grow_composites_coverage", {}),
                 "_risk_high_alerts_cache":   st.session_state.get("_risk_high_alerts_cache"),
                 "_grow_today_sectors_cache": st.session_state.get("_grow_today_sectors_cache"),
@@ -14333,6 +14375,44 @@ if page == "🏠 Home":
                     st.session_state.pop("_grow_composites_coverage", None)
                     st.rerun()
 
+    def _render_grow_scan_coverage(grow: dict, *, picks):
+        """A7 C2e (MoversPartial C2 + ScanDropUnnamed, Grow leg): what the screen actually READ.
+
+        Draws up to three plain-text captions from `scan_coverage` (the reach line, the movers
+        coverage line, the sector scan's not-ranked line) and returns the `funnel_reach` dict
+        (the buying path's Sankey reads it), or None when the lines don't show (a scan hold,
+        a market-unread hold and every other hold but the S&P 500 trend hold). `picks` is
+        `len(new_picks)` on the buying path and None on the trend-hold path (no Sankey there)."""
+        _gs_show = scan_coverage.grow_paths_show(
+            grow.get("entry_hold"), scan_hold=isinstance(grow.get("scan_hold"), dict))
+        if not _gs_show:
+            return None
+        _gs_sr = st.session_state.get("scanner_results")      # the UNFILTERED scan frame, or None
+        _gs_uni = sorted(set().union(*_ru_sector_universe.values()))
+        _gs_wl = st.session_state.get("watchlist")
+        _gs_mc = st.session_state.get("_movers_checked")      # True / False / None
+        _gs_mcov = _get_or_offline(st.session_state, "_movers_coverage")
+        _gs_mn = _get_or_offline(st.session_state, "_movers_found_n")
+        _gs_cov = st.session_state.get("_grow_composites_coverage")
+        _gs_fin = None
+        if isinstance(_gs_cov, dict):
+            _gs_int = _gs_cov.get("intended")
+            _gs_fin = len(_gs_int) if isinstance(_gs_int, (list, tuple, set, frozenset)) else 0
+        _gs_fr = scan_coverage.funnel_reach(
+            _gs_sr, _gs_uni, _gs_wl, _gs_mcov, _gs_mc, finalists=_gs_fin, picks=picks)
+        if _gs_fr["caption"]:
+            st.caption(_gs_fr["caption"])
+        _gs_mv = scan_coverage.movers_view(
+            _gs_mc, _gs_mcov, n_movers=_gs_mn, when=_move_when_phrase(_now_et()))
+        if _gs_mv["line"]:
+            st.caption(_gs_mv["line"])
+        _gs_sv = scan_coverage.sector_view(
+            _gs_sr, universe_all=_gs_uni, watchlist=_gs_wl, held=held_tickers,
+            surface=scan_coverage.SURFACE_GROW)
+        if _gs_sv["line"]:
+            st.caption(_gs_sv["line"])
+        return _gs_fr
+
     def _render_grow_today(grow: dict, tone: str, day: dict):
         if not grow:
             return
@@ -14482,6 +14562,10 @@ if page == "🏠 Home":
                 macro_blocked=macro_blocked, comp_skipped=comp_skipped,
                 news_skipped=news_skipped, earnings_waiting=earnings_waiting,
                 context_only=True)
+            # A7 C2e: what the screen read (reach, movers coverage, not-ranked names) describes
+            # the greyed lists the owner overrides from; no Sankey on a trend-hold day (every
+            # would-be pick is trend-held, so its pick band would read 0).
+            _render_grow_scan_coverage(_disp, picks=None)
             _render_grow_pacing_disclosures(_disp, tone)
             return
 
@@ -14500,128 +14584,89 @@ if page == "🏠 Home":
             return
 
 
-        # Reach line: make the screening funnel visible — the brief draws
-        # from the curated SECTOR_UNIVERSE + watchlist + the broad discovery
-        # universe (movers pass), but only the finalists get composite-scored.
-        # Without this the user can't tell the engine looks beyond the
-        # ~70 curated names. Read-only; reflects what actually ran this session.
-        _sr_reach = st.session_state.get("scanner_results")
-        if _sr_reach is not None and not _sr_reach.empty:
-            _tracked_set = set().union(*_ru_sector_universe.values())
-            _tracked_n   = len(_tracked_set)
-            _wl_reach    = st.session_state.get("watchlist", []) or []
-            _wl_extra_n  = len([t for t in _wl_reach if str(t).upper() not in _tracked_set])
-            _disc_extra_n = len(discovery_tickers(exclude=_tracked_set, universe=_ru_discovery_universe))
-            # True only when the discovery scan actually read prices (a quiet
-            # day counts); a failed download or a skipped block leaves it out
-            # of the reach count (ScanMoversEmptyCached).
-            _movers_ran  = st.session_state.get("_movers_checked") is True
-            _cov         = st.session_state.get("_grow_composites_coverage") or {}
-            _finalists_n = len(_cov.get("intended", []) or [])
+        # A7 C2e: what the screen read. The reach line (counts the names the scan actually
+        # read, never the roster size), the movers coverage line and the sector scan's
+        # not-ranked line come from `scan_coverage` via `_render_grow_scan_coverage`; it
+        # returns None under a scan hold / a market-unread hold, which also draws no Sankey.
+        _fr = _render_grow_scan_coverage(grow, picks=len(new_picks))
 
-            _reach_parts = [f"{_tracked_n} tracked"]
-            if _wl_extra_n:
-                _reach_parts.append(f"{_wl_extra_n} watchlist-only")
-            if _movers_ran:
-                _reach_parts.append(f"{_disc_extra_n} discovery")
-            _reach_src = " + ".join(_reach_parts)
-            # Under a scan hold Grow Today scored nothing (the banner says why), so the
-            # "reached full composite scoring" line would be false: not shown.
-            if isinstance(grow.get("scan_hold"), dict):
-                pass
-            elif _finalists_n:
-                st.caption(
-                    f"🔭 Screened {_reach_src} names → "
-                    f"{_finalists_n} reached full composite scoring."
-                )
-            else:
-                st.caption(f"🔭 Screened {_reach_src} names — run Refresh Signals for a fresh pass.")
-            # The movers block only runs when scanner results exist (the same
-            # condition as this branch), so the disclosure lives in it.
-            if st.session_state.get("_movers_checked") is False:
-                st.caption(
-                    "⚠️ Breakout movers not checked: the discovery list's "
-                    "day moves couldn't be read, so no breakout mover is in today's picks. "
-                    "The Brief's next refresh retries it (🔄 Refresh Signals retries it at once)."
-                )
-
-            # ── Reach-funnel Sankey — the SAME real numbers drawn to scale ──
-            # universe → reached composite scoring → New Positions to Initiate.
-            # Pure subtraction off the reach counts above, so it ALWAYS balances
-            # and never fabricates: "not scored" = universe − scored; the scored
-            # split = picks + below-buy-bar + other-filters (residual).
-            _fn_universe = _tracked_n + _wl_extra_n + (_disc_extra_n if _movers_ran else 0)
-            _fn_scored   = _finalists_n
+        # ── Reach-funnel Sankey — the SAME real numbers drawn to scale ──
+        # universe → reached composite scoring → New Positions to Initiate.
+        # Pure subtraction off the reach counts above, so it ALWAYS balances
+        # and never fabricates: "not scored" = universe − scored; the scored
+        # split = picks + below-buy-bar + other-filters (residual).
+        # `funnel_reach.sankey` already requires finalists > 0 and screened >= finalists >= picks.
+        if _fr is not None and _fr["sankey"]:
+            _fn_universe = _fr["screened"]
+            _fn_scored   = _fr["finalists"]
             _fn_picks    = len(new_picks)
-            if (_fn_scored > 0 and _fn_universe >= _fn_scored >= _fn_picks
-                    and not isinstance(grow.get("scan_hold"), dict)):
-                with st.expander("🔎 How today's screen funnelled down to picks", expanded=False):
-                    _fn_notscored = _fn_universe - _fn_scored
-                    _fn_belowbar  = min(len(comp_skipped), _fn_scored - _fn_picks)
-                    _fn_newsskip  = min(len(news_skipped), _fn_scored - _fn_picks - _fn_belowbar)
-                    _fn_earnwait  = min(len(earnings_waiting),
-                                        _fn_scored - _fn_picks - _fn_belowbar - _fn_newsskip)
-                    _fn_other     = (_fn_scored - _fn_picks) - _fn_belowbar - _fn_newsskip - _fn_earnwait
-                    _fn_labels = [
-                        f"Screened ({_fn_universe})",
-                        f"Reached composite scoring ({_fn_scored})",
-                        f"Not scored this pass ({_fn_notscored})",
-                        f"✅ New Positions to Initiate ({_fn_picks})",
-                        f"Composite below Buy bar ({_fn_belowbar})",
-                        f"Other filters ({_fn_other})",
-                        f"❌ Skip verdict ({_fn_newsskip})",
-                        f"⏳ Waiting on earnings ({_fn_earnwait})",
-                    ]
-                    _fn_ncolor = ["#60a5fa", "#38bdf8", "#475569", "#22c55e", "#f59e0b", "#64748b", "#ef4444", "#eab308"]
-                    _fn_links = [
-                        (0, 1, _fn_scored,    "rgba(56,189,248,0.45)"),
-                        (0, 2, _fn_notscored, "rgba(71,85,105,0.25)"),
-                        (1, 3, _fn_picks,     "rgba(34,197,94,0.5)"),
-                        (1, 4, _fn_belowbar,  "rgba(245,158,11,0.35)"),
-                        (1, 5, _fn_other,     "rgba(100,116,139,0.3)"),
-                        (1, 6, _fn_newsskip,  "rgba(239,68,68,0.35)"),
-                        (1, 7, _fn_earnwait,  "rgba(234,179,8,0.35)"),
-                    ]
-                    _fn_links = [(s, t, v, c) for (s, t, v, c) in _fn_links if v > 0]
-                    if _fn_links:
-                        _fs, _ft, _fv, _fc = zip(*_fn_links)
-                        _fn_fig = go.Figure(go.Sankey(
-                            arrangement="snap",
-                            node=dict(
-                                # pad is generous on purpose: the funnel is
-                                # heavily value-skewed (e.g. 206 not-scored vs
-                                # a 12-name scored band), so the terminal nodes
-                                # collapse to a few px and their labels collide.
-                                # A large gap separates the labels while band
-                                # WIDTHS stay drawn-to-scale (thickness=value).
-                                label=_fn_labels, color=_fn_ncolor, pad=34, thickness=14,
-                                line=dict(color="rgba(255,255,255,0.08)", width=0.5),
-                            ),
-                            link=dict(source=list(_fs), target=list(_ft),
-                                      value=list(_fv), color=list(_fc)),
-                        ))
-                        _fn_fig.update_layout(
-                            # l/r margins give the right-edge node labels room
-                            # so they never clip the container.
-                            height=280, margin=dict(l=8, r=8, t=10, b=6),
-                            template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
-                            font=dict(size=11, color="#cbd5e1"),
-                        )
-                        st.plotly_chart(_fn_fig, width="stretch")
-                        st.caption(
-                            f"The funnel above, drawn to scale. Of **{_fn_universe}** names "
-                            f"screened, **{_fn_scored}** reached full composite scoring and "
-                            f"**{_fn_picks}** cleared every gate into New Positions to Initiate. "
-                            + (f"**❌ Skip verdict** = cleared the gates but its own signal "
-                               f"check said skip (usually negative news) — listed below. "
-                               if _fn_newsskip else "")
-                            + (f"**⏳ Waiting on earnings** = cleared the gates but reports "
-                               f"within days, so it waits for the post-print setup — listed below. "
-                               if _fn_earnwait else "")
-                            + f"**Other filters** = scored names dropped for sector-cap / macro / "
-                            f"data / flat-day caution (the banners below name the specifics). "
-                            f"Every band is a real count — pure subtraction, nothing fabricated."
-                        )
+            with st.expander("🔎 How today's screen funnelled down to picks", expanded=False):
+                _fn_notscored = _fn_universe - _fn_scored
+                _fn_belowbar  = min(len(comp_skipped), _fn_scored - _fn_picks)
+                _fn_newsskip  = min(len(news_skipped), _fn_scored - _fn_picks - _fn_belowbar)
+                _fn_earnwait  = min(len(earnings_waiting),
+                                    _fn_scored - _fn_picks - _fn_belowbar - _fn_newsskip)
+                _fn_other     = (_fn_scored - _fn_picks) - _fn_belowbar - _fn_newsskip - _fn_earnwait
+                _fn_labels = [
+                    f"Screened ({_fn_universe})",
+                    f"Reached composite scoring ({_fn_scored})",
+                    f"Not scored this pass ({_fn_notscored})",
+                    f"✅ New Positions to Initiate ({_fn_picks})",
+                    f"Composite below Buy bar ({_fn_belowbar})",
+                    f"Other filters ({_fn_other})",
+                    f"❌ Skip verdict ({_fn_newsskip})",
+                    f"⏳ Waiting on earnings ({_fn_earnwait})",
+                ]
+                _fn_ncolor = ["#60a5fa", "#38bdf8", "#475569", "#22c55e", "#f59e0b", "#64748b", "#ef4444", "#eab308"]
+                _fn_links = [
+                    (0, 1, _fn_scored,    "rgba(56,189,248,0.45)"),
+                    (0, 2, _fn_notscored, "rgba(71,85,105,0.25)"),
+                    (1, 3, _fn_picks,     "rgba(34,197,94,0.5)"),
+                    (1, 4, _fn_belowbar,  "rgba(245,158,11,0.35)"),
+                    (1, 5, _fn_other,     "rgba(100,116,139,0.3)"),
+                    (1, 6, _fn_newsskip,  "rgba(239,68,68,0.35)"),
+                    (1, 7, _fn_earnwait,  "rgba(234,179,8,0.35)"),
+                ]
+                _fn_links = [(s, t, v, c) for (s, t, v, c) in _fn_links if v > 0]
+                if _fn_links:
+                    _fs, _ft, _fv, _fc = zip(*_fn_links)
+                    _fn_fig = go.Figure(go.Sankey(
+                        arrangement="snap",
+                        node=dict(
+                            # pad is generous on purpose: the funnel is
+                            # heavily value-skewed (e.g. 206 not-scored vs
+                            # a 12-name scored band), so the terminal nodes
+                            # collapse to a few px and their labels collide.
+                            # A large gap separates the labels while band
+                            # WIDTHS stay drawn-to-scale (thickness=value).
+                            label=_fn_labels, color=_fn_ncolor, pad=34, thickness=14,
+                            line=dict(color="rgba(255,255,255,0.08)", width=0.5),
+                        ),
+                        link=dict(source=list(_fs), target=list(_ft),
+                                  value=list(_fv), color=list(_fc)),
+                    ))
+                    _fn_fig.update_layout(
+                        # l/r margins give the right-edge node labels room
+                        # so they never clip the container.
+                        height=280, margin=dict(l=8, r=8, t=10, b=6),
+                        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                        font=dict(size=11, color="#cbd5e1"),
+                    )
+                    st.plotly_chart(_fn_fig, width="stretch")
+                    st.caption(
+                        f"The funnel above, drawn to scale. Of **{_fn_universe}** names "
+                        f"screened, **{_fn_scored}** reached full composite scoring and "
+                        f"**{_fn_picks}** cleared every gate into New Positions to Initiate. "
+                        + (f"**❌ Skip verdict** = cleared the gates but its own signal "
+                           f"check said skip (usually negative news) — listed below. "
+                           if _fn_newsskip else "")
+                        + (f"**⏳ Waiting on earnings** = cleared the gates but reports "
+                           f"within days, so it waits for the post-print setup — listed below. "
+                           if _fn_earnwait else "")
+                        + f"**Other filters** = scored names dropped by the other buy checks "
+                        f"(the banners below name each one). "
+                        f"Every band is a real count — pure subtraction, nothing fabricated."
+                    )
 
         _render_grow_comp_unavail(comp_unavail)
 
@@ -44912,9 +44957,12 @@ elif page == "🩺 System Trust":
         "contain a ticker that stopped trading — that failure is invisible here, "
         "because this row measures how OLD a list is, not whether its names are "
         "still real. The Saturday maintenance job runs a separate **liveness "
-        "sweep** across every roster and emails you only if it finds a dead "
-        "ticker, or if too much of the batch failed to resolve for the result to "
-        "be trusted. No email means it checked and everything resolved."
+        "sweep** across every roster. It emails you when it finds a dead ticker "
+        f"(no price from any source, or a last price more than {ROSTER_STALE_MAX_SESSIONS} "
+        "sessions old), when it keeps a name with no dead call because its price "
+        "couldn't be dated or checked, or when too much of the batch failed to "
+        "resolve for the result to be trusted. No email means every name it "
+        "could load resolved."
     )
 
     _sysh_section(
@@ -51560,7 +51608,7 @@ Two separate questions live here — keeping them apart answers most *"why didn'
 
 A ticker that's never been scanned can't be recommended no matter how good it looks elsewhere in the app — e.g. a strong score on the 📈 Analysis page doesn't put it in Grow Today unless it's also on the Watchlist (or curated/discovery universe). Saving a **📅 Pre-Earnings** card in the 🧠 AI Insights → Ideas Inbox adds the ticker to your Watchlist automatically for exactly this reason (the **📰 Stock Research** mode has its own explicit "➕ Add to Watchlist" button per card instead).
 
-The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tracked + N watchlist + N discovery names → N reached full composite scoring"* — so you can always see how wide the net was that day.
+The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tracked + N watchlist-only + N discovery names → N reached full composite scoring"*, counting the names the screen actually read — so you can always see how wide the net was that day. When the scan couldn't read some names, a line under it names them and says there's no Grow Today pick from them today; a partial breakout-mover read says how many discovery names it checked.
 
 **Two places this happens — don't mix them up:**
 - **🏠 Home → "Refresh Signals"** runs the *full* sweep above — curated **+** watchlist **+** the ~200-name discovery movers — and feeds **Grow Today**.
@@ -51797,7 +51845,7 @@ The app's intelligence is computed live in your browser — so it can only reach
 
 - **🌙 After the close (~4:30–5:30 PM ET, EST/EDT) — End of day.** Two things: **(1)** it saves a daily snapshot of your holdings so **"Today's P&L"** has an accurate prior-day baseline tomorrow — even on days you never opened the app. **(2)** If the **broad market actually fell sharply that day (about −3% or worse)**, it sends a brief **awareness** email showing roughly how far your book likely moved (your exposure × the drop) and your most-exposed names. That one is *awareness, not a directive* — pullback timing can't be predicted; the actionable de-risk, if warranted, comes in the next pre-market protective email.
 
-**Two more weekend runs — no email, so they're easy to miss:** on **Sunday**, a thesis-stability review re-reads every open position's saved thesis for drift (feeds 🧠 AI Insights); on **Saturday**, a maintenance sweep refreshes reference data (scan universe, sector rosters, ticker liveness) that would otherwise quietly go stale. Both write to the database only.
+**Two more weekend runs, easy to miss:** on **Sunday**, a thesis-stability review re-reads every open position's saved thesis for drift (feeds 🧠 AI Insights; no email); on **Saturday**, a maintenance sweep refreshes reference data (scan universe, sector rosters, ticker liveness) that would otherwise quietly go stale, and emails you when the liveness check finds a dead ticker, keeps a name it couldn't date, or can't give a verdict, or when a reference table has expired. Both write to the database.
 
 **When "Today's P&L" doesn't trust itself.** That figure compares your holdings *now* against the prior-close snapshot above, plus today's trades. If those three don't reconcile, the number is wrong — so the tile says so instead of quietly showing it, in a caption naming the position **and the dollar amount it's off by**. Four cases: a name in the baseline you no longer hold with no exit logged (the figure is *understated* by that whole position, since nothing offsets it); a name held at a **share count today's trades don't explain** (a missing trade, or an import whose date landed a day earlier — this one is the reason a $1,092 error once went unnoticed, because the position was still held and looked fine); a name held with **no baseline row at all**, whose *whole value* — not a day's move — is counted as gain (expected if you opened the position after the baseline date); and its sell-side twin — a name **sold today with no baseline row and no current holding**, whose sale proceeds are counted with nothing subtracting what you paid for it (expected if you bought it after the baseline date and it went uncaptured until today's sale). 🧾 Summary shows a matching pointer so the same number never reads as verified on one page and questionable on another. The dollar figures are close estimates, not exact — the app can't always know what price an unlogged fill happened at. If you see one of these, reconcile against your broker on 💰 Account → Broker Sync before acting on the figure.
 

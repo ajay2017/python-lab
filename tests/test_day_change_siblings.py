@@ -214,7 +214,10 @@ def test_the_not_checked_caption_states_the_decision():
     import pathlib
     app = (pathlib.Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
     assert "the price download for the discovery list " not in app
-    assert "day moves couldn't be read, so no breakout mover is in today's picks" in app
+    # A7 C2e: Grow Today draws the caption through `scan_coverage.movers_view` (the text has
+    # one home, `_NOT_CHECKED_TEXT`), not as a second literal in app.py.
+    assert "day moves couldn't be read, so no breakout mover is in today's picks" not in app
+    assert "scan_coverage.movers_view(" in app
 
 
 # ═════════════════ 🏠 Research a ticker ═════════════════════════════════════

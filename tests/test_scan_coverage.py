@@ -156,7 +156,7 @@ def test_sector_view_lines_state_the_call_per_surface():
     s = sc.sector_view(_full_frame(), universe_all=UNIVERSE, surface="scanner")["line"]
     g = sc.sector_view(_full_frame(), universe_all=UNIVERSE, surface="grow")["line"]
     assert "no momentum call on these" in s and "no buy decision" not in s
-    assert "no buy decision on these today" in g and "no momentum call" not in g
+    assert "no Grow Today pick from these today" in g and "no momentum call" not in g
 
 
 def test_sector_view_after_to_json_round_trip_names_every_missing_name():
@@ -201,7 +201,7 @@ def test_sector_view_grow_names_a_universe_name_added_after_the_scan():
     assert r["why"] == "not_in_scan"
     assert r["reason"] == ("not in this scan (added to the sector list after it ran, "
                            "or the scan didn't read the list)")
-    assert v["n_expected"] == 3 and "no buy decision on these today" in v["line"]
+    assert v["n_expected"] == 3 and "no Grow Today pick from these today" in v["line"]
     # held names stay out on Grow, even when the scan never asked for them
     g = sc.sector_view(df, universe_all=["AAA", "BBB", "NEWCO"], held=["newco"], surface="grow")
     assert g["state"] == "all_ranked"
