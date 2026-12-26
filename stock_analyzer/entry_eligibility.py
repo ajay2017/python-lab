@@ -20,6 +20,7 @@ from stock_analyzer import entry_stretch as _es
 from stock_analyzer import journal_read as _jr
 from stock_analyzer import macro_read as _mr
 from stock_analyzer import macro_sector_gate as _msg
+from stock_analyzer import price_dispute_hold as _pdh
 from stock_analyzer import tone_freshness as _tf
 from stock_analyzer import trend_hold as _th
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
@@ -412,19 +413,35 @@ def check_stretch(ctx):
     return r
 
 
-# stale -> tone -> macro -> news -> earnings -> journal -> trend -> stretch. A future check is
-# one function above plus one entry here.
+def check_price_dispute(ctx):
+    """XcheckBuyHold C1 (docs/plans/xcheck-buy-hold.md): a not-held new entry OUTSIDE Grow Today's
+    lane is HELD while its two price sources disagree (`price_dispute_hold.entry_result`).
+    ``ctx["price_check"]`` is `price_dispute_hold.ticker_input`'s result for this name: None /
+    absent = not wired = no hold and no note (the ``check_stretch`` precedent); a name whose
+    check couldn't run carries the "couldn't be checked against a second source" note, never a
+    pass. ``ctx["grow_lane"]`` True = Grow Today (or an unreleased emailed allocation) decides
+    this name. Appended LAST to ``DEFAULT_CHECKS`` and an abstention check: a policy hold
+    (G-28 / G-29 / G-37 / G-40) always binds first."""
+    return _pdh.entry_result(ctx.get("price_check"), ticker=ctx.get("ticker"),
+                             grow_lane=ctx.get("grow_lane"))
+
+
+# stale -> tone -> macro -> news -> earnings -> journal -> trend -> stretch -> price_dispute. A
+# future check is one function above plus one entry here.
 DEFAULT_CHECKS = (check_stale, check_tone, check_macro, check_news, check_earnings,
-                  check_journal, check_trend, check_stretch)
+                  check_journal, check_trend, check_stretch, check_price_dispute)
 
 DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 
-# Holds that are a check that couldn't run (a data abstention), not a policy
-# gate. When a policy hold fires on the same name it binds instead, so the
-# ledgered gate row (G-28 etc.) is never lost behind an abstention.
+# Data holds, not policy gates: a check that couldn't run (a data abstention), or
+# (price_dispute) a price read that the two sources dispute. The set sets BINDING
+# PRIORITY only: when a policy hold fires on the same name it binds instead, so the
+# ledgered gate row (G-28 etc.) is never lost behind a data hold. It does not mean
+# "no decision": a price dispute is a held call (don't copy this set into a
+# "no decision" classifier such as watchlist_lane._ABSTAIN_HOLD).
 _ABSTENTION_CHECKS = frozenset({"tone_unread", _mr.CHECK_UNREAD, _jr.CHECK_UNREAD,
                                 _bcs.CHECK_EARNINGS_UNKNOWN, _th.CHECK_UNREAD,
-                                _es.CHECK_UNREAD})
+                                _es.CHECK_UNREAD, _pdh.CHECK_PRICE_DISPUTE})
 
 
 def _binding_hold(holds):
@@ -440,7 +457,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
                 news=None, earnings_days=None, gate_ids=None, checks=None,
                 ticker=None, news_read_failed=False, trades_read=None,
                 trend_state=None, sector_error=False, as_of=None,
-                grow_lane=None) -> dict:
+                grow_lane=None, price_check=None) -> dict:
     """Run every check; never returns None.
 
     Returns ``eligible``/``holds``/``binding`` plus ``unchecked`` (checks that
@@ -462,7 +479,10 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     "no sector label from the data provider". ``as_of`` (B3) is the ET date the price stretch
     is measured as of (completed bars before it): None = the stretch check is not wired and
     holds nothing; ``grow_lane`` True = 🏠 Grow Today's own name (the stretch check passes with a
-    lane note), False / None = the check applies.
+    lane note), False / None = the check applies. ``price_check`` (XcheckBuyHold C1) is
+    `price_dispute_hold.ticker_input`'s result for this name: a disputed one holds it
+    (``price_dispute``, an abstention: no gate id, no ledger row), an unchecked one adds the
+    "couldn't be checked against a second source" note; None = not wired (no hold, no note).
     """
     ctx = {
         "bundle": bundle, "tone_state": tone_state, "sector": sector,
@@ -470,6 +490,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
         "gate_ids": gate_ids, "ticker": ticker, "news_read_failed": news_read_failed,
         "trades_read": trades_read, "trend_state": trend_state,
         "sector_error": sector_error, "as_of": as_of, "grow_lane": grow_lane,
+        "price_check": price_check,
     }
     holds: list = []
     unchecked: list = []
@@ -543,7 +564,7 @@ def watchlist_run_ctx(tone_state, macro_events, today: date, now_et,
 
 
 def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items,
-                         sector_error=False, grow_lane=None) -> dict:
+                         sector_error=False, grow_lane=None, price_check=None) -> dict:
     """The full per-ticker ``entry_ctx``. ``sector`` is the curated
     ``sector_gate_context`` sector and is passed ONLY when ``classified`` (else
     None -> check_macro holds it as "sector unknown" while a sector-keyed event
@@ -553,7 +574,8 @@ def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items,
     from the bundle's ``news_status`` (``curate_news_items`` never returns None). ``grow_lane``
     (B3) is the caller's ``entry_rr_hold.in_lane`` read for this ticker (the lane is computed by
     callers: this module can't import ``entry_rr_hold``, an import cycle); True = Grow Today's
-    own name."""
+    own name. ``price_check`` (XcheckBuyHold C1) is `price_dispute_hold.ticker_input`'s result for
+    this name, carried through to ``entry_check``; None = not wired."""
     return {
         "tone_state": run_ctx.get("tone_state"),
         "macro_map": run_ctx.get("macro_map"),
@@ -565,6 +587,7 @@ def watchlist_ticker_ctx(run_ctx, *, sector, classified, news_items,
         "sector_error": sector_error is True,
         "as_of": run_ctx.get("as_of"),
         "grow_lane": grow_lane,
+        "price_check": price_check,
     }
 
 
@@ -978,6 +1001,8 @@ HELD_KIND_LABELS = {
     # average (G-40 on the Watchlist), or the stretch couldn't be measured
     "stretch": "price stretched",
     "stretch_unread": "price stretch couldn't be measured",
+    # XcheckBuyHold C1: the two price sources disagree on the prior close or the live price
+    "price_dispute": "price sources disagree",
 }
 
 
@@ -1112,13 +1137,16 @@ def analysis_needs_check(basis, label, held) -> bool:
 
 def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                             classified, news_items, earnings, today: date,
-                            ticker=None, sector_error=False, grow_lane=None) -> dict:
+                            ticker=None, sector_error=False, grow_lane=None,
+                            price_check=None) -> dict:
     """Build the per-ticker context with the Watchlist's own helpers, run
     ``entry_check`` and decide.  A crash anywhere in the check fails CLOSED
     (``reason_if_no_size`` = "entry check couldn't run"); a held name or a
     non-Buy verdict skips the check entirely.  ``grow_lane`` (B3) is the caller's
     ``entry_rr_hold.in_lane`` read for this ticker (True = 🏠 Grow Today's own name: the
-    price-stretch check passes); the price stretch is measured as of ``run_ctx["as_of"]``."""
+    price-stretch check passes); the price stretch is measured as of ``run_ctx["as_of"]``.
+    ``price_check`` (XcheckBuyHold C1) is `price_dispute_hold.ticker_input`'s result for this
+    ticker (None = not wired)."""
     needs_check = analysis_needs_check(basis, label, held)
     entry = None
     crashed = False
@@ -1129,7 +1157,7 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
         try:
             tctx = watchlist_ticker_ctx(run_ctx, sector=sector, classified=classified,
                                         news_items=news_items, sector_error=sector_error,
-                                        grow_lane=grow_lane)
+                                        grow_lane=grow_lane, price_check=price_check)
             entry = entry_check(
                 bundle=bundle, tone_state=tctx["tone_state"], sector=tctx["sector"],
                 macro_map=tctx["macro_map"], news=tctx["news"],
@@ -1139,6 +1167,7 @@ def analysis_entry_decision(*, bundle, basis, label, held, run_ctx, sector,
                 trend_state=tctx["trend_state"],
                 sector_error=tctx["sector_error"],
                 as_of=tctx["as_of"], grow_lane=tctx["grow_lane"],
+                price_check=tctx["price_check"],
             )
         except Exception:
             entry, crashed = None, True
@@ -1319,7 +1348,12 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None,
     all_holds = [] if all_holds is None else all_holds
     others = [str(h.get("reason")) for h in all_holds
               if isinstance(h, dict) and h is not binding and h.get("reason")]
-    body = "The verdict stands on its own numbers; no size is offered today."
+    # XcheckBuyHold C1 (D6): beside a price dispute (binding, or listed under "Also:") the verdict
+    # does not "stand on its own numbers": the price those numbers read is the disputed one.
+    _disputed = any(isinstance(h, dict) and h.get("check") == _pdh.CHECK_PRICE_DISPUTE
+                    for h in all_holds)
+    body = ("No size is offered today." if _disputed
+            else "The verdict stands on its own numbers; no size is offered today.")
     if same:
         body += " " + same
     if others:

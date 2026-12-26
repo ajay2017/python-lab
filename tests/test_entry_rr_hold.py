@@ -379,9 +379,11 @@ def test_the_tile_ratio_matches_the_hold_reason():
 
 # ═══════════════════ pins ═══════════════════
 def test_default_checks_are_unchanged_for_watchlist_parity():
+    # XcheckBuyHold C1: `check_price_dispute` is appended last (the shared price-dispute hold);
+    # every earlier check keeps its place, so Watchlist / Analysis parity is unchanged.
     assert tuple(f.__name__ for f in ee.DEFAULT_CHECKS) == (
         "check_stale", "check_tone", "check_macro", "check_news", "check_earnings",
-        "check_journal", "check_trend", "check_stretch")
+        "check_journal", "check_trend", "check_stretch", "check_price_dispute")
 
 
 def test_analysis_shares_labels_name_the_three_checks():

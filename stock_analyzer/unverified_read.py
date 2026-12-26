@@ -111,14 +111,25 @@ def xcheck_home_text(bad, when_phrase, primary_label):
         return None
 
 
-def xcheck_analysis_text(bad):
-    """The note after 📈 Analysis's price-cross-check banner, or None when no row is usable."""
+def xcheck_analysis_text(bad, held_back=()):
+    """The note after 📈 Analysis's price-cross-check banner, or None when no row is usable.
+
+    `held_back` (XcheckBuyHold C1) is the names whose size the page withheld on the dispute
+    (their decision carries a ``price_dispute`` hold); only those that are also on the banner
+    are named. With none, the text is the one this note always had; with some it first says no
+    size is offered for them and keeps "stand as shown" for the rest."""
     try:
         names = sorted(_usable(bad))
         if not names:
             return None
-        return (f"This page's calls for {_join(names)} stand as shown. "
-                "This note clears when the sources agree.")
+        held = sorted({_tick(t) for t in (held_back or ())} & set(names))
+        if not held:
+            return (f"This page's calls for {_join(names)} stand as shown. "
+                    "This note clears when the sources agree.")
+        rest = [n for n in names if n not in held]
+        return (f"No size is offered for {_join(held)} while the two sources disagree."
+                + (f" This page's calls for {_join(rest)} stand as shown." if rest else "")
+                + " This note clears when the sources agree.")
     except Exception:
         return None
 

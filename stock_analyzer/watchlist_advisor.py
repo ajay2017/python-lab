@@ -865,6 +865,9 @@ def _build_watchlist_recommendation(
                     # not wired: no hold. `grow_lane` True = Grow Today's own name.
                     as_of=entry_ctx.get("as_of"),
                     grow_lane=entry_ctx.get("grow_lane"),
+                    # XcheckBuyHold C1: the two price sources disagree (an abstention: no
+                    # gate id, no ledger row of its own). None = not wired: no hold.
+                    price_check=entry_ctx.get("price_check"),
                 )
             except Exception:
                 _chk = None   # fail CLOSED: _entry_held_card builds check_failed
@@ -1356,12 +1359,17 @@ def _hold_suppression_kind(kind, holds) -> "str | None":
     or the stretch abstention (B3: a trend + stretch name still counts in the would-have-been
     Enter Now population, so the G-37 cell is unchanged while the trend binds); a name also
     held by another abstention or a policy hold writes no G-37 row. The stretch hold (G-40) is
-    ledgered ONLY when it is the sole hold; `stretch_unread` writes nothing."""
+    ledgered ONLY when it is the sole hold; `stretch_unread` writes nothing. XcheckBuyHold C1: a
+    `price_dispute` hold is a data abstention that never changes either rule (it is allowed
+    beside the trend and the stretch), so every G-37 / G-40 ledger row is the same as it was
+    without the dispute."""
     sk = _HOLD_SUPPRESSION_KIND.get(kind)
     if kind == "trend" and not all(
-            h.get("check") in ("trend", "stretch", "stretch_unread") for h in holds):
+            h.get("check") in ("trend", "stretch", "stretch_unread", "price_dispute")
+            for h in holds):
         return None
-    if kind == "stretch" and not all(h.get("check") == "stretch" for h in holds):
+    if kind == "stretch" and not all(
+            h.get("check") in ("stretch", "price_dispute") for h in holds):
         return None
     return sk
 
@@ -1489,18 +1497,24 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
 
     kind = binding["check"]
     reason = binding["reason"]
+    # XcheckBuyHold C1: beside a price dispute (binding or not) the setup can't be called "ready
+    # on its own numbers": the price they read is the disputed one.
+    _disputed = any(h["check"] == "price_dispute" for h in holds)
     card = _card(
         ticker, "ENTRY_HELD", score, rec_label, price, entry_lo, entry_hi,
         stop, rr, earn_days,
-        title=f"{ticker} — Ready on Its Own Numbers, Held Today",
+        title=(f"{ticker} — Price Unconfirmed, Held Today" if _disputed
+               else f"{ticker} — Ready on Its Own Numbers, Held Today"),
         summary=(
             f"Score {_score_txt(score)}/100"
             + (f" · R:R {rr:.1f}:1" if rr else "")
             + f". Held today: {reason}."
         ),
         detail=(
-            f"The stock-level setup is a go (score {_score_txt(score)}/100, {rec_label}). "
-            f"A shared new-entry check holds it today: {reason}. "
+            (f"{ticker}'s two price sources disagree, so the setup can't be confirmed today. "
+             if _disputed else
+             f"The stock-level setup is a go (score {_score_txt(score)}/100, {rec_label}). ")
+            + f"A shared new-entry check holds it today: {reason}. "
             f"It clears when: {binding['clears_when']}."
         ),
         conditions_met=[

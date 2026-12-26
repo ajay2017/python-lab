@@ -398,9 +398,11 @@ def test_check_journal_is_in_the_default_checks_last():
     # entry-holds Batch A1 appended check_trend after it, and B3 (entry timing C1) appended
     # check_stretch after that: the journal check is still the last of the checks that
     # existed before the trend hold
-    assert ee.DEFAULT_CHECKS[-3] is ee.check_journal
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_trend
-    assert ee.DEFAULT_CHECKS[-1] is ee.check_stretch
+    # XcheckBuyHold C1 appended check_price_dispute after check_stretch: indices shift by one
+    assert ee.DEFAULT_CHECKS[-4] is ee.check_journal
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_trend
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_stretch
+    assert ee.DEFAULT_CHECKS[-1] is ee.check_price_dispute
     assert "trades_unread" in ee._ABSTENTION_CHECKS
     assert "tone_unread" in ee._ABSTENTION_CHECKS and "macro_unread" in ee._ABSTENTION_CHECKS
 

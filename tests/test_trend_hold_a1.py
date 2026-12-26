@@ -187,10 +187,12 @@ def test_check_trend_unknown_is_an_abstention_with_no_gate_id():
 
 
 def test_check_trend_is_appended_last_to_the_default_checks():
-    # B3 (entry timing C1) appended check_stretch after it: the trend check is the last of the
-    # checks that existed before the stretch leg
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_trend
-    assert ee.DEFAULT_CHECKS[-1] is ee.check_stretch
+    # B3 (entry timing C1) appended check_stretch after it and XcheckBuyHold C1 appended
+    # check_price_dispute after that: the trend check is the last of the checks that existed
+    # before the stretch leg
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_trend
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_stretch
+    assert ee.DEFAULT_CHECKS[-1] is ee.check_price_dispute
     assert ee.DEFAULT_CHECKS.index(ee.check_journal) < ee.DEFAULT_CHECKS.index(ee.check_trend)
 
 

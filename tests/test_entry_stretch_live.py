@@ -264,8 +264,10 @@ def test_t3_clear_pass_note_wording_above_and_below_the_average():
 # ═════════════════════════ T4: the order ═══════════════════════════════════════════
 def test_t4_check_stretch_is_appended_last_after_check_trend():
     assert getattr(ee, "check_stretch", None) is not None
-    assert ee.DEFAULT_CHECKS[-1] is ee.check_stretch
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_trend
+    # XcheckBuyHold C1 appended `check_price_dispute` after it: stretch is now second-to-last
+    assert ee.DEFAULT_CHECKS[-1] is ee.check_price_dispute
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_stretch
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_trend
     assert ee.DEFAULT_CHECKS.index(ee.check_journal) < ee.DEFAULT_CHECKS.index(ee.check_trend)
 
 

@@ -29,7 +29,7 @@ _SOFT_KEYS = ("active_high_risk_alerts", "grow_today_sectors", "grow_today_secto
 
 
 def build_card(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, news_items,
-               grow_lane, group_read, soft=None, sector_ctx=None) -> dict:
+               grow_lane, group_read, soft=None, sector_ctx=None, price_check=None) -> dict:
     """One Watchlist card for ``ticker``.
 
     ``sector_ctx``: a `sector_gate_context` result the caller already computed (the cron needs
@@ -39,6 +39,10 @@ def build_card(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, n
     ``soft``: optional dict supplying the soft-caution keys the page passes
     (``active_high_risk_alerts``, ``grow_today_sectors``, ``grow_today_sector_tickers``). None =
     the cron's values: an empty list, an empty set and the third key absent.
+
+    ``price_check`` (XcheckBuyHold C1): `price_dispute_hold.ticker_input`'s result for this
+    ticker, passed to `watchlist_ticker_ctx`; a disputed one makes an ENTER_NOW card ENTRY_HELD
+    (the same hold 📈 Analysis and 🏠 Research apply). None = not wired (the cron).
     """
     if sector_ctx is None:
         sector_ctx = sector_gate_context(
@@ -67,7 +71,8 @@ def build_card(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, n
                 pctx[k] = soft[k]
     entry_ctx = watchlist_ticker_ctx(
         run_ctx, sector=sector_ctx["sector"],
-        classified=sector_ctx["classified"], news_items=news_items, grow_lane=grow_lane)
+        classified=sector_ctx["classified"], news_items=news_items, grow_lane=grow_lane,
+        price_check=price_check)
     card = build_watchlist_recommendation(
         ticker, bundle, portfolio_ctx=pctx, entry_ctx=entry_ctx, group_read=group_read)
     return stamp_room(card, ticker, bundle, sector_ctx, group_read)

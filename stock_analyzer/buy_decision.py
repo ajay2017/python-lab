@@ -121,7 +121,8 @@ def held_add_for(ticker, book, *, today, now_et, epoch) -> dict:
         now_et=now_et)
 
 
-def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch) -> dict:
+def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
+           price_check=None) -> dict:
     """The decision dict for one ticker (``analysis_entry_decision``'s keys plus the
     later steps' ``held_add`` / ``holdings_unknown`` / ``holdings_note``), plus ``basis``,
     ``label``, ``held``, ``unpriced`` and ``sctx`` so a second page reads the same facts
@@ -130,8 +131,11 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
     ``book`` is app.py ``_buy_book_inputs()``'s dict (``held_set``, ``holdings_state``,
     ``unpriced``, ``memo``, ``grow``, ``beta_fit``); ``run`` is ``_buy_check_run_ctx()``'s
     (``run_ctx``, ``sold``). ``today`` an ET date, ``now_et`` an aware ET datetime,
-    ``epoch`` the coordination epoch. Any exception -> a fail-CLOSED dict with
-    ``decide_crashed`` True (no size; the caller says "no decision")."""
+    ``epoch`` the coordination epoch. ``price_check`` (XcheckBuyHold C1) is
+    `price_dispute_hold.ticker_input`'s result for this ticker: a not-held, non-lane Buy whose
+    two price sources disagree is held (``price_dispute``), one whose price couldn't be checked
+    carries a "Not checked" note; None = not wired (no hold, no note). Any exception -> a
+    fail-CLOSED dict with ``decide_crashed`` True (no size; the caller says "no decision")."""
     basis = label = held = unpriced = None
     try:
         tk = str(ticker).strip().upper()
@@ -149,7 +153,8 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch)
             run_ctx=run["run_ctx"], sector=sctx["sector"],
             classified=sctx["classified"], news_items=news_items,
             earnings=bundle.get("earnings"), today=today, ticker=ticker,
-            sector_error=sctx.get("error") is True, grow_lane=_lane)
+            sector_error=sctx.get("error") is True, grow_lane=_lane,
+            price_check=price_check)
         # ── S-D C2: a HELD name's add is Grow Today's call, never decided here ──
         # Holdings state first (D4): when the book can't be read, no ticker gets a
         # size -- a held name would otherwise be sized as a fresh entry. Then, for

@@ -2052,6 +2052,12 @@ _GATE_FILES = {
     # withheld-fundamentals line, which relays Grow Today's call); a wrong line states a call stands
     # that Act Today / Grow Today does not make, or hides one it does.
     "stock_analyzer/unverified_read.py",
+    # Added 2026-12-25 (XcheckBuyHold C1, docs/plans/xcheck-buy-hold.md): the price-dispute entry
+    # hold. Decides, from the price cross-check's own flags and the measure-time clock, whether a
+    # not-held new entry is held because its two price sources disagree, and the unchecked note;
+    # a wrong call sizes a buy on a price the cross-check disputes, or holds a name whose
+    # sources agree.
+    "stock_analyzer/price_dispute_hold.py",
 }
 
 
