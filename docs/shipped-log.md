@@ -9,6 +9,11 @@ Cross-reference: many entries here have a fuller, dedicated memory file (see `ME
 ---
 
 **Recently shipped (do not re-chase):**
+- **XcheckBuyHold: no buy size while the two price sources disagree (2026-12-25; lane A; F-385; owner answers 1-4 as recommended; `docs/plans/xcheck-buy-hold.md`).**
+  - C0 `7facc038`: Yahoo's `live_prices` reads the raw (dividend-unadjusted) close, so ex-dates no longer read as prior-close disputes; a Yahoo bar older than the session it should be skips the live comparison (the open lag), and a prior close that isn't the session right before the last bar is not compared. `price_xcheck_history` changes regime at this commit.
+  - C1 `5b23f352`: new gate `price_dispute_hold` + `entry_eligibility.check_price_dispute` (last in `DEFAULT_CHECKS`, binding priority after any policy hold): a not-held name outside Grow Today's lane is held on a prior-close dispute (any hour) or a live dispute measured while the market was open; unchecked sizes with a "Not checked" note. `_GATE_FILES` 244.
+  - C2 `b1d16298`: app.py per-ticker `_price_xcheck_one` (5-min cache, stamps `measured_at`) feeds 📈 Analysis (one read for the decision and the banner), 🏠 Research and the 📋 Watchlist page (one build site); 🏠 Home publishes not-checked on an all-empty batch.
+  - Every commit Opus SHIP, 0 blocking. Before 09:30 every not-held name reads Not checked and sizes. Left open: XcheckGrowTodaySize (M · buy, lane B) and 7 L rows.
 - **BuyWindowSplit Part 2 C3b-2: the pure Watchlist lane rules (2026-12-25; lane B; not wired; owner OQ1 as recommended).**
   - `watchlist_lane` classifies every Grow Today list. VETO = `redeploy_buy_check._GROW_PICK_HOLD_BUCKETS` + composite_skipped / etf_screened_out / trend_held_picks; PACING = overflow_picks; composite_unavailable = the lane decides. `grow_vetoes` blocks a lane buy after the day-hold check: a `scan:watchlist`-emailed vetoed name is withdrawn with its room held, any other name is silent, and a missing list reads unread.
   - The 09:45 race guard: an ok record counts only once the scan heartbeat is at or after it; earlier reads not_yet, unreadable reads unread.
