@@ -300,6 +300,8 @@ def test_write_outcome_absent_key_is_unknown():
     assert outcomes["_wl_gate_ledger_save_result"]["severity"] == "unknown"
     assert outcomes["_rb_gate_ledger_save_result"]["severity"] == "unknown"
     assert outcomes["_an_gate_ledger_save_result"]["severity"] == "unknown"
+    # C3b-6: Home's Watchlist-lane capture is "unknown" on any session where Home built no lane card.
+    assert outcomes["_wl_lane_gate_ledger_save_result"]["severity"] == "unknown"
 
 
 def test_write_outcome_watchlist_enter_now_error_is_down():

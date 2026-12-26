@@ -146,6 +146,10 @@ def test_lane_functions_call_no_db_write(name):
                 and n.func.attr.startswith(("save", "upsert", "insert", "delete", "update",
                                             "release", "write"))):
             bad.append(n.func.attr)
+    # C3b-6: the card builder alone writes the lane's gate-ledger rows (source "app"; pinned in
+    # tests/test_c3b6_lane_ledger.py); no recommendation-log or other row, anywhere in the lane
+    if name == "_home_lane_inputs":
+        bad = [b for b in bad if b != "save_gate_suppressions"]
     assert bad == []
 
 

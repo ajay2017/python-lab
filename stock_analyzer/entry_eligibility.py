@@ -419,7 +419,7 @@ def check_price_dispute(ctx):
     ``ctx["price_check"]`` is `price_dispute_hold.ticker_input`'s result for this name: None /
     absent = not wired = no hold and no note (the ``check_stretch`` precedent); a name whose
     check couldn't run carries the "couldn't be checked against a second source" note, never a
-    pass. ``ctx["grow_lane"]`` True = Grow Today (or an unreleased emailed allocation) decides
+    pass. ``ctx["grow_lane"]`` True = Grow Today (or an unreleased allocation from Grow Today's own emails) decides
     this name. Appended LAST to ``DEFAULT_CHECKS`` and an abstention check: a policy hold
     (G-28 / G-29 / G-37 / G-40) always binds first."""
     return _pdh.entry_result(ctx.get("price_check"), ticker=ctx.get("ticker"),

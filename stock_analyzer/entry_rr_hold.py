@@ -23,7 +23,8 @@ the correlated-group cap:
   tile(decision, m, ...)                  the R:R metric's text and help for 📈 Analysis
 
 Grow Today decides its own names (owner Q1 = C): the leg applies to a not-held Buy outside
-today's Grow Today list and outside today's emailed, non-released allocations. A lane that
+today's Grow Today list and outside today's non-released allocations from Grow Today's own
+emails (`GROW_ALLOC_SOURCES`; since C3b-1 an emailed Watchlist name is checked like any other). A lane that
 can't be read for today (a cache from another ET day, None, offline) is None, and the leg
 then APPLIES (fail closed). A held name's add stays Grow Today's call (Q3): no R:R leg. ETFs
 meet the same leg (Q2). The R:R is `entry_rr.from_bundle` (unrounded) classified by

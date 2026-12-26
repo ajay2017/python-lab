@@ -202,8 +202,8 @@ def _hold(name, st) -> dict:
 def entry_result(price_check, *, ticker, grow_lane) -> "dict | None":
     """What `entry_eligibility.check_price_dispute` returns for one name; never raises.
 
-    * `price_check` None (not wired) or `grow_lane` True (🏠 Grow Today / an unreleased emailed
-      allocation decides this name): None;
+    * `price_check` None (not wired) or `grow_lane` True (🏠 Grow Today / an unreleased allocation
+      from Grow Today's own emails decides this name): None;
     * ``AGREE``: None;
     * ``DISPUTED``: the ``price_dispute`` hold (carries ``same_check`` None: no other surface
       applies this check by that name), also when its leg is unknown (fail closed);

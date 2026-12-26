@@ -396,6 +396,12 @@ _WRITE_OUTCOMES: tuple[tuple[str, str], ...] = (
     ("_wl_gate_ledger_save_result", "Watchlist gate suppression capture (G-05/06/13)"),
     ("_rb_gate_ledger_save_result", "Rebalancer gate suppression capture (G-02)"),
     ("_an_gate_ledger_save_result", "Analysis gate suppression capture (G-18)"),
+    # BuyWindowSplit Part 2 C3b-6 (2026-12-26): 🏠 Home's 📋 Watchlist lane writes its held /
+    # downgraded cards with the page's builder. "unknown" is the expected case on a session where
+    # Home built no lane card (before the open, after the close, a trend-hold or bear day, a Grow
+    # Today day hold) -- same reasoning as the per-page keys above.
+    ("_wl_lane_gate_ledger_save_result",
+     "Home Watchlist-lane gate suppression capture (G-05/06/13/28/39/40)"),
 )
 
 
