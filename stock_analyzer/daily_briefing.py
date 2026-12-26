@@ -95,6 +95,7 @@ from stock_analyzer.signal_reconciliation import (
     reconcile_signals,
     lookup_composite,
 )
+from stock_analyzer.portfolio import WITHHELD_SIGNAL
 from stock_analyzer.position_lifecycle import classify_position_state
 from stock_analyzer.sector_fit import gate_sector
 from stock_analyzer import exit_advisor
@@ -673,6 +674,17 @@ def _cross_reference(ticker: str, scanner_row: dict, port_df, news_items: list,
     comp_sig, comp_scr = lookup_composite(ticker, port_df, composites)
     composite_conflict   = False
     composite_available  = comp_sig is not None or comp_scr is not None
+    # 1b C3a: a withheld composite verdict is "no decision", not an available composite. It
+    # must never read "confirmed": it lands on the unverified tier (the conflicts line is
+    # excluded from the "mixed" test below so the tier stays "unverified", not "mixed").
+    composite_withheld = comp_sig == WITHHELD_SIGNAL
+    _WITHHELD_LINE = (
+        "Composite signal: verdict withheld — a pillar couldn't be measured, "
+        "so no buy decision on this name"
+    )
+    if composite_withheld:
+        composite_available = False
+        conflicts.append(_WITHHELD_LINE)
     if composite_available:
         buy_words       = ("Strong Buy", "Buy")
         hold_sell_words = ("Hold", "Sell", "Avoid", "Weak")
@@ -768,7 +780,7 @@ def _cross_reference(ticker: str, scanner_row: dict, port_df, news_items: list,
         verdict       = "mixed"
         verdict_label = "⚠️ Mixed — Negative News"
         verdict_color = "#f59e0b"
-    elif conflicts:
+    elif [c for c in conflicts if c != _WITHHELD_LINE]:
         verdict       = "mixed"
         verdict_label = "⚠️ Mixed"
         verdict_color = "#f59e0b"
@@ -779,8 +791,9 @@ def _cross_reference(ticker: str, scanner_row: dict, port_df, news_items: list,
         # (the user knows whether they own it or not), not the verdict tier.
         verdict       = "unverified"
         verdict_label = (
-            "🔍 Verify — Composite Signal Missing"
-            if is_held else "🔍 Verify — Run Analysis First"
+            "🔍 No decision — verdict withheld" if composite_withheld else
+            "🔍 Verify — Composite Signal Missing" if is_held else
+            "🔍 Verify — Run Analysis First"
         )
         verdict_color = "#f59e0b"   # amber — action required, not a green light
     else:

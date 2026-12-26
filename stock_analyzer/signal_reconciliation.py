@@ -12,6 +12,8 @@ Tiers (worst to best):
   skip    : composite contradicts momentum (e.g. momentum 90 but composite Sell)
             or strong negative news, or signals + earnings imminent
   caution : earnings within 7 days regardless of other signals
+  verify  : (1b C3a) the composite verdict is withheld (a pillar couldn't be measured):
+            "No decision", never a go, whatever the withheld number says
   verify  : (earnings_known=False) the next earnings date couldn't be confirmed
   verify  : composite isn't loaded yet — momentum looks good but full analysis
             hasn't run. User should open Analysis page to confirm before acting.
@@ -21,12 +23,16 @@ The one_liner is intentionally surface-agnostic so it reads the same in Daily
 Briefing, Grow Today, Market Scanner, and Watchlist.
 """
 
+import math
+
 from stock_analyzer.constants import (
     COMPOSITE_BUY,
     COMPOSITE_HOLD,
     EARNINGS_IMMINENT_DAYS,
 )
 from stock_analyzer.entry_eligibility import is_negative_news
+from stock_analyzer.pillar_availability import verdict_basis
+from stock_analyzer.portfolio import WITHHELD_SIGNAL
 
 
 # Composite signal categorisation — string-match because the producer
@@ -43,13 +49,17 @@ GO_TAIL = "Cleared to act within position-sizing rules."
 
 def _composite_class(composite_signal: str | None, composite_score: float | None) -> str:
     """
-    Return 'buy' | 'hold' | 'sell' | 'unknown'.
+    Return 'buy' | 'hold' | 'sell' | 'withheld' | 'unknown'.
 
-    Prefers label match (Sell beats numeric ambiguity), falls back to score
+    'withheld' (1b C3a) comes FIRST: a withheld verdict carries no usable number (the
+    bundle's total is a fabricated neutral leg), so no word or score test may class it.
+    Otherwise prefers label match (Sell beats numeric ambiguity), falls back to score
     boundary when label is empty.
     """
     if composite_signal:
         s = str(composite_signal).strip()
+        if s == WITHHELD_SIGNAL:
+            return "withheld"
         if any(w in s for w in _BUY_WORDS):
             return "buy"
         if any(w in s for w in _SELL_WORDS):
@@ -103,7 +113,7 @@ def reconcile_signals(
     composite alone. True = confirmed, unchanged.
     """
     comp_class = _composite_class(composite_signal, composite_score)
-    composite_available = comp_class != "unknown"
+    composite_available = comp_class not in ("unknown", "withheld")
 
     # Display strings used inside the one-liner.
     # Movers qualify via day-change breakout, not scanner momentum score —
@@ -119,6 +129,8 @@ def reconcile_signals(
     # momentum_available=False branches use only comp_str/fixed text. If you add
     # a new branch, do not reference mom_str there without re-checking this.
     comp_str = (
+        "Composite verdict withheld"
+        if comp_class == "withheld" else
         f"Score: {composite_signal or 'n/a'}"
         + (f" ({composite_score:.0f}/100)" if composite_score is not None else "")
     )
@@ -197,6 +209,24 @@ def reconcile_signals(
             "color": "#f59e0b",
             "icon":  "⚠️",
             "composite_available": composite_available,
+        }
+
+    # ── VERIFY: composite verdict withheld (1b C3a) — no buy decision ───────
+    # A pillar couldn't be measured, so the app issues no composite verdict. Never a go:
+    # `composite_available` is False, so the go branch below is unreachable for it.
+    # It sits above the earnings-unconfirmed verify, so a withheld name never reads as if
+    # the earnings date were the only thing missing (C3a review 2026-12-26).
+    if comp_class == "withheld":
+        return {
+            "verdict":   "verify",
+            "label":     "🔍 No decision — verdict withheld",
+            "one_liner": (
+                "The app's composite verdict is withheld because a pillar couldn't be "
+                "measured, so there is no buy decision on this name until it is."
+            ),
+            "color": "#f59e0b",
+            "icon":  "🔍",
+            "composite_available": False,
         }
 
     # ── VERIFY: the next earnings date couldn't be confirmed (buy-check C3c) ─
@@ -324,7 +354,7 @@ def effective_verdict_bucket(xref: dict) -> str:
 def classify_composite_direction(composite_signal: str | None, composite_score: float | None) -> str:
     """
     Public wrapper around _composite_class() for callers outside this module that
-    need the composite's own directional class ('buy'|'hold'|'sell'|'unknown') without
+    need the composite's own directional class ('buy'|'hold'|'sell'|'withheld'|'unknown') without
     reconciling it against a separate momentum score (e.g. D3 Signal Coherence
     Auditor, which reads held positions where Score/Signal already IS the composite).
     """
@@ -355,6 +385,13 @@ def lookup_composite(ticker: str, port_df, composites: dict | None) -> tuple[str
       2. composites dict (load_all() bundle) — pre-fetched scanner picks
 
     Returns (signal, score) or (None, None) if neither source has data.
+
+    1b C3a: a withheld verdict reads as (WITHHELD_SIGNAL, None), never as its number.
+      * port_df row: Signal is WITHHELD_SIGNAL, or Score is missing / NaN.
+      * bundle: `pillar_availability.verdict_basis` is "withheld". An empty or None bundle
+        stays (None, None): it is "no data", checked BEFORE verdict_basis (which calls {}
+        withheld).
+    An ETF bundle reads its own `etf_rec` / `etf_total`, not the equity `rec` / `total`.
     """
     if port_df is not None and not port_df.empty:
         match = port_df[port_df["Ticker"] == ticker]
@@ -365,15 +402,30 @@ def lookup_composite(ticker: str, port_df, composites: dict | None) -> tuple[str
                 scr_val = float(scr) if scr is not None else None
             except (TypeError, ValueError):
                 scr_val = None
+            if scr_val is not None and math.isnan(scr_val):
+                scr_val = None   # a NaN score is "no score", never a number
             sig_val = str(sig).strip() if sig else None
+            if sig_val == WITHHELD_SIGNAL or (sig_val and scr_val is None):
+                return WITHHELD_SIGNAL, None
             if sig_val or scr_val is not None:
                 return sig_val, scr_val
 
     if composites and ticker in composites:
         bundle = composites[ticker] or {}
-        rec = bundle.get("rec") or {}
+        if not bundle:
+            return None, None
+        _basis = verdict_basis(bundle)
+        if _basis == "withheld":
+            return WITHHELD_SIGNAL, None
+        if _basis == "etf":
+            rec = bundle.get("etf_rec")
+            if not isinstance(rec, dict):
+                rec = {}   # verdict_basis "etf" implies a finite etf_total; a missing rec is a bare score
+            scr_val = bundle.get("etf_total")
+        else:
+            rec = bundle.get("rec") or {}
+            scr_val = bundle.get("total")
         sig_val = str(rec.get("label", "")).strip() or None
-        scr_val = bundle.get("total")
         try:
             scr_val = float(scr_val) if scr_val is not None else None
         except (TypeError, ValueError):
