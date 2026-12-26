@@ -1,6 +1,6 @@
 """The one assembly of the app's per-ticker buy / add call (batch 1b C3).
 
-🏠 Research a Stock uses it, and the 🔍 Market Scanner uses it since C3c; 🔔 Catalyst Watch (C3d)
+🏠 Research a Stock and the 🔍 Market Scanner (since C3c) use it; 🔔 Catalyst Watch (C3d)
 will, so the three never state different calls for one ticker. A surface that builds its own
 book dict drops the group cap (`group_read`), so `compose` refuses one.
 
@@ -174,7 +174,7 @@ def _days_out(d) -> str:
     return f"{d} day{'s' if d != 1 else ''}"
 
 
-def earnings_line(bundle, today, *, decision=None) -> "dict | None":
+def earnings_line(bundle, today, *, decision=None, held=None) -> "dict | None":
     """``{"text", "tone"}`` (tone "amber" for a hold, else "grey") for the earnings line under
     a relayed row, else None. The words and the hold edge come from
     ``entry_eligibility.check_earnings`` itself (this module hardcodes no day count): a name
@@ -187,8 +187,15 @@ def earnings_line(bundle, today, *, decision=None) -> "dict | None":
     None for: a non-dict / empty ``bundle``; an ETF; a stamped ``not_applicable`` read; and,
     when ``decision`` (``decide``'s dict) is given, a name whose call the earnings line must not
     second-guess: a crashed decision, a held name, anything that is not a not-held Buy / Strong
-    Buy, and a decision whose binding hold IS the earnings hold (the call already states it).
-    ``today`` an ET date. Never raises (None)."""
+    Buy, a decision that is "holdings couldn't be checked" (``holdings_unknown``) or "unpriced"
+    (an earnings line would be a second voice under that "No decision"), and a decision whose
+    binding hold IS the earnings hold (the call already states it). ``held`` is the caller's
+    own held flag for the row (app.py ``_relay_buy_views``'s ``"held"``): ``True`` returns None
+    even with no ``decision`` (a stale or not-analysed row of a name you hold has no Buy
+    decision, so no earnings line). With ``decision=None`` and a bundle that carries a ``rec`` /
+    ``etf_rec`` (a stale or not-analysed row of 🏠 Home's analysis), only a Buy / Strong Buy
+    gets a line; a Hold / Sell / withheld bundle returns None. A bundle with neither (the
+    Scanner's evidence-only bundle) keeps the line. ``today`` an ET date. Never raises (None)."""
     try:
         if not isinstance(bundle, dict) or not bundle:
             return None
@@ -197,8 +204,12 @@ def earnings_line(bundle, today, *, decision=None) -> "dict | None":
         res = earnings_date.raw_resolved(bundle)
         if isinstance(res, dict) and res.get("state") == earnings_date.STATE_NOT_APPLICABLE:
             return None
+        if held is True:
+            return None
         if isinstance(decision, dict):
             if decision.get("decide_crashed") is True or decision.get("held") is not False:
+                return None
+            if decision.get("holdings_unknown") is True or decision.get("unpriced") is True:
                 return None
             if not entry_eligibility.analysis_needs_check(
                     decision.get("basis"), decision.get("label"), False):
@@ -206,6 +217,13 @@ def earnings_line(bundle, today, *, decision=None) -> "dict | None":
             hold = decision.get("hold")
             if isinstance(hold, dict) and hold.get("check") in (
                     "earnings", buy_check_state.CHECK_EARNINGS_UNKNOWN):
+                return None
+        elif (isinstance(bundle.get("rec"), dict) or isinstance(bundle.get("etf_rec"), dict)):
+            # No decision (a stale or not-analysed row) but Home's analysis carries a verdict:
+            # only a not-held Buy / Strong Buy gets a line; a stale Hold / Sell bundle under
+            # "No decision" would otherwise read "No earnings hold: ..." (an unread verdict).
+            # A bundle with no verdict at all (the Scanner's evidence-only bundle) keeps its line.
+            if not entry_eligibility.analysis_needs_check(*buy_decision.basis_label(bundle), False):
                 return None
         raw = bundle.get("earnings")
         d = entry_eligibility._days_until(raw, today) if raw else None

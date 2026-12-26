@@ -666,6 +666,12 @@ SURFACE_KEYS: dict[str, tuple] = {
     # error, found in review 2026-08-28.
     "acct":  (),
     "cw":    ("_grow_composites",),
+    # Batch 1b C3c: 🔍 Market Scanner's "Today's call" on every row is the buy call 🏠 Research
+    # states, relayed from 🏠 Home's caches: the bundles (`_grow_composites`), the Act Today
+    # sells (`_reduce_calls`), the budget, the book memo and the group read, plus the risk
+    # cache the add gate reads. `_wl_budget_plan_cache` stays out, as for "an" (A6 C11 N2).
+    "sc":    ("_grow_composites", "_port_risk_cache", "_reduce_calls",
+              "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache"),
     "ec":    (),
     "me":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
               "_reduce_calls"),

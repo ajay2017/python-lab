@@ -259,6 +259,9 @@ _DISCLAIMER_PHRASES = (
     # HealthOtherDimensionCopy (2026-12-25): "review the exit advisor for trim candidates" sent the
     # owner to a screen instead of stating the app's call. State the decision instead.
     "the exit advisor for",
+    # Batch 1b C3c (2026-12-26): the 🔍 Market Scanner's Top Picks hedges ("Proceed carefully",
+    # "consider sizing down"); the app's call stands in their place.
+    "proceed carefully", "consider sizing down",
 )
 _DISCLAIMER_WINDOW = 50   # characters of the literal kept on each side of a match, for the key
 

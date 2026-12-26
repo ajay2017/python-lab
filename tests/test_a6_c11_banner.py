@@ -41,7 +41,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 _APP = _ROOT / "app.py"
 ET = ZoneInfo("America/New_York")
 
-DECISION = ("judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph")   # ph: HealthOtherDimensionCopy
+DECISION = ("judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph", "sc")   # ph: HealthOtherDimensionCopy; sc: 1b C3c
 FIGURE = ("pi", "macro", "tr", "acct", "ec")
 _SURFACES_ALL = [s for s in cf.SURFACE_KEYS if s != "dock"] + ["", "brand_new_page"]
 _UNKNOWN = ("", "brand_new_page")

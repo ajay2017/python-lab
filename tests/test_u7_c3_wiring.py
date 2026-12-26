@@ -188,7 +188,8 @@ def test_buy_preview_gets_the_helper_budget_inputs():
 def test_all_six_decision_sites_call_the_helper():
     calls = _calls(_TREE, "_effective_net_capital")
     # six decision sites + the Account page's readout + the 1b release handler's republish
-    assert len(calls) == 8
+    # + the 🔍 Market Scanner's many-row relay (batch 1b C3c-3, `_relay_buy_views`)
+    assert len(calls) == 9
     targets = sorted(str(_assign_target_of(c)) for c in calls)
     assert targets == sorted([
         "_rb_nc",           # _refresh_portfolio_cache_after_trade budget republish
@@ -199,6 +200,7 @@ def test_all_six_decision_sites_call_the_helper():
         "_pb_nc",           # Trade Journal buy preview
         "_f255_nc",         # Trade Journal add-concentration net-capital leg
         "_bf_nc",           # Account readout (C5-2c keeps the dict: ["frame"] + budget_inputs)
+        "_rbv_nc",          # Market Scanner relay, once per page (batch 1b C3c-3)
     ])
     # the after-trade refresh lives inside its function and passes the fresh holdings
     refresh = _top_def("_refresh_portfolio_cache_after_trade")

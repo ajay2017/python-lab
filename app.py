@@ -218,6 +218,7 @@ from stock_analyzer.constants import (
     DB_RELOAD_RETRY_SEC,
     ROSTER_STALE_MAX_SESSIONS,   # A7 C2e: the System Trust liveness-sweep caption names the stale-session bar
     POSITION_SETTLING_DAYS,
+    RELAY_BUNDLE_MAX_AGE_SEC,   # batch 1b C3c: the Scanner's how-to-read line names the age limit in minutes
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
     PORTFOLIO_DRAWDOWN_ACTION_MAX,
@@ -599,7 +600,7 @@ from stock_analyzer.trade_review import (
     position_size_discipline, sector_mix, tile_tone as _tr_tile_tone,
     spy_period_for,
 )
-from stock_analyzer.signal_reconciliation import reconcile_signals, lookup_composite, classify_signal_change, classify_composite_direction, effective_verdict_bucket
+from stock_analyzer.signal_reconciliation import classify_signal_change, classify_composite_direction, effective_verdict_bucket
 from stock_analyzer.comparison import build_comparison
 from stock_analyzer.premarket import build_premarket_brief, is_premarket
 from stock_analyzer.premarket_stance import (
@@ -7698,6 +7699,70 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
         budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
         today=_today_et(), now_et=_now_et(), epoch=_coord_epoch())
     return {**_rb_out, "book": _rb_bk, "run": _rb_rcx}
+
+
+def _relay_buy_views(tickers, *, surface, portfolio_value) -> dict:
+    """Batch 1b C3c: the app's buy / add call for MANY tickers on one page run (🔍 Market Scanner;
+    C3d 🔔 Catalyst Watch), each through `_relay_buy_view`, so every row states the call 🏠 Research
+    states for that ticker. Bundles come only from 🏠 Home's caches (`buy_call_relay.bundle_for`
+    over `_last_held_data`, then `_grow_composites`): none -> "No decision — not analysed"; older
+    than RELAY_BUNDLE_MAX_AGE_SEC -> `buy_call_relay.age_row` (owner OQ1 = A); nothing is fetched
+    for either. The book (`_buy_book_inputs()`), ONE run context over every relayed bundle and the
+    sizing capital are read once and passed to every row. A row that raises reads `crash_row()`
+    (logged). Returns {TICKER: {"row", "bundle" (Home's, any age, or None), "decision" (None
+    unless relayed), "held" (True when Home's held data, Home's held-ticker list or the book
+    names the ticker; this is the one place that knows the held set, so a caller never
+    re-derives it)}}."""
+    _rbv_held = _get_or_offline(st.session_state, "_last_held_data")
+    _rbv_grow = _get_or_offline(st.session_state, "_grow_composites")
+    _rbv_lht = _get_or_offline(st.session_state, "_last_held_tickers")
+    _rbv_now = _now_et()
+    _rbv_hset = set()
+    if isinstance(_rbv_held, dict):
+        _rbv_hset |= {str(_x).strip().upper() for _x in _rbv_held}
+    if isinstance(_rbv_lht, (list, tuple, set, frozenset)):
+        _rbv_hset |= {str(_x).strip().upper() for _x in _rbv_lht}
+    _rbv_out, _rbv_relay = {}, {}
+    for _rbv_t in tickers:
+        _rbv_k = str(_rbv_t or "").strip().upper()
+        if not _rbv_k or _rbv_k in _rbv_out:
+            continue
+        _rbv_b = buy_call_relay.bundle_for(_rbv_k, _rbv_held, _rbv_grow)
+        if _rbv_b is None:
+            _rbv_out[_rbv_k] = {"row": buy_call_relay.row_call(None), "bundle": None,
+                                "decision": None, "held": _rbv_k in _rbv_hset}
+            continue
+        _rbv_age = buy_call_relay.age_row(_rbv_k, _rbv_b, _rbv_now)
+        _rbv_out[_rbv_k] = {"row": _rbv_age if _rbv_age is not None else buy_call_relay.crash_row(),
+                            "bundle": _rbv_b, "decision": None, "held": _rbv_k in _rbv_hset}
+        if _rbv_age is None:
+            _rbv_relay[_rbv_k] = _rbv_b
+    if not _rbv_relay:
+        return _rbv_out
+    import logging as _rbv_log
+    try:
+        _rbv_book = _buy_book_inputs()
+        _rbv_run = _buy_check_run_ctx(
+            buy_decision.needs_run_ctx(_rbv_relay, _rbv_book["held_set"]), _rbv_book["pdf"])
+        _rbv_nc = _effective_net_capital(portfolio_value)
+    except Exception:
+        _rbv_log.getLogger(__name__).warning("%s relay inputs failed", surface, exc_info=True)
+        return _rbv_out          # relayed rows already hold crash_row()
+    for _rbv_k in _rbv_out:
+        if _rbv_k in _rbv_book["held_set"]:
+            _rbv_out[_rbv_k]["held"] = True
+    for _rbv_k, _rbv_b in _rbv_relay.items():
+        try:
+            _rbv_rl = _relay_buy_view(
+                _rbv_k, _rbv_b, view_pdf=_rbv_book["pdf"], portfolio_value=portfolio_value,
+                net_capital=_rbv_nc["net"], ncap=_rbv_nc, surface=surface,
+                book=_rbv_book, run=_rbv_run)
+            _rbv_out[_rbv_k]["row"] = buy_call_relay.row_call(_rbv_rl["view"])
+            _rbv_out[_rbv_k]["decision"] = _rbv_rl["decision"]
+        except Exception:
+            _rbv_log.getLogger(__name__).warning(
+                "%s relay failed for %s", surface, _rbv_k, exc_info=True)
+    return _rbv_out
 
 
 def _brief_card_earnings_lines(ticker, earnings_trim, brief, on_card) -> list:
@@ -30360,17 +30425,17 @@ elif page == "🔍 Market Scanner":
     _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
 
     st.title("🔍 Market Scanner")
-    st.caption("Scans 88 stocks across 14 sectors to surface trending opportunities.")
+    _render_portfolio_stale_banner(key_suffix="sc")
+    st.caption("Ranks the stocks you scan by momentum and states the app's call on each.")
     _ms_universe = _resolve_ref_universe("sector_universe", "Grow Today scan universe")
     st.info(
-        "**How to read this:** The scanner uses a **Momentum Score** (RSI + Trend + 1M/3M price momentum). "
-        "It is a fast filter, not a buy signal. A high momentum score means the stock is moving — "
-        "**not** that fundamentals or sentiment support the move.  \n"
-        "For any ticker that catches your eye, run a full analysis on the **Analysis** page, "
-        f"which adds Business Quality ({int(COMPOSITE_WEIGHTS['business_quality']*100)}%), "
-        f"Valuation ({int(COMPOSITE_WEIGHTS['valuation']*100)}%), and "
-        f"Sentiment ({int(COMPOSITE_WEIGHTS['sentiment']*100)}%) data to form a composite score. "
-        "A stock can score 85 on momentum and 52 composite — both numbers are correct; they answer different questions.",
+        "**How to read this:** the **Momentum Score** (RSI + trend + 1- and 3-month price "
+        "momentum) ranks how strongly each stock is moving; its band (Strong momentum · "
+        "Momentum · Neutral · Weak · Very weak) names how strong the move is.  \n"
+        "**Today's call** is the app's decision on each name: the same buy check 📈 Analysis "
+        "and 🏠 Research a Stock run, on 🏠 Home's analysis of the name. A name 🏠 Home "
+        f"hasn't analysed in the last {RELAY_BUNDLE_MAX_AGE_SEC // 60} minutes reads "
+        "\"No decision\": ▶ Analyze it for today's call.",
         icon="ℹ️",
     )
 
@@ -30436,83 +30501,64 @@ elif page == "🔍 Market Scanner":
         _ev_cache_key = f"_scanner_ev_{_today_et().isoformat()}_{','.join(_top10['Ticker'].tolist())}"
         _ev_bundle_map = st.session_state.get(_ev_cache_key, {})
 
-        # Top 5 picks callout
+        # Batch 1b C3c (owner Q6 = A, Q8, OQ1 = A, OQ3 = A): every row states the app's call,
+        # relayed (`_relay_buy_views`), the call 🏠 Research states; no reconcile badge, no
+        # per-row fetch.
+        with st.spinner("Checking today's call on each name…"):
+            _scx_calls = _relay_buy_views(
+                filtered["Ticker"].tolist(), surface="scanner", portfolio_value=portfolio_value)
+        _scx_na = {"row": buy_call_relay.row_call(None), "bundle": None, "decision": None,
+                   "held": False}
+        _scx_tone_hex = {"green": "#22c55e", "amber": "#f59e0b", "grey": "#9ca3af",
+                         "red": "#ef4444"}
+
+        # Top 5 by momentum
         top5 = filtered.head(5)
-        # Composite cache populated by the Daily Briefing pre-fetch loop — if
-        # available, lets each top pick render an explicit reconciliation badge
-        # (e.g. "❌ Skip — Composite Sell contradicts Momentum 90") without
-        # making the user click into Analysis first. Scanner picks are by
-        # definition non-held, so we don't need port_df — composites cache is
-        # the only source we consult here.
-        _sc_composites = st.session_state.get("_grow_composites", {}) or {}
         if not top5.empty:
-            st.subheader("🏆 Top Picks")
+            st.subheader("🏆 Top 5 by momentum")
             cols = st.columns(min(5, len(top5)))
             for i, (_, row) in enumerate(top5.iterrows()):
                 with cols[i]:
                     score_color = "#00C851" if row["Score"] >= 70 else "#ffbb33"
-                    # Earnings badge — shown when Signal Evidence has been loaded
-                    _t5_earn_badge = ""
-                    _t5_bndl = _ev_bundle_map.get(row["Ticker"], {})
-                    _t5_ed_val = None
-                    if _t5_bndl.get("earnings"):
-                        try:
-                            _t5_ed_val = (date.fromisoformat(_t5_bndl["earnings"][:10]) - _today_et()).days
-                            if 0 <= _t5_ed_val <= 7:
-                                _t5_earn_badge = (
-                                    f"<br><small style='color:#ef4444;font-weight:700'>"
-                                    f"⚠ Earnings in {_t5_ed_val}d</small>"
-                                )
-                            elif 0 <= _t5_ed_val <= 14:
-                                _t5_earn_badge = (
-                                    f"<br><small style='color:#f59e0b'>"
-                                    f"📅 Earnings in {_t5_ed_val}d</small>"
-                                )
-                        except Exception:
-                            pass
-
-                    # Reconciliation badge — pulls composite from Daily Briefing's
-                    # pre-fetch cache; renders the verdict label inline so the
-                    # Top Picks view never disagrees with Analysis on the same name.
-                    _sc_sig, _sc_scr = lookup_composite(row["Ticker"], None, _sc_composites)
-                    # Buy-check C3c: once Signal Evidence is loaded, a name whose next earnings
-                    # date couldn't be confirmed reads "Verify" (None = evidence not loaded,
-                    # nothing to say).
-                    _t5_known = (
-                        buy_check_state.earnings_unknown_hold(_t5_bndl, _t5_ed_val) is None
-                        if _ev_bundle_map else None)
-                    _sc_recon = reconcile_signals(
-                        ticker=row["Ticker"],
-                        momentum_score=float(row["Score"]),
-                        momentum_signal=str(row.get("Signal", "")),
-                        composite_score=_sc_scr,
-                        composite_signal=_sc_sig,
-                        earnings_days=_t5_ed_val,
-                        earnings_known=_t5_known,
-                    )
-                    _sc_badge = (
-                        f"<br><small style='color:{_sc_recon['color']};font-weight:700'>"
-                        f"{_sc_recon['label']}</small>"
-                    )
+                    _scx_t = str(row["Ticker"]).strip().upper()
+                    _scx_c = _scx_calls.get(_scx_t, _scx_na)
+                    _scx_row = _scx_c["row"]
+                    _scx_rb = _scx_c["bundle"]
+                    _scx_esrc = _scx_rb if isinstance(_scx_rb, dict) else _ev_bundle_map.get(_scx_t)
+                    _scx_el = buy_call_relay.earnings_line(
+                        _scx_esrc, _today_et(), decision=_scx_c["decision"],
+                        held=_scx_c["held"])
 
                     st.markdown(
                         f"<div style='padding:10px;border-radius:8px;"
-                        f"border:1px solid {score_color};text-align:center'>"
-                        f"<b style='font-size:1.1em'>{row['Ticker']}</b><br>"
+                        f"border:1px solid {_safe_html(score_color)};text-align:center'>"
+                        f"<b style='font-size:1.1em'>{_safe_html(row['Ticker'])}</b><br>"
                         f"<small style='color:#9ca3af'>Momentum Score</small><br>"
-                        f"<span style='color:{score_color};font-size:1.4em;font-weight:bold'>"
-                        f"{row['Score']}</span>/100<br>"
-                        f"<small>{row['Sector']}</small><br>"
-                        f"<small>{row['Signal']}</small><br>"
-                        f"<small>1M: {row['1M Momentum']:+.1f}%</small>"
-                        f"{_t5_earn_badge}"
-                        f"{_sc_badge}"
+                        f"<span style='color:{_safe_html(score_color)};font-size:1.4em;"
+                        f"font-weight:bold'>"
+                        f"{_safe_html(row['Score'])}</span>/100<br>"
+                        f"<small>{_safe_html(row['Sector'])}</small><br>"
+                        f"<small>{_safe_html(row['Signal'])}</small><br>"
+                        f"<small>1M: {_safe_html(format(row['1M Momentum'], '+.1f'))}%</small>"
+                        f"<br><small style='color:"
+                        f"{_safe_html(_scx_tone_hex.get(_scx_row['tone'], '#9ca3af'))};"
+                        f"font-weight:700'>{_safe_text(_scx_row['cell'])}</small>"
+                        f"<br><small style='color:#d1d5db'>{_safe_text(_scx_row['why'])}</small>"
                         f"</div>",
                         unsafe_allow_html=True,
                     )
+                    # The earnings line (`buy_call_relay.earnings_line`) sits under the card,
+                    # its own markdown so every interpolation stays a direct escaper call.
+                    if _scx_el is not None:
+                        st.markdown(
+                            f"<div style='text-align:center'><small style='color:"
+                            f"{_safe_html(_scx_tone_hex.get(_scx_el['tone'], '#9ca3af'))}'>"
+                            f"{_safe_text(_scx_el['text'])}</small></div>",
+                            unsafe_allow_html=True,
+                        )
                     try:
-                        _sc_cap_txt = pillar_ceiling.trend_cap_note(
-                            _sc_composites.get(row["Ticker"]))
+                        _sc_cap_txt = (pillar_ceiling.trend_cap_note(_scx_rb)
+                                       if _scx_c["decision"] is not None else None)
                         if _sc_cap_txt:
                             st.caption(_sc_cap_txt)
                     except Exception:
@@ -30525,26 +30571,6 @@ elif page == "🔍 Market Scanner":
                         st.session_state["_pending_page"]    = "📈 Analysis"
                         st.session_state["_analysis_ticker"] = row["Ticker"]
                         st.rerun()
-
-            # Imminent earnings warning — only visible once Signal Evidence is loaded
-            if _ev_bundle_map:
-                _imm = []
-                for _, _r5 in top5.iterrows():
-                    _t5b = _ev_bundle_map.get(_r5["Ticker"], {})
-                    if _t5b.get("earnings"):
-                        try:
-                            _d5 = (date.fromisoformat(_t5b["earnings"][:10]) - _today_et()).days
-                            if 0 <= _d5 <= 7:
-                                _imm.append(f"**{_r5['Ticker']}** (in {_d5}d)")
-                        except Exception:
-                            pass
-                if _imm:
-                    st.warning(
-                        f"⚠ **Earnings risk in top picks:** {', '.join(_imm)}. "
-                        "High momentum may be priced in ahead of the report. "
-                        "Avoid initiating a new position within 3–5 days of earnings — "
-                        "wait for post-report price confirmation instead."
-                    )
 
         # ── Signal Evidence — on-demand for top 10 ──────────────────────────
         # _top10 and _ev_cache_key already computed above
@@ -30559,11 +30585,11 @@ elif page == "🔍 Market Scanner":
         with _ev_hint_col:
             st.caption(
                 "Fetches analyst consensus, price targets, revisions, earnings date "
-                "and news sentiment for the top 10 picks. Runs once, cached until next scan."
+                "and news sentiment for the top 10 by momentum. Runs once, cached until next scan."
             )
 
         if _load_ev:
-            with st.spinner("Loading evidence for top 10 picks…"):
+            with st.spinner("Loading evidence for the top 10 by momentum…"):
                 _ev_bundle_map = _parallel_fetch_bundles(_top10["Ticker"].tolist(), period="1mo")
                 # Buy-check C3c: these are raw Yahoo bundles; resolve each one's earnings
                 # date the way load_bundle does (Yahoo + the FMP calendar), so a past date
@@ -30577,8 +30603,6 @@ elif page == "🔍 Market Scanner":
 
             from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer as _EV_VADER
             _ev_va = _EV_VADER()
-
-            _ev_composites = st.session_state.get("_grow_composites", {})
 
             _ev_rows: list[dict] = []
             for _, _ev_srow in _top10.iterrows():
@@ -30601,8 +30625,16 @@ elif page == "🔍 Market Scanner":
                 _ev_m1m_pts   = _scanner_mom_1m_points(_ev_m1m)
                 _ev_m3m_pts   = _scanner_mom_3m_points(_ev_m3m)
 
-                # Composite score from pre-fetched data (may be None)
-                _ev_comp_data  = _ev_composites.get(_ev_t, {})
+                # 🏠 Home's analysis of the name (the bundle the call above read, any age), else
+                # none: the composite below is Home's, never a second fetch (batch 1b C3c).
+                _bndl     = _ev_bundle_map.get(_ev_t, {})
+                _ev_tk   = str(_ev_t).strip().upper()
+                _ev_call = _scx_calls.get(_ev_tk, _scx_na)
+                _ev_cb   = _ev_call["bundle"]
+                # One earnings source per row (batch 1b C3c): 🏠 Home's bundle when it has one
+                # (the one the call read), else this evidence bundle.
+                _ev_esrc = _ev_cb if isinstance(_ev_cb, dict) else _bndl
+                _ev_comp_data  = _ev_cb if isinstance(_ev_cb, dict) else {}
                 _ev_comp_score = float(_ev_comp_data.get("total") or 0) if _ev_comp_data else None
                 _ev_comp_label = str((_ev_comp_data.get("rec") or {}).get("label", "")) if _ev_comp_data else ""
                 _ev_tech_score = float(_ev_comp_data.get("t_score") or 0) if _ev_comp_data else None
@@ -30614,11 +30646,10 @@ elif page == "🔍 Market Scanner":
                 _ev_bq_ok  = bool(_ev_comp_data.get("bq_available", _ev_comp_data.get("fundamentals_available", True))) if _ev_comp_data else True
                 _ev_val_ok = bool(_ev_comp_data.get("val_available", True)) if _ev_comp_data else True
                 _ev_t_ok   = bool(_ev_comp_data.get("t_available", True)) if _ev_comp_data else True
-                _bndl     = _ev_bundle_map.get(_ev_t, {})
                 _ev_info  = _bndl.get("info", {})
                 _ev_revs  = _bndl.get("revisions", {})
                 _ev_news  = _bndl.get("news", [])
-                _ev_earn  = _bndl.get("earnings")
+                _ev_earn  = _ev_esrc.get("earnings")
 
                 # Analyst consensus
                 _rec_mean   = _ev_info.get("recommendationMean")
@@ -30668,10 +30699,10 @@ elif page == "🔍 Market Scanner":
                     _verdict, _v_color = "⚪ No Coverage", "#888"
                 elif (_rec_mean is not None and _rec_mean <= 2.5
                       and (_ev_net is None or _ev_net >= 0)):
-                    _verdict, _v_color = "✅ Confirmed", "#00C851"
+                    _verdict, _v_color = "✅ Agree", "#00C851"
                 elif (_rec_mean is not None and _rec_mean > 3.5
                       or (_ev_net is not None and _ev_net <= -2)):
-                    _verdict, _v_color = "❌ Diverging", "#ff4444"
+                    _verdict, _v_color = "❌ Disagree", "#ff4444"
                 else:
                     _verdict, _v_color = "⚠️ Mixed", "#ffbb33"
 
@@ -30684,8 +30715,14 @@ elif page == "🔍 Market Scanner":
                     "ups":    _ev_ups,      "downs":      _ev_downs,   "maint": _ev_maint,
                     "net":    _ev_net,      "latest":     _ev_revs.get("latest", []),
                     "earnings": _ev_earn,   "earn_days":  _ev_earn_days,
-                    "earn_label": earnings_date.table_label(_bndl, _today_et()),
-                    "earn_note":  earnings_date.bundle_note(_bndl, _today_et()),
+                    "earn_label": earnings_date.table_label(_ev_esrc, _today_et()),
+                    "earn_note":  earnings_date.bundle_note(_ev_esrc, _today_et()),
+                    "call_cell":  _ev_call["row"]["cell"],
+                    "call_why":   _ev_call["row"]["why"],
+                    "call_decided": _ev_call["decision"] is not None,
+                    "earn_line":  buy_call_relay.earnings_line(
+                        _ev_esrc, _today_et(), decision=_ev_call["decision"],
+                        held=_ev_call["held"]),
                     "avg_sent": _avg_sent,  "n_news":     len(_ev_compounds),
                     "verdict":  _verdict,   "v_color":    _v_color,
                     "info":     _ev_info,
@@ -30707,23 +30744,24 @@ elif page == "🔍 Market Scanner":
             # ── Summary evidence table ────────────────────────────────────
             _ev_tbl = pd.DataFrame([{
                 "Ticker":    r["ticker"],
-                "Score":     r["score"],
-                "Analyst":   (f"{r['rec_label']} / {r['n_analysts']}"
+                "Today's call": r["call_cell"],
+                "Momentum Score": r["score"],
+                "Analyst consensus": (f"{r['rec_label']} / {r['n_analysts']}"
                               if r["n_analysts"] else r["rec_label"]),
                 "Upside":    r["upside"],
                 "Revisions": (f"↑{r['ups']} ↓{r['downs']} net {r['net']:+d}"
                               if r["net"] is not None else "—"),
-                "Earnings":  (f"In {r['earn_days']}d"
-                              if r["earn_days"] is not None and r["earn_days"] >= 0
+                "Earnings":  (r["earn_line"]["text"] if r["earn_line"] is not None
                               else r["earn_label"]),
-                "Verdict":   r["verdict"],
+                "Analysts vs momentum": r["verdict"],
             } for r in _ev_rows])
 
+            _ev_verdict_css = {"✅ Agree": "color:#00C851;font-weight:bold",
+                               "❌ Disagree": "color:#ff4444;font-weight:bold",
+                               "⚠️ Mixed": "color:#ffbb33;font-weight:bold"}
+
             def _ev_verdict_style(v):
-                if "Confirmed" in str(v): return "color:#00C851;font-weight:bold"
-                if "Diverging" in str(v): return "color:#ff4444;font-weight:bold"
-                if "Mixed"     in str(v): return "color:#ffbb33;font-weight:bold"
-                return "color:#888"
+                return _ev_verdict_css.get(v, "color:#888")
             def _ev_score_style(v):
                 if isinstance(v, (int, float)):
                     if v >= 70: return "color:#00C851;font-weight:bold"
@@ -30735,33 +30773,31 @@ elif page == "🔍 Market Scanner":
                     return ("color:#00C851" if v >= 10 else
                             "color:#ff4444" if v <= -5  else "")
                 return ""
+            # An earnings HOLD (amber line) is the one coloured cell; the hold edge is
+            # `entry_eligibility.check_earnings`'s, never a literal here (batch 1b C3c).
+            _ev_hold_texts = {r["earn_line"]["text"] for r in _ev_rows
+                              if r["earn_line"] is not None and r["earn_line"]["tone"] == "amber"}
             def _ev_earn_style(v):
-                if isinstance(v, str) and v.startswith("In "):
-                    try:
-                        days = int(v.split()[1].rstrip("d"))
-                        if days <= 7:  return "color:#ef4444;font-weight:bold"
-                        if days <= 14: return "color:#f59e0b;font-weight:bold"
-                    except Exception:
-                        pass
-                return ""
+                return "color:#f59e0b;font-weight:bold" if v in _ev_hold_texts else ""
 
             st.dataframe(
                 _ev_tbl.style
-                .map(_ev_verdict_style, subset=["Verdict"])
-                .map(_ev_score_style,   subset=["Score"])
+                .map(_ev_verdict_style, subset=["Analysts vs momentum"])
+                .map(_ev_score_style,   subset=["Momentum Score"])
                 .map(_ev_upside_style,  subset=["Upside"])
                 .map(_ev_earn_style,    subset=["Earnings"])
                 .format({
-                    "Score":  "{:.0f}",
+                    "Momentum Score":  "{:.0f}",
                     "Upside": lambda x: f"{x:+.1f}%" if isinstance(x, (int, float)) else "—",
                 })
                 .hide(axis="index"),
                 width='stretch',
             )
             st.caption(
-                "✅ Confirmed = momentum + analyst consensus + positive revisions all aligned  ·  "
-                "⚠️ Mixed = analyst cautious despite strong price action  ·  "
-                "❌ Diverging = analysts bearish — proceed carefully"
+                "Analysts vs momentum (third-party analyst data): ✅ Agree = consensus Buy or "
+                "better with no net downgrades in 90 days  ·  ⚠️ Mixed = in between  ·  "
+                "❌ Disagree = consensus below Hold, or 2 or more net downgrades in 90 days  ·  "
+                "⚪ No Coverage = no analyst data."
             )
             st.caption(
                 "Upside = % to the data provider's analyst mean target as reported, before the "
@@ -30774,8 +30810,8 @@ elif page == "🔍 Market Scanner":
             st.markdown("**Drill-down** — expand any ticker for the full evidence breakdown:")
             for _evr in _ev_rows:
                 _card_hdr = (
-                    f"{_evr['verdict']}  ·  {_evr['ticker']}  ·  "
-                    f"Score {_evr['score']}  ·  {_evr['rec_label']}"
+                    f"{_evr['call_cell']}  ·  {_evr['ticker']}  ·  "
+                    f"Momentum {_evr['score']}  ·  Analysts: {_evr['rec_label']}"
                 )
                 with st.expander(_card_hdr):
 
@@ -30791,6 +30827,11 @@ elif page == "🔍 Market Scanner":
                             st.session_state["_pending_page"]    = "📈 Analysis"
                             st.session_state["_analysis_ticker"] = _evr["ticker"]
                             st.rerun()
+
+                    # The call's own reason (the row's "Why"), right under the header: the
+                    # drill-down never states a composite that reads a different verdict than the
+                    # call above it (batch 1b C3c review).
+                    st.caption(_evr["call_why"].replace("$", "\\$").replace("**", "\\*\\*"))
 
                     # ── Score breakdown panel ──────────────────────────────
                     _comp_sc  = _evr.get("comp_score")
@@ -30813,22 +30854,24 @@ elif page == "🔍 Market Scanner":
                             _t_txt = f"{_t_sc:.0f}" if _evr.get("t_ok", True) else "not measured"
                             _comp_breakdown = (
                                 f"<span style='color:#6b7280;font-size:0.78em'>"
-                                f" (Technical {_t_txt}×25% + "
-                                f"Business Quality {_bq_txt}×35% + "
-                                f"Valuation {_val_txt}×30% + "
-                                f"Sentiment {_s_sc:.0f}×10%)</span>"
+                                f" (Technical {_t_txt}×{int(COMPOSITE_WEIGHTS['technical']*100)}% + "
+                                f"Business Quality {_bq_txt}×{int(COMPOSITE_WEIGHTS['business_quality']*100)}% + "
+                                f"Valuation {_val_txt}×{int(COMPOSITE_WEIGHTS['valuation']*100)}% + "
+                                f"Sentiment {_s_sc:.0f}×{int(COMPOSITE_WEIGHTS['sentiment']*100)}%)</span>"
                             )
                         _comp_line = (
                             f"<div style='margin-top:4px'>"
                             f"<span style='color:#9ca3af;font-size:0.82em'>Composite: </span>"
                             f"<span style='color:{_comp_clr};font-weight:700;font-size:0.9em'>"
-                            f"{_comp_sc:.1f}/100 — {_comp_lbl}</span>"
+                            f"{_comp_sc:.1f}/100"
+                            f"{(' — ' + _comp_lbl) if _evr['call_decided'] else ''}</span>"
                             f"{_comp_breakdown}</div>"
                         )
                     else:
                         _comp_line = (
                             "<div style='margin-top:4px;color:#6b7280;font-size:0.8em'>"
-                            "Composite: not yet fetched — click Load Signal Evidence to validate</div>"
+                            "Composite: 🏠 Home hasn't analysed this name — ▶ Analyze it for its "
+                            "composite and today's call</div>"
                         )
 
                     st.markdown(
@@ -30931,16 +30974,8 @@ elif page == "🔍 Market Scanner":
                         st.markdown("**📅 Earnings Catalyst**")
                         _ed = _evr["earn_days"]
                         if _evr["earnings"] and _ed is not None:
-                            if 0 <= _ed <= 14:
-                                st.markdown(
-                                    f"⚠️ **{_evr['earnings']}** — in **{_ed} days**",
-                                    help="Imminent earnings → expect elevated volatility",
-                                )
-                                st.caption("Imminent — consider sizing down before report.")
-                            elif 0 <= _ed <= 30:
+                            if _ed >= 0:
                                 st.markdown(f"📅 **{_evr['earnings']}** — in {_ed} days")
-                            elif _ed > 30:
-                                st.markdown(f"📅 {_evr['earnings']} — in {_ed} days")
                             else:
                                 st.caption(f"Next earnings date unconfirmed: the date on file ({_evr['earnings']}) has passed.")
                         elif _evr.get("earn_note") is not None:
@@ -30949,6 +30984,12 @@ elif page == "🔍 Market Scanner":
                                 _evr["earn_note"][1])
                         else:
                             st.caption("Earnings date not available")
+                        # The earnings decision for this name (a hold, or why there is none),
+                        # from `buy_call_relay.earnings_line`; the call above already states
+                        # a hold that binds it.
+                        if _evr["earn_line"] is not None:
+                            (st.warning if _evr["earn_line"]["tone"] == "amber" else st.caption)(
+                                _evr["earn_line"]["text"])
 
                         st.markdown("**💰 Key Fundamentals**")
                         _ei   = _evr["info"]
@@ -31010,8 +31051,6 @@ elif page == "🔍 Market Scanner":
                     text=[f"{s:.0f}" for s in sector_avg["Score"]],
                     textposition="outside",
                 ))
-                heat_fig.add_hline(y=COMPOSITE_BUY, line_dash="dash", line_color="white",
-                                   annotation_text=f"Buy threshold ({COMPOSITE_BUY})")
                 heat_fig.update_layout(
                     template="plotly_dark", height=260,
                     yaxis_title="Avg Score", yaxis_range=[0, 105],
@@ -31041,18 +31080,16 @@ elif page == "🔍 Market Scanner":
         scan_display = filtered.rename(
             columns={"Score": "Momentum Score", "Signal": "Momentum band"}).copy()
 
-        # Flag tickers already held in portfolio
-        held_tickers_set = {
-            str(r.get("Ticker", "")).strip().upper()
-            for _, r in st.session_state.holdings_df.iterrows()
-        }
-        overlap = [t for t in filtered["Ticker"] if t in held_tickers_set]
-        if overlap:
-            st.warning(
-                f"**{', '.join(overlap)}** appear in both your portfolio and these scan results.  \n"
-                "Their momentum score here may differ from the composite score in your portfolio — "
-                "check the full analysis before adding more exposure."
-            )
+        # Batch 1b C3c (owner Q6 = A): the app's call and its reason beside every row (🏠 Home's
+        # analysis of the name, relayed once above); no "held overlap" warning, a held name's
+        # row states its own add / sell call.
+        _scx_ins = scan_display.columns.get_loc("Ticker") + 1
+        scan_display.insert(_scx_ins, "Today's call", [
+            _scx_calls.get(str(_t).strip().upper(), _scx_na)["row"]["cell"]
+            for _t in scan_display["Ticker"]])
+        scan_display.insert(_scx_ins + 1, "Why", [
+            _scx_calls.get(str(_t).strip().upper(), _scx_na)["row"]["why"]
+            for _t in scan_display["Ticker"]])
 
         styled = (
             scan_display.style
@@ -52053,7 +52090,7 @@ About 10 minutes, once a week:
         with st.expander("🟢 The first buying day after a hold lifts", expanded=False):
             st.markdown(
                 """
-Check leverage before and after. If the email and Home disagree on an add or a size, follow Home. A Scanner "Go" isn't a sized buy. 🔍 Research a Stock's "Buy today" is the app's buy call (only when 📈 Analysis's own budget plan gives at least one share); the share count is on ▶ Analyze.
+Check leverage before and after. If the email and Home disagree on an add or a size, follow Home. The 🔍 Market Scanner's Today's call is the same call 🏠 Research a Stock states; its share count is on ▶ Analyze. 🏠 Research a Stock's "Buy today" is the app's buy call (only when 📈 Analysis's own budget plan gives at least one share); the share count is on ▶ Analyze.
 """
             )
 
@@ -52117,7 +52154,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **Two places this happens — don't mix them up:**
 - **🏠 Home → "Refresh Signals"** runs the *full* sweep above — curated **+** watchlist **+** the ~200-name discovery movers — and feeds **Grow Today**.
-- **🔍 Market Scanner page** is a separate *manual* tool: it scans only the curated names you select **+ your watchlist** (~85), ranked by momentum. It does **not** include the discovery sweep. So a breakout in an *untracked* name appears on the **Home brief (Grow Today — as a pick, an "Also cleared" name, or a "Momentum lead")** — *not* on the Market Scanner page.
+- **🔍 Market Scanner page** is a separate *manual* tool: it scans only the curated names you select **+ your watchlist** (~85), ranked by momentum. It does **not** include the discovery sweep. So a breakout in an *untracked* name appears on the **Home brief (Grow Today — as a pick, an "Also cleared" name, or a "Momentum lead")** — *not* on the Market Scanner page. Each row states **Today's call**, the app's decision from 🏠 Home's analysis of the name; a name 🏠 Home hasn't analysed in the last {RELAY_MIN} minutes reads "No decision" (▶ Analyze it). The momentum band (Strong momentum · Momentum · Neutral · Weak · Very weak) describes the move only.
 
 **2. What gets *recommended* (the gates).** Of everything scanned, only names that clear **Composite ≥ 65** *and* pass the gates (sector cap, single-name ceiling, imminent-macro, portfolio beta, …) become **Grow Today → "New Positions to Initiate."** The funnel:
 
@@ -52176,7 +52213,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 **When a price download leaves something out (since 2026-12-19).** Yahoo sometimes returns a batch of prices with one fund missing. The 🏠 Home market-tone card's **Leading:** line then counts a sector as leading only when it is sure to be in the true top 3 (with one sector fund unread, only the top 2 read funds lead), and says which fund wasn't read: *"(Healthcare (XLV) not read, so another sector may also be leading)"*. The Grow Today +5 lift for leading sectors follows the same rule, so it can be withheld while a fund is unread but never given to the wrong sector. A missing Nasdaq row reads *"Nasdaq — not read"* instead of +0.00%; the economic regime keeps its label but says *"N of 7 inputs not read"*; the cross-asset notice names the signals it couldn't read, and if those could have tipped it into a stress warning it says *"… so this is not a calm read"*; and a factor whose fund wasn't read is named under the factor lean on 🧩 Intelligence. On a normal day all of these read exactly as before.
 
 **What it deliberately does *not* do:** it does **not** scan the entire market. A thin micro-cap up 300% on the day — the kind a broker's *"all stocks > 20% today"* filter shows — won't appear here by design: the app screens *liquid, quality* names and stays a medium-term advisor, not a squeeze-chaser. To check any specific ticker yourself, use **🔍 Research a Stock** on Home or the **📈 Analysis** page — type a company name ("microsoft") instead of a ticker and it resolves the most likely match, disclosing which symbol it picked (and any other close-scoring match, e.g. GOOGL vs GOOG) rather than silently substituting one.
-"""
+""".replace("{RELAY_MIN}", str(RELAY_BUNDLE_MAX_AGE_SEC // 60))
             )
 
         # keep the 3 / 3× below in sync with VALUATION_PT_MIN_ANALYSTS / VALUATION_PT_MAX_TARGET_RATIO
@@ -52192,7 +52229,7 @@ Every stock gets a **Composite score (0–100)** blending four factors:
 
 A composite of **65 or higher** clears the Buy threshold. Momentum alone is *not* enough — a hot breakout (high momentum) is **skipped** if the full composite says Hold/Sell ("composite contradicts momentum").
 
-**Why a strong chart can still read Hold.** Technical and Sentiment are only 35% of the composite between them, so a stock with weak Business Quality and Valuation can't reach 65 however hard it runs: even with Technical and Sentiment at 100, the most it can score is 35 + 0.35 × Business Quality + 0.30 × Valuation. When Technical is 65 or more but that ceiling is under 65, 📈 Analysis, 📋 Watchlist cards and the Market Scanner Top Picks say so: "Price trend strong (Technical …), but the app doesn't buy this by design: business quality … and valuation … cap the composite at …, under the Buy line (65)." Logging a BUY of a stock whose current composite is under 65 shows that reading on the 🧾 Trade Journal confirm, with the time it was read (and, for a back-dated trade, that it is today's rating). It is information only: nothing about the trade or what's saved changes.
+**Why a strong chart can still read Hold.** Technical and Sentiment are only 35% of the composite between them, so a stock with weak Business Quality and Valuation can't reach 65 however hard it runs: even with Technical and Sentiment at 100, the most it can score is 35 + 0.35 × Business Quality + 0.30 × Valuation. When Technical is 65 or more but that ceiling is under 65, 📈 Analysis, 📋 Watchlist cards and a Market Scanner Top 5 card with a call say so: "Price trend strong (Technical …), but the app doesn't buy this by design: business quality … and valuation … cap the composite at …, under the Buy line (65)." Logging a BUY of a stock whose current composite is under 65 shows that reading on the 🧾 Trade Journal confirm, with the time it was read (and, for a back-dated trade, that it is today's rating). It is information only: nothing about the trade or what's saved changes.
 
 **The bar for a *new* entry moves with the market tape.** Composite ≥ 65 is the Buy gate on every day new picks run; what moves with the market is the scanner **momentum** bar and how many picks you get:
 
@@ -52578,7 +52615,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **🧑‍⚖️ The Judge** — **BETA, audit authority only: it never gates a recommendation.** Collects each advisor's opinion on a ticker, weights them by their own past accuracy once they clear a minimum sample, and flags **coherence gaps** — a name under an active protective veto that no other risk surface is currently flagging. It reports; it never suppresses or changes a call.
 - **💰 Account** — your account-level view: cash/margin, total value, true concentration, growth & return, and the **📈 Capital Trend** chart — a timeline of equity vs contributed capital with a net-value diamond that explains the gap between position-level gains and account-level return (see the section above). An optional **⚡ Broker Sync** section at the bottom connects Robinhood via SnapTrade for automated cash sync, live position-drift awareness, and a reviewable trade-import queue (see the section above).
 - **📄 Reports** — every report in one place: **📈 Performance Review** (opens first: a point-in-time return-vs-SPY / recs-and-gates / trade-behavior / leverage-and-risk-drift snapshot for a picked period), the **🗓️ Weekly Debrief** (an AI narrative of the week), the **🧭 Monthly Decision Review (AI)** (is the engine picking well, and do you act on what it surfaces) and the **🧾 Tax Report** (realized short-term/long-term gains by tax year, wash-sale flags). Performance Review and Tax Report are owner-only and have CSV/Markdown export; the two AI reports are also open to a read-only viewer.
-- **🔍 Market Scanner** — scans the universe for momentum/breakout candidates.
+- **🔍 Market Scanner** — scans the universe for momentum/breakout candidates, ranked by momentum, with the app's call on each.
 - **📈 Analysis** — full scorecard + trade plan for any ticker (entry zone, stop, sizing, R:R). Directly under the verdict it states **one decision** for the ticker, the same call 🔍 Research a Stock shows: for a name you don't hold, the entry decision (Buy today / Not an entry today / Not a buy / No decision); for a held Hold or Buy, Grow Today's add call; for a held Sell or Strong Sell, Act Today's sell state (sold in today's Act Today call, the held stop breached now, or no sell today with the stop that is the exit). With several tickers it is a 🚪 line under each tab's verdict, and the 📋 Analysis Summary download carries it as **Decision**. The text under the score only describes the signals; the analyst-target upside is on 🏦 Analyst Coverage, not beside the verdict. Its 📒 journal buttons (and the 🥧 Position Drill-Down's) offer only the app's own call: a holding gets one **📒 Sell per Act Today** button, only when today's 🏠 Act Today sells it, pre-filled with Act Today's share count and logged as following that call; otherwise a line says "No sell today — Act Today doesn't sell T." (or that the sell check couldn't run). If your stop has broken since 🏠 Home last built and Act Today hasn't picked it up yet, there is no button: the ⛔ stop line is the call, and you log the sale from 📒 Trade Journal. An **📒 Add** shows only when 🏠 Grow Today is calling the add, Act Today isn't selling the name and the stop isn't breached; a name you don't hold with a Hold verdict has no buy button. On a name you already hold, Analysis never decides an add: it shows Grow Today's add call for today (add / paused with the reason / no add call / not available, which includes a 🏠 Home market read 30 minutes or more old or from an earlier session — use 🔄 Refresh Signals on 🏠 Home to rebuild it) and offers a size and 📒 Add only when Grow Today is calling the add. If your holdings couldn't be checked (or a holding couldn't be priced), no share count is shown. A Buy for a name you don't hold also shows no share count when the 📋 Watchlist's portfolio-fit check would hold it (its sector already at or above the 35% cap, the portfolio-beta check, a sector the app can't identify, or a holding in that sector it couldn't price); for a fund only the portfolio-beta check applies, as on 🏠 Grow Today. The verdict and the Gate checks still show, and a banner says why and when it clears. A Buy for a name you sold today shows no share count and says *held: you sold it today* (the app doesn't suggest buying a name back the same day), and if your trade journal couldn't be read it offers no share count on a Buy for a name you don't hold. The Earnings column shows the checked date: a date that has passed with no confirmed next one reads **Unconfirmed**, never as an upcoming report, and a warning says so under that ticker's earnings line.
 - **⚖️ Compare** — side-by-side comparison of multiple tickers.
 - **📋 Watchlist** — names you're tracking, with enter-now flags. Defaults to a **🎯 Actionable** filter (just the Enter Now / Near Entry names) rather than showing everything at once — other chips (Hold / Waiting / Remove / All), a ticker search box, and a sort dropdown are there to look further. Old, forgotten names that just became actionable get a "👁️ actionable again" callout. A name that says Enter Now but that you **sold today** shows a "Sold Today" warning instead of the entry card; it comes back the next day if the setup still qualifies. If your trade journal couldn't be read, the page can't tell which names you sold today, so it holds every new entry under an amber **Trade journal couldn't be read** box and re-checks each time you open the page; the morning email lists no name as Ready to Enter on such a run. A well-scored name whose R:R is below 2:1 shows as **Near Entry**, and its card says R:R is below the 2:1 minimum and, when its target is an analyst target, the price it would need to pull back to for R:R to reach 2:1: set a price alert there (an estimate, not a buy order; if price gets there the app re-checks everything before calling an entry). The entry zone on this page is built around the price the card shows, so the 2:1 R:R check is what stops you overpaying. A **Ready to Enter** card can carry a soft caption noting the sector was classified only from the data provider's own label (the ticker isn't on the curated sector map) — the sector-cap check still ran, just against a less exact bucket. A name whose next earnings date couldn't be confirmed (Yahoo's date has passed and no calendar shows the next one) is held back under **Earnings date unconfirmed**, the same hold Grow Today applies, until the date is confirmed.
@@ -52681,7 +52718,7 @@ The page has three tabs: **📋 Positions** (your positions' earnings + pre-earn
             )
             st.markdown(
                 f"""
-**Dates are checked, and an unconfirmed date is said out loud (since 2026-11-28).** Each held name's date is Yahoo Finance's, checked against the Financial Modeling Prep calendar; when the two disagree the earlier one is used and the card says so. Yahoo can keep showing a report date that has already passed. If that date is no more than {EARNINGS_PAST_DATE_HOLD_DAYS} days old and no calendar shows the next report, the name reads **Unconfirmed** (the KPI strip counts it, a warning names it, 🧾 Summary says "N unconfirmed", 🏠 Today's Brief notes it on that name's cards, and 🌙 Evening Debrief lists it) rather than looking like "no report soon". The same read holds a new buy or add of that name on Grow Today and 📋 Watchlist, and a Market Scanner pick shows 🔍 Verify once its Signal Evidence is loaded. The hold clears when the next date is confirmed, or once the date on file is more than {EARNINGS_PAST_DATE_HOLD_DAYS} days old (the app then treats it as a past report whose next date isn't announced yet, shown as **Reported (next not announced)**).
+**Dates are checked, and an unconfirmed date is said out loud (since 2026-11-28).** Each held name's date is Yahoo Finance's, checked against the Financial Modeling Prep calendar; when the two disagree the earlier one is used and the card says so. Yahoo can keep showing a report date that has already passed. If that date is no more than {EARNINGS_PAST_DATE_HOLD_DAYS} days old and no calendar shows the next report, the name reads **Unconfirmed** (the KPI strip counts it, a warning names it, 🧾 Summary says "N unconfirmed", 🏠 Today's Brief notes it on that name's cards, and 🌙 Evening Debrief lists it) rather than looking like "no report soon". The same read holds a new buy or add of that name on Grow Today and 📋 Watchlist, and a Market Scanner row holds the buy until the date is confirmed. The hold clears when the next date is confirmed, or once the date on file is more than {EARNINGS_PAST_DATE_HOLD_DAYS} days old (the app then treats it as a past report whose next date isn't announced yet, shown as **Reported (next not announced)**).
 """
             )
 
@@ -52761,7 +52798,7 @@ The app uses three primary color bands — in every **action** context the color
 | Page | 🔴 Red (act today) | 🟡 Amber (watch) | 🟢 Green (clear) |
 |---|---|---|---|
 | 🏠 Home — Act Today | EXIT · TRIM · Stop Breached | Watch | ✅ You're set for today |
-| 🔔 Signal badges | ❌ Skip — Signals Disagree | ⚠️ Caution · 🔍 Verify | ✅ Go — All Signals Agree |
+| 🔔 Signal badges (🏠 Grow Today cards) | ❌ Skip — Signals Disagree | ⚠️ Caution · 🔍 Verify | ✅ Go — All Signals Agree |
 | 📋 Watchlist | Remove | Wait for Entry · Wait for Catalyst · Hold Off — Earnings Soon | Ready to Enter · Near Entry |
 | 📅 Economic Calendar | PROTECT | Watch | OPPORTUNITY |
 | Risk Advisor cards | HIGH | MEDIUM | OK |

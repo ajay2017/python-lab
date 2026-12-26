@@ -564,7 +564,8 @@ class TestRegistryGapsC2:
         `_reduce_calls` (its caption is the disclosure; Opus review 2026-11-25),
         so it stays out for the same reason `_reduce_calls` does."""
         surfaces = {s for s, keys in cf.SURFACE_KEYS.items() if "_home_synth_cache" in keys}
-        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj"}
+        # "sc": 🔍 Market Scanner's relayed call (batch 1b C3c)
+        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj", "sc"}
 
     def test_the_judge_surface_reads_the_opinion_list(self):
         assert "_judgment_opinions_today" in cf.SURFACE_KEYS["judge"]

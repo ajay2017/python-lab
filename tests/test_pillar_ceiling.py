@@ -391,7 +391,7 @@ def test_app_wires_trend_cap_note_on_the_three_surfaces_and_every_call_is_guarde
     src, tree, parents = _app()
     calls = _calls(tree, "trend_cap_note")
     args = sorted(_arg_src(src, c) for c in calls)
-    assert args == ["_sc_composites.get(row[\"Ticker\"])", "_wl_data.get(_ticker)", "r"], args
+    assert args == ["_scx_rb", "_wl_data.get(_ticker)", "r"], args
     assert all(_inside_try(c, parents) for c in calls)
 
 

@@ -478,14 +478,18 @@ class TestAppWiring:
         assert 'st.info(f"📅 Last reported: {earn} (past)")' not in APP
 
     def test_scanner_badge_passes_earnings_known(self):
-        assert "earnings_known=_t5_known," in APP
-        assert "buy_check_state.earnings_unknown_hold(_t5_bndl, _t5_ed_val) is None" in APP
+        # Batch 1b C3c: the Scanner's reconcile badge (and its `earnings_known=` leg) is gone;
+        # the earnings decision is `buy_call_relay.earnings_line` (which reads check_earnings).
+        assert "earnings_known=_t5_known," not in APP
+        assert "buy_check_state.earnings_unknown_hold(_t5_bndl, _t5_ed_val) is None" not in APP
+        assert "buy_call_relay.earnings_line(" in APP
         assert "earnings_date.resolve_raw_bundles(" in APP
         assert "earnings_xcheck.calendar_index(_today_et())" in APP
 
     def test_scanner_evidence_routes_through_the_helpers(self):
-        assert '"earn_label": earnings_date.table_label(_bndl, _today_et())' in APP
-        assert '"earn_note":  earnings_date.bundle_note(_bndl, _today_et())' in APP
+        # Batch 1b C3c: one earnings source per row (`_ev_esrc`: Home's bundle, else this one)
+        assert '"earn_label": earnings_date.table_label(_ev_esrc, _today_et())' in APP
+        assert '"earn_note":  earnings_date.bundle_note(_ev_esrc, _today_et())' in APP
 
     def test_brief_cards_carry_the_note_helper(self):
         src = _func_src("_brief_card_earnings_lines")
