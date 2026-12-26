@@ -1,6 +1,6 @@
 # Batch 2: buys that never surface (the rest after `e53c4d10`)
 
-**Status:** 2026-12-25: **C2f BUILT** (`e829d21b`, A7 lane A; GrowHeldListResiduals closed; render-only, review skipped as planned). Next: C2e, then C2g. 2026-12-20 (late): **C2a–C2d BUILT** (`499f4900` C2a+C2b, `3e313d12` C2d, `53e3dced` C2c; each Opus SHIP, 0 blocking, after FIX-FIRST rounds: C2a+C2b the constants row; C2c twice, Grow all_ranked over unread universe names and all_ranked over nothing compared). Next: C2f, C2e, then C2g, all app.py, after batches 1e and the 1b first trio (Q9). Earlier: **DESIGNED.** Opus planner (`claude-opus-5-5`) gave PROCEED WITH CHANGES, read-only at `fb7be88f`. The lead spot-checked these claims, all at HEAD:
+**Status:** 2026-12-25: **C2e BUILT** (`fd032bd8`, F-386; Opus SHIP, 0 blocking + confirming round; lead call accepted in review: no Sankey on the trend-hold path; GrowNotRankedVsWatchlist logged and fixed in the same commit: the Grow line reads "no Grow Today pick from these today"). **C2f BUILT** (`e829d21b`, A7 lane A; GrowHeldListResiduals closed; render-only, review skipped as planned). Next: C2g. 2026-12-20 (late): **C2a–C2d BUILT** (`499f4900` C2a+C2b, `3e313d12` C2d, `53e3dced` C2c; each Opus SHIP, 0 blocking, after FIX-FIRST rounds: C2a+C2b the constants row; C2c twice, Grow all_ranked over unread universe names and all_ranked over nothing compared). Next: C2f, C2e, then C2g, all app.py, after batches 1e and the 1b first trio (Q9). Earlier: **DESIGNED.** Opus planner (`claude-opus-5-5`) gave PROCEED WITH CHANGES, read-only at `fb7be88f`. The lead spot-checked these claims, all at HEAD:
 - `finnhub_provider.quote_or_none` keeps `t` (providers/finnhub_provider.py:118-140), and `data.fetch_finnhub_quote_or_none` is at data.py:134.
 - `headless_alert_engine.py:1330` passes `movers=[]`.
 - `_render_grow_today`'s trend branch returns right after `_render_grow_pacing_disclosures`, before the reach line and the "⚠️ Breakout movers not checked" caption (app.py ~13687-13745 at HEAD).
@@ -12,7 +12,7 @@
 
 Register rows: ScanDropUnnamed (M · buy), MoversPartial (M · buy), GrowHeldListResiduals (M · buy), LivenessMissesDelisted sweep leg (L · failed-read), and ScanSectorsNoStaleRule (sibling, from the `e53c4d10` body). RosterRefreshDue Tier A shipped 2026-12-20. The producer side, C1 `e53c4d10`, shipped too: `scan_sectors` attrs `requested` / `unread`, and `scan_movers_checked` attrs `requested` / `read` / `unread` / `stale`.
 
-Golden rule: every new line states a call ("no momentum call on these", "no buy decision on these today"), never a bare disclaimer.
+Golden rule: every new line states a call ("no momentum call on these", "no buy decision on these today" (Grow wording since C2e: "no Grow Today pick from these today", GrowNotRankedVsWatchlist)), never a bare disclaimer.
 
 ## Where the planner differs from the brief
 
@@ -58,7 +58,7 @@ The non-app.py chunks C2a-C2d can build now: no file is shared with C4 or 1e. Bu
      - Tags: watchlist first, then held.
      - Grow leaves held names out (adds read held bundles).
      - The Scanner also names watchlist-only names absent from a cron frame: "not in this scan (the morning scan reads the sector list; 🔍 Scan Now adds your watchlist)".
-     - Returns `{state: all_ranked | some_not_ranked, not_ranked, line}`. The line says "no momentum call on these" (Scanner) or "no buy decision on these today" (Grow).
+     - Returns `{state: all_ranked | some_not_ranked, not_ranked, line}`. The line says "no momentum call on these" (Scanner) or "no buy decision on these today" (Grow wording since C2e: "no Grow Today pick from these today", GrowNotRankedVsWatchlist) (Grow).
    - `movers_view(movers_checked, coverage)`:
      - Partial: "Breakout movers: none (or N) of the X discovery names read cleared +{MOVER_MIN_DAY_GAIN_PCT}% {when}; Y weren't read (S behind today's bar, U not returned), no call on those; the next Brief refresh re-reads them (🔄 Refresh Signals at once)."
      - `False` keeps today's "not checked" text.
