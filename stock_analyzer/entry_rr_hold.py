@@ -8,7 +8,10 @@ a NOT-HELD Buy's decision after the portfolio-fit holds (`analysis_fit_hold.appl
 the correlated-group cap:
 
   in_lane(ticker, budget, allocs, today)  True / False / None: is the name 🏠 Grow Today's
-                                          own call today (its list, or today's emailed picks)
+                                          own call today (its list, or today's emailed Grow
+                                          picks; an emailed Watchlist name is not in it)
+  watchlist_emailed(ticker, allocs)       True / False / None: an unreleased emailed
+                                          Watchlist allocation for the name (C3b-1)
   lane_budget(budget, memo, today, epoch) Home's budget cache when its Grow Today list may be
                                           read as the lane today (the memo is today's and at
                                           the current epoch), else None (A6 C9a-2)
@@ -47,6 +50,12 @@ CHECK_RR_FAILED = "rr_failed"
 
 _BAR = f"{RR_ENTRY_MIN:g}:1"
 
+# Allocation `source` labels (db._BUDGET_ALLOC_SOURCES spells the full set; a label set, not a
+# threshold). An unreleased allocation puts a name in 🏠 Grow Today's lane only when it came from
+# Grow Today's own emails; an emailed Watchlist name ("scan:watchlist") never does (C3b-1, OQ2).
+GROW_ALLOC_SOURCES = frozenset({"scan:morning", "intraday"})
+WATCHLIST_ALLOC_SOURCE = "scan:watchlist"
+
 _WHY = {
     "missing_input": "a price, target or stop was missing",
     "stop_not_below_entry": "the stop isn't below today's price",
@@ -71,17 +80,31 @@ def _plain(text) -> str:
     return str(text if text is not None else "").replace("**", "").replace("$", "").strip()
 
 
+def _alloc_source(a) -> str:
+    """An allocation row's `source`, stripped; "" when missing or not a string."""
+    s = a.get("source") if isinstance(a, dict) else None
+    return s.strip() if isinstance(s, str) else ""
+
+
 def in_lane(ticker, budget, allocs, today) -> "bool | None":
     """Is `ticker` 🏠 Grow Today's own call today?
 
     True: it is in today's Grow Today list (`budget` is Home's budget cache describing
     `today` and carries `grow_tickers`, `budget_view.grow_list_known`) or it holds an
-    emailed allocation for today that the owner has not released (`allocs`: a dict keyed by
-    ticker, the shape `budget_room.released` reads; a released one is NOT in lane).
+    emailed allocation for today that the owner has not released AND that came from Grow
+    Today's own emails (`allocs`: a dict keyed by ticker, the shape `budget_room.released`
+    reads; the row's `source` is in `GROW_ALLOC_SOURCES`; a released one is NOT in lane).
     False: both sources were read for today and the ticker is in neither.
     None: a source couldn't be read for today (a cache from another ET day, None, offline,
-    malformed) and the other didn't place it in lane. The caller applies the leg on both
-    False and None. Never raises."""
+    malformed), or an unreleased row's source is missing, blank or unknown, and the Grow
+    list didn't place it in lane. The caller applies the leg on both False and None. Never
+    raises.
+
+    An emailed Watchlist name (`source` "scan:watchlist") is NOT in Grow Today's lane (owner
+    OQ2, 2026-12-25): the cron never runs the price-dispute check, the email's G-40 ran only
+    on the 09:45 price, and this leg was built for Grow Today's own emailed pick. Such a row
+    reads like no row at all, so the name meets G-40, the R:R leg and the price-dispute hold
+    on every surface. A row whose source can't be read fails closed (None)."""
     try:
         tk = str(ticker).strip().upper()
         grow_known = _budget_view.grow_list_known(budget, today)
@@ -90,17 +113,49 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
             if tk in grow:
                 return True
         allocs_known = isinstance(allocs, dict)
+        unknown_source = False
         if allocs_known:
             for k, a in allocs.items():
                 if str(k).strip().upper() != tk:
                     continue
                 if not isinstance(a, dict):
                     return None                     # an unreadable allocation row
-                if not a.get("released_at"):
+                if a.get("released_at"):
+                    continue
+                src = _alloc_source(a)
+                if src in GROW_ALLOC_SOURCES:
                     return True
+                if src != WATCHLIST_ALLOC_SOURCE:
+                    unknown_source = True           # missing / blank / unknown: fail closed
+        if unknown_source:
+            return None
         if grow_known and allocs_known:
             return False
         return None
+    except Exception:
+        return None
+
+
+def watchlist_emailed(ticker, allocs) -> "bool | None":
+    """Was `ticker` emailed as a 📋 Watchlist buy today and not released?
+
+    True: `allocs` (a dict keyed by ticker) has an unreleased row for the ticker whose
+    `source` is "scan:watchlist". False: `allocs` is a readable dict and has no such row
+    (no row, a released one, or another source). None: `allocs` isn't a dict, or the
+    ticker's row isn't one. Never raises."""
+    try:
+        if not isinstance(allocs, dict):
+            return None
+        tk = str(ticker).strip().upper()
+        found = False
+        for k, a in allocs.items():
+            if str(k).strip().upper() != tk:
+                continue
+            if not isinstance(a, dict):
+                return None
+            if not a.get("released_at") and _alloc_source(a) == WATCHLIST_ALLOC_SOURCE:
+                found = True
+        return found
     except Exception:
         return None
 

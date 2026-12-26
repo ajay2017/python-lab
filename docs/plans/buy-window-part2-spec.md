@@ -303,6 +303,11 @@ Missed risks:
     - **C3b-4** must pin `held = lane_held_set(holdings, buys_on_et_day(...))`. Otherwise a bought-today lane card dropped by postpass falls through to the budget-unknown sweep and shows the wrong reason.
     - **C3b-5** relabels two Grow rows when the budgeted lane sizes the name: the PACING row (`overflow_picks`, via `pacing_override`) and the `composite_unavailable` row (LANE_DECIDES). Otherwise Grow's "no decision" row contradicts the lane's buy.
     - The race guard holds only because the cron stamps the record's `at` and the heartbeat's `ran_at` from the same job-start `now_et` (cron_runner.py ~3406 / ~6157). A future cron edit that moves either to a mid-run clock would leave the lane not_yet all day.
+  - **C3b-1 review notes (Opus, 2026-12-25, SHIP):**
+    - **C3b-4 / C3b-5 must add a lane-member branch to `unverified_read.fundamentals_gap_text`** (or pass a lane-member flag in place of `watchlist_emailed`). Otherwise, once Home's lane sizes a Watchlist name that wasn't emailed, 📈 Analysis's withheld line says "🏠 Grow Today has no buy call on T today" while Home sizes T.
+    - **Accepted:** an owner who removes a name from the watchlist after the 09:45 email gets "stands as shown there" pointing at a card that's gone (low odds).
+    - **C3b-9:** the db.py loader docstring (~4179) still calls `source` display-only; since C3b-1 it decides the lane per ticker.
+    - **The EDT 10:45 run:** a stretched emailed Watchlist name now drops out of the re-sent email, which makes MorningEmailShrinkResend (due before 2027-03-14) matter more.
   - **Design files:** c:/tmp/c3b_handoff/planner.md and adversarial.md (session handoff; this note is the durable record).
 - The ETF test is vacuous for now (WatchlistEtfNoCall).
 - An EDT 10:45 allocation shrinks a Still Ready size (fix with MorningEmailShrinkResend before 2027-03-14).

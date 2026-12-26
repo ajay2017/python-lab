@@ -114,7 +114,19 @@ def test_stale_memo_with_unread_allocs_is_unknown():
 
 
 def test_unreleased_allocation_keeps_the_lane_on_a_stale_memo():
-    assert _lane(5, 6, {"AAA": {"shares": 3, "released_at": None}}) is True
+    # re-pinned (C3b-1, OQ2): only an allocation from Grow Today's own emails keeps the lane
+    for src in ("scan:morning", "intraday"):
+        assert _lane(5, 6, {"AAA": {"shares": 3, "released_at": None, "source": src}}) is True
+
+
+def test_an_emailed_watchlist_or_sourceless_allocation_does_not_keep_the_lane_on_a_stale_memo():
+    # a stale memo leaves Grow's list unknown; a scan:watchlist row reads like no row (None, so
+    # the stretch and R:R legs apply), and a row whose source can't be read fails closed (None)
+    assert _lane(5, 6, {"AAA": {"shares": 3, "released_at": None, "source": "scan:watchlist"}}) is None
+    assert _lane(5, 6, {"AAA": {"shares": 3, "released_at": None}}) is None
+    assert _lane(5, 6, {"AAA": {"shares": 3, "released_at": None, "source": ""}}) is None
+    # on a current memo that holds the name, the Grow list still decides
+    assert _lane(6, 6, {"AAA": {"shares": 3, "source": "scan:watchlist"}}) is True
 
 
 def test_released_allocation_does_not_keep_the_lane():

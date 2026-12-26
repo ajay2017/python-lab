@@ -442,6 +442,18 @@ def test_in_lane_does_not_treat_a_lane_ticker_as_grow_todays():
     assert entry_rr_hold.in_lane("LLL", cache, {}, TODAY) is False      # G-40 still applies
 
 
+def test_an_emailed_lane_name_still_meets_g40_because_a_watchlist_row_is_not_grows_lane():
+    # C3b-1 (OQ2): the lane name's own scan:watchlist allocation (an unreleased 09:45 email) does
+    # not exempt it either; only Grow Today's own emails (scan:morning / intraday) would
+    cache = _published(_brief([_pick("AAA", 80)], lane=_lane([_lcard("LLL", 70)])))
+    wl = {"LLL": {"shares": 3, "released_at": None, "source": "scan:watchlist"}}
+    assert entry_rr_hold.in_lane("LLL", cache, wl, TODAY) is False
+    assert entry_rr_hold.watchlist_emailed("LLL", wl) is True
+    assert entry_rr_hold.in_lane("AAA", cache, wl, TODAY) is True          # Grow's pick unchanged
+    grow = {"LLL": {"shares": 3, "released_at": None, "source": "scan:morning"}}
+    assert entry_rr_hold.in_lane("LLL", cache, grow, TODAY) is True
+
+
 def test_in_lane_source_reads_grow_tickers_and_never_lane_tickers():
     src = (ROOT / "stock_analyzer" / "entry_rr_hold.py").read_text(encoding="utf-8")
     assert '"grow_tickers"' in src and "lane_tickers" not in src

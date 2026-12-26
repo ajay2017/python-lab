@@ -439,7 +439,8 @@ def test_a_held_name_is_unchanged_by_the_check():
 
 
 def test_a_lane_name_is_unchanged_lane_none_is_held():
-    lane_book = _book(allocs={TICKER: {"released_at": None}})     # an unreleased emailed pick
+    # C3b-1 (owner OQ2): only Grow Today's own email sources put a name in its lane
+    lane_book = _book(allocs={TICKER: {"released_at": None, "source": "scan:morning"}})   # an unreleased emailed pick
     d = _decide(price_check=DISPUTED_PREV, book=lane_book)
     assert d["grow_lane"] is True
     assert d["hold"] is None or d["hold"]["check"] != "price_dispute"

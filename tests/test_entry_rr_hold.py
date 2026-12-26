@@ -143,8 +143,10 @@ def _budget(day=TODAY, tickers=(TICKER,)):
     return {"day": day.isoformat(), "grow_tickers": list(tickers), "per_ticker": {}}
 
 
-_ALLOC = {"shares": 3, "created_at": "2026-12-21T14:45:00+00:00"}
-_RELEASED = {"shares": 3, "created_at": "2026-12-21T14:45:00+00:00",
+# C3b-1 (OQ2): an unreleased allocation puts a name in Grow Today's lane only when its `source`
+# is one of Grow Today's own emails, so the fixtures carry one (a sourceless row reads None).
+_ALLOC = {"shares": 3, "created_at": "2026-12-21T14:45:00+00:00", "source": "scan:morning"}
+_RELEASED = {"shares": 3, "created_at": "2026-12-21T14:45:00+00:00", "source": "scan:morning",
              "released_at": "2026-12-21T15:12:00+00:00"}
 
 
@@ -159,8 +161,144 @@ def test_a_name_in_todays_grow_list_gets_no_leg():
 
 
 def test_an_emailed_allocation_for_the_name_is_in_lane():
+    # re-pinned (C3b-1, OQ2): the exemption holds for Grow Today's own emails only
     d = _decide(bundle=_bad(), book=_book(budget=None, allocs={TICKER: dict(_ALLOC)}))
     assert d["offer_size"] is True
+    d = _decide(bundle=_bad(),
+                book=_book(budget=None, allocs={TICKER: {**_ALLOC, "source": "intraday"}}))
+    assert d["offer_size"] is True
+
+
+def test_an_emailed_watchlist_allocation_is_not_in_lane_so_the_leg_applies():
+    # OQ2: a scan:watchlist row no longer exempts the name from the R:R leg
+    wl = {TICKER: {**_ALLOC, "source": "scan:watchlist"}}
+    d = _decide(bundle=_bad(), book=_book(budget=_budget(tickers=("OTHR",)), allocs=wl))
+    assert d["offer_size"] is False and d["hold"]["check"] == erh.CHECK_RR
+    assert d["rr_in_lane"] is False and d["grow_lane"] is False
+    assert d["watchlist_emailed"] is True
+    # Grow's own email beside it is still exempt
+    d = _decide(bundle=_bad(), book=_book(budget=_budget(tickers=("OTHR",)),
+                                          allocs={TICKER: dict(_ALLOC)}))
+    assert d["offer_size"] is True and d["watchlist_emailed"] is False
+
+
+# ═══════════ C3b-1: in_lane by allocation source, watchlist_emailed ═══════════
+def _row(source="scan:morning", released_at=None, **extra):
+    r = {"shares": 3, "source": source, **extra}
+    if released_at is not None:
+        r["released_at"] = released_at
+    return r
+
+
+_REL_AT = "2026-12-21T15:12:00+00:00"
+_OTHER = _budget(tickers=("OTHR",))          # the Grow list is known and the name is not in it
+
+
+def test_the_grow_source_set_is_the_two_grow_emails():
+    assert erh.GROW_ALLOC_SOURCES == frozenset({"scan:morning", "intraday"})
+    assert erh.WATCHLIST_ALLOC_SOURCE == "scan:watchlist"
+    # every source the allocation writer accepts is classified (grow, or the watchlist's)
+    from stock_analyzer import db
+    assert set(db._BUDGET_ALLOC_SOURCES) == (
+        set(erh.GROW_ALLOC_SOURCES) | {erh.WATCHLIST_ALLOC_SOURCE})
+    # C3b-1 review N2: the writer's kind -> source map lands each kind on the right side, and the
+    # lane module spells the Watchlist label the same way (the label is copied in three places)
+    from stock_analyzer import headless_alert_engine as hae
+    from stock_analyzer import watchlist_lane
+    assert hae._BUDGET_SOURCE["pick"] in erh.GROW_ALLOC_SOURCES
+    assert hae._BUDGET_SOURCE["intraday"] in erh.GROW_ALLOC_SOURCES
+    assert hae._BUDGET_SOURCE["entry"] == erh.WATCHLIST_ALLOC_SOURCE
+    assert watchlist_lane.WATCHLIST_SOURCE == erh.WATCHLIST_ALLOC_SOURCE
+
+
+@pytest.mark.parametrize("source, want", [
+    ("scan:morning", True), ("intraday", True),
+    ("scan:watchlist", False),                    # the Grow list is known: read, in neither
+    ("  scan:morning  ", True), ("\tintraday\n", True), ("  scan:watchlist ", False),
+])
+def test_in_lane_by_unreleased_source(source, want):
+    assert erh.in_lane(TICKER, _OTHER, {TICKER: _row(source)}, TODAY) is want
+
+
+@pytest.mark.parametrize("source", [None, "", "   ", "weird", "Scan:Morning", "INTRADAY", 5, ["x"]])
+def test_in_lane_unknown_source_fails_closed_unless_grow_has_the_name(source):
+    row = {"shares": 3, "released_at": None, "source": source}
+    assert erh.in_lane(TICKER, _OTHER, {TICKER: dict(row)}, TODAY) is None
+    assert erh.in_lane(TICKER, None, {TICKER: dict(row)}, TODAY) is None
+    # a sourceless row with no `source` key at all reads the same
+    assert erh.in_lane(TICKER, _OTHER, {TICKER: {"shares": 3}}, TODAY) is None
+    # the Grow list already put it in lane: True
+    assert erh.in_lane(TICKER, _budget(), {TICKER: dict(row)}, TODAY) is True
+
+
+def test_in_lane_a_watchlist_row_reads_like_no_row():
+    wl = {TICKER: _row("scan:watchlist")}
+    assert erh.in_lane(TICKER, _OTHER, wl, TODAY) is erh.in_lane(TICKER, _OTHER, {}, TODAY) is False
+    # allocations read but the Grow list not read for today: unknown, as with no row
+    assert erh.in_lane(TICKER, None, wl, TODAY) is erh.in_lane(TICKER, None, {}, TODAY) is None
+    # in today's Grow list AND emailed by the Watchlist: Grow's list still decides
+    assert erh.in_lane(TICKER, _budget(), wl, TODAY) is True
+
+
+@pytest.mark.parametrize("source", ["scan:morning", "intraday", "scan:watchlist", None, "weird"])
+def test_in_lane_a_released_row_of_any_source_is_not_in_lane(source):
+    rel = {TICKER: _row(source, released_at=_REL_AT)}
+    assert erh.in_lane(TICKER, _OTHER, rel, TODAY) is False
+    assert erh.in_lane(TICKER, None, rel, TODAY) is None
+    assert erh.in_lane(TICKER, _budget(), rel, TODAY) is True      # only the Grow list
+
+
+def test_in_lane_an_unknown_row_beside_a_grow_row_is_in_lane_and_a_bad_row_is_none():
+    # duplicate keys differing in case: a Grow-sourced row wins over an unreadable-source one
+    both = {TICKER: _row("weird"), TICKER.lower(): _row("scan:morning")}
+    assert erh.in_lane(TICKER, _OTHER, both, TODAY) is True
+    assert erh.in_lane(TICKER, _OTHER, {TICKER: "garbage"}, TODAY) is None
+
+
+@pytest.mark.parametrize("allocs, want", [
+    ({TICKER: _row("scan:watchlist")}, True),
+    ({TICKER.lower(): _row(" scan:watchlist ")}, True),
+    ({" newt ": _row("scan:watchlist")}, True),
+    ({TICKER: _row("scan:morning")}, False),
+    ({TICKER: _row("intraday")}, False),
+    ({TICKER: _row(None)}, False),
+    ({TICKER: _row("scan:watchlist", released_at=_REL_AT)}, False),    # released
+    ({"OTHR": _row("scan:watchlist")}, False),                          # another name
+    ({}, False),
+    ({TICKER: _row("Scan:Watchlist")}, False),                          # exact label only
+])
+def test_watchlist_emailed_readable_allocs(allocs, want):
+    assert erh.watchlist_emailed(TICKER, allocs) is want
+
+
+@pytest.mark.parametrize("allocs", [None, "junk", 5, [], [("NEWT", {})], object()])
+def test_watchlist_emailed_unreadable_allocs_is_none(allocs):
+    assert erh.watchlist_emailed(TICKER, allocs) is None
+
+
+def test_watchlist_emailed_a_non_dict_row_is_none_and_it_never_raises():
+    assert erh.watchlist_emailed(TICKER, {TICKER: "garbage"}) is None
+    assert erh.watchlist_emailed(TICKER, {TICKER: None}) is None
+    assert erh.watchlist_emailed(object(), {TICKER: _row("scan:watchlist")}) is False
+    assert erh.watchlist_emailed(TICKER, {TICKER: {"source": "scan:watchlist",
+                                                    "released_at": ""}}) is True   # falsy = open
+
+
+def test_decide_carries_watchlist_emailed_and_none_on_a_crash(monkeypatch):
+    wl = {TICKER: _row("scan:watchlist")}
+    assert _decide(bundle=_bad(), book=_book(allocs=wl))["watchlist_emailed"] is True
+    assert _decide(bundle=_bad(), book=_book(allocs={}))["watchlist_emailed"] is False
+    assert _decide(bundle=_bad(), book=_book(allocs=None))["watchlist_emailed"] is None
+    assert _decide(bundle=_bad(), book=_book())["watchlist_emailed"] is None   # no allocs key
+    # a held name carries it too (the page reads it only when the verdict is withheld)
+    assert _decide(bundle=_bad(), book=_book(held_set={TICKER}, allocs=wl))[
+        "watchlist_emailed"] is True
+    # a crash: fail-closed dict, watchlist_emailed None
+    monkeypatch.setattr(bd.entry_rr_hold, "in_lane",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    crashed = _decide(bundle=_bad(), book=_book(allocs=wl))
+    assert crashed["decide_crashed"] is True and crashed["watchlist_emailed"] is None
+    assert crashed["grow_lane"] is None
 
 
 def test_a_released_allocation_is_not_in_lane_so_the_leg_applies():

@@ -99,6 +99,8 @@ def test_t14_the_cron_cache_equals_the_apps_grow_tickers_for_the_same_brief():
 
 @pytest.mark.parametrize("allocs", [
     {}, None, {"CCC": {"released_at": None}}, {"CCC": {"released_at": "2026-12-23T10:00:00"}},
+    {"CCC": {"released_at": None, "source": "scan:morning"}},
+    {"CCC": {"released_at": None, "source": "scan:watchlist"}},
     {"DDD": "junk"}, "junk"])
 def test_t14_in_lane_is_equal_per_ticker_on_both_sides(allocs):
     cron = hae._grow_lane_cache(_GROW, _D)
@@ -113,7 +115,15 @@ def test_t14_in_lane_is_equal_per_ticker_on_both_sides(allocs):
 def test_t14_an_unknown_grow_list_leaves_the_lane_unknown_not_out():
     unknown = hae._grow_lane_cache(None, _D)
     assert erh.in_lane("AAA", unknown, {}, _D) is None
-    assert erh.in_lane("AAA", unknown, {"AAA": {"released_at": None}}, _D) is True
+    # re-pinned (C3b-1, OQ2): the emailed-allocation leg needs a Grow source
+    assert erh.in_lane("AAA", unknown, {"AAA": {"released_at": None, "source": "scan:morning"}},
+                       _D) is True
+    assert erh.in_lane("AAA", unknown, {"AAA": {"released_at": None, "source": "intraday"}},
+                       _D) is True
+    # an emailed Watchlist name, or a row whose source can't be read, leaves it unknown
+    assert erh.in_lane("AAA", unknown, {"AAA": {"released_at": None, "source": "scan:watchlist"}},
+                       _D) is None
+    assert erh.in_lane("AAA", unknown, {"AAA": {"released_at": None}}, _D) is None
 
 
 # ═════════════════════════ T15: the cron for real ═══════════════════════════════════
@@ -174,10 +184,34 @@ def test_t15_a_grow_pick_on_the_watchlist_is_not_stretch_held(monkeypatch):
 
 
 def test_t15_an_emailed_allocation_for_the_name_is_in_lane(monkeypatch):
-    r, _save, spy = _wle(monkeypatch, _lane(allocs={SEMIS: {"released_at": None}}))
-    assert spy[0][2]["grow_lane"] is True and spy[0][3]["action"] == "ENTER_NOW"
-    r2, _s, spy2 = _wle(monkeypatch, _lane(allocs={SEMIS: {"released_at": "2026-09-10T10:00:00"}}))
+    # re-pinned (C3b-1, OQ2): in lane only when the allocation came from Grow Today's own emails
+    for src in ("scan:morning", "intraday"):
+        r, _save, spy = _wle(monkeypatch, _lane(allocs={SEMIS: {"released_at": None,
+                                                                 "source": src}}))
+        assert spy[0][2]["grow_lane"] is True and spy[0][3]["action"] == "ENTER_NOW", src
+    r2, _s, spy2 = _wle(monkeypatch, _lane(allocs={SEMIS: {"released_at": "2026-09-10T10:00:00",
+                                                           "source": "scan:morning"}}))
     assert spy2[0][2]["grow_lane"] is False and spy2[0][3]["hold_kind"] == "stretch"
+
+
+def test_t15_an_emailed_watchlist_allocation_is_not_in_lane_and_g40_holds_it(monkeypatch):
+    # C3b-1 (OQ2): a stretched name the Watchlist emailed at 09:45 (unreleased scan:watchlist
+    # allocation) no longer escapes G-40: the real build_card path reads grow_lane False
+    wl = {SEMIS: {"released_at": None, "source": "scan:watchlist"}}
+    r, save, spy = _wle(monkeypatch, _lane(allocs=wl))
+    card = spy[0][3]
+    assert spy[0][2]["grow_lane"] is False
+    assert card["action"] == "ENTRY_HELD" and card["hold_kind"] == "stretch"
+    assert r["entries"] == [] and not save.called
+    assert [x["gate_id"] for x in r["gate_ledger_rows"]] == ["G-40"]
+    # Grow Today's own email for the same name stays exempt
+    r2, save2, spy2 = _wle(monkeypatch, _lane(allocs={SEMIS: {"released_at": None,
+                                                             "source": "scan:morning"}}))
+    assert spy2[0][2]["grow_lane"] is True and spy2[0][3]["action"] == "ENTER_NOW"
+    assert r2["stretch_held"] == [] and save2.called
+    # a row whose source can't be read fails closed: unknown lane, the check applies
+    r3, _s3, spy3 = _wle(monkeypatch, _lane(allocs={SEMIS: {"released_at": None}}))
+    assert spy3[0][2]["grow_lane"] is None and spy3[0][3]["hold_kind"] == "stretch"
 
 
 @pytest.mark.parametrize("lane", [None, {"grow": None, "allocs": None}, {"grow": {}, "allocs": None}])

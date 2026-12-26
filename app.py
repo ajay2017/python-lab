@@ -31384,7 +31384,7 @@ elif page == "📈 Analysis":
                         # VerifyWithBrokerLines: states which Grow Today call stands for this
                         # name (relayed from the decision's `grow_lane`), never a hand-off.
                         f"<br><small style='color:#dc2626'>⚠️ "
-                        f"{_safe_html(unverified_read.fundamentals_gap_text(ticker, held=(_da_entry.get('held') is True or _da_entry.get('unpriced') is True), lane=_da_entry.get('grow_lane'), book_known=(_da_entry.get('holdings_unknown') is not True and _da_entry.get('decide_crashed') is not True), refresh_clears=unverified_read.refresh_clears_gap(r)))}"
+                        f"{_safe_html(unverified_read.fundamentals_gap_text(ticker, held=(_da_entry.get('held') is True or _da_entry.get('unpriced') is True), lane=_da_entry.get('grow_lane'), watchlist_emailed=_da_entry.get('watchlist_emailed'), book_known=(_da_entry.get('holdings_unknown') is not True and _da_entry.get('decide_crashed') is not True), refresh_clears=unverified_read.refresh_clears_gap(r)))}"
                         "</small>"
                         "</div>", unsafe_allow_html=True,
                     )

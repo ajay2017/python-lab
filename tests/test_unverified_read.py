@@ -197,6 +197,77 @@ def test_gap_lane_unknown():
             "🏠 Grow Today call on ANT stands as shown there." + _R)
 
 
+_WL_GAP = ("No buy decision on ANT from this page until its fundamentals read again; "
+           "the 📋 Watchlist's call on ANT (emailed with a size today) stands as shown there.")
+
+
+def _gap_wl(watchlist_emailed, **kw):
+    kw.setdefault("held", False)
+    kw.setdefault("lane", None)
+    kw.setdefault("book_known", True)
+    kw.setdefault("refresh", False)
+    return uvr.fundamentals_gap_text("ANT", held=kw["held"], lane=kw["lane"],
+                                     book_known=kw["book_known"], refresh_clears=kw["refresh"],
+                                     watchlist_emailed=watchlist_emailed)
+
+
+def test_gap_watchlist_emailed_branch_text_and_refresh_suffix():
+    # C3b-1 (OQ2): an emailed Watchlist name is no longer in Grow Today's lane, so the line must
+    # not say "Grow Today has no buy call on ANT today" while Home's lane shows it
+    for lane in (False, None):
+        assert _gap_wl(True, lane=lane) == _WL_GAP
+        assert _gap_wl(True, lane=lane, refresh=True) == _WL_GAP + _R
+    assert "Grow Today has no buy call" not in _gap_wl(True, lane=False)
+    assert "Refresh All Data" not in _gap_wl(True, lane=False, refresh=None)
+
+
+def test_gap_watchlist_emailed_precedence():
+    # held first, then an unreadable book, then lane True; the Watchlist branch is next
+    assert _gap_wl(True, held=True, lane=False).startswith("No add decision on ANT")
+    assert _gap_wl(True, book_known=False, lane=False).startswith(
+        "No buy or add decision on ANT")
+    assert _gap_wl(True, book_known=None, lane=False).startswith("No buy or add decision on ANT")
+    assert _gap_wl(True, lane=True) == _gap(lane=True)       # lane True wins
+    assert "(or today's emailed pick)" in _gap_wl(True, lane=True)
+    assert _gap_wl(True, lane=False) != _gap(lane=False)
+
+
+@pytest.mark.parametrize("flag", [None, False, "x", 1, 0])
+def test_gap_without_a_true_watchlist_flag_is_byte_identical_to_the_old_branches(flag):
+    for kw in (dict(held=True), dict(book_known=False), dict(book_known=None), dict(lane=True),
+               dict(lane=False), dict(lane=None), dict(lane="x")):
+        for refresh in (True, False, None):
+            old = uvr.fundamentals_gap_text("ANT", held=kw.get("held", False),
+                                            lane=kw.get("lane"),
+                                            book_known=kw.get("book_known", True),
+                                            refresh_clears=refresh)
+            new = uvr.fundamentals_gap_text("ANT", held=kw.get("held", False),
+                                            lane=kw.get("lane"),
+                                            book_known=kw.get("book_known", True),
+                                            refresh_clears=refresh, watchlist_emailed=flag)
+            assert new == old, (kw, refresh, flag)
+
+
+def test_gap_watchlist_emailed_is_keyword_only_with_a_none_default():
+    import inspect
+    p = inspect.signature(uvr.fundamentals_gap_text).parameters["watchlist_emailed"]
+    assert p.default is None and p.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+@pytest.mark.parametrize("ticker", [None, "", "  ", "$", object()])
+def test_gap_watchlist_branch_bad_ticker_reads_this_name(ticker):
+    t = uvr.fundamentals_gap_text(ticker, held=False, lane=False, book_known=True,
+                                  refresh_clears=True, watchlist_emailed=True)
+    assert "this name" in t and "Watchlist" in t
+
+
+@pytest.mark.parametrize("held,lane,known,refresh", list(itertools.product(
+    (True, False, None), (True, False, None), (True, False, None), (True, False, None))))
+def test_every_watchlist_gap_output_is_clean(held, lane, known, refresh):
+    _assert_clean(uvr.fundamentals_gap_text("ANT", held=held, lane=lane, book_known=known,
+                                            refresh_clears=refresh, watchlist_emailed=True))
+
+
 def test_gap_refresh_claim_only_when_true():
     for kw in (dict(held=True), dict(book_known=False), dict(lane=True), dict(lane=False),
                dict(lane=None)):
@@ -289,7 +360,12 @@ def test_decide_carries_grow_lane_none_for_a_budget_from_another_day():
 
 def test_decide_grow_lane_equals_in_lane():
     from stock_analyzer import entry_rr_hold as erh
-    for book in (_lane_book([TICKER], allocs={}), _lane_book([], allocs={}), _book()):
+    _wl = {TICKER: {"released_at": None, "source": "scan:watchlist"}}
+    _gr = {TICKER: {"released_at": None, "source": "scan:morning"}}
+    _unk = {TICKER: {"released_at": None}}
+    for book in (_lane_book([TICKER], allocs={}), _lane_book([], allocs={}), _book(),
+                 _lane_book([], allocs=_wl), _lane_book([], allocs=_gr),
+                 _lane_book([], allocs=_unk), _book(allocs=_wl)):
         want = erh.in_lane(TICKER, erh.lane_budget(book.get("budget"), book.get("memo"), TODAY,
                                                    EPOCH), book.get("allocs"), TODAY)
         assert _decide(book=book)["grow_lane"] is want
@@ -299,6 +375,22 @@ def test_crash_dict_has_grow_lane_none():
     d = _decide(bundle={"rec": None})            # a malformed bundle makes decide fail closed
     assert d.get("decide_crashed") is True
     assert "grow_lane" in d and d["grow_lane"] is None
+    assert "watchlist_emailed" in d and d["watchlist_emailed"] is None      # C3b-1
+
+
+def test_decide_carries_watchlist_emailed_beside_a_false_lane():
+    # an emailed Watchlist name: not in Grow Today's lane (False), emailed (True); the page's
+    # withheld-verdict line reads the pair
+    wl = {TICKER: {"released_at": None, "source": "scan:watchlist"}}
+    d = _decide(book=_lane_book([], allocs=wl))
+    assert d["grow_lane"] is False and d["watchlist_emailed"] is True
+    assert uvr.fundamentals_gap_text(
+        TICKER, held=False, lane=d["grow_lane"], book_known=True, refresh_clears=False,
+        watchlist_emailed=d["watchlist_emailed"]).startswith(
+            f"No buy decision on {TICKER} from this page until its fundamentals read again; the "
+            "📋 Watchlist's call")
+    assert _decide(book=_lane_book([], allocs={}))["watchlist_emailed"] is False
+    assert _decide()["watchlist_emailed"] is None          # no allocations key: unread
 
 
 # ═════════════════ app.py wiring (text / AST only) ════════════════════════════════════
@@ -341,7 +433,9 @@ def test_site4_gap_line_calls_fundamentals_gap_text_inside_safe_html_with_the_la
     assert ".get('holdings_unknown') is not True" in norm
     assert ".get('decide_crashed') is not True" in norm
     assert "refresh_clears_gap(r)" in norm
-    for kw in ("held", "lane", "book_known", "refresh_clears"):
+    # C3b-1: the Watchlist-emailed flag is relayed from the decision, never recomputed here
+    assert ".get('watchlist_emailed')" in norm
+    for kw in ("held", "lane", "watchlist_emailed", "book_known", "refresh_clears"):
         assert any(k.arg == kw for k in calls[0].keywords), kw
     # the call sits inside a _safe_html(...) call
     outer = [n for n in ast.walk(tree)

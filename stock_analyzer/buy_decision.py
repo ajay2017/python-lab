@@ -208,7 +208,8 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
         # VerifyWithBrokerLines: the lane read above, carried so 📈 Analysis's withheld-verdict
         # line says whether Grow Today's buy call stands (True / False / None = unread).
         out.update(basis=basis, label=label, held=held, unpriced=unpriced, sctx=sctx,
-                   grow_lane=_lane)
+                   grow_lane=_lane,
+                   watchlist_emailed=entry_rr_hold.watchlist_emailed(tk, book.get("allocs")))
         return out
     except Exception:
         # C1a review N3: a swallowed crash must leave a traceback in the logs.
@@ -221,7 +222,8 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
                 # tiles read "not checked", so a crash is never a silent blank.
                 "entry_checked": True, "crashed": True, "decide_crashed": True,
                 "basis": basis, "label": label, "held": held, "unpriced": unpriced,
-                "sctx": sctx if isinstance(sctx, dict) else None, "grow_lane": None}
+                "sctx": sctx if isinstance(sctx, dict) else None, "grow_lane": None,
+                "watchlist_emailed": None}
 
 
 # ── Option B C1b: the 🏠 Research a Stock box states the app's own decision ──────
