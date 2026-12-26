@@ -593,6 +593,7 @@ All decision thresholds live in `stock_analyzer/constants.py`. Changes to any va
 | `MACRO_AFFECTED_TRIM_THRESHOLD_PCT` / `_REDUCTION_PP` | 30 / 5pp | Review macro-affected: sector trigger / reduction |
 | `MOVER_MIN_DAY_GAIN_PCT` | 5 | Min 1-day gain to qualify as a discovery mover |
 | `MOVER_SHORTLIST_SIZE` / `MOVER_MAX_PICKS` | 12 / 3 | Movers composite-gated shortlist / surfaced cap (own allowance) |
+| `SCANNER_MOMENTUM_STRONG_MIN` / `SCANNER_MOMENTUM_UP_MIN` / `SCANNER_MOMENTUM_NEUTRAL_MIN` / `SCANNER_MOMENTUM_WEAK_MIN` | 80 / 65 / 45 / 30 | Market Scanner momentum bands (`scanner.momentum_label`, batch 1b C3c): ≥ 80 "Strong momentum", 65–79 "Momentum", 45–64 "Neutral", 30–44 "Weak", below 30 "Very weak". Display only, never a gate; the old "⬆⬆ Strong Buy" / "⬆ Buy" / "➡ Hold / Watch" / "⬇ Weak" / "⬇⬇ Avoid" boundaries, values unchanged. Not aliased to `COMPOSITE_BUY`. |
 | `DATA_MULTISOURCE_ENABLED` | True | Master switch — False reverts to single-source yfinance (instant rollback) |
 | `DATA_PROVIDER_ORDER` | `[yahoo_finance, finnhub]` | Failover order for history/bundle/indices/risk-free (FMP dropped 2026-10-27) |
 | `DATA_INFO_BACKFILL_ORDER` | `[fmp]` | Providers for the sparse-`.info` refill in `orchestrator.get_bundle` (owner 2026-10-27). FMP `profile` works for every symbol on the free plan and restores sector / market cap / beta / 52-week range, so a sparse day keeps the holding's sector norms in Business Quality and Valuation. Skips a provider in cooldown or over `FMP_DAILY_SOFT_CAP`; no fall-through. |

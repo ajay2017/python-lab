@@ -1051,6 +1051,16 @@ MOVER_MAX_PICKS        = 3      # max movers surfaced in New Positions, as their
                                 # still respect bear-day risk-off, the macro
                                 # gate, the composite gate, and act-today blocks.
 
+# Market Scanner momentum bands (batch 1b C3c, InformOnlyLabels leg (b)): the inclusive lower
+# bound of each band `scanner.momentum_label` names. DISPLAY words only ("Strong momentum" /
+# "Momentum" / "Neutral" / "Weak" / "Very weak"): no buy word, never a gate. The old label
+# boundaries, values unchanged. Deliberately NOT aliased to COMPOSITE_BUY (65 here is a
+# momentum band, there the composite Buy line).
+SCANNER_MOMENTUM_STRONG_MIN = 80
+SCANNER_MOMENTUM_UP_MIN = 65
+SCANNER_MOMENTUM_NEUTRAL_MIN = 45
+SCANNER_MOMENTUM_WEAK_MIN = 30
+
 # ── Panic-day classifier (Trade Review behavioural lens) ─────────────────────
 # Daily SPY return at or below this = "panic window" — trades executed on
 # such days bucketed for retrospective behavioural analysis.

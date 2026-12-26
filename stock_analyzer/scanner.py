@@ -1,8 +1,72 @@
+import math
+
 import yfinance as yf
 import pandas as pd
 from stock_analyzer import index_bar, yf_watch
 from stock_analyzer.indicators import sma, rsi as calc_rsi
-from stock_analyzer.constants import MOVER_MIN_DAY_GAIN_PCT, ROSTER_STALE_MAX_SESSIONS
+from stock_analyzer.constants import (
+    MOVER_MIN_DAY_GAIN_PCT, ROSTER_STALE_MAX_SESSIONS,
+    SCANNER_MOMENTUM_NEUTRAL_MIN, SCANNER_MOMENTUM_STRONG_MIN,
+    SCANNER_MOMENTUM_UP_MIN, SCANNER_MOMENTUM_WEAK_MIN,
+)
+
+# ── Momentum bands (batch 1b C3c) ────────────────────────────────────────────
+# The Scanner's "Signal" column names how strong the move is, in words that
+# are not buy words. The app's call is the Scanner's "Today's call" column.
+MOMENTUM_STRONG, MOMENTUM_UP, MOMENTUM_NEUTRAL = "Strong momentum", "Momentum", "Neutral"
+MOMENTUM_WEAK, MOMENTUM_VERY_WEAK = "Weak", "Very weak"
+MOMENTUM_LABELS = (MOMENTUM_STRONG, MOMENTUM_UP, MOMENTUM_NEUTRAL, MOMENTUM_WEAK, MOMENTUM_VERY_WEAK)
+UNREAD_MOMENTUM_LABEL = "—"
+_MOMENTUM_TONES = {MOMENTUM_STRONG: "strong", MOMENTUM_UP: "up", MOMENTUM_NEUTRAL: "neutral",
+                   MOMENTUM_WEAK: "weak", MOMENTUM_VERY_WEAK: "very_weak"}
+
+
+def momentum_label(score) -> "str | None":
+    """Momentum band for a 0-100 scanner score; None for a bool, a non-number
+    or a non-finite value (never a guessed band)."""
+    if isinstance(score, bool):
+        return None
+    try:
+        s = float(score)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(s):
+        return None
+    if s >= SCANNER_MOMENTUM_STRONG_MIN:
+        return MOMENTUM_STRONG
+    if s >= SCANNER_MOMENTUM_UP_MIN:
+        return MOMENTUM_UP
+    if s >= SCANNER_MOMENTUM_NEUTRAL_MIN:
+        return MOMENTUM_NEUTRAL
+    if s >= SCANNER_MOMENTUM_WEAK_MIN:
+        return MOMENTUM_WEAK
+    return MOMENTUM_VERY_WEAK
+
+
+def momentum_tone(label) -> "str | None":
+    """Exact-match tone key for a momentum band label; None for anything else."""
+    if not isinstance(label, str):
+        return None
+    return _MOMENTUM_TONES.get(label)
+
+
+def relabel(df):
+    """Re-label a scanner frame's "Signal" column from its "Score" column.
+
+    A saved or cached frame from before batch 1b C3c still carries the old
+    buy-word labels; this recomputes every one from the Score. Never mutates
+    its input (returns a copy with the scan-coverage `attrs` kept); a frame
+    that isn't a DataFrame or has no Score column is returned as given. A
+    Score that can't be read gets "—", never a guessed band."""
+    try:
+        if not isinstance(df, pd.DataFrame) or "Score" not in df.columns:
+            return df
+        out = df.copy()
+        out["Signal"] = [momentum_label(s) or UNREAD_MOMENTUM_LABEL for s in out["Score"]]
+        out.attrs = dict(df.attrs)
+        return out
+    except Exception:
+        return df
 
 # App Settings (docs/plans/app-settings.md) Commit 3, 2026-09-01 — the
 # module-level SECTOR_UNIVERSE dict that used to live here was deleted; the
@@ -114,19 +178,9 @@ def _quick_score(ticker: str, df: pd.DataFrame) -> dict | None:
             if len(volume) >= 20 and volume.iloc[-20:].mean() > 0 else 1.0
         )
 
-        # Signal label — momentum-only scale, independent of the composite policy
-        # gates in constants.py (COMPOSITE_BUY=65 coincides but is not the same
-        # concept; the scanner label is awareness only, not a buy recommendation).
-        if score >= 80:
-            signal = "⬆⬆ Strong Buy"
-        elif score >= 65:
-            signal = "⬆ Buy"
-        elif score >= 45:
-            signal = "➡ Hold / Watch"
-        elif score >= 30:
-            signal = "⬇ Weak"
-        else:
-            signal = "⬇⬇ Avoid"
+        # The label is a momentum band (batch 1b C3c), not a buy word; the app's
+        # call is the Scanner's "Today's call" column.
+        signal = momentum_label(score)
 
         return {
             "Ticker": ticker,

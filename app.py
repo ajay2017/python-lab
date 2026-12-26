@@ -452,6 +452,8 @@ from stock_analyzer.scanner import (
     _trend_points as _scanner_trend_points,
     _momentum_1m_points as _scanner_mom_1m_points,
     _momentum_3m_points as _scanner_mom_3m_points,
+    momentum_tone as _scanner_momentum_tone,
+    relabel as _scanner_relabel,
 )
 from stock_analyzer.discovery_universe import discovery_tickers
 from stock_analyzer.macro import (
@@ -4405,8 +4407,11 @@ def _set_scanner_results(df, meta: dict) -> None:
     """The ONE place `scanner_results` is assigned (beta-gate C3): sets the
     results, the meta that says when and where they came from (`scanned_at` a
     real timestamp, `from_cache` True only for a row read from scanner_cache) and
-    bumps `_scanner_ver` so the Home synthesis memo rebuilds against them."""
-    st.session_state.scanner_results = df
+    bumps `_scanner_ver` so the Home synthesis memo rebuilds against them.
+
+    A saved or cached frame from before batch 1b C3c is re-labelled from its
+    Score here, so no "⬆ Buy" survives a deploy; no DB rewrite."""
+    st.session_state.scanner_results = _scanner_relabel(df)
     st.session_state["_scanner_results_meta"] = meta
     st.session_state["_scanner_ver"] = st.session_state.get("_scanner_ver", 0) + 1
 
@@ -30999,13 +31004,11 @@ elif page == "🔍 Market Scanner":
                 )
                 st.plotly_chart(heat_fig, width="stretch")
 
+        _scx_band_css = {"strong": "background:#00C85122;color:#00C851;font-weight:bold",
+                         "up": "color:#00b300", "weak": "color:#ff8800",
+                         "very_weak": "color:#ff4444"}
         def _scan_sig_color(val):
-            s = str(val)
-            if "Strong Buy" in s: return "background:#00C85122;color:#00C851;font-weight:bold"
-            if "Buy" in s:        return "color:#00b300"
-            if "Avoid" in s:      return "color:#ff4444"
-            if "Weak" in s:       return "color:#ff8800"
-            return ""
+            return _scx_band_css.get(_scanner_momentum_tone(val), "")
 
         def _mom_color(val):
             if isinstance(val, (int, float)):
@@ -31020,7 +31023,8 @@ elif page == "🔍 Market Scanner":
             return ""
 
         # Rename Score → Momentum Score for display clarity
-        scan_display = filtered.rename(columns={"Score": "Momentum Score"}).copy()
+        scan_display = filtered.rename(
+            columns={"Score": "Momentum Score", "Signal": "Momentum band"}).copy()
 
         # Flag tickers already held in portfolio
         held_tickers_set = {
@@ -31037,7 +31041,7 @@ elif page == "🔍 Market Scanner":
 
         styled = (
             scan_display.style
-            .map(_scan_sig_color, subset=["Signal"])
+            .map(_scan_sig_color, subset=["Momentum band"])
             .map(_mom_color, subset=["1M Momentum", "3M Momentum"])
             .map(_score_color, subset=["Momentum Score"])
             .format({
