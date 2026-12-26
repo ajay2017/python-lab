@@ -594,6 +594,7 @@ from stock_analyzer.trade_review import (
     build_trade_review, build_insights, build_recommendations,
     cumulative_pnl_series, rolling_win_rate,
     position_size_discipline, sector_mix, tile_tone as _tr_tile_tone,
+    spy_period_for,
 )
 from stock_analyzer.signal_reconciliation import reconcile_signals, lookup_composite, classify_signal_change, classify_composite_direction, effective_verdict_bucket
 from stock_analyzer.comparison import build_comparison
@@ -41013,7 +41014,7 @@ elif page == "🪞 Trade Review":
     else:
         # SPY history for panic-day flag + vs-SPY benchmark. Cached at the fetch_spy
         # level (data.py @ st.cache_data) so this is cheap on repeated renders.
-        _tr_spy_period = "6mo" if _tr_days >= 90 or _tr_days == 0 else "3mo"
+        _tr_spy_period = spy_period_for(_tr_days)
         try:
             _tr_spy_df = _cached_spy(period=_tr_spy_period)
         except Exception:
@@ -49641,6 +49642,7 @@ elif page == "📄 Reports":
             # (report_periods.regenerate_action).
             from stock_analyzer import db as _ai_db
             from stock_analyzer import debrief_advisor as _dba
+            from stock_analyzer import debrief_standing as _dstd
             from stock_analyzer import debrief_entry_calls as _wd_dec
             from stock_analyzer import report_periods as _rp
             try:
@@ -49772,6 +49774,12 @@ elif page == "📄 Reports":
                             spy_prices_by_date=_wd_spy_by_date,
                             leverage_limit=LEVERAGE_LIMIT_X,
                         )
+                        try:
+                            _wd_standing = _dstd.load_inputs(
+                                _ai_db, _wd_inputs["trades_df"],
+                                _wd_inputs["daily_snapshots_df"], _wd_start, _wd_today)
+                        except Exception:
+                            _wd_standing = None   # section 4 says "generated without the protective check"
                         _wd_pkg = _dba.build_debrief_package(
                             week_ending   = _wd_today,
                             core          = _wd_core,
@@ -49786,6 +49794,7 @@ elif page == "📄 Reports":
                             unprompted_check = True,
                             exit_signals_from = _dba.exit_signals_covered_from(_wd_start),
                             rec_events = _wd_rec_events,
+                            standing_inputs = _wd_standing,
                         )
                         _wd_result = _dba.generate_debrief(_wd_pkg, _ai_api_key)
                         if _wd_result is None:
@@ -49823,8 +49832,12 @@ elif page == "📄 Reports":
                                 for _lbl, _col in [
                                     ("What happened", "section_facts"),
                                     ("Decisions you made", "section_decisions"),
-                                    ("Patterns this week", "section_patterns"),
-                                    ("One thing to watch", "section_watchnext"),
+                                    (_dstd.section_heading(
+                                        "patterns", _wd_result.get("decision_sections_version")),
+                                     "section_patterns"),
+                                    (_dstd.section_heading(
+                                        "watch", _wd_result.get("decision_sections_version")),
+                                     "section_watchnext"),
                                 ]:
                                     if _wd_result.get(_col):
                                         st.markdown(f"**{_lbl}**")
@@ -49834,8 +49847,8 @@ elif page == "📄 Reports":
                 "_wd_previews", "debrief", _ai_db.save_weekly_debrief,
                 [("What happened", "section_facts"),
                  ("Decisions you made", "section_decisions"),
-                 ("Patterns this week", "section_patterns"),
-                 ("One thing to watch", "section_watchnext")])
+                 (_dstd.section_heading("patterns", _dstd.SECTIONS_VERSION), "section_patterns"),
+                 (_dstd.section_heading("watch", _dstd.SECTIONS_VERSION), "section_watchnext")])
 
             # Display most recent debrief
             if _wd_read_failed:
@@ -49966,8 +49979,10 @@ elif page == "📄 Reports":
                 for _wd_label, _wd_col in [
                     ("What happened", "section_facts"),
                     ("Decisions you made", "section_decisions"),
-                    ("Patterns this week", "section_patterns"),
-                    ("One thing to watch", "section_watchnext"),
+                    (_dstd.section_heading(
+                        "patterns", _wd.get("decision_sections_version")), "section_patterns"),
+                    (_dstd.section_heading(
+                        "watch", _wd.get("decision_sections_version")), "section_watchnext"),
                 ]:
                     if _wd.get(_wd_col):
                         st.markdown(f"**{_wd_label}**")
@@ -52316,7 +52331,7 @@ DRISHTA uses AI across **fourteen touchpoints** organised into two tracks. A **f
 
 - **🎯 Post-earnings Thesis Checkpoint** — Within 14 days of a held position reporting earnings, a prompt surfaces on AI Insights → Positions. Claude compares the result (actual vs estimated EPS, beat/miss, surprise %) against your thesis and suggests INTACT / WEAKENING / BROKEN. Confirming the suggestion writes a timestamped review row tagged as an earnings checkpoint. Suggestion-only — never auto-saves or auto-changes a recommendation.
 
-- **🗓️ Weekly Debrief — "what happened, and what did I do?"** A short narrative recap of the past week: how your portfolio did *versus the market*, your biggest contributors and detractors, the decisions you made, and one thing to watch next week. Delivered by email every Sunday and available on demand. Lives on the 📄 Reports page, and uses the same numbers as 📄 Reports → Performance Review → Last week when it is generated; your account's net-equity change vs SPY over the same dates. A saved debrief keeps the figures it was generated with, and the page says when they differ from Performance Review → Last week (for example after the account record was repaired, or when it is for an earlier week). Regenerating a week that was already emailed shows the new version as a preview and keeps the emailed one; only **Replace the emailed version** overwrites it. **The entry-signal bullets at the top of "Decisions you made" are written by the app, not the AI.** When the entry-signal list is shown, the AI's bullets for protective signals and closed positions follow under "Protective signals and closed positions this week:" (debriefs saved before 2026-11-23 don't have this header). A New position, Add to winner or Enter Now call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A call whose window runs past the week's end shows as **still open** and is judged in the next week's debrief under "Carried over from last week" (and counted in that week's follow-through share, which counts each name once and leaves out still-open and not-judged names). A debrief saved under the earlier rule (any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed) carries a caption saying so. A **"Trades made without an app signal:"** section names a buy with no entry call or Diversification Add card on that name before it, and a sale with no protective signal or trim card on record in the 7 days up to it (stop breaches aren't logged, so the line says so); trades you tagged with a trigger or as following the app are never named, and if the history it needs couldn't be read it says "couldn't check" rather than nothing. **Since 2026-12-17, a buy of a name the app was holding back** (a gate such as the S&P 500 trend hold held it in the days before, with no entry call) is listed apart, under **"Bought while the app was holding the name back:"**, even if you tagged it as following the app: it was not a buy call, and it is not counted as a trade made without a signal.
+- **🗓️ Weekly Debrief — "what happened, and what did I do?"** A short narrative recap of the past week: how your portfolio did *versus the market*, your biggest contributors and detractors, the decisions you made, and the app's standing sell decision for each name you held at the week's last session. Delivered by email every Sunday and available on demand. Lives on the 📄 Reports page, and uses the same numbers as 📄 Reports → Performance Review → Last week when it is generated; your account's net-equity change vs SPY over the same dates. A saved debrief keeps the figures it was generated with, and the page says when they differ from Performance Review → Last week (for example after the account record was repaired, or when it is for an earlier week). **Since 2026-12-26 the fourth section, Standing sell decisions, is written by the app, not the AI:** a name that closed at or below its held stop reads "sell all" on the next session; an EXIT tier sells all if 🏠 Act Today still shows it that morning; a TRIM tier or a de-risk trim is sized by 🏠 Act Today that morning, never in the debrief; a WATCH tier with a readable stop states no sell and the stop it exits at; every check that couldn't run says "No decision" and why; and the all-clear appears only when every held name is clear on its tier, its de-risk check and a readable stop. **Patterns opens with 🪞 Track Record's verdict** on app-followed versus your own buys (All time counts), and only the AI's measured facts with numbers follow it. Debriefs saved before then head those two sections "(old wording)". A debrief generated after the close of the session those decisions were for (for example 💡 Generate Now on a Tuesday for the week before) states no standing sell decision; 🏠 Act Today states that day's. Regenerating a week that was already emailed shows the new version as a preview and keeps the emailed one; only **Replace the emailed version** overwrites it. **The entry-signal bullets at the top of "Decisions you made" are written by the app, not the AI.** When the entry-signal list is shown, the AI's bullets for protective signals and closed positions follow under "Protective signals and closed positions this week:" (debriefs saved before 2026-11-23 don't have this header). A New position, Add to winner or Enter Now call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A call whose window runs past the week's end shows as **still open** and is judged in the next week's debrief under "Carried over from last week" (and counted in that week's follow-through share, which counts each name once and leaves out still-open and not-judged names). A debrief saved under the earlier rule (any trade in the name, a buy or a sell, from the week's start counted as acted, and Enter Now calls weren't listed) carries a caption saying so. A **"Trades made without an app signal:"** section names a buy with no entry call or Diversification Add card on that name before it, and a sale with no protective signal or trim card on record in the 7 days up to it (stop breaches aren't logged, so the line says so); trades you tagged with a trigger or as following the app are never named, and if the history it needs couldn't be read it says "couldn't check" rather than nothing. **Since 2026-12-17, a buy of a name the app was holding back** (a gate such as the S&P 500 trend hold held it in the days before, with no entry call) is listed apart, under **"Bought while the app was holding the name back:"**, even if you tagged it as following the app: it was not a buy call, and it is not counted as a trade made without a signal.
 
 - **🧭 Monthly Decision Review (AI) — "is the engine picking well, and am I acting well?"** Lives on the 📄 Reports page. A once-a-month retrospective on two questions: **Entry quality** — of the names the engine surfaced as high-conviction picks, did they beat the market? Broken down by conviction tier so you can see whether the highest-conviction calls really did best. **Signal discipline** — of the app's **entry calls** (New Position, Add to Winner and Enter Now; an Enter Now on a name you already held is left out), which did you act on, and did acting help or hurt? Shows what you skipped and what that cost or saved. A call counts as **acted on** only when you bought that name on the call day or within {_UG_ENTRY_WINDOW_N} trading day(s) after it; a sell, or a buy dated before the call, never counts. A name is judged on its closed calls; only a name whose every call's window runs past the month's end shows as **still open**: it is listed by name at the end of Signal discipline, is not counted as bought or skipped, and is not revisited in next month's report; a name the app couldn't judge is listed as **not judged** the same way. A skipped name you bought during the month, but not within any of its calls' windows (earlier calls whose windows reach into the month included), stays skipped and is listed as **bought outside the window** with its buy dates. Two tiles open it: **Names you bought** and **Names you skipped**, each a count of distinct names with its average alpha vs SPY in percentage points (bought: over the matured surfacings you acted on, from your fill price; skipped: over every matured surfacing of the names you didn't buy within a call's decision window). The conviction-tier bar prices every call from its **call-day price**, whether or not you bought it. 📜 Recommendations History and the other pages that count acted calls still use the older rule (a same-day trade tagged as a recommendation), so their counts can differ; a report saved under the older rule (only that same-day trade counted, and only New Position calls were listed) carries a caption saying so. The skipped average is saved from the first report generated after this update (2026-11-14); an older report says it wasn't saved rather than recomputing it. The report is visual (funnel chart with each step's count, conviction-tier bar, "what you skipped" table), counts distinct names, and is **frozen as an immutable artifact** the moment it's generated — a month picker lets you browse past reports without them changing. Each report covers **one calendar month** (the email on the first Sunday of December covers 1–30 November), and each pick's result is measured up to the day the report was generated. **Generate** rebuilds the last completed month, or the month you picked in the picker; reports made before 2026-11-17 covered the 4 weeks ending on a Sunday and show their own dates. Regenerating a month that was already emailed shows a preview and keeps the emailed version; only **Replace the emailed version** overwrites it. If your trade journal or the recommendations can't be read, no report is built (it would otherwise read every name as skipped).
 

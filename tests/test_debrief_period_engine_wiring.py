@@ -258,3 +258,46 @@ def test_cron_debrief_recs_start_comes_from_recs_load_start():
     src = ast.get_source_segment(CRON.read_text(encoding="utf-8"), _run_debrief_node())
     assert _pin_cron_recs_start(src)
     assert not _pin_cron_recs_start(_without(src, "_dec.recs_load_start(week_start)", "week_start"))
+
+
+def test_app_generate_now_passes_the_standing_inputs(app_parts):
+    """Batch 1b C2b: Generate Now builds `debrief_standing.load_inputs` and hands it to the
+    package that carries `rec_events=`; the headings come from `section_heading` on every
+    render path; the old fixed "One thing to watch" label is gone from app.py."""
+    text, tree, _r, _d = app_parts
+    all_calls = _calls(tree)
+    loads = [c for n, c in all_calls if n == "load_inputs"
+             and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name)
+             and c.func.value.id == "_dstd"]
+    assert loads, "app.py must call _dstd.load_inputs"
+    builds = [c for n, c in all_calls if n == "build_debrief_package"
+              and any(k.arg == "rec_events" for k in c.keywords)]
+    assert len(builds) == 1
+    kw = {k.arg: k.value for k in builds[0].keywords}
+    assert "standing_inputs" in kw
+    # the value is the NAME assigned from _dstd.load_inputs (never None / a literal) ...
+    assert isinstance(kw["standing_inputs"], ast.Name)
+    assigned = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == kw["standing_inputs"].id
+                        for t in n.targets)
+                and isinstance(n.value, ast.Call) and n.value in loads]
+    assert assigned, "standing_inputs must be the result of _dstd.load_inputs"
+    # ... fed the same trades frame as the package
+    assert ast.dump(assigned[0].value.args[1]) == ast.dump(kw["trades_df"])
+    # ordered: the standing read comes before the package it feeds
+    assert min(c.lineno for c in loads) < builds[0].lineno
+    headings = [c for n, c in all_calls if n == "section_heading"
+                and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name)
+                and c.func.value.id == "_dstd"]
+    assert len(headings) >= 3
+    # the stored-row loop reads each row's own version (old rows -> "(old wording)")
+    assert any(len(c.args) == 2 and "_wd.get(\'decision_sections_version\')"
+               in ast.unparse(c.args[1]).replace('"', "'") for c in headings)
+    assert '("One thing to watch", "section_watchnext")' not in text
+    assert '("Patterns this week", "section_patterns")' not in text
+
+
+def test_app_track_record_uses_the_shared_spy_period_rule(app_parts):
+    text = app_parts[0]
+    assert "spy_period_for(_tr_days)" in text
+    assert "_tr_days >= 90 or _tr_days == 0" not in text

@@ -102,12 +102,11 @@ _BUY_L_LATE_EVENING = pd.DataFrame([trade("AAA", "BUY", "2026-12-25T02:00:00+00:
     dict(manual=None),
     dict(carry={}),
     dict(carry={"AAA": crow(as_of=date(2026, 12, 23))}),
-    dict(carry={"AAA": crow(as_of=date(2026, 12, 28))}),
     dict(closes={}),
     dict(trades=_SPLIT),
     dict(trades=_BUY_L),
     dict(trades=_BUY_L_LATE_EVENING),
-], ids=["carry-none", "manual-none", "no-carry-row", "as-of-before-L", "as-of-after-week",
+], ids=["carry-none", "manual-none", "no-carry-row", "as-of-before-L",
         "no-close-on-L", "split-in-window", "buy-on-L", "buy-on-L-late-evening-et"])
 def test_each_unverifiable_stop_cause_gives_the_watch_no_decision_line(over):
     assert lines(**over) == [
@@ -678,3 +677,80 @@ def test_patterns_keeps_the_minus_sign_on_a_kept_measured_fact():
     assert "• 5 of 7 buys were above the 50-day average" in out
     assert "• Month-to-date you made 6 buys" in out
     assert "**" not in out
+
+
+# ── C2b review 2026-12-26: a debrief generated after N's close; a carry row rewritten after L ──
+
+def test_a_carry_row_rewritten_after_L_reads_recalculated_never_unreadable():
+    out = lines(carry={"AAA": crow(as_of=date(2026, 12, 28))})
+    assert out == [LEAD, "No decision on AAA: its held stop has been recalculated since Thu Dec 24."]
+    out2 = lines(sightings=sdf(sight("AAA", None), sight("BBB", None)),
+                 holdings={"AAA": 10.0, "BBB": 5.0},
+                 carry={"AAA": crow(as_of=date(2026, 12, 28)),
+                        "BBB": {"ticker": "BBB", "as_of": date(2026, 12, 29), "stop": 1.0}},
+                 closes={"AAA": 120.0, "BBB": 9.0})
+    assert ("No stop decision on AAA, BBB: their held stops have been recalculated since "
+            "Thu Dec 24.") in out2
+    assert not any("couldn't be read" in x for x in out2)
+
+
+from stock_analyzer.market_time import ET  # noqa: E402
+
+
+def _at(y, m, d, hh, mm):
+    return ET.localize(datetime(y, m, d, hh, mm))     # pytz: never tzinfo=ET (LMT offset)
+
+
+@pytest.mark.parametrize("gen,late", [
+    (_at(2026, 12, 27, 18, 5), False),    # the Sunday cron
+    (_at(2026, 12, 28, 10, 0), False),    # Monday N, before its close
+    (_at(2026, 12, 28, 16, 0), True),     # N's close
+    (_at(2026, 12, 29, 9, 0), True),      # Tuesday
+    (_at(2027, 1, 2, 11, 0), True),       # the next Saturday
+])
+def test_a_debrief_generated_at_or_after_N_close_states_no_standing_decision(gen, late):
+    out = ds.decide(inp(generated_at=gen))
+    if late:
+        assert out["kind"] == "after_next_session"
+        assert out["lines"] == [
+            f"No standing sell decision in this debrief: it was generated on "
+            f"{ds.session_labels.day_label(gen.date())}, after Mon Dec 28's close, the session "
+            "these decisions were for; 🏠 Act Today states today's sell decisions."]
+    else:
+        assert out["kind"] == "ok" and out["lines"][0] == LEAD
+
+
+def test_a_holiday_monday_moves_N_and_a_monday_click_is_still_in_time():
+    L2, N2 = date(2027, 1, 15), date(2027, 1, 19)                 # MLK Monday 01-18
+    base = dict(L=L2, N=N2, week_start=date(2027, 1, 11), week_ending=date(2027, 1, 17),
+                carry={"AAA": crow(as_of=L2)},
+                sightings=sdf(sight("AAA", "WATCH", seen="2027-01-15T14:45:00+00:00",
+                                    price_session=L2)))
+    assert ds.decide(inp(generated_at=_at(2027, 1, 18, 15, 0), **base))["kind"] == "ok"
+    assert ds.decide(inp(generated_at=_at(2027, 1, 19, 16, 30), **base))["kind"] == (
+        "after_next_session")
+
+
+def test_a_naive_or_missing_generation_clock_is_ignored():
+    assert ds.decide(inp(generated_at=datetime(2027, 1, 2, 11, 0)))["kind"] == "ok"
+    assert ds.decide(inp(generated_at="2027-01-02"))["kind"] == "ok"
+
+
+def test_load_inputs_stamps_the_generation_clock(monkeypatch):
+    monkeypatch.setattr(ds, "now_et", lambda: _at(2026, 12, 26, 9, 0))
+    got = ds.load_inputs(_Db(sightings=sdf(), carry={}, manual={}), TRADES0, _daily([]), WS, WE)
+    assert got["generated_at"] == _at(2026, 12, 26, 9, 0)
+
+
+def test_patterns_counts_only_trades_up_to_the_week_end(monkeypatch):
+    seen = {}
+
+    def _tv(trades_df, closes, spy_df, today=None):
+        seen["ids"] = sorted(trades_df["id"].tolist())
+        return None
+    monkeypatch.setattr(ds, "track_verdict", _tv)
+    trades = pd.DataFrame([trade("AAA", "BUY", "2026-12-01T15:00:00+00:00", id_=1),
+                           trade("BBB", "BUY", "2026-12-28T00:30:00+00:00", id_=2),   # Sun 7:30 PM ET
+                           trade("CCC", "BUY", "2026-12-28T15:00:00+00:00", id_=3)])  # after the week
+    ds.load_inputs(_Db(sightings=sdf(), carry={}, manual={}), trades, _daily([]), WS, WE)
+    assert seen["ids"] == [1, 2]

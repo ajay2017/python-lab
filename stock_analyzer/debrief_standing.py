@@ -48,7 +48,7 @@ from stock_analyzer import (
     track_record_edge,
     trade_review,
 )
-from stock_analyzer.market_time import ET
+from stock_analyzer.market_time import ET, now_et
 
 SECTIONS_VERSION = 1
 HEADING_STANDING = "Standing sell decisions"
@@ -157,6 +157,20 @@ def track_verdict(trades_df, closes, spy_df, today=None) -> "dict | None":
         return None
 
 
+def _through(trades_df, last_day):
+    """`trades_df` cut to rows whose ET `traded_at` date is on or before `last_day`, so a
+    debrief generated after the week counts the same trades the Sunday run did. An
+    unreadable frame or date is passed through unchanged (track_verdict then decides)."""
+    try:
+        if trades_df is None or getattr(trades_df, "empty", True) or last_day is None:
+            return trades_df
+        keep = [(_et_date(v) is not None and _et_date(v) <= last_day)
+                for v in trades_df["traded_at"]]
+        return trades_df[keep]
+    except Exception:   # noqa: BLE001
+        return trades_df
+
+
 def load_inputs(db, trades_df, daily_snapshots_df, week_start, week_ending) -> dict:
     """Everything `decide` reads, each part None when its read failed (never an empty
     container standing in for a failed read). Never raises.
@@ -168,7 +182,7 @@ def load_inputs(db, trades_df, daily_snapshots_df, week_start, week_ending) -> d
     stops and the owner's manual stops; `track` = `track_verdict`; `trades` = `trades_df`
     (the split / buy-on-`L` stop checks read it)."""
     out = {"sightings": None, "carry": None, "manual": None, "holdings": None,
-           "closes": None, "book": None, "track": None, "trades": trades_df, "L": None, "N": None,
+           "closes": None, "book": None, "track": None, "generated_at": None, "trades": trades_df, "L": None, "N": None,
            "week_start": week_start, "week_ending": week_ending}
     try:
         L = data.previous_trading_day(week_ending + timedelta(days=1))
@@ -176,6 +190,8 @@ def load_inputs(db, trades_df, daily_snapshots_df, week_start, week_ending) -> d
         while not data.is_trading_day(N):
             N += timedelta(days=1)
         out["L"], out["N"] = L, N
+        # the clock the decisions are read at: after N's close they are history (C2b review)
+        out["generated_at"] = now_et()
     except Exception:   # noqa: BLE001
         return out
     try:
@@ -232,7 +248,8 @@ def load_inputs(db, trades_df, daily_snapshots_df, week_start, week_ending) -> d
         except Exception:   # noqa: BLE001 - what the Track Record page does with no SPY
             spy_df = None
         # unread closes = open buys unpriced = counts that differ from Track Record: no verdict
-        out["track"] = (track_verdict(trades_df, out["closes"], spy_df, today=L)
+        out["track"] = (track_verdict(_through(trades_df, week_ending), out["closes"],
+                                      spy_df, today=L)
                         if out["closes"] is not None else None)
     except Exception:   # noqa: BLE001
         out["track"] = None
@@ -303,7 +320,13 @@ def _stop_state(T, carry, manual, closes, splits, buys_l, L, N) -> dict:
         if carry is None or manual is None or closes is None:
             return unver
         row = carry.get(T)
-        if not isinstance(row, dict) or _date(row.get("as_of")) != L:
+        if not isinstance(row, dict):
+            return unver
+        _asof = _date(row.get("as_of"))
+        if _asof is not None and _asof > L:
+            # the nightly carry row was rewritten after L: readable, but no longer L's stop
+            return {"state": "recalculated", "x": None}
+        if _asof != L:
             return unver
         close = _num(closes.get(T))
         if close is None or close <= 0 or T in splits or T in buys_l:
@@ -351,6 +374,16 @@ def _decide(inputs) -> dict:
         raise ValueError("no L / N")
     dl, ct = session_labels.day_label, session_labels.clock_text
     Ls, Ns = dl(L), dl(N)
+    gen = inputs.get("generated_at")
+    if isinstance(gen, datetime) and gen.tzinfo is not None \
+            and gen >= session_phase.session_close(N):
+        # generated after the session these decisions were for (a later 💡 Generate Now or
+        # a forced retry): the stops have been rewritten since, so state none
+        return {"kind": "after_next_session",
+                "lines": [f"No standing sell decision in this debrief: it was generated on "
+                          f"{dl(gen.astimezone(ET).date())}, after {Ns}'s close, the session "
+                          "these decisions were for; 🏠 Act Today states today's sell "
+                          "decisions."]}
 
     holdings_raw = inputs.get("holdings")
     if holdings_raw is None:
@@ -403,26 +436,33 @@ def _decide(inputs) -> dict:
     unknown: list = []
     nostop: list = []
     clear: set = set()
+    recalc: list = []
+
+    def _no_stop(t, st):
+        (recalc if st["state"] == "recalculated" else nostop).append(t)
+
     for t in held:
         st = stops[t]
         ok_stop = st["state"] == "above"
+        why = (f"its held stop has been recalculated since {Ls}"
+               if st["state"] == "recalculated" else f"its held stop for {Ls} couldn't be read")
         if st["state"] == "breached":
             breach.append(f"{t}: sell all on {Ns} — it closed at or below its held stop "
                           f"({_usd(st['x'])}) on {Ls}.")
             continue
         if global_line is not None:              # no tier read to speak of: the stop line only
             if not ok_stop:
-                nostop.append(t)
+                _no_stop(t, st)
             continue
         stop_sentence = (f" It exits if it closes below its held stop ({_usd(st['x'])} on {Ls})."
                          if ok_stop else
-                         f" No stop decision: its held stop for {Ls} couldn't be read.")
+                         f" No stop decision: {why}.")
         x = latest.get(t)
         if x is None:
             unknown.append(f"No decision on {t} — no protective check was recorded for it "
                            "this week.")
             if not ok_stop:
-                nostop.append(t)
+                _no_stop(t, st)
             continue
         if x["price_session"] != L:
             unknown.append(f"No decision on {t} — its last protective check was on "
@@ -430,13 +470,13 @@ def _decide(inputs) -> dict:
                            f"No decision on {t} — its last protective check was before "
                            f"{Ls}.")
             if not ok_stop:
-                nostop.append(t)
+                _no_stop(t, st)
             continue
         if not x["assessed"]:
             unknown.append(f"No decision on {t} — the protective check couldn't read it at "
                            "the last check.")
             if not ok_stop:
-                nostop.append(t)
+                _no_stop(t, st)
             continue
         tier, ro = x["tier"], x["risk_off"]
         if tier == "EXIT":
@@ -458,11 +498,11 @@ def _decide(inputs) -> dict:
         elif tier == "WATCH":
             watch.append(f"{t}: no sell from its WATCH tier; it exits if it closes below its "
                          f"held stop ({_usd(st['x'])} on {Ls})." if ok_stop else
-                         f"No decision on {t}: its held stop for {Ls} couldn't be read.")
+                         f"No decision on {t}: {why}.")
         elif ok_stop:
             clear.add(t)
         else:
-            nostop.append(t)
+            _no_stop(t, st)
 
     lines: list = []
     if lead:
@@ -474,6 +514,10 @@ def _decide(inputs) -> dict:
         _poss = "its held stop" if len(nostop) == 1 else "their held stops"
         lines.append(f"No stop decision on {', '.join(sorted(nostop))}: {_poss} "
                      f"for {Ls} couldn't be read.")
+    if recalc:
+        _poss = "its held stop" if len(recalc) == 1 else "their held stops"
+        lines.append(f"No stop decision on {', '.join(sorted(recalc))}: {_poss} "
+                     f"{'has' if len(recalc) == 1 else 'have'} been recalculated since {Ls}.")
     lines += _sold_line()
     if global_line is None and len(clear) == len(held):
         lines.append("No held name carries a sell from its tier or its stop: no WATCH, TRIM "
