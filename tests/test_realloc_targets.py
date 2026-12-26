@@ -61,6 +61,11 @@ def _plain(text):
     assert "$" not in text and "**" not in text and "<" not in text and ">" not in text
 
 
+_NO_CANDIDATE = {"names": [], "skipped": [], "text": (
+    "No reallocation target today: 🏠 Grow Today and its 📋 Watchlist lane have no sized buy. "
+    "Hold the cash.")}
+
+
 # ═══ the owner's case ═══════════════════════════════════════════════════════
 
 def test_csgp_unsized_by_the_budget_is_not_a_target():
@@ -81,9 +86,9 @@ def test_csgp_sized_but_below_the_2_to_1_bar_is_not_a_target():
     assert out["names"] == []
     assert out["skipped"] == [{"ticker": "CSGP", "kind": "rr",
                                "why": "entry R:R 0.6:1, below the 2:1 entry bar"}]
-    # sized, so today's budget isn't used up: a Watchlist name could still qualify
+    # C3b-7: the lane is read directly, so the old "or see 📋 Watchlist" either/or is retired
     assert out["text"] == ("No reallocation target today: CSGP — entry R:R 0.6:1, below "
-                           "the 2:1 entry bar. Hold the cash, or see 📋 Watchlist.")
+                           "the 2:1 entry bar. Hold the cash.")
 
 
 # ═══ what counts as sized ════════════════════════════════════════════════════
@@ -196,7 +201,7 @@ def test_the_trimmed_name_and_duplicates_are_excluded():
 def test_an_item_without_a_score_or_ticker_is_not_a_candidate():
     g = _grow([_pick("AAA", None), _pick("", 80.0), {"x": 1}, "junk"],
               [_add("BBB", None), _add("CCC", float("nan"))])
-    assert rt.targets(g, None) is None
+    assert rt.targets(g, None) == _NO_CANDIDATE   # C3b-7: a dict grow says so, never None
 
 
 def test_a_score_just_below_the_buy_line_never_prints_the_line():
@@ -205,10 +210,16 @@ def test_a_score_just_below_the_buy_line_never_prints_the_line():
     assert out["names"] == ["MSFT (composite 64.6)"]
 
 
-@pytest.mark.parametrize("grow", [None, {}, "x", {"new_picks": None, "add_positions": "y"},
-                                  _grow()])
-def test_no_candidates_returns_none(grow):
+@pytest.mark.parametrize("grow", [None, "x", 7, ["a"]])
+def test_a_non_dict_grow_returns_none(grow):
     assert rt.targets(grow, "CRWD") is None
+
+
+@pytest.mark.parametrize("grow", [{}, {"new_picks": None, "add_positions": "y"}, _grow()])
+def test_no_candidates_in_a_dict_grow_states_the_decision(grow):
+    out = rt.targets(grow, "CRWD")
+    assert out == _NO_CANDIDATE
+    _plain(out["text"])
 
 
 def test_texts_are_plain_and_inputs_untouched():
@@ -245,7 +256,10 @@ def test_the_home_pointer_calls_the_decision_and_escapes_it():
     assert "realloc_targets.targets(" in blk
     assert "_db_grow" in blk and "_db_ticker" in blk
     assert 'st.session_state.get("_new_position_budget_cache")' in blk
-    assert "No composite-verified deployment options" in blk   # no-candidate fallback kept
+    # C3b-7: None now means only an unreadable Grow dict or an error, and says so (no hedge)
+    assert "No reallocation decision: today's 🏠 Grow Today couldn't be read." in blk
+    assert "consider Watchlist or hold cash" not in APP
+    assert "No composite-verified deployment options" not in APP
     assert "def _alt_targets(" not in APP                       # the old helper is gone
     # Reviewer FIX-FIRST (2026-11-30): `_act_text` also feeds the 📒 Log this trim form
     # (signal_context / notes -> the journal's signal_seen), so the pointer is appended
@@ -280,13 +294,16 @@ def test_reasons_are_grouped_one_clause_each():
     out = rt.targets(g, None)
     assert out["text"] == ("No reallocation target today: A, C — today's new-position "
                            "budget is used up; B — entry R:R 0.6:1, below the 2:1 entry "
-                           "bar. Hold the cash, or see 📋 Watchlist.")
+                           "bar. Hold the cash.")
     assert [s["ticker"] for s in out["skipped"]] == ["A", "B", "C"]
 
 
-def test_only_size_skips_say_hold_the_cash_without_the_watchlist():
+def test_every_no_target_text_ends_hold_the_cash_never_the_watchlist_either_or():
     g = _grow([_pick("A", 70.0, sizing={"budget_exhausted": True})])
     assert rt.targets(g, None)["text"].endswith(". Hold the cash.")
+    g = _grow([_pick("B", 71.0, rr={"rr": 0.6, "state": "ok"})])
+    t = rt.targets(g, None)["text"]
+    assert t.endswith(". Hold the cash.") and "see 📋 Watchlist" not in t
 
 
 @pytest.mark.parametrize("extra", [{"budget_capped": True, "budget_uncapped_shares": 20},
@@ -302,3 +319,169 @@ def test_the_pass_rule_is_the_shared_g32_predicate():
         m = {"rr": rr, "state": "ok", "why": "ok"}
         named = bool(rt.targets(_grow([_pick("AAA", 70.0, rr=m)]), None)["names"])
         assert named is entry_rr.clears(m)
+
+
+# ═══ C3b-7: the Watchlist lane's sized buys are targets too ══════════════════
+
+def _lane_card(t, score=70.0, rr=2.4, shares=10, action="ENTER_NOW", sizing=None):
+    c = {"ticker": t, "action": action, "score": score, "rr": rr, "emailed": False,
+         "sizing": _sz(shares) if sizing is None else sizing}
+    return c
+
+
+def _with_lane(g, *cards):
+    out = dict(g)
+    out["watchlist_lane"] = {"state": "ok", "cards": list(cards)}
+    return out
+
+
+def test_a_sized_lane_card_is_a_target_named_with_its_label():
+    g = _with_lane(_grow(), _lane_card("NVDA", 72.0, rr=2.4))
+    out = rt.targets(g, "CRWD")
+    assert out["names"] == ["NVDA (composite 72, 📋 Watchlist)"] and out["skipped"] == []
+    assert out["text"] == "Reallocate to: NVDA (composite 72, 📋 Watchlist)."
+    _plain(out["text"])
+
+
+def test_grow_names_keep_their_plain_label_beside_a_lane_name():
+    g = _with_lane(_grow([_pick("AAA", 80.0)]), _lane_card("NVDA", 72.0))
+    out = rt.targets(g, None)
+    assert out["names"] == ["AAA (composite 80)", "NVDA (composite 72, 📋 Watchlist)"]
+
+
+def test_an_unsized_lane_card_is_skipped_with_the_budget_reason():
+    g = _with_lane(_grow(), _lane_card("NVDA", sizing={"budget_exhausted": True}))
+    out = rt.targets(g, None)
+    assert out["names"] == [] and out["skipped"] == [
+        {"ticker": "NVDA", "kind": "size", "why": "today's new-position budget is used up"}]
+    assert out["text"] == ("No reallocation target today: NVDA — today's new-position budget "
+                           "is used up. Hold the cash.")
+    assert rt.targets(g, None, budget_cache={"state": "called"})["skipped"][0]["why"] == (
+        "net capital is at or below zero")
+
+
+@pytest.mark.parametrize("rr, why", [
+    (None, "entry R:R couldn't be measured"),
+    ("2.5", "entry R:R couldn't be measured"),
+    (float("nan"), "entry R:R couldn't be measured"),
+    (1.5, "entry R:R 1.5:1, below the 2:1 entry bar"),
+])
+def test_a_lane_card_whose_rr_is_missing_or_below_the_bar_is_skipped(rr, why):
+    card = _lane_card("NVDA", rr=rr)
+    if rr is None:
+        card.pop("rr")
+    out = rt.targets(_with_lane(_grow(), card), None)
+    assert out["names"] == [] and out["skipped"] == [{"ticker": "NVDA", "kind": "rr", "why": why}]
+
+
+def test_a_lane_card_at_exactly_the_bar_passes():
+    out = rt.targets(_with_lane(_grow(), _lane_card("NVDA", rr=C.RR_ENTRY_MIN)), None)
+    assert out["names"] == ["NVDA (composite 70, 📋 Watchlist)"]
+
+
+def test_a_lane_ticker_equal_to_a_grow_pick_is_listed_once():
+    g = _with_lane(_grow([_pick("NVDA", 80.0)]), _lane_card("NVDA", 72.0))
+    out = rt.targets(g, None)
+    assert out["names"] == ["NVDA (composite 80)"] and out["skipped"] == []
+    g = _with_lane(_grow([_pick("NVDA", 80.0, sizing={"budget_exhausted": True})]),
+                   _lane_card("NVDA", 72.0))
+    out = rt.targets(g, None)
+    assert [s["ticker"] for s in out["skipped"]] == ["NVDA"] and out["names"] == []
+
+
+def test_skip_ticker_is_honoured_for_a_lane_card():
+    out = rt.targets(_with_lane(_grow(), _lane_card("crwd")), "CRWD")
+    assert out == _NO_CANDIDATE
+
+
+def test_a_non_enter_now_lane_card_is_ignored():
+    g = _with_lane(_grow(), _lane_card("A", action="NEAR_ENTRY"), _lane_card("B", action=None),
+                   _lane_card("C", action="ENTRY_HELD"))
+    assert rt.targets(g, None) == _NO_CANDIDATE
+
+
+def test_lane_cards_are_capped_at_the_limit_with_the_grow_names():
+    g = _with_lane(_grow([_pick("A", 70.0), _pick("B", 71.0)]),
+                   _lane_card("L1", 90.0), _lane_card("L2", 95.0))
+    out = rt.targets(g, None)
+    assert [n.split(" ")[0] for n in out["names"]] == ["L1", "B", "A"]
+    assert all(s["ticker"] != "L2" for s in out["skipped"])   # never considered past the limit
+
+
+def test_lane_cards_never_mutate_the_input():
+    g = _with_lane(_grow([_pick("AAA", 70.0)]), _lane_card("NVDA"))
+    snap = copy.deepcopy(g)
+    rt.targets(g, None)
+    assert g == snap
+
+
+@pytest.mark.parametrize("lane", [
+    None, "x", 7, [], {}, {"cards": None}, {"cards": "y"}, {"cards": {"NVDA": 1}},
+    {"cards": [None, "junk", 3, {"ticker": "", "action": "ENTER_NOW", "score": 70.0}]},
+    {"state": "held", "cards": []},
+])
+def test_a_missing_or_malformed_lane_leaves_grow_only_output_byte_identical(lane):
+    base = _grow([_pick("AAA", 71.2), _pick("CSGP", 65.0, sizing={"budget_exhausted": True})],
+                 [_add("MSFT", 68.0)])
+    with_lane = dict(base)
+    with_lane["watchlist_lane"] = lane
+    assert rt.targets(with_lane, "CRWD") == rt.targets(base, "CRWD")
+    only_skips = _grow([_pick("CSGP", 65.0, sizing={"budget_exhausted": True})])
+    w = dict(only_skips)
+    w["watchlist_lane"] = lane
+    assert rt.targets(w, None) == rt.targets(only_skips, None)
+
+
+def test_a_hostile_lane_card_never_raises():
+    class Boom(dict):
+        def get(self, *a, **k):
+            raise RuntimeError("boom")
+    g = _grow([_pick("AAA", 70.0)])
+    g["watchlist_lane"] = {"cards": [Boom()]}
+    assert rt.targets(g, None) is None      # the exception path: no decision, never a raise
+
+
+# ── C3b-7 Opus review: one lane reader (watchlist_lane_view.shown_buys) ─────────────────────────
+from stock_analyzer import tone_freshness as _tf
+from stock_analyzer import watchlist_lane_view as _wlv
+
+
+def test_a_card_the_block_hides_is_never_named_or_counted():
+    # a held lane, a closed lane and an unknown state show no card in the block
+    for state in ("held", "closed", "bogus"):
+        g = _grow()
+        g["watchlist_lane"] = {"state": state, "cards": [_lane_card("NVDA", 72.0)]}
+        assert _wlv.shown_buys(g) == {}
+        out = rt.targets(g, "CRWD")
+        assert all("NVDA" not in n for n in (out or {}).get("names", []))
+        assert all(s["ticker"] != "NVDA" for s in (out or {}).get("skipped", []))
+        assert _tf.lane_sized_count(g) == 0
+
+
+def test_a_duplicate_ticker_lane_reads_unread_so_nothing_is_named():
+    g = _with_lane(_grow(), _lane_card("NVDA", 72.0), _lane_card("NVDA", 71.0))
+    assert _wlv.shown_buys(g) == {}
+    out = rt.targets(g, "CRWD")
+    assert all("NVDA" not in n for n in (out or {}).get("names", []))
+    assert _tf.lane_sized_count(g) == 0
+
+
+def test_shown_buys_matches_the_block_cards():
+    g = _with_lane(_grow(), _lane_card("NVDA", 72.0, shares=10), _lane_card("AMD", 70.0, shares=0))
+    shown = _wlv.shown_buys(g)
+    assert set(shown) == {"NVDA", "AMD"}
+    assert shown["NVDA"] == 10 and shown["AMD"] is None
+    assert _tf.lane_sized_count(g) == 1
+
+
+def test_shown_buys_never_raises():
+    assert _wlv.shown_buys(None) == {}
+    assert _wlv.shown_buys({"watchlist_lane": 7}) == {}
+    assert _wlv.shown_buys({}) == {}
+
+
+def test_the_trim_card_passes_none_for_an_offline_brief():
+    import ast, pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
+    i = src.index("realloc_targets.targets(")
+    assert "None if is_offline_brief(_daily_brief) else _db_grow" in src[i:i + 300]

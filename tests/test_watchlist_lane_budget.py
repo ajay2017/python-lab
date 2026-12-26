@@ -473,7 +473,12 @@ def test_gate_ledger_g32_shadow_and_realloc_targets_ignore_the_lane_key():
             == gate_ledger.build_suppression_rows(base, rec_date=day, source="app", tone="bull"))
     assert (g32_shadow.build_shadow_rows(laned, day, "app")
             == g32_shadow.build_shadow_rows(base, day, "app"))
-    assert realloc_targets.targets(laned, "ZZZ") == realloc_targets.targets(base, "ZZZ")
+    # C3b-7 (2026-12-26): realloc_targets now READS the lane (a sized ENTER_NOW card is a target);
+    # these cards carry no `rr`, so they are listed as skipped and Grow's own names are unchanged.
+    _lt, _bt = realloc_targets.targets(laned, "ZZZ"), realloc_targets.targets(base, "ZZZ")
+    assert _lt["names"] == _bt["names"] and _bt["names"]
+    assert [s["ticker"] for s in _lt["skipped"]] == ["LLL", "KKK"]
+    assert all(s["kind"] == "rr" for s in _lt["skipped"])
     assert "watchlist_lane" not in gate_ledger._BUCKET_LANES
     assert all(key != "watchlist_lane" for key, _, _ in g32_shadow._LANES)
 

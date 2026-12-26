@@ -451,13 +451,30 @@ def _count_setups(grow) -> int:
     return n
 
 
+def lane_sized_count(grow) -> int:
+    """C3b-7: how many buy cards 🏠 Home's 📋 From your Watchlist block shows WITH a size today,
+    read through the block's own reader (``watchlist_lane_view.shown_buys``), so the count never
+    includes a card the block hides. 0 on anything malformed, an unread / held / closed lane, or a
+    lane that isn't there. Never raises."""
+    try:
+        # The block's own reader (one detector for every lane count). Imported here: watchlist_lane_view
+        # imports hold_reasons, which imports this module.
+        from stock_analyzer import watchlist_lane_view
+        return sum(1 for sh in watchlist_lane_view.shown_buys(grow).values() if sh is not None)
+    except Exception:
+        return 0
+
+
 def grow_count_text(grow) -> str:
     """The Today's Actions card's Grow Today line (no emoji): "Grow Today held"
     when Grow Today is holding every entry (never "0 Grow Today"), else
-    "<n> Grow Today" over picks + adds."""
+    "<n> Grow Today" over picks + adds, plus " · <k> Watchlist" when k sized Watchlist
+    lane buys stand today (C3b-7, `lane_sized_count`)."""
     if isinstance(grow, dict) and isinstance(grow.get("entry_hold"), dict):
         return "Grow Today held"
-    return f"{_count_setups(grow)} Grow Today"
+    text = f"{_count_setups(grow)} Grow Today"
+    k = lane_sized_count(grow)
+    return f"{text} · {k} Watchlist" if k > 0 else text
 
 
 def grow_header_view(grow, tone) -> dict:

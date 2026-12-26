@@ -8,12 +8,19 @@ shadow field) has `state == "ok"` and a finite numeric `rr >= RR_ENTRY_MIN` (unr
 compare; no_upside and unknown are skipped: when in doubt name nothing). Pointer only:
 Grow Today's picks / sizes / the g32_shadow population are unchanged. Pure, never raises,
 never mutates its input; no `$`, `**`, `<`, `>` in any text.
+
+C3b-7 (BuyWindowSplit Part 2, 2026-12-26): a sized ENTER_NOW card of Home's Watchlist lane
+(`grow["watchlist_lane"]["cards"]`, postpass-budgeted `sizing`, `rr` = the same `entry_rr.measure`
+number) is a candidate too, capped like the adds and named "T (composite N, 📋 Watchlist)"; the
+"Hold the cash, or see 📋 Watchlist." either/or is retired (the lane is read directly). A dict
+`grow` with no candidate at all returns a no-target dict (never None); None stays for a non-dict
+`grow` or an error.
 """
 from __future__ import annotations
 
 import math
 
-from stock_analyzer import budget_view, entry_rr
+from stock_analyzer import budget_view, entry_rr, watchlist_lane_view
 from stock_analyzer.constants import COMPOSITE_BUY, RR_ENTRY_MIN
 from stock_analyzer.rr_readout import fmt_ratio_vs
 from stock_analyzer.score_text import composite_score_text
@@ -53,24 +60,35 @@ def _rr_skip_why(m) -> "str | None":
 def targets(grow, skip_ticker, *, budget_cache=None, limit=3) -> "dict | None":
     """Reallocation targets for the weak-large trim card, from the POST-BUDGET
     Grow Today dict. Candidates: `new_picks` (score `composite_score`), then, while
-    fewer than `limit` targets are found, `add_positions` (score `score`). Returns
+    fewer than `limit` targets are found, `add_positions` (score `score`), then the
+    Watchlist lane's ENTER_NOW cards (score `score`, R:R `rr`). Returns
     {"names": ["T (composite N)", ...], "skipped": [{"ticker", "kind": "size"|"rr", "why"}],
-    "text"} or
-    None when there is no candidate at all (or on any error). Never raises."""
+    "text"}; with no candidate at all a dict `grow` gets the no-target dict (empty names).
+    None only for a non-dict `grow` or on any error. Never raises."""
     try:
         if not isinstance(grow, dict):
             return None
         called = isinstance(budget_cache, dict) and budget_cache.get("state") == "called"
         skip = str(skip_ticker or "").strip().upper()
         seen: set = set()
-        found: list = []      # (ticker, score)
+        found: list = []      # (ticker, score, lane)
         skipped: list = []
 
-        def _consider(lst, score_key, capped):
+        def _grow_rr(it):
+            return it.get("entry_rr")
+
+        def _lane_rr(it):
+            # A lane card's `rr` is the same `entry_rr.measure` number Grow's `entry_rr` carries.
+            return ({"state": "ok", "rr": it.get("rr")} if _num(it.get("rr")) is not None
+                    else {"state": "unknown"})
+
+        def _consider(lst, score_key, capped, rr_of=_grow_rr, lane=False, action=None):
             for it in (lst if isinstance(lst, list) else []):
                 if capped and len(found) >= limit:
                     return
                 if not isinstance(it, dict):
+                    continue
+                if action is not None and it.get("action") != action:
                     continue
                 t = str(it.get("ticker") or "").strip().upper()
                 score = _num(it.get(score_key))
@@ -81,20 +99,32 @@ def targets(grow, skip_ticker, *, budget_cache=None, limit=3) -> "dict | None":
                     skipped.append({"ticker": t, "kind": "size", "why": budget_view.unsized_reason(
                         it.get("sizing"), called)})
                     continue
-                why = _rr_skip_why(it.get("entry_rr"))
+                why = _rr_skip_why(rr_of(it))
                 if why is not None:
                     skipped.append({"ticker": t, "kind": "rr", "why": why})
                     continue
-                found.append((t, score))
+                found.append((t, score, lane))
 
         _consider(grow.get("new_picks"), "composite_score", False)
         _consider(grow.get("add_positions"), "score", True)
+        # C3b-7: the Home Watchlist lane's sized ENTER_NOW cards are candidates too, capped like adds.
+        # Only the cards the 📋 From your Watchlist block itself shows (`shown_buys`, the one lane
+        # reader), so a card the block hides is never named.
+        _wl = grow.get("watchlist_lane")
+        _shown = watchlist_lane_view.shown_buys(grow)
+        _wl_raw = _wl.get("cards") if isinstance(_wl, dict) else None
+        _wl_cards = [c for c in (_wl_raw if isinstance(_wl_raw, list) else [])
+                     if isinstance(c, dict) and str(c.get("ticker") or "").strip().upper() in _shown]
+        _consider(_wl_cards, "score", True, rr_of=_lane_rr, lane=True, action="ENTER_NOW")
 
         if not found and not skipped:
-            return None
+            return {"names": [], "skipped": [], "text": (
+                "No reallocation target today: 🏠 Grow Today and its 📋 Watchlist lane have no "
+                "sized buy. Hold the cash.")}
         found.sort(key=lambda x: -x[1])
-        names = [f"{t} (composite {composite_score_text(s, COMPOSITE_BUY)})"
-                 for t, s in found[:limit]]
+        names = [f"{t} (composite {composite_score_text(s, COMPOSITE_BUY)}"
+                 f"{', 📋 Watchlist' if lane else ''})"
+                 for t, s, lane in found[:limit]]
         # One clause per reason, names grouped, in first-seen order (a busy day stays short).
         groups: dict = {}
         for s in skipped:
@@ -105,12 +135,9 @@ def targets(grow, skip_ticker, *, budget_cache=None, limit=3) -> "dict | None":
             if skipped:
                 text += " Not listed: " + skipped_txt + "."
         else:
-            # A name skipped on R:R had a size, so today's budget may still have room and a
-            # 📋 Watchlist name could qualify (a pointer, not a call: the Watchlist says
-            # itself when it can't size; the old fallback named it too).
-            tail = (" Hold the cash, or see 📋 Watchlist."
-                    if any(s["kind"] == "rr" for s in skipped) else " Hold the cash.")
-            text = "No reallocation target today: " + skipped_txt + "." + tail
+            # C3b-7: the Watchlist lane's sized cards are read directly above, so the old
+            # "or see 📋 Watchlist" either/or is retired: the decision is hold the cash.
+            text = "No reallocation target today: " + skipped_txt + ". Hold the cash."
         return {"names": names, "skipped": skipped, "text": text}
     except Exception:
         return None

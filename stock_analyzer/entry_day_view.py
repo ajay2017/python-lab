@@ -198,7 +198,8 @@ def _banner(state, pn, pn_sized, preason) -> "dict | None":
 def _count_text(grow, state, n, n_sized) -> str:
     if state in ("buying_unsized", "buying_partial"):
         suffix = "none sized" if n_sized == 0 else f"{n_sized} sized"
-        return f"{n} Grow Today ({suffix})"
+        k = tone_freshness.lane_sized_count(grow)       # C3b-7: sized Watchlist lane buys count too
+        return f"{n} Grow Today ({suffix})" + (f" · {k} Watchlist" if k > 0 else "")
     return tone_freshness.grow_count_text(grow)
 
 

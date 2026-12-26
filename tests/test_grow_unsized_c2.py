@@ -612,3 +612,76 @@ def test_the_view_changes_no_hold_input():
     edv.card_one_liner(g["new_picks"][0], edv.day_state(g, tone="bull"))
     assert json.dumps(g, sort_keys=True, default=str) == snap
     assert math.isfinite(1.0)
+
+
+# ═══ C3b-7: sized Watchlist lane buys count on Today's Actions ═══════════════
+
+def _lane(*cards):
+    return {"state": "ok", "cards": list(cards)}
+
+
+def _lcard(tk="NVDA", shares=10, action="ENTER_NOW"):
+    return {"ticker": tk, "action": action, "score": 72.0, "rr": 2.4,
+            "sizing": {"shares": shares} if shares is not None else None}
+
+
+def test_lane_sized_count_counts_only_sized_enter_now_cards():
+    f = tf.lane_sized_count
+    assert f({"watchlist_lane": _lane(_lcard("A"), _lcard("B"))}) == 2
+    assert f({"watchlist_lane": _lane(_lcard("A"), _lcard("B", shares=0))}) == 1
+    assert f({"watchlist_lane": _lane(_lcard("A", action="NEAR_ENTRY"))}) == 0
+    assert f({"watchlist_lane": _lane(_lcard("A", shares=None))}) == 0
+    assert f({"watchlist_lane": _lane(_lcard("A", shares=True))}) == 0
+    assert f({"watchlist_lane": _lane(_lcard("A", shares=float("nan")))}) == 0
+    # the count reads the block's own reader (watchlist_lane_view.shown_buys): a numeric-string size
+    # the block states is counted, so the count never disagrees with the block
+    assert f({"watchlist_lane": _lane(_lcard("A", shares="10"))}) == 1
+    for bad in (None, "x", 7, [], {}, {"cards": None}, {"cards": "y"}, {"cards": [None, 3, "z"]}):
+        assert f({"watchlist_lane": bad}) == 0
+    assert f(None) == 0 and f({}) == 0 and f("g") == 0
+
+
+def test_grow_count_text_adds_the_watchlist_count_only_when_positive():
+    g = _grow([_pick("A", _sized())])
+    assert tf.grow_count_text(g) == "1 Grow Today"
+    g["watchlist_lane"] = _lane()
+    assert tf.grow_count_text(g) == "1 Grow Today"
+    g["watchlist_lane"] = _lane(_lcard("N", shares=0))
+    assert tf.grow_count_text(g) == "1 Grow Today"
+    g["watchlist_lane"] = _lane(_lcard("N"))
+    assert tf.grow_count_text(g) == "1 Grow Today · 1 Watchlist"
+    g["watchlist_lane"] = _lane(_lcard("N"), _lcard("M"))
+    assert tf.grow_count_text(g) == "1 Grow Today · 2 Watchlist"
+    g["watchlist_lane"] = "garbage"
+    assert tf.grow_count_text(g) == "1 Grow Today"
+
+
+def test_a_held_grow_stays_grow_today_held_with_a_lane():
+    g = _grow(entry_hold={"check": "tone_unread", "reason": "x"})
+    g["watchlist_lane"] = _lane(_lcard("N"))
+    assert tf.grow_count_text(g) == "Grow Today held"
+    assert edv.day_state(g, tone="flat")["count_text"] == "Grow Today held"
+
+
+def test_day_state_count_text_carries_the_watchlist_count_on_buying_states():
+    g = _grow([_pick("A", _exhausted())])
+    g["watchlist_lane"] = _lane(_lcard("N"))
+    assert edv.day_state(g, tone="bull")["count_text"] == "1 Grow Today (none sized) · 1 Watchlist"
+    g = _grow([_pick("A", _sized()), _pick("B", _exhausted())])
+    g["watchlist_lane"] = _lane(_lcard("N"), _lcard("M"))
+    assert edv.day_state(g, tone="bull")["count_text"] == "2 Grow Today (1 sized) · 2 Watchlist"
+    g["watchlist_lane"] = _lane(_lcard("N", shares=0))
+    assert edv.day_state(g, tone="bull")["count_text"] == "2 Grow Today (1 sized)"
+    # fully sized day: the plain count, plus the lane's
+    g = _grow([_pick("A", _sized())])
+    g["watchlist_lane"] = _lane(_lcard("N"))
+    assert edv.day_state(g, tone="bull")["count_text"] == "1 Grow Today · 1 Watchlist"
+
+
+def test_count_text_without_a_lane_is_byte_identical():
+    g = _grow([_pick("A", _sized()), _pick("B", _exhausted())])
+    base = edv.day_state(copy.deepcopy(g), tone="bull")["count_text"]
+    for lane in (None, "x", {}, {"cards": None}, {"cards": []}):
+        w = copy.deepcopy(g)
+        w["watchlist_lane"] = lane
+        assert edv.day_state(w, tone="bull")["count_text"] == base == "2 Grow Today (1 sized)"

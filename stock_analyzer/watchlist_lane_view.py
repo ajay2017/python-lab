@@ -233,6 +233,25 @@ def _view(grow, allocs, held, sold, phase, called, mask, releasable) -> dict:
     return {"state": state, "lines": lines, "cards": views}
 
 
+def shown_buys(grow) -> dict:
+    """{TICKER: shares or None} for the buy cards `view(grow)` shows (C3b-7, Opus review): the ONE
+    reader behind every surface that counts or names Home's Watchlist lane buys (Today's Actions
+    count, the weak-large trim card's "Reallocate to:"), so none of them counts a card the 📋 From
+    your Watchlist block hides (a held / closed / unread lane, a malformed or duplicate card).
+    `shares` is the size the block states, None when it states no size. {} when the lane isn't
+    wired, shows no card, or on any error. Never raises."""
+    try:
+        v = view(grow)
+        cards = v.get("cards") if isinstance(v, dict) else None
+        out: dict = {}
+        for c in (cards if isinstance(cards, list) else []):
+            if isinstance(c, dict) and c.get("ticker"):
+                out[c["ticker"]] = c.get("shares")
+        return out
+    except Exception:
+        return {}
+
+
 def view(grow, *, allocs=None, held=None, sold=None, phase=None, called=False,
          mask=False, releasable=None) -> "dict | None":
     """The render-ready Watchlist lane, or None when it isn't wired.
