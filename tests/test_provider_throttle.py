@@ -375,5 +375,6 @@ def test_paused_crosscheck_is_not_cached_in_app():
     # `_price_xcheck_one`; a paused cross-check is still never called (so never cached) there.
     assert "_an_paused = bool(_an_validator_down)" in src
     assert "None if _an_paused else _price_xcheck_one(t)" in src
-    assert "None if _qr_paused else _price_xcheck_one(_qr_t)" in src
+    # (batch 1b C3b: Research's read moved into `_relay_buy_view`, `_rb_paused` / `ticker`)
+    assert "None if _rb_paused else _price_xcheck_one(ticker)" in src
     assert "None if _wl_paused else _price_xcheck_one(" in src

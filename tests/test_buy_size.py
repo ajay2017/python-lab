@@ -511,11 +511,10 @@ def _app_src():
 
 
 def _research_block():
+    """Batch 1b C3b: the Research sizing now lives in `_relay_buy_view`'s `_rb_size_for`."""
     src = _app_src()
-    a = src.index("_qr_dec = buy_decision.decide(")
-    b = src.index("buy_decision.research_view(")
-    assert a < b
-    return src[a:b]
+    a = src.index("def _relay_buy_view(")
+    return src[a:src.index("\ndef ", a + 10)]
 
 
 def test_app_calls_ask_for_twice_analysis_and_research():
@@ -527,19 +526,32 @@ def test_the_research_block_runs_one_downstream_plan_and_only_for_a_not_held_buy
     assert blk.count("_budget_downstream_plan(") == 1
     assert "buy_size.ask_for(" in blk
     assert "mirror_gt=True" in blk and "independent=True" in blk and "need_wl=True" in blk
-    assert '_qr_dec.get("held") is not True' in blk and '_qr_dec.get("offer_size") is True' in blk
+    # The held / offer_size gate is `buy_call_relay.compose`'s (unit-tested in
+    # tests/test_buy_call_relay.py); here the sizing callable and Research's inputs to it.
+    compose = (_ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
+    assert 'dec.get("held") is not True and dec.get("offer_size") is True' in compose
+    assert "size = size_for(dec)" in compose
     # Reviewer 2026-12-21: pin the inputs too (a mutant passing net_capital=None must fail).
-    assert "portfolio_value=portfolio_value, net_capital=_f255_net_cap," in blk
-    assert "_f255_nc, [_qr_ask[\"ask\"]]," in blk
-    assert '"portfolio_value": portfolio_value,' in blk and '"net_capital": _f255_net_cap}' in blk
+    assert "portfolio_value=portfolio_value, net_capital=net_capital," in blk
+    assert "ncap, [_rb_ask[\"ask\"]]," in blk
+    assert '"portfolio_value": portfolio_value,' in blk and '"net_capital": net_capital}' in blk
     assert "exc_info=True" in blk                # a sizing failure is logged, never silent
+    research = _app_src()
+    a = research.index("_qr_rl = _relay_buy_view(")
+    call = research[a:research.index('surface="research")', a)]
+    assert "portfolio_value=portfolio_value" in call and "net_capital=_f255_net_cap" in call
+    assert "ncap=_f255_nc" in call
 
 
 def test_the_research_view_call_passes_size():
-    src = _app_src()
-    i = src.index("buy_decision.research_view(")
-    call = src[i:src.index("today=_today_et())", i) + len("today=_today_et())")]
-    assert 'stop_breached=_qr_vi["stop_breached"], size=_qr_size,' in call
+    # Batch 1b C3b: `buy_call_relay.compose` builds the research_view call; the sized value is
+    # the one `size_for` returned (compose's unit test), and `_relay_buy_view` hands it
+    # `_rb_size_for`.
+    compose = (_ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
+    i = compose.index("buy_decision.research_view(")
+    call = compose[i:compose.index("today=today)", i)]
+    assert 'stop_breached=vi["stop_breached"], size=size,' in call
+    assert "size_for=_rb_size_for," in _research_block()
 
 
 def test_the_analysis_loop_calls_ask_for_and_keeps_the_size_res_key_presence():

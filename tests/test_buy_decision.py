@@ -49,8 +49,9 @@ _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _APP = _ROOT / "app.py"
 _BD_PATH = _ROOT / "stock_analyzer" / "buy_decision.py"
 
-# Two callers: 📈 Analysis and (C1b) 🏠 Research a Stock.
-APP_DECIDE_CALLS = 2
+# One direct caller: 📈 Analysis. (C1b) 🏠 Research a Stock now reaches `decide` through
+# `buy_call_relay.compose` (batch 1b C3b: `_relay_buy_view`), so app.py has no direct call for it.
+APP_DECIDE_CALLS = 1
 # ⚖️ Rebalancer's own read of Grow Today's add verdict stays in app.py (not Analysis).
 APP_HELD_ADD_VERDICT_CALLS = 1
 
@@ -1349,15 +1350,32 @@ def _view_inputs_helper():
     return src[a:src.index("\ndef ", a + 10)]
 
 
+def _relay_helper():
+    """`_relay_buy_view` (batch 1b C3b): the one assembly of the per-ticker buy / add call that
+    🏠 Research (and later the Scanner and Catalyst Watch) calls."""
+    src = _APP.read_text(encoding="utf-8")
+    a = src.index("def _relay_buy_view(")
+    return src[a:src.index("\ndef ", a + 10)]
+
+
 def test_research_block_reads_the_decision_not_the_raw_act_today_cards():
     blk = _research_block()
     assert '_daily_brief.get("act_today"' not in blk
     assert "act_today_flags" not in blk
+    # C3b: Research calls the one relay; the decide / research_view composition lives in
+    # `buy_call_relay.compose` (pinned there), the book / run context / view inputs in the helper.
+    assert "_relay_buy_view(" in blk
+    for needle in ("buy_decision.decide(", "buy_decision.research_view(",
+                   "buy_decision.ticker_inputs("):
+        assert needle not in blk, needle
+    helper = _relay_helper()
+    for needle in ("buy_decision.needs_run_ctx(", "_buy_book_inputs()", "_buy_check_run_ctx(",
+                   "_decision_view_inputs(", "buy_call_relay.compose("):
+        assert needle in helper, needle
+    relay = (_ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
     for needle in ("buy_decision.ticker_inputs(", "buy_decision.decide(",
-                   "buy_decision.research_view(",
-                   "buy_decision.needs_run_ctx(", "_buy_book_inputs()", "_buy_check_run_ctx(",
-                   "_decision_view_inputs("):
-        assert needle in blk, needle
+                   "buy_decision.research_view("):
+        assert needle in relay, needle
     helper = _view_inputs_helper()
     for needle in ("buy_decision.plan_kind(", "_verified_act_today_read()",
                    "act_sell_mention.analysis_plan_note("):
@@ -1366,17 +1384,24 @@ def test_research_block_reads_the_decision_not_the_raw_act_today_cards():
 
 def test_research_block_passes_the_budget_cache_and_the_stop_breach_and_the_surface():
     blk = _research_block()
-    assert '_get_or_offline(st.session_state, "_new_position_budget_cache")' in blk
+    # batch 1b C3b: the budget cache is read inside `_relay_buy_view` (asserted below)
     assert 'session_state.get("_new_position_budget_cache")' not in blk
+    assert 'session_state.get("_new_position_budget_cache")' not in _relay_helper()
     # batch 1b C1a: the stop-breach test moved into the shared helper (same test, same inputs);
     # Research still passes Home's own book frame and its own wording surface.
     helper = _view_inputs_helper()
     assert "act_today_precedence.is_stop_breached(" in helper
     assert 'gap_missing=bool(pd.isna(_vi_hrow.get("Gap to Stop (%)")))' in helper
     assert '_pos_or_zero(_vi_hrow.get("Stop")) or None' in helper
-    assert 'stop_breached=_qr_vi["stop_breached"]' in blk and "budget=" in blk
-    assert '_decision_view_inputs(_qr_t, _qr_dec, port_df, surface="research")' in blk
-    assert 'surface="research"' in blk
+    # batch 1b C3b: the budget cache and the view inputs are read inside `_relay_buy_view`;
+    # `compose` maps `stop_breached=vi["stop_breached"]` into research_view (its unit test).
+    relay_helper = _relay_helper()
+    assert '_get_or_offline(st.session_state, "_new_position_budget_cache")' in relay_helper
+    assert "budget=_get_or_offline(st.session_state" in relay_helper
+    assert '_decision_view_inputs(\n            ticker, _rb_d, view_pdf, surface=surface)' in relay_helper
+    assert 'stop_breached=vi["stop_breached"]' in (
+        _ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
+    assert "view_pdf=port_df" in blk and 'surface="research"' in blk
     # the escaped ticker in the header strip
     assert "{_safe_html(_qr_res['ticker'])}" in blk
 

@@ -194,6 +194,7 @@ from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on 
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
 from stock_analyzer import watchlist_card   # C5c: stamp_room puts the room stamps on an app Watchlist card
 from stock_analyzer import buy_size   # Batch 1e C2: the one buy ask 📈 Analysis and 🏠 Research a Stock both size, and Research's one-share gate
+from stock_analyzer import buy_call_relay   # Batch 1b C3b: the one assembly of the per-ticker buy / add call (🏠 Research now; Scanner and Catalyst Watch later)
 from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy / add decision 📈 Analysis builds (and a second page reads)
 from stock_analyzer import analysis_verdict_line   # Batch 1b C1a: the one decision line 📈 Analysis states under a ticker's verdict (relayed, never decided here)
 from stock_analyzer import session_dates   # Option B C1b / C2: the session a move belongs to; the re-check date a held Hold names (never a weekend or holiday)
@@ -7536,6 +7537,70 @@ def _decision_view_inputs(ticker, decision, pdf, *, price=None, surface="analysi
             "withheld_caption": _vi_ar["withheld_caption"], "refresh": _vi_ar["refresh"]}
 
 
+def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, ncap,
+                    surface="research", book=None, run=None) -> dict:
+    """The app's buy / add call for one ticker: batch 1b C3b's ONE assembly
+    (`buy_call_relay.compose`), shared by 🏠 Research a Stock and (C3c / C3d) the 🔍 Market
+    Scanner and 🔔 Catalyst Watch, so the three never disagree on a ticker. Render-only I/O:
+    the book (`_buy_book_inputs()`, which carries the group cap read; pass `book` to reuse one
+    read across many tickers in a run), the run context, the per-ticker price cross-check, the
+    not-held Buy's size and the view inputs. `view_pdf` is the frame the held row is read from
+    (Research: Home's `port_df`); `portfolio_value` / `net_capital` / `ncap` are the sizing inputs
+    the page already holds (Home: `portfolio_value`, `_f255_net_cap`, `_f255_nc`). Returns
+    `compose`'s dict plus `book` and `run`. Raises what `compose` raises."""
+    _rb_bk = _buy_book_inputs() if book is None else book
+    _rb_rcx = run if run is not None else _buy_check_run_ctx(
+        buy_decision.needs_run_ctx({ticker: bundle}, _rb_bk["held_set"]), _rb_bk["pdf"])
+    # XcheckBuyHold C2: the same per-ticker cross-check 📈 Analysis reads (one cache
+    # key per ticker), so a not-held name whose two price sources disagree is held here too.
+    _rb_paused = bool(crosscheck_validator_degraded())
+    _rb_pc = price_dispute_hold.ticker_input(
+        ticker, None if _rb_paused else _price_xcheck_one(ticker), paused=_rb_paused)
+
+    def _rb_size_for(_rb_dec):
+        # Batch 1e C2 (owner Q5 = B): a not-held Buy is sized the way 📈 Analysis sizes
+        # it (the same ask, the same budget plan), so "Buy today" here means at least
+        # one share there. Reads only (no cache, no write); a held name's add is Grow
+        # Today's call and needs no ask.
+        try:
+            _rb_ask = buy_size.ask_for(
+                ticker, bundle, _rb_dec, held_set=_rb_bk["held_set"],
+                portfolio_value=portfolio_value, net_capital=net_capital,
+                pdf=_rb_bk["pdf"], holdings_state=_rb_bk["holdings_state"],
+                last_held=_rb_bk["last_held"])
+            # C5c: the rooms are measured on the book frame only while it is current
+            # (a stale frame withholds the size; Research runs after Home's publish, so
+            # this is the same wiring as 📈 Analysis).
+            _rb_rooms_pdf = _rb_bk["pdf"] if _frame_current() else None
+            _rb_plan = (
+                _budget_downstream_plan(
+                    ncap, [_rb_ask["ask"]], port_df=_rb_rooms_pdf,
+                    mirror_gt=True, independent=True, need_wl=True)
+                if _rb_ask["ask"] is not None else None)
+            return {"ask": _rb_ask, "plan": _rb_plan,
+                    "portfolio_value": portfolio_value,
+                    "net_capital": net_capital}
+        except Exception:
+            # Fail closed (the view says "couldn't be checked", never "Buy today"),
+            # but never silently: a broken input here would grey every Research Buy.
+            import logging as _rb_szlog
+            _rb_szlog.getLogger(__name__).warning(
+                "%s sizing failed for %s", surface.capitalize(), ticker, exc_info=True)
+            return None
+
+    # Today's new-position budget as Home published it (None = couldn't be checked), the
+    # cache Grow Today's cards are sized from: it gates a held add. A not-held Buy reads
+    # `size` (Analysis's own plan) instead.
+    _rb_out = buy_call_relay.compose(
+        ticker, bundle, book=_rb_bk, run=_rb_rcx, price_check=_rb_pc,
+        size_for=_rb_size_for,
+        view_inputs_for=lambda _rb_d: _decision_view_inputs(
+            ticker, _rb_d, view_pdf, surface=surface),
+        budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
+        today=_today_et(), now_et=_now_et(), epoch=_coord_epoch())
+    return {**_rb_out, "book": _rb_bk, "run": _rb_rcx}
+
+
 def _brief_card_earnings_lines(ticker, earnings_trim, brief, on_card) -> list:
     """Display-only earnings lines under a 🏠 Brief Act / Review card on a held name
     (buy-check C3c): when its earnings read failed, the Brief's own C3b
@@ -13326,74 +13391,17 @@ if page == "🏠 Home":
         with st.spinner(f"Analyzing {_qr_t}..."):
             try:
                 _qr_raw = load_all(_qr_t)
-                # The app's own decision for this ticker: the SAME pure function 📈 Analysis
-                # calls (buy_decision.decide), then one banner from it (research_view).
-                _qr_bk = _buy_book_inputs()
-                _qr_in = buy_decision.ticker_inputs(_qr_t, _qr_raw, _qr_bk["pdf"])
-                _qr_rcx = _buy_check_run_ctx(
-                    buy_decision.needs_run_ctx({_qr_t: _qr_raw}, _qr_bk["held_set"]),
-                    _qr_bk["pdf"])
-                # XcheckBuyHold C2: the same per-ticker cross-check 📈 Analysis reads (one cache
-                # key per ticker), so a not-held name whose two price sources disagree is held here too.
-                _qr_paused = bool(crosscheck_validator_degraded())
-                _qr_pc = price_dispute_hold.ticker_input(
-                    _qr_t, None if _qr_paused else _price_xcheck_one(_qr_t), paused=_qr_paused)
-                _qr_dec = buy_decision.decide(
-                    ticker=_qr_t, bundle=_qr_raw, sctx=_qr_in["sctx"],
-                    news_items=_qr_in["news_items"], book=_qr_bk, run=_qr_rcx,
-                    today=_today_et(), now_et=_now_et(), epoch=_coord_epoch(),
-                    price_check=_qr_pc)
-                # Batch 1e C2 (owner Q5 = B): a not-held Buy is sized the way 📈 Analysis sizes
-                # it (the same ask, the same budget plan), so "Buy today" here means at least
-                # one share there. Reads only (no cache, no write); a held name's add is Grow
-                # Today's call and needs no ask.
-                _qr_size = None
-                if _qr_dec.get("held") is not True and _qr_dec.get("offer_size") is True:
-                    try:
-                        _qr_ask = buy_size.ask_for(
-                            _qr_t, _qr_raw, _qr_dec, held_set=_qr_bk["held_set"],
-                            portfolio_value=portfolio_value, net_capital=_f255_net_cap,
-                            pdf=_qr_bk["pdf"], holdings_state=_qr_bk["holdings_state"],
-                            last_held=_qr_bk["last_held"])
-                        # C5c: the rooms are measured on the book frame only while it is current
-                        # (a stale frame withholds the size; Research runs after Home's publish, so
-                        # this is the same wiring as 📈 Analysis).
-                        _qr_rooms_pdf = _qr_bk["pdf"] if _frame_current() else None
-                        _qr_plan = (
-                            _budget_downstream_plan(
-                                _f255_nc, [_qr_ask["ask"]], port_df=_qr_rooms_pdf,
-                                mirror_gt=True, independent=True, need_wl=True)
-                            if _qr_ask["ask"] is not None else None)
-                        _qr_size = {"ask": _qr_ask, "plan": _qr_plan,
-                                    "portfolio_value": portfolio_value,
-                                    "net_capital": _f255_net_cap}
-                    except Exception:
-                        # Fail closed (the view says "couldn't be checked", never "Buy today"),
-                        # but never silently: a broken input here would grey every Research Buy.
-                        import logging as _qr_szlog
-                        _qr_szlog.getLogger(__name__).warning(
-                            "Research sizing failed for %s", _qr_t, exc_info=True)
-                        _qr_size = None
-                # Today's verified Act Today sells, the verified Reduce/Exit call, the act note and
-                # the stop-breach test: one helper, shared with 📈 Analysis (batch 1b C1a).
-                _qr_vi = _decision_view_inputs(_qr_t, _qr_dec, port_df, surface="research")
-                _qr_sells = _qr_vi["sells"]
+                # The app's own decision for this ticker: batch 1b C3b's one assembly
+                # (`_relay_buy_view` -> `buy_call_relay.compose`), the same pure decide /
+                # research_view 📈 Analysis calls, shared with the Scanner and Catalyst Watch.
+                _qr_rl = _relay_buy_view(
+                    _qr_t, _qr_raw, view_pdf=port_df, portfolio_value=portfolio_value,
+                    net_capital=_f255_net_cap, ncap=_f255_nc, surface="research")
+                _qr_view = _qr_rl["view"]
+                _qr_sells = _qr_rl["vi"]["sells"]
                 # The held row (also the position-facts context below).
                 _qr_held_row = port_df[port_df["Ticker"] == _qr_t]
                 _qr_is_held  = not _qr_held_row.empty
-                _qr_view = buy_decision.research_view(
-                    _qr_dec, ticker=_qr_t, act_note=_qr_vi["act_note"],
-                    sells_checked=_qr_vi["sells_checked"], reduce_call=_qr_vi["reduce_call"],
-                    tone_state=_qr_rcx["tone_state"], home_state=_qr_rcx["home_state"],
-                    trend_state=_qr_rcx["trend_state"], built_at=_qr_bk["built_at"],
-                    # Today's new-position budget as Home published it (None = couldn't
-                    # be checked), the cache Grow Today's cards are sized from: it gates a
-                    # held add. A not-held Buy reads `size` (Analysis's own plan) instead.
-                    budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-                    stop_breached=_qr_vi["stop_breached"], size=_qr_size,
-                    withheld_line=_qr_vi["withheld_line"],
-                    withheld_caption=_qr_vi["withheld_caption"],
-                    today=_today_et())
                 # sector_gate_context (sector_gate_spec.md, 2026-09-30, Hole 1
                 # fix) — same helper Watchlist/cron use, so a curated-mapped
                 # ticker's weight is summed against its real bucket, not

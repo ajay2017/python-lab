@@ -102,11 +102,11 @@ def test_w2_analysis_and_research_make_the_same_call_with_a_current_frame_only()
     tree = _app_tree()
     plan_calls = _calls_named(tree, "_budget_downstream_plan")
     by_port = {ast.unparse(_kw(c)["port_df"]): c for c in plan_calls}
-    an, qr = by_port["_an_rooms_pdf"], by_port["_qr_rooms_pdf"]
+    an, qr = by_port["_an_rooms_pdf"], by_port["_rb_rooms_pdf"]   # Research: `_relay_buy_view` (C3b)
     assert set(_kw(an)) == set(_kw(qr)) == {"port_df", "mirror_gt", "independent", "need_wl"}
     for k in ("mirror_gt", "independent", "need_wl"):
         assert ast.unparse(_kw(an)[k]) == ast.unparse(_kw(qr)[k]) == "True"
-    for local, frame in (("_an_rooms_pdf", "_an_pdf"), ("_qr_rooms_pdf", "_qr_bk['pdf']")):
+    for local, frame in (("_an_rooms_pdf", "_an_pdf"), ("_rb_rooms_pdf", "_rb_bk['pdf']")):
         v = _assign_value(tree, local)
         assert isinstance(v, ast.IfExp) and _is_frame_current_call(v.test)
         assert ast.unparse(v.body) == frame

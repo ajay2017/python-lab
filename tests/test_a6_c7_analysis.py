@@ -405,10 +405,17 @@ def test_23_decision_view_inputs_reads_analysis_read():
 
 def test_24_research_and_loop_kwargs():
     src = _src()
-    a = src.index("_qr_view = buy_decision.research_view(")
-    blk = src[a:src.index("today=_today_et())", a)]
-    assert 'withheld_line=_qr_vi["withheld_line"]' in blk
-    assert 'withheld_caption=_qr_vi["withheld_caption"]' in blk
+    # batch 1b C3b: Research reaches research_view through `_relay_buy_view` ->
+    # `buy_call_relay.compose` (the withheld_line / withheld_caption mapping is pinned in
+    # tests/test_buy_call_relay.py); pin both ends of that wiring here.
+    assert "_qr_rl = _relay_buy_view(" in src
+    relay = _fn(src, "_relay_buy_view")
+    assert "buy_call_relay.compose(" in relay
+    assert "view_inputs_for=lambda _rb_d: _decision_view_inputs(" in relay
+    compose = (pathlib.Path(__file__).resolve().parent.parent / "stock_analyzer"
+               / "buy_call_relay.py").read_text(encoding="utf-8")
+    assert 'withheld_line=vi["withheld_line"]' in compose
+    assert 'withheld_caption=vi["withheld_caption"]' in compose
     loop = _dloop(src)
     b = loop.index("_adl_vw = buy_decision.research_view(")
     vblk = loop[b:loop.index("today=_today_et())", b)]

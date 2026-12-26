@@ -292,8 +292,10 @@ def test_research_and_analysis_both_call_the_one_input_helper():
     assert src.count("def _decision_view_inputs(") == 1
     research = src[src.index("# ── Quick Research — label · input · button on one row"):
                    src.index("# ── Grow Today (before Act Today on bull days")]
-    # Research passes Home's own book frame and its own surface: its behaviour is unchanged
-    assert '_decision_view_inputs(_qr_t, _qr_dec, port_df, surface="research")' in research
+    # Research passes Home's own book frame and its own surface (batch 1b C3b: through
+    # `_relay_buy_view`, which hands them to the same helper): its behaviour is unchanged
+    assert "view_pdf=port_df" in research and 'surface="research"' in research
+    assert "_decision_view_inputs(\n            ticker, _rb_d, view_pdf, surface=surface)" in _app_fn("_relay_buy_view")
     page = _analysis_page()
     assert "_decision_view_inputs(" in page and "_an_pdf" in page
     assert 'surface="research"' not in page

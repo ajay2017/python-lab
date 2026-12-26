@@ -220,12 +220,17 @@ def test_app_wiring():
           / "buy_decision.py").read_text(encoding="utf-8")
     i = bd.index("_entry_elig.analysis_entry_decision(")
     assert "ticker=ticker" in bd[i:i + 600]
-    # two callers since C1b (🏠 Research a Stock, then 📈 Analysis): both pass the ticker
-    assert APP.count("buy_decision.decide(") == 2
+    # one direct caller in app.py (📈 Analysis); since batch 1b C3b 🏠 Research a Stock reaches
+    # decide through `_relay_buy_view` -> `buy_call_relay.compose`: both pass the ticker
+    assert APP.count("buy_decision.decide(") == 1
     j = APP.index("buy_decision.decide(")
-    assert "ticker=_qr_t" in APP[j:j + 300]
-    j = APP.rindex("buy_decision.decide(")
     assert "ticker=_t" in APP[j:j + 300]
+    rel = (pathlib.Path(__file__).resolve().parent.parent / "stock_analyzer"
+           / "buy_call_relay.py").read_text(encoding="utf-8")
+    j = rel.index("buy_decision.decide(")
+    assert "ticker=ticker" in rel[j:j + 300]
+    j = APP.index("_qr_rl = _relay_buy_view(")
+    assert "_qr_t, _qr_raw" in APP[j:j + 100]
     assert 'st.caption(f"📰 News checked:' in APP
     assert '_wr.get("entry_passed")' in APP
     # S-D C4: the shown-button set (`_ap_shown`) drives the context caption.

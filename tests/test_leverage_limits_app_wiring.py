@@ -51,12 +51,24 @@ def test_home_caption_mask_reads_the_privacy_toggle():
 
 
 def test_both_research_view_calls_pass_today():
+    # Batch 1b C3b: 🏠 Research reaches research_view through `_relay_buy_view` ->
+    # `buy_call_relay.compose`; app.py keeps 📈 Analysis's direct call.
     calls = _calls("buy_decision", "research_view")
-    assert len(calls) == 2, "🔍 Research a ticker + 📈 Analysis"
+    assert len(calls) == 1, "📈 Analysis (🏠 Research goes through buy_call_relay.compose)"
     for c in calls:
         kw = _kw(c, "today")
         assert kw is not None
         assert isinstance(kw.value, ast.Call) and getattr(kw.value.func, "id", None) == "_today_et"
+    # Research's `today`: the relay passes `_today_et()` to compose, compose passes it on
+    relay = next(n for n in ast.walk(shared_tree(APP_PY))
+                 if isinstance(n, ast.FunctionDef) and n.name == "_relay_buy_view")
+    comp = next(n for n in ast.walk(relay) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute) and n.func.attr == "compose")
+    kw = _kw(comp, "today")
+    assert kw is not None and ast.unparse(kw.value) == "_today_et()"
+    mod = (APP_PY.parent / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
+    i = mod.index("buy_decision.research_view(")
+    assert "today=today)" in mod[i:mod.index("return {", i)]
 
 
 def test_risk_analysis_banner_tone_comes_from_holds_buys():

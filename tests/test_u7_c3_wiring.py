@@ -172,7 +172,9 @@ def test_every_publish_site_passes_the_helper_dict_never_a_net_figure():
     for c in sites:
         assert "net_cap" not in ast.unparse(c)
     for c in _calls(_TREE, "_budget_downstream_plan"):
-        assert ast.unparse(c.args[0]) in ("_f255_nc", "_f255_wl_nc")
+        # `ncap`: `_relay_buy_view`'s parameter (batch 1b C3b), which 🏠 Research fills with
+        # `_f255_nc` (pinned in tests/test_buy_size.py)
+        assert ast.unparse(c.args[0]) in ("_f255_nc", "_f255_wl_nc", "ncap")
         assert "net_cap" not in ast.unparse(c)
 
 

@@ -1763,6 +1763,11 @@ _GATE_FILES = {
     # deferrals and the all-clear for each held name) and the Patterns verdict relayed from
     # Track Record; a wrong line tells the owner a name is clear, or holds, that the sell rules sell.
     "stock_analyzer/debrief_standing.py",
+    # Added 2026-12-26 (batch 1b C3b, docs/plans/batch-1b-golden-rule-legs.md C3 design item 1):
+    # the one assembly of the per-ticker buy / add call for 🏠 Research (and C3c Scanner, C3d
+    # Catalyst). A book that isn't `_buy_book_inputs()`'s drops the group cap; a wrong mapping
+    # states a different call than 📈 Analysis.
+    "stock_analyzer/buy_call_relay.py",
     # Added 2026-12-26 (batch 1b C3a, docs/plans/batch-1b-golden-rule-legs.md Q7): the shared
     # composite lookup and the buy / verify reconciler. A wrong class reads a withheld or ETF
     # verdict as a buy call ("go" / "Signals Agree") on every surface that asks it.

@@ -186,20 +186,21 @@ def test_analysis_banner_reads_split_and_not_the_render_time_split():
 # ── 🏠 Research ────────────────────────────────────────────────────────────
 
 def test_research_decide_passes_price_check():
-    hits = [
-        n for n in ast.walk(_tree())
-        if isinstance(n, ast.Assign) and len(n.targets) == 1
-        and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "_qr_dec"
-        and isinstance(n.value, ast.Call) and _call_name(n.value) == "decide"
-    ]
+    # Batch 1b C3b: Research reaches `decide` through `_relay_buy_view` ->
+    # `buy_call_relay.compose` (which hands `price_check` to decide: its unit test). Pin the
+    # relay: `compose(` gets `price_check=_rb_pc`, bound before it from the per-ticker wrapper.
+    fn = next(n for n in ast.walk(_tree())
+              if isinstance(n, ast.FunctionDef) and n.name == "_relay_buy_view")
+    hits = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and _call_name(n) == "compose"]
     assert len(hits) == 1
-    kw = _kw(hits[0].value, "price_check")
-    assert kw and ast.unparse(kw[0].value) == "_qr_pc"
-    # `_qr_pc` is built from the per-ticker wrapper, bound before the decide call
-    binds = [n for n in ast.walk(_tree()) if isinstance(n, ast.Assign)
-             and any(isinstance(t, ast.Name) and t.id == "_qr_pc" for t in n.targets)]
+    kw = _kw(hits[0], "price_check")
+    assert kw and ast.unparse(kw[0].value) == "_rb_pc"
+    # `_rb_pc` is built from the per-ticker wrapper, bound before the compose call
+    binds = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "_rb_pc" for t in n.targets)]
     assert len(binds) == 1 and binds[0].lineno < hits[0].lineno
     assert [c for c in _calls(binds[0], "_price_xcheck_one")]
+    assert [c for c in _calls(binds[0], "ticker_input", owner="price_dispute_hold")]
 
 
 # ── 📋 Watchlist ───────────────────────────────────────────────────────────
