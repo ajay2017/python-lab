@@ -97,8 +97,9 @@ def test_held_lists_drawn_after_the_trend_box_cards_and_overflow():
              and isinstance(stmt.value.func, ast.Name)
              and stmt.value.func.id.startswith("_render_grow_")]
     assert order == ["_render_grow_trend_held", "_render_grow_flat_held",
-                     "_render_grow_overflow", "_render_grow_held_lists",
-                     "_render_grow_pacing_disclosures"]
+                     # A7 C2f: the composite-unavailable banners draw on the trend path too
+                     "_render_grow_overflow", "_render_grow_comp_unavail",
+                     "_render_grow_held_lists", "_render_grow_pacing_disclosures"]
 
 
 # ── (c) the normal path: context_only=False, at the old spot, last before the leads ──

@@ -122,6 +122,7 @@ from stock_analyzer import sell_check_notice
 from stock_analyzer import unverified_read   # VerifyWithBrokerLines: what stands while a price / fundamentals read is unverified
 from stock_analyzer import price_dispute_hold   # XcheckBuyHold C2: a not-held name whose two price sources disagree is held from a new entry
 from stock_analyzer import gate_held_buys as _gate_held_buys   # TrendHeldBuys C6: Log Trade held-name caption
+from stock_analyzer import held_list_view   # A7 C2f: first-K / rest split behind every capped Grow Today held block
 from stock_analyzer import conditional_exit
 from stock_analyzer import protective_coverage
 from stock_analyzer import exit_signal_capture as _exit_signal_capture
@@ -13510,6 +13511,16 @@ if page == "🏠 Home":
                         st.session_state["_analysis_ticker"] = _hc_tk
                         st.rerun()
 
+    def _render_held_rest(lines, key: str):
+        """A7 C2f (GrowHeldListResiduals): the names past a held block's first K, in a collapsed
+        "…and N more" expander, one plain caption per line (ticker in **…**, the same fields as
+        the block's visible row). No HTML, so a rest line adds nothing to the unsafe-HTML
+        baseline. ``lines`` is empty = nothing drawn. Never call inside another expander."""
+        if lines:
+            with st.expander(f"…and {len(lines)} more", expanded=False, key=key):
+                for t in lines:
+                    st.caption(t.replace("$", "\\$"))
+
     def _render_grow_held_lists(grow: dict, tone: str, *, bud_called: bool, sector_unknown,
                                 macro_blocked, comp_skipped, news_skipped, earnings_waiting,
                                 context_only: bool):
@@ -13690,11 +13701,12 @@ if page == "🏠 Home":
         # Post-add cooldown — you already acted on this add recently; the app
         # is deliberately staying quiet so it doesn't read as day-trading.
         if cooldown_adds:
+            _cd_shown, _cd_rest = held_list_view.split(cooldown_adds, 4)
             _cd_rows = "".join(
                 f"<div style='color:#93c5fd;font-size:0.79em'>• <b>{b['ticker']}</b> "
                 f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
                 f"{b.get('reason','recently added')}</div>"
-                for b in cooldown_adds[:4]
+                for b in _cd_shown
             )
             st.markdown(
                 "<div style='background:#0f172a;border:1px solid #475569;"
@@ -13709,6 +13721,10 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** (Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                 f"{b.get('reason','recently added')}" for b in _cd_rest],
+                "_gt_rest_cooldown")
 
         # Early-deterioration WATCH suppressed an add — the name is below its trend
         # MA / drawing down from its peak. The app won't nudge to grow a weakening
@@ -13717,11 +13733,12 @@ if page == "🏠 Home":
         # pre-pass), not only Strong Buys, so the text must not claim a score
         # (seen live 2026-10-23: "These still score Strong Buy" above a 64).
         if deterioration_blocked:
+            _dt_shown, _dt_rest = held_list_view.split(deterioration_blocked, 4)
             _dt_rows = "".join(
                 f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
                 f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
                 f"{b.get('reason','early deterioration watch')}</div>"
-                for b in deterioration_blocked[:4]
+                for b in _dt_shown
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
@@ -13738,15 +13755,20 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** (Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                 f"{b.get('reason','early deterioration watch')}" for b in _dt_rest],
+                "_gt_rest_deterioration")
 
         # Single-name concentration ceiling suppressed an add — surface why
         # so the user understands the position is capped, not signal-weak.
         if conc_blocked:
+            _cn_shown, _cn_rest = held_list_view.split(conc_blocked, 3)
             _cn_rows = "".join(
                 f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{b['ticker']}</b> "
                 f"({b.get('weight',0):.1f}% weight · Score {b.get('score',0):.0f}) — "
                 f"{b.get('reason','position at single-name ceiling')}</div>"
-                for b in conc_blocked[:3]
+                for b in _cn_shown
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
@@ -13761,6 +13783,10 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** ({b.get('weight',0):.1f}% weight · Score {b.get('score',0):.0f}) — "
+                 f"{b.get('reason','position at single-name ceiling')}" for b in _cn_rest],
+                "_gt_rest_conc")
 
         # G-31 (S-D): the cap applies to the WHOLE position, so a holding that
         # already leaves < 1 share of room is listed here, never sized.
@@ -13804,6 +13830,7 @@ if page == "🏠 Home":
         # suppression — no trim/sell recommendation, and the hard concentration
         # ceilings above are completely unaffected by this gate's own state.
         if cluster_blocked:
+            _cb_shown, _cb_rest = held_list_view.split(cluster_blocked, 4)
             _cb_rows = "".join(
                 f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
                 f"(Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
@@ -13811,7 +13838,7 @@ if page == "🏠 Home":
                     f"{_safe_html(p)} ({c:+.2f})" for p, c in b.get("partners", [])
                 )
                 + f" vs last scan ({_safe_html(str(b.get('baseline_scan_date') or '—'))})</div>"
-                for b in cluster_blocked[:4]
+                for b in _cb_shown
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
@@ -13827,6 +13854,12 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** (Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                 + ", ".join(f"{p} ({c:+.2f})" for p, c in b.get("partners", []))
+                 + f" vs last scan ({str(b.get('baseline_scan_date') or '—')})"
+                 for b in _cb_rest],
+                "_gt_rest_cluster")
         elif not cluster_gate_checked and tone != "bear":
             st.caption(corr_add_unread.unchecked_caption("cluster", tone))
 
@@ -13838,6 +13871,7 @@ if page == "🏠 Home":
         # daily_briefing.py, so a pair that is both a new cluster pairing and
         # already at danger tier only ever appears in THIS block, never above.
         if pair_blocked:
+            _pb_shown, _pb_rest = held_list_view.split(pair_blocked, 4)
             # Name the PARTNER and its correlation, same as G-25's _cb_rows
             # above. Without this the row reads "NVDA — no trim on this pair
             # (see 📡 Signals & Advice)" and never says which pair, leaving
@@ -13854,7 +13888,7 @@ if page == "🏠 Home":
                     if isinstance(_p, dict)
                 )
                 + f" — {_safe_html(b.get('reason',''))}</div>"
-                for b in pair_blocked[:4]
+                for b in _pb_shown
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
@@ -13868,6 +13902,16 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** (Score {b.get('score',0):.0f} · P&L {b.get('pnl_pct',0):+.1f}%) — "
+                 "paired with "
+                 + ", ".join(
+                     f"{str(_p.get('partner',''))} ({_p.get('corr',0):+.2f})"
+                     for _p in pair_add_gate.partners_of(b)
+                     if isinstance(_p, dict))
+                 + f" — {b.get('reason','')}"
+                 for b in _pb_rest],
+                "_gt_rest_pair")
             # Only offer the jump when a PAIR_RISK pair card actually exists
             # on that page for one of these pairs. With every partner
             # "not_named"/"unknown" the destination has nothing to show, and
@@ -13910,11 +13954,12 @@ if page == "🏠 Home":
         # suppressed so the Brief never says "add here" while Act Today says
         # "trim this sector". The protect-capital signal wins (the ESTC case).
         if sector_blocked:
+            _sb_shown, _sb_rest = held_list_view.split(sector_blocked, 4)
             _sb_rows = "".join(
                 f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
                 f"({_safe_html(b.get('sector','?'))} · {_safe_html(score_phrase(b))}) — "
                 f"{_safe_html(b.get('reason','sector over hard cap'))}</div>"
-                for b in sector_blocked[:4]
+                for b in _sb_shown
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
@@ -13929,18 +13974,23 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** ({b.get('sector','?')} · {score_phrase(b)}) — "
+                 f"{b.get('reason','sector over hard cap')}" for b in _sb_rest],
+                "_gt_rest_sector")
 
         # G-06 portfolio beta (beta-gate C2) -- a high-beta buy onto a high-beta
         # book is held, the same hold the 📋 Watchlist applies; and a buy whose
         # beta couldn't be checked is held as "couldn't check", never passed.
-        for _bg_title, _bg_items in (
+        for _bg_i, (_bg_title, _bg_items) in enumerate((
             ("⛔ Portfolio beta", beta_blocked),
             ("⏸ Beta couldn't be checked", beta_unknown_picks),
             ("⏸ Sector weight incomplete", fit_unpriced_picks),
             ("⏸ Earnings date unconfirmed", earnings_unknown_picks),
-        ):
+        )):
             if not _bg_items:
                 continue
+            _bg_shown, _bg_rest = held_list_view.split(_bg_items, 4)
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
                 "border-radius:8px;padding:8px 14px;margin:8px 0'>"
@@ -13948,7 +13998,8 @@ if page == "🏠 Home":
                 f"{_safe_html(_bg_title)} ({_safe_html(str(len(_bg_items)))})</div></div>",
                 unsafe_allow_html=True,
             )
-            for _bg in _bg_items[:4]:
+            _bg_lines = []
+            for _bg in _bg_shown + _bg_rest:
                 _bg_line = f"**{_bg.get('ticker', '')}** — {_bg.get('reason', '')}"
                 if _bg.get("kind") == buy_check_state.CHECK_EARNINGS_UNKNOWN:
                     # buy-check C3b: the reason is a clause (no full stop) and
@@ -13966,9 +14017,10 @@ if page == "🏠 Home":
                         _bg_line += f" Clears when {str(_bg['clears_when']).rstrip('.')}."
                 elif _bg.get("clears_when"):
                     _bg_line += f" Clears {_bg['clears_when']}."
+                _bg_lines.append(_bg_line)
+            for _bg_line in _bg_lines[:len(_bg_shown)]:
                 st.caption(_bg_line.replace("$", chr(92) + "$"))
-            if len(_bg_items) > 4:
-                st.caption(f"…and {len(_bg_items) - 4} more.")
+            _render_held_rest(_bg_lines[len(_bg_shown):], f"_gt_rest_bg_{_bg_i}")
 
         # Sector unknown (D1, sector_gate_spec.md, 2026-09-30) — a pick whose
         # sector couldn't be classified at all (not in TICKER_SECTORS, no
@@ -13983,13 +14035,14 @@ if page == "🏠 Home":
         # user understands why a winning held position isn't on the add list.
         if blocked_adds:
             _reason_label = _sizing_path.RISK_ADD_REASON_LABEL
+            _ra_shown, _ra_rest = held_list_view.split(blocked_adds, 3)
             _rows = "".join(
                 f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
                 f"(Strong Buy, Score {b.get('score',0):.0f}, P&L {b.get('pnl_pct',0):+.1f}%) — "
                 f"held: it drives the "
                 f"{_safe_html(_reason_label.get(b.get('reason',''), b.get('reason','')))} "
                 f"on 🔧 Portfolio Tune-up.</div>"
-                for b in blocked_adds[:3]
+                for b in _ra_shown
             )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
@@ -14003,6 +14056,12 @@ if page == "🏠 Home":
                 "</div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** (Strong Buy, Score {b.get('score',0):.0f}, "
+                 f"P&L {b.get('pnl_pct',0):+.1f}%) — held: it drives the "
+                 f"{_reason_label.get(b.get('reason',''), b.get('reason',''))} "
+                 f"on 🔧 Portfolio Tune-up." for b in _ra_rest],
+                "_gt_rest_risk")
 
         # S-D C3: the footer totals the FINAL sizes, so it must read the
         # post-budget `grow` (the brief `_publish_new_position_budget` returned).
@@ -14022,18 +14081,12 @@ if page == "🏠 Home":
 
         # Macro-blocked picks — sector has imminent HIGH-impact catalyst.
         if macro_blocked:
-            _mb_shown = macro_blocked[:4]
-            _mb_extra = len(macro_blocked) - len(_mb_shown)
+            _mb_shown, _mb_rest = held_list_view.split(macro_blocked, 4)
             _mb_rows = "".join(
                 f"<div style='color:#fcd34d;font-size:0.79em'>• <b>{_safe_html(b['ticker'])}</b> "
                 f"({_safe_html(b.get('sector','—'))}, {_safe_html(score_phrase(b))}) — {_safe_html(b.get('reason',''))}</div>"
                 for b in _mb_shown
             )
-            if _mb_extra > 0:
-                _mb_rows += (
-                    f"<div style='color:#fcd34d;font-size:0.79em;opacity:0.85'>"
-                    f"• …and {_mb_extra} more in affected sectors</div>"
-                )
             st.markdown(
                 "<div style='background:#422006;border:1px solid #f59e0b;"
                 "border-radius:8px;padding:8px 14px;margin-top:12px;margin-bottom:8px'>"
@@ -14048,6 +14101,10 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{b['ticker']}** ({b.get('sector','—')}, {score_phrase(b)}) — {b.get('reason','')}"
+                 for b in _mb_rest],
+                "_gt_rest_macro")
 
         # ETF new-pick screen-outs (ETF-support Phase 2b) — a visible banner,
         # never a silent filter, per CLAUDE.md's UI-suppression convention.
@@ -14062,11 +14119,11 @@ if page == "🏠 Home":
             # markdown escaping is sufficient for a short bullet list and
             # avoids hand-rolling HTML for a light-touch awareness section.
             with st.expander(f"🏷️ ETF candidates screened out ({len(etf_screened)})"):
-                for e in etf_screened[:6]:
+                # A7 C2f: every row draws here (no cap, no nested expander: Streamlit
+                # forbids an expander inside this one).
+                for e in etf_screened:
                     _es_group = f" ({e.get('group')})" if e.get("group") else ""
                     st.markdown(f"• **{e.get('ticker','')}**{_es_group} — {e.get('reason','')}")
-                if len(etf_screened) > 6:
-                    st.caption(f"…and {len(etf_screened) - 6} more.")
 
         # Composite-conflict suppression — momentum was hot but the full
         # composite (Technical + Business Quality + Valuation + Sentiment) was below the
@@ -14082,6 +14139,7 @@ if page == "🏠 Home":
                     return f"Breakout {_dc:+.1f}% {_move_when_phrase(_now_et())}", "→ skip (composite doesn't back the breakout)."
                 return (f"Momentum {c.get('momentum_score', 0):.0f}/100",
                         "→ skip (composite contradicts momentum).")
+            _cs_shown, _cs_rest = held_list_view.split(comp_skipped, 5)
             _cs_rows = "".join(
                 f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
                 f"• <b>{_safe_html(c['ticker'])}</b> ({_safe_html(c.get('sector', '—'))}) — "
@@ -14090,19 +14148,8 @@ if page == "🏠 Home":
                 f"{_safe_html(format(c.get('composite_score', 0), '.1f'))}/100</b> "
                 f"{_safe_html(_cs_trigger(c)[1])}"
                 "</div>"
-                for c in comp_skipped[:5]
+                for c in _cs_shown
             )
-            # Never silently truncate: name the names beyond the 5 shown rows.
-            _cs_more = ""
-            if len(comp_skipped) > 5:
-                _cs_rest = [str(c.get("ticker", "")) for c in comp_skipped[5:]]
-                _cs_rest_txt = ", ".join(_cs_rest[:10]) + (", …" if len(_cs_rest) > 10 else "")
-                _cs_more = (
-                    f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
-                    f"• …and {_safe_html(len(_cs_rest))} more: {_safe_html(_cs_rest_txt)}"
-                    "</div>"
-                )
-            _cs_rows = _cs_rows + _cs_more
             st.markdown(
                 "<div style='background:#3f1d1d;border:1px solid #ef4444;"
                 "border-radius:8px;padding:8px 14px;margin-top:8px;margin-bottom:4px'>"
@@ -14117,6 +14164,12 @@ if page == "🏠 Home":
                 "</div></div>",
                 unsafe_allow_html=True,
             )
+            _render_held_rest(
+                [f"**{c['ticker']}** ({c.get('sector', '—')}) — **{_cs_trigger(c)[0]}** "
+                 f"but composite **{c.get('composite_label', 'Hold')} "
+                 f"{format(c.get('composite_score', 0), '.1f')}/100** {_cs_trigger(c)[1]}"
+                 for c in _cs_rest],
+                "_gt_rest_comp_skipped")
 
         # F-302 — reconciled-skip hold-out. These cleared the composite and the
         # other buy gates but the card's OWN signal check said "❌ Skip" — usually
@@ -14140,7 +14193,8 @@ if page == "🏠 Home":
                     f"⛔ Screened but Filtered Out ({_safe_html(len(news_skipped))}) — Signal Check Says Skip</div>",
                     unsafe_allow_html=True,
                 )
-                for c in news_skipped[:5]:
+                _ns_shown, _ns_rest = held_list_view.split(news_skipped, 5)
+                for c in _ns_shown:
                     st.markdown(
                         f"<div style='color:#fca5a5;font-size:0.79em;margin-bottom:2px'>"
                         f"• <b>{_safe_html(c.get('ticker', ''))}</b> ({_safe_html(c.get('sector') or '—')}) — "
@@ -14148,8 +14202,12 @@ if page == "🏠 Home":
                         f"{_safe_html((' — ' + c['one_liner']) if c.get('one_liner') else '')}</div>",
                         unsafe_allow_html=True,
                     )
-                if len(news_skipped) > 5:
-                    st.caption(f"…and {len(news_skipped) - 5} more.")
+                _render_held_rest(
+                    [f"**{c.get('ticker', '')}** ({c.get('sector') or '—'}) — "
+                     f"{c.get('label') or '❌ Skip'} · {_ns_comp(c)}"
+                     f"{(' — ' + c['one_liner']) if c.get('one_liner') else ''}"
+                     for c in _ns_rest],
+                    "_gt_rest_news")
                 st.markdown(
                     "<div style='color:#fecaca;font-size:0.76em;margin-top:6px;font-style:italic'>"
                     "These cleared the composite and the other buy gates, but the combined "
@@ -14175,15 +14233,18 @@ if page == "🏠 Home":
                     f"⏳ Waiting on Earnings ({_safe_html(len(earnings_waiting))}) — Not Sized Until After the Print</div>",
                     unsafe_allow_html=True,
                 )
-                for c in earnings_waiting[:5]:
+                _ew_shown, _ew_rest = held_list_view.split(earnings_waiting, 5)
+                for c in _ew_shown:
                     st.markdown(
                         f"<div style='color:#fde68a;font-size:0.79em;margin-bottom:2px'>"
                         f"• <b>{_safe_html(c.get('ticker', ''))}</b> ({_safe_html(c.get('sector') or '—')}) — "
                         f"{_safe_html(_ew_when(c))} · {_safe_html(_ns_comp(c))}</div>",
                         unsafe_allow_html=True,
                     )
-                if len(earnings_waiting) > 5:
-                    st.caption(f"…and {len(earnings_waiting) - 5} more.")
+                _render_held_rest(
+                    [f"**{c.get('ticker', '')}** ({c.get('sector') or '—'}) — "
+                     f"{_ew_when(c)} · {_ns_comp(c)}" for c in _ew_rest],
+                    "_gt_rest_earnings")
                 st.markdown(
                     "<div style='color:#fef3c7;font-size:0.76em;margin-top:6px;font-style:italic'>"
                     "These cleared the composite and the other buy gates, but an earnings "
@@ -14193,6 +14254,84 @@ if page == "🏠 Home":
                     "</div>",
                     unsafe_allow_html=True,
                 )
+
+    def _render_grow_comp_unavail(comp_unavail):
+        """Composite-fetch failure banners (moved verbatim out of `_render_grow_today`, A7 C2f
+        GrowHeldListResiduals leg (a)): `composite_unavailable` names are counted in the Brief's
+        shown set, so the trend-hold path must draw them too. Names past the first 5 are in a
+        collapsed "…and N more" expander under each banner."""
+        # Composite-fetch failure banner — picks where load_all() couldn't
+        # fetch composite data (yfinance transient errors, etc) are held
+        # OUT of new_picks entirely (see daily_briefing.composite_unavailable).
+        # We surface them here as one aggregate notice with a Refresh button
+        # rather than as half-validated cards inside the actionable list.
+        # The "decides, not informs" posture: we don't recommend what we
+        # can't validate. The user gets one obvious recovery action.
+        # 2026-10-15 (impossible-states #5): items carry "missing" (pillar
+        # labels from pillar_availability.unmeasured_pillars). A name held out
+        # ONLY for an unmeasured Technical pillar (short history / uncomputable
+        # reading) is NOT a data-source error and Retry cannot add history, so
+        # it gets its own banner without Retry; everything else (no "missing"
+        # key, empty, bq/val/expense, or a mixed list) keeps today's banner.
+        _unavail_tech_only = [
+            p for p in comp_unavail
+            if isinstance(p.get("missing"), (list, tuple)) and p.get("missing")
+            and all(m == "Technical" for m in p["missing"])
+        ]
+        if _unavail_tech_only:
+            _ut_tickers = [str(p.get("ticker", "")) for p in _unavail_tech_only]
+            _ut_shown, _ut_rest = held_list_view.split(_ut_tickers, 5)
+            st.markdown(
+                "<div style='background:#3b2a0a;border:1px solid #f59e0b;"
+                "border-radius:8px;padding:8px 14px;margin-bottom:10px'>"
+                f"<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                f"🔍 Held out {_safe_html(len(_ut_tickers))} candidate"
+                f"{_safe_html('s' if len(_ut_tickers) != 1 else '')} — technical trend not measured</div>"
+                f"<div style='color:#fcd34d;font-size:0.78em'>"
+                f"Affected: <b>{_safe_html(', '.join(_ut_shown))}</b></div>"
+                "<div style='color:#fde68a;font-size:0.74em;margin-top:4px;font-style:italic'>"
+                "The price history is too short, or a required technical reading "
+                "couldn't be computed from recent prices, so a composite score would "
+                "be guessing rather than measuring. Retrying won't add history — "
+                "they return once the trend can be measured."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+            _render_held_rest([", ".join(_ut_rest)] if _ut_rest else [], "_gt_rest_unavail_tech")
+        _unavail_other = [p for p in comp_unavail if p not in _unavail_tech_only]
+        if _unavail_other:
+            _unavail_tickers = [p.get("ticker", "") for p in _unavail_other]
+            _uo_shown, _uo_rest = held_list_view.split(_unavail_tickers, 5)
+            _bn_c1, _bn_c2 = st.columns([5, 1])
+            with _bn_c1:
+                st.markdown(
+                    "<div style='background:#3b2a0a;border:1px solid #f59e0b;"
+                    "border-radius:8px;padding:8px 14px;margin-bottom:10px'>"
+                    f"<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
+                    f"🔍 Couldn't score {_safe_html(len(_unavail_other))} candidate"
+                    f"{_safe_html('s' if len(_unavail_other) != 1 else '')} — data source returned an error</div>"
+                    f"<div style='color:#fcd34d;font-size:0.78em'>"
+                    f"Affected: <b>{_safe_html(', '.join(_uo_shown))}</b></div>"
+                    "<div style='color:#fde68a;font-size:0.74em;margin-top:4px;font-style:italic'>"
+                    "Set aside until data loads — momentum alone isn't enough to recommend. "
+                    "Click Retry to try the data fetch again."
+                    "</div></div>",
+                    unsafe_allow_html=True,
+                )
+                _render_held_rest([", ".join(str(t) for t in _uo_rest)] if _uo_rest else [],
+                                  "_gt_rest_unavail_other")
+            with _bn_c2:
+                _rg_locked, _rg_rem = _refresh_gate("data")
+                if st.button("🔁 Retry", key="_db_grow_retry_comp",
+                             disabled=_rg_locked,
+                             help=(f"Cooling down — available in {_rg_rem}s."
+                                   if _rg_locked else
+                                   "Clear cache and re-fetch composite data for the affected tickers")):
+                    _refresh_gate_arm("data")
+                    st.cache_data.clear()
+                    st.session_state.pop("_grow_composites", None)
+                    st.session_state.pop("_grow_composites_coverage", None)
+                    st.rerun()
 
     def _render_grow_today(grow: dict, tone: str, day: dict):
         if not grow:
@@ -14335,6 +14474,9 @@ if page == "🏠 Home":
             # M2 C8 (TrendHeldGateListsHidden): the names another gate also held today are
             # drawn as context (a trend-hold day only: `held_lists_caption` is None on every
             # other entry hold), so they don't vanish from the screen and from the leads below.
+            # A7 C2f leg (a): `composite_unavailable` names are in `_grow_shown` too, so their
+            # banners draw on this path (above the lists), not only on a buying day.
+            _render_grow_comp_unavail(comp_unavail)
             _render_grow_held_lists(
                 _disp, tone, bud_called=_bud_called, sector_unknown=sector_unknown,
                 macro_blocked=macro_blocked, comp_skipped=comp_skipped,
@@ -14481,75 +14623,7 @@ if page == "🏠 Home":
                             f"Every band is a real count — pure subtraction, nothing fabricated."
                         )
 
-        # Composite-fetch failure banner — picks where load_all() couldn't
-        # fetch composite data (yfinance transient errors, etc) are held
-        # OUT of new_picks entirely (see daily_briefing.composite_unavailable).
-        # We surface them here as one aggregate notice with a Refresh button
-        # rather than as half-validated cards inside the actionable list.
-        # The "decides, not informs" posture: we don't recommend what we
-        # can't validate. The user gets one obvious recovery action.
-        # 2026-10-15 (impossible-states #5): items carry "missing" (pillar
-        # labels from pillar_availability.unmeasured_pillars). A name held out
-        # ONLY for an unmeasured Technical pillar (short history / uncomputable
-        # reading) is NOT a data-source error and Retry cannot add history, so
-        # it gets its own banner without Retry; everything else (no "missing"
-        # key, empty, bq/val/expense, or a mixed list) keeps today's banner.
-        _unavail_tech_only = [
-            p for p in comp_unavail
-            if isinstance(p.get("missing"), (list, tuple)) and p.get("missing")
-            and all(m == "Technical" for m in p["missing"])
-        ]
-        if _unavail_tech_only:
-            _ut_tickers = [str(p.get("ticker", "")) for p in _unavail_tech_only]
-            _ut_more = f" (+{len(_ut_tickers)-5} more)" if len(_ut_tickers) > 5 else ""
-            st.markdown(
-                "<div style='background:#3b2a0a;border:1px solid #f59e0b;"
-                "border-radius:8px;padding:8px 14px;margin-bottom:10px'>"
-                f"<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                f"🔍 Held out {_safe_html(len(_ut_tickers))} candidate"
-                f"{_safe_html('s' if len(_ut_tickers) != 1 else '')} — technical trend not measured</div>"
-                f"<div style='color:#fcd34d;font-size:0.78em'>"
-                f"Affected: <b>{_safe_html(', '.join(_ut_tickers[:5]))}</b>{_safe_html(_ut_more)}</div>"
-                "<div style='color:#fde68a;font-size:0.74em;margin-top:4px;font-style:italic'>"
-                "The price history is too short, or a required technical reading "
-                "couldn't be computed from recent prices, so a composite score would "
-                "be guessing rather than measuring. Retrying won't add history — "
-                "they return once the trend can be measured."
-                "</div></div>",
-                unsafe_allow_html=True,
-            )
-        _unavail_other = [p for p in comp_unavail if p not in _unavail_tech_only]
-        if _unavail_other:
-            _unavail_tickers = [p.get("ticker", "") for p in _unavail_other]
-            _uo_more = f" (+{len(_unavail_tickers)-5} more)" if len(_unavail_tickers) > 5 else ""
-            _bn_c1, _bn_c2 = st.columns([5, 1])
-            with _bn_c1:
-                st.markdown(
-                    "<div style='background:#3b2a0a;border:1px solid #f59e0b;"
-                    "border-radius:8px;padding:8px 14px;margin-bottom:10px'>"
-                    f"<div style='color:#fbbf24;font-weight:700;font-size:0.84em;margin-bottom:4px'>"
-                    f"🔍 Couldn't score {_safe_html(len(_unavail_other))} candidate"
-                    f"{_safe_html('s' if len(_unavail_other) != 1 else '')} — data source returned an error</div>"
-                    f"<div style='color:#fcd34d;font-size:0.78em'>"
-                    f"Affected: <b>{_safe_html(', '.join(_unavail_tickers[:5]))}</b>{_safe_html(_uo_more)}</div>"
-                    "<div style='color:#fde68a;font-size:0.74em;margin-top:4px;font-style:italic'>"
-                    "Set aside until data loads — momentum alone isn't enough to recommend. "
-                    "Click Retry to try the data fetch again."
-                    "</div></div>",
-                    unsafe_allow_html=True,
-                )
-            with _bn_c2:
-                _rg_locked, _rg_rem = _refresh_gate("data")
-                if st.button("🔁 Retry", key="_db_grow_retry_comp",
-                             disabled=_rg_locked,
-                             help=(f"Cooling down — available in {_rg_rem}s."
-                                   if _rg_locked else
-                                   "Clear cache and re-fetch composite data for the affected tickers")):
-                    _refresh_gate_arm("data")
-                    st.cache_data.clear()
-                    st.session_state.pop("_grow_composites", None)
-                    st.session_state.pop("_grow_composites_coverage", None)
-                    st.rerun()
+        _render_grow_comp_unavail(comp_unavail)
 
         # Risk banner: shown when Act Today has active portfolio risk flags
         if risk_banner:
