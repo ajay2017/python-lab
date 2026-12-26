@@ -1684,6 +1684,11 @@ _GATE_FILES = {
     # never-downgrade merge, which the Home lane and the Grow Today greyed list will read; a wrong
     # state reads a failed run as a checked, empty Ready set.
     "stock_analyzer/watchlist_lane.py",
+    # Added 2026-12-25 (BuyWindowSplit Part 2 C3b-3, docs/plans/buy-window-part2-spec.md): words the
+    # Home Watchlist lane's decision for each name (buy with its budgeted size or the no-size reason,
+    # withdrawn / cooled / no-decision lines, the held-day and pre-open lines); a wrong line shows a
+    # buy the lane didn't size or hides one it did.
+    "stock_analyzer/watchlist_lane_view.py",
     # Added 2026-12-24 (ClusterWeightUncapped C5a + SectorCapPreTradeOnly, docs/plans/c5-group-sector-room-spec.md):
     # the post-trade sector and group rooms: how many dollars a buy may add to its sector and to the
     # correlated group it joins before SECTOR_CEILING / GROUP_CEILING, charged for today's other

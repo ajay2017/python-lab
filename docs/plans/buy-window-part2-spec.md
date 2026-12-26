@@ -308,6 +308,11 @@ Missed risks:
     - **Accepted:** an owner who removes a name from the watchlist after the 09:45 email gets "stands as shown there" pointing at a card that's gone (low odds).
     - **C3b-9:** the db.py loader docstring (~4179) still calls `source` display-only; since C3b-1 it decides the lane per ticker.
     - **The EDT 10:45 run:** a stretched emailed Watchlist name now drops out of the re-sent email, which makes MorningEmailShrinkResend (due before 2027-03-14) matter more.
+  - **C3b-3 review notes for C3b-4 / C3b-5 (Opus reviewer r1, 2026-12-25, FIX-FIRST on the release pointer, fixed in r2 (confirmed SHIP)):**
+    - **`releasable`:** `watchlist_lane_view.view` adds the release pointer to a withdrawn line only for a ticker in `releasable`. C3b-5 passes the tickers of `budget_room.releasable(...)`, empty when the budget cache state isn't "ok". C3b-5 must also show the "Not buying these today?" popover whenever an emailed Watchlist name holds room, not only when Grow Today shows picks or adds (app.py ~14362-14367).
+    - **Budgeted vs raw size:** the view can't tell a budgeted size from a raw F-255 size while both sizing versions are 11. After C3b-4's bump to 12, set `size_text` only when `sizing_version == daily_budget.BUDGET_SIZING_VERSION` (else size withheld), and pin it.
+    - **Same inputs:** pass `called` from the budget cache the cards were budgeted with, and `phase` from `session_phase.phase(now)` at the `now` `decide` used. One `allocs` read feeds decide, postpass and the view's `emailed_open`.
+    - **Dropped card text:** the view leaves out each card's `portfolio_caution` and `deterioration_warning` (both awareness-only); 📋 Watchlist still shows them. Decide this on purpose in C3b-5.
   - **Design files:** c:/tmp/c3b_handoff/planner.md and adversarial.md (session handoff; this note is the durable record).
 - The ETF test is vacuous for now (WatchlistEtfNoCall).
 - An EDT 10:45 allocation shrinks a Still Ready size (fix with MorningEmailShrinkResend before 2027-03-14).
