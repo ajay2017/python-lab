@@ -4594,6 +4594,7 @@ def _run_debrief(now_et, force: bool) -> int:
 
     from stock_analyzer import debrief_advisor as _da
     from stock_analyzer import debrief_entry_calls as _dec
+    from stock_analyzer import debrief_standing as _ds
     from stock_analyzer import notify as _notify
     from stock_analyzer import period_attribution as _pa
     from stock_analyzer import period_inputs as _pi
@@ -4776,6 +4777,27 @@ def _run_debrief(now_et, force: bool) -> int:
         spy_prices_by_date=spy_by_date, leverage_limit=LEVERAGE_LIMIT_X,
     )
 
+    # Batch 1b C2a: the reads behind section 4 (the app's standing sell decisions) and the
+    # Patterns verdict. A read that fails is None (never an empty stand-in): the debrief
+    # still saves and sends, section 4 says "No decision" for what could not be read, and
+    # the lane reports it like the other unavailable inputs. A crash = not supplied.
+    try:
+        _standing = _ds.load_inputs(db, trades_df, inputs["daily_snapshots_df"],
+                                    week_start, week_ending)
+        _standing_unread = [k for k in ("sightings", "carry", "manual", "holdings",
+                                        "closes", "track") if _standing.get(k) is None]
+        if _standing_unread:
+            _log("debrief: standing sell decisions could not read "
+                 f"{', '.join(_standing_unread)} — disclosed as No decision in section 4.")
+            _repair_failures = list(_repair_failures) + [
+                f"debrief_standing: {', '.join(_standing_unread)} unread"]
+    except Exception as _se:  # noqa: BLE001
+        _standing = None
+        _log(f"debrief: standing sell decisions failed ({type(_se).__name__}) — section 4 "
+             "says it was generated without the protective check.")
+        _repair_failures = list(_repair_failures) + [
+            f"debrief_standing: failed ({type(_se).__name__}) — section 4 not supplied"]
+
     # Build data package and call LLM
     package = _da.build_debrief_package(
         week_ending   = week_ending,
@@ -4791,7 +4813,13 @@ def _run_debrief(now_et, force: bool) -> int:
         unprompted_check = True,
         exit_signals_from = _da.exit_signals_covered_from(week_start),
         rec_events    = rec_events,
+        standing_inputs = _standing,
     )
+    if (isinstance(package.get("standing"), dict)
+            and package["standing"].get("kind") == "error"):
+        # the decision itself failed: section 4 prints the fallback line, so the lane is red
+        _log("debrief: standing sell decisions could not be built — fallback line in section 4.")
+        _repair_failures = list(_repair_failures) + ["debrief_standing: decision failed"]
     _unp = package.get("unprompted")
     if isinstance(_unp, dict) and _unp.get("failed"):
         # the check itself raised (not a read): disclosed in the debrief, lane red
@@ -4887,7 +4915,8 @@ def _run_debrief(now_et, force: bool) -> int:
         # weekly_debriefs has no freshness check, so an unsaved debrief (e.g. the
         # metrics_version column missing) would otherwise leave a green heartbeat.
         _LAST_LANE_FAILURE_DETAIL = ("weekly_debriefs: save failed "
-                                     "(metrics_version column missing? apply the DDL)")
+                                     "(metrics_version / decision_sections_version column "
+                                     "missing? apply the DDL)")
         if _repair_failures:     # N1 C5: keep the repair problem visible too
             _LAST_LANE_FAILURE_DETAIL += "; " + "; ".join(_repair_failures)
         _notify_debrief_failure(_LAST_LANE_FAILURE_DETAIL)

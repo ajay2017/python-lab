@@ -225,10 +225,23 @@ def test_run_debrief_recs_start_is_the_shared_helpers_value(monkeypatch):
 
 # ── _run_debrief: a paid result that is not saved / not generated fails the lane ──
 
-def _full_lane(monkeypatch, *, generate, saved, notified, repair=None, calls=None):
+_STANDING_ALL_READ = {"sightings": pd.DataFrame(), "carry": {}, "manual": {}, "holdings": {},
+                      "closes": {}, "book": set(),
+                      "track": {"state": "none", "a": 0, "n": 0, "b": 0, "m": 0},
+                      # the week ending Sun 2026-08-09: L = Fri 08-07, N = Mon 08-10 (a real
+                      # decide() then reads "no held name", never the error fallback)
+                      "L": datetime.date(2026, 8, 7), "N": datetime.date(2026, 8, 10),
+                      "week_start": datetime.date(2026, 8, 3),
+                      "week_ending": datetime.date(2026, 8, 9)}
+
+
+def _full_lane(monkeypatch, *, generate, saved, notified, repair=None, calls=None,
+               standing=_STANDING_ALL_READ):
     """Run _run_debrief far enough to reach generation/saving with everything mocked.
-    `generate` -> what generate_debrief returns; `saved` -> save_weekly_debrief's result."""
+    `generate` -> what generate_debrief returns; `saved` -> save_weekly_debrief's result.
+    `standing` -> what debrief_standing.load_inputs returns (an Exception instance is raised)."""
     from stock_analyzer import debrief_advisor as da
+    from stock_analyzer import debrief_standing as ds
     from stock_analyzer import period_inputs as pi
     import stock_analyzer.data as sdata
 
@@ -249,6 +262,12 @@ def _full_lane(monkeypatch, *, generate, saved, notified, repair=None, calls=Non
     monkeypatch.setattr(cr.db, "load_holdings_or_none", lambda: pd.DataFrame({"Ticker": []}))
     monkeypatch.setattr(cr.db, "load_weekly_debriefs", lambda limit=1: pd.DataFrame())
     monkeypatch.setattr(cr.db, "load_rec_events", lambda: [])   # R7 C6: trim / add cards
+
+    def _load_standing(*a, **k):
+        if isinstance(standing, Exception):
+            raise standing
+        return dict(standing)
+    monkeypatch.setattr(ds, "load_inputs", _load_standing)   # batch 1b C2a: the protective read
     calls = [] if calls is None else calls
     monkeypatch.setattr(cr.db, "save_weekly_debrief", lambda rec: calls.append("save") or saved)
     monkeypatch.setattr(da, "build_debrief_package",
@@ -273,6 +292,7 @@ def test_run_debrief_save_failure_fails_the_lane_with_one_notification(monkeypat
     assert _full_lane(monkeypatch, generate=dict(_RESULT), saved=False, notified=notified) == 1
     assert len(notified) == 1 and notified[0][0] == "debrief"
     assert "weekly_debriefs: save failed" in notified[0][1] and "apply the DDL" in notified[0][1]
+    assert "decision_sections_version" in notified[0][1] and "metrics_version" in notified[0][1]
     assert cr._LAST_LANE_FAILURE_DETAIL == notified[0][1]
 
 
@@ -1008,3 +1028,55 @@ def test_run_debrief_a_failed_unprompted_check_fails_the_heartbeat(monkeypatch):
     rc, notified, kws = _lane_c6(monkeypatch, rec_events=[],
                                  package_extra={"unprompted": {"failed": True}})
     assert rc == 1 and notified == [("debrief", "debrief saved; " + _UNPROMPTED_FAILED_LINE)]
+
+
+# ── batch 1b C2a: the standing-decision reads ────────────────────────────────
+
+def _lane_c2a(monkeypatch, standing):
+    from stock_analyzer import debrief_advisor as da
+    notified, calls, seen = [], [], []
+    _full_lane(monkeypatch, generate=dict(_RESULT), saved=True, notified=notified, calls=calls,
+               standing=standing)
+    monkeypatch.setattr(da, "build_debrief_package",
+                        lambda **k: seen.append(k) or {"narratable": True, "result_status": "ok",
+                                                       "week_ending": "2026-08-09"})
+    notified.clear()
+    calls.clear()
+    monkeypatch.setattr(cr, "_LAST_LANE_FAILURE_DETAIL", None)
+    rc = cr._run_debrief(cr._ET.localize(datetime.datetime(2026, 8, 9, 18, 0, 0)), force=False)
+    return rc, notified, calls, seen
+
+
+def test_run_debrief_passes_the_standing_inputs_to_the_package_and_stays_green(monkeypatch):
+    rc, notified, calls, seen = _lane_c2a(monkeypatch, _STANDING_ALL_READ)
+    assert rc == 0 and notified == []
+    assert seen[0]["standing_inputs"] == _STANDING_ALL_READ
+
+
+@pytest.mark.parametrize("name", ["sightings", "carry", "manual", "holdings", "closes", "track"])
+def test_run_debrief_one_unread_standing_input_turns_the_lane_red_but_still_saves_and_sends(
+        monkeypatch, name):
+    standing = {**_STANDING_ALL_READ, name: None}
+    rc, notified, calls, _seen = _lane_c2a(monkeypatch, standing)
+    assert rc == 1
+    assert calls == ["generate", "save"]
+    assert len(notified) == 1 and notified[0][0] == "debrief"
+    assert f"debrief_standing: {name} unread" in notified[0][1]
+    assert notified[0][1].startswith("debrief saved;")
+
+
+def test_run_debrief_a_crashing_standing_read_is_not_supplied_and_turns_the_lane_red(monkeypatch):
+    rc, notified, calls, seen = _lane_c2a(monkeypatch, RuntimeError("boom"))
+    assert rc == 1 and calls == ["generate", "save"]
+    assert seen[0]["standing_inputs"] is None
+    assert len(notified) == 1 and "debrief_standing" in notified[0][1]
+
+
+def test_run_debrief_a_failed_standing_decision_turns_the_lane_red(monkeypatch):
+    # review 2026-12-26: decide() failing prints the fallback line every week, so it reads red
+    from stock_analyzer import debrief_standing as ds
+    monkeypatch.setattr(ds, "_decide", lambda inputs: (_ for _ in ()).throw(RuntimeError("x")))
+    rc, notified, logs, pkgs = _lane_with_real_package(monkeypatch, entry_boom=False)
+    assert pkgs[0]["standing"]["kind"] == "error"
+    assert rc == 1 and len(notified) == 1
+    assert "debrief_standing: decision failed" in notified[0][1]

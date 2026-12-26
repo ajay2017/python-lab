@@ -1021,7 +1021,7 @@ _ENTRY_REPLY = (
     "• BBB: TRIM signal (surfaced 2×). You held — not acted on.\n"
     "• CCC: Position closed this week.\n"
     "• A TRIM signal on DDD fired.\n\n"
-    "**Patterns this week**\n• AAA: pattern text that stays.\n\n"
+    "**Patterns this week**\n• AAA: 3 of 4 buys were above the 50-day average.\n\n"
     "**One thing to watch**\nWatch text.")
 
 
@@ -1043,8 +1043,10 @@ def test_generate_puts_the_app_entry_bullets_first_and_strips_the_ai_entry_bulle
     assert "• A TRIM signal on DDD fired." in dec                  # prose, not a ticker bullet
     # order: app entry block, then the model's text
     assert dec.index("Entry signals this week:") < dec.index("• BBB: TRIM signal")
-    # Patterns is never stripped
-    assert result["section_patterns"] == "• AAA: pattern text that stays."
+    # Patterns is never stripped of a measured, number-bearing line; the app's verdict leads it
+    assert result["section_patterns"] == (
+        "No process decision this week — the track record couldn't be read.\n"
+        "• AAA: 3 of 4 buys were above the 50-day average.")
     assert result["acted_rule_version"] == 2
     assert set(result) <= set(db._WEEKLY_DEBRIEF_COLS)
     assert "acted_rule_version" in db._WEEKLY_DEBRIEF_COLS
@@ -1359,12 +1361,20 @@ def test_generate_debrief_discloses_a_reply_cut_off_at_the_token_limit(monkeypat
     _install_fake_anthropic(_RAW, calls=calls)
     monkeypatch.setattr(_FakeResponse, "stop_reason", "max_tokens", raising=False)
     cut = da.generate_debrief(pkg, api_key="fake-key")
-    last = [k for k in ("section_facts", "section_decisions", "section_patterns", "section_watchnext") if cut[k]][-1]
-    assert cut[last].endswith("(cut off — the debrief hit its length limit)")
+    # _RAW still writes an old section 4, so the cut fell inside it (discarded): no note
+    assert not any("cut off" in (cut[k] or "")
+                   for k in ("section_facts", "section_patterns", "section_watchnext"))
     assert calls[0]["max_tokens"] >= 1500
+    # a three-section reply cut off: the note lands on Patterns, naming the model's text
+    _install_fake_anthropic(_RAW.split("\n\n**One thing to watch**")[0])
+    cut3 = da.generate_debrief(pkg, api_key="fake-key")
+    assert cut3["section_patterns"].endswith(
+        "(the model's Patterns text was cut off — the debrief hit its length limit)")
+    assert not any("cut off" in (cut3[k] or "") for k in ("section_facts", "section_watchnext"))
     monkeypatch.setattr(_FakeResponse, "stop_reason", "end_turn", raising=False)
     whole = da.generate_debrief(pkg, api_key="fake-key")
-    assert not any("cut off" in (whole[k] or "") for k in ("section_facts", "section_watchnext"))
+    assert not any("cut off" in (whole[k] or "")
+                   for k in ("section_facts", "section_patterns", "section_watchnext"))
 
 
 # ─── _format_prompt blocks carried over (handwritten packages) ────────────────
@@ -1442,7 +1452,7 @@ def test_format_prompt_entry_block_names_each_status_and_tells_the_model_not_to_
     assert ("Entry signals this week (new positions, adds to winners, Enter Now; 4 name(s)). "
             "The app has already written one bullet per name at the top of "
             "\"Decisions you made\". Do not write entry-signal bullets and do not restate "
-            "whether they were acted on; use these for Patterns and One thing to watch only:") in text
+            "whether they were acted on; use these for Patterns only:") in text
     assert ("  AAA: Enter Now (Strong Buy) [Confirmed] — acted on (bought 2026-07-21); "
             "ended week +3.1%") in text
     assert "  BBB: New position — not acted on" in text
@@ -1634,3 +1644,61 @@ def test_prompt_uses_the_same_plain_reason_words_as_the_bullets_never_a_code():
     # an unknown code falls back to plain words too
     assert dec.unknown_reason_text("something_new") == "the call couldn't be judged"
     assert dec.unknown_reason_text(None) == "the call couldn't be judged"
+
+
+# ─── batch 1b C2a: section 4 and the Patterns verdict are the app's words ────
+
+_STANDING_OK = {"kind": "ok", "lines": ["As of the week's last recorded protective check (Thu Dec 24 9:45 AM ET):",
+                                        "AAA: no sell from its WATCH tier; it exits if it closes "
+                                        "below its held stop ($100.00 on Thu Dec 24)."]}
+
+
+def test_prompt_asks_for_three_sections_and_never_for_a_watch_item_or_interpretation():
+    p = da._SYSTEM_PROMPT
+    assert "three sections" in p and "End after the three sections." in p
+    assert "four sections" not in p
+    assert "ONE THING TO WATCH" not in p and "**One thing to watch**" not in p
+    assert "suggests" not in p and "what that suggests" not in p
+    assert ("State tendencies as measured facts with numbers; do not interpret them, give "
+            "advice, or write a verdict — the app writes the verdict.") in p
+    assert "One thing to watch" not in da._entry_prompt_lines.__doc__
+
+
+def test_package_carries_the_standing_decisions_and_the_track_but_not_in_the_prompt():
+    bare = _generic_pkg()
+    assert bare["standing"] == {"kind": "not_supplied"} and bare["track"] is None
+    track = {"state": "app_better", "a": 7, "n": 10, "b": 2, "m": 8}
+    pkg = _generic_pkg(standing_inputs={"track": track, "holdings": None, "L": date(2026, 7, 24),
+                                        "N": date(2026, 7, 27)})
+    assert pkg["track"] == track
+    assert pkg["standing"]["lines"] == [
+        "No decision — the holdings at Fri Jul 24 couldn't be read."]
+    text = da._format_prompt(pkg)
+    assert "holdings at" not in text and "app_better" not in text and "7/10" not in text
+
+
+def test_generate_overwrites_an_ai_written_section_4_with_the_apps_standing_text():
+    pkg = _generic_pkg()
+    pkg["standing"] = _STANDING_OK
+    result = _generate_for(pkg, _RAW)
+    assert result["section_watchnext"] == "\n".join("• " + x for x in _STANDING_OK["lines"])
+    assert "Watch text" not in result["section_watchnext"]
+    assert result["decision_sections_version"] == 1
+    assert set(result) <= set(db._WEEKLY_DEBRIEF_COLS)
+
+
+def test_generate_with_no_standing_inputs_states_not_supplied_never_the_ai_text():
+    result = _generate_for(_generic_pkg(), _RAW)
+    assert result["section_watchnext"] == (
+        "• No decision — this debrief was generated without the protective check.")
+
+
+def test_generate_opens_patterns_with_the_track_verdict_and_keeps_only_number_bearing_facts():
+    pkg = _generic_pkg()
+    pkg["track"] = {"state": "judgment_better", "a": 3, "n": 10, "b": 8, "m": 10}
+    reply = ("**What happened**\nFacts.\n\n**Decisions you made**\nNone.\n\n"
+             "**Patterns this week**\n• This suggests you lean toward chasing momentum.\n"
+             "• You bought 3 of 4 names above their 50-day average.\n")
+    got = _generate_for(pkg, reply)["section_patterns"]
+    assert got == ("No process change: your own entry calls are winning more often (8/10 vs 3/10).\n"
+                   "• You bought 3 of 4 names above their 50-day average.")

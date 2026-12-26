@@ -120,6 +120,22 @@ def test_cron_debrief_uses_the_shared_engine_path():
     assert "period" in ekw and "week_had_trades" not in ekw
 
 
+def test_cron_debrief_passes_the_standing_inputs_it_loads_after_the_core():
+    """Batch 1b C2a: the cron builds the app's own standing sell decisions from
+    `debrief_standing.load_inputs` and hands them to the package (C2b does the same in app.py)."""
+    fn = _run_debrief_node()
+    calls = _calls(fn)
+    loads = [c for n, c in calls if n == "load_inputs"
+             and isinstance(c.func.value, ast.Name)
+             and c.func.value.id in ("_ds", "debrief_standing", "_debrief_standing")]
+    assert loads, "cron_runner._run_debrief must call debrief_standing.load_inputs"
+    build = next(c for n, c in calls if n == "build_debrief_package")
+    assert "standing_inputs" in {k.arg for k in build.keywords}
+    # ordered: core, then the standing read, then the package
+    core_line = next(c.lineno for n, c in calls if n == "compute_period_core")
+    assert core_line < loads[0].lineno < build.lineno
+
+
 def test_cron_debrief_failure_paths_are_wired():
     names = _names(_calls(_run_debrief_node()))
     assert "_db_unavailable_detail" in names and "_handle_db_unavailable" in names

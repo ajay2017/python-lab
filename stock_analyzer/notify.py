@@ -21,6 +21,7 @@ from stock_analyzer.constants import (
     SINGLE_NAME_CEILING,
 )
 from stock_analyzer import broker_frame, budget_room, cash_as_of, grow_rr_note, hold_reasons, leverage_limits
+from stock_analyzer import debrief_standing as _ds
 from stock_analyzer import morning_email
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
@@ -1633,6 +1634,20 @@ def _email_md_inline(text: str) -> str:
     return text
 
 
+# The weekly debrief email's section accent colours (left-border strip). Section 4 and
+# Patterns each have a current and an "(old wording)" heading (debrief_standing); every
+# variant keeps its section's colour.
+DEBRIEF_SECTION_COLOURS = {
+    "What happened":       "#3b82f6",   # blue
+    "Decisions you made":  "#8b5cf6",   # purple
+    _ds.HEADING_PATTERNS:                    "#f59e0b",   # amber
+    _ds.HEADING_PATTERNS + _ds.OLD_SUFFIX:   "#f59e0b",
+    _ds.HEADING_STANDING:                    "#10b981",   # green
+    _ds.HEADING_OLD_WATCH:                   "#10b981",
+    _ds.HEADING_OLD_WATCH + _ds.OLD_SUFFIX:  "#10b981",
+}
+
+
 def _email_section(title: str, content: str, section_colours: dict) -> str:
     """Render one named section block for DRISHTA HTML emails."""
     if not content:
@@ -2216,15 +2231,7 @@ def render_debrief_email(debrief: dict, week_had_trades: bool = False, prior: di
             "</p>"
         )
 
-    # Section accent colours (left-border strip)
-    _SECTION_COLOURS = {
-        "What happened":       "#3b82f6",   # blue
-        "Decisions you made":  "#8b5cf6",   # purple
-        "Patterns this week":  "#f59e0b",   # amber
-        "One thing to watch":  "#10b981",   # green
-    }
-
-    _section = lambda t, c: _email_section(t, c, _SECTION_COLOURS)
+    _section = lambda t, c: _email_section(t, c, DEBRIEF_SECTION_COLOURS)
 
     scorecard_block = ""
     _sc_lines = [str(ln) for ln in scorecard_lines] if scorecard_lines else []
@@ -2237,11 +2244,16 @@ def render_debrief_email(debrief: dict, week_had_trades: bool = False, prior: di
             + "</div>"
         )
 
+    _sections_version = debrief.get("decision_sections_version")
     sections_html = (
         _section("What happened",       debrief.get("section_facts", ""))
         + _section("Decisions you made",  debrief.get("section_decisions", ""))
-        + _section("Patterns this week",  debrief.get("section_patterns", ""))
-        + _section("One thing to watch",  debrief.get("section_watchnext", ""))
+        # batch 1b C2a: the heading says which hand wrote sections 3 and 4 (the app's
+        # standing sell decisions, or the AI's old wording)
+        + _section(_ds.section_heading("patterns", _sections_version),
+                   debrief.get("section_patterns", ""))
+        + _section(_ds.section_heading("watch", _sections_version),
+                   debrief.get("section_watchnext", ""))
     )
 
     return (

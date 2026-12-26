@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 from stock_analyzer import debrief_entry_calls as _dec
+from stock_analyzer import debrief_standing as _ds
 from stock_analyzer import debrief_unprompted as _dun
 from stock_analyzer import entry_call_action as _eca
 from stock_analyzer import llm
@@ -29,7 +30,7 @@ from stock_analyzer.constants import (
 
 # ── Prompts ───────────────────────────────────────────────────────────────────
 
-_SYSTEM_PROMPT = """You are a disciplined portfolio advisor helping an individual investor reflect on the past week. Write a structured weekly debrief in four sections. Be factual, concise, and neutral — observation not judgement. Write in second person ("Your portfolio..."). Plain language, no jargon. Target 400–500 words total.
+_SYSTEM_PROMPT = """You are a disciplined portfolio advisor helping an individual investor reflect on the past week. Write a structured weekly debrief in three sections. Be factual, concise, and neutral — observation not judgement. Write in second person ("Your portfolio..."). Plain language, no jargon. Target 400–500 words total.
 
 Section 1 — WHAT HAPPENED (2–3 sentences):
 State the account result: your account (net equity) moved X% ($Y) from the <d0> close to the <d1> close; SPY moved Z% over the same dates. If leverage is given, say once that at about L× leverage the account moves roughly L times the holdings' own move while SPY is unlevered — never call the gap skill. If the account result is unknown, say so in one sentence with the reason given; never estimate. Name contributors/detractors with their $: a position sold this week shows the move up to the sale, one bought this week the move from its buy price. If names are listed as not measured, say their P&L isn't included. If margin interest is listed as not recorded for a month, say the interest line may be understated. Do not speculate about the unexplained remainder. This is the same figure as 📄 Reports → Performance Review → Last week. Facts only.
@@ -43,18 +44,15 @@ If a ticker appears under "Positions fully closed this week", write ONLY: "• T
 If no protective signals fired, write "• No protective signals fired this week." — but only when the data says protective signals were checked and none fired; if the data says a kind of signal couldn't be loaded, never write that none were surfaced for it.
 
 Section 3 — PATTERNS THIS WEEK (1–3 bullets, or "No clear pattern this week." if none):
-What behavioural pattern, if any, showed up? Combine this week's signals with any "Behavioral pattern" and "Decision quality" blocks in the data package:
+What behavioural pattern, if any, showed up? State tendencies as measured facts with numbers; do not interpret them, give advice, or write a verdict — the app writes the verdict. Combine this week's signals with any "Behavioral pattern" and "Decision quality" blocks in the data package:
 - If a momentum tendency is provided: name whether the investor chases momentum (higher action rate on already-hot signals) or fades it (contrarian lean toward overlooked names), and quote the pp gap.
-- If a conviction-tier pattern is provided: name whether action rate is higher on Strong Buy vs plain Buy signals, or the reverse, and what that suggests.
+- If a conviction-tier pattern is provided: name whether action rate is higher on Strong Buy vs plain Buy signals, or the reverse.
 - If a Decision Quality grade is provided: include a single concise line (e.g., "Month-to-date decision quality: B (72/100) across 8 trades").
 Other named patterns (use only when applicable to this week):
 - Signal follower: the entry-signal follow-through line shows ≥80% (it already leaves out still-open and not-judged signals; never count them yourself)
 - Concentration creep: added to a name already above single-name ceiling
 - Calm week: no signals fired or all signals acted on cleanly, and no entry signal is still open or not judged (only when every signal kind was loaded; never when the data says a kind couldn't be loaded)
 Note: a low raw action rate alone is NOT a named pattern — only flag it if it tracks a specific dimension like conviction tier or momentum.
-
-Section 4 — ONE THING TO WATCH (1–2 sentences):
-One forward-looking observation grounded in the data. A position approaching a gate, a weakening/broken thesis, a pattern worth monitoring.
 
 Format your response with exactly these bold headers:
 **What happened**
@@ -66,14 +64,11 @@ Format your response with exactly these bold headers:
 **Patterns this week**
 [bullets or "No clear pattern this week."]
 
-**One thing to watch**
-[text]
-
 Rules:
 - Only use facts from the data package. Never invent trades, prices, or events.
 - Positions listed under "Positions fully closed this week" were intentionally sold — in the Decisions bullets always narrate as "position closed", NEVER as a price loss, a wipeout or −100%. A closed position may still appear among the contributors/detractors with its real move (the move up to the sale).
 - Do not recommend buying, selling, or any specific action.
-- No disclaimers. End after the four sections."""
+- No disclaimers. End after the three sections."""
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -379,6 +374,7 @@ def build_debrief_package(
     exit_signals_from=None,
     unprompted_check: bool = False,
     rec_events=None,
+    standing_inputs=None,
 ) -> dict:
     """
     Assemble the structured data package for the LLM.
@@ -416,6 +412,11 @@ def build_debrief_package(
     rec_events:   `db.load_rec_events()` (trim / concentration / add cards); read only
                   by the unprompted check.  None = that read failed: the check then
                   says it couldn't check against the cards, never a claim.
+    standing_inputs: `debrief_standing.load_inputs(...)`, the reads behind section 4's
+                  standing sell decisions and Patterns' track-record verdict. The package
+                  carries the app's own `standing` (`debrief_standing.decide`) and `track`
+                  for generate_debrief; neither goes into the model prompt. None = not
+                  supplied: section 4 then says so, never a guess.
     exit_signals_from: the earliest `signal_date` the supplied exit_signals_df is
                   known to reach (`exit_signals_covered_from`, when the caller
                   loads with `exit_signal_days_back`).  None = it reaches the
@@ -478,6 +479,11 @@ def build_debrief_package(
         "protective_signals_status": protective_signals_status(
             exit_signals_df, exit_signals_unavailable),
         "recs_status":            recs_status(recs_df, recs_unavailable),
+        # the app's own section 4 (standing sell decisions) and the Track Record verdict
+        # that opens Patterns; written by generate_debrief, never sent to the model
+        "standing": (_ds.decide(standing_inputs) if standing_inputs is not None
+                     else {"kind": "not_supplied"}),
+        "track": (standing_inputs.get("track") if isinstance(standing_inputs, dict) else None),
         # trades made with no app signal behind them (debrief_unprompted.unprompted);
         # None = not checked (no readable journal), {"failed": True} = the check raised
         "unprompted":             None,
@@ -870,7 +876,7 @@ def _entry_prompt_line(r: dict, *, carried: bool) -> str:
 def _entry_prompt_lines(package: dict) -> "list[str]":
     """The entry-signal part of the model prompt. The app writes the bullets
     itself (debrief_entry_calls.entry_signal_lines); the model only reads these
-    lines for Patterns and One thing to watch. A package with no entry-call info
+    lines for Patterns. A package with no entry-call info
     (recs unavailable, or handwritten) says so, never "none"."""
     if package.get("recs_status") != "ok" or package.get("entry_follow") is None:
         return [RECS_UNAVAILABLE_PROMPT_LINE]
@@ -885,7 +891,7 @@ def _entry_prompt_lines(package: dict) -> "list[str]":
             f"{len(this_week)} name(s)). The app has already written one bullet per "
             "name at the top of \"Decisions you made\". Do not write entry-signal "
             "bullets and do not restate whether they were acted on; use these for "
-            "Patterns and One thing to watch only:")
+            "Patterns only:")
         out.extend(_entry_prompt_line(r, carried=False) for r in this_week)
     elif package.get("entry_n_undated"):
         out.append("Some entry-signal rows had no readable date and are not shown "
@@ -1159,9 +1165,12 @@ def generate_debrief(
         text     = r.text
         sections = _parse_response(text)
         _cut_last = None
-        if r.truncated:
+        if r.truncated and not (sections.get("section_watchnext") or "").strip():
             # never let a cut-off sentence read as the model's whole thought
-            _cut_last = next((k for k in reversed(list(sections)) if sections.get(k)), None)
+            # section 4 is the app's now, so only the three model-written sections can be cut;
+            # a model that still wrote a section 4 was cut inside it (discarded): no note
+            _cut_last = next((k for k in ("section_patterns", "section_decisions", "section_facts")
+                              if sections.get(k)), None)
         # UD-5: the app writes the entry-signal bullets, so a model bullet that opens
         # with an entry name (other than a protective / closed one) is dropped; only
         # the Decisions section, never Patterns.
@@ -1173,10 +1182,19 @@ def generate_debrief(
                        + _as_list(package.get("closed_positions")))
         sections["section_decisions"] = _dec.drop_ai_entry_bullets(
             sections.get("section_decisions"), _entry_names, _keep_names).strip()
-        if _cut_last is not None:
-            sections[_cut_last] = (
-                sections[_cut_last].rstrip()
-                + " … (cut off — the debrief hit its length limit)").strip()
+        _CUT_NOTE = "… (cut off — the debrief hit its length limit)"
+        if _cut_last is not None and _cut_last != "section_patterns":
+            sections[_cut_last] = (sections[_cut_last].rstrip() + " " + _CUT_NOTE).strip()
+        # Patterns: the app's Track Record verdict first, then the model's number-bearing,
+        # hedge-free lines; section 4 is the app's standing sell decisions (anything the
+        # model wrote under an old header is overwritten).
+        sections["section_patterns"] = _ds.patterns_text(
+            sections.get("section_patterns"), package.get("track"))
+        if _cut_last == "section_patterns":
+            # the note sits under the app's verdict, so it names the model's text as the cut one
+            sections["section_patterns"] += ("\n… (the model's Patterns text was cut off — the "
+                                             "debrief hit its length limit)")
+        sections["section_watchnext"] = _ds.watch_text(package.get("standing"))
         # The deterministic entry bullets lead the Decisions section, then the model's
         # text, then the disclosure notes (a stored debrief that silently lacks a
         # signal section reads as a quiet week).
@@ -1206,6 +1224,7 @@ def generate_debrief(
             "spy_pct":          package.get("spy_pct"),
             "alpha_pct":        package.get("alpha_pct"),
             **sections,
+            "decision_sections_version": _ds.SECTIONS_VERSION,
             "acted_rule_version": _eca.ACTED_RULE_VERSION,
             "email_sent":       False,
         }

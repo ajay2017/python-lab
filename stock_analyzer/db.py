@@ -2651,6 +2651,11 @@ _WEEKLY_DEBRIEF_COLS = [
     # which acted rule wrote the entry-signal bullets (NULL / 1 = the old same-day
     # any-trade rule; ACTED_RULE_VERSION = the shared entry-call rule). None-safe on read.
     "acted_rule_version",
+    # which hand wrote sections 3 (verdict) and 4: NULL = the AI wrote them; 1 =
+    # debrief_standing.SECTIONS_VERSION (the app's standing sell decisions + Patterns verdict).
+    # No compat retry on save: a missing column fails the save loudly (DDL:
+    # docs/sql/weekly-debriefs-decision-sections-version.sql).
+    "decision_sections_version",
 ]
 
 
@@ -7357,6 +7362,41 @@ def save_rec_events(rows: "list[dict]") -> dict:
 # Brief / cron build (`exit_signal_capture.sighting_rows`), so a tier going away is an
 # explicit row. Write-only here: the readout is a later step. Until the table exists the
 # save just returns False (and records the error); the callers never fail on it.
+
+_EXIT_TIER_SIGHTINGS_PAGE_SIZE = 1000
+_EXIT_TIER_SIGHTINGS_COLS = [
+    "id", "seen_at", "session_date", "phase", "price_session", "source", "ticker",
+    "assessed", "tier", "risk_off", "price", "price_cached", "dd_from_peak_pct", "basis",
+]
+
+
+def load_exit_tier_sightings_or_none(start, end) -> "pd.DataFrame | None":
+    """Every `exit_tier_sightings` row whose `session_date` is in [start, end] (inclusive),
+    all sources, ordered by the unique `id`, paged (`_read_all_pages`). Read by the weekly
+    debrief's standing sell decisions (`debrief_standing`).
+
+    Offline-sentinel contract: None on ANY failure (no DB, missing table, network / auth
+    error); an EMPTY frame (the table's columns) when the read SUCCEEDED and no row falls in
+    the window. Never collapse the two. A missing table records no Supabase error (the DDL
+    may not be applied yet), a real error does. Never raises."""
+    import pandas as pd
+    if not has_db():
+        return None
+    try:
+        s, e = str(start)[:10], str(end)[:10]
+        rows = _read_all_pages(
+            lambda: (
+                _client().table("exit_tier_sightings").select("*")
+                .gte("session_date", s).lte("session_date", e).order("id")
+            ),
+            _EXIT_TIER_SIGHTINGS_PAGE_SIZE,
+        )
+        return pd.DataFrame(rows) if rows else pd.DataFrame(columns=_EXIT_TIER_SIGHTINGS_COLS)
+    except Exception as exc:
+        if not _held_stop_carry_missing_table(exc):
+            _record_db_error(f"exit_tier_sightings_read: {str(exc)[:100]}")
+        return None
+
 
 def save_exit_tier_sightings(rows: "list[dict]") -> bool:
     """Persist exit_tier_sightings rows (UPSERT ONLY). True iff the upsert executed.

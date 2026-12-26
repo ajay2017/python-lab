@@ -1758,6 +1758,11 @@ _GATE_FILES = {
     "stock_analyzer/daily_pnl.py",        # Home / Summary Today's P&L and its baseline repair
     "stock_analyzer/period_inputs.py",    # period account return shared by Reports and the weekly debrief
     "stock_analyzer/debrief_advisor.py",  # weekly debrief figures saved and emailed
+    # Added 2026-12-26 (batch 1b C2a, docs/plans/batch-1b-golden-rule-legs.md): the weekly
+    # debrief's section 4 ("Standing sell decisions": the stop-breach, EXIT / TRIM / risk-off
+    # deferrals and the all-clear for each held name) and the Patterns verdict relayed from
+    # Track Record; a wrong line tells the owner a name is clear, or holds, that the sell rules sell.
+    "stock_analyzer/debrief_standing.py",
     # Added 2026-11-01 (bug register N1): decides which account_daily_snapshots rows
     # are stale and what a repaired row's gross book and money fields become.
     "stock_analyzer/account_snapshot_repair.py",

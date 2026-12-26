@@ -1610,6 +1610,13 @@ def build_insights(metrics: dict, trades: list[dict],
     }
 
 
+def spy_period_for(lookback_days) -> str:
+    """The SPY history period the Track Record page fetches for a lookback: "6mo" for a
+    lookback of 90 days or more (or 0 = all time), else "3mo". Pure; the one rule the page
+    and the weekly debrief share."""
+    return "6mo" if lookback_days >= 90 or lookback_days == 0 else "3mo"
+
+
 def build_trade_review(
     trades_df,
     current_prices: dict[str, float] | None,

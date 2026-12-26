@@ -59,6 +59,16 @@ def _clock_text(t: datetime) -> str:
     return f"{h12}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
 
 
+def day_label(d: date) -> str:
+    """Public wrapper of `_day_label`: "Fri Nov 27" (the weekly debrief's standing lines)."""
+    return _day_label(d)
+
+
+def clock_text(t: datetime) -> str:
+    """Public wrapper of `_clock_text`: "9:45 AM" / "1:00 PM"."""
+    return _clock_text(t)
+
+
 def debrief_mode(now_et) -> dict:
     """``{"mode", "last_session", "hours_to_full", "unlock_et", "close_et", "after_close"}`` for the
     Evening Debrief.
