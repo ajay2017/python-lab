@@ -371,4 +371,9 @@ def test_paused_crosscheck_is_not_cached_in_app():
     from pathlib import Path
     src = Path(__file__).resolve().parents[1].joinpath("app.py").read_text(encoding="utf-8")
     assert "if held_tickers and not _xc_validator_down else {})" in src
-    assert "if not _an_validator_down else {})" in src
+    # XcheckBuyHold C2: 📈 Analysis, 🏠 Research and the 📋 Watchlist read the per-ticker
+    # `_price_xcheck_one`; a paused cross-check is still never called (so never cached) there.
+    assert "_an_paused = bool(_an_validator_down)" in src
+    assert "None if _an_paused else _price_xcheck_one(t)" in src
+    assert "None if _qr_paused else _price_xcheck_one(_qr_t)" in src
+    assert "None if _wl_paused else _price_xcheck_one(" in src

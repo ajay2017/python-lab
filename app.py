@@ -120,6 +120,7 @@ from stock_analyzer import thesis_review_status
 from stock_analyzer import signals_headline
 from stock_analyzer import sell_check_notice
 from stock_analyzer import unverified_read   # VerifyWithBrokerLines: what stands while a price / fundamentals read is unverified
+from stock_analyzer import price_dispute_hold   # XcheckBuyHold C2: a not-held name whose two price sources disagree is held from a new entry
 from stock_analyzer import gate_held_buys as _gate_held_buys   # TrendHeldBuys C6: Log Trade held-name caption
 from stock_analyzer import conditional_exit
 from stock_analyzer import protective_coverage
@@ -5551,6 +5552,33 @@ def _cached_price_xcheck(tickers_key: tuple) -> dict | None:
         return None
 
 
+# XcheckBuyHold C2: the SAME cross-check, one cache key PER TICKER on every page (📈 Analysis,
+# 🏠 Research, 📋 Watchlist), stamped with the time it was measured so a live gap is judged by the
+# market phase at THAT moment, not at render time (`price_dispute_hold.ticker_input`). It never
+# writes `price_xcheck_history`: 🏠 Home's batch block stays the only writer.
+@st.cache_data(ttl=300, show_spinner=False)
+def _price_xcheck_one_ok(ticker: str) -> dict:
+    """``{"rows": {T: row}, "measured_at": aware ET}``, cached 5 minutes. Raises only when
+    `crosscheck_prices` itself raises (then nothing is cached). The batch layer swallows provider
+    errors and returns ``{}``: that result IS cached for 5 minutes and reads as UNCHECKED (no row
+    for the name), the safe direction, never as a pass."""
+    out = {"rows": crosscheck_prices([ticker]), "measured_at": _now_et()}
+    _st = price_dispute_hold.ticker_input(ticker, out, paused=False)
+    if _st["state"] == price_dispute_hold.DISPUTED:
+        print(price_dispute_hold.log_line(ticker, _st))   # one line per binding measurement
+    return out
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _price_xcheck_one(ticker: str) -> dict | None:
+    """`_price_xcheck_one_ok` with a failure turned into None ("couldn't check"), cached 5
+    minutes like the success (template: `_cached_price_xcheck`)."""
+    try:
+        return _price_xcheck_one_ok(ticker)
+    except Exception:
+        return None
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def _cached_held_earnings_dates(tickers_tuple: tuple, from_str: str, to_str: str) -> dict:
     """{TICKER: soonest upcoming earnings 'YYYY-MM-DD'} for HELD names, used to
@@ -8190,9 +8218,11 @@ if page == "🏠 Home":
     # M2 C3 (XcUnreadReadsClean): the PUBLISHED set is None when the check did not read
     # (failed, or paused with names held), so the readers can say "not cross-checked";
     # a set (empty = checked, none bad) otherwise. Home's own uses below keep the
-    # local set, unchanged.
+    # local set, unchanged. XcheckBuyHold C2: an EMPTY result with names held is also None: a
+    # held name whose Yahoo bar was stale at the open gets no row, and "no row" is not
+    # "checked, none bad".
     st.session_state["_xc_bad_prev_tickers"] = (
-        None if (_xc_unread or (bool(held_tickers) and bool(_xc_validator_down)))
+        None if (_xc_unread or (bool(held_tickers) and (bool(_xc_validator_down) or _xc == {})))
         else _xc_bad_prev_tickers
     )
 
@@ -12972,10 +13002,16 @@ if page == "🏠 Home":
                 _qr_rcx = _buy_check_run_ctx(
                     buy_decision.needs_run_ctx({_qr_t: _qr_raw}, _qr_bk["held_set"]),
                     _qr_bk["pdf"])
+                # XcheckBuyHold C2: the same per-ticker cross-check 📈 Analysis reads (one cache
+                # key per ticker), so a not-held name whose two price sources disagree is held here too.
+                _qr_paused = bool(crosscheck_validator_degraded())
+                _qr_pc = price_dispute_hold.ticker_input(
+                    _qr_t, None if _qr_paused else _price_xcheck_one(_qr_t), paused=_qr_paused)
                 _qr_dec = buy_decision.decide(
                     ticker=_qr_t, bundle=_qr_raw, sctx=_qr_in["sctx"],
                     news_items=_qr_in["news_items"], book=_qr_bk, run=_qr_rcx,
-                    today=_today_et(), now_et=_now_et(), epoch=_coord_epoch())
+                    today=_today_et(), now_et=_now_et(), epoch=_coord_epoch(),
+                    price_check=_qr_pc)
                 # Batch 1e C2 (owner Q5 = B): a not-held Buy is sized the way 📈 Analysis sizes
                 # it (the same ask, the same budget plan), so "Buy today" here means at least
                 # one share there. Reads only (no cache, no write); a held name's add is Grow
@@ -30737,6 +30773,16 @@ elif page == "📈 Analysis":
     _an_entry = {}
     _an_now_et = _now_et()
     _an_epoch = _coord_epoch()
+    # XcheckBuyHold C2: each analysed name's own cross-check, read once here (5-min cached per
+    # ticker) so its entry decision and the banner below read the same measurement. A paused
+    # validator is not called (it resumes as soon as the source recovers).
+    _an_validator_down = crosscheck_validator_degraded()
+    _an_paused = bool(_an_validator_down)
+    _an_pc = {
+        t: price_dispute_hold.ticker_input(
+            t, None if _an_paused else _price_xcheck_one(t), paused=_an_paused)
+        for t in results
+    }
     for _t, _r in results.items():
         _an_in = buy_decision.ticker_inputs(_t, _r, _an_pdf)
         # ClusterWeightUncapped C2b: a 3-month page bundle gives ~62 daily returns, half what the
@@ -30752,7 +30798,8 @@ elif page == "📈 Analysis":
                 _an_book = {**_an_bk, "group_bundle": _an_gb}
         _an_entry[_t] = buy_decision.decide(
             ticker=_t, bundle=_r, sctx=_an_in["sctx"], news_items=_an_in["news_items"],
-            book=_an_book, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch)
+            book=_an_book, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch,
+            price_check=_an_pc.get(_t))
     # The budget asks and the ONE downstream plan, built before anything is drawn
     # (batch 1b C1a): the decision line below states the same call 🏠 Research a Stock does, and
     # Research's "Buy today" reads this page's own plan. Draws nothing; the sizes, budget
@@ -31137,65 +31184,76 @@ elif page == "📈 Analysis":
     # ── Price cross-check (analysed tickers) ────────────────────────────────
     # Validate each analysed ticker's price against an independent source, so a
     # researched (often not-held) name carries the same trust signal as the
-    # Portfolio page. Reuses the 5-min-cached batch cross-check. prev_close
+    # Portfolio page. Reads the 5-min-cached PER-TICKER cross-check
+    # (`_price_xcheck_one`, built into `_an_pc` above). prev_close
     # mismatch (strict) = real integrity fault; live gap (loose) = latency.
-    _an_validator_down = crosscheck_validator_degraded()
-    _an_xc = (_cached_price_xcheck(tuple(sorted(results.keys())))
-              if not _an_validator_down else {})
-    if _an_xc is None:
-        # R7 C10: the check itself failed; say so rather than show nothing.
+    # XcheckBuyHold C2: the per-ticker reads (`_an_pc`, above the decision loop) feed both this
+    # banner and each name's entry decision; a live gap is a dispute only if the market was open
+    # when it was MEASURED (`price_dispute_hold.ticker_input`), so the old render-time
+    # alarm-worthiness split is gone from this block.
+    if _an_paused:
         st.caption(
-            "ℹ️ Price cross-check couldn't run this time, so these prices weren't "
-            "checked against a second source."
+            f"ℹ️ Price cross-check paused — a price source ({_provider_label(_an_validator_down)}) "
+            "is degraded; the integrity check resumes automatically when it recovers."
         )
-    elif _an_xc:
-        # D23: same alarm-worthiness split as the Home banner — a settled
-        # prev-close disagreement is always a real fault; a live-only gap
-        # outside regular trading hours is usually two sources quoting
-        # different things, not a fault, so it stays disclosed but quiet.
-        _an_market_open = bool(market_status().get("is_open"))
-        _an_bad = {
-            t: r for t, r in _an_xc.items()
-            if not r.get("ok", True) and _xcheck_is_alarm_worthy(r, _an_market_open)
-        }
-        _an_quiet = {
-            t: r for t, r in _an_xc.items()
-            if not r.get("ok", True) and not _xcheck_is_alarm_worthy(r, _an_market_open)
-        }
-        if _an_bad:
+    else:
+        _an_sp = price_dispute_hold.split(_an_pc)
+        if _an_sp["bad"]:
             _an_lines = []
-            for t, r in _an_bad.items():
+            for t, r in _an_sp["bad"].items():
                 if r.get("prev_ok") is False:
-                    _an_lines.append(f"{t} (prior-close gap {r.get('prev_gap_pct')}% "
-                                     f">{DATA_XCHECK_PREVCLOSE_TOL_PCT}%)")
+                    _an_g = price_dispute_hold.gap_text(
+                        r.get("prev_gap_pct"), DATA_XCHECK_PREVCLOSE_TOL_PCT)
+                    _an_lines.append(
+                        f"{t} (prior-close gap {_an_g} >{DATA_XCHECK_PREVCLOSE_TOL_PCT}%)"
+                        if _an_g is not None else
+                        f"{t} (prior-close gap over the {DATA_XCHECK_PREVCLOSE_TOL_PCT}% limit)")
                 else:
-                    _an_lines.append(f"{t} (live gap {r.get('live_gap_pct')}%)")
+                    _an_g = price_dispute_hold.gap_text(
+                        r.get("live_gap_pct"), DATA_XCHECK_LIVE_TOL_PCT)
+                    _an_lines.append(
+                        f"{t} (live gap {_an_g})" if _an_g is not None else
+                        f"{t} (live gap over the {DATA_XCHECK_LIVE_TOL_PCT}% limit)")
+            # The names whose entry decision carries a price_dispute hold: no size for them.
+            _an_held_back = set()
+            for _hb_t, _hb_d in _an_entry.items():
+                _hb_h = _hb_d.get("holds") if isinstance(_hb_d, dict) else None
+                _hb_h = _hb_h if isinstance(_hb_h, list) else []
+                if any(isinstance(h, dict) and h.get("check") == "price_dispute" for h in _hb_h):
+                    _an_held_back.add(_hb_t)
             # VerifyWithBrokerLines: this page's calls stand as shown, and what clears the note.
-            _an_xc_note = unverified_read.xcheck_analysis_text(_an_bad)
+            _an_bad = _an_sp["bad"]
+            _an_xc_note = unverified_read.xcheck_analysis_text(
+                _an_bad, held_back=_an_held_back)
             st.warning(
                 "⚠️ **Price unverified — sources disagree** for "
                 + ", ".join(_an_lines)
                 + "."
                 + ((" " + _an_xc_note) if _an_xc_note else "")
             )
-        if _an_quiet:
-            _an_qlines = [f"{t} ({r.get('live_gap_pct')}%)" for t, r in _an_quiet.items()]
+        if _an_sp["quiet"]:
+            _an_qlines = [f"{t} ({r.get('live_gap_pct')}%)" for t, r in _an_sp["quiet"].items()]
             st.caption(
                 "ℹ️ Live-price gap outside tolerance, but outside regular trading hours, "
                 "for " + ", ".join(_an_qlines) + " — not treated as a data fault; "
                 "re-checked once the market opens."
             )
-        if not _an_bad and not _an_quiet:
-            _an_one = next(iter(_an_xc.values()), {})
+        if _an_sp["unread"]:
             st.caption(
-                f"✓ Price cross-checked — {_an_one.get('primary_source', '—')} vs "
-                f"{_an_one.get('validator', '—')} agree within tolerance."
+                f"ℹ️ The price cross-check couldn't check {', '.join(sorted(_an_sp['unread']))} "
+                "against a second source this time."
             )
-    elif _an_validator_down:
-        st.caption(
-            f"ℹ️ Price cross-check paused — a price source ({_provider_label(_an_validator_down)}) "
-            "is degraded; the integrity check resumes automatically when it recovers."
-        )
+        _an_agree = [t for t, s in _an_pc.items()
+                     if isinstance(s, dict) and s.get("state") == price_dispute_hold.AGREE]
+        if _an_agree and not _an_sp["bad"] and not _an_sp["quiet"]:
+            _an_one = next((_an_pc[t].get("row") for t in _an_agree
+                            if isinstance(_an_pc[t].get("row"), dict)), {})
+            _an_vs = (f"{_an_one.get('primary_source', '—')} vs "
+                      f"{_an_one.get('validator', '—')} agree within tolerance.")
+            if _an_sp["unread"]:
+                st.caption(f"✓ Price cross-checked for {', '.join(sorted(_an_agree))} — {_an_vs}")
+            else:
+                st.caption(f"✓ Price cross-checked — {_an_vs}")
 
     # ── Per-ticker tabs ────────────────────────────────────────────────────
     st.subheader("Detailed Analysis")
@@ -34637,6 +34695,8 @@ elif page == "📋 Watchlist":
     # caption — the only guard fired when EVERY ticker failed. Track which
     # tickers were skipped so a partial failure is disclosed, not silent.
     _wl_skipped: list[str] = []
+    # XcheckBuyHold C2: the validator's pause flag, read once (a paused validator is not called).
+    _wl_paused = bool(crosscheck_validator_degraded())
     for _wt, _wd in _wl_data.items():
         if _wd is None:
             # No data at all (e.g. a mistyped or delisted symbol): disclose it in
@@ -34675,18 +34735,34 @@ elif page == "📋 Watchlist":
                 _wl_news_items = curate_news_items({_wt: _wd})
             except Exception:
                 _wl_news_items = None
-            _wl_entry_ctx = _entry_elig.watchlist_ticker_ctx(
-                _wl_run_ctx, sector=_wl_ctx["sector"],
-                classified=_wl_ctx["classified"], news_items=_wl_news_items,
-                grow_lane=entry_rr_hold.in_lane(
-                    _wt, _wl_lane_budget, _wl_lane_allocs, _today_et()))
-            # C5c: an ENTER_NOW card carries the stamps the post-trade sector / group room reads
-            # (the cron's `watchlist_card.build_card` does the same).
-            _wl_recs.append(watchlist_card.stamp_room(
-                build_watchlist_recommendation(
-                    _wt, _wd, portfolio_ctx=_wl_pctx, entry_ctx=_wl_entry_ctx,
-                    group_read=_wl_group_read),
-                _wt, _wd, _wl_ctx, _wl_group_read))
+            _wl_lane = entry_rr_hold.in_lane(
+                _wt, _wl_lane_budget, _wl_lane_allocs, _today_et())
+            # XcheckBuyHold C2: ONE build site, at most two passes. Pass 0 builds the card with no
+            # price read (price_check=None = not wired, the same card as before). Only a not-held,
+            # non-lane name that reached ENTER_NOW / ENTRY_HELD pays a per-ticker cross-check call;
+            # pass 1 rebuilds its card with the read, so a price dispute holds it (ENTRY_HELD, no
+            # size). Everything below the loop sees the final rec.
+            _wl_pc = None
+            for _wl_pass in (0, 1):
+                _wl_entry_ctx = _entry_elig.watchlist_ticker_ctx(
+                    _wl_run_ctx, sector=_wl_ctx["sector"],
+                    classified=_wl_ctx["classified"], news_items=_wl_news_items,
+                    grow_lane=_wl_lane, price_check=_wl_pc)
+                # C5c: an ENTER_NOW card carries the stamps the post-trade sector / group room reads
+                # (the cron's `watchlist_card.build_card` does the same).
+                _wl_rec = watchlist_card.stamp_room(
+                    build_watchlist_recommendation(
+                        _wt, _wd, portfolio_ctx=_wl_pctx, entry_ctx=_wl_entry_ctx,
+                        group_read=_wl_group_read),
+                    _wt, _wd, _wl_ctx, _wl_group_read)
+                if (_wl_pass == 0 and _wl_rec.get("action") in ("ENTER_NOW", "ENTRY_HELD")
+                        and str(_wt).upper() not in _wl_held and _wl_lane is not True):
+                    _wl_pc = price_dispute_hold.ticker_input(
+                        _wt, None if _wl_paused else _price_xcheck_one(str(_wt).upper()),
+                        paused=_wl_paused)
+                    continue
+                break
+            _wl_recs.append(_wl_rec)
         except Exception:
             _wl_skipped.append(str(_wt))
 

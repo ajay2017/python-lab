@@ -558,8 +558,12 @@ def test_app_reads_the_lane_stamp_and_never_re_derives_it():
     rb = src.index("def _redeploy_buy_check(")
     rb_end = src.index("\ndef ", rb + 1)
     assert src.count("entry_rr_hold.in_lane(", rb, rb_end) == 1
-    wl = src.index("grow_lane=entry_rr_hold.in_lane(", rb_end)
-    assert "watchlist_ticker_ctx(" in src[wl - 1500:wl]
+    # XcheckBuyHold C2: the Watchlist loop binds the lane to `_wl_lane` once (the price-check
+    # pass rule reads it too); the intent is unchanged: the card's lane is derived from
+    # `in_lane`, and the ticker context that follows is handed that same stamp.
+    wl = src.index("_wl_lane = entry_rr_hold.in_lane(", rb_end)
+    nxt = src.index("watchlist_ticker_ctx(", wl)
+    assert "grow_lane=_wl_lane" in src[nxt:nxt + 400]
     assert '_da_entry.get("rr_in_lane") is True' in src
 
 

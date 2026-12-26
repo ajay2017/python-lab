@@ -331,8 +331,14 @@ def test_t16_the_watchlist_page_passes_a_grow_lane_to_the_ticker_context():
     tree = shared_tree(ROOT / "app.py")
     calls = _calls(tree, "watchlist_ticker_ctx")
     assert len(calls) == 1                                       # 📋 Watchlist is the only app caller
+    # XcheckBuyHold C2: the lane is bound once to `_wl_lane` (from `in_lane`) and that name is
+    # handed to the context; the intent is unchanged: the page passes the derived lane stamp.
     lane = _kw(calls[0]).get("grow_lane")
-    assert isinstance(lane, ast.Call) and getattr(lane.func, "attr", None) == "in_lane"
+    assert isinstance(lane, ast.Name) and lane.id == "_wl_lane"
+    binds = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "_wl_lane" for t in n.targets)]
+    assert len(binds) == 1
+    assert isinstance(binds[0].value, ast.Call) and getattr(binds[0].value.func, "attr", None) == "in_lane"
 
 
 def test_t16_the_redeploy_wrapper_passes_as_of_and_the_lane():
