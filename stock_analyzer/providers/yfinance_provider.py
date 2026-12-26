@@ -12,7 +12,7 @@ providers. See `base.py` for the canonical schemas.
 import math
 import time
 import concurrent.futures
-from datetime import datetime
+from datetime import datetime, timedelta
 import yfinance as yf
 from yfinance.const import _BASE_URL_ as _YF_BASE_URL
 from yfinance.data import YfData as _YfData
@@ -42,6 +42,23 @@ def _is_trading_day(d) -> bool:
     NYSE_HOLIDAYS source underneath, so the two can't drift on which days
     count."""
     return d.weekday() < 5 and d.isoformat() not in NYSE_HOLIDAYS
+
+def _prior_trading_day(d):
+    """The NYSE trading day immediately before `d`: the first trading day found walking back
+    from d - 1 (bounded, so a long outage can't loop). None when none is found in the bound.
+    Uses this module's own `_is_trading_day` (the same calendar as the stale-bar guard)."""
+    for _ in range(10):
+        d = d - timedelta(days=1)
+        if _is_trading_day(d):
+            return d
+    return None
+
+
+def _is_prior_session(prior, last) -> bool:
+    """True when `prior` is the trading day immediately before `last`."""
+    p = _prior_trading_day(last)
+    return p is not None and p == prior
+
 
 _INDICES = [
     ("^DJI",  "DOW",     "Dow Jones"),
@@ -492,7 +509,13 @@ class YFinanceProvider(DataProvider):
         try:
             raw = _retry(
                 yf_watch.watched("live_prices", yf.download), tickers,
-                period="2d", auto_adjust=True, progress=False, threads=True,
+                # auto_adjust=False: `Close` stays split-adjusted but dividend-UNadjusted
+                # (an extra `Adj Close` column holds the adjusted series), so prev_close /
+                # change_pct sit on the same raw basis as Finnhub's pc / dp. With
+                # auto_adjust=True an ex-dividend session's prev_close differed from
+                # Finnhub's by the dividend and read as a false cross-check dispute.
+                # `raw["Close"]` below still selects the raw close (XcheckBuyHold C0 R1).
+                period="2d", auto_adjust=False, progress=False, threads=True,
             )
             close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
             for t in tickers:
@@ -526,18 +549,36 @@ class YFinanceProvider(DataProvider):
                     # (2026-08-31: APP/CRM/DELL/MSFT/NVDA/SHOP/UBER/WDAY all fired a
                     # false "Price unverified" alarm this way). On a non-trading day
                     # (weekend/holiday) the last bar legitimately IS the prior
-                    # session, so the guard only fires when today is itself a
-                    # trading day.
-                    if prev is not None:
-                        _today = datetime.now(_ET).date()
-                        if _is_trading_day(_today) and col.index[-1].date() < _today:
-                            prev = None
+                    # session, so the bar is expected to be the last trading day's
+                    # (see `_expected` below), not today's.
+                    # Computed once, for both the prev blank below and the record's
+                    # `bar_stale` flag (XcheckBuyHold C0 R2): the orchestrator skips the live
+                    # cross-check leg for a stale bar, since "price" is then yesterday's close.
+                    _today = datetime.now(_ET).date()
+                    _bar_date = col.index[-1].date()
+                    # The session the last bar SHOULD be: today on a trading day, else the
+                    # trading day before today (an off-day visit expects the last session, so a
+                    # dropped last-session row reads stale too). Nothing found in the bounded
+                    # walk-back = stale: it fails to unchecked.
+                    _expected = _today if _is_trading_day(_today) else _prior_trading_day(_today)
+                    _bar_stale = bool(_expected is None or _bar_date < _expected)
+                    if prev is not None and _bar_stale:
+                        prev = None
+                    # prev_close: also None when the bar before the last is not the trading day
+                    # immediately before it. A row Yahoo dropped (the 2026-12-22 hole) leaves
+                    # col.iloc[-2] two sessions back, and the strict prev-close leg would then
+                    # compare two different sessions against Finnhub's one-session-back `pc`.
+                    # Independent of `bar_stale` (XcheckBuyHold C0 same-class fix).
+                    if prev is not None and not _is_prior_session(col.index[-2].date(), _bar_date):
+                        prev = None
                     results[t] = {
                         "price":      round(price, 2),
                         "prev_close": round(prev, 2) if prev is not None else None,
                         "change_pct": round((price - prev) / prev * 100, 2) if prev else None,
                         "fetched_at": datetime.now(_ET).strftime("%H:%M:%S ET"),
                         "source":     "yahoo_finance",
+                        "bar_date":   _bar_date.isoformat(),
+                        "bar_stale":  _bar_stale,
                     }
                 except Exception:
                     continue

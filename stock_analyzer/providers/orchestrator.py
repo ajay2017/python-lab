@@ -435,7 +435,11 @@ def crosscheck_price(ticker: str, primary_price: float,
     INDEPENDENT price source. Returns None when disabled / no validator / no
     comparable data, else a dict:
 
-        {ok, source, prev_gap_pct, prev_ok, live_gap_pct, live_ok, other_price}
+        {ok, source, prev_gap_pct, prev_ok, live_gap_pct, live_ok, other_price,
+         validator_bar_stale}
+
+    (`validator_bar_stale` is present, True, only when the validator's daily bar predates
+    today's session: the live leg then did not run.)
 
     prev_close is checked strictly (DATA_XCHECK_PREVCLOSE_TOL_PCT) — a settled
     value that must match across sources, so a breach is a real integrity fault.
@@ -474,27 +478,13 @@ def crosscheck_price(ticker: str, primary_price: float,
             continue
         if not rec:
             continue
-        other_price = rec.get("price")
-        other_pc    = rec.get("prev_close")
-        result: dict = {"source": prov.name,
-                        "other_price": round(float(other_price), 2) if other_price else None}
-        ok = True
-        ran_any = False
-        if primary_prev_close and other_pc:
-            pg = abs(float(primary_prev_close) - float(other_pc)) / float(primary_prev_close) * 100
-            result["prev_gap_pct"] = round(pg, 3)
-            result["prev_ok"] = pg <= float(C.DATA_XCHECK_PREVCLOSE_TOL_PCT)
-            ok = ok and result["prev_ok"]
-            ran_any = True
-        if other_price:
-            lg = abs(float(primary_price) - float(other_price)) / float(primary_price) * 100
-            result["live_gap_pct"] = round(lg, 3)
-            result["live_ok"] = lg <= float(C.DATA_XCHECK_LIVE_TOL_PCT)
-            ok = ok and result["live_ok"]
-            ran_any = True
-        if not ran_any:
+        # One compare for all three cross-check functions (was an inline copy here): the
+        # stale-bar rule (XcheckBuyHold C0 R2) lives in _compare only.
+        result = _compare(primary_price, primary_prev_close, rec.get("price"),
+                          rec.get("prev_close"), other_bar_stale=rec.get("bar_stale") is True)
+        if result is None:
             continue
-        result["ok"] = ok
+        result["source"] = prov.name
         return result
     return None
 
@@ -529,16 +519,24 @@ def crosscheck_against(source: str, ticker: str, primary_price: float,
         return None
     if not rec:
         return None
-    result = _compare(primary_price, primary_prev_close, rec.get("price"), rec.get("prev_close"))
+    result = _compare(primary_price, primary_prev_close, rec.get("price"), rec.get("prev_close"),
+                      other_bar_stale=rec.get("bar_stale") is True)
     if result is None:
         return None
     result["source"] = prov.name
     return result
 
 
-def _compare(primary_price, primary_pc, other_price, other_pc) -> dict | None:
+def _compare(primary_price, primary_pc, other_price, other_pc, *,
+             other_bar_stale: bool = False) -> dict | None:
     """Build a cross-check result comparing one ticker's primary vs validator
-    readings. prev_close strict, live loose. None if nothing comparable."""
+    readings. prev_close strict, live loose. None if nothing comparable.
+
+    `other_bar_stale` (the validator's last daily bar predates a trading day's session, so its
+    "price" is yesterday's close, not a live read) skips the live leg: a real gap-up right after
+    the open would otherwise read as the two sources disagreeing. The row is stamped
+    `validator_bar_stale`. The flags are decided on the UNROUNDED gaps; the stored
+    `*_gap_pct` are rounded to 3 dp for display only (XcheckBuyHold C0 R2 / R7)."""
     result: dict = {"other_price": round(float(other_price), 2) if other_price else None}
     ok, ran = True, False
     if primary_pc and other_pc:
@@ -546,13 +544,15 @@ def _compare(primary_price, primary_pc, other_price, other_pc) -> dict | None:
         result["prev_gap_pct"] = round(pg, 3)
         result["prev_ok"] = pg <= float(C.DATA_XCHECK_PREVCLOSE_TOL_PCT)
         ok &= result["prev_ok"]; ran = True
-    if primary_price and other_price:
+    if primary_price and other_price and not other_bar_stale:
         lg = abs(float(primary_price) - float(other_price)) / float(primary_price) * 100
         result["live_gap_pct"] = round(lg, 3)
         result["live_ok"] = lg <= float(C.DATA_XCHECK_LIVE_TOL_PCT)
         ok &= result["live_ok"]; ran = True
     if not ran:
         return None
+    if other_bar_stale:
+        result["validator_bar_stale"] = True
     result["ok"] = ok
     return result
 
@@ -603,7 +603,8 @@ def crosscheck_batch(tickers: list[str]) -> dict[str, dict]:
         if not vr:
             continue
         res = _compare(pr.get("price"), pr.get("prev_close"),
-                       vr.get("price"), vr.get("prev_close"))
+                       vr.get("price"), vr.get("prev_close"),
+                       other_bar_stale=(vr.get("bar_stale") is True))
         if res is None:
             continue
         res["primary_source"] = primary.name
