@@ -534,7 +534,8 @@ def _decide(names, *, held=(), sold=(), grow=None, allocs=None):
     record = wl.read_run({"last_fingerprint": wl.encode_run(rec)}, DAY)
     cards = {t: {"ticker": t, "action": "ENTER_NOW", "score": 70.0, "price": 100.0,
                  "stop": 94.0, "sector": "Tech", "group_room": dict(STAMP)} for t in names}
-    g = {"tone": "up", "entry_hold": None, "new_picks": [], "add_positions": []}
+    g = {"tone": "up", "entry_hold": None, "new_picks": [], "add_positions": [],
+         **{k: [] for k in wl._ALWAYS_KEYS}}      # C3b-2: the always-present Grow hold lists
     g.update(grow or {})
     now = ET.localize(datetime.datetime(2026, 12, 23, 10, 0))
     return wl.decide(record, DAY, now, _BEAT, cards, g, set(held), set(sold), allocs or {})

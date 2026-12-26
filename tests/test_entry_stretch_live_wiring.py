@@ -91,7 +91,10 @@ def test_t14_the_cron_cache_equals_the_apps_grow_tickers_for_the_same_brief():
     # C3a-2: the app's candidates also carry the Watchlist lane (`lane` True); Grow Today's own
     # tickers are the same set the cron's `collect_candidates(grow)` gives (a lane name never joins)
     assert 'sorted({c["ticker"] for c in cands if not c.get("lane")})' in src
-    assert "collect_candidates(grow, price_map, include_lane=True, allocs=allocs)" in src
+    # C3b-2: a lane card for a name bought today is dropped before the offer (`offer`); Grow Today's
+    # own candidates pass through unchanged, so `grow_tickers` is still the cron's set
+    assert "offer = _without_logged_lane(grow, logged)" in src
+    assert "collect_candidates(offer, price_map, include_lane=True, allocs=allocs)" in src
 
 
 @pytest.mark.parametrize("allocs", [

@@ -288,7 +288,7 @@ Missed risks:
     - **Held-day lines:** "📋 No Watchlist buy while 🏠 Grow Today holds new buys (above)."; pre-open: "No Watchlist buy before the 9:45 scan." Cooled / no_decision lines skip only VETO-list names, never an emailed name.
     - **The version bump:** 11 → 12 in C3b-4, plus a dated architecture note (cron rows stamped 12 carry no cron sizing change).
     - **Timing:** C3b-4 + C3b-5 in one push. C3b (all of it) and C4 must ship before tripwire (i). C3b-1 doesn't go live alone if the trend hold could lift first.
-    - **The price-dispute class** (held vs abstention) is agreed with lane A and pinned.
+    - **The price-dispute class (agreed with lane A 2026-12-25):** a held call. XcheckBuyHold C1 lists `price_dispute` in `entry_eligibility._ABSTENTION_CHECKS`, which there means only binding priority (`_binding_hold`; the G-06 fallthrough at daily_briefing ~1435), not "no decision". Its Watchlist card is ENTRY_HELD "{T} — Price Unconfirmed, Held Today" with `hold_kind == "price_dispute"`. C3b keeps it OUT of `watchlist_lane._ABSTAIN_HOLD` (emailed → withdrawn, else cooled) and pins that. C1 doesn't touch `unverified_read.fundamentals_gap_text`; C3b-1 changes it after C1 commits.
   - **Order:**
     1. Lane A's XcheckBuyHold C0 → C1 → C2 + C1b.
     2. C3b-1 (`entry_rr_hold.in_lane` + `unverified_read.fundamentals_gap_text`, after lane A's C1 because it claims `unverified_read.py`).
@@ -299,6 +299,10 @@ Missed risks:
     7. C3b-7 (opt-ins).
     8. C3b-8 (room links).
     9. C3b-9 (docs).
+  - **C3b-2 review notes for later commits (Opus reviewer r1, 2026-12-25):**
+    - **C3b-4** must pin `held = lane_held_set(holdings, buys_on_et_day(...))`. Otherwise a bought-today lane card dropped by postpass falls through to the budget-unknown sweep and shows the wrong reason.
+    - **C3b-5** relabels two Grow rows when the budgeted lane sizes the name: the PACING row (`overflow_picks`, via `pacing_override`) and the `composite_unavailable` row (LANE_DECIDES). Otherwise Grow's "no decision" row contradicts the lane's buy.
+    - The race guard holds only because the cron stamps the record's `at` and the heartbeat's `ran_at` from the same job-start `now_et` (cron_runner.py ~3406 / ~6157). A future cron edit that moves either to a mid-run clock would leave the lane not_yet all day.
   - **Design files:** c:/tmp/c3b_handoff/planner.md and adversarial.md (session handoff; this note is the durable record).
 - The ETF test is vacuous for now (WatchlistEtfNoCall).
 - An EDT 10:45 allocation shrinks a Still Ready size (fix with MorningEmailShrinkResend before 2027-03-14).

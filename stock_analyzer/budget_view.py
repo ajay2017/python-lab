@@ -342,6 +342,26 @@ def bucket_of(cands, rooms, res) -> "dict | None":
     return {c["ticker"]: cap_room.row_stamp(meta.get(c["ticker"])) for c in cands}
 
 
+def _without_logged_lane(grow, logged):
+    """`grow` with the Watchlist lane's cards for tickers bought today (`logged`: the keys of
+    `daily_budget.buys_on_et_day`) removed, for the budget's OFFER only. A NEW dict; `grow` is never
+    mutated. `grow` unchanged (same object) when there is no lane, no card, `logged` is None / empty
+    (an unreadable log withholds every size in `allocate` itself) or no card matches."""
+    lane = grow.get("watchlist_lane") if isinstance(grow, dict) else None
+    if not isinstance(lane, dict) or not isinstance(logged, dict) or not logged:
+        return grow
+    cards = _lane_listed(grow)
+    skip = {str(t).strip().upper() for t in logged}
+    keep = [c for c in cards if str(c.get("ticker") or "").strip().upper() not in skip]
+    if len(keep) == len(cards):
+        return grow
+    new_lane = dict(lane)
+    new_lane["cards"] = keep
+    out = dict(grow)
+    out["watchlist_lane"] = new_lane
+    return out
+
+
 def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
              port_df=cap_room.NOT_WIRED) -> dict:
     """Budget `brief`'s Grow Today picks + adds. Returns
@@ -368,9 +388,13 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
         grow = brief.get("grow_today") if isinstance(brief, dict) else None
         # C3a-2: the Watchlist lane's cards (merged into `grow["watchlist_lane"]`) are candidates too,
         # ordered by `tier`; a lane candidate carries `lane` True and is never a Grow Today ticker.
-        cands = collect_candidates(grow, price_map, include_lane=True, allocs=allocs)
+        # C3b-2 (Opus r2): a lane card for a name bought today is never offered (`allocate` reserves an
+        # allocation only for a ticker NOT in `logged`, so it would be sized fresh at tier -1). Its raw
+        # size then falls to the fail-closed sweep below, never leaving here unbudgeted.
+        offer = _without_logged_lane(grow, logged)
+        cands = collect_candidates(offer, price_map, include_lane=True, allocs=allocs)
         lane_set = {c["ticker"] for c in cands if c.get("lane")}
-        rooms = grow_rooms(grow, port_df, include_lane=True, allocs=allocs)
+        rooms = grow_rooms(offer, port_df, include_lane=True, allocs=allocs)
         res = daily_budget.allocate(basis, logged, allocs, cands, rooms=rooms)
         per = res["per_ticker"]
 
@@ -816,6 +840,11 @@ GROW_TODAY_SIZED_NOTE = "Sized in Grow Today today — see 🏠 Home"
 # (budget used / budget unknown): the one-count rule still holds, but it is not "sized".
 GROW_TODAY_UNSIZED_PREFIX = "In Grow Today today. "
 GROW_TODAY_MIRROR_NOTE = "Same size as today's Grow Today card — see 🏠 Home"
+# C3b-2: the same three notes for a name sized in Grow Today's 📋 Watchlist lane (not a Grow Today
+# pick): `_gt_result(..., lane=True)` words it as the lane's size, never "Grow Today's card".
+LANE_SIZED_NOTE = "Sized in Grow Today's 📋 Watchlist lane — see 🏠 Home"
+LANE_UNSIZED_PREFIX = "In Grow Today's 📋 Watchlist lane today. "
+LANE_MIRROR_NOTE = "Same size as today's Watchlist-lane card — see 🏠 Home"
 HOME_NOT_LOADED_WHY = "today's Grow Today list isn't loaded — open 🏠 Home first"
 GROW_OFFLINE_WHY = "today's Grow Today list couldn't be built"
 # ClusterWeightUncapped C5c: the holdings frame the post-trade sector / group rooms are measured on
@@ -1079,32 +1108,39 @@ def _from_entry(ps, entry, called):
     return _ps_result(status, out, hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED))
 
 
-def _gt_result(ps, entry, called, mirror):
+def _gt_result(ps, entry, called, mirror, lane=False):
     """Result for an ask whose ticker is one of today's Grow Today candidates
     (one share count per ticker per day). Watchlist (`mirror` False) shows no
     count; Analysis (`mirror` True) shows Grow Today's own size, capped by its
-    own F-255 size."""
+    own F-255 size. `lane` True (C3b-2): the ticker is a 📋 Watchlist-lane card, not a Grow Today
+    pick: the same results with the lane's own wording (`LANE_*` notes); False is unchanged."""
     entry = entry if isinstance(entry, dict) else {}
     status = entry.get("status")
+    unsized_prefix = LANE_UNSIZED_PREFIX if lane else GROW_TODAY_UNSIZED_PREFIX
     if not mirror:
         # WatchlistGtSizedNoteBlind: say "sized" only when Grow Today sized it. A name
         # Grow Today could not size (budget used / unknown) reads that way here too.
         # Status stays "grow_today" (still no second count) so no caller re-branches.
         if status == daily_budget.BUDGET_EXHAUSTED:
             return _ps_result("grow_today", None,
-                              GROW_TODAY_UNSIZED_PREFIX + _exhausted_note(called, entry), entry)
+                              unsized_prefix + _exhausted_note(called, entry), entry)
         if status == daily_budget.BUDGET_UNKNOWN:
             return _ps_result("grow_today", None,
-                              GROW_TODAY_UNSIZED_PREFIX + _unknown_note(entry.get("reason")))
-        return _ps_result("grow_today", None, GROW_TODAY_SIZED_NOTE)
+                              unsized_prefix + _unknown_note(entry.get("reason")))
+        return _ps_result("grow_today", None, LANE_SIZED_NOTE if lane else GROW_TODAY_SIZED_NOTE)
     gt_sh = _num(entry.get("shares"))
     if status in (daily_budget.SIZED, daily_budget.BUDGET_PARTIAL,
                   daily_budget.BUDGET_RESERVED) and gt_sh and gt_sh >= 1:
         shown = min(int(gt_sh), int(ps["shares"]))
         out = scale_ps(ps, shown)
-        note = (GROW_TODAY_MIRROR_NOTE if shown == int(gt_sh) else
-                f"Grow Today's card shows {int(gt_sh)}; this page's own sizing "
-                f"allows {shown}")
+        if lane:
+            note = (LANE_MIRROR_NOTE if shown == int(gt_sh) else
+                    f"Grow Today's Watchlist-lane card shows {int(gt_sh)}; this page's own "
+                    f"sizing allows {shown}")
+        else:
+            note = (GROW_TODAY_MIRROR_NOTE if shown == int(gt_sh) else
+                    f"Grow Today's card shows {int(gt_sh)}; this page's own sizing "
+                    f"allows {shown}")
         return _ps_result("grow_today_mirror", out, note)
     if status == daily_budget.BUDGET_EXHAUSTED:
         return _ps_result(status, None, _exhausted_note(called, entry), entry)
@@ -1295,8 +1331,11 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
     # C3a-2: the one-share-count-per-ticker rule reads Grow Today's tickers UNION the Watchlist lane's
     # (`lane_tickers`: None / absent = the lane isn't wired or isn't ok, which adds nothing). The union
     # lives here only; `grow_tickers` itself stays Grow Today's, which G-40 / the R:R leg read.
+    lane_set: set = set()
     if known and isinstance(cache.get("lane_tickers"), list):
-        gt_set |= {str(t).upper() for t in cache["lane_tickers"]}
+        # C3b-2: a lane name is worded as the lane's size in `_gt_result` (never a Grow Today pick)
+        lane_set = {str(t).upper() for t in cache["lane_tickers"]} - gt_set
+        gt_set |= lane_set
     per_gt = ({str(k).upper(): v for k, v in cache["per_ticker"].items()}
               if known else {})
     called_gt = bool(known and cache.get("state") == "called")
@@ -1367,7 +1406,8 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
             results[tk] = _ps_result(daily_budget.PASSTHROUGH, ps)
         elif (known and tk in gt_set and tk not in released_tks
               and not (mirror_gt and tk in real_alloc and tk not in logged_keys)):
-            results[tk] = _gt_result(ps, per_gt.get(tk), called_gt, mirror_gt)
+            results[tk] = _gt_result(ps, per_gt.get(tk), called_gt, mirror_gt,
+                                     lane=tk in lane_set)
         elif (wl_known and tk in per_wl
               and (per_wl[tk] or {}).get("status") in _WL_MIRROR_STATUSES
               and tk not in released_tks

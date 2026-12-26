@@ -199,6 +199,54 @@ _STALE_CHECK = "stale"
 
 _KEEP = " Names already emailed with a size keep it."
 
+# ── C3b-2: how Grow Today's own lists bear on a lane name (owner OQ1, 2026-12-25) ──────────────────
+# One ticker, one call: a name Grow Today holds for a RISK reason is never also a Watchlist buy.
+# Every list-valued key of the Grow Today dict is classified here, and the class test
+# (tests/test_watchlist_lane_c3b2.py) walks the golden fixture and fails on an unclassified one.
+#
+# VETO: Grow's per-name holds and abstentions. A name in any of these is not sized or offered by the
+# lane; an emailed one is withdrawn ("Grow Today holds it above"), an unemailed one is dropped (Grow's
+# own row already states it). Spelled out, not imported from `redeploy_buy_check` (a pure module with
+# no dependency on it); the test pins `_GROW_PICK_HOLD_BUCKETS` as a subset.
+_GROUP_VETO_KEYS = ("group_held_picks", "group_held_adds", "group_held_other")
+VETO_KEYS = (
+    "macro_blocked_picks", "sector_blocked_picks", "sector_unknown_picks", "beta_blocked_picks",
+    "beta_unknown_picks", "fit_unpriced_picks", "earnings_unknown_picks", "earnings_waiting",
+    "news_skipped", "flat_day_held",
+    *_GROUP_VETO_KEYS,
+    "composite_skipped", "etf_screened_out", "trend_held_picks",
+)
+# PACING: a scanner-only "not today" (the pick cap), never a risk call: no veto. A lane-sized name in
+# it reads "📋 A buy in the Watchlist lane below" on Grow's row (`pacing_override`).
+PACING_KEYS = ("overflow_picks",)
+# LANE_DECIDES: Grow couldn't load this name's composite; the lane decides on its own card.
+LANE_DECIDES_KEYS = ("composite_unavailable",)
+# OWN: Grow Today's own buys; a lane name is never one of them (`_grow_names`).
+OWN_KEYS = ("new_picks", "add_positions")
+# IGNORED: lists that can't make a lane name wrong (held-name add lists, scanner leads with no
+# verdict, the trend hold's would-be-call copies, group / sector / series lists that name no
+# candidate ticker). The lane drops held names itself.
+IGNORED_KEYS = (
+    "unevaluated_leads", "trend_held_other", "trend_held_adds", "trend_held_pick_cards",
+    "trend_held_add_cards", "group_held_pick_cards", "group_held_add_cards",
+    "adds_paused", "beta_blocked_adds", "card_blocked_adds", "cluster_blocked_adds",
+    "concentration_blocked_adds", "cooldown_adds", "deterioration_blocked_adds",
+    "entry_held_adds", "pair_blocked_adds", "risk_blocked_adds", "room_blocked_adds",
+    "sector_blocked_adds", "leading_sectors", "macro_coverage_expired", "corr_unchecked",
+    "room_links",
+)
+# Key presence. The builder (`daily_briefing._grow_today`, every return path) and
+# `trend_hold.apply_to_grow` always set every VETO / PACING key above EXCEPT the three group keys,
+# which exist only when the group pass ran (`group_read` not None: `group_cap.apply_to_grow` sets
+# `group_cap` plus `group_held_picks` / `group_held_adds`, `group_cap_surfaces.hold_overflow` sets
+# `group_held_other`). A group key may therefore be absent (the group check isn't wired: no group
+# hold was decided), but if the `group_cap` marker is present all three must be, and any present
+# group key must be a list.
+_GROUP_MARKER = "group_cap"
+_ALWAYS_KEYS = tuple(k for k in VETO_KEYS + PACING_KEYS if k not in _GROUP_VETO_KEYS)
+
+VETOED_ACTION = "GROW_HELD"
+
 
 def _open_text() -> str:
     t = session_label.SESSION_OPEN
@@ -327,6 +375,37 @@ def _grow_names(grow) -> "set | None":
     return out
 
 
+def grow_vetoes(grow) -> "set | None":
+    """The upper-case tickers Grow Today holds for a risk reason (any `VETO_KEYS` list), or None when
+    they can't be read: `grow` not a dict, an always-present VETO / PACING key missing or not a
+    list (`_ALWAYS_KEYS`), a group key present but not a list, the `group_cap` marker present with
+    a group key missing, or an item in a veto list that is not a dict with a ticker (which name it
+    holds is unknown). Never [] / set() for a failed read. `composite_unavailable` and the
+    PACING / IGNORED lists never veto."""
+    if not isinstance(grow, dict):
+        return None
+    for key in _ALWAYS_KEYS:
+        if not isinstance(grow.get(key), list):
+            return None
+    for key in _GROUP_VETO_KEYS:
+        if key in grow:
+            if not isinstance(grow.get(key), list):
+                return None
+        elif _GROUP_MARKER in grow:
+            return None
+    out: set = set()
+    for key in VETO_KEYS:
+        lst = grow.get(key)
+        if not isinstance(lst, list):
+            continue                      # an absent group key (the group pass didn't run)
+        for it in lst:
+            tk = _norm_tk(it.get("ticker")) if isinstance(it, dict) else ""
+            if not tk:
+                return None
+            out.add(tk)
+    return out
+
+
 def _result(state, *, cards=None, withdrawn=None, no_decision=None, cooled=None, banner=None) -> dict:
     cards = cards or []
     return {"state": state, "cards": cards, "withdrawn": withdrawn or [],
@@ -371,11 +450,39 @@ def _is_abstention(card) -> bool:
                                                 and card.get("gate_value") is None))))
 
 
+_HB_DONE, _HB_NOT_YET, _HB_UNREAD = "done", "not_yet", "unread"
+
+
+def _record_vs_heartbeat(rec, scan_state, today) -> str:
+    """Has the scan finished the run that wrote this "ok" record? Three states, like
+    `_scan_ran_today`: "done" (today's heartbeat is at or after the record's `at`), "not_yet" (the
+    heartbeat was read but is earlier, from another ET day, or has no scan row: the run is still
+    going), "unread" (the heartbeat can't be read: `scan_state` None or not a dict, a `last_run_at`
+    missing / naive / unparseable, or an unparseable record `at`). An unreadable heartbeat can't
+    prove the record is finished, so it never reads "done"; it reads unread, as the no-record path does.
+
+    NB (cron coupling): this passes in production only because the cron stamps the record's `at`
+    (`cron_runner`, `now_et.isoformat()`) and the heartbeat's `ran_at` from the SAME job-start
+    `now_et`, so `beat >= at` holds by equality. If either moves to a mid-run clock the lane reads
+    not_yet all day."""
+    if not isinstance(scan_state, dict):
+        return _HB_UNREAD
+    if not scan_state:
+        return _HB_NOT_YET
+    beat = _parse_ts(scan_state.get("last_run_at"))
+    at = _parse_ts(rec.get("at"))
+    if beat is None or at is None:
+        return _HB_UNREAD
+    return _HB_DONE if (beat.date() == today and beat >= at) else _HB_NOT_YET
+
+
 def _resolve_record(record, today, scan_state):
     """(status, ready_by_ticker, go_ready, unread_banner) for the stored run.
 
     status: "ok" (ready_by_ticker is a dict, {} = checked, none; go_ready the record's
-    `scanner_go_ready` tickers, a set), "not_yet", or "unread" (both None, the banner says why)."""
+    `scanner_go_ready` tickers, a set), "not_yet" (also an ok record the scan heartbeat hasn't
+    caught up with: `_record_vs_heartbeat`), or "unread" (both None, the banner says why; an ok record
+    whose heartbeat can't be read is unread, like the no-record path)."""
     if not isinstance(record, dict):
         return "unread", None, None, _B_UNREADABLE
     status, rec = record.get("status"), record.get("record")
@@ -400,6 +507,15 @@ def _resolve_record(record, today, scan_state):
                 return "unread", None, None, _B_UNREADABLE
             if _norm_tk(g):
                 go.add(_norm_tk(g))
+        # the 09:45 race (C3b adversarial): the record is written MID-scan, the heartbeat at the END
+        # of the lane, so a record only counts once today's heartbeat has caught up with it. An
+        # unreadable heartbeat reads unread (never ok): sizing doesn't change, since only emailed
+        # cards with a live allocation are offered in any non-ok state (`budget_view.lane_offered`).
+        beat = _record_vs_heartbeat(rec, scan_state, today)
+        if beat == _HB_NOT_YET:
+            return "not_yet", None, None, _B_NOT_YET
+        if beat == _HB_UNREAD:
+            return "unread", None, None, _B_SCAN_UNREAD
         return "ok", ready, go, None
     if status in ("unchecked", "failed", "db_unavailable"):
         return "unread", None, None, _B_UNFINISHED
@@ -442,6 +558,12 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
         return _result(STATE_HELD, banner="Holding new buys today (the market is in risk-off "
                                           "mode): no Watchlist name is sized.")
 
+    # C3b-2 (OQ1): Grow Today's risk holds veto a lane buy. Read AFTER the day holds above, so a held
+    # day never turns unread because a list is missing; unread = no card, not even an emailed one.
+    vetoes = grow_vetoes(grow)
+    if vetoes is None:
+        return _result(STATE_UNREAD, banner=_b_inputs("Grow Today's holds"))
+
     # inputs that decide whether a name is the lane's at all: unread = no card, not even an emailed one
     grow_names, held_set, sold_set = _grow_names(grow), _tickset(held), _tickset(sold_today)
     if grow_names is None:
@@ -473,6 +595,20 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
         alloc = locked.get(tk)
         sh = alloc.get("shares") if alloc else None
         dol = alloc.get("dollars") if alloc else None
+        if tk in vetoes:
+            # never sized or offered. A name locked by a `scan:watchlist` allocation (`emailed`) is
+            # withdrawn (its room stays held). Anything else is dropped: an unemailed name, and one
+            # locked by another source (a scan:morning row reaching the lane through `ready`), because
+            # Grow Today's own row already states the hold (never also in cooled / no_decision).
+            if tk in emailed:
+                n = _num(sh)
+                room = f"Its {n:g} sh stay held." if n is not None and n > 0 else "Its room stays held."
+                withdrawn.append({
+                    "ticker": tk, "action": VETOED_ACTION,
+                    "reason": "🏠 Grow Today holds it above",
+                    "reserved_shares": sh, "reserved_dollars": dol,
+                    "line": f"{tk}: no longer a buy today (🏠 Grow Today holds it above). {room}"})
+            continue
         card = by_tk.get(tk)
         action = card.get("action") if isinstance(card, dict) else None
         if tk in dup_cards:
@@ -590,8 +726,102 @@ def decide(record, today, now_et, scan_state, cards, grow, held, sold_today, all
     `no_decision`: lane names with no usable card or a check that couldn't run. `cooled`:
     unlocked names no longer ENTER_NOW (each with `reason` and `line`). Emailed names render even when the record is unread
     (not_yet / unread); a blocking input that can't be read (clock, Grow Today, holdings, sales,
-    allocations) returns unread with no card."""
+    allocations) returns unread with no card. C3b-2: a name in one of Grow Today's risk-hold lists
+    (`VETO_KEYS`, read by `grow_vetoes` after the day holds) is never sized or offered: emailed ->
+    `withdrawn` ("Grow Today holds it above"), unemailed -> dropped (not cooled / no_decision); Grow
+    lists that can't be read -> unread. An "ok" record counts only once today's scan heartbeat has
+    caught up with it (earlier -> not_yet, unreadable -> unread)."""
     try:
         return _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, allocs)
     except Exception:
         return _result(STATE_UNREAD, banner=_b_inputs("today's Watchlist"))
+
+
+# ═════════════════ C3b-2: pure helpers for the Home wiring (not wired) ═════════════════
+PACING_OVERRIDE_TEXT = "📋 A buy in the Watchlist lane below"
+
+
+def emailed_open(allocs, held, sold) -> "list | None":
+    """The sorted upper-case tickers holding an UNRELEASED `scan:watchlist` allocation that are not
+    held and not sold today (the names whose emailed room the lane still keeps). None = unread:
+    `allocs` not a dict (or a row that is not a dict), or `held` / `sold` None or not a ticker
+    collection (never [] for a failed read)."""
+    held_set, sold_set = _tickset(held), _tickset(sold)
+    if (not isinstance(allocs, dict) or held_set is None or sold_set is None
+            or any(not isinstance(a, dict) for a in allocs.values())):
+        return None
+    out = set()
+    for k, a in allocs.items():
+        tk = _norm_tk(k)
+        if (tk and not a.get("released_at")
+                and str(a.get("source") or "").strip() == WATCHLIST_SOURCE):
+            out.add(tk)
+    return sorted(out - held_set - sold_set)
+
+
+def lane_held_set(holding_tickers, bought_today) -> "set | None":
+    """Every ticker the lane must treat as held: the holdings (a list / tuple / set / frozenset of
+    strings) plus today's buys (`daily_budget.buys_on_et_day`: a dict, its keys), upper-cased. None =
+    unread: either input None, or any other type (a pandas Index included) or a non-string ticker."""
+    if (not isinstance(holding_tickers, (list, tuple, set, frozenset))
+            or not isinstance(bought_today, dict)):
+        return None
+    names = list(holding_tickers) + list(bought_today.keys())
+    if any(not isinstance(t, str) for t in names):
+        return None
+    return {t for t in (_norm_tk(x) for x in names) if t}
+
+
+def scan_row(heartbeats) -> "dict | None":
+    """The `scan` lane's row from `db.load_cron_heartbeats` (a list of row dicts keyed by `lane`;
+    None = the store couldn't be read), in the shape `decide`'s `scan_state` takes: the row dict,
+    `{}` when the store was read and has no scan row, None when the store is unread, malformed, or
+    carries two scan rows (which one is current is unknown)."""
+    if not isinstance(heartbeats, list):
+        return None
+    rows = [r for r in heartbeats if isinstance(r, dict) and r.get("lane") == SCAN_LANE]
+    if len(rows) > 1:
+        return None
+    return rows[0] if rows else {}
+
+
+def merge_brief(brief, lane_result, size_fn=None):
+    """`brief` with its `grow_today` replaced by `merge(grow_today, lane_result, size_fn)`. Pure: a
+    NEW dict, the input brief (the memoized one) and its grow_today are never mutated. A brief that
+    is None / offline / not a dict, one with no dict `grow_today`, or a `lane_result` of None is
+    returned unchanged (the same object)."""
+    if not isinstance(brief, dict) or not isinstance(brief.get("grow_today"), dict):
+        return brief
+    grow = brief["grow_today"]
+    merged = merge(grow, lane_result, size_fn)
+    if merged is grow:
+        return brief
+    out = dict(brief)
+    out["grow_today"] = merged
+    return out
+
+
+def pacing_override(ticker, lane) -> "str | None":
+    """The text Grow Today's pacing ("not today", overflow) row shows instead of its own when the
+    name is sized in the Watchlist lane: `PACING_OVERRIDE_TEXT`, when `lane` holds a card for
+    `ticker` carrying a real size (finite shares > 0). The lane's STATE does not matter: in not_yet
+    / unread the emailed names are still carded and sized (budget_reserved), so an emailed name that
+    is also in `overflow_picks` must not read "not today" beside a lane "buy N sh". `lane` is the
+    BUDGETED lane (`budget_view.postpass` output), never the raw `merge` output, whose cards carry
+    unbudgeted F-255 shares. Anything else (no lane, no card, an unsized or exhausted card, an
+    unreadable shape) is None: the pacing row keeps its own text.
+
+    The other Grow row C3b-5 relabels when the lane sizes the name is `composite_unavailable`
+    (`LANE_DECIDES_KEYS`): the lane decides on its own card there, so Grow's "couldn't load" row
+    must not contradict it."""
+    tk = _norm_tk(ticker)
+    if not tk or not isinstance(lane, dict):
+        return None
+    cards = lane.get("cards")
+    for c in (cards if isinstance(cards, list) else []):
+        if not isinstance(c, dict) or _norm_tk(c.get("ticker")) != tk:
+            continue
+        sz = c.get("sizing")
+        sh = _num(sz.get("shares")) if isinstance(sz, dict) else None
+        return PACING_OVERRIDE_TEXT if sh is not None and sh > 0 else None
+    return None

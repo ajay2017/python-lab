@@ -59,7 +59,8 @@ def _alloc(shares=5.0, dollars=500.0, source=wl.WATCHLIST_SOURCE, released_at=No
 
 
 def _grow(**over):
-    g = {"tone": "up", "entry_hold": None, "new_picks": [], "add_positions": []}
+    g = {"tone": "up", "entry_hold": None, "new_picks": [], "add_positions": [],
+         **{k: [] for k in wl._ALWAYS_KEYS}}      # C3b-2: the always-present Grow hold lists
     g.update(over)
     return g
 
