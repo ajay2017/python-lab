@@ -57,7 +57,7 @@ CHECK_FAILED = "check_failed"
 # "*_picks" key daily_briefing builds. The item shapes (read from daily_briefing):
 #   macro_blocked_picks / sector_blocked_picks / sector_unknown_picks: `reason`
 #   beta_blocked_picks / beta_unknown_picks / fit_unpriced_picks /
-#   earnings_unknown_picks / flat_day_held: `reason` + `clears_when`
+#   earnings_unknown_picks / price_held_picks / flat_day_held: `reason` + `clears_when`
 #   earnings_waiting: `label` + `one_liner` (no `reason`)
 #   news_skipped: `label` + `one_liner` (`reason` only on the G-30 negative-news skip)
 _GROW_PICK_HOLD_BUCKETS = (
@@ -68,6 +68,8 @@ _GROW_PICK_HOLD_BUCKETS = (
     "beta_unknown_picks",
     "fit_unpriced_picks",
     "earnings_unknown_picks",
+    # XcheckGrowTodaySize C1: a pick / mover / ETF pick whose two price sources disagree
+    "price_held_picks",
     "earnings_waiting",
     "news_skipped",
     "flat_day_held",
@@ -87,6 +89,7 @@ _GROW_DEFAULT_CLEARS = {
     "sector_unknown_picks": "when the sector can be identified",
     "earnings_waiting": "after the earnings report",
     "news_skipped": "when its news and signals no longer conflict",
+    "price_held_picks": "when its two price sources agree again",
 }
 _GROW_FALLBACK_CLEARS = "when 🏠 Grow Today no longer holds it"
 

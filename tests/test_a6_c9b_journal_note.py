@@ -34,7 +34,7 @@ _STALE_EPOCH = 6
 _REFRESH = "🔄 Refresh from Home."
 
 _MARKET = ("macro_blocked_picks", "earnings_unknown_picks", "earnings_waiting", "news_skipped",
-           "flat_day_held")
+           "flat_day_held", "price_held_picks")    # price_held_picks: XcheckGrowTodaySize C1
 _BOOK = ("sector_blocked_picks", "sector_unknown_picks", "beta_blocked_picks", "beta_unknown_picks",
          "fit_unpriced_picks", "group_held_picks", "group_held_adds", "group_held_other")
 

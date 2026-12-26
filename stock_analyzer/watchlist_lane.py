@@ -214,6 +214,7 @@ VETO_KEYS = (
     "macro_blocked_picks", "sector_blocked_picks", "sector_unknown_picks", "beta_blocked_picks",
     "beta_unknown_picks", "fit_unpriced_picks", "earnings_unknown_picks", "earnings_waiting",
     "news_skipped", "flat_day_held",
+    "price_held_picks",   # XcheckGrowTodaySize C1: Grow price-held this name (its two sources disagree)
     *_GROUP_VETO_KEYS,
     "composite_skipped", "etf_screened_out", "trend_held_picks",
 )

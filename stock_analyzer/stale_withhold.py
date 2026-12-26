@@ -1898,7 +1898,7 @@ _WATCHLIST = "📋 Watchlist"
 # decision (register row MacroHoldAfterSectorEdit). A bucket in neither set counts as a book bucket.
 _GROW_MARKET_BUCKETS = frozenset({
     "macro_blocked_picks", "earnings_unknown_picks", "earnings_waiting", "news_skipped",
-    "flat_day_held",
+    "flat_day_held", "price_held_picks",
 })
 # The buckets decided from the whole book (sector / beta / fit / correlated-group caps): stated only
 # at the memo's own epoch.

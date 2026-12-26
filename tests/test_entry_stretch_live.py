@@ -878,6 +878,14 @@ def test_t19_grow_todays_explicit_check_tuple_excludes_check_stretch():
     for c in calls:
         kw = {k.arg: k.value for k in c.keywords}
         assert "checks" in kw, "an entry_check call without checks= would run DEFAULT_CHECKS"
-        names = [getattr(e, "attr", getattr(e, "id", None)) for e in kw["checks"].elts]
+        checks = kw["checks"]
+        if isinstance(checks, ast.Name):
+            # XcheckGrowTodaySize C1: `_checks`, the base tuple (the first assignment); the only
+            # other assignment appends the price-dispute check, never the stretch check
+            base = next(n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                        and any(isinstance(t, ast.Name) and t.id == checks.id for t in n.targets))
+            assert isinstance(base, ast.Tuple)
+            checks = base
+        names = [getattr(e, "attr", getattr(e, "id", None)) for e in checks.elts]
         assert names == ["check_stale", "check_news", "check_earnings"]
         assert "as_of" not in kw and "grow_lane" not in kw

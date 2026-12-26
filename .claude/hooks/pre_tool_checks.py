@@ -2082,6 +2082,12 @@ _GATE_FILES = {
     # a wrong call sizes a buy on a price the cross-check disputes, or holds a name whose
     # sources agree.
     "stock_analyzer/price_dispute_hold.py",
+    # Added 2026-12-26 (XcheckGrowTodaySize C1, docs/plans/xcheck-buy-hold.md): the per-run
+    # price cross-check reader Grow Today's slot-fill loops consult. Decides which names are
+    # read (one batch, a refill one call), that a paused / failed read is the unchecked note and
+    # never a hold or a pass, and which names read DISPUTED; a wrong read holds a name whose
+    # sources agree or sizes a buy on a price the cross-check disputes.
+    "stock_analyzer/price_check_run.py",
 }
 
 

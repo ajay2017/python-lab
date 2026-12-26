@@ -475,6 +475,9 @@ _BUCKET_ITEMS = {
     "earnings_waiting": {"ticker": T, "label": "⚠️ Caution", "one_liner": "Wait for the print"},
     "news_skipped": {"ticker": T, "label": "❌ Negative News", "one_liner": "negative tone"},
     "flat_day_held": {"ticker": T, "reason": "flat", "clears_when": "c5"},
+    # XcheckGrowTodaySize C1: a pick / mover / ETF pick whose two price sources disagree
+    "price_held_picks": {"ticker": T, "reason": "sources disagree", "clears_when": "c5b",
+                         "gate_id": None},
     # ClusterWeightUncapped C2a: the correlated-group cap's holds
     "group_held_picks": {"ticker": T, "reason": "Not buying today: grp", "clears_when": "c6",
                          "gate_id": "G-39g"},

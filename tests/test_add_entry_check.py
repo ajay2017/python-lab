@@ -282,8 +282,17 @@ def test_grow_today_calls_entry_check_with_exactly_stale_news_earnings():
              and getattr(n.func, "attr", getattr(n.func, "id", None)) == "entry_check"]
     assert len(calls) == 1
     kw = {k.arg: k.value for k in calls[0].keywords}
-    assert isinstance(kw["checks"], ast.Tuple)
-    assert [e.attr for e in kw["checks"].elts] == ["check_stale", "check_news", "check_earnings"]
+    # XcheckGrowTodaySize C1: `checks=_checks`, the three-check tuple below, plus the price-dispute
+    # check appended ONLY when a price reader is wired (`price_check_for`, an add on a bull day)
+    assert isinstance(kw["checks"], ast.Name) and kw["checks"].id == "_checks"
+    assigns = [n for n in ast.walk(_grow_fn()) if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_checks" for t in n.targets)]
+    assert isinstance(assigns[0].value, ast.Tuple)
+    assert [e.attr for e in assigns[0].value.elts] == [
+        "check_stale", "check_news", "check_earnings"]
+    assert len(assigns) == 2
+    assert ast.unparse(assigns[1].value) == (
+        "_checks + (entry_eligibility.check_price_dispute,)")
 
 
 def test_add_card_set_comes_from_add_blocking_cards_not_all_flagged_tickers():

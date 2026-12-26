@@ -164,8 +164,13 @@ def test_held_list_keys_match_what_the_renderer_reads():
     passed = {"sector_unknown_picks", "macro_blocked_picks", "composite_skipped",
               "news_skipped", "earnings_waiting"}
     assert not (passed & read)
-    assert set(trend_hold.HELD_LIST_KEYS) <= read | passed, \
-        set(trend_hold.HELD_LIST_KEYS) - read - passed
+    # XcheckGrowTodaySize C1 added `price_held_picks` to HELD_LIST_KEYS before its renderer (C3,
+    # app.py) exists. The reader is never wired on a trend-hold day (`build_daily_briefing` passes it
+    # only while the trend reads clear), so the key is always [] there. REMOVE this exemption in C3.
+    _PENDING_C3 = {"price_held_picks"}
+    assert not (_PENDING_C3 & read), "C3 landed: remove _PENDING_C3 here and the one below"
+    assert set(trend_hold.HELD_LIST_KEYS) - _PENDING_C3 <= read | passed, \
+        set(trend_hold.HELD_LIST_KEYS) - _PENDING_C3 - read - passed
     gt = ast.unparse(_grow_today())
     for key in passed:
         assert gt.count(f"grow.get('{key}'") == 1, key
@@ -184,7 +189,11 @@ def test_leads_exclusion_keys_vs_what_the_trend_path_now_draws():
            and "new_picks" in [e.value for e in n.elts]]
     assert len(tup) == 1
     counted = {e.value for e in tup[0].elts}
-    drawn_by_held_lists = set(trend_hold.HELD_LIST_KEYS)
+    # `price_held_picks` (XcheckGrowTodaySize C1) has no renderer until C3 (app.py): see above.
+    _held_src = source_segment(_APP, _fns("_render_grow_held_lists")[0])
+    assert "price_held_picks" not in set(re.findall(r'grow\.get\("([a-z_]+)"', _held_src)), \
+        "C3 landed: remove this price_held_picks exemption"
+    drawn_by_held_lists = set(trend_hold.HELD_LIST_KEYS) - {"price_held_picks"}
     # emptied by apply_to_grow on a trend-hold day, or drawn by the cards / overflow / flat boxes
     drawn_elsewhere = {"new_picks", "add_positions", "overflow_picks", "flat_day_held",
                        "trend_held_pick_cards", "trend_held_add_cards",
@@ -208,13 +217,13 @@ def _grow(check="trend", **buckets):
 
 def test_caption_on_a_trend_hold_day_with_a_held_name():
     cap = trend_hold.held_lists_caption(_grow("trend", macro_blocked_picks=[{"ticker": "NVDA"}]))
-    assert cap == ("Also held today by other checks (context only: no new buys while the "
+    assert cap == ("Also held today by other checks (no new buys while the "
                    "S&P 500 trend hold is on):")
 
 
 def test_caption_when_the_trend_was_unread():
     cap = trend_hold.held_lists_caption(_grow("trend_unread", cooldown_adds=[{"ticker": "A"}]))
-    assert cap is not None and "can't be read" in cap and "context only" in cap
+    assert cap is not None and "can't be read" in cap and "context only" not in cap
 
 
 @pytest.mark.parametrize("check", [

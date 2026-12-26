@@ -82,6 +82,9 @@ _BUCKET_LANES: dict[str, str] = {
     # skipped above): abstentions, never ledgered. Likewise `earnings_unknown_picks`
     # (buy-check C3b: the next earnings date couldn't be confirmed) and an
     # `entry_held_adds` item with check "earnings_unknown": no gate id, no ledger row.
+    # Likewise `price_held_picks` (XcheckGrowTodaySize C1: the pick's two price sources
+    # disagree) and an `entry_held_adds` item with check "price_dispute": no gate id, no
+    # ledger row (an abstention; pinned in the tests).
     "beta_blocked_picks":        "new_pick",
     "beta_blocked_adds":         "add_winner",
     # G-37g (entry-holds Batch A1, 2026-11-30): the S&P 500 trend hold on Grow Today.

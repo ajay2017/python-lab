@@ -112,6 +112,7 @@ from stock_analyzer import etf_candidates as etf_candidates_mod
 from stock_analyzer import pair_add_gate
 from stock_analyzer import corr_window
 from stock_analyzer import entry_eligibility
+from stock_analyzer import price_dispute_hold as _price_dispute_hold   # XcheckGrowTodaySize C1: a name whose two price sources disagree is held from a new entry
 from stock_analyzer.entry_eligibility import data_trust_hold, macro_block_map
 from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer.analyst_intel import trustworthy_composite
@@ -959,7 +960,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 trades_unread: bool = False,
                 corr_gate_wired: bool = False,
                 risk_off_held: set | None = None,
-                trim_held: "set | frozenset | None" = None) -> dict:
+                trim_held: "set | frozenset | None" = None,
+                price_check_for=None) -> dict:
     """
     Build growth-oriented action list calibrated to today's market tone.
 
@@ -995,6 +997,16 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                          no new pick or add either (`_act_blocked`, and an add's CARD pause labelled
                          `decision_bucket.TRIM_HOLD_LABEL`). They do NOT join `sold_today`. None /
                          empty (the default) changes nothing.
+    price_check_for: XcheckGrowTodaySize C1. A `price_check_run.make_reader` reader (prefetch /
+                         state). A new pick, mover or ETF pick whose two price sources DISAGREE
+                         (`price_dispute_hold`) is held where the slots fill: no size, no sector slot,
+                         never an overflow name, recorded in `price_held_picks` (check
+                         "price_dispute", no gate id, no ledger row), and the next confirmed
+                         candidate fills the slot. A name the check couldn't run on is sized with
+                         `price_unchecked` (the "couldn't be checked" note). A held add rides
+                         `entry_held_adds` (check "price_dispute") on a bull day. Nothing is read on a
+                         held or bear day. None (the default, not wired) changes nothing but adds the
+                         always-present `price_held_picks` key ([]).
     corr_gate_wired: entry-holds Batch A1 (CorrNoneProceeds, owner Q5 2026-11-29). True =
                          the caller built the G-26 / G-25 correlation maps (🏠 Home): a
                          ``pair_add_blocks`` or ``cluster_add_blocks`` of None then means
@@ -1247,6 +1259,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     _review_news_watch: dict = decision_bucket.review_news_watch_by_ticker(review_list)
 
     _entry_memo: dict = {}
+    # XcheckGrowTodaySize C1 (owner Q1: a held add is held on a price dispute too): the price
+    # cross-check reads an add ONLY on a bull day's full evaluation. It is switched on after every
+    # early return below (held / bear days call `_adds_paused_list` and must read nothing) and
+    # never on a flat day (adds are paused there; no add is decided).
+    _price_adds_on = {"on": False}
 
     def _entry_verdict(_r) -> dict:
         """The shared new-entry check for ONE held name's add -- exactly stale
@@ -1270,14 +1287,22 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             _edays = _days_until(_ed, today) if _ed else None
             _nitems = [n for n in (news_items or [])
                        if str(n.get("ticker", "")).upper() == _tu]
+            _checks = (entry_eligibility.check_stale,
+                       entry_eligibility.check_news,
+                       entry_eligibility.check_earnings)
+            _pc = None
+            if price_check_for is not None and _price_adds_on["on"]:
+                # No `grow_lane` is passed (None): an add is held, not Grow Today's own emailed
+                # pick, so the check applies (`price_dispute_hold.entry_result` exempts only True).
+                _checks = _checks + (entry_eligibility.check_price_dispute,)
+                _pc = price_check_for.state(_t)
             _v = entry_eligibility.entry_check(
                 bundle=_b,
                 news=entry_eligibility.news_ctx_from_items(_nitems),
                 earnings_days=_edays,
                 ticker=_t,
-                checks=(entry_eligibility.check_stale,
-                        entry_eligibility.check_news,
-                        entry_eligibility.check_earnings),
+                checks=_checks,
+                price_check=_pc,
             )
         except Exception:
             _h = {"check": "check_failed", "gate_id": None,
@@ -1568,6 +1593,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             "beta_blocked_adds":          [],
             "fit_unpriced_picks":         [],
             "earnings_unknown_picks":     [],
+            "price_held_picks":           [],
             "scan_hold":                  _scan_hold_out(),
             "overflow_picks":             [],
             "flat_day_held":              [],
@@ -1634,6 +1660,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             "fit_unpriced_picks":         [],
             # Buy-check C3b: always present as a list; a bear day picks nothing.
             "earnings_unknown_picks":     [],
+            # XcheckGrowTodaySize C1: always present as a list; a bear day picks nothing.
+            "price_held_picks":           [],
             # Beta-gate C3: always present (None when not wired or fresh).
             "scan_hold":                  _scan_hold_out(),
             # Grow Today owns every buy (2026-10-15): on a bear day nothing is
@@ -1726,6 +1754,46 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # Buy-check C3b: a pick whose next earnings date couldn't be confirmed (no gate id,
     # no ledger row). Checked after the beta and unpriced holds, before sizing.
     earnings_unknown_picks: list[dict] = []
+    # XcheckGrowTodaySize C1: a pick whose two price sources disagree, held where the slots fill
+    # (see `_price_gate`). No gate id, no ledger row, no sizing, no _g32_pick_src entry.
+    price_held_picks: list[dict] = []
+    _price_held_t: set[str] = set()
+
+    # The price cross-check reads a day's picks only on a full evaluation: this point is past every
+    # early return (held, bear, macro / trades unread, not-today), so a weekend, holiday, pre-open
+    # or after-close visit never reaches the reader. Adds are read on a bull day only.
+    if price_check_for is not None and tone == "bull":
+        _price_adds_on["on"] = True
+
+    def _price_gate(_p: dict, _kind: str) -> bool:
+        """The price cross-check at a slot fill (XcheckGrowTodaySize C1). True = HELD: the pick
+        is recorded in `price_held_picks` (the F-385 reason and clears_when, no size) and the
+        caller skips it, so the next confirmed candidate fills the slot. An unchecked name stays
+        a pick and carries `price_unchecked` (the "couldn't be checked" note); an agreeing name
+        is untouched. No reader wired: False, nothing read. Never raises."""
+        if price_check_for is None:
+            return False
+        _tk = _p["ticker"]
+        try:
+            _res = _price_dispute_hold.entry_result(
+                price_check_for.state(_tk), ticker=_tk, grow_lane=False)
+        except Exception:
+            # an unreadable state is the "couldn't be checked" note, never a hold, never a pass
+            _res = _price_dispute_hold.entry_result({}, ticker=_tk, grow_lane=False)
+        if _res is None:
+            return False
+        if _res.get("check") != _price_dispute_hold.CHECK_PRICE_DISPUTE:
+            _p["price_unchecked"] = _res
+            return False
+        if _tk not in _price_held_t:
+            _price_held_t.add(_tk)
+            price_held_picks.append({
+                "ticker": _tk, "reason": _res["reason"], "clears_when": _res["clears_when"],
+                "check": _price_dispute_hold.CHECK_PRICE_DISPUTE, "gate_id": None,
+                "kind": _kind, "composite_score": _p.get("composite_score"),
+            })
+        _g32_pick_src.pop(str(_tk).upper(), None)
+        return True
 
     # Build ONE candidate pool from two sources so the user sees a single
     # "New Positions to Initiate" list regardless of where a ticker came from:
@@ -2363,12 +2431,45 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             else:
                 _unverified_picks.append(pick)
 
+        # XcheckGrowTodaySize C1: ONE batch price read of the names the two selection loops below
+        # would pick if nothing were disputed (the first max_picks by the sector rule, then the
+        # first MOVER_MAX_PICKS movers). A refill after a dispute costs one per-name read in
+        # `_price_gate`. Not wired (None): nothing is read.
+        if price_check_for is not None:
+            _pf_names: list[str] = []
+            _pf_sectors: set[str] = set()
+            for _pf in _confirmed_picks + _unverified_picks:
+                _pfs = _pf.get("sector", "")
+                if _pfs and _pfs in _pf_sectors:
+                    continue
+                _pf_names.append(_pf["ticker"])
+                if _pfs:
+                    _pf_sectors.add(_pfs)
+                if len(_pf_names) >= max_picks:
+                    break
+            _pf_movers = 0
+            for _pf in _mover_picks:
+                if _pf["ticker"] in _pf_names:
+                    continue
+                _pf_names.append(_pf["ticker"])
+                _pf_movers += 1
+                if _pf_movers >= MOVER_MAX_PICKS:
+                    break
+            try:
+                price_check_for.prefetch(_pf_names)
+            except Exception:
+                pass
+
         # Curated selection: confirmed before unverified, 1-per-sector so all
-        # slots don't land in the same sector, capped at max_picks.
+        # slots don't land in the same sector, capped at max_picks. A name whose two price
+        # sources disagree is held HERE (`_price_gate`): it takes no sector slot and no pick
+        # slot, so the next confirmed candidate fills it.
         _seen_sectors: set[str] = set()
         for _pick in _confirmed_picks + _unverified_picks:
             _ps = _pick.get("sector", "")
             if _ps and _ps in _seen_sectors:
+                continue
+            if _price_gate(_pick, "pick"):
                 continue
             new_picks.append(_pick)
             if _ps:
@@ -2386,6 +2487,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         _movers_added = 0
         for _pick in _mover_picks:
             if _pick["ticker"] in _already:
+                continue
+            if _price_gate(_pick, "mover"):
                 continue
             new_picks.append(_pick)
             _movers_added += 1
@@ -2413,14 +2516,16 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "is_mover":        bool(_p.get("is_mover")),
             }
 
+        # XcheckGrowTodaySize C1: a price-held name is never a pacing leftover (it was held, not
+        # out-paced); `price_held_picks` states it.
         for _pick in _confirmed_picks + _unverified_picks:
-            if _pick["ticker"] in _picked_t:
+            if _pick["ticker"] in _picked_t or _pick["ticker"] in _price_held_t:
                 continue
             _ps = _pick.get("sector", "")
             overflow_picks.append(_overflow_item(
                 _pick, "sector_slot" if (_ps and _ps in _seen_sectors) else "pick_cap"))
         for _pick in _mover_picks:
-            if _pick["ticker"] in _picked_t:
+            if _pick["ticker"] in _picked_t or _pick["ticker"] in _price_held_t:
                 continue
             overflow_picks.append(_overflow_item(_pick, "mover_cap"))
 
@@ -2733,11 +2838,22 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         _etf_eligible.sort(key=lambda d: (-_f(d.get("composite_score"), 0), d["ticker"]))
         _etf_already = {p["ticker"] for p in new_picks}
         _etf_picks_made = 0
+        # XcheckGrowTodaySize C1: ONE batch price read of the ETF pick(s) the loop would take if
+        # nothing were disputed (the stock names were read above); a refill is one per-name read.
+        if price_check_for is not None:
+            _pf_etf = [_e["ticker"] for _e in _etf_eligible
+                       if _e["ticker"] not in _etf_already][:ETF_MAX_PICKS]
+            try:
+                price_check_for.prefetch(_pf_etf)
+            except Exception:
+                pass
         for _ep in _etf_eligible:
             if _ep["ticker"] in _etf_already:
                 continue
             if _etf_picks_made >= ETF_MAX_PICKS:
                 break
+            if _price_gate(_ep, "etf"):
+                continue
             new_picks.append(_ep)
             _etf_already.add(_ep["ticker"])
             _etf_picks_made += 1
@@ -3395,6 +3511,10 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         # Buy-check C3b: always a list, never omitted. A held name's add with an
         # unconfirmed earnings date rides entry_held_adds (check "earnings_unknown").
         "earnings_unknown_picks":     earnings_unknown_picks,
+        # XcheckGrowTodaySize C1: always a list, never omitted. A new pick, mover or ETF pick whose
+        # two price sources disagree (no gate id, no ledger row, no size); [] when the reader is
+        # not wired or nothing disagrees. A held ADD rides entry_held_adds (check "price_dispute").
+        "price_held_picks":           price_held_picks,
         # Beta-gate C3: always present (None when not wired or fresh).
         "scan_hold":                  _scan_hold_out(),
         # Grow Today owns every buy (2026-10-15, OP-07 "gate the call, never
@@ -5596,6 +5716,7 @@ def build_daily_briefing(
     group_read: dict | None = None,
     risk_off_signals: object | None = None,
     risk_off_signals_unread: bool = False,
+    price_check_for: object | None = None,
 ) -> dict:
     """
     Build a Start-Your-Day briefing synthesising all available intelligence.
@@ -5701,6 +5822,12 @@ def build_daily_briefing(
                      day already held (entry_hold set, trend hold included, or a bear tone)
                      moves nothing. None (the default: not wired, tests; the cron passes its
                      own read since C3) changes nothing and adds no group key: the output is byte-identical.
+    price_check_for: optional (XcheckGrowTodaySize C1) a `price_check_run.make_reader` reader.
+                     Passed to `_grow_today` (see its docstring) ONLY while the S&P 500 trend
+                     state reads clear: a trend hold, an unreadable trend and a not-wired trend
+                     state (None) read nothing, so the G-37g trend-held population is never
+                     changed by a price glitch. None (the default: not wired, tests, the cron
+                     until C2) changes nothing but adds the always-present `price_held_picks` key.
     corr_gate_wired: optional (entry-holds Batch A1, CorrNoneProceeds) passed straight
                      through to _grow_today (see its docstring): True arms the hold on an
                      add whose G-26 / G-25 correlation map is None. The default False
@@ -6058,7 +6185,10 @@ def build_daily_briefing(
                          corr_gate_wired=corr_gate_wired,
                          risk_off_held=({str(_h["ticker"]).upper() for _h in _ro_held}
                                         if _ro_held else None),
-                         trim_held=(frozenset(_ft_held) if _ft_held else None))
+                         trim_held=(frozenset(_ft_held) if _ft_held else None),
+                         price_check_for=(price_check_for
+                                          if trend_hold.status(trend_state) == trend_hold.STATE_CLEAR
+                                          else None))
     # Entry-holds Batch A1: the S&P 500 trend hold, a final pass over the fully
     # evaluated Grow Today (never an early return, so there is something to ledger).
     # An add card has no price of its own: a held add takes its held row's Price, as the

@@ -131,6 +131,22 @@ def lane_cards(grow) -> "list | None":
             if c.get("action") == "ENTER_NOW" and str(c.get("ticker") or "").strip()]
 
 
+def _price_held_tickers(grow, brief) -> "list | None":
+    """The sorted, upper-cased tickers of `grow["price_held_picks"]` (XcheckGrowTodaySize C1); [] =
+    checked, none held. None = unknown: no Grow Today dict, an offline-stub brief, or a dict
+    without a well-formed `price_held_picks` list (never read as "none held"). Never raises."""
+    try:
+        if not isinstance(grow, dict) or act_today_view.is_offline_brief(brief):
+            return None
+        held = grow.get("price_held_picks")
+        if not isinstance(held, list):
+            return None
+        return sorted({str(it.get("ticker") or "").strip().upper()
+                       for it in held if isinstance(it, dict)} - {""})
+    except Exception:
+        return None
+
+
 def _lane_listed(grow) -> list:
     """Every dict card of `grow["watchlist_lane"]` whatever its state (the sizes `postpass` must
     settle); [] when there is no lane or its card list is malformed."""
@@ -495,6 +511,12 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
                                       or act_today_view.is_offline_brief(brief)
                                       or lane_cards(grow) is None)
                              else sorted(lane_set)),
+            # XcheckGrowTodaySize C1: the tickers Grow Today HELD today because their two price
+            # sources disagree (`grow["price_held_picks"]`; [] = checked, none). Grow's own call on
+            # such a name is a hold, so `entry_rr_hold.in_lane` refuses the Grow-lane exemption for it
+            # and the surface applies its own legs (F-385 price hold, G-40 stretch, the R:R bar).
+            # None = unknown (no brief / offline stub / a Grow Today dict without the key): never "none".
+            "price_held": _price_held_tickers(grow, brief),
             "grow_state": ("offline" if act_today_view.is_offline_brief(brief)
                            else ("ok" if isinstance(grow, dict) else "none")),
             "day": today.isoformat() if hasattr(today, "isoformat") else str(today),

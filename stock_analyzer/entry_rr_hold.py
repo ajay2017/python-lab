@@ -103,6 +103,12 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
     list didn't place it in lane. The caller applies the leg on both False and None. Never
     raises.
 
+    A name Grow Today HELD today because its two price sources disagree (XcheckGrowTodaySize C1:
+    `budget["price_held"]`, a list on a cache describing `today` whose Grow list is known) is NOT
+    in lane: Grow's own call on it today is a hold, so the surface applies its own legs (the F-385
+    price hold, the G-40 stretch leg and the R:R bar), whatever an unreleased Grow allocation says.
+    A cache with no `price_held` list (built before C1, or unknown) behaves exactly as before.
+
     An emailed Watchlist name (`source` "scan:watchlist") is NOT in Grow Today's lane (owner
     OQ2, 2026-12-25): the cron never runs the price-dispute check, the email's G-40 ran only
     on the 09:45 price, and this leg was built for Grow Today's own emailed pick. Such a row
@@ -112,6 +118,9 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
         tk = str(ticker).strip().upper()
         grow_known = _budget_view.grow_list_known(budget, today)
         if grow_known:
+            price_held = budget.get("price_held")
+            if isinstance(price_held, list) and tk in {str(t).strip().upper() for t in price_held}:
+                return False
             grow = {str(t).strip().upper() for t in budget["grow_tickers"]}
             if tk in grow:
                 return True

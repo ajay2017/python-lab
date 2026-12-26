@@ -625,18 +625,18 @@ def _calls_with_kw(path, kw):
 
 
 @pytest.mark.parametrize("rel", ["cron_runner.py", "stock_analyzer/headless_alert_engine.py",
-                                 "stock_analyzer/daily_briefing.py",
                                  "stock_analyzer/redeploy_buy_check.py"])
-def test_the_cron_grow_today_and_redeploy_do_not_pass_price_check(rel):
-    # XcheckGrowTodaySize logs this gap: none of these wires the dispute yet
+def test_the_cron_and_redeploy_do_not_pass_price_check(rel):
+    # XcheckGrowTodaySize C1 wired `daily_briefing` (Grow Today, behind its `price_check_for`
+    # reader: tests/test_grow_price_hold.py pins it); the cron (C2) and the redeploy headlines
+    # (C3) are still unwired
     path = ROOT / rel
     assert _calls_with_kw(path, "price_check") == []
     src = path.read_text(encoding="utf-8")
     assert "check_price_dispute" not in src and "price_dispute_hold" not in src
 
 
-@pytest.mark.parametrize("rel", ["stock_analyzer/redeploy_buy_check.py",
-                                 "stock_analyzer/daily_briefing.py"])
+@pytest.mark.parametrize("rel", ["stock_analyzer/redeploy_buy_check.py"])
 def test_explicit_checks_tuples_omit_the_dispute(rel):
     tree = shared_tree(ROOT / "stock_analyzer" / pathlib.Path(rel).name)
     tuples = [k.value for c in ast.walk(tree) if isinstance(c, ast.Call)

@@ -485,6 +485,8 @@ _HELD_BACK_OTHER = _HELD_BACK_OTHER_TREND + _HELD_BACK_OTHER_GROUP + (
     ("fit_unpriced_picks",    "sector weight incomplete"),
     # Buy-check C3b: the pick's next earnings date couldn't be confirmed.
     ("earnings_unknown_picks", "earnings date unconfirmed"),
+    # XcheckGrowTodaySize C1: the pick's two price sources disagree.
+    ("price_held_picks", "price sources disagree"),
 )
 
 
