@@ -599,3 +599,31 @@ def test_no_alerts_note_keeps_the_green_all_clear_otherwise(sells):
 def test_no_alerts_note_normalises_tickers():
     assert asm.signals_no_alerts_note([" snow "])[0] == "info"
     assert asm.signals_no_alerts_note([" ", None])[0] == "success"
+
+
+# ── batch 1b C3c-2: the relayed-row (🔍 Market Scanner) wording ──────────────────────────────
+@pytest.mark.parametrize("verdict", ["buy", "hold", "sell", "withheld"])
+def test_scanner_surface_states_the_relay_sell_line_whatever_the_verdict(verdict):
+    n = asm.analysis_plan_note("AAA", verdict, {"AAA"}, held=True, surface="scanner")
+    assert n["line"] == asm.RELAY_SELL_LINE.format(t="AAA") == (
+        "🏠 AAA has a sell in today's Act Today call (see 🏠 Home for the size). "
+        "Follow that call first.")
+    assert (n["act_sell"], n["show_add"]) == (True, False)
+    assert not any(c in n["line"] for c in _BAD)
+
+
+def test_scanner_surface_covered_has_no_line_and_silent_cases_stay_silent():
+    assert asm.analysis_plan_note("AAA", "buy", {"AAA"}, held=True, covered=True,
+                                  surface="scanner")["line"] is None
+    for sells, held in ((frozenset(), True), ({"AAA"}, False)):
+        assert asm.analysis_plan_note("AAA", "buy", sells, held=held, surface="scanner") == \
+            asm.analysis_plan_note("AAA", "buy", sells, held=held)
+
+
+def test_relay_surfaces_is_exactly_scanner_and_other_surfaces_are_unchanged():
+    assert asm.RELAY_SURFACES == frozenset({"scanner"})
+    a = asm.analysis_plan_note("AAA", "buy", {"AAA"}, held=True)
+    assert a == asm.analysis_plan_note("AAA", "buy", {"AAA"}, held=True, surface="analysis")
+    assert a["line"] != asm.RELAY_SELL_LINE.format(t="AAA")
+    r = asm.analysis_plan_note("AAA", "buy", {"AAA"}, held=True, surface="research")
+    assert r["line"] == asm.RESEARCH_SELL_LINE.format(t="AAA")

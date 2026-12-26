@@ -262,6 +262,13 @@ _ANALYSIS_HEAD = ("🏠 {t} has a sell in today's Act Today call (see 🏠 Home 
 RESEARCH_SELL_LINE = ("🏠 {t} has a sell in today's Act Today call; the size is on its "
                       "Act Today card below. Follow that call first.")
 
+# Batch 1b C3c: a RELAYED row (🔍 Market Scanner; C3d adds "catalyst") sits on a table with no
+# Act Today card of its own, so its line states the call and says where the size is, with none of
+# Analysis's page clauses.
+RELAY_SELL_LINE = ("🏠 {t} has a sell in today's Act Today call (see 🏠 Home for the size). "
+                   "Follow that call first.")
+RELAY_SURFACES = frozenset({"scanner"})
+
 
 def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
                        reduce_call=False, surface="analysis", why=None) -> dict:
@@ -293,7 +300,8 @@ def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
     `surface` "analysis" (default) words the line for 📈 Analysis. "research" (the 🏠 Research
     a Stock box, which sits on Home above the Act Today cards) words it `RESEARCH_SELL_LINE`
     whatever the verdict: no "see 🏠 Home", no "this page's ..." clause, no exit-plan clause;
-    every other key is unchanged.
+    every other key is unchanged. A surface in `RELAY_SURFACES` ("scanner"; batch 1b C3c) words it
+    `RELAY_SELL_LINE` the same way: the call and where the size is, nothing else.
 
     `why` (A6 C7): None is HEAD, byte for byte. "changed" / "unread" / "offline" (from
     `stale_withhold.analysis_read`) says why `sells` is None: the caption is then the withheld
@@ -312,6 +320,8 @@ def analysis_plan_note(ticker, verdict, sells, *, held, covered=False,
         out = _plan_note(ticker, verdict, sells, covered)
         if surface == "research" and out.get("line"):
             out["line"] = RESEARCH_SELL_LINE.format(t=_norm(ticker))
+        elif surface in RELAY_SURFACES and out.get("line"):
+            out["line"] = RELAY_SELL_LINE.format(t=_norm(ticker))
         if reduce_call:
             out["show_add"] = False
         return out

@@ -1398,7 +1398,14 @@ def test_research_block_passes_the_budget_cache_and_the_stop_breach_and_the_surf
     relay_helper = _relay_helper()
     assert '_get_or_offline(st.session_state, "_new_position_budget_cache")' in relay_helper
     assert "budget=_get_or_offline(st.session_state" in relay_helper
-    assert '_decision_view_inputs(\n            ticker, _rb_d, view_pdf, surface=surface)' in relay_helper
+    # (carry-in 8, batch 1b C3c: an AST check, not a whitespace-exact source pin)
+    relay_fn = next(n for n in ast.walk(shared_tree(_APP))
+                    if isinstance(n, ast.FunctionDef) and n.name == "_relay_buy_view")
+    vi_calls = [n for n in ast.walk(relay_fn) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name) and n.func.id == "_decision_view_inputs"]
+    assert len(vi_calls) == 1
+    assert [ast.unparse(a) for a in vi_calls[0].args] == ["ticker", "_rb_d", "view_pdf"]
+    assert {k.arg: ast.unparse(k.value) for k in vi_calls[0].keywords} == {"surface": "surface"}
     assert 'stop_breached=vi["stop_breached"]' in (
         _ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
     assert "view_pdf=port_df" in blk and 'surface="research"' in blk

@@ -295,7 +295,15 @@ def test_research_and_analysis_both_call_the_one_input_helper():
     # Research passes Home's own book frame and its own surface (batch 1b C3b: through
     # `_relay_buy_view`, which hands them to the same helper): its behaviour is unchanged
     assert "view_pdf=port_df" in research and 'surface="research"' in research
-    assert "_decision_view_inputs(\n            ticker, _rb_d, view_pdf, surface=surface)" in _app_fn("_relay_buy_view")
+    # (carry-in 8, batch 1b C3c: an AST check, not a whitespace-exact source pin)
+    relay = next(n for n in ast.walk(shared_tree(_APP))
+                 if isinstance(n, ast.FunctionDef) and n.name == "_relay_buy_view")
+    helper_calls = [n for n in ast.walk(relay) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id == "_decision_view_inputs"]
+    assert len(helper_calls) == 1
+    assert [ast.unparse(a) for a in helper_calls[0].args] == ["ticker", "_rb_d", "view_pdf"]
+    assert {k.arg: ast.unparse(k.value) for k in helper_calls[0].keywords} == {
+        "surface": "surface"}
     page = _analysis_page()
     assert "_decision_view_inputs(" in page and "_an_pdf" in page
     assert 'surface="research"' not in page

@@ -144,6 +144,19 @@ def test_quick_score_signal_is_the_momentum_band():
     assert not any(old in row["Signal"] for old in OLD_LABELS)
 
 
+def test_quick_score_non_finite_score_reads_a_dash_like_relabel(monkeypatch):
+    idx = pd.bdate_range(end="2026-12-18", periods=130)
+    closes = [100.0 * (1.004 ** i) for i in range(130)]
+    df = pd.DataFrame({"Close": closes, "Volume": [1_000_000.0] * 130}, index=idx)
+    monkeypatch.setattr(scanner, "_rsi_points", lambda _r: float("nan"))
+    row = scanner._quick_score("TST", df)
+    assert row is not None and not math.isfinite(row["Score"])
+    assert row["Signal"] == scanner.UNREAD_MOMENTUM_LABEL
+    # the same word `relabel` writes for that score
+    assert list(scanner.relabel(pd.DataFrame({"Score": [row["Score"]], "Signal": ["x"]}))
+                ["Signal"]) == [row["Signal"]]
+
+
 def test_quick_score_source_names_no_buy_word_label():
     src = (ROOT / "stock_analyzer" / "scanner.py").read_text(encoding="utf-8")
     for old in OLD_LABELS:

@@ -7631,15 +7631,30 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
     not-held Buy's size and the view inputs. `view_pdf` is the frame the held row is read from
     (Research: Home's `port_df`); `portfolio_value` / `net_capital` / `ncap` are the sizing inputs
     the page already holds (Home: `portfolio_value`, `_f255_net_cap`, `_f255_nc`). Returns
-    `compose`'s dict plus `book` and `run`. Raises what `compose` raises."""
+    `compose`'s dict plus `book` and `run`. Raises what `compose` raises.
+
+    Batch 1b C3c: a caller-passed `book` must come with the `run` context built over the same
+    set of tickers (`_relay_buy_views` builds ONE of each per page run), else this raises
+    ValueError. The price cross-check is read only when `decide` reads it
+    (`buy_call_relay.needs_price_check`: a not-held Buy / Strong Buy); any other ticker passes
+    the UNCHECKED state, never None (None = not wired, which would drop a dispute hold)."""
+    if book is not None and run is None:
+        raise ValueError(
+            "_relay_buy_view: pass run= with book= (one run context per page run, "
+            "_relay_buy_views)")
     _rb_bk = _buy_book_inputs() if book is None else book
     _rb_rcx = run if run is not None else _buy_check_run_ctx(
         buy_decision.needs_run_ctx({ticker: bundle}, _rb_bk["held_set"]), _rb_bk["pdf"])
     # XcheckBuyHold C2: the same per-ticker cross-check 📈 Analysis reads (one cache
     # key per ticker), so a not-held name whose two price sources disagree is held here too.
+    # Batch 1b C3c: read the cross-check only when `decide` reads it (a not-held Buy / Strong
+    # Buy, `buy_call_relay.needs_price_check`); otherwise the UNCHECKED state, never None
+    # (None = "not wired", which would drop a dispute hold).
+    _rb_needs_pc = buy_call_relay.needs_price_check(ticker, bundle, _rb_bk["held_set"])
     _rb_paused = bool(crosscheck_validator_degraded())
     _rb_pc = price_dispute_hold.ticker_input(
-        ticker, None if _rb_paused else _price_xcheck_one(ticker), paused=_rb_paused)
+        ticker, None if _rb_paused or not _rb_needs_pc else _price_xcheck_one(ticker),
+        paused=_rb_paused)
 
     def _rb_size_for(_rb_dec):
         # Batch 1e C2 (owner Q5 = B): a not-held Buy is sized the way 📈 Analysis sizes

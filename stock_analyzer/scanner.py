@@ -179,8 +179,9 @@ def _quick_score(ticker: str, df: pd.DataFrame) -> dict | None:
         )
 
         # The label is a momentum band (batch 1b C3c), not a buy word; the app's
-        # call is the Scanner's "Today's call" column.
-        signal = momentum_label(score)
+        # call is the Scanner's "Today's call" column. A non-finite score reads "—" the way
+        # `relabel` reads it, never a band.
+        signal = momentum_label(score) or UNREAD_MOMENTUM_LABEL
 
         return {
             "Ticker": ticker,

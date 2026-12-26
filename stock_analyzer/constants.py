@@ -1061,6 +1061,13 @@ SCANNER_MOMENTUM_UP_MIN = 65
 SCANNER_MOMENTUM_NEUTRAL_MIN = 45
 SCANNER_MOMENTUM_WEAK_MIN = 30
 
+# Batch 1b C3c (owner OQ1 = A, 2026-12-20): a relayed buy / add call (🔍 Market Scanner; later
+# 🔔 Catalyst Watch) is stated only from a 🏠 Home bundle whose `fetched_at` is at most this many
+# seconds old; an older one reads "No decision — 🏠 Home's analysis of T is from HH:MM ET;
+# ▶ Analyze for today's call". Equal to load_all's cache TTL (app.py @st.cache_data(ttl=1800)) and
+# Home's composite refresh (> 1800); tests/test_buy_call_relay.py pins the three equal.
+RELAY_BUNDLE_MAX_AGE_SEC = 1800
+
 # ── Panic-day classifier (Trade Review behavioural lens) ─────────────────────
 # Daily SPY return at or below this = "panic window" — trades executed on
 # such days bucketed for retrospective behavioural analysis.
