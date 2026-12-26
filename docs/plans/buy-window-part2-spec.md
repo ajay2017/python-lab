@@ -313,7 +313,7 @@ Missed risks:
     - **Budgeted vs raw size:** the view can't tell a budgeted size from a raw F-255 size while both sizing versions are 11. After C3b-4's bump to 12, set `size_text` only when `sizing_version == daily_budget.BUDGET_SIZING_VERSION` (else size withheld), and pin it.
     - **Same inputs:** pass `called` from the budget cache the cards were budgeted with, and `phase` from `session_phase.phase(now)` at the `now` `decide` used. One `allocs` read feeds decide, postpass and the view's `emailed_open`.
     - **Dropped card text:** the view leaves out each card's `portfolio_caution` and `deterioration_warning` (both awareness-only); 📋 Watchlist still shows them. Decide this on purpose in C3b-5.
-  - **C3b-6 build record (2026-12-26, @@H6@@; Opus reviewer FIX-FIRST r1, confirming round SHIP):**
+  - **C3b-6 build record (2026-12-26, `04cfda67`; Opus reviewer FIX-FIRST r1, confirming round SHIP):**
     - `_home_lane_inputs` writes `gate_ledger.build_watchlist_suppression_rows(..., source="app", held_tickers=, now_et=)` rows after the card loop in the fresh-build branch only (a cache hit wrote already), under `db.has_db()` and not read-only, in its own try; result `_wl_lane_gate_ledger_save_result`. No `build_enter_now_rows` / `save_recommendations` (AST-pinned).
     - The sector map is `sector_fit.sector_gate_context(t, bundle.get("sector"), port_df)["sector"]` per ticker (the page's map): `build_card` stamps `sector` only on ENTER_NOW cards, which are never rows.
     - r1 blocking (fixed): the new save-result key was not in `system_health._WRITE_OUTCOMES`, so a failing Home ledger write never showed on 🩺 System Trust ⑥; registered, "unknown" expected on a session where Home built no lane card.
