@@ -401,7 +401,7 @@ def test_t16_every_production_run_context_is_stamped_with_as_of_by_one_helper():
         for c in _calls(shared_tree(ROOT / path), "watchlist_run_ctx"):
             n += 1
             assert "as_of" not in _kw(c), path                   # stamped inside, never by a caller
-    assert n == 3                                                # analysis, watchlist, headless
+    assert n == 4                                                # analysis, watchlist, headless, Home's Watchlist lane (C3b-4)
 
 
 def test_t16_every_production_entry_check_caller_that_runs_the_default_checks_is_wired():

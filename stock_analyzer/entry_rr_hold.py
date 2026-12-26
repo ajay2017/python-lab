@@ -12,6 +12,8 @@ the correlated-group cap:
                                           picks; an emailed Watchlist name is not in it)
   watchlist_emailed(ticker, allocs)       True / False / None: an unreleased emailed
                                           Watchlist allocation for the name (C3b-1)
+  lane_member(ticker, budget)             True / False / None: is the name one of 🏠 Home's
+                                          📋 Watchlist lane's sized names today (C3b-4)
   lane_budget(budget, memo, today, epoch) Home's budget cache when its Grow Today list may be
                                           read as the lane today (the memo is today's and at
                                           the current epoch), else None (A6 C9a-2)
@@ -156,6 +158,25 @@ def watchlist_emailed(ticker, allocs) -> "bool | None":
             if not a.get("released_at") and _alloc_source(a) == WATCHLIST_ALLOC_SOURCE:
                 found = True
         return found
+    except Exception:
+        return None
+
+
+def lane_member(ticker, budget) -> "bool | None":
+    """Is `ticker` in the 🏠 Home 📋 Watchlist lane's sized names today (C3b-4)?
+
+    `budget` is the `lane_budget(...)` result (Home's budget cache, or None). True: it is a dict
+    whose `lane_tickers` is a list holding the upper-cased ticker. False: `lane_tickers` is a list
+    without it. None: `budget` is None / not a dict, or `lane_tickers` is None / not a list (the
+    lane isn't wired or isn't an "ok" one: unknown, never "not a member"). Never raises."""
+    try:
+        if not isinstance(budget, dict):
+            return None
+        names = budget.get("lane_tickers")
+        if not isinstance(names, list):
+            return None
+        tk = str(ticker).strip().upper()
+        return tk in {str(t).strip().upper() for t in names}
     except Exception:
         return None
 

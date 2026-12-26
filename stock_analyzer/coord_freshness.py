@@ -207,6 +207,21 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "a day's new buys, so a stale count can show a size the budget "
                "no longer has room for",
     },
+    # Added with BuyWindowSplit Part 2 C3b-4 (2026-12-26): the inputs of 🏠 Home's 📋 Watchlist lane
+    # ({key, day, epoch, built_at, record, scan_state, cards}: the scan's Watchlist run record, its
+    # heartbeat and the lane's candidate cards, card dicts only), published so the budget republish
+    # after a logged trade or a "Not buying today" release re-decides the lane without rebuilding
+    # the cards. GATE tier: it decides which Watchlist names are sized into today's budget; a card
+    # measured on the pre-trade book would size a name past a room the trade used (the trade path
+    # strips an unlocked card's group room when the epoch moved). Consumers read it through
+    # get_or_offline, use it only when its day is today, and read None / absent as "the lane isn't
+    # read" (no card, a banner). None = Home's lane build failed (never {}). Home is the producer.
+    "_wl_lane_inputs_cache": {
+        "producer": "home", "tier": TIER_GATE,
+        "why": "Home's Watchlist lane inputs (run record, scan heartbeat, candidate cards); the "
+               "post-trade and post-release budget republish sizes the lane from it, so a stale "
+               "copy can size a Watchlist name against a room the trade already used",
+    },
     # Added with ClusterWeightUncapped C2a (2026-12-20): Home's correlated-group read (which
     # holdings move together, each group's weight, the holdings it could not measure) with the
     # ET day and portfolio epoch it describes. GATE tier: it holds buys and adds into a group at
@@ -521,6 +536,7 @@ _DIMENSION_LABELS = {
     "_mirror_overhangs": "Investor Mirror",
     "_pi_factor_tilt_cache": "factor exposure",
     "_new_position_budget_cache": "today's new-position budget",
+    "_wl_lane_inputs_cache": "Home's Watchlist lane",
     "_group_cap_cache": "correlated-group cap",
     "_corr_add_blocks_cache": "correlation add pauses",
     "_wl_budget_plan_cache": "Watchlist share counts",

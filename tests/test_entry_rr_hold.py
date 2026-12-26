@@ -692,7 +692,8 @@ def test_app_reads_the_lane_stamp_and_never_re_derives_it():
     src = _APP.read_text(encoding="utf-8")
     # B3: app.py derives the lane only where no decide() runs: the 📋 Watchlist card loop
     # and the redeploy check. The 📈 Analysis path still reads decide()'s stamp.
-    assert src.count("entry_rr_hold.in_lane(") == 2
+    # + (C3b-4) Home's Watchlist lane builder, which derives the lane for each lane card it builds
+    assert src.count("entry_rr_hold.in_lane(") == 3
     rb = src.index("def _redeploy_buy_check(")
     rb_end = src.index("\ndef ", rb + 1)
     assert src.count("entry_rr_hold.in_lane(", rb, rb_end) == 1

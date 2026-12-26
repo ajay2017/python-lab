@@ -355,6 +355,10 @@ from stock_analyzer import breach_recovery   # BriefBreachRestore: restored tag,
 from stock_analyzer import home_notices as _home_notices_mod
 from stock_analyzer import budget_view as _budget_view
 from stock_analyzer import budget_room as _budget_room   # BuyWindowSplit 1b: which holders the owner may release today
+from stock_analyzer import daily_budget as _daily_budget   # C3b-4: today's buys (`buys_on_et_day`) the Watchlist lane counts as held
+from stock_analyzer import watchlist_lane   # C3b-4: the Home Watchlist lane's pure decision, merge and run-record reads
+from stock_analyzer import watchlist_lane_view   # C3b-5: the lane's render-ready lines and cards
+from stock_analyzer.daily_briefing import lane_sizer as _lane_sizer   # C3b-4: the F-255 sizer a lane card gets
 from stock_analyzer import sizing_path as _sizing_path
 from stock_analyzer import stop_breach_text as _stop_breach_text
 from stock_analyzer import stop_breach_timing as _stop_breach_timing   # StopBreachNextOpenInSession: when a breached stop is sold
@@ -3098,22 +3102,29 @@ def _redeploy_buy_check(ticker, bundle, *, lane, held_rows, port_df, port_risk,
             _budget_strict_allocations(), _today))
 
 
-def _budget_strict_allocations():
+def _budget_strict_allocations(min_read_at=None):
     """Today's emailed allocations (strict; None = unreadable). The app only
     READS them -- the emails write. Cached per epoch + ET day + 5-minute
     bucket (a scan-lane email can land while the page is open); a failed read
-    is never cached."""
+    is never cached. `min_read_at` (C3b-4, an aware datetime): a cached read made
+    BEFORE it is re-read (the 09:45 race: the scan finished after the cached read
+    and its emails wrote allocations the cache doesn't hold)."""
     _n = _now_et()
     _key = (_coord_epoch(), _today_et().isoformat(), _n.hour * 12 + _n.minute // 5)
     _c = st.session_state.get("_budget_allocs_cache")
     if isinstance(_c, dict) and _c.get("key") == _key and _c.get("allocs") is not None:
-        return _c["allocs"]
+        _c_at = _c.get("read_at")
+        # a cache with no stamp (written before this field) can't prove it is newer: re-read
+        if (min_read_at is None
+                or (isinstance(_c_at, datetime) and _c_at.tzinfo is not None
+                    and _c_at >= min_read_at)):
+            return _c["allocs"]
     try:
         _a = db.load_budget_allocations_or_none(_today_et())
     except Exception:
         _a = None
     if _a is not None:
-        st.session_state["_budget_allocs_cache"] = {"key": _key, "allocs": _a}
+        st.session_state["_budget_allocs_cache"] = {"key": _key, "allocs": _a, "read_at": _n}
     return _a
 
 
@@ -3556,7 +3567,225 @@ def _effective_net_capital(gross_book, *, port_df=None, holdings_df=_NC_UNSET,
         leverage_ctx=_leverage_tier_ctx())
 
 
-def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None):
+def _lane_record_read():
+    """(record, scan_state) for 🏠 Home's 📋 Watchlist lane (BuyWindowSplit Part 2 C3b-4): the scan's
+    Watchlist run record (`watchlist_lane.read_run` over the strict `alert_state` row) and the `scan`
+    lane's heartbeat row (`watchlist_lane.scan_row`; None = couldn't be read). Cached per epoch + ET
+    day + 5-minute bucket like `_budget_strict_allocations`; a read that failed (offline record, or an
+    unread heartbeat) is never cached. Internal plumbing, not a coordination cache."""
+    _n = _now_et()
+    _key = (_coord_epoch(), _today_et().isoformat(), _n.hour * 12 + _n.minute // 5)
+    _c = st.session_state.get("_wl_lane_record_cache")
+    if isinstance(_c, dict) and _c.get("key") == _key and isinstance(_c.get("record"), dict):
+        return _c["record"], _c["scan_state"]
+    try:
+        _raw = db.load_alert_state_strict(watchlist_lane.RUN_ROW)
+    except Exception:
+        _raw = None
+    _record = watchlist_lane.read_run(_raw, _today_et())
+    try:
+        _scan = watchlist_lane.scan_row(db.load_cron_heartbeats())
+    except Exception:
+        _scan = None
+    if _record.get("status") != "offline" and _scan is not None:
+        st.session_state["_wl_lane_record_cache"] = {"key": _key, "record": _record, "scan_state": _scan}
+    return _record, _scan
+
+
+def _lane_held_sold(port_df, trades):
+    """(held, sold) ticker sets the Watchlist lane decides with (C3b-4): `held` is the holdings frame's
+    tickers plus today's buys (`daily_budget.buys_on_et_day`: a name bought today is never a fresh
+    lane buy), `sold` the tickers sold today (`tickers_sold_on`). None for either = unread. An empty
+    frame with a Ticker column is a readable empty book. Never raises (-> (None, None))."""
+    try:
+        _tickers = None
+        if isinstance(port_df, pd.DataFrame) and "Ticker" in port_df.columns:
+            # a non-string ticker stays as it is, so `lane_held_set` reads the whole set as unread
+            _tickers = [t.strip().upper() if isinstance(t, str) else t
+                        for t in port_df["Ticker"].tolist()]
+        _held = watchlist_lane.lane_held_set(
+            _tickers, _daily_budget.buys_on_et_day(trades, _today_et()))
+        return _held, tickers_sold_on(trades, _today_et())
+    except Exception:
+        return None, None
+
+
+def _home_lane_inputs(raw_brief, port_df, port_risk, group_read, market_context, macro_events):
+    """The inputs of 🏠 Home's 📋 Watchlist lane, built on a Home run and published as
+    `_wl_lane_inputs_cache` (BuyWindowSplit Part 2 C3b-4): {"day", "epoch", "built_at", "record",
+    "scan_state", "cards": {TICKER: card}}. The lane's candidates are the scan record's Ready and Go
+    names plus the names emailed with a size, less held, sold-today and Grow Today's own names; each
+    gets the SAME 📋 Watchlist card the page builds (`watchlist_card.build_card`, the page's inputs
+    and its two-pass price check). Cards are rebuilt only when the cache key moves (ET day, epoch,
+    5-minute bucket, the scan heartbeat, the record's stamp or the candidate set). Render-only
+    wiring: the decision is `watchlist_lane.decide`. Never raises: a failure publishes None and
+    returns no record and no cards (the lane then reads unread)."""
+    _now = _now_et()
+    _today = _today_et()
+    _epoch = _coord_epoch()
+    _failed = {"day": _today.isoformat(), "epoch": _epoch, "built_at": _now.isoformat(),
+               "record": None, "scan_state": None, "cards": {}}
+    try:
+        _record, _scan = _lane_record_read()
+        _inner = _record.get("record") if isinstance(_record, dict) else None
+        _min_at = None
+        if isinstance(_scan, dict):
+            try:
+                _m = datetime.fromisoformat(str(_scan.get("last_run_at")).strip().replace("Z", "+00:00"))
+                _min_at = _m if _m.tzinfo is not None else None
+            except Exception:
+                _min_at = None
+        _allocs = _budget_strict_allocations(min_read_at=_min_at)
+        _trades = _budget_strict_trades()
+        _held, _sold = _lane_held_sold(port_df, _trades)
+        _grow = raw_brief.get("grow_today") if isinstance(raw_brief, dict) else None
+        _grow = _grow if isinstance(_grow, dict) else None
+        _cards: dict = {}
+        _key = None
+        _unread = _grow is None or _held is None or _sold is None or _allocs is None
+        # `decide` never reads the cards on a held / bear Grow Today day or outside the session
+        # (it returns held / closed / unread first): no bundle load and no price cross-check then
+        _cards_unread = (_unread or isinstance(_grow.get("entry_hold"), dict)
+                         or _grow.get("tone") == "bear"
+                         or session_phase.phase(_now)["phase"] != session_phase.OPEN)
+        if not _cards_unread:
+            _names = set()
+            if isinstance(_record, dict) and _record.get("status") == "ok" and isinstance(_inner, dict):
+                _rd, _go = _inner.get("ready"), _inner.get("scanner_go_ready")
+                for _it in (_rd if isinstance(_rd, list) else []):
+                    _t = _it.get("ticker") if isinstance(_it, dict) else None
+                    if isinstance(_t, str) and _t.strip():
+                        _names.add(_t.strip().upper())
+                for _t in (_go if isinstance(_go, list) else []):
+                    if isinstance(_t, str) and _t.strip():
+                        _names.add(_t.strip().upper())
+            _em = watchlist_lane.emailed_open(_allocs, _held, _sold)
+            if isinstance(_em, list):
+                _names |= set(_em)
+            _own = set()
+            for _gk in ("new_picks", "add_positions"):
+                _gl_list = _grow.get(_gk)
+                for _it in (_gl_list if isinstance(_gl_list, list) else []):
+                    _t = _it.get("ticker") if isinstance(_it, dict) else None
+                    if isinstance(_t, str) and _t.strip():
+                        _own.add(_t.strip().upper())
+            _names = tuple(sorted(_names - {str(t).upper() for t in _held}
+                                  - {str(t).upper() for t in _sold} - _own))
+            # Home's tone read time: a new tone read re-decides every card (ISO string or None)
+            _tone_at = _get_or_offline(market_context, "tone_read_at")
+            _tone_at = (_tone_at.isoformat() if hasattr(_tone_at, "isoformat")
+                        else (_tone_at if isinstance(_tone_at, str) else None))
+            _key = (_today.isoformat(), _epoch, _now.hour * 12 + _now.minute // 5,
+                    _scan.get("last_run_at") if isinstance(_scan, dict) else None,
+                    _inner.get("at") if isinstance(_inner, dict) else None, _names, _tone_at)
+            _prev = _get_or_offline(st.session_state, "_wl_lane_inputs_cache")
+            if isinstance(_prev, dict) and _prev.get("key") == _key and isinstance(_prev.get("cards"), dict):
+                _cards = _prev["cards"]
+            elif _names:
+                _bundles = _parallel_load_all(list(_names), period="6mo")
+                _hdf = st.session_state.get("holdings_df")
+                _hrows = _hdf.to_dict("records") if isinstance(_hdf, pd.DataFrame) else None
+                _bf = unpriced_share.beta_fit(port_risk, _hrows, port_df)
+                # No live fallback here: Home's own read IS the live read; an unavailable tone holds every card
+                _tone = _entry_elig.resolve_tone_state(
+                    market_context, True, _get_or_offline(market_context, "tone_read_at"),
+                    None, False, now_et=_now)
+                _trend = _trend_state_now()
+                try:
+                    _rctx = _entry_elig.watchlist_run_ctx(
+                        _tone, macro_events, _today, _now, trades_read=_sold is not None,
+                        trend_state=_trend)
+                except Exception:
+                    # unreadable macro events -> "couldn't run" on every card, tone kept (as the page)
+                    _rctx = {"tone_state": _tone, "macro_map": None, "trend_state": _trend,
+                             "trades_read": _sold is not None}
+                _paused = bool(crosscheck_validator_degraded())
+                for _tk in _names:
+                    try:
+                        _b = _bundles.get(_tk) if isinstance(_bundles, dict) else None
+                        if _b is None:
+                            continue
+                        try:
+                            _news = curate_news_items({_tk: _b})
+                        except Exception:
+                            _news = None
+                        # every lane candidate is outside THIS run's Grow lists, so the Grow-list leg is
+                        # not read (a stale True would skip G-40, the R:R leg and the price check): only
+                        # a Grow-source emailed allocation returns True, anything else None
+                        _gl = entry_rr_hold.in_lane(_tk, None, _allocs, _today)
+                        _kw = dict(port_df=port_df, portfolio_beta=_bf["portfolio_beta"],
+                                   fit_state=_bf["fit_state"], run_ctx=_rctx, news_items=_news,
+                                   grow_lane=_gl, group_read=group_read, soft=None)
+                        # the page's two-pass price check: pass 0 builds with no price read; only a
+                        # not-held, non-lane name that reached ENTER_NOW / ENTRY_HELD pays one
+                        # cross-check call, and pass 1 rebuilds with it (a dispute holds the name)
+                        _card = watchlist_card.build_card(_tk, _b, price_check=None, **_kw)
+                        if (isinstance(_card, dict) and _card.get("action") in ("ENTER_NOW", "ENTRY_HELD")
+                                and _tk not in _held and _gl is not True):
+                            _card = watchlist_card.build_card(
+                                _tk, _b, price_check=price_dispute_hold.ticker_input(
+                                    _tk, None if _paused else _price_xcheck_one(_tk), paused=_paused),
+                                **_kw)
+                        _cards[_tk] = _card
+                    except Exception:
+                        continue          # no card: `decide` states "no Watchlist card could be built"
+        _pub = {"key": _key, "day": _today.isoformat(), "epoch": _epoch, "built_at": _now.isoformat(),
+                "record": _record, "scan_state": _scan, "cards": _cards}
+        # an input `decide` needs couldn't be read: publish None, so a trade / release republish reads
+        # the lane as unread (never a cache with no cards that reads as "checked")
+        st.session_state["_wl_lane_inputs_cache"] = None if _unread else _pub
+        _stamp_coord(["_wl_lane_inputs_cache"])
+        return {k: _pub[k] for k in ("day", "epoch", "built_at", "record", "scan_state", "cards")}
+    except Exception as _exc:
+        import logging
+        logging.warning("Watchlist lane inputs failed: %s", _exc)
+        st.session_state["_wl_lane_inputs_cache"] = None
+        try:
+            _stamp_coord(["_wl_lane_inputs_cache"])
+        except Exception:
+            pass
+        return _failed
+
+
+def _lane_inputs_from_cache():
+    """The lane inputs a republish reads after a logged trade or a "Not buying today" release
+    (C3b-4): the published `_wl_lane_inputs_cache` when it describes today, else no record and no
+    cards (the lane then reads unread; emailed sizes are still charged through the allocations).
+    After a trade the epoch moved: an unlocked card's group stamp was measured on the old book, so
+    its room reads unread (`watchlist_lane.strip_unlocked_rooms`); a locked card keeps its size.
+    Never raises."""
+    _none = {"record": None, "scan_state": None, "cards": {}}
+    try:
+        _c = _get_or_offline(st.session_state, "_wl_lane_inputs_cache")
+        if not isinstance(_c, dict) or _c.get("day") != _today_et().isoformat():
+            return _none
+        _cards = _c.get("cards")
+        if not isinstance(_cards, dict):
+            return _none
+        if _c.get("epoch") != _coord_epoch():
+            _cards = watchlist_lane.strip_unlocked_rooms(_cards, _budget_strict_allocations())
+        return {"record": _c.get("record"), "scan_state": _c.get("scan_state"), "cards": _cards}
+    except Exception:
+        return _none
+
+
+def _lane_size_fn(ncap):
+    """The F-255 sizer a lane card gets (`daily_briefing.lane_sizer`) over the gross book the budget
+    inputs carry and F-255's net capital: the same pair Grow Today's picks are sized from. An
+    unreadable gross book reads 0.0, which `lane_sizer` turns into no size. Render-only wiring."""
+    try:
+        _g = float(ncap["budget_inputs"]["gross_book"])
+        _g = _g if (_g == _g and _g not in (float("inf"), float("-inf"))) else 0.0
+    except Exception:
+        _g = 0.0
+    try:
+        _net = ncap["net"]
+    except Exception:
+        _net = None
+    return _lane_sizer(_g, _net)
+
+
+def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, lane_inputs=None):
     """Budget-adjust a RAW Daily Brief and publish `_new_position_budget_cache`
     (None whenever the budget couldn't be checked -- never {}). Returns the
     brief to render; the raw brief (the `_home_synth_cache` copy) is never
@@ -3564,10 +3793,30 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None):
     `ncap` is `_effective_net_capital`'s dict; only `ncap["budget_inputs"]`
     (the raw journal net + the Robinhood frame) reaches the budget.
     `port_df` (ClusterWeightUncapped C5b) is the holdings frame the caller priced: the
-    post-trade sector / group rooms are built from it (None = unreadable: every size is withheld)."""
+    post-trade sector / group rooms are built from it (None = unreadable: every size is withheld).
+    `lane_inputs` (BuyWindowSplit Part 2 C3b-4): the Watchlist lane's inputs (`_home_lane_inputs` on a
+    Home run, `_lane_inputs_from_cache` after a trade or a release). None = the lane isn't wired: the
+    brief is budgeted exactly as before. Otherwise ONE allocations read and ONE trades read feed the
+    lane decision, the budget and the C5c stamp, and the lane is merged into a NEW brief before
+    the post-pass; a failure in the lane leg merges an unread lane and never changes Grow Today's sizing."""
+    import logging
     _allocs = _budget_strict_allocations()
+    _trades = _budget_strict_trades()
+    _brief = raw_brief
+    if lane_inputs is not None:
+        try:
+            _held, _sold = _lane_held_sold(port_df, _trades)
+            _grow = raw_brief.get("grow_today") if isinstance(raw_brief, dict) else None
+            _lane = watchlist_lane.decide(
+                lane_inputs.get("record"), _today_et(), _now_et(), lane_inputs.get("scan_state"),
+                lane_inputs.get("cards"), _grow if isinstance(_grow, dict) else None,
+                _held, _sold, _allocs)
+            _brief = watchlist_lane.merge_brief(raw_brief, _lane, _lane_size_fn(ncap))
+        except Exception as _lane_exc:
+            logging.warning("Watchlist lane merge failed: %s", _lane_exc)
+            _brief = watchlist_lane.merge_brief(raw_brief, {"cards": None})
     _out = _budget_view.postpass(
-        raw_brief, ncap["budget_inputs"], _budget_strict_trades(), _allocs,
+        _brief, ncap["budget_inputs"], _trades, _allocs,
         _today_et(), _now_et(), price_map, port_df=port_df,
     )
     # C5c-3: stamp the budget with the allocations it counted, so a later page (🕸 tab, 🏆 Health)
@@ -3576,7 +3825,6 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None):
         _out["cache"]["alloc_tickers"] = cluster_watch.budget_alloc_stamp(_allocs)
     st.session_state["_new_position_budget_cache"] = _out["cache"]
     if _out.get("crashed"):
-        import logging
         logging.warning("Daily budget post-pass crashed: %s", _out["crashed"])
     return _out["brief"]
 
@@ -3651,6 +3899,7 @@ def _release_budget_allocation_ui(tk):
             _rl_brief, _rl_nc,
             _budget_price_map(st.session_state.get("_port_df_enriched")),
             st.session_state.get("_port_df_enriched"),
+            lane_inputs=_lane_inputs_from_cache(),   # C3b-4: same epoch, so the cards are reused
         )
     except Exception:
         st.session_state["_new_position_budget_cache"] = None
@@ -3786,6 +4035,8 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             )
             _publish_new_position_budget(
                 _rb_brief, _rb_nc, _budget_price_map(port_df), port_df,
+                # C3b-4: the epoch moved above, so an unlocked card's group room reads unread
+                lane_inputs=_lane_inputs_from_cache(),
             )
         except Exception:
             st.session_state["_new_position_budget_cache"] = None
@@ -10025,8 +10276,12 @@ if page == "🏠 Home":
         # not in the memo signature), so the cache can never serve a stale
         # budget. Same call as the MISS path below, so the two cannot drift.
         _daily_brief_raw = _daily_brief
+        # C3b-4: the Watchlist lane's inputs, built on this run (HIT path: the group read the
+        # displayed Brief was built with, `_gc_pub_read`) and merged outside the memo.
         _daily_brief = _publish_new_position_budget(
             _daily_brief_raw, _f255_nc, _budget_price_map(port_df), port_df,
+            lane_inputs=_home_lane_inputs(
+                _daily_brief_raw, port_df, _port_risk, _gc_pub_read, _market_context, _macro_events),
         )
         # A6 C2 (the C1a caller contract): a memo HIT republishes `_reduce_calls` and
         # `_brief_news_flags_cache` from the Brief this run serves, as the MISS path does, so the
@@ -10530,8 +10785,12 @@ if page == "🏠 Home":
         # stores. A None brief (build crashed) still
         # publishes the budget cache for the other surfaces.
         _daily_brief_raw = _daily_brief
+        # C3b-4: the Watchlist lane's inputs, built on this run (MISS path: this run's group read)
+        # and merged outside the memo.
         _daily_brief = _publish_new_position_budget(
             _daily_brief_raw, _f255_nc, _budget_price_map(port_df), port_df,
+            lane_inputs=_home_lane_inputs(
+                _daily_brief_raw, port_df, _port_risk, _gc_read, _market_context, _macro_events),
         )
 
         # Cache sectors Grow Today is already filling so the Watchlist (a separate page)
@@ -13411,26 +13670,35 @@ if page == "🏠 Home":
                 unsafe_allow_html=True,
             )
             _ov_reasons: list[str] = []
+            _ov_plain = 0       # rows still stating their own pacing reason
             for _o in _ov:
                 _o_tk = str(_o.get("ticker", "")).strip()
                 if not _o_tk:
                     continue
                 _o_c = _o.get("composite_score")
+                # C3b-5: a name the Watchlist lane sizes below reads "A buy in the Watchlist lane below",
+                # not "not today" (and its pacing reason is left out of the footer)
+                _o_lane = watchlist_lane.pacing_override(_o_tk, grow.get("watchlist_lane"))
                 _oc1, _oc2 = st.columns([5, 2])
                 _oc1.markdown(
                     f"**{_o_tk}**"
                     + (f" · composite {_o_c:.0f}" if isinstance(_o_c, (int, float)) else "")
-                    + (f" · {trend_hold.HELD_WATCHLIST_TAG if _held_note else _hold_reasons.WATCHLIST_TAG}"
-                       if _o_tk.upper() in _wl_set else "")
+                    + (f" · {_o_lane}" if _o_lane is not None else
+                       (f" · {trend_hold.HELD_WATCHLIST_TAG if _held_note else _hold_reasons.WATCHLIST_TAG}"
+                        if _o_tk.upper() in _wl_set else ""))
                 )
                 if _oc2.button(f"▶ Analyze {_o_tk}", key=f"_gt_ovf_{_o_tk}", width="content"):
                     st.session_state["_pending_page"]    = "📈 Analysis"
                     st.session_state["_analysis_ticker"] = _o_tk
                     st.rerun()
+                if _o_lane is not None:
+                    continue
+                _ov_plain += 1
                 _o_rt = _hold_reasons.reason_text(_o.get("reason"), {"sector": _o.get("sector")})
                 if _o_rt and _o_rt not in _ov_reasons:
                     _ov_reasons.append(_o_rt)
-            st.caption(" ".join(_ov_reasons + [_held_note or _hold_reasons.FOOTER]))
+            if _ov_plain:
+                st.caption(" ".join(_ov_reasons + [_held_note or _hold_reasons.FOOTER]))
 
     def _render_grow_flat_held(grow: dict, held_note=None):
         """Flat-day box: curated names held back because their verdict isn't
@@ -14297,11 +14565,23 @@ if page == "🏠 Home":
                     unsafe_allow_html=True,
                 )
 
-    def _render_grow_comp_unavail(comp_unavail):
+    def _render_grow_comp_unavail(comp_unavail, lane=None):
         """Composite-fetch failure banners (moved verbatim out of `_render_grow_today`, A7 C2f
         GrowHeldListResiduals leg (a)): `composite_unavailable` names are counted in the Brief's
         shown set, so the trend-hold path must draw them too. Names past the first 5 are in a
-        collapsed "…and N more" expander under each banner."""
+        collapsed "…and N more" expander under each banner. `lane` (C3b-5, the BUDGETED
+        `watchlist_lane`): a name the Watchlist lane sizes below leaves the banner list and gets one
+        caption instead, so Grow Today's "couldn't score" row never contradicts the lane's buy."""
+        _cu_lane_names = []
+        if isinstance(lane, dict):
+            _cu_kept = []
+            for _cu_p in comp_unavail:
+                _cu_tk = str(_cu_p.get("ticker", "")).strip() if isinstance(_cu_p, dict) else ""
+                if _cu_tk and watchlist_lane.pacing_override(_cu_tk, lane) is not None:
+                    _cu_lane_names.append(_cu_tk)
+                else:
+                    _cu_kept.append(_cu_p)
+            comp_unavail = _cu_kept
         # Composite-fetch failure banner — picks where load_all() couldn't
         # fetch composite data (yfinance transient errors, etc) are held
         # OUT of new_picks entirely (see daily_briefing.composite_unavailable).
@@ -14374,6 +14654,9 @@ if page == "🏠 Home":
                     st.session_state.pop("_grow_composites", None)
                     st.session_state.pop("_grow_composites_coverage", None)
                     st.rerun()
+        for _cu_tk in _cu_lane_names:
+            st.caption(f"{_cu_tk}: {watchlist_lane.PACING_OVERRIDE_TEXT} "
+                       "(🏠 Grow Today couldn't load its composite).")
 
     def _render_grow_scan_coverage(grow: dict, *, picks):
         """A7 C2e (MoversPartial C2 + ScanDropUnnamed, Grow leg): what the screen actually READ.
@@ -14443,6 +14726,12 @@ if page == "🏠 Home":
                 _rel_ok = _budget_room.releasable(
                     _bud_cache.get("holders"), _bud_cache.get("day"), _today_et(),
                     is_trading_day(_today_et()))
+                # C3b-5: with the Watchlist lane wired, its emailed names are released from the lane
+                # block (📋 From your Watchlist), not here
+                if "watchlist_lane" in grow:
+                    _rel_ok = [_rh0 for _rh0 in _rel_ok
+                               if not (isinstance(_rh0, dict) and str(_rh0.get("source") or "").strip()
+                                       == watchlist_lane.WATCHLIST_SOURCE)]
                 if _rel_ok:
                     with st.popover("Not buying these today?"):
                         st.caption("Frees today's budget for other names. "
@@ -14556,7 +14845,7 @@ if page == "🏠 Home":
             # other entry hold), so they don't vanish from the screen and from the leads below.
             # A7 C2f leg (a): `composite_unavailable` names are in `_grow_shown` too, so their
             # banners draw on this path (above the lists), not only on a buying day.
-            _render_grow_comp_unavail(comp_unavail)
+            _render_grow_comp_unavail(comp_unavail, lane=grow.get("watchlist_lane"))
             _render_grow_held_lists(
                 _disp, tone, bud_called=_bud_called, sector_unknown=sector_unknown,
                 macro_blocked=macro_blocked, comp_skipped=comp_skipped,
@@ -14668,7 +14957,7 @@ if page == "🏠 Home":
                         f"Every band is a real count — pure subtraction, nothing fabricated."
                     )
 
-        _render_grow_comp_unavail(comp_unavail)
+        _render_grow_comp_unavail(comp_unavail, lane=grow.get("watchlist_lane"))
 
         # Risk banner: shown when Act Today has active portfolio risk flags
         if risk_banner:
@@ -15591,6 +15880,73 @@ if page == "🏠 Home":
 
         _render_grow_pacing_disclosures(grow, tone)
 
+    def _render_watchlist_lane(grow: dict):
+        """📋 From your Watchlist (BuyWindowSplit Part 2 C3b-5): the Watchlist lane's own block under
+        Grow Today. Render-only: every call, size and line comes from `watchlist_lane_view.view` over
+        the BUDGETED `grow` (the lane merged in by `_publish_new_position_budget`); nothing is decided
+        here. Draws on every path (a held or bear Grow Today too): a held day says so in one line.
+        The lane's card text leaves out each card's `portfolio_caution` and `deterioration_warning`
+        (both awareness-only; 📋 Watchlist still shows them). A failure reads "no decision"."""
+        try:
+            _wlb = _get_or_offline(st.session_state, "_new_position_budget_cache")
+            _wlb_called = isinstance(_wlb, dict) and _wlb.get("state") == "called"
+            _wlb_rel = set()
+            if isinstance(_wlb, dict) and _wlb.get("state") == "ok":
+                _wlb_rel = {
+                    _h["ticker"] for _h in _budget_room.releasable(
+                        _wlb.get("holders"), _wlb.get("day"), _today_et(), is_trading_day(_today_et()))
+                    if str(_h.get("source") or "").strip() == watchlist_lane.WATCHLIST_SOURCE}
+            _wlb_held, _wlb_sold = _lane_held_sold(
+                st.session_state.get("_port_df_enriched"), _budget_strict_trades())
+            _wlb_v = watchlist_lane_view.view(
+                grow, allocs=_budget_strict_allocations(), held=_wlb_held, sold=_wlb_sold,
+                phase=session_phase.phase(_now_et())["phase"], called=_wlb_called,
+                mask=st.session_state.get("_privacy", True), releasable=_wlb_rel)
+            if _wlb_v is None:
+                # a non-empty Grow Today dict with no lane key: the lane merge didn't happen (the
+                # publish raised and the raw Brief was served), so say no decision is made. An empty or
+                # missing Grow Today states its own offline state.
+                if isinstance(grow, dict) and grow:
+                    st.caption(watchlist_lane_view.UNREAD_LINE)
+                return
+
+            def _wlb_esc(v):
+                return str(v).replace("$", "\\$")
+            with st.container(border=True):
+                st.markdown("📋 From your Watchlist")
+                if _wlb_rel:
+                    # above the lines, so a withdrawn line's "use Not buying these today? above" is true
+                    with st.popover("Not buying these today?"):
+                        st.caption("Frees today's budget for other names. "
+                                   "The name gets no size again today.")
+                        for _wlb_tk in sorted(_wlb_rel):
+                            if st.button(f"Not buying {_wlb_tk} today",
+                                         key=f"_wl_lane_release_{_wlb_tk}",
+                                         disabled=st.session_state.get("_readonly", False)):
+                                _release_budget_allocation_ui(_wlb_tk)
+                for _wlb_ln in _wlb_v["lines"]:
+                    st.caption(_wlb_esc(_wlb_ln))
+                for _wlb_c in _wlb_v["cards"]:
+                    _wlb_ct = _wlb_c["ticker"]
+                    _wlb_c1, _wlb_c2 = st.columns([5, 2])
+                    _wlb_c1.markdown(
+                        f"**{_wlb_esc(_wlb_ct).replace('*', '')}** · BUY"
+                        + (f" · {_wlb_esc(_wlb_c['tag'])}" if _wlb_c.get("tag") else ""))
+                    if _wlb_c2.button(f"▶ Analyze {_wlb_ct}", key=f"_wl_lane_an_{_wlb_ct}",
+                                      width="content"):
+                        st.session_state["_pending_page"]    = "📈 Analysis"
+                        st.session_state["_analysis_ticker"] = _wlb_ct
+                        st.rerun()
+                    if _wlb_c.get("size_text"):
+                        st.caption("📐 " + _wlb_esc(_wlb_c["size_text"]))
+                    elif _wlb_c.get("no_size_reason"):
+                        st.caption("📐 " + _wlb_esc(_wlb_c["no_size_reason"]))
+                    _wlb_notes = _wlb_c.get("notes")
+                    for _wlb_n in (_wlb_notes if isinstance(_wlb_notes, list) else []):
+                        st.caption(_wlb_esc(_wlb_n))
+        except Exception:
+            st.caption(watchlist_lane_view.UNREAD_LINE)
+
     # Hoist macro coverage key to module scope BEFORE the columns are created.
     # _render_grow_today assigns _macro_coverage_expired inside the function, so
     # that name is not visible here.  Read from _db_grow directly — it is already
@@ -15612,6 +15968,7 @@ if page == "🏠 Home":
 
     with _db_col_right:
         _render_grow_today(_db_grow, _db_tone, _grow_day)
+        _render_watchlist_lane(_db_grow)
 
     with _db_col_left:
         # ── Act vs Awareness split (calm advisor 2B) ────────────────────
@@ -31503,7 +31860,7 @@ elif page == "📈 Analysis":
                         # VerifyWithBrokerLines: states which Grow Today call stands for this
                         # name (relayed from the decision's `grow_lane`), never a hand-off.
                         f"<br><small style='color:#dc2626'>⚠️ "
-                        f"{_safe_html(unverified_read.fundamentals_gap_text(ticker, held=(_da_entry.get('held') is True or _da_entry.get('unpriced') is True), lane=_da_entry.get('grow_lane'), watchlist_emailed=_da_entry.get('watchlist_emailed'), book_known=(_da_entry.get('holdings_unknown') is not True and _da_entry.get('decide_crashed') is not True), refresh_clears=unverified_read.refresh_clears_gap(r)))}"
+                        f"{_safe_html(unverified_read.fundamentals_gap_text(ticker, held=(_da_entry.get('held') is True or _da_entry.get('unpriced') is True), lane=_da_entry.get('grow_lane'), watchlist_emailed=_da_entry.get('watchlist_emailed'), lane_member=_da_entry.get('watchlist_lane_member'), book_known=(_da_entry.get('holdings_unknown') is not True and _da_entry.get('decide_crashed') is not True), refresh_clears=unverified_read.refresh_clears_gap(r)))}"
                         "</small>"
                         "</div>", unsafe_allow_html=True,
                     )
@@ -51657,6 +52014,8 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 - **"Adds paused on a flat/down day"** (collapsed) — holdings that would qualify for an add-to-winner; adds resume on the next up day. When Grow Today is holding everything because the market move couldn't be read or the market hasn't opened, it reads **"Adds held …"** and says when it clears.
 
 **Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and both emails (the morning email and the intraday entry email) each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first — Grow Today, then the Watchlist, then Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. **Since 2026-12-05**, an emailed size you won't buy today can be given back: when Grow Today shows picks or adds, its budget lines carry a *"Not buying these today?"* button listing each emailed size you haven't logged, and a 📋 Watchlist Ready to Enter card sized from the email has a *"Not buying TK today"* button. The tap frees that room for other names; the name itself gets no size again that day (its card reads *"You marked this 'Not buying today' at 10:12 AM."*) and later emails that day leave it out. Trading days only. If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day: a Grow Today pick reads *"Sized in Grow Today today — see 🏠 Home"* on the Watchlist (or *"In Grow Today today. Not sized: …"* when Grow Today itself couldn't size it), and Analysis matches the Watchlist's size once you've opened the Watchlist today (and again after logging a trade) — until then it says it doesn't yet count the Watchlist's Ready-to-Enter names. Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). Both emails use the same tightened basis and carry no such line. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. Both emails carry the same note. **Leverage limit (since 2026-12-23).** New buys also stay under your 2.25× account-leverage limit (gross holdings ÷ the budget's net capital): every surface sizes from the smaller of what's left of the day budget and the room under the limit. A size the leverage room cuts reads "Sized from the room left under your 2.25× leverage limit — n of m shares"; at or above 2.25× nothing is sized and every buy card reads "Not buying today: account leverage is …, at or above your 2.25× limit". The status line ends "· leverage X× of your 2.25× limit, \\$R of room under it". The Trade Journal BUY preview shows leverage after the buy; it never blocks a trade. The leverage the limit uses can differ from 🔗 Risk Analysis's figure, which isn't corrected for trades logged since the last broker sync and doesn't switch to Robinhood's positions when those are lower. **Drawdown tier (since 2026-12-24).** When the account's last completed session closed 10% or more below its highest close of the last 21 sessions (adjusted for deposits and withdrawals; a record that doesn't match the trade journal, or whose cash wasn't read after that day's close, is left out; if that session's record can't be used yet, the one before it is used and the line names the date), the limit is 1.75× instead of 2.25× for the whole day, and the leverage lines add "Your limit today is 1.75×, not 2.25×: the account is N% below its 21-session high (date close) as of the (date) close. It returns to 2.25× after a close less than 10% below its 21-session high." If the check can't run (account history, the trade journal or deposits / withdrawals unreadable, fewer than 10 of the last 21 session records usable, or neither of the last two sessions' records usable), the 1.75× limit applies and the line says why.
+
+**📋 From your Watchlist on 🏠 Home (since 2026-12-26).** Under 🏠 Grow Today, a 📋 From your Watchlist block states the app's call on each Watchlist name that today's 9:45 scan found Ready, or that the morning email sized: a buy with its share count from today's budget, or the reason it has no size. A name emailed with a size keeps that size all day (📧 Emailed today); if it stops being a buy, the block says so and its room stays held until you tap Not buying it today. A name 🏠 Grow Today holds for a risk reason is not a Watchlist buy. Before the 9:45 scan, while 🏠 Grow Today holds new buys, or when today's Watchlist check couldn't be read, the block says so in one line and sizes nothing new.
 
 **Shared new-entry check (since 2026-10-16).** 📋 Watchlist, the morning email's 📋 Watchlist section and 📈 Analysis now apply the same entry checks Grow Today uses: no new entry on a bear day, ahead of a HIGH-impact macro release in the stock's sector, on negative news, or on stale data (Analysis also holds off with earnings within 7 days). A Watchlist name that would be READY TO ENTER but fails one shows as **⏸ HELD TODAY**, right under Enter Now, with the reason and what would clear it — but no share size and no Log BUY. On a bear day a Protect Mode banner explains it and says where the market read came from. The email never sends or budgets a held name, and its footer states the market tone it used. On Analysis, a held-back Buy keeps its verdict but shows *Not an entry today* and no size; Hold and Sell verdicts never show a share count. If a check couldn't run, the page says so. **Where the market read comes from (since 2026-11-27).** These pages reuse 🏠 Home's read of the S&P 500 only while it is under 30 minutes old and from the same session (a read taken before the 9:30 AM ET open stops counting at the open); otherwise they read the S&P 500 live and say so. If the macro-event calendar can't be read, the same three hold every new entry as **Held: macro calendar couldn't be read** (a banner on the Watchlist, no size on Analysis, a footer line in the email); a FRED outage alone does not count. If neither read works, 📋 Watchlist, 📈 Analysis and the 09:45 morning email's Watchlist section hold every new entry as **Held: market move couldn't be read** (they never treat a market that can't be read as a flat day), the Watchlist shows a banner naming the names that would otherwise be Ready, and Analysis offers no size; both re-check every time you open the page. 🏠 Grow Today and the 9:45 / 11:30 pick emails hold the same way (since 2026-11-27, see below). On a bull or flat day a line under the summary shows the tone and when it was read. A name whose sector the app can't map (since 2026-11-04) is held as **Held: sector unknown (macro check)** while a sector-specific release is near, and clears when the release is out or the ticker gets a sector on the app's curated map that the event doesn't affect; an ETF is held on any sector-specific release, the same rule Grow Today uses for ETF picks. Since 2026-11-26 a name is also held when the sector-concentration or portfolio-beta check couldn't run. If 🏠 Home hasn't built your holdings this session (or you've logged a trade since it did), the Watchlist builds them itself from your current holdings at the last loaded prices and says so in a blue line; if that build fails, every Enter Now on the page is held with one warning. If a holding couldn't be priced (on 🏠 Home's frame or this page's own), an amber line names it and every Enter Now in its sector is held, because the sector's weight reads low until it can be priced (if the app can't tell its sector, every sector is held); it re-checks each time the page loads. When your portfolio's beta couldn't be computed, only a name whose own beta is above the limit or couldn't be read is held.
 

@@ -209,8 +209,9 @@ def _ledger_composite(composites, ticker):
 #   9 = LeverageLimits C5 (2026-12-24): a broker cash row whose own SnapTrade refresh stamp is more than SNAPTRADE_HOLDINGS_REFRESH_STALE_HOURS before its save ages from the stamp, lowers a journal basis by the BUYs since it and raises the broker leverage gross by those Robinhood's positions are short of; a broker row with no stamp withholds every size.
 #  10 = LeverageLimits C4 (2026-12-24): drawdown tier.
 #  11 = ClusterWeightUncapped C5b (2026-12-24): sizes also fit the post-trade sector and group rooms (`cap_room`: SECTOR_CEILING / GROUP_CEILING), so a stored rec_shares can be smaller or None where v10 sized it.
+#  12 = BuyWindowSplit Part 2 C3b-4 (2026-12-26): an emailed Watchlist name is a budget candidate charged to its own card's buckets, so a Grow Today pick's room cut can change; cron rows stamped 12 carry no cron sizing change.
 # Bump this whenever the formula changes; do NOT reuse a number.
-SIZING_FORMULA_VERSION = 11
+SIZING_FORMULA_VERSION = 12
 
 
 def _position_size_for_render(

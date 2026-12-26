@@ -355,9 +355,10 @@ def test_w5_balance_unavailable_still_saves_nothing(monkeypatch, capsys):
 
 
 # =================================================================== W6 versions
-def test_w6_the_sizing_version_is_11_in_both_places():
-    assert db_.BUDGET_SIZING_VERSION == 11
-    assert daily_briefing.SIZING_FORMULA_VERSION == 11
+def test_w6_the_sizing_version_is_12_in_both_places():
+    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26); the history lines below stay pinned
+    assert db_.BUDGET_SIZING_VERSION == 12
+    assert daily_briefing.SIZING_FORMULA_VERSION == 12
     assert re.search(r"^#\s+9 = ", inspect.getsource(daily_briefing), re.M)
 
 

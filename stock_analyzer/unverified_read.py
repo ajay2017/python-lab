@@ -150,16 +150,17 @@ _REFRESH = (" 🔄 Refresh All Data in the sidebar re-reads them. This is a data
 
 
 def fundamentals_gap_text(ticker, *, held, lane, book_known, refresh_clears,
-                          watchlist_emailed=None) -> str:
+                          watchlist_emailed=None, lane_member=None) -> str:
     """The line under a withheld equity verdict on 📈 Analysis: which 🏠 Grow Today call stands.
 
     Precedence: a held name (`held is True`, an unpriced holding counts as held) first, then an
     unreadable book (`book_known` anything but True), then `lane` True (Grow Today's list today,
     or an unreleased emailed Grow pick), then `watchlist_emailed` True (the name was emailed as a
     📋 Watchlist buy with a size today and isn't in Grow Today's lane: the Watchlist's call
-    stands), then `lane` False (read for today, the name is on neither), else unknown.
-    `watchlist_emailed` is keyword-only and defaults to None, so a call without it reads as
-    before. `refresh_clears` True adds the Refresh sentence (see `refresh_clears_gap`). Never
+    stands), then `lane_member` True (C3b-4: 🏠 Home's 📋 Watchlist lane sizes the name today
+    without an email: that call stands), then `lane` False (read for today, the name is on
+    neither), else unknown. `watchlist_emailed` and `lane_member` are keyword-only and default to
+    None, so a call without them reads as before. `refresh_clears` True adds the Refresh sentence (see `refresh_clears_gap`). Never
     raises: a bad ticker reads "this name"."""
     try:
         t = _tick(ticker) or _NAME_FALLBACK
@@ -176,6 +177,9 @@ def fundamentals_gap_text(ticker, *, held, lane, book_known, refresh_clears,
             body = (f"No buy decision on {t} from this page until its fundamentals read again; "
                     f"the 📋 Watchlist's call on {t} (emailed with a size today) stands as shown "
                     "there.")
+        elif lane_member is True:
+            body = (f"No buy decision on {t} from this page until its fundamentals read again; "
+                    f"🏠 Home's 📋 Watchlist lane call on {t} stands as shown there.")
         elif lane is False:
             body = (f"No buy decision on {t} until its fundamentals read again: "
                     f"🏠 Grow Today has no buy call on {t} today.")

@@ -133,13 +133,14 @@ def test_the_same_at_room_book_is_not_held_in_the_normal_tier():
 
 
 # ============================ plan test 15: pins
-def test_both_sizing_versions_are_11():
-    assert dbud.BUDGET_SIZING_VERSION == 11 and SIZING_FORMULA_VERSION == 11
+def test_both_sizing_versions_are_12():
+    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26)
+    assert dbud.BUDGET_SIZING_VERSION == 12 and SIZING_FORMULA_VERSION == 12
 
 
 def test_the_golden_fixture_differs_only_by_the_version():
     text = (ROOT / "tests" / "fixtures" / "grow_today_golden.json").read_text(encoding="utf-8")
-    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"11"}   # 11 = ClusterWeightUncapped C5b
+    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"12"}   # 12 = BuyWindowSplit Part 2 C3b-4 (11 = ClusterWeightUncapped C5b)
 
 
 def test_the_drawdown_limit_is_below_the_normal_limit_and_never_raises_it(monkeypatch):

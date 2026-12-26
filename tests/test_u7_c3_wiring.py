@@ -147,7 +147,7 @@ def test_helper_sits_before_publish_and_outside_the_refresh_segment():
 # ---------------------------------------------------------------- budget callers
 def test_publish_and_plan_take_the_whole_helper_dict():
     pub = _top_def("_publish_new_position_budget")
-    assert [a.arg for a in pub.args.args] == ["raw_brief", "ncap", "price_map", "port_df"]
+    assert [a.arg for a in pub.args.args] == ["raw_brief", "ncap", "price_map", "port_df", "lane_inputs"]
     plan = _top_def("_budget_downstream_plan")
     assert [a.arg for a in plan.args.args][:2] == ["ncap", "asks"]
     for fn in (pub, plan):
@@ -287,10 +287,11 @@ def test_synth_sig_carries_both_stamps_and_the_schema_is_22():
     assert re.search(r"_SYNTH_SCHEMA_VER = 81\b", _APP)  # 58 -> 59 by StopBreachNextOpenInSession (57 -> 58 by R4 C8 (56 -> 57 by R4 C7 (55 -> 56 by R4 C3 (54 -> 55 by (1b) SellInputsNotice C3 (53 -> 54 by sell-check 3C C8 (52 -> 53 by sell-check 3C C5 (51 -> 52 by sell-check 3C C4b (50 -> 51 by sell-check 3C C2b, 49 -> 50 by round (b) C3, 48 -> 49 by C1, 47 -> 48 by entry-holds Batch A1))
 
 
-def test_sizing_versions_are_11():
-    # 10 -> 11 with ClusterWeightUncapped C5b (the post-trade sector / group rooms)
-    assert daily_budget.BUDGET_SIZING_VERSION == 11
-    assert daily_briefing.SIZING_FORMULA_VERSION == 11
+def test_sizing_versions_are_12():
+    # 10 -> 11 with ClusterWeightUncapped C5b (the post-trade sector / group rooms);
+    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26, the Watchlist lane is a budget candidate)
+    assert daily_budget.BUDGET_SIZING_VERSION == 12
+    assert daily_briefing.SIZING_FORMULA_VERSION == 12
 
 
 # ---------------------------------------------------------------- account page

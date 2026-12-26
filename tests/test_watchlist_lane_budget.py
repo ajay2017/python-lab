@@ -455,7 +455,9 @@ def test_an_emailed_lane_name_still_meets_g40_because_a_watchlist_row_is_not_gro
 
 
 def test_in_lane_source_reads_grow_tickers_and_never_lane_tickers():
-    src = (ROOT / "stock_analyzer" / "entry_rr_hold.py").read_text(encoding="utf-8")
+    # the `in_lane` function only (C3b-4 added `lane_member`, whose job is to read `lane_tickers`)
+    import inspect
+    src = inspect.getsource(entry_rr_hold.in_lane)
     assert '"grow_tickers"' in src and "lane_tickers" not in src
 
 

@@ -423,7 +423,7 @@ def test_pin_every_production_watchlist_run_ctx_caller_passes_trend_state():
         for c in _calls(shared_tree(ROOT / path), "watchlist_run_ctx"):
             n += 1
             assert "trend_state" in _kw(c), path
-    assert n == 3                       # analysis, watchlist, headless
+    assert n == 4                       # analysis, watchlist, headless, Home's Watchlist lane (C3b-4)
 
 
 def test_pin_every_production_entry_check_caller_without_an_explicit_list_passes_trend_state():

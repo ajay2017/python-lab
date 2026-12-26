@@ -175,6 +175,7 @@ STATE_HELD = "held"
 STATE_OK = "ok"
 
 WATCHLIST_SOURCE = "scan:watchlist"   # `daily_budget` allocation source of an emailed Watchlist name
+RUN_ROW = 13                          # the `alert_state` row of the scan's Watchlist run record (`cron_runner._WATCHLIST_RUN_ROW`)
 SCAN_LANE = "scan"                    # the `cron_heartbeat` lane whose row is `scan_state`
 
 # Candidate tiers (Q-C, no late-Ready tier): locked -> Grow Today's own picks and adds -> Still Ready.
@@ -825,3 +826,38 @@ def pacing_override(ticker, lane) -> "str | None":
         sh = _num(sz.get("shares")) if isinstance(sz, dict) else None
         return PACING_OVERRIDE_TEXT if sh is not None and sh > 0 else None
     return None
+
+
+def strip_unlocked_rooms(cards, allocs) -> dict:
+    """A NEW {TICKER: card copy} from `cards` (a dict keyed by ticker, or a list of card dicts;
+    anything else is {}), with each card that holds NO unreleased allocation (any source) in
+    `allocs` stripped of its "group_room" key. Never mutates a card; never raises (-> {}).
+
+    Why: the trade path re-decides the pre-trade cards after the coordination epoch moved. An
+    unlocked card's group stamp was measured on the OLD book, so it is dropped: `cap_room.meta_of`
+    reads a missing stamp as UNKNOWN, the card gets no size and the reason is stated. A locked card
+    (an unreleased allocation of any source) keeps every key, so its reserved size stands.
+    `allocs` not a dict (unread) strips every card (fail closed: the room is unread, no size)."""
+    try:
+        if isinstance(cards, dict):
+            pairs = list(cards.items())
+        elif isinstance(cards, list):
+            pairs = [(c.get("ticker"), c) for c in cards if isinstance(c, dict)]
+        else:
+            return {}
+        locked = None
+        if isinstance(allocs, dict):
+            locked = {_norm_tk(k) for k, a in allocs.items()
+                      if _norm_tk(k) and isinstance(a, dict) and not a.get("released_at")}
+        out: dict = {}
+        for k, c in pairs:
+            tk = _norm_tk(k)
+            if not tk or not isinstance(c, dict):
+                continue
+            card = dict(c)
+            if locked is None or tk not in locked:
+                card.pop("group_room", None)
+            out[tk] = card
+        return out
+    except Exception:
+        return {}

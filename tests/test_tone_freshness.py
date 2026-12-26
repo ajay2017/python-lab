@@ -522,7 +522,7 @@ def _calls(tree, name):
 def test_pin_every_app_resolve_tone_state_call_passes_now_et():
     tree = shared_tree(ROOT / "app.py")
     calls = _calls(tree, "resolve_tone_state")
-    assert len(calls) == 5          # Home redeploy + Watchlist x2 + Analysis x2
+    assert len(calls) == 6          # Home redeploy + Watchlist x2 + Analysis x2 + Home's Watchlist lane (C3b-4)
     none_sites = []
     for c in calls:
         kw = {k.arg: k.value for k in c.keywords}

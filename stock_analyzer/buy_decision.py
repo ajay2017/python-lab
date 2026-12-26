@@ -209,7 +209,10 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
         # line says whether Grow Today's buy call stands (True / False / None = unread).
         out.update(basis=basis, label=label, held=held, unpriced=unpriced, sctx=sctx,
                    grow_lane=_lane,
-                   watchlist_emailed=entry_rr_hold.watchlist_emailed(tk, book.get("allocs")))
+                   watchlist_emailed=entry_rr_hold.watchlist_emailed(tk, book.get("allocs")),
+                   # C3b-4: True when 🏠 Home's 📋 Watchlist lane sizes the name today
+                   # (False / None = it doesn't / the lane isn't read).
+                   watchlist_lane_member=entry_rr_hold.lane_member(tk, _lane_budget))
         return out
     except Exception:
         # C1a review N3: a swallowed crash must leave a traceback in the logs.
@@ -223,7 +226,7 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
                 "entry_checked": True, "crashed": True, "decide_crashed": True,
                 "basis": basis, "label": label, "held": held, "unpriced": unpriced,
                 "sctx": sctx if isinstance(sctx, dict) else None, "grow_lane": None,
-                "watchlist_emailed": None}
+                "watchlist_emailed": None, "watchlist_lane_member": None}
 
 
 # ── Option B C1b: the 🏠 Research a Stock box states the app's own decision ──────

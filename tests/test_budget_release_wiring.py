@@ -269,12 +269,14 @@ def _release_buttons():
     return btns
 
 
-def test_two_release_buttons_exist_and_are_disabled_under_readonly():
+def test_three_release_buttons_exist_and_are_disabled_under_readonly():
+    # Grow Today's popover, the Watchlist card, and (C3b-5) 🏠 Home's 📋 From your Watchlist block
     btns = _release_buttons()
     keys = sorted(ast.unparse([kw for kw in b.keywords if kw.arg == "key"][0].value)
                   for b in btns)
-    assert len(btns) == 2, keys
-    assert any("_bud_release_" in k for k in keys) and any("_wl_release_" in k for k in keys)
+    assert len(btns) == 3, keys
+    assert (any("_bud_release_" in k for k in keys) and any("_wl_release_" in k for k in keys)
+            and any("_wl_lane_release_" in k for k in keys))
     for b in btns:
         dis = [kw for kw in b.keywords if kw.arg == "disabled"]
         assert dis, ast.unparse(b)

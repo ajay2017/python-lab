@@ -615,7 +615,8 @@ class TestNetCapitalCap:
         # 8 -> 9 with LeverageLimits C5 (a frozen broker cash copy ages from its own stamp; no stamp withholds).
         # 9 -> 10 with LeverageLimits C4 (the drawdown tier);
         # 10 -> 11 with ClusterWeightUncapped C5b (every size also fits the post-trade sector / group rooms).
-        assert SIZING_FORMULA_VERSION == 11
+        # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (an emailed Watchlist name is a budget candidate).
+        assert SIZING_FORMULA_VERSION == 12
 
     def test_net_capital_none_is_byte_identical_to_pre_f255_output(self):
         """_position_size_for_render(..., net_capital=None) (the default, and

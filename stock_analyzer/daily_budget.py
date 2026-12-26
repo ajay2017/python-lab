@@ -81,7 +81,9 @@ from stock_analyzer.sold_today import _et_trade_dates
 # Version 11 (ClusterWeightUncapped C5b, 2026-12-24): every size also fits under the post-trade sector and
 # group rooms (`cap_room`: SECTOR_CEILING / GROUP_CEILING), so a stored rec_shares can be smaller or None where
 # v10 sized it; the allocation row carries the sector / group stamps and this version.
-BUDGET_SIZING_VERSION = 11
+# Version 12 (BuyWindowSplit Part 2 C3b-4, 2026-12-26): an emailed Watchlist name is a budget candidate charged to its own
+# card's buckets, so a Grow Today pick's room cut can change; cron rows stamped 12 carry no cron sizing change.
+BUDGET_SIZING_VERSION = 12
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"

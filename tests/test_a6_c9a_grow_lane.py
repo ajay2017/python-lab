@@ -198,6 +198,8 @@ def _calls(src, name):
 def test_app_feeds_both_lane_reads_through_lane_budget():
     src = _APP.read_text(encoding="utf-8")
     calls = _calls(src, "entry_rr_hold.lane_budget(")
+    # the redeploy buy check and the Watchlist page only: Home's Watchlist lane builder (C3b-4) never
+    # reads the Grow list (every lane candidate is outside this run's Grow lists), so it has no call
     assert len(calls) == 2
     for _, c in calls:
         assert "_coord_epoch()" in c and "_new_position_budget_cache" in c
@@ -208,7 +210,10 @@ def test_app_feeds_both_lane_reads_through_lane_budget():
     assert "_wl_lane_budget = entry_rr_hold.lane_budget(" in src
     wl = [c for i, c in calls if not (rbc < i < rbc_end)][0]
     assert "_wl_syn" in wl
-    assert src.count("entry_rr_hold.in_lane(") == 2
+    lane = src.index("def _home_lane_inputs(")
+    lane_end = src.index("\ndef ", lane + 1)
+    assert not any(lane < i < lane_end for i, _ in calls)
+    assert src.count("entry_rr_hold.in_lane(") == 3     # + the lane builder's per-name read (no budget)
 
 
 def test_buy_decision_reads_the_lane_through_lane_budget():

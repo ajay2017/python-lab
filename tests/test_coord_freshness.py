@@ -523,6 +523,9 @@ class TestSurfaceMapCoversTheWidenedRegistry:
             # checks the plan's own day / epoch and withholds or caveats a stale plan, so a
             # 📈 Analysis caption about it was false. Self-checked, not forgotten.
             "_wl_budget_plan_cache",
+            # BuyWindowSplit Part 2 C3b-4: Home's own lane inputs, read only by the Home budget
+            # republish (`_lane_inputs_from_cache`), which checks the cache's own day and epoch.
+            "_wl_lane_inputs_cache",
         }
 
 

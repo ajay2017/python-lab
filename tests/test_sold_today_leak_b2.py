@@ -99,9 +99,9 @@ def test_analysis_reads_the_strict_journal_and_passes_trades_read():
 # ── both watchlist_run_ctx calls + both fallback dicts carry trades_read ───────
 def test_both_run_ctx_calls_pass_trades_read():
     calls = _calls("watchlist_run_ctx")
-    assert len(calls) == 2
+    assert len(calls) == 3          # Analysis, the Watchlist page, and (C3b-4) Home's Watchlist lane
     got = sorted(source_segment(APP, _kw(c, "trades_read")) for c in calls)
-    assert got == ["_an_sold is not None", "_wl_trades_read"]
+    assert got == ["_an_sold is not None", "_sold is not None", "_wl_trades_read"]
 
 
 def test_both_run_ctx_fallback_dicts_carry_trades_read():
