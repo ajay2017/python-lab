@@ -301,7 +301,7 @@ def test_the_equivalence_fixtures_cover_a_sized_buy_and_a_held_add():
 # ───────────────────────────── row_call ─────────────────────────────────────────────────
 def test_row_call_reads_badge_title_and_tone():
     v = {"badge": "Buy today", "tone": "green", "title": "Buy today — 5 shares", "body": "b"}
-    assert bcr.row_call(v) == {"call": "Buy today", "why": "Buy today — 5 shares. b",
+    assert bcr.row_call(v) == {"call": "Buy today", "why": "Buy today — 5 shares. B",
                                "tone": "green", "cell": "🟢 Buy today"}
 
 
@@ -420,11 +420,14 @@ def test_row_call_buy_today_appends_the_body_and_a_caption():
 
 
 def test_row_call_other_calls_keep_the_title_only_but_still_take_a_caption():
-    out = bcr.row_call(_v(badge="No add today", tone="amber", title="No add today — x",
+    out = bcr.row_call(_v(badge="Not an entry today", tone="amber", title="Not an entry today — x",
                           body="ignored body", caption="⚪ Cap"))
-    assert out["why"] == "No add today — x ⚪ Cap"
-    assert out["cell"] == "🟠 No add today"
+    assert out["why"] == "Not an entry today — x ⚪ Cap"
+    assert out["cell"] == "🟠 Not an entry today"
     assert bcr.row_call(_v(badge="Not a buy", tone="grey", title="t", body="b"))["why"] == "t"
+    # a held add call appends its body (C3c-4); see tests/test_scanner_relay_c3c.py
+    assert bcr.row_call(_v(badge="No add today", tone="amber", title="No add today — x",
+                           body="the reason"))["why"] == "No add today — x. The reason"
 
 
 @pytest.mark.parametrize("body,caption", [("", None), (None, ""), ("   ", "  "), (5, 7)])

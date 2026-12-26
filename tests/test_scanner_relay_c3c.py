@@ -703,3 +703,339 @@ def test_the_user_guide_scanner_sentences():
     # one name for the page that states the call
     line = next(l for l in g.splitlines() if "Today's call is the same call" in l)
     assert "🏠 Research a Stock" in line and "🔍 Research a Stock" not in line
+
+
+# ═══════════ C3c-4: `call_decided`, the one test before anything is shown beside a call ═══════
+def _rv(decision, **over):
+    """The real `buy_decision.research_view` with the plain arguments a row needs."""
+    kw = dict(ticker=TICKER, act_note={}, sells_checked=True, reduce_call=False,
+              tone_state=None, home_state=None, trend_state=None, built_at=None,
+              budget=None, stop_breached=False, size=None, today=TODAY)
+    kw.update(over)
+    return bd.research_view(decision, **kw)
+
+
+# Every badge `research_view` can return, each in exactly one list: a new badge that is in
+# neither fails `test_every_research_view_badge_is_classified`, so it can't silently default.
+_DECIDED_BADGES = frozenset({
+    "Act Today sells", "No add today", "Not an add today", "Add today", "Add paused",
+    "Not a buy", "Buy today", "Not an entry today", "Not a buy today",
+})
+_NOT_DECIDED_BADGES = frozenset({"No decision", "No add decision"})
+
+
+def _view_badges():
+    """Every first argument of `_view(` in buy_decision.py and buy_size.py (the views
+    `research_view` returns via `return gate`), resolved to its string values."""
+    out = set()
+    for fname in ("buy_decision.py", "buy_size.py"):
+        out |= _view_badges_in(ROOT / "stock_analyzer" / fname)
+    return out
+
+
+def _view_badges_in(path):
+    tree = shared_tree(path)
+    add_badges = {}
+    mod_env = {}                    # module-level `NAME = "string"` constants (e.g. `_BADGE_NO`)
+    for n in tree.body:
+        if (isinstance(n, ast.Assign) and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Name)):
+            if n.targets[0].id == "_ADD_BADGES":
+                add_badges = ast.literal_eval(n.value)
+            elif isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+                mod_env[n.targets[0].id] = {n.value.value}
+
+    def consts(node, env):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, ast.IfExp):
+            return consts(node.body, env) | consts(node.orelse, env)
+        if isinstance(node, ast.Name) and node.id in env:
+            return env[node.id]
+        if (isinstance(node, ast.Call) and ast.unparse(node.func) == "_ADD_BADGES.get"
+                and len(node.args) == 2 and add_badges):
+            return set(add_badges.values()) | consts(node.args[1], env)
+        raise AssertionError(f"unrecognised badge expression in {path.name}: "
+                             f"{ast.unparse(node)}")
+
+    out = set()
+    for fn in [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)]:
+        env = dict(mod_env)
+        for st in ast.walk(fn):       # names assigned a badge string in this function
+            if (isinstance(st, ast.Assign) and len(st.targets) == 1
+                    and isinstance(st.targets[0], ast.Name)
+                    and st.targets[0].id in ("badge", "unsure")):
+                env[st.targets[0].id] = consts(st.value, env)
+        for c in ast.walk(fn):
+            if (isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                    and c.func.id == "_view" and fn.name != "_view"):
+                out |= consts(c.args[0], env)
+    return out
+
+
+def test_the_badge_collector_is_not_vacuous():
+    found = _view_badges()
+    assert {"Buy today", "No decision", "No add decision", "Add paused"} <= found
+    # buy_size.py's views (reached by `return gate`) are scanned too, `_BADGE_NO` resolved
+    sz = _view_badges_in(ROOT / "stock_analyzer" / "buy_size.py")
+    assert {"Not a buy today", "No decision"} <= sz
+
+
+def test_every_research_view_badge_is_classified_exactly_once():
+    assert _DECIDED_BADGES.isdisjoint(_NOT_DECIDED_BADGES)
+    found = _view_badges()
+    assert found == _DECIDED_BADGES | _NOT_DECIDED_BADGES, (
+        f"unclassified: {sorted(found - _DECIDED_BADGES - _NOT_DECIDED_BADGES)}; "
+        f"gone: {sorted((_DECIDED_BADGES | _NOT_DECIDED_BADGES) - found)}")
+
+
+def test_the_no_decision_set_is_exactly_the_not_decided_badges():
+    assert bcr.NO_DECISION_CALLS == _NOT_DECIDED_BADGES
+    assert bcr.NOT_ANALYSED_CALL in bcr.NO_DECISION_CALLS
+
+
+@pytest.mark.parametrize("badge", sorted(_NOT_DECIDED_BADGES))
+def test_call_decided_is_false_for_each_not_decided_badge(badge):
+    view = {"badge": badge, "tone": "grey", "title": f"{badge} — x", "body": "",
+            "source": None, "caption": None}
+    assert bcr.call_decided(bcr.row_call(view)) is False
+
+
+@pytest.mark.parametrize("badge", sorted(_DECIDED_BADGES))
+@pytest.mark.parametrize("tone", ["green", "amber", "grey", "red"])
+def test_call_decided_is_true_for_each_decided_badge_whatever_its_tone(badge, tone):
+    view = {"badge": badge, "tone": tone, "title": f"{badge} — x", "body": "",
+            "source": None, "caption": None}
+    assert bcr.call_decided(bcr.row_call(view)) is True
+
+
+@pytest.mark.parametrize("row", [
+    None, {}, "x", 5, [], {"call": None}, {"call": ""}, {"call": 7}, {"call": ["Buy today"]},
+    {"call": "No decision"}, {"call": "No add decision"},
+])
+def test_call_decided_is_false_for_a_missing_or_malformed_row(row):
+    assert bcr.call_decided(row) is False
+
+
+def test_call_decided_never_raises_on_a_hostile_dict():
+    class Boom(dict):
+        def get(self, *a, **k):
+            raise RuntimeError("boom")
+    assert bcr.call_decided(Boom(call="Buy today")) is False
+
+
+def test_call_decided_is_false_for_the_not_analysed_crash_and_age_rows():
+    assert bcr.call_decided(bcr.row_call(None)) is False
+    assert bcr.call_decided(bcr.crash_row()) is False
+    assert bcr.row_call(None)["call"] == bcr.NOT_ANALYSED_CALL
+    assert bcr.call_decided(bcr.age_row(TICKER, {"fetched_at": NOW.replace(hour=8)}, NOW)) is False
+    assert bcr.call_decided(bcr.age_row(TICKER, {}, NOW)) is False
+
+
+@pytest.mark.parametrize("over", [
+    {"holdings_unknown": True}, {"unpriced": True}, {"decide_crashed": True},
+    {"holdings_unknown": True, "unpriced": True},
+])
+@pytest.mark.parametrize("held", [False, True])
+def test_a_decision_dict_that_renders_no_decision_is_not_a_decided_call(over, held):
+    # a decision dict exists, yet the row says "No decision": `decision is not None` was wrong
+    d = _not_held_decision()
+    d.update(over, held=held)
+    row = bcr.row_call(_rv(d))
+    assert row["call"] == "No decision"
+    assert bcr.call_decided(row) is False
+
+
+def test_a_withheld_verdict_is_not_decided_for_a_held_or_not_held_name():
+    assert bcr.call_decided(bcr.row_call(_rv({"basis": "withheld", "held": False}))) is False
+    row = bcr.row_call(_rv({"basis": "withheld", "held": True}))
+    assert row["call"] == "No add decision" and bcr.call_decided(row) is False
+
+
+def test_a_budget_that_could_not_be_checked_is_not_decided_for_a_held_add():
+    # a held add with an unreadable budget reads "No add decision"
+    out = bcr.compose(TICKER, _bundle(), book=_held_book(group_read=CLEAR_READ), run=_run(),
+                      price_check=_pc_states()["AGREE"], size_for=lambda d: SIZE_OK,
+                      view_inputs_for=_vi_for, budget=None, today=TODAY, now_et=NOW, epoch=EPOCH)
+    row = bcr.row_call(out["view"])
+    assert row["call"] == "No add decision" and bcr.call_decided(row) is False
+
+
+def test_call_decided_is_true_for_the_real_decided_scanner_rows():
+    row, _ = _compose_row_unchecked()
+    assert row["call"] == "Buy today" and bcr.call_decided(row) is True
+    row, _ = _row(_bundle(), _book(group_read=CLEAR_READ), _run(trend=HOLD_S))
+    assert row["call"] == "Not an entry today" and bcr.call_decided(row) is True
+    row, _ = _row(_bundle("Hold"), _book(group_read=CLEAR_READ))
+    assert row["call"] == "Not a buy" and bcr.call_decided(row) is True
+    row, _ = _row(_bundle(), _held_book(group_read=CLEAR_READ), budget=_BUDGET_TODAY)
+    assert row["call"] == "Add today" and bcr.call_decided(row) is True
+
+
+# ═══════════ C3c-4 follow-up: a held add row keeps Grow Today's reason (the body) ═════════════
+def test_body_calls_is_buy_today_and_the_add_badges():
+    assert bcr.BODY_CALLS == {"Buy today"} | set(bd._ADD_BADGES.values())
+    assert set(bd._ADD_BADGES.values()) == {"Add today", "Add paused", "No add today"}
+    # every member is a badge `research_view` really returns, and every one is a decided call
+    assert bcr.BODY_CALLS <= _view_badges()
+    assert bcr.BODY_CALLS <= _DECIDED_BADGES
+    assert bcr.BODY_CALLS.isdisjoint(bcr.NO_DECISION_CALLS)
+    # the badges that keep the title only
+    for badge in ("Not a buy", "Not an entry today", "Not an add today", "Act Today sells",
+                  "Not a buy today", "No decision", "No add decision"):
+        assert badge not in bcr.BODY_CALLS, badge
+
+
+def _held_view(state, reason="Grow Today's reason R", **over):
+    d = _not_held_decision()
+    d.update(held=True, held_add={"state": state, "reason": reason, "item": {"score": 71}})
+    return _rv(d, budget=_BUDGET_TODAY, **over)
+
+
+@pytest.mark.parametrize("state,badge,title", [
+    ("not_called", "No add today", "➕ No add call today"),
+    ("paused", "Add paused", "➕ Add — paused in Grow Today today"),
+])
+def test_a_held_add_row_carries_grow_todays_reason_in_why(state, badge, title):
+    view = _held_view(state)
+    assert view["badge"] == badge and view["title"] == title
+    row = bcr.row_call(view)
+    assert row["call"] == badge
+    assert row["why"] == f"{title}. Grow Today's reason R"
+    assert bcr.call_decided(row) is True
+
+
+def test_a_held_add_row_with_a_called_add_points_at_the_grow_card_on_home():
+    view = _held_view("add")
+    assert view["badge"] == "Add today" and view["body"] == bd._ADD_SIZE_TEXT
+    row = bcr.row_call(view)
+    # a table row sits above no Grow Today card: "card below" reads "card on Home"
+    assert row["why"] == f"{view['title']}. {bd._HOLD_ADD_SIZE_TEXT}" and row["cell"] == "🟢 Add today"
+    assert "below" not in row["why"]
+    assert bcr.call_decided(row) is True
+
+
+def test_a_held_add_row_keeps_the_caption_after_the_body():
+    view = _held_view("not_called", sells_checked=False)
+    assert view["caption"]
+    assert bcr.row_call(view)["why"] == (
+        f"{view['title']}. Grow Today's reason R {view['caption']}")
+
+
+def test_a_held_add_with_no_reason_is_the_title_only():
+    view = _held_view("not_called", reason="")
+    assert view["body"] == ""
+    assert bcr.row_call(view)["why"] == "➕ No add call today"
+
+
+def test_not_an_add_today_is_title_only_like_not_an_entry_today_and_stays_decided():
+    d = _not_held_decision()
+    d.update(held=True, trend_held=True, entry_checked=True, offer_size=False,
+             hold={"check": "trend", "reason": "R", "clears_when": "X"}, holds=[])
+    view = _rv(d)
+    assert view["badge"] == "Not an add today" and view["body"]
+    row = bcr.row_call(view)
+    assert row["why"] == view["title"]      # the binding reason is in the title
+    assert bcr.call_decided(row) is True
+
+
+def test_not_a_buy_and_not_an_entry_today_rows_are_unchanged_title_only():
+    nb = _rv(_not_held_decision(_bundle("Hold")))
+    assert nb["badge"] == "Not a buy" and nb["body"] == ""
+    assert bcr.row_call(nb)["why"] == nb["title"]
+    d = _not_held_decision()
+    d.update(offer_size=False, entry_checked=True,
+             hold={"check": "trend", "reason": "R", "clears_when": "X"}, holds=[])
+    ne = _rv(d)
+    assert ne["badge"] == "Not an entry today" and ne["body"]
+    assert bcr.row_call(ne)["why"] == ne["title"]
+    # a caption still follows the title alone
+    assert bcr.row_call({**ne, "caption": "Cap"})["why"] == f"{ne['title']} Cap"
+
+
+@pytest.mark.parametrize("badge", ["Act Today sells", "No decision", "No add decision",
+                                   "Not a buy today"])
+def test_the_other_badges_never_append_a_body(badge):
+    view = {"badge": badge, "tone": "grey", "title": "T", "body": "B", "caption": None}
+    assert bcr.row_call(view)["why"] == "T"
+
+
+def test_a_title_ending_in_a_full_stop_or_colon_joins_the_body_with_one_space():
+    for end in (".", ":"):
+        view = {"badge": "Add paused", "tone": "amber", "title": f"Title{end}", "body": "Body",
+                "caption": None}
+        assert bcr.row_call(view)["why"] == f"Title{end} Body"
+    view = {"badge": "Add paused", "tone": "amber", "title": "Title", "body": "Body"}
+    assert bcr.row_call(view)["why"] == "Title. Body"
+    assert ".." not in bcr.row_call({**view, "title": "Title."})["why"]
+
+
+def test_an_unhashable_badge_does_not_crash_the_body_test():
+    view = {"badge": ["x"], "tone": "grey", "title": "T", "body": "B"}
+    assert bcr.row_call(view)["why"] == "T"
+
+
+# ═══════════ C3c-4 review fixes: the unavailable add call, a capitalised body ═════════════════
+def _unknown_view(reason):
+    d = _not_held_decision()
+    d.update(held=True, held_add={"state": "unknown", "reason": reason, "item": None})
+    return _rv(d, budget=_BUDGET_TODAY)
+
+
+def test_the_add_unavailable_title_is_read_from_sizing_path_not_typed():
+    from stock_analyzer import sizing_path as sp
+    assert bcr.ADD_UNAVAILABLE_TITLE == sp.add_call_box(None)["title"]
+    assert bcr.ADD_UNAVAILABLE_TITLE and "No add decision" not in bcr.BODY_CALLS
+
+
+@pytest.mark.parametrize("reason", [
+    "Grow Today's add call is from 09:40 ET, more than 30 minutes old — use 🔄 Refresh "
+    "Signals on 🏠 Home to rebuild it.",
+    "No decision on AAA: its sale couldn't be read after your last trade; open 🏠 Home.",
+    "Grow Today's add call for today isn't available — open 🏠 Home to build it.",
+])
+def test_an_unavailable_add_call_row_states_its_reason_and_is_not_decided(reason):
+    view = _unknown_view(reason)
+    assert view["badge"] == "No add decision" and view["title"] == bcr.ADD_UNAVAILABLE_TITLE
+    assert view["body"] == reason
+    row = bcr.row_call(view)
+    assert row["call"] == "No add decision"
+    assert row["why"] == f"{view['title']}. {reason}"
+    assert bcr.call_decided(row) is False
+
+
+def test_an_unavailable_add_call_with_no_reason_reads_the_unknown_reason():
+    view = _unknown_view("")
+    assert view["body"]                      # add_call_box falls back to its own reason
+    assert bcr.row_call(view)["why"] == f"{view['title']}. {view['body']}"
+
+
+def test_a_withheld_held_view_stays_title_only_whatever_its_body():
+    view = _rv({"basis": "withheld", "held": True})
+    assert view["badge"] == "No add decision" and view["body"]
+    assert view["title"] != bcr.ADD_UNAVAILABLE_TITLE
+    row = bcr.row_call(view)
+    assert row["why"] == view["title"] and "Signal line" not in row["why"]
+    assert bcr.call_decided(row) is False
+
+
+def test_a_budget_unread_held_add_view_stays_title_only():
+    out = bcr.compose(TICKER, _bundle(), book=_held_book(group_read=CLEAR_READ), run=_run(),
+                      price_check=_pc_states()["AGREE"], size_for=lambda d: SIZE_OK,
+                      view_inputs_for=_vi_for, budget=None, today=TODAY, now_et=NOW, epoch=EPOCH)
+    row = bcr.row_call(out["view"])
+    assert row["call"] == "No add decision" and row["why"] == out["view"]["title"]
+
+
+def test_an_appended_body_starts_with_a_capital_and_only_its_first_letter_changes():
+    view = _held_view("paused", reason="earnings in 3d")
+    assert view["body"] == "earnings in 3d"
+    assert bcr.row_call(view)["why"] == "➕ Add — paused in Grow Today today. Earnings in 3d"
+    cases = [("Already Capital", "Already Capital"), ("  spaced out", "Spaced out"),
+             ("3 days left", "3 days left"), ("éclair, then x", "Éclair, then x")]
+    for body, want in cases:
+        v = {"badge": "Add paused", "tone": "amber", "title": "T", "body": body}
+        assert bcr.row_call(v)["why"] == f"T. {want}", body
+    # a Buy today body is capitalised the same way
+    v = {"badge": "Buy today", "tone": "green", "title": "T", "body": "share count: x"}
+    assert bcr.row_call(v)["why"] == "T. Share count: x"

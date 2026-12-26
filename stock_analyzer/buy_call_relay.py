@@ -10,6 +10,7 @@ from datetime import datetime
 
 from stock_analyzer import (
     asset_type, buy_check_state, buy_decision, earnings_date, entry_eligibility, market_time,
+    sizing_path,
 )
 from stock_analyzer.constants import EARNINGS_URGENCY_SOON_DAYS, RELAY_BUNDLE_MAX_AGE_SEC
 
@@ -19,6 +20,32 @@ NOT_ANALYSED_WHY = "No decision — not analysed: ▶ Analyze it for today's cal
 NOT_ANALYSED_CELL = "⚪ No decision"
 # The dot a table cell leads with, by `research_view` tone (an unknown tone reads grey).
 TONE_DOT = {"green": "🟢", "amber": "🟠", "grey": "⚪", "red": "🔴"}
+# The badges that say "no call": every `buy_decision.research_view` badge whose title opens
+# "No decision" (a crash, a withheld verdict, holdings unknown / unpriced, an unreadable budget).
+# A held name reads "No add decision". A badge that states a call, even a grey "Not a buy", is not here.
+NO_DECISION_CALLS = frozenset({"No decision", "No add decision"})
+# The calls whose ``research_view`` body carries part of the reason, so a table row appends it:
+# "Buy today" (the share-count note and any "Not checked" line) and the held add badges
+# (`buy_decision._ADD_BADGES`: "Add today", "Add paused", "No add today"; the body is Grow Today's
+# reason or size note). Every other badge, the trend-held "Not an add today" and "Not an entry
+# today" included, states its binding reason in the title, with ONE exception: a held "No add
+# decision" whose title is `ADD_UNAVAILABLE_TITLE` ("Add call not available", from
+# `sizing_path.add_call_box`) keeps its reason (stale, unread or unknown add call) only in the body,
+# so `row_call` appends it. It is not in BODY_CALLS: the withheld held view shares that badge and its
+# body points at a Research page line ("the Signal line below") a table row doesn't have.
+BODY_CALLS = (frozenset({"Buy today"})
+              | frozenset(buy_decision._ADD_BADGES.values()))
+
+
+def _add_unavailable_title():
+    try:
+        t = sizing_path.add_call_box(None)["title"]
+        return t if isinstance(t, str) and t else None
+    except Exception:
+        return None
+
+
+ADD_UNAVAILABLE_TITLE = _add_unavailable_title()
 
 
 def bundle_for(ticker, held_data, grow_composites):
@@ -86,10 +113,14 @@ def compose(ticker, bundle, *, book, run, price_check, size_for, view_inputs_for
 def row_call(view):
     """``{"call", "why", "tone", "cell"}`` for a table row, from a ``research_view`` dict.
     ``call`` is its badge, ``tone`` its tone, ``cell`` the dot for that tone (``TONE_DOT``,
-    unknown = grey) and the call. ``why`` is the title; a "Buy today" row appends the body
-    (it carries "Share count: ▶ Analyze T (...)" and any "Not checked: ..." note), and a
-    caption, when there is one, follows. None, a non-dict or a view missing a key is the
-    not-analysed row (grey). Never raises."""
+    unknown = grey) and the call. ``why`` is the title. A ``BODY_CALLS`` row (a "Buy today" or a
+    held add call from ``buy_decision._ADD_BADGES``), and a "No add decision" whose title is
+    ``ADD_UNAVAILABLE_TITLE``, appends the body (a Buy's "Share count: ▶ Analyze T (...)" and
+    any "Not checked: ..." note; an add's Grow Today reason, or the reason its add call isn't
+    available; the "card below" size pointer reads "card on Home"). The body's first letter is
+    capitalised when it is a lowercase one, and it is joined with a full stop unless the title
+    already ends in "." or ":". A caption, when there is one, follows. None, a non-dict or a
+    view missing a key is the not-analysed row (grey). Never raises."""
     not_analysed = {"call": NOT_ANALYSED_CALL, "why": NOT_ANALYSED_WHY, "tone": "grey",
                     "cell": NOT_ANALYSED_CELL}
     try:
@@ -98,8 +129,20 @@ def row_call(view):
         call, title, tone = view["badge"], view["title"], view["tone"]
         why = title
         body = view.get("body")
-        if call == "Buy today" and isinstance(body, str) and body.strip():
-            why = f"{title}. {body.strip()}"
+        wants_body = isinstance(call, str) and (
+            call in BODY_CALLS
+            or (call == "No add decision" and title == ADD_UNAVAILABLE_TITLE
+                and ADD_UNAVAILABLE_TITLE is not None))
+        if wants_body and isinstance(body, str) and body.strip():
+            # A row is never above a 🏠 Grow Today card: Research's "card below" pointer becomes
+            # the "on Home" one 📈 Analysis uses.
+            if body.strip() == buy_decision._ADD_SIZE_TEXT:
+                body = buy_decision._HOLD_ADD_SIZE_TEXT
+            text = body.strip()
+            if text[0].islower():
+                text = text[0].upper() + text[1:]
+            why = f"{title} {text}" if str(title).rstrip().endswith((".", ":")) \
+                else f"{title}. {text}"
         caption = view.get("caption")
         if isinstance(caption, str) and caption.strip():
             why = f"{why} {caption.strip()}"
@@ -107,6 +150,22 @@ def row_call(view):
                 "cell": f"{TONE_DOT.get(tone, '⚪')} {call}"}
     except Exception:
         return not_analysed
+
+
+def call_decided(row) -> bool:
+    """True only when ``row`` (a ``row_call`` / ``age_row`` / ``crash_row`` dict) states a call:
+    its ``call`` is a non-empty str outside ``NO_DECISION_CALLS``. This is the one test a page
+    uses before showing anything beside the call (a composite label, a trend-cap note). It reads
+    the call the row actually states, not whether a decision dict exists: a decision can still
+    render "No decision" (holdings unknown, unpriced, crashed) or "No add decision". None, a
+    non-dict, a missing or non-str call, or any exception is False. Never raises."""
+    try:
+        if not isinstance(row, dict):
+            return False
+        call = row.get("call")
+        return isinstance(call, str) and bool(call) and call not in NO_DECISION_CALLS
+    except Exception:
+        return False
 
 
 def crash_row() -> dict:
