@@ -137,13 +137,18 @@ def test_decide_keeps_the_rr_exemption_for_grow_todays_own_email():
         assert d["offer_size"] is True
 
 
-def test_decide_holds_a_disputed_emailed_watchlist_name_but_not_a_disputed_grow_pick():
+def test_decide_holds_a_disputed_emailed_watchlist_name_and_a_disputed_grow_pick():
     wl = _bd_decide(_bd_book("scan:watchlist"), price_check=DISPUTED_PREV)
     assert wl["offer_size"] is False and wl["hold"]["check"] == "price_dispute"
+    # XcheckGrowTodaySize C3a closes the gap: a DISPUTED read on this surface is Grow Today's own
+    # hold of the name, so its emailed pick is out of the lane and the check applies. An agreeing
+    # (or unread) price keeps the exemption.
     grow = _bd_decide(_bd_book("scan:morning"), price_check=DISPUTED_PREV)
-    # KNOWN GAP (XcheckGrowTodaySize): Grow Today's own emailed pick is exempt from the dispute
-    assert grow["grow_lane"] is True
-    assert not [h for h in grow["holds"] if h.get("check") == "price_dispute"]
+    assert grow["grow_lane"] is False and grow["offer_size"] is False
+    assert grow["hold"]["check"] == "price_dispute"
+    calm = _bd_decide(_bd_book("scan:morning"), price_check=None)
+    assert calm["grow_lane"] is True
+    assert not [h for h in calm["holds"] if h.get("check") == "price_dispute"]
 
 
 def test_the_names_in_grow_todays_list_are_unaffected_by_a_watchlist_row():

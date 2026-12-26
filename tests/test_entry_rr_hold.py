@@ -569,10 +569,13 @@ def test_decide_calls_the_rr_leg_between_the_fit_hold_and_the_group_cap():
     # B3: the lane is read ONCE, before the entry check, and shared by the stretch check
     # and this leg, so the two can never disagree on whether it is Grow Today's name.
     assert "lane=_lane" in leg
-    assert _BD_SRC.count("entry_rr_hold.in_lane(") == 1
+    # XcheckGrowTodaySize C3a: a second read (`_lane_plain`, the lane with no price_held) only tells a
+    # name the surface's own DISPUTED read took out of the lane; the first is the shared `_lane`
+    assert _BD_SRC.count("entry_rr_hold.in_lane(") == 2
+    assert _BD_SRC.count("_lane = entry_rr_hold.in_lane(") == 1
     i = _BD_SRC.index("entry_rr_hold.in_lane(")
     assert i < _BD_SRC.index("analysis_entry_decision(") < a
-    lane_line = _BD_SRC[i:_BD_SRC.index("\n", i)]
+    lane_line = _BD_SRC[i:i + 260]
     assert "_lane_budget" in lane_line and 'book.get("allocs")' in lane_line
     assert "today" in lane_line
     # A6 C9a-2: the budget handed to in_lane is wrapped by lane_budget (memo + epoch gate)
@@ -693,7 +696,9 @@ def test_app_reads_the_lane_stamp_and_never_re_derives_it():
     # B3: app.py derives the lane only where no decide() runs: the 📋 Watchlist card loop
     # and the redeploy check. The 📈 Analysis path still reads decide()'s stamp.
     # + (C3b-4) Home's Watchlist lane builder, which derives the lane for each lane card it builds
-    assert src.count("entry_rr_hold.in_lane(") == 3
+    # + (XcheckGrowTodaySize C3b) the Watchlist loop re-derives the lane once after its own price
+    # read (a lane name whose own read is DISPUTED leaves the lane)
+    assert src.count("entry_rr_hold.in_lane(") == 4
     rb = src.index("def _redeploy_buy_check(")
     rb_end = src.index("\ndef ", rb + 1)
     assert src.count("entry_rr_hold.in_lane(", rb, rb_end) == 1

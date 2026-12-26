@@ -213,7 +213,9 @@ def test_app_feeds_both_lane_reads_through_lane_budget():
     lane = src.index("def _home_lane_inputs(")
     lane_end = src.index("\ndef ", lane + 1)
     assert not any(lane < i < lane_end for i, _ in calls)
-    assert src.count("entry_rr_hold.in_lane(") == 3     # + the lane builder's per-name read (no budget)
+    # + the lane builder's per-name read (no budget); + (XcheckGrowTodaySize C3b) the Watchlist page's
+    # second read after its own price check
+    assert src.count("entry_rr_hold.in_lane(") == 4
 
 
 def test_buy_decision_reads_the_lane_through_lane_budget():
@@ -224,7 +226,10 @@ def test_buy_decision_reads_the_lane_through_lane_budget():
     assert 'book.get("budget")' in c and 'book.get("memo")' in c and "epoch" in c
     assert i < src.index("entry_rr_hold.in_lane(")
     lane = _calls(src, "entry_rr_hold.in_lane(")
-    assert len(lane) == 1 and "_lane_budget" in lane[0][1] and 'book.get("allocs")' in lane[0][1]
+    # XcheckGrowTodaySize C3a: the second read is `_lane_plain` (the lane with no price_held), used only
+    # to tell a name the own DISPUTED read took out of the lane
+    assert len(lane) == 2
+    assert all("_lane_budget" in c and 'book.get("allocs")' in c for _, c in lane)
 
 
 def test_cron_keeps_its_own_lane_read():

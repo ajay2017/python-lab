@@ -225,6 +225,20 @@ def entry_result(price_check, *, ticker, grow_lane) -> "dict | None":
         return _unchecked_note(name)
 
 
+def own_dispute(price_check, needs_check) -> bool:
+    """True when this surface's OWN just-read `price_check` (`ticker_input`'s result) is DISPUTED
+    on a name that `needs_check` (`needs_check is True`: a not-held new entry, the one case the
+    entry check reads a price check for). The one test `entry_rr_hold.price_held_for` (📈 Analysis /
+    🏠 Research / 📋 Watchlist) and `redeploy_buy_check.decide` share to take the name out of Grow
+    Today's lane (XcheckGrowTodaySize C3a). Never raises; False on anything else (fail toward
+    "no own dispute" only here: each caller's other lane reads still fail closed)."""
+    try:
+        return (needs_check is True and isinstance(price_check, dict)
+                and price_check.get("state") == DISPUTED)
+    except Exception:
+        return False
+
+
 def log_line(ticker, state) -> str:
     """``[xcheck-hold] T leg=prev gap=0.82 tol=0.5 measured_at=<iso>``: the one line the app
     wrapper prints per DISPUTED measurement (D4). Never raises."""

@@ -325,10 +325,14 @@ def test_handler_is_defined_before_its_first_use():
 
 
 def test_the_popover_is_offered_only_through_budget_room_releasable():
-    body = ast.unparse(_func("_budget_status_captions"))
+    # XcheckGrowTodaySize C3b factored the popover out of `_budget_status_captions` so a no-picks day
+    # can draw it too: the releasable read and the popover are their own helpers
+    caps = ast.unparse(_func("_budget_status_captions"))
+    assert "_release_popover(_releasable_now())" in caps
+    body = ast.unparse(_func("_releasable_now"))
     assert "budget_room.releasable(" in body
     assert "is_trading_day(" in body
-    assert "Not buying these today?" in body
+    assert "Not buying these today?" in ast.unparse(_func("_release_popover"))
 
 
 def test_the_watchlist_card_button_is_offered_only_through_watchlist_release_offered():
@@ -337,7 +341,7 @@ def test_the_watchlist_card_button_is_offered_only_through_watchlist_release_off
 
 
 def test_the_popover_sits_under_the_releasable_guard():
-    fn = _func("_budget_status_captions")
+    fn = _func("_release_popover")
     guards = [n for n in ast.walk(fn) if isinstance(n, ast.If)
               and isinstance(n.test, ast.Name) and n.test.id == "_rel_ok"]
     assert len(guards) == 1

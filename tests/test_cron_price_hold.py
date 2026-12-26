@@ -489,6 +489,9 @@ def test_the_engine_never_collapses_the_price_held_list():
     assert 'get("price_held_picks", []) or []' not in src
 
 
-def test_redeploy_headlines_stay_unwired_until_c3():
+def test_redeploy_passes_price_check_never_the_reader():
+    # XcheckGrowTodaySize C3a: the redeploy headline decides on a caller-supplied
+    # `price_dispute_hold.ticker_input` state (`price_check=`); it never holds a reader
     src = (ROOT / "stock_analyzer" / "redeploy_buy_check.py").read_text(encoding="utf-8")
     assert "price_check_for" not in src and "price_check_run" not in src
+    assert "price_check=" in src and "check_price_dispute" in src

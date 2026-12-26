@@ -2088,6 +2088,12 @@ _GATE_FILES = {
     # never a hold or a pass, and which names read DISPUTED; a wrong read holds a name whose
     # sources agree or sizes a buy on a price the cross-check disputes.
     "stock_analyzer/price_check_run.py",
+    # Added 2026-12-26 (XcheckGrowTodaySize C3a, docs/plans/xcheck-grow-today.md): the lines
+    # Home says under Grow Today for a name Grow held on a price dispute. Decides whether the name
+    # still holds an unreleased Grow-source email allocation (its room stays reserved, the release is
+    # offered) or is simply not a buy today; a wrong line calls a held name a buy, or a reserved
+    # room free.
+    "stock_analyzer/grow_price_held_view.py",
 }
 
 

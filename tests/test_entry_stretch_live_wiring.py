@@ -374,8 +374,11 @@ def test_t16_the_watchlist_page_passes_a_grow_lane_to_the_ticker_context():
     assert isinstance(lane, ast.Name) and lane.id == "_wl_lane"
     binds = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
              and any(isinstance(t, ast.Name) and t.id == "_wl_lane" for t in n.targets)]
-    assert len(binds) == 1
-    assert isinstance(binds[0].value, ast.Call) and getattr(binds[0].value.func, "attr", None) == "in_lane"
+    # XcheckGrowTodaySize C3b: bound twice, both from `in_lane`: before the loop, and again after the
+    # page's own price read (an own DISPUTED read takes a Grow Today lane name out of the lane)
+    assert len(binds) == 2
+    assert all(isinstance(b.value, ast.Call) and getattr(b.value.func, "attr", None) == "in_lane"
+               for b in binds)
 
 
 def test_t16_the_redeploy_wrapper_passes_as_of_and_the_lane():

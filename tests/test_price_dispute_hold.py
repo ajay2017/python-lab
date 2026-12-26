@@ -406,7 +406,8 @@ def test_a_disputed_not_held_buy_is_held_with_no_size():
     assert d["offer_size"] is False
     assert d["hold"]["check"] == "price_dispute"
     assert d["reason_if_no_size"] == d["hold"]["reason"]
-    assert d["grow_lane"] is None                       # the default book can't read the lane
+    # XcheckGrowTodaySize C3a: this surface's own DISPUTED read puts the name out of Grow's lane
+    assert d["grow_lane"] is False
     # the new output key set is unchanged
     assert set(d) == set(_decide())
 
@@ -438,18 +439,24 @@ def test_a_held_name_is_unchanged_by_the_check():
             == _decide(price_check=None, book=held_book))
 
 
-def test_a_lane_name_is_unchanged_lane_none_is_held():
+def test_a_lane_name_is_unchanged_unless_this_surface_reads_it_disputed():
     # C3b-1 (owner OQ2): only Grow Today's own email sources put a name in its lane
     lane_book = _book(allocs={TICKER: {"released_at": None, "source": "scan:morning"}})   # an unreleased emailed pick
+    for pc in (None, AGREE, UNCHECKED):
+        d = _decide(price_check=pc, book=lane_book)
+        assert d["grow_lane"] is True
+        assert not [h for h in d["holds"] if h.get("check") == "price_dispute"]
+        assert d["unchecked"] == []                                 # no note for a lane name
+    # XcheckGrowTodaySize C3a: a DISPUTED read on this surface is Grow's own hold of the name
+    # today, so the emailed pick is out of the lane and the check applies
     d = _decide(price_check=DISPUTED_PREV, book=lane_book)
-    assert d["grow_lane"] is True
-    assert d["hold"] is None or d["hold"]["check"] != "price_dispute"
-    assert not [h for h in d["holds"] if h.get("check") == "price_dispute"]
-    assert d["unchecked"] == []                                     # no note for a lane name
+    assert d["grow_lane"] is False and d["offer_size"] is False
+    assert d["hold"]["check"] == "price_dispute"
     # the lane could not be read: the check applies
     unknown = _decide(price_check=DISPUTED_PREV)
-    assert unknown["grow_lane"] is None
+    assert unknown["grow_lane"] is False
     assert unknown["hold"]["check"] == "price_dispute"
+    assert _decide(price_check=UNCHECKED)["grow_lane"] is None
     # read for today and the name is in neither source: the check applies
     not_lane = _decide(price_check=DISPUTED_PREV, book=_book(allocs={}))
     assert not_lane["hold"]["check"] == "price_dispute"
@@ -624,12 +631,12 @@ def _calls_with_kw(path, kw):
             and any(k.arg == kw for k in c.keywords)]
 
 
-@pytest.mark.parametrize("rel", ["cron_runner.py", "stock_analyzer/redeploy_buy_check.py"])
-def test_the_cron_runner_and_redeploy_do_not_pass_price_check(rel):
+@pytest.mark.parametrize("rel", ["cron_runner.py"])
+def test_the_cron_runner_does_not_pass_price_check(rel):
     # XcheckGrowTodaySize C1 wired `daily_briefing` (Grow Today, behind its `price_check_for`
     # reader: tests/test_grow_price_hold.py pins it) and C2 wired the cron's ENGINE (below);
-    # `cron_runner.py` only logs and passes the reader along, and the redeploy headlines (C3) are
-    # still unwired
+    # `cron_runner.py` only logs and passes the reader along. The redeploy headlines (C3a) pass a
+    # `price_check=` state, never the reader (test_redeploy_passes_price_check_never_the_reader)
     path = ROOT / rel
     assert _calls_with_kw(path, "price_check") == []
     src = path.read_text(encoding="utf-8")
@@ -650,15 +657,18 @@ def test_the_cron_engine_passes_the_price_check_to_grow_today_and_the_watchlist_
 
 
 @pytest.mark.parametrize("rel", ["stock_analyzer/redeploy_buy_check.py"])
-def test_explicit_checks_tuples_omit_the_dispute(rel):
+def test_explicit_checks_tuples_include_the_dispute(rel):
+    # XcheckGrowTodaySize C3a inverts F-385's pin: the redeploy headline's explicit `checks=` tuple
+    # now ends with the dispute check, and the state is handed to `entry_check` as `price_check=`
     tree = shared_tree(ROOT / "stock_analyzer" / pathlib.Path(rel).name)
-    tuples = [k.value for c in ast.walk(tree) if isinstance(c, ast.Call)
-              and getattr(c.func, "attr", None) == "entry_check"
-              for k in c.keywords if k.arg == "checks"]
+    calls = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
+             and getattr(c.func, "attr", None) == "entry_check"]
+    tuples = [k.value for c in calls for k in c.keywords if k.arg == "checks"]
     assert tuples, "expected an explicit checks= tuple"
     for t in tuples:
-        names = {n.attr for n in ast.walk(t) if isinstance(n, ast.Attribute)}
-        assert "check_price_dispute" not in names
+        names = [n.attr for n in ast.walk(t) if isinstance(n, ast.Attribute)]
+        assert names[-1] == "check_price_dispute"          # last, as in DEFAULT_CHECKS
+    assert all("price_check" in {k.arg for k in c.keywords} for c in calls)
 
 
 def test_the_module_is_a_pure_gate_file():

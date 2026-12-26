@@ -34,9 +34,11 @@ from stock_analyzer import buy_size
 from stock_analyzer import daily_budget as _daily_budget
 from stock_analyzer import entry_eligibility as _entry_elig
 from stock_analyzer import entry_rr_hold
+from stock_analyzer import entry_stretch as _entry_stretch
 from stock_analyzer import hold_reasons as _hold_reasons
 from stock_analyzer import leverage_limits as _leverage_limits
 from stock_analyzer import journal_read
+from stock_analyzer import price_dispute_hold as _pdh
 from stock_analyzer import sector_fit
 from stock_analyzer import sizing_path as _sizing_path
 from stock_analyzer import stale_withhold
@@ -45,6 +47,46 @@ from stock_analyzer.pillar_availability import verdict_basis
 from stock_analyzer.util import finite_or_none, get_or_offline
 
 _NO_STATE = object()  # a book with no "book_state" key reads HEAD (the key is optional)
+
+# The legs a name's lane read decides (a Grow Today name skips each): the G-40 stretch, the entry R:R
+# bar and the price dispute itself. Check names, not thresholds.
+_LANE_LEGS = frozenset({
+    _entry_stretch.CHECK_STRETCH, _entry_stretch.CHECK_UNREAD, entry_rr_hold.CHECK_RR,
+    entry_rr_hold.CHECK_RR_UNREAD, entry_rr_hold.CHECK_RR_FAILED, _pdh.CHECK_PRICE_DISPUTE})
+
+
+def _dispute_clears(out, price_check, needs_check) -> dict:
+    """A NEW decision whose binding hold says what really clears it (XcheckGrowTodaySize C3a).
+
+    For a Grow Today name this surface's own DISPUTED price read took out of the lane, a stretch or
+    R:R hold can bind FIRST while every hold on the decision is one the lane read decides (the
+    `_LANE_LEGS`): the name returns to a Buy the moment the two price sources agree again, so the
+    binding hold's "Clears when" is the price dispute's own clear condition (the text the
+    ``price_dispute`` hold on the decision already carries; no new wording). Anything else comes
+    back unchanged: a decision with another kind of hold (the dispute then isn't what clears it),
+    one already bound by the dispute, or one with no dispute hold to read the text from. Never
+    raises."""
+    try:
+        if not _pdh.own_dispute(price_check, needs_check):
+            return out
+        hold, holds = out.get("hold"), out.get("holds")
+        if not isinstance(hold, dict) or not isinstance(holds, list):
+            return out
+        if hold.get("check") == _pdh.CHECK_PRICE_DISPUTE:
+            return out
+        if any(not isinstance(h, dict) or h.get("check") not in _LANE_LEGS for h in holds):
+            return out
+        disp = next((h for h in holds if h.get("check") == _pdh.CHECK_PRICE_DISPUTE), None)
+        clears = disp.get("clears_when") if disp is not None else None
+        if not clears:
+            return out
+        new_hold = {**hold, "clears_when": clears}
+        new_out = dict(out)
+        new_out["holds"] = [new_hold if h is hold else h for h in holds]
+        new_out["hold"] = new_hold
+        return new_out
+    except Exception:
+        return out
 
 
 def basis_label(bundle) -> tuple:
@@ -134,7 +176,10 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
     ``epoch`` the coordination epoch. ``price_check`` (XcheckBuyHold C1) is
     `price_dispute_hold.ticker_input`'s result for this ticker: a not-held, non-lane Buy whose
     two price sources disagree is held (``price_dispute``), one whose price couldn't be checked
-    carries a "Not checked" note; None = not wired (no hold, no note). Any exception -> a
+    carries a "Not checked" note; None = not wired (no hold, no note). A name Grow Today price-held
+    today, or this ``price_check`` reads DISPUTED on a not-held Buy / Strong Buy, is out of Grow's lane
+    (XcheckGrowTodaySize C3a).
+    Any exception -> a
     fail-CLOSED dict with ``decide_crashed`` True (no size; the caller says "no decision")."""
     basis = label = held = unpriced = None
     try:
@@ -147,7 +192,18 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
         # reads Grow's list only from a Brief at the current epoch (A6 C9a-2).
         _lane_budget = entry_rr_hold.lane_budget(
             book.get("budget"), book.get("memo"), today, epoch)
-        _lane = entry_rr_hold.in_lane(tk, _lane_budget, book.get("allocs"), today)
+        # XcheckGrowTodaySize C3a: a name Grow Today price-held today (Home's RAW budget cache,
+        # which stands after a trade bumps the epoch and `_lane_budget` goes None) or this
+        # surface's own just-read DISPUTED state is NOT in the lane, so the F-385 price hold, the
+        # G-40 stretch leg and the R:R bar all apply, whatever an unreleased Grow allocation says.
+        # The own-read half counts only where the entry check reads the price check at all (a
+        # not-held Buy / Strong Buy, `analysis_needs_check`): a held name's add is Grow's call, a
+        # Hold / Sell has no entry. ONE shared helper builds the set (also used by redeploy).
+        _needs_check = _entry_elig.analysis_needs_check(basis, label, held)
+        _lane = entry_rr_hold.in_lane(
+            tk, _lane_budget, book.get("allocs"), today,
+            price_held=entry_rr_hold.price_held_for(
+                book.get("budget"), today, tk, price_check, _needs_check))
         out = _entry_elig.analysis_entry_decision(
             bundle=bundle, basis=basis, label=label, held=held,
             run_ctx=run["run_ctx"], sector=sctx["sector"],
@@ -204,6 +260,13 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
                 out = analysis_fit_hold.apply_group(
                     out, ticker=ticker, candidate=book.get("group_bundle") or bundle,
                     group_read=book.get("group_read"))
+        # XcheckGrowTodaySize C3a: a Grow Today name only this surface's own DISPUTED read took out of
+        # the lane (`_lane_plain`: the lane with no price_held) is held by legs the lane would have
+        # skipped; its hold then clears when the price sources agree again, not when the stretch /
+        # R:R reads clear, so the banner says that (`_dispute_clears` checks it is safe to).
+        _lane_plain = entry_rr_hold.in_lane(tk, _lane_budget, book.get("allocs"), today)
+        if _lane_plain is True and _lane is False:
+            out = _dispute_clears(out, price_check, _needs_check)
         out = dict(out)
         # VerifyWithBrokerLines: the lane read above, carried so 📈 Analysis's withheld-verdict
         # line says whether Grow Today's buy call stands (True / False / None = unread).

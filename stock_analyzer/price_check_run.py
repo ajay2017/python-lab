@@ -11,7 +11,9 @@ nothing could be checked) and ONE injected clock, and gives the caller:
                          UNCHECKED), memoised for the run; a name never read costs one
                          ``crosscheck([ticker])`` call (a refill after a dispute);
 * ``disputed()``         the sorted tickers read as DISPUTED (a memo signature signs only this
-                         set, so an agree / unchecked flap never rebuilds the brief).
+                         set, so an agree / unchecked flap never rebuilds the brief);
+* ``checked()``          the sorted tickers the reader read this run, whatever the state (what
+                         `memo_stale` later re-reads).
 
 Rules (the F-385 ones, reused, never copied):
 
@@ -21,8 +23,19 @@ Rules (the F-385 ones, reused, never copied):
   and never a pass;
 * a DISPUTED name logs `price_dispute_hold.log_line` once per run when a ``log`` callable is given.
 
+STAMPED mode (XcheckGrowTodaySize C3a, ``make_reader(..., measure=fn)``): 🏠 Home already holds
+measurements taken at other times, so the reader never reads a clock of its own there. One
+``measure(list_of_names)`` call per read returns ``{T: {"rows", "measured_at"} | None}``; each
+name is judged on its OWN stamp (`price_dispute_hold.ticker_input` reads the live leg only when
+the market was open at that stamp), so a 09:28 live gap read at 09:31 stays UNCHECKED and a
+15:58 gap read at 16:02 stays DISPUTED. A name the callable omits, returns None for, or a call
+that raises reads UNCHECKED. ``paused`` still means zero calls.
+
+`memo_stale` is the pure memo check (a brief built from a reader is stale when a re-read of the
+names it checked disputes a different set).
+
 Pure apart from the injected callables: no I/O of its own, no clock of its own, no streamlit.
-Never raises. Nothing wires it in C1: `build_daily_briefing(price_check_for=None)` is byte-identical.
+Never raises. `build_daily_briefing(price_check_for=None)` is byte-identical.
 """
 from __future__ import annotations
 
@@ -37,11 +50,12 @@ def _name(ticker) -> str:
 class PriceCheckReader:
     """One run's price cross-check reads. Build it with `make_reader`."""
 
-    def __init__(self, crosscheck, now, paused, log=None):
+    def __init__(self, crosscheck, now, paused, log=None, *, measure=None):
         self._crosscheck = crosscheck
         self._now = now
         self._paused = bool(paused)
         self._log = log
+        self._measure = measure
         self._states: dict = {}
         self._logged: set = set()
 
@@ -69,6 +83,16 @@ class PriceCheckReader:
         if self._paused:
             for n in names:
                 self._record(n, None)
+            return
+        if self._measure is not None:
+            # STAMPED mode: each name is judged on its own measurement stamp, never our clock
+            try:
+                got = self._measure(list(names))
+            except Exception:
+                got = None
+            for n in names:
+                m = got.get(n) if isinstance(got, dict) else None
+                self._record(n, m if isinstance(m, dict) else None)
             return
         at = self._measured_at()
         try:
@@ -107,9 +131,43 @@ class PriceCheckReader:
         return sorted(n for n, st in self._states.items()
                       if isinstance(st, dict) and st.get("state") == _pdh.DISPUTED)
 
+    def checked(self) -> list:
+        """The sorted tickers read this run, whatever their state (agree, unchecked or disputed)."""
+        return sorted(self._states)
 
-def make_reader(crosscheck, now, paused, log=None) -> PriceCheckReader:
+
+def make_reader(crosscheck, now, paused, log=None, *, measure=None) -> PriceCheckReader:
     """A per-run reader over the injected `crosscheck` callable and `now` clock (an aware ET
     datetime, `market_time.now_et` in production). `paused` True = the validator is degraded:
-    every name reads UNCHECKED with no call. `log` is called with one line per DISPUTED name."""
-    return PriceCheckReader(crosscheck, now, paused, log)
+    every name reads UNCHECKED with no call. `log` is called with one line per DISPUTED name.
+    `measure` (XcheckGrowTodaySize C3a) switches to STAMPED reads: see `PriceCheckReader`."""
+    return PriceCheckReader(crosscheck, now, paused, log, measure=measure)
+
+
+def memo_stale(checked, disputed_at_build, measure, paused) -> bool:
+    """True when a brief built from a reader is stale for the price cross-check: a fresh STAMPED
+    re-read of the names it checked (`checked`, the reader's `checked()` at build time) disputes
+    a DIFFERENT set than the build did (`disputed_at_build`, its `disputed()`).
+
+    Only the DISPUTED set matters, so an agree <-> unchecked flap is never stale (False). `checked`
+    not a list (the build recorded nothing: an old memo, or a reader that never ran) is True;
+    `disputed_at_build` not a list is True (nothing to compare against); `[]` checked is False
+    with ZERO `measure` calls. `paused` True re-reads every name UNCHECKED with zero calls, so a
+    brief that held a name is stale (that dispute can no longer be shown). Never raises: any
+    failure is True (rebuild)."""
+    try:
+        if not isinstance(checked, list) or not isinstance(disputed_at_build, list):
+            return True
+        names = []
+        for t in checked:
+            n = _name(t)
+            if n and n not in names:
+                names.append(n)
+        if not names:
+            return False
+        reader = PriceCheckReader(None, None, paused, None, measure=measure)
+        reader.prefetch(names)
+        was = sorted({n for n in (_name(t) for t in disputed_at_build) if n})
+        return reader.disputed() != was
+    except Exception:
+        return True

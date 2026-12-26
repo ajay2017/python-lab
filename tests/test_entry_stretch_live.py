@@ -561,14 +561,17 @@ def test_t11_stretched_outside_the_lane_is_withheld_and_in_lane_is_offered(monke
     real = erh.in_lane
 
     def _counted(*a, **k):
-        calls.append(a)
+        calls.append((a, k))
         return real(*a, **k)
     monkeypatch.setattr(erh, "in_lane", _counted)
     d = _bd_decide(_bd_stretched())
     assert d["offer_size"] is False and d["entry_checked"] is True
     assert d["hold"]["check"] == "stretch"
     assert d["reason_if_no_size"] == d["hold"]["reason"]
-    assert len(calls) == 1                         # R:R and stretch read ONE lane
+    # R:R and stretch read ONE lane: the price_held read (XcheckGrowTodaySize C3a). The one other
+    # read carries no price_held and only picks the dispute's "Clears when" wording.
+    assert sum(1 for _a, _k in calls if "price_held" in _k) == 1
+    assert len(calls) <= 2 and all(set(_k) <= {"price_held"} for _a, _k in calls)
     banner = ee.analysis_hold_banner(d, tone_state=_FLAT)
     assert banner["title"].startswith("Not an entry today — held: the price is 4.0 ATRs above")
     assert "📋 Watchlist applies the same check." in banner["body"]
@@ -578,7 +581,7 @@ def test_t11_stretched_outside_the_lane_is_withheld_and_in_lane_is_offered(monke
     calls.clear()
     lane = _bd_decide(_bd_stretched(), book=_book(budget=_budget([BD_TICKER]), allocs={}))
     assert lane["offer_size"] is True and lane["hold"] is None
-    assert len(calls) == 1
+    assert sum(1 for _a, _k in calls if "price_held" in _k) == 1 and len(calls) <= 2
     note = next(p for p in lane["passed"] if p["check"] == "stretch")
     assert note["lane"] is True
 
@@ -611,7 +614,10 @@ def test_t11_the_decision_signature_passes_the_lane_through_buy_decision():
     tree = shared_tree(ROOT / "stock_analyzer" / "buy_decision.py")
     lane_reads = [c for c in ast.walk(tree) if isinstance(c, ast.Call)
                   and getattr(c.func, "attr", None) == "in_lane"]
-    assert len(lane_reads) == 1                            # ONE lane read per decision
+    # ONE lane read decides (the one with price_held, XcheckGrowTodaySize C3a); the other read
+    # (no price_held) only picks the dispute's "Clears when" wording (`_dispute_clears`)
+    deciding = [c for c in lane_reads if any(k.arg == "price_held" for k in c.keywords)]
+    assert len(deciding) == 1 and len(lane_reads) == 2
 
 
 # ═════════════════════════ T12: the Stretch tile ═══════════════════════════════════
@@ -744,7 +750,7 @@ def test_t13_an_unread_frame_is_the_abstention_a_policy_hold_outranks_it():
     assert both["binding"]["check"] == "macro"
 
 
-def test_t13_check_stretch_is_last_in_the_redeploy_checks_tuple_and_the_kwargs_pass():
+def test_t13_check_stretch_follows_trend_in_the_redeploy_checks_tuple_and_the_kwargs_pass():
     tree = shared_tree(ROOT / "stock_analyzer" / "redeploy_buy_check.py")
     decide = next(n for n in ast.walk(tree)
                   if isinstance(n, ast.FunctionDef) and n.name == "decide")
@@ -752,7 +758,8 @@ def test_t13_check_stretch_is_last_in_the_redeploy_checks_tuple_and_the_kwargs_p
                 and getattr(c.func, "attr", getattr(c.func, "id", None)) == "entry_check")
     kw = {k.arg: k.value for k in call.keywords}
     names = [getattr(e, "attr", getattr(e, "id", None)) for e in kw["checks"].elts]
-    assert names[-2:] == ["check_trend", "check_stretch"]
+    # the price-dispute abstention is last (XcheckGrowTodaySize C3a, as in DEFAULT_CHECKS)
+    assert names[-3:] == ["check_trend", "check_stretch", "check_price_dispute"]
     assert "as_of" in kw and "grow_lane" in kw
     import inspect
     p = inspect.signature(rbc.decide).parameters

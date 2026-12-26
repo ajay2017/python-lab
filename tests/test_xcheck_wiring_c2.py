@@ -12,7 +12,8 @@ No test imports app.py, so every end of the wiring is pinned from the parsed tre
 * 🏠 Research passes `price_check=` into `decide`;
 * 📋 Watchlist keeps ONE build site (one ctx call, one build, one stamp) run at most twice: pass 0
   has `price_check=_wl_pc` None (not wired), and `_wl_pc` is assigned from `ticker_input` only
-  under the guard (ENTER_NOW / ENTRY_HELD, not held, not Grow Today's lane);
+  under the guard (ENTER_NOW / ENTRY_HELD, not held; a Grow Today lane name too since
+  XcheckGrowTodaySize C3b);
 * Home publishes `_xc_bad_prev_tickers` as None (not "checked, none bad") when names are held and
   the cross-check came back with no row at all.
 
@@ -219,7 +220,7 @@ def test_watchlist_has_one_build_site_and_assigns_the_read_only_under_the_guard(
     kw = _kw(ctx_calls[0], "price_check")
     assert kw and ast.unparse(kw[0].value) == "_wl_pc"
     # `_wl_pc` starts None (pass 0 = not wired) and is assigned from ticker_input exactly once,
-    # inside an `if` whose test names ENTER_NOW, _wl_held and the lane
+    # inside an `if` whose test names ENTER_NOW and _wl_held
     assigns = [n for n in ast.walk(block) if isinstance(n, ast.Assign)
                and any(isinstance(t, ast.Name) and t.id == "_wl_pc" for t in n.targets)]
     assert len(assigns) == 2
@@ -233,7 +234,10 @@ def test_watchlist_has_one_build_site_and_assigns_the_read_only_under_the_guard(
             if "ENTER_NOW" in src and "_wl_held" in src:
                 guarded.append(src)
     assert len(guarded) == 1
-    assert "ENTRY_HELD" in guarded[0] and "_wl_lane" in guarded[0] and "_wl_pass == 0" in guarded[0]
+    # XcheckGrowTodaySize C3b: the read no longer skips a Grow Today lane name (its own DISPUTED read
+    # takes it out of the lane), so the guard names ENTER_NOW / ENTRY_HELD, held and the pass only
+    assert "ENTRY_HELD" in guarded[0] and "_wl_pass == 0" in guarded[0]
+    assert "_wl_lane" not in guarded[0]
     # the wrapper is read only there, never for every ticker; the pause flag once, before the loop
     wrapper_calls = _calls(block, "_price_xcheck_one")
     assert len(wrapper_calls) == 1

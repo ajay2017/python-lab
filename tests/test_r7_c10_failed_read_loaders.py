@@ -174,15 +174,20 @@ def test_vix_reader_pair():
 
 
 def test_price_xcheck_pair_returns_none_not_empty_set_on_failure():
-    ok = _fn("_cached_price_xcheck_ok")
+    # XcheckGrowTodaySize C3b: the held batch is read STAMPED (rows + measured_at); the pair is the
+    # stamped read, and `_cached_price_xcheck` is an uncached derivation of its rows.
+    ok = _fn("_cached_price_xcheck_stamped_ok")
     assert _ttl(ok) == 300
     _raises_and_never_returns_from_a_handler(ok)
-    w = _fn("_cached_price_xcheck")
+    w = _fn("_cached_price_xcheck_stamped")
     handler_returns = [r.value for t in ast.walk(w) if isinstance(t, ast.Try)
                        for h in t.handlers for r in ast.walk(h) if isinstance(r, ast.Return)]
     assert handler_returns and all(
         isinstance(v, ast.Constant) and v.value is None for v in handler_returns)
     assert _ttl(w) == 300
+    d = _fn("_cached_price_xcheck")
+    assert not d.decorator_list, "the derivation is not cached itself: rows and stamp stay one measurement"
+    assert "_cached_price_xcheck_stamped" in ast.unparse(d) and "None" in ast.unparse(d)
 
 
 def test_factor_etf_pair_and_no_iloc_fallback():

@@ -66,7 +66,7 @@ def test_held_lists_helper_signature():
     assert [a.arg for a in fn.args.args] == ["grow", "tone"]
     assert [a.arg for a in fn.args.kwonlyargs] == [
         "bud_called", "sector_unknown", "macro_blocked", "comp_skipped", "news_skipped",
-        "earnings_waiting", "context_only"]
+        "earnings_waiting", "context_only", "releasable"]   # releasable: XcheckGrowTodaySize C3b
 
 
 # ── (b) the trend-hold path: context_only=True, before the leads and the return ──
@@ -164,13 +164,11 @@ def test_held_list_keys_match_what_the_renderer_reads():
     passed = {"sector_unknown_picks", "macro_blocked_picks", "composite_skipped",
               "news_skipped", "earnings_waiting"}
     assert not (passed & read)
-    # XcheckGrowTodaySize C1 added `price_held_picks` to HELD_LIST_KEYS before its renderer (C3,
-    # app.py) exists. The reader is never wired on a trend-hold day (`build_daily_briefing` passes it
-    # only while the trend reads clear), so the key is always [] there. REMOVE this exemption in C3.
-    _PENDING_C3 = {"price_held_picks"}
-    assert not (_PENDING_C3 & read), "C3 landed: remove _PENDING_C3 here and the one below"
-    assert set(trend_hold.HELD_LIST_KEYS) - _PENDING_C3 <= read | passed, \
-        set(trend_hold.HELD_LIST_KEYS) - _PENDING_C3 - read - passed
+    # XcheckGrowTodaySize C3b: the renderer reads `price_held_picks` itself (the exemption C1 left
+    # for it is gone), so every HELD_LIST_KEYS bucket is read here or passed in.
+    assert "price_held_picks" in read
+    assert set(trend_hold.HELD_LIST_KEYS) <= read | passed, \
+        set(trend_hold.HELD_LIST_KEYS) - read - passed
     gt = ast.unparse(_grow_today())
     for key in passed:
         assert gt.count(f"grow.get('{key}'") == 1, key
@@ -189,11 +187,8 @@ def test_leads_exclusion_keys_vs_what_the_trend_path_now_draws():
            and "new_picks" in [e.value for e in n.elts]]
     assert len(tup) == 1
     counted = {e.value for e in tup[0].elts}
-    # `price_held_picks` (XcheckGrowTodaySize C1) has no renderer until C3 (app.py): see above.
-    _held_src = source_segment(_APP, _fns("_render_grow_held_lists")[0])
-    assert "price_held_picks" not in set(re.findall(r'grow\.get\("([a-z_]+)"', _held_src)), \
-        "C3 landed: remove this price_held_picks exemption"
-    drawn_by_held_lists = set(trend_hold.HELD_LIST_KEYS) - {"price_held_picks"}
+    # XcheckGrowTodaySize C3b: `price_held_picks` is drawn by the held lists like every other key.
+    drawn_by_held_lists = set(trend_hold.HELD_LIST_KEYS)
     # emptied by apply_to_grow on a trend-hold day, or drawn by the cards / overflow / flat boxes
     drawn_elsewhere = {"new_picks", "add_positions", "overflow_picks", "flat_day_held",
                        "trend_held_pick_cards", "trend_held_add_cards",

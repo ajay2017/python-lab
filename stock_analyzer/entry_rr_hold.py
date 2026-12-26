@@ -7,9 +7,17 @@ Watchlist (G-13) holds the same name below `RR_ENTRY_MIN`. This module is that l
 a NOT-HELD Buy's decision after the portfolio-fit holds (`analysis_fit_hold.apply`) and before
 the correlated-group cap:
 
-  in_lane(ticker, budget, allocs, today)  True / False / None: is the name 🏠 Grow Today's
+  in_lane(ticker, budget, allocs, today, *, price_held=None)
+                                          True / False / None: is the name 🏠 Grow Today's
                                           own call today (its list, or today's emailed Grow
                                           picks; an emailed Watchlist name is not in it)
+  price_held_today(raw_budget, today)     the tickers Grow Today held today because their two
+                                          price sources disagree, read from Home's RAW budget
+                                          cache (XcheckGrowTodaySize C3a), else None
+  price_held_for(raw_budget, today, ticker, price_check, needs_check)
+                                          that set plus the name itself when this surface's own
+                                          read is DISPUTED (a frozenset, fail closed): the ONE
+                                          `price_held` the callers hand `in_lane`
   watchlist_emailed(ticker, allocs)       True / False / None: an unreleased emailed
                                           Watchlist allocation for the name (C3b-1)
   lane_member(ticker, budget)             True / False / None: is the name one of 🏠 Home's
@@ -43,6 +51,7 @@ from __future__ import annotations
 from stock_analyzer import analysis_fit_hold as _fit_hold
 from stock_analyzer import budget_view as _budget_view
 from stock_analyzer import entry_rr as _entry_rr
+from stock_analyzer import price_dispute_hold as _pdh
 from stock_analyzer import rr_pullback as _rr_pullback
 from stock_analyzer.constants import RR_ENTRY_MIN
 from stock_analyzer.rr_readout import fmt_ratio_vs
@@ -89,7 +98,55 @@ def _alloc_source(a) -> str:
     return s.strip() if isinstance(s, str) else ""
 
 
-def in_lane(ticker, budget, allocs, today) -> "bool | None":
+def price_held_today(raw_budget, today) -> "frozenset | None":
+    """The upper-cased tickers 🏠 Grow Today HELD today because their two price sources disagree
+    (XcheckGrowTodaySize C3a), read from Home's RAW budget cache (`raw_budget`, NOT `lane_budget`'s
+    result), or None when that can't be read for today.
+
+    A frozenset (maybe empty = checked, none held) only when `raw_budget` is a dict whose ``day``
+    equals today's ISO date and whose ``price_held`` is a list. A dispute is book-independent: after
+    a trade bumps the epoch `lane_budget` reads None (Grow's list is pre-trade) but the cache's day
+    stamp is still today's and `price_held` still stands (the trade republish keeps it), so this read
+    does not wait for the epoch. A cache from another day, None, offline or malformed is None.
+    Never raises."""
+    try:
+        if not isinstance(raw_budget, dict):
+            return None
+        _today_iso = today.isoformat() if hasattr(today, "isoformat") else str(today)
+        if raw_budget.get("day") != _today_iso:
+            return None
+        held = raw_budget.get("price_held")
+        if not isinstance(held, list):
+            return None
+        return frozenset(str(t).strip().upper() for t in held if str(t).strip())
+    except Exception:
+        return None
+
+
+def price_held_for(raw_budget, today, ticker, price_check, needs_check) -> frozenset:
+    """The `price_held` set a surface hands `in_lane` for one `ticker` (XcheckGrowTodaySize C3a): the
+    names Grow Today price-held today (`price_held_today(raw_budget, today)`; empty when that can't
+    be read) plus the upper-cased `ticker` itself when this surface's own just-read `price_check` is
+    DISPUTED on a name that `needs_check` (`price_dispute_hold.own_dispute`). One helper for every
+    caller so no surface can forget either half. Never raises: on an internal error it returns the
+    ticker alone (out of lane, fail closed), or an empty set when even the ticker can't be read."""
+    try:
+        cached = price_held_today(raw_budget, today)
+        held = set(cached) if cached is not None else set()
+        if _pdh.own_dispute(price_check, needs_check):
+            tk = str(ticker).strip().upper()
+            if tk:
+                held.add(tk)
+        return frozenset(held)
+    except Exception:
+        try:
+            tk = str(ticker).strip().upper()
+            return frozenset({tk}) if tk else frozenset()
+        except Exception:
+            return frozenset()
+
+
+def in_lane(ticker, budget, allocs, today, *, price_held=None) -> "bool | None":
     """Is `ticker` 🏠 Grow Today's own call today?
 
     True: it is in today's Grow Today list (`budget` is Home's budget cache describing
@@ -109,6 +166,12 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
     price hold, the G-40 stretch leg and the R:R bar), whatever an unreleased Grow allocation says.
     A cache with no `price_held` list (built before C1, or unknown) behaves exactly as before.
 
+    `price_held` (keyword, XcheckGrowTodaySize C3a) is `price_held_today(raw cache, today)`'s result,
+    plus the caller's own just-read DISPUTED name: a ticker in it is NOT in lane, checked FIRST,
+    before the Grow list and the allocation loop, and whether or not `budget` could be read (after a
+    trade bumps the epoch `lane_budget` is None and an unreleased Grow allocation would otherwise
+    return True for a name Grow price-held today). None / empty changes nothing.
+
     An emailed Watchlist name (`source` "scan:watchlist") is NOT in Grow Today's lane (owner
     OQ2, 2026-12-25): the email's G-40 and price-dispute checks ran only on the 09:45 price
     (the cron reads the cross-check since XcheckGrowTodaySize C2), and this leg was built for
@@ -117,10 +180,12 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
     on every surface. A row whose source can't be read fails closed (None)."""
     try:
         tk = str(ticker).strip().upper()
+        if price_held is not None and tk in {str(t).strip().upper() for t in price_held}:
+            return False
         grow_known = _budget_view.grow_list_known(budget, today)
         if grow_known:
-            price_held = budget.get("price_held")
-            if isinstance(price_held, list) and tk in {str(t).strip().upper() for t in price_held}:
+            cache_held = budget.get("price_held")
+            if isinstance(cache_held, list) and tk in {str(t).strip().upper() for t in cache_held}:
                 return False
             grow = {str(t).strip().upper() for t in budget["grow_tickers"]}
             if tk in grow:
