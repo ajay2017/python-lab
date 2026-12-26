@@ -110,8 +110,9 @@ def in_lane(ticker, budget, allocs, today) -> "bool | None":
     A cache with no `price_held` list (built before C1, or unknown) behaves exactly as before.
 
     An emailed Watchlist name (`source` "scan:watchlist") is NOT in Grow Today's lane (owner
-    OQ2, 2026-12-25): the cron never runs the price-dispute check, the email's G-40 ran only
-    on the 09:45 price, and this leg was built for Grow Today's own emailed pick. Such a row
+    OQ2, 2026-12-25): the email's G-40 and price-dispute checks ran only on the 09:45 price
+    (the cron reads the cross-check since XcheckGrowTodaySize C2), and this leg was built for
+    Grow Today's own emailed pick. Such a row
     reads like no row at all, so the name meets G-40, the R:R leg and the price-dispute hold
     on every surface. A row whose source can't be read fails closed (None)."""
     try:

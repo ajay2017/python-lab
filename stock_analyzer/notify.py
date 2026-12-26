@@ -211,6 +211,22 @@ def _rr_line_html(item) -> str:
             + _html.escape(note["text"]) + "</div>")
 
 
+def _price_unchecked_line_html(item) -> str:
+    """One muted line under a SIZED pick card when its price couldn't be checked against a second
+    source (XcheckGrowTodaySize C2): the note's own `why` text (`price_dispute_hold`'s
+    "T's price couldn't be checked against a second source"), under the same "Not checked:" label
+    the Watchlist card prints for its own unchecked notes. The card stays the app's call (a buy
+    with its size); the line only states the missing check. "" when the pick carries no
+    `price_unchecked` note (an agreeing name), so every other caller stays byte-identical.
+    Escaped here, at the HTML sink."""
+    note = item.get("price_unchecked") if isinstance(item, dict) else None
+    why = note.get("why") if isinstance(note, dict) else None
+    if not isinstance(why, str) or not why.strip():
+        return ""
+    return ('<div style="color:#78716c;font-size:11px;margin-top:4px">Not checked: '
+            + _html.escape(why) + "</div>")
+
+
 def _sizing_cap_note(sz: dict, budget: "dict | None" = None, is_pick: bool = True) -> str:
     """Budget markers (if any) followed by the concentration-cap disclosure
     row. `budget=None` keeps every pre-budget caller byte-identical."""
@@ -1309,7 +1325,7 @@ def render_daily_action_email(
       {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-bottom:3px">→ {act_str}</div>' if act_str else ''}
       {f'<div style="color:#fbbf24;font-size:12px;margin-bottom:4px">⚠️ {guard}</div>' if guard else ''}
       {f'<div style="color:#a8a29e;font-size:12px">{thesis}</div>' if thesis else ''}
-      {_cap_note}{_rr_line_html(_tp)}{_wash_note_html(wash_notes, _tp.get("ticker"))}
+      {_cap_note}{_rr_line_html(_tp)}{_price_unchecked_line_html(_tp)}{_wash_note_html(wash_notes, _tp.get("ticker"))}
     </div>"""
 
     # ── Section 2a: the scan's reach + where the movers are decided (B2-lite C2) ──
@@ -1551,7 +1567,7 @@ def render_intraday_entry_email(
           <div style="color:#fbbf24;font-size:12px;margin-top:3px">
             ⚠️ Price moves fast — verify live before acting.
           </div>
-          {_cap_note}{_rr_line_html(e)}{_wash_note_html(wash_notes, e.get("ticker"))}
+          {_cap_note}{_rr_line_html(e)}{_price_unchecked_line_html(e)}{_wash_note_html(wash_notes, e.get("ticker"))}
         </div>""")
 
     spy_line = ""

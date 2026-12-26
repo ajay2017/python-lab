@@ -257,14 +257,16 @@ def test_paused_is_the_note_with_zero_calls():
 
 
 # ═══════════════════ the batch: one call for the normal case ═════════════════════════
-def test_the_normal_case_is_one_stock_batch_one_etf_batch_then_per_add_names():
+def test_the_normal_case_is_one_stock_batch_one_etf_batch_one_adds_batch():
+    # XcheckGrowTodaySize C2: the adds are ONE batch (C1 review), so a clear bull day is three calls
     reader, spy = _reader(_agree_all(*_ALL))
     _go(_scn(), _bull(), reader)
     assert spy.calls[0] == ["ZENRG", "ZHLTH", "ZMOVE", "ZMOVE2"]
     assert spy.calls[1] == ["SPY"]
-    assert all(len(c) == 1 for c in spy.calls[2:])         # an add costs one per-name read
+    assert len(spy.calls) == 3                             # no per-add read after the batch
     held_names = {r["ticker"] for r in _scn()["port_rows"]}
-    assert all(c[0] in held_names for c in spy.calls[2:])
+    assert len(spy.calls[2]) > 1 and set(spy.calls[2]) <= held_names
+    assert "ZADDOK" in spy.calls[2]
 
 
 def test_a_refill_after_a_dispute_costs_one_per_name_call():

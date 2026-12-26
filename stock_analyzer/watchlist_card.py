@@ -108,10 +108,20 @@ def lane_read(grow, today) -> dict:
     ``day`` / ``grow_tickers`` / ``per_ticker``), built from the SAME `collect_candidates` call,
     so `entry_rr_hold.in_lane` reads the Grow Today lane identically in the app and here.
     ``grow_tickers`` None = no usable Grow Today dict ("unknown", never "no picks"); a built
-    brief with no picks is ``[]``. Pure; imports lazily (an import cycle through
+    brief with no picks is ``[]``. ``price_held`` (XcheckGrowTodaySize C2): the sorted, upper-cased
+    tickers Grow Today held this run because their two price sources disagree
+    (`grow["price_held_picks"]`), as 🏠 Home's budget cache carries them, so `entry_rr_hold.in_lane`
+    refuses such a name the Grow-lane exemption and the card applies the price check; ``[]`` =
+    checked, none held; None = unknown (no Grow Today dict, or one without a `price_held_picks`
+    list), never read as "none held". Pure; imports lazily (an import cycle through
     `entry_eligibility`)."""
     from stock_analyzer import budget_view
+    price_held = None
+    if isinstance(grow, dict) and isinstance(grow.get("price_held_picks"), list):
+        price_held = sorted({str(it.get("ticker") or "").strip().upper()
+                             for it in grow["price_held_picks"] if isinstance(it, dict)} - {""})
     return {"day": today.isoformat(),
             "grow_tickers": (sorted({c["ticker"] for c in budget_view.collect_candidates(grow)})
                              if isinstance(grow, dict) else None),
+            "price_held": price_held,
             "per_ticker": {}}

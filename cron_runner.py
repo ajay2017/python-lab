@@ -773,6 +773,53 @@ def _log_watchlist_stretch(payload) -> None:
             pass       # a broken logger must never change the lane's outcome
 
 
+def _grow_price_line(payload, lane: str) -> "str | None":
+    """The scan / intraday log line for Grow Today's price cross-check (XcheckGrowTodaySize C2):
+    "scan: price_held=N" (the new picks, movers and ETF picks held because their two price
+    sources disagree; a held add is not counted, its `[xcheck-hold]` line is the record; the
+    engine's `diag["price_held"]`). None when the payload carries no count
+    (a failed build, an older engine). Log only: a held or unchecked name never reddens the lane.
+    Pure; never raises."""
+    try:
+        d = payload.get("diag") if isinstance(payload, dict) else None
+        n = d.get("price_held") if isinstance(d, dict) else None
+        if isinstance(n, bool) or not isinstance(n, int):
+            return None
+        return f"{lane}: price_held={n}"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _watchlist_price_line(payload) -> "str | None":
+    """The scan-log line for the Watchlist's price cross-check (XcheckGrowTodaySize C2):
+    "watchlist price_held=N unchecked=M" (the not-held, non-lane Ready names whose two price
+    sources disagree / that couldn't be checked; `payload["price_held"]` / `["price_unchecked"]`).
+    None when either list is absent. Log only. Pure; never raises."""
+    try:
+        if not isinstance(payload, dict):
+            return None
+        held, unch = payload.get("price_held"), payload.get("price_unchecked")
+        if not isinstance(held, (list, tuple)) or not isinstance(unch, (list, tuple)):
+            return None
+        return f"watchlist price_held={len(held)} unchecked={len(unch)}"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _log_price_lines(*lines) -> None:
+    """Log each non-empty price-check line. Additive and exception-safe: it never touches the
+    lane's failures or exit code."""
+    try:
+        for line in lines:
+            if line:
+                _log(line)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            _log(f"price-check line FAILED - {str(exc)[:120]} - continuing.")
+        except Exception:  # noqa: BLE001
+            pass       # a broken logger must never change the lane's outcome
+
+
 def _watchlist_group_lines(payload) -> list:
     """The scan-log lines for the Watchlist's correlated-group cap (ClusterWeightUncapped C3):
     "watchlist: N held by the correlated-group cap (X, Y)" when the cap firmly held not-held
@@ -3321,6 +3368,7 @@ def _run_scan(now_et, force: bool) -> int:
           and p.get("composite_score") is not None]
     _log(f"morning picks: {len(picks)} new pick(s), {len(hi)} high-conviction (Go): "
          + (", ".join(str(p.get("ticker")) for p in hi) or "(none)"))
+    _log_price_lines(_grow_price_line(payload, "scan"))   # XcheckGrowTodaySize C2: log only
     # Sort so a STOCK pick always leads, never an ETF one -- see
     # _morning_pick_sort_key's own docstring for the full rationale.
     hi.sort(key=_morning_pick_sort_key)
@@ -3348,6 +3396,9 @@ def _run_scan(now_et, force: bool) -> int:
             # failed before making them) -> the watchlist computation makes its
             # own live read rather than skipping the check.
             entry_context=payload.get("entry_context"),
+            # XcheckGrowTodaySize C2: the one price cross-check reader of the run (Grow Today's), so
+            # a name it already read costs the Watchlist no second call. None -> its own.
+            price_reader=payload.get("price_reader"),
             # B3 (entry timing C1): the two reads `entry_rr_hold.in_lane` needs, so a name that is
             # Grow Today's own call today is never stretch-held here (the app Watchlist reads the
             # same lane). An allocations read that failed is None: the lane is unknown, the
@@ -3367,6 +3418,7 @@ def _run_scan(now_et, force: bool) -> int:
             _log_watchlist_beta_read(_wle_payload)
             _log_watchlist_group(_wle_payload)
             _log_watchlist_stretch(_wle_payload)
+            _log_price_lines(_watchlist_price_line(_wle_payload))   # XcheckGrowTodaySize C2
             # Explicit `is None` rather than `or []` so a genuine offline
             # sentinel can never be silently collapsed into "checked, nothing new".
             _wle_entries = _wle_payload.get("entries")
@@ -3657,6 +3709,8 @@ def _run_scan(now_et, force: bool) -> int:
             # ClusterWeightUncapped C3: held by the correlated-group cap / no group decision.
             if d.get("group_held"):        _drop.append(f"{d['group_held']} correlated-group cap")
             if d.get("group_nodecision"):  _drop.append(f"{d['group_nodecision']} no group decision")
+            # XcheckGrowTodaySize C2: the pick's two price sources disagree (held, no size).
+            if d.get("price_held"):        _drop.append(f"{d['price_held']} held (price sources disagree)")
             if _drop:
                 _why += " · dropped: " + ", ".join(_drop)
         else:
@@ -4065,6 +4119,7 @@ def _run_intraday(now_et, force: bool) -> int:
         _log(f"engine note: {e}")
     _log(payload.get("net_capital_check") or "net capital source=n/a frame=not computed")
     _log_beta_unread(payload, "picks")   # CronBetaUnreadAppReads step 1: log only
+    _log_price_lines(_grow_price_line(payload, "intraday"))   # XcheckGrowTodaySize C2: log only
     _news_line = _news_feed_check(payload.get("news_feed"))
     if _news_line:
         _id_failures.append(_news_line)

@@ -624,16 +624,29 @@ def _calls_with_kw(path, kw):
             and any(k.arg == kw for k in c.keywords)]
 
 
-@pytest.mark.parametrize("rel", ["cron_runner.py", "stock_analyzer/headless_alert_engine.py",
-                                 "stock_analyzer/redeploy_buy_check.py"])
-def test_the_cron_and_redeploy_do_not_pass_price_check(rel):
+@pytest.mark.parametrize("rel", ["cron_runner.py", "stock_analyzer/redeploy_buy_check.py"])
+def test_the_cron_runner_and_redeploy_do_not_pass_price_check(rel):
     # XcheckGrowTodaySize C1 wired `daily_briefing` (Grow Today, behind its `price_check_for`
-    # reader: tests/test_grow_price_hold.py pins it); the cron (C2) and the redeploy headlines
-    # (C3) are still unwired
+    # reader: tests/test_grow_price_hold.py pins it) and C2 wired the cron's ENGINE (below);
+    # `cron_runner.py` only logs and passes the reader along, and the redeploy headlines (C3) are
+    # still unwired
     path = ROOT / rel
     assert _calls_with_kw(path, "price_check") == []
     src = path.read_text(encoding="utf-8")
     assert "check_price_dispute" not in src and "price_dispute_hold" not in src
+
+
+def test_the_cron_engine_passes_the_price_check_to_grow_today_and_the_watchlist_card():
+    # XcheckGrowTodaySize C2 inverts F-385's "the cron is unwired": the engine hands one reader to
+    # `build_daily_briefing` (`price_check_for=`) and the price state to the ONE shared card
+    # builder call (`price_check=`); tests/test_cron_price_hold.py pins the behaviour
+    path = ROOT / "stock_analyzer" / "headless_alert_engine.py"
+    calls = [c for c in _calls_with_kw(path, "price_check_for")
+             if getattr(c.func, "id", getattr(c.func, "attr", None)) == "build_daily_briefing"]
+    assert len(calls) == 1
+    cards = [c for c in _calls_with_kw(path, "price_check")
+             if ast.unparse(c.func) == "watchlist_card.build_card"]
+    assert len(cards) == 1
 
 
 @pytest.mark.parametrize("rel", ["stock_analyzer/redeploy_buy_check.py"])

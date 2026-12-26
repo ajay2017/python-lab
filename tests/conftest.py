@@ -214,6 +214,18 @@ def _no_real_finnhub_quote(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_price_crosscheck(monkeypatch):
+    """XcheckGrowTodaySize C2: the headless engine reads one price cross-check per run (Grow
+    Today's batch and each Watchlist ENTER_NOW name). `data.crosscheck_prices` goes out to Finnhub
+    / Yahoo through plain `requests`, which the yfinance guard above does not stop, so an engine
+    test that reaches a pick would make a real call. Read "nothing came back" (every name reads
+    "couldn't be checked": sized, with the note), the safe direction; a test that needs a row
+    patches it itself (monkeypatch stacks; the later patch wins)."""
+    from stock_analyzer import data as _data
+    monkeypatch.setattr(_data, "crosscheck_prices", lambda tickers: {})
+
+
+@pytest.fixture(autouse=True)
 def _clear_market_trend_read(monkeypatch):
     """Entry-holds Batch A1: the headless engine reads the S&P 500 trend through
     `market_trend_fetch.fetch_or_none` (one network read per run). With the network

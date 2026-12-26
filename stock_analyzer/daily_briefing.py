@@ -2926,6 +2926,18 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                     "composite_score": _f(_wr.get("Score"), None),
                     "momentum_score":  None,
                 })
+    # XcheckGrowTodaySize C2 (C1 review): the bull-day adds that reach the shared entry check are
+    # read in ONE batch, so a clear bull day costs one call for every add instead of one per add.
+    # The names are the held rows that clear the add rule (`_add_entry_ok`); a name an earlier gate
+    # holds is read too (one batch, no extra call) and simply never asked for. `_entry_verdict`'s
+    # per-name read stays the fallback for a name outside the batch.
+    if (tone == "bull" and port_df is not None and price_check_for is not None
+            and _price_adds_on["on"]):
+        try:
+            price_check_for.prefetch([str(_pr["Ticker"]) for _, _pr in port_df.iterrows()
+                                      if _add_entry_ok(_pr)])
+        except Exception:
+            pass
     if tone == "bull" and port_df is not None:
         for _, row in port_df.iterrows():
             sig = str(row.get("Signal", ""))

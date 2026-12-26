@@ -52,6 +52,8 @@ from stock_analyzer import trim_sizing as _trim_sizing
 from stock_analyzer import stop_breach_text as _stop_breach_text
 from stock_analyzer import stop_breach_timing as _stop_breach_timing
 from stock_analyzer import market_time as _market_time
+from stock_analyzer import price_check_run as _price_check_run   # XcheckGrowTodaySize C2: one per-run price cross-check reader
+from stock_analyzer import price_dispute_hold as _price_dispute_hold
 from stock_analyzer import held_stop as _held_stop
 from stock_analyzer import held_stop_carry as _held_stop_carry
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
@@ -144,6 +146,24 @@ def _log_beta_unpriced(beta_fit_result, lane: str) -> None:
                 info.get("pct"), info.get("combined_pct"))
     except Exception:
         pass
+
+
+def _price_reader():
+    """XcheckGrowTodaySize C2: the ONE price cross-check reader of a cron run (shared by Grow
+    Today and the Watchlist lane). Wraps the same batch cross-check the app's Home reads
+    (`data.crosscheck_prices`) and the same degraded-validator flag (`crosscheck_validator_degraded`),
+    on the ET clock; a DISPUTED name logs one `[xcheck-hold]` line. A reader that can't be built
+    (the data layer won't import, the degraded flag raises) is a PAUSED reader: every name reads
+    "couldn't be checked" with zero calls, sized with the note, never a silent pass. Never raises."""
+    try:
+        from stock_analyzer import data as _data
+        paused = bool(_data.crosscheck_validator_degraded())
+        return _price_check_run.make_reader(
+            crosscheck=lambda tickers: _data.crosscheck_prices(tickers),
+            now=_market_time.now_et, paused=paused, log=print)
+    except Exception:
+        return _price_check_run.make_reader(
+            crosscheck=lambda tickers: {}, now=_market_time.now_et, paused=True, log=print)
 
 
 def _vix_read() -> tuple:
@@ -1480,6 +1500,12 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         ctx_ok=True, ctx_reason=None, port_risk=ctx.get("port_risk"),
         risk_coverage=ctx.get("risk_coverage"),
         spy_present=_beta_read_cause.spy_read(ctx.get("spy_6mo")), beta_fit_result=_beta_fit)
+    # XcheckGrowTodaySize C2: ONE price cross-check reader for the run, shared with the Watchlist
+    # lane (returned as `price_reader`). `build_daily_briefing` reads it only while the S&P 500
+    # trend reads clear and only on a full evaluation (a held, weekend, holiday, pre-open or
+    # after-close day makes no call); a disputed pick is held there (`price_held_picks`), an
+    # unchecked one keeps its size with the "couldn't be checked" note.
+    _price_rdr = _price_reader()
     try:
         brief = build_daily_briefing(
             port_df=port_df, alert_list=[], risk_recs=[], news_items=news_items,
@@ -1526,10 +1552,12 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             # name whose cost basis is unreliable. A ctx without the set passes None.
             split_flagged=(ctx.get("split_flagged")
                            if isinstance(ctx.get("split_flagged"), set) else None),
+            price_check_for=_price_rdr,
         )
     except Exception as e:
         return {"picks": [], "built_at": built_at,
                 "errors": errors + [f"build_daily_briefing failed: {e}"],
+                "price_reader": _price_rdr,
                 # C5b: the holdings frame the post-trade rooms read (same `port_df` the Brief used)
                 "cap_room_frame": cap_room.frame_of(port_df),
                 # The tone/macro reads were already made: the Watchlist email
@@ -1627,6 +1655,11 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
                       "as_of": group_read.get("as_of")},
         "group_held": group_cap_surfaces.held_counts(grow)["held"],
         "group_nodecision": group_cap_surfaces.held_counts(grow)["nodecision"],
+        # XcheckGrowTodaySize C2: new picks / movers / ETF picks held because their two price
+        # sources disagree (`price_held_picks`; a held ADD goes to `entry_held_adds` and is not
+        # counted here: its `[xcheck-hold]` log line is the record). Log only.
+        "price_held": (len(grow["price_held_picks"])
+                       if isinstance(grow.get("price_held_picks"), list) else None),
     }
     # Macro calendar coverage — passes through from _grow_today's LATE-built
     # "macro_coverage_expired" key so the email renderers can show the
@@ -1685,6 +1718,9 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             # was built with ({"state", "unpriced_sectors", "unpriced"}), so the pick
             # email can say a partly priced book held names in the unpriced sector.
             "fit_state": _beta_fit["fit_state"],
+            # XcheckGrowTodaySize C2, additive: this run's price cross-check reader, handed to
+            # `compute_watchlist_entries` so a name Grow Today already read costs no second call.
+            "price_reader": _price_rdr,
             # CronBetaUnreadAppReads step 1, additive and log only: why the book beta was
             # unread this run (`beta_read_cause.why`; None = read). No decision reads it.
             "beta_unread_why": _beta_unread_why,
@@ -1797,6 +1833,7 @@ def compute_watchlist_entries(
     ctx: dict | None = None,
     entry_context: dict | None = None,
     grow_lane: dict | None = None,
+    price_reader=None,
 ) -> dict:
     """Return {"entries": [...] | None, "built_at": <ET iso>, "errors": [...],
     "reason": str | None, "gate_degraded": bool,
@@ -1810,6 +1847,7 @@ def compute_watchlist_entries(
     "earnings_unknown": [...], "trend_unread": [...], "stretch_unread": [...],
     "group_unread": [...], "group_unmeasured": [...]},
     "stretch_held": [{"ticker", "stretch"}, ...],
+    "price_held": [...], "price_unchecked": [...],
     "group_cap": {"state", "reason", "source"}, "group_held": [...],
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
     "gate_ledger_rows": [...], "entries_unchecked": [...] | None, "n_ready_new": int,
@@ -1852,6 +1890,13 @@ def compute_watchlist_entries(
     caller) = the lane is unknown for every name: the check applies. `stretch_held` lists the
     not-held names the stretch check firmly held (log only); `checks_held["stretch_unread"]`
     the not-held names whose BINDING hold was a stretch that couldn't be measured (the lane fails).
+
+    `price_reader` (XcheckGrowTodaySize C2): the run's `price_check_run` reader (compute_morning_picks'
+    `price_reader`, so a name Grow Today already read costs no second call); None builds this run's
+    own. Only a card that reached ENTER_NOW, is not held and is not Grow Today's own call is
+    rebuilt with the price check (the page's two-pass): a disputed one becomes ENTRY_HELD and is
+    never captured, emailed or allocated, an unchecked one keeps its size and the card's own
+    "Not checked" note. `price_held` / `price_unchecked`: those tickers (sorted; log only).
 
     `entry_context` (shared-entry-check chunk 5): compute_morning_picks'
     `entry_context` -- {"market_context", "macro_events", "trend_state", "group_read"} -- so both
@@ -2145,6 +2190,13 @@ def compute_watchlist_entries(
             errors.append(f"entry stretch lane read failed: {e}")
             _lane_cache = None
 
+    # XcheckGrowTodaySize C2: the price check's reader, shared with Grow Today's when the caller
+    # hands it over (one call per ticker per run at most: the reader memoises).
+    _price_rdr = (price_reader if callable(getattr(price_reader, "state", None))
+                  else _price_reader())
+    _price_held_wl: list = []
+    _price_unchecked_wl: list = []
+
     # ── Per-ticker: bundle load → portfolio_ctx → build_watchlist_recommendation ──
     qualifying: list[dict] = []
     all_cards: list[dict] = []   # every card, for the Watchlist ledger rows
@@ -2237,10 +2289,32 @@ def compute_watchlist_entries(
             # BuyWindowSplit Part 2 C1a: the one shared card builder (the sector context is
             # computed above, outside this try, and handed in; the soft-caution keys the page
             # supplies are deliberately not passed headlessly: see watchlist_card.build_card).
-            card = watchlist_card.build_card(
-                t, data, port_df=port_df, portfolio_beta=portfolio_beta,
-                fit_state=_fit_state, run_ctx=_entry_run_ctx, news_items=_news_items,
-                grow_lane=_lane, group_read=_group_read, sector_ctx=_sctx)
+            def _card_for(_pc, _t=t, _data=data, _gl=_lane, _ni=_news_items, _sc=_sctx):
+                # the ONE call site of the shared card builder (pass 0 and the price pass differ
+                # only in `price_check`)
+                return watchlist_card.build_card(
+                    _t, _data, port_df=port_df, portfolio_beta=portfolio_beta,
+                    fit_state=_fit_state, run_ctx=_entry_run_ctx, news_items=_ni,
+                    grow_lane=_gl, group_read=_group_read, sector_ctx=_sc, price_check=_pc)
+
+            card = _card_for(None)
+            # XcheckGrowTodaySize C2, the page's two-pass price check (app.py Home's lane): pass 0
+            # builds with no price read; ONLY a card that reached ENTER_NOW, for a name not held
+            # and not Grow Today's own call today (`_lane` True), pays one cross-check read and is
+            # rebuilt with it (a dispute holds the name: ENTRY_HELD). ENTRY_HELD cards are never
+            # rebuilt (never emailed), so a trend-held day makes no call. Deliberately narrower than
+            # the app's ENTER_NOW-or-ENTRY_HELD rebuild (app.py Home lane / 📋 Watchlist page): the
+            # emails, the enter_now capture and the allocations read ENTER_NOW only, and a dispute
+            # on an ENTRY_HELD card changes no ledger row (watchlist_advisor._hold_suppression_kind).
+            if (isinstance(card, dict) and card.get("action") == "ENTER_NOW"
+                    and _t_key not in held_set and _lane is not True):
+                _pst = _price_rdr.state(t)
+                card = _card_for(_pst)
+                if isinstance(_pst, dict):
+                    if _pst.get("state") == _price_dispute_hold.DISPUTED:
+                        _price_held_wl.append(_t_key)
+                    elif _pst.get("state") == _price_dispute_hold.UNCHECKED:
+                        _price_unchecked_wl.append(_t_key)
         except Exception as e:
             errors.append(f"{t}: recommendation build failed ({e})")
             continue
@@ -2671,6 +2745,10 @@ def compute_watchlist_entries(
         # B3: the not-held names the price-stretch check firmly held (G-40 is written only when
         # stretch is the sole hold); log only, no email or lane effect.
         "stretch_held": _stretch_held,
+        # XcheckGrowTodaySize C2, log only: the not-held names the price cross-check held (their
+        # two price sources disagree) and the ones it couldn't check (sized, with the note).
+        "price_held": sorted(set(_price_held_wl)),
+        "price_unchecked": sorted(set(_price_unchecked_wl)),
         "entry_run": _entry_run, "gate_ledger_rows": gate_ledger_rows,
         # CronBetaUnreadAppReads step 1, additive and log only: why this run's book beta was
         # unread (`beta_read_cause.why`; None = read, or a flat book). No decision reads it.
