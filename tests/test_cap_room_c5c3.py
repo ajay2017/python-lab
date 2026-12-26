@@ -40,14 +40,14 @@ PRE = (f"{HEAD} ANT, CRWD, OKTA move together and are 31.8% of your holdings "
        "them, and any size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives a new buy that moves with them, keeps "
        "the group at or under 35% after the trade; a new buy is held when the holdings it moves "
        "with together reach 35%, or when its link to them can't be measured.")
-NUMBER = (" After today's emailed and 🏠 Grow Today buys, the group cap limits a further "
+NUMBER = (" After today's emailed buys and the buys 🏠 Home sizes, the group cap limits a further "
           "buy into the group to 3.0% of your holdings today.")
 ROOM = PRE + NUMBER + TAIL
 LATER = PRE + (" No room figure here: a buy email came after 🏠 Home's last check and may have "
                "used some of the group's room.") + TAIL
 UNCHECKED = PRE + (" No room figure here: today's buy emails couldn't be checked against 🏠 Home's "
                    "last check.") + TAIL
-USED_UP = PRE + (" Today's emailed and 🏠 Grow Today buys use the rest of the group's room, so the "
+USED_UP = PRE + (" Today's emailed buys and the buys 🏠 Home sizes use the rest of the group's room, so the "
                  "group cap allows no further buy into the group today.") + TAIL
 TOP = ["ANT", "CRWD", "OKTA"]
 WED = datetime.date(2026, 12, 23)

@@ -616,7 +616,8 @@ class TestNetCapitalCap:
         # 9 -> 10 with LeverageLimits C4 (the drawdown tier);
         # 10 -> 11 with ClusterWeightUncapped C5b (every size also fits the post-trade sector / group rooms).
         # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (an emailed Watchlist name is a budget candidate).
-        assert SIZING_FORMULA_VERSION == 12
+        # 12 -> 13 with BuyWindowSplit Part 2 C3b-8a (Home links Watchlist lane names into the group room).
+        assert SIZING_FORMULA_VERSION == 13
 
     def test_net_capital_none_is_byte_identical_to_pre_f255_output(self):
         """_position_size_for_render(..., net_capital=None) (the default, and

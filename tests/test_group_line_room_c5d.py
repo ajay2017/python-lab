@@ -77,7 +77,7 @@ def test_without_a_budget_the_under_cap_line_is_the_plain_sizing_rule():
 
 def test_room_after_todays_buys():
     b = _budget([_grp(TOP, 3.0, 2.0)])
-    assert _line(b) == PRE + (" After today's emailed and 🏠 Grow Today buys, the group cap limits a further "
+    assert _line(b) == PRE + (" After today's emailed buys and the buys 🏠 Home sizes, the group cap limits a further "
                               "buy into the group to 3.0% of your holdings today.") + TAIL
 
 
@@ -89,7 +89,7 @@ def test_room_with_nothing_committed_yet():
 
 def test_room_all_used_by_todays_buys():
     b = _budget([_grp(TOP, 0.0, 2.0)])
-    assert _line(b) == PRE + (" Today's emailed and 🏠 Grow Today buys use the rest of the group's room, so "
+    assert _line(b) == PRE + (" Today's emailed buys and the buys 🏠 Home sizes use the rest of the group's room, so "
                               "the group cap allows no further buy into the group today.") + TAIL
 
 
@@ -148,7 +148,7 @@ def test_the_tolerance_boundary_on_left_and_committed():
     assert "the group cap allows no buy into the group today" in _line(_budget([_grp(TOP, tol, tol)]))
     assert "limits a buy into the group to under 0.1%" in _line(_budget([_grp(TOP, 2e-9, tol)]))
     assert "allows no further buy into the group today" in _line(_budget([_grp(TOP, tol, 2e-9)]))
-    assert "After today's emailed and 🏠 Grow Today buys, the group cap limits a further buy" in _line(
+    assert "After today's emailed buys and the buys 🏠 Home sizes, the group cap limits a further buy" in _line(
         _budget([_grp(TOP, 2e-9, 2e-9)]))
 
 

@@ -605,10 +605,10 @@ def test_render_adapter_sized_add_copies_the_room_fields():
 
 # ── 10. budget ────────────────────────────────────────────────────────────────
 
-def test_versions_are_twelve_and_equal():
+def test_versions_are_thirteen_and_equal():
     # 10 -> 11 with ClusterWeightUncapped C5b (the post-trade sector / group rooms);
-    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26)
-    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 12
+    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26); 12 -> 13 with C3b-8a (2026-12-26)
+    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 13
 
 
 @pytest.mark.parametrize("marker", [

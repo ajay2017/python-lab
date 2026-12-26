@@ -205,12 +205,12 @@ def _room_text(view, cap) -> str:
         text += (f" Today's buys can join {_join(extras)} to this group, so its room counts "
                  f"{'it' if len(extras) == 1 else 'them'} too.")
     if left > _TOL and committed > _TOL:
-        text += (f" After today's emailed and 🏠 Grow Today buys, the group cap limits a further buy into "
+        text += (f" After today's emailed buys and the buys 🏠 Home sizes, the group cap limits a further buy into "
                  f"the group to {x} of your holdings today.")
     elif left > _TOL:
         text += f" The group cap limits a buy into the group to {x} of your holdings today."
     elif committed > _TOL:
-        text += (" Today's emailed and 🏠 Grow Today buys use the rest of the group's room, so the group cap "
+        text += (" Today's emailed buys and the buys 🏠 Home sizes use the rest of the group's room, so the group cap "
                  "allows no further buy into the group today.")
     else:
         text += (f" The group has no room left under {cap:g}% at the prices today's sizes used, so "
@@ -292,7 +292,7 @@ def group_line(read, budget=None, today=None, allocs=ALLOCS_NOT_PASSED) -> str:
     size Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under the cap after the trade),
     and, when `budget` (`_new_position_budget_cache`, read with `get_or_offline`) is today's
     (`budget["day"]` equals `today.isoformat()`, ET), is state "ok" and has one room bucket that
-    holds the whole top group, the room left in it after today's emailed and 🏠 Grow Today buys. A budget
+    holds the whole top group, the room left in it after today's emailed buys and the buys 🏠 Home sizes. A budget
     that is absent, stale, called, unbuilt, or whose bucket doesn't match adds nothing (the
     cards and the 📐 line own those causes); a trend-held day has no bucket, so no number.
 

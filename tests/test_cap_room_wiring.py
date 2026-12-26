@@ -602,19 +602,21 @@ def test_22_on_a_held_day_no_candidate_reaches_allocate_and_no_unknown_appears()
 # ═══ G (23): versions and the golden file ════════════════════════════════════
 def test_23_versions_are_equal_and_12_and_the_history_lines_are_dated():
     # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26); version 11's own lines stay pinned
-    assert dbud.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 12
+    assert dbud.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 13
     src = (ROOT / "stock_analyzer" / "daily_briefing.py").read_text(encoding="utf-8")
     assert re.search(r"^#\s+11 = ClusterWeightUncapped C5b \(2026-12-24\)", src, re.M)
     assert re.search(r"^#\s+12 = BuyWindowSplit Part 2 C3b-4 \(2026-12-26\)", src, re.M)
+    assert re.search(r"^#\s+13 = BuyWindowSplit Part 2 C3b-8a \(2026-12-26\)", src, re.M)
     assert re.search(r"^#\s+10 = ", src, re.M)                       # a number is never reused
     bsrc = (ROOT / "stock_analyzer" / "daily_budget.py").read_text(encoding="utf-8")
     assert "# Version 11 (ClusterWeightUncapped C5b, 2026-12-24)" in bsrc
     assert "# Version 12 (BuyWindowSplit Part 2 C3b-4, 2026-12-26)" in bsrc
+    assert "# Version 13 (BuyWindowSplit Part 2 C3b-8a, 2026-12-26)" in bsrc
 
 
 def test_23_the_golden_file_moved_only_by_its_version():
     text = (ROOT / "tests" / "fixtures" / "grow_today_golden.json").read_text(encoding="utf-8")
-    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"12"}   # 11 until C3b-4
+    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"13"}   # 12 until C3b-8a, 11 until C3b-4
     assert json.loads(text)
 
 

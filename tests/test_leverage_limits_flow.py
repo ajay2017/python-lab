@@ -611,16 +611,16 @@ def test_app_and_cron_agree_on_a_cool_book(monkeypatch):
 
 
 # ============================ 11. pins
-def test_the_sizing_versions_are_12():
-    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26)
-    assert dbud.BUDGET_SIZING_VERSION == 12
-    assert SIZING_FORMULA_VERSION == 12
+def test_the_sizing_versions_are_13():
+    # 12 -> 13 with BuyWindowSplit Part 2 C3b-8a (2026-12-26)
+    assert dbud.BUDGET_SIZING_VERSION == 13
+    assert SIZING_FORMULA_VERSION == 13
 
 
-def test_the_golden_fixture_carries_only_version_12():
+def test_the_golden_fixture_carries_only_version_13():
     text = (ROOT / "tests" / "fixtures" / "grow_today_golden.json").read_text(encoding="utf-8")
     versions = set(re.findall(r'"sizing_version":\s*(\d+)', text))
-    assert versions == {"12"}, versions   # 12 = BuyWindowSplit Part 2 C3b-4 (11 = C5b rooms, 10 = LeverageLimits C4 drawdown tier, 9 = C5, 8 = B-core)
+    assert versions == {"13"}, versions   # 13 = C3b-8a (12 = BuyWindowSplit Part 2 C3b-4, 11 = C5b rooms, 10 = LeverageLimits C4 drawdown tier, 9 = C5, 8 = B-core)
 
 
 _REC_FLAGS = ("budget_unknown", "budget_leverage_held", "budget_exhausted",

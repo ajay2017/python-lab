@@ -1768,6 +1768,11 @@ _GATE_FILES = {
     # Catalyst). A book that isn't `_buy_book_inputs()`'s drops the group cap; a wrong mapping
     # states a different call than 📈 Analysis.
     "stock_analyzer/buy_call_relay.py",
+    # Added 2026-12-26 (BuyWindowSplit Part 2 C3b-8a, docs/plans/buy-window-part2-spec.md): decides which
+    # Watchlist lane and emailed-allocation names Home links into the group room, measures the pairs, and
+    # extends Grow Today's `room_links`; a wrong link leaves a pair of names that move together sized as
+    # unlinked and can break GROUP_CEILING.
+    "stock_analyzer/lane_room_links.py",
     # Added 2026-12-26 (batch 1b C3a, docs/plans/batch-1b-golden-rule-legs.md Q7): the shared
     # composite lookup and the buy / verify reconciler. A wrong class reads a withheld or ETF
     # verdict as a buy call ("go" / "Signals Agree") on every surface that asks it.
