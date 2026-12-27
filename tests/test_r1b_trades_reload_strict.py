@@ -72,7 +72,9 @@ def _run_helper(monkeypatch_db, state):
     import time
     import pandas as pd
     from types import SimpleNamespace
-    ns = {"st": SimpleNamespace(session_state=state), "db": monkeypatch_db, "pd": pd, "time": time}
+    from stock_analyzer import page_sizing
+    ns = {"st": SimpleNamespace(session_state=state), "db": monkeypatch_db, "pd": pd, "time": time,
+          "page_sizing": page_sizing}
     exec(_helper_src(), ns)
     ns["_reload_trades_after_write"]()
 
@@ -108,3 +110,55 @@ def test_helper_branches_with_fakes():
     rec = st3["_db_load_failure"]
     assert rec["scope"] == "partial" and rec["detail"] == "could not read: trade history"
     assert st3["db_loaded"] is False
+
+
+# ── C4c-0: a trades failure after a watchlist failure keeps the watchlist failure ──────────────
+def test_helper_reads_the_watchlist_members_before_classifying_and_passes_none():
+    h = _helper_src()
+    assert h.index("page_sizing.watchlist_members(") < h.index("db.classify_load_result(")
+    i = h.index("page_sizing.watchlist_members(")
+    j = h.index("db.classify_load_result(")
+    seg = h[i:j]
+    assert "is None" in seg and "_w = None" in seg      # None (not []) when the Watchlist can't be trusted
+
+
+def _bad_db():
+    from types import SimpleNamespace
+    from stock_analyzer import db as real_db
+    return SimpleNamespace(load_trades_or_none=lambda: None,
+                           classify_load_result=real_db.classify_load_result,
+                           _TRADE_COLS=real_db._TRADE_COLS, _HOLDINGS_COLS=real_db._HOLDINGS_COLS)
+
+
+def test_a_trades_failure_after_a_watchlist_failure_keeps_both_in_the_record():
+    import pandas as pd
+    from stock_analyzer import db as real_db
+    wl_fail = real_db.classify_load_result(
+        pd.DataFrame(columns=real_db._HOLDINGS_COLS), None, pd.DataFrame(), 1.0)
+    assert wl_fail["detail"] == "could not read: watchlist"          # the record the first load wrote
+    st = _State(holdings_df=pd.DataFrame(columns=real_db._HOLDINGS_COLS), watchlist=[],
+                db_loaded=True, _db_load_failure=wl_fail)
+    _run_helper(_bad_db(), st)
+    rec = st["_db_load_failure"]
+    assert rec["scope"] == "partial" and rec["detail"] == "could not read: watchlist, trade history"
+    assert st["db_loaded"] is False
+
+
+def test_a_trades_failure_after_a_trades_failure_stays_trades_only_control():
+    import pandas as pd
+    from stock_analyzer import db as real_db
+    first = real_db.classify_load_result(
+        pd.DataFrame(columns=real_db._HOLDINGS_COLS), ["AAA"], None, 1.0)
+    st = _State(holdings_df=pd.DataFrame(columns=real_db._HOLDINGS_COLS), watchlist=["AAA"],
+                db_loaded=True, _db_load_failure=first)
+    _run_helper(_bad_db(), st)
+    assert st["_db_load_failure"]["detail"] == "could not read: trade history"
+
+
+def test_a_trades_failure_with_no_prior_record_and_a_read_watchlist_is_trades_only_control():
+    import pandas as pd
+    from stock_analyzer import db as real_db
+    st = _State(holdings_df=pd.DataFrame(columns=real_db._HOLDINGS_COLS), watchlist=["AAA"],
+                db_loaded=True)
+    _run_helper(_bad_db(), st)
+    assert st["_db_load_failure"]["detail"] == "could not read: trade history"

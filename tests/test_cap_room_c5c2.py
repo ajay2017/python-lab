@@ -142,16 +142,24 @@ def test_w2_the_watchlist_measures_rooms_on_its_own_frame_unless_home_is_stale()
 
 # ═══ W3: the Watchlist card is stamped ════════════════════════════════════════
 def test_w3_the_app_watchlist_card_build_is_wrapped_in_stamp_room():
+    # C4c-0: app.py builds no card itself (the page and Home's lane go through `_watchlist_card_for`
+    # -> `watchlist_card.build_checked` -> `build_card`), so the stamp is inside the one builder
     tree = _app_tree()
-    builds = _calls_named(tree, "build_watchlist_recommendation")
-    stamps = _calls_named(tree, "stamp_room")
+    assert _calls_named(tree, "build_watchlist_recommendation") == []
+    assert _calls_named(tree, "stamp_room") == []
+    card_tree = shared_tree(pathlib.Path(__file__).resolve().parent.parent
+                            / "stock_analyzer" / "watchlist_card.py")
+    build_card = next(n for n in ast.walk(card_tree)
+                      if isinstance(n, ast.FunctionDef) and n.name == "build_card")
+    builds = _calls_named(build_card, "build_watchlist_recommendation")
+    stamps = _calls_named(build_card, "stamp_room")
     assert len(builds) == 1 and len(stamps) == 1
-    assert stamps[0].args and stamps[0].args[0] is builds[0]
-    assert len(stamps[0].args) == 5
-    assert [ast.unparse(a) for a in stamps[0].args[1:]] == [
-        "_wt", "_wd", "_wl_ctx", "_wl_group_read"]
-    f = stamps[0].func
-    assert isinstance(f, ast.Attribute) and ast.unparse(f.value) == "watchlist_card"
+    assert [ast.unparse(a) for a in stamps[0].args] == [
+        "card", "ticker", "bundle", "sector_ctx", "group_read"]
+    # the stamped card is the advisor's, and it is what build_card returns
+    assert any(isinstance(n, ast.Assign) and n.value is builds[0] and ast.unparse(n.targets[0]) == "card"
+               for n in ast.walk(build_card))
+    assert any(isinstance(n, ast.Return) and n.value is stamps[0] for n in ast.walk(build_card))
 
 
 # ═══ W4: parity in a Home market-data outage ══════════════════════════════════

@@ -82,7 +82,7 @@ from stock_analyzer.perf_advisor import compute_attribution, build_perf_recommen
 from stock_analyzer import held_sell_relay   # PerfDiagSellZoneEitherOr C1: 📊 Diagnostics relays Act Today's sell call
 from stock_analyzer.earnings_advisor import build_earnings_playbook, analyst_fields as _analyst_fields
 from stock_analyzer import earnings_intel as _earn_intel
-from stock_analyzer.watchlist_advisor import build_watchlist_recommendation, sort_key_for_action
+from stock_analyzer.watchlist_advisor import sort_key_for_action
 from stock_analyzer.trade_analytics import build_full_analytics
 from stock_analyzer.stress_test import (
     SCENARIOS, run_scenario, run_all_scenarios, beta_fallback_note,
@@ -187,7 +187,7 @@ from stock_analyzer import macro_read        # buy-check C4m: an unreadable macr
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
 from stock_analyzer import unpriced_share   # R7 C3: the unpriced share of the book; the one G-06 beta/fit producer
-from stock_analyzer import watchlist_offline   # WatchlistOfflineMislabel: which cross-check is offline, named plainly (Watchlist banner / Analysis note)
+from stock_analyzer import watchlist_offline   # WatchlistOfflineMislabel: which cross-check is offline, named plainly (Analysis note, Signals / Risk views)
 from stock_analyzer import trend_hold          # entry-holds Batch A1: the S&P 500 trend holds new entries (G-37 / G-37g)
 from stock_analyzer import group_cap, group_cap_surfaces   # ClusterWeightUncapped C2a: the correlated-group cap (G-39g), read once per Home run
 from stock_analyzer import market_trend_fetch   # entry-holds Batch A1: the ONE network read of the market trend (shared with the cron)
@@ -195,7 +195,8 @@ from stock_analyzer import corr_add_unread      # entry-holds Batch A1: wording 
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
 from stock_analyzer import redeploy_buy_check   # Batch 4: the one buy check on the redeploy headlines (Home Rebalance plan, Signals ADD) + Grow Today's per-name hold for the Journal note
 from stock_analyzer import analysis_fit_hold   # Batch 4b: a portfolio-fit hold (G-05 / G-06 / unknown or unpriced sector) withholds a not-held Buy's size on 📈 Analysis
-from stock_analyzer import watchlist_card   # C5c: stamp_room puts the room stamps on an app Watchlist card
+from stock_analyzer import watchlist_card   # C4c-0: build_checked builds every app Watchlist card (the page and Home's lane)
+from stock_analyzer import page_sizing, watchlist_mirror   # BuyWindowSplit Part 2 C4c-0: the Watchlist-members read (_reload_trades_after_write) and Home's lane digest stamp
 from stock_analyzer import buy_size   # Batch 1e C2: the one buy ask 📈 Analysis and 🏠 Research a Stock both size, and Research's one-share gate
 from stock_analyzer import buy_call_relay   # Batch 1b C3b: the one assembly of the per-ticker buy / add call (🏠 Research now; Scanner and Catalyst Watch later)
 from stock_analyzer import buy_decision   # Option B C1a: the one per-ticker buy / add decision 📈 Analysis builds (and a second page reads)
@@ -2983,6 +2984,11 @@ def _reload_trades_after_write() -> None:
     _w = st.session_state.get("watchlist")
     if _w is None:
         _w = []
+    # C4c-0: an earlier watchlist read failure stays a failure (None in, "could not read: watchlist"
+    # out), never rewritten as a trades-only record that `watchlist_members` reads as an empty list
+    if page_sizing.watchlist_members(
+            st.session_state.get("watchlist"), st.session_state.get("_db_load_failure")) is None:
+        _w = None
     _fail = db.classify_load_result(_h, _w, None, time.time())
     if _fail is not None:
         st.session_state["_db_load_failure"] = _fail
@@ -3644,8 +3650,9 @@ def _home_lane_inputs(raw_brief, port_df, port_risk, group_read, market_context,
     `_wl_lane_inputs_cache` (BuyWindowSplit Part 2 C3b-4): {"day", "epoch", "built_at", "record",
     "scan_state", "cards": {TICKER: card}}. The lane's candidates are the scan record's Ready and Go
     names plus the names emailed with a size, less held, sold-today and Grow Today's own names; each
-    gets the SAME 📋 Watchlist card the page builds (`watchlist_card.build_card`, the page's inputs
-    and its two-pass price check). Cards are rebuilt only when the cache key moves (ET day, epoch,
+    gets the SAME 📋 Watchlist card the page builds (`_watchlist_card_for` -> `watchlist_card.build_checked`,
+    on this Home run's own inputs, with the page's two-pass price check; Home keeps its own lane,
+    `recheck_lane=False`). Cards are rebuilt only when the cache key moves (ET day, epoch,
     5-minute bucket, the scan heartbeat, the record's stamp, the candidate set or Home's tone read
     time). Render-only wiring: the decision is `watchlist_lane.decide`. Never raises: a failure publishes None and
     returns no record and no cards (the lane then reads unread)."""
@@ -3729,32 +3736,26 @@ def _home_lane_inputs(raw_brief, port_df, port_risk, group_read, market_context,
                     _rctx = {"tone_state": _tone, "macro_map": None, "trend_state": _trend,
                              "trades_read": _sold is not None}
                 _paused = bool(crosscheck_validator_degraded())
+                # Home's own values for the shared card builder (`_watchlist_card_for`). Every lane
+                # candidate is outside THIS run's Grow lists, so the Grow-list leg is not read
+                # (`lane_budget` None; a stale True would skip G-40, the R:R leg and the price check):
+                # only a Grow-source emailed allocation puts a name in lane. `budget_raw` None: no
+                # cached Grow price holds are read either.
+                _home_inp = {
+                    "port_df": port_df, "portfolio_beta": _bf["portfolio_beta"],
+                    "fit_state": _bf["fit_state"], "run_ctx": _rctx, "group_read": group_read,
+                    "held": _held, "allocs": _allocs, "today": _today, "paused": _paused,
+                    "lane_budget": None, "budget_raw": None,
+                }
                 for _tk in _names:
                     try:
                         _b = _bundles.get(_tk) if isinstance(_bundles, dict) else None
                         if _b is None:
                             continue
-                        try:
-                            _news = curate_news_items({_tk: _b})
-                        except Exception:
-                            _news = None
-                        # every lane candidate is outside THIS run's Grow lists, so the Grow-list leg is
-                        # not read (a stale True would skip G-40, the R:R leg and the price check): only
-                        # a Grow-source emailed allocation returns True, anything else None
-                        _gl = entry_rr_hold.in_lane(_tk, None, _allocs, _today)
-                        _kw = dict(port_df=port_df, portfolio_beta=_bf["portfolio_beta"],
-                                   fit_state=_bf["fit_state"], run_ctx=_rctx, news_items=_news,
-                                   grow_lane=_gl, group_read=group_read, soft=None)
-                        # the page's two-pass price check: pass 0 builds with no price read; only a
-                        # not-held, non-lane name that reached ENTER_NOW / ENTRY_HELD pays one
-                        # cross-check call, and pass 1 rebuilds with it (a dispute holds the name)
-                        _card = watchlist_card.build_card(_tk, _b, price_check=None, **_kw)
-                        if (isinstance(_card, dict) and _card.get("action") in ("ENTER_NOW", "ENTRY_HELD")
-                                and _tk not in _held and _gl is not True):
-                            _card = watchlist_card.build_card(
-                                _tk, _b, price_check=price_dispute_hold.ticker_input(
-                                    _tk, None if _paused else _price_xcheck_one(_tk), paused=_paused),
-                                **_kw)
+                        # the page's two-pass price check, as one builder: a name outside Grow's lane
+                        # that reached ENTER_NOW / ENTRY_HELD and isn't held pays one cross-check
+                        # call and is rebuilt with it (a dispute holds the name); a lane name pays none
+                        _card = _watchlist_card_for(_tk, _b, _home_inp, recheck_lane=False)
                         _cards[_tk] = _card
                     except Exception:
                         continue          # no card: `decide` states "no Watchlist card could be built"
@@ -3917,7 +3918,8 @@ def _lane_room_links_brief(brief, allocs, held):
         return _lrl.extend_brief(brief, _names, {})
 
 
-def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, lane_inputs=None):
+def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, lane_inputs=None,
+                                 brief_built_at=None):
     """Budget-adjust a RAW Daily Brief and publish `_new_position_budget_cache`
     (None whenever the budget couldn't be checked -- never {}). Returns the
     brief to render; the raw brief (the `_home_synth_cache` copy) is never
@@ -3930,7 +3932,11 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, 
     Home run, `_lane_inputs_from_cache` after a trade or a release). None = the lane isn't wired: the
     brief is budgeted exactly as before. Otherwise ONE allocations read and ONE trades read feed the
     lane decision, the budget and the C5c stamp, and the lane is merged into a NEW brief before
-    the post-pass; a failure in the lane leg merges an unread lane and never changes Grow Today's sizing."""
+    the post-pass; a failure in the lane leg merges an unread lane and never changes Grow Today's sizing.
+    `brief_built_at` (C4c-0): the ISO stamp of the Brief build this cache describes, copied from the memo
+    (never the publish clock; None when unknown), published as `cache["brief_built_at"]`. The cache also
+    carries `cache["lane"]`, `watchlist_mirror.digest` of the published brief's Grow Today (None = the lane
+    isn't wired or couldn't be read). Nothing reads either field yet."""
     import logging
     _allocs = _budget_strict_allocations()
     _trades = _budget_strict_trades()
@@ -3959,6 +3965,12 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, 
     # states a room number only for allocations this budget counted.
     if isinstance(_out.get("cache"), dict):
         _out["cache"]["alloc_tickers"] = cluster_watch.budget_alloc_stamp(_allocs)
+        _out["cache"]["brief_built_at"] = brief_built_at if isinstance(brief_built_at, str) else None
+        try:
+            _out["cache"]["lane"] = watchlist_mirror.digest(
+                _get_or_offline(_get_or_offline(_out, "brief"), "grow_today"))
+        except Exception:
+            _out["cache"]["lane"] = None
     st.session_state["_new_position_budget_cache"] = _out["cache"]
     if _out.get("crashed"):
         logging.warning("Daily budget post-pass crashed: %s", _out["crashed"])
@@ -4027,15 +4039,18 @@ def _release_budget_allocation_ui(tk):
         _rl_memo = _get_or_offline(st.session_state, "_home_synth_cache")
         _rl_raw = _get_or_offline(_rl_memo, "bundle")
         # Only a TODAY memo brief supplies candidates; an older one is skipped.
+        _rl_today_memo = _get_or_offline(_rl_memo, "date") == _today_et().isoformat()
         _rl_brief = (
-            _get_or_offline(_rl_raw, "_daily_brief")
-            if _get_or_offline(_rl_memo, "date") == _today_et().isoformat() else None
+            _get_or_offline(_rl_raw, "_daily_brief") if _rl_today_memo else None
         )
+        _rl_at = _get_or_offline(_rl_memo, "built_at_iso") if _rl_today_memo else None
         _publish_new_position_budget(
             _rl_brief, _rl_nc,
             _budget_price_map(st.session_state.get("_port_df_enriched")),
             st.session_state.get("_port_df_enriched"),
             lane_inputs=_lane_inputs_from_cache(),   # C3b-4: same epoch, so the cards are reused
+            # C4c-0: the memo's own build stamp (never this click's clock), only for a today memo
+            brief_built_at=_rl_at if isinstance(_rl_at, str) else None,
         )
     except Exception:
         st.session_state["_new_position_budget_cache"] = None
@@ -4165,14 +4180,17 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
             _rb_raw = _get_or_offline(_rb_memo, "bundle")
             # Only a TODAY memo brief supplies candidates; an older one is
             # skipped (the budget numbers themselves don't need it).
+            _rb_today_memo = _get_or_offline(_rb_memo, "date") == _today_et().isoformat()
             _rb_brief = (
-                _get_or_offline(_rb_raw, "_daily_brief")
-                if _get_or_offline(_rb_memo, "date") == _today_et().isoformat() else None
+                _get_or_offline(_rb_raw, "_daily_brief") if _rb_today_memo else None
             )
+            _rb_at = _get_or_offline(_rb_memo, "built_at_iso") if _rb_today_memo else None
             _publish_new_position_budget(
                 _rb_brief, _rb_nc, _budget_price_map(port_df), port_df,
                 # C3b-4: the epoch moved above, so an unlocked card's group room reads unread
                 lane_inputs=_lane_inputs_from_cache(),
+                # C4c-0: the memo's own build stamp (never this trade's clock), only for a today memo
+                brief_built_at=_rb_at if isinstance(_rb_at, str) else None,
             )
         except Exception:
             st.session_state["_new_position_budget_cache"] = None
@@ -6612,6 +6630,259 @@ def _buy_check_run_ctx(need_ctx, pdf) -> dict:
     return {"run_ctx": _an_run_ctx, "tone_state": _an_tone_state,
             "home_state": _an_home_state, "trend_state": _an_trend_state,
             "sold": _an_sold}
+
+
+def _watchlist_card_inputs() -> dict:
+    """Everything one 📋 Watchlist card is built from, read once per run (BuyWindowSplit Part 2
+    C4c-0: moved out of the 📋 Watchlist page, logic unchanged). Render-free: no banner, spinner or
+    stop; the page renders the fit banner, the beta note and the stale banner from the returned
+    values. The only session write is the shared per-day macro-calendar memo key
+    (`_wl_macro_cal_{day}`, the same one 📈 Analysis's `_buy_check_run_ctx` reads); the self-built fit frame
+    is never written to session state. Returns `held` (ONE upper-cased set, so the price-read skip and
+    the page's "already in portfolio" override compare the same names), `trades`, `sold_today`,
+    `trades_read`, the fit (`fit_source`, `port_df`, `port_risk`, `group_read`, `fit_built_at`,
+    `hold_rows`, `portfolio_beta`, `fit_state`), the run context (`tone_state`, `home_state`,
+    `trend_state`, `run_ctx`), `memo`, `budget_raw`, `lane_budget`, `allocs`, `paused` and `today`
+    (read once and used for every "today" below)."""
+    _today = _today_et()
+    # Held tickers: flags "already in portfolio" on ENTER_NOW cards. Upper-cased and stripped (the
+    # journal upper-cases on save, so this is a no-op for stored rows); every consumer compares
+    # upper-cased tickers.
+    _held_tickers = st.session_state.get("holdings_df", pd.DataFrame()).get("Ticker", pd.Series()).tolist()
+    _held: set = {str(_t).strip().upper() for _t in _held_tickers if str(_t).strip()}
+    # Tickers SOLD today (2026-10-11 audit follow-up to B-H1): a name sold this morning is no longer
+    # held, so the held check can't catch it. Same shared rule as the Daily Brief and the cron email
+    # (stock_analyzer/sold_today.py).
+    # SoldTodayLeak (C5-B): the STRICT journal read, never `st.session_state.trades_df` (a failed
+    # read is an empty frame there = "nothing sold today"). None = couldn't be read: the run context
+    # carries `trades_read=False` and the entry check holds every name (`trades_unread`).
+    _trades = _budget_strict_trades()
+    _sold_raw = tickers_sold_on(_trades, _today)
+    _trades_read = _sold_raw is not None
+    _sold_today: set = set() if _sold_raw is None else _sold_raw
+
+    # ── Portfolio-fit context (consumed by the ENTER_NOW risk gate) ──────────
+    # entry-fail-closed C2b (docs/plans/entry-fail-closed-c2b-spec.md): the sector (G-05) and
+    # portfolio-beta (G-06) checks always run against a holdings frame built from the CURRENT
+    # holdings, or the name is HELD with one page banner. Which frame, which banner and which note are
+    # decided in stock_analyzer/watchlist_fit_source.py (this block is wiring only):
+    #   home        Home's ENRICHED frame + Home's beta, only when both caches are ready and the
+    #               book is unchanged
+    #   self_build  a frame built here from holdings_df (never published: its Stop columns are
+    #               blank, and publishing it would mark Home's frame ready); a build that fails reads
+    #               fit "unknown" -> held
+    #   flat        an empty book: weight 0 is true, nothing to build
+    # The self-built frame, its bundles and its beta are NEVER written to st.session_state or any
+    # coordination cache.
+    _hold_df    = st.session_state.get("holdings_df")
+    _hold_known = isinstance(_hold_df, pd.DataFrame)
+    _hold_rows  = _hold_df.to_dict("records") if _hold_known else None
+    _home_df    = st.session_state.get("_port_df_enriched")
+    _home_frame_empty = not (
+        isinstance(_home_df, pd.DataFrame)
+        and not _home_df.empty
+        and "Sector" in _home_df.columns
+    )
+    _fit_source = watchlist_fit_source.decide_source(
+        holdings_empty=(bool(_hold_df.empty) if _hold_known else None),
+        home_frame_state=_coord_cache_state("_port_df_enriched"),
+        home_frame_empty=_home_frame_empty,
+        home_risk_state=_coord_cache_state("_port_risk_cache"),
+        # A trade logged off Home republishes the frame and bumps the epoch but leaves the risk cache
+        # on the pre-trade book: only a risk cache stamped at the CURRENT epoch may supply the beta
+        # beside Home's weights.
+        home_risk_fresh=(
+            coord_freshness.classify(
+                st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache")
+            == coord_freshness.FRESH),
+        home_stale=_portfolio_snapshot_stale(),
+    )
+    _port_df = pd.DataFrame()
+    # ClusterWeightUncapped C2b: the correlated-group read the Enter Now cards meet as their LAST
+    # step. Home's published read when this uses Home's frame, its own read of the bundles it just
+    # built on the self path, "not applicable" on an empty book; the default is the unread read,
+    # which holds every Enter Now.
+    _group_read = {"state": "unread", "reason": "the group check didn't complete"}
+    # R7 C3: the risk dict the beta is read from (Home's cache, the self-built one, or None), so ONE
+    # `unpriced_share.beta_fit` call below derives the beta AND the fit state; an unpriced share over
+    # the unmeasured cap reads the beta as unmeasured.
+    _wl_port_risk = None
+    _fit_built_at = None
+    if _fit_source == watchlist_fit_source.SOURCE_HOME:
+        _port_df = _home_df
+        _wl_port_risk = st.session_state.get("_port_risk_cache")
+        _group_read = group_cap_surfaces.read_from_cache(
+            _get_or_offline(st.session_state, "_group_cap_cache"), _today, _coord_epoch())
+    elif _fit_source == watchlist_fit_source.SOURCE_SELF:
+        try:
+            _fit_held = sorted({
+                str(_h.get("Ticker") or "").strip().upper()
+                for _h in _hold_rows if _h.get("Ticker")
+            } - {""})
+            _fit_bundles = {
+                _t: _b for _t, _b in
+                _parallel_load_all(_fit_held, period="6mo").items() if _b is not None
+            }
+            _fit_frame = build_portfolio_df(
+                _hold_rows, _fit_bundles, manual_stops={}, held_stops=None)
+            _fit_frame = attach_gate_weight(_fit_frame)
+            _port_df = (_fit_frame if isinstance(_fit_frame, pd.DataFrame)
+                        else pd.DataFrame())
+            _fit_built_at = _now_et().strftime("%I:%M %p ET").lstrip("0")
+            try:
+                _group_read = group_cap.read(
+                    _fit_bundles, _fit_held,
+                    group_cap_surfaces.strict_weights(_port_df), _today)
+            except Exception:
+                _group_read = {"state": "unread", "reason": "the group check didn't complete"}
+            try:
+                _wl_port_risk = compute_portfolio_risk_metrics(
+                    _port_df, _fit_bundles, _cached_spy("6mo"), _get_rfr())
+            except Exception:
+                _wl_port_risk = None   # frame kept; the beta note + advisor abstention speak
+        except Exception:
+            _port_df = pd.DataFrame()   # no frame -> fit "unknown" -> names held
+            _wl_port_risk = None
+    else:
+        _group_read = {"state": "not_applicable"}   # SOURCE_FLAT: an empty book, no group
+    _beta_fit = unpriced_share.beta_fit(
+        _wl_port_risk, _hold_rows,
+        _port_df if _fit_source != watchlist_fit_source.SOURCE_FLAT else None)
+    _port_beta = _beta_fit["portfolio_beta"]
+    _fit_state = _beta_fit["fit_state"]
+    # Today's Home memo: the Grow Today lane budget below reads it
+    _syn = _get_or_offline(st.session_state, "_home_synth_cache")
+
+    # ── Shared new-entry check: per-run context (docs/plans/shared-entry-check.md) ──
+    # Tone: today's Home Brief first (the same object Home renders), else a live read, else
+    # unavailable (fail OPEN with a visible note). Macro events the same way. Render-only wiring: the
+    # source order and every decision live in stock_analyzer/entry_eligibility.py.
+    _tone_state = {"tone": None, "sp500_pct": None, "available": False,
+                   "source": None, "as_of": None, "why": "live_failed",
+                   "home_read_at": None}
+    _home_state = _entry_elig.HOME_NOT_TODAY
+    _home_b = None
+    _home_is_today = False
+    # Tone and macro are read in SEPARATE try blocks: a macro failure must never discard a
+    # correctly-read tone (a bear day must not fail open because the macro build raised).
+    try:
+        _home_syn = _get_or_offline(st.session_state, "_home_synth_cache")
+        _home_is_today = (
+            _get_or_offline(_home_syn, "date") == _today.isoformat())
+        _home_b = (_get_or_offline(_home_syn, "bundle")
+                   if _home_is_today else None)
+        _home_mc = _get_or_offline(_home_b, "_market_context")
+        _home_state = _entry_elig.home_tone_state(_home_mc, _home_is_today)
+        # The read time lives on the market context itself (None when absent).
+        _read_at = _get_or_offline(_home_mc, "tone_read_at")
+        _now = _now_et()
+        _tone_state = _entry_elig.resolve_tone_state(
+            _home_mc, _home_is_today, _read_at, None, False,
+            now_et=_now)
+        if not _tone_state["available"]:
+            # Home's read is missing, aged or from an earlier session: read the S&P live (buy-check
+            # C4a); a failed read leaves the state unavailable and the check HOLDS every new entry.
+            _live_pct = None
+            _live_at = None
+            _live_cause = None
+            try:
+                _live = _cached_sp500_read()
+                _live_pct = _live["pct"]
+                _live_at = _live["read_at"]
+            except Exception as _le:
+                _live_pct = None
+                _live_cause = getattr(_le, "cause_text", None)   # IndexMoveGap
+            _tone_state = _entry_elig.resolve_tone_state(
+                _home_mc, _home_is_today, _read_at,
+                _live_pct, _live_pct is not None,
+                now_et=_now, live_read_at=_live_at, live_cause=_live_cause)
+    except Exception:
+        _tone_state = {"tone": None, "sp500_pct": None, "available": False,
+                       "source": None, "as_of": None, "why": "live_failed",
+                       "home_read_at": None}
+    _macro_events_final = None
+    try:
+        _home_events = _get_or_offline(_home_b, "_macro_events")
+        _live_events = None
+        if not (_home_is_today and _home_events is not None):
+            _mc_key = f"_wl_macro_cal_{_today}"
+            _live_events = st.session_state.get(_mc_key)
+            if _live_events is None:
+                try:
+                    _fred = (
+                        st.secrets.get("fred", {}).get("api_key")
+                        or os.environ.get("FRED_API_KEY", "")
+                    )
+                    _live_events = build_macro_calendar(
+                        _port_df, fred_key=_fred or None,
+                        days_ahead=ECONOMIC_CALENDAR_WINDOW_DAYS, days_behind=7,
+                        today=_today,
+                    )
+                    st.session_state[_mc_key] = _live_events
+                except Exception:
+                    _live_events = None
+        _macro_events_final = _entry_elig.pick_macro_events(
+            _home_events, _home_is_today, _live_events)
+    except Exception:
+        _macro_events_final = None
+    # Entry-holds Batch A1: the S&P 500 trend state (hold / clear / unknown), the same read as Home
+    # and Analysis; an unreadable trend holds every name as `trend_unread`.
+    _trend_state = _trend_state_now()
+    try:
+        _run_ctx = _entry_elig.watchlist_run_ctx(
+            _tone_state, _macro_events_final, _today, _now_et(),
+            trades_read=_trades_read, trend_state=_trend_state)
+    except Exception:
+        # Unreadable macro events -> "couldn't run" on every card, tone kept.
+        _run_ctx = {"tone_state": _tone_state, "macro_map": None,
+                    "trend_state": _trend_state,
+                    "trades_read": _trades_read}
+    # B3 (entry timing C1): Grow Today's lane, read once. A name that is Grow Today's own call today
+    # is never stretch-held here; an unread budget cache or allocations read leaves the lane unknown
+    # and the stretch check applies.
+    # XcheckGrowTodaySize C3b: the RAW budget cache too, for the names Grow Today price-held today
+    # (it stands after a trade bumps the epoch, when `lane_budget` reads None).
+    _budget_raw = _get_or_offline(st.session_state, "_new_position_budget_cache")
+    _lane_budget = entry_rr_hold.lane_budget(
+        _get_or_offline(st.session_state, "_new_position_budget_cache"), _syn,
+        _today, _coord_epoch())
+    _allocs = _budget_strict_allocations()
+    # XcheckBuyHold C2: the validator's pause flag, read once (a paused validator is not called).
+    _paused = bool(crosscheck_validator_degraded())
+    return {
+        "held": _held, "trades": _trades, "sold_today": _sold_today, "trades_read": _trades_read,
+        "fit_source": _fit_source, "port_df": _port_df, "port_risk": _wl_port_risk,
+        "group_read": _group_read, "fit_built_at": _fit_built_at, "hold_rows": _hold_rows,
+        "portfolio_beta": _port_beta, "fit_state": _fit_state,
+        "tone_state": _tone_state, "home_state": _home_state, "trend_state": _trend_state,
+        "run_ctx": _run_ctx, "memo": _syn, "budget_raw": _budget_raw,
+        "lane_budget": _lane_budget, "allocs": _allocs, "paused": _paused, "today": _today,
+    }
+
+
+def _watchlist_card_for(ticker, bundle, inp, *, sector_ctx=None, recheck_lane=True) -> dict:
+    """One 📋 Watchlist card for `ticker` from `_watchlist_card_inputs()`'s dict (or Home's own
+    values, with `lane_budget` and `budget_raw` None; BuyWindowSplit Part 2 C4c-0): the headlines, the
+    cached per-ticker price cross-check, then `watchlist_card.build_checked`, which holds the whole
+    decision (the two-pass price check and the Grow lane). `recheck_lane` False is 🏠 Home's lane
+    (the lane is not recomputed from the price read). Reads only; raises what the builder or the
+    reader raises, and each caller keeps its own try."""
+    try:
+        _news = curate_news_items({ticker: bundle})
+    except Exception:
+        _news = None
+    _paused = inp["paused"]
+
+    def _read(_t):
+        return price_dispute_hold.ticker_input(
+            _t, None if _paused else _price_xcheck_one(str(_t).upper()), paused=_paused)
+
+    return watchlist_card.build_checked(
+        ticker, bundle, port_df=inp["port_df"], portfolio_beta=inp["portfolio_beta"],
+        fit_state=inp["fit_state"], run_ctx=inp["run_ctx"], news_items=_news,
+        group_read=inp["group_read"], held=inp["held"], lane_budget=inp["lane_budget"],
+        budget_raw=inp["budget_raw"], allocs=inp["allocs"], today=inp["today"],
+        read_price_check=_read, recheck_lane=recheck_lane, sector_ctx=sector_ctx)
 
 
 def _render_add_call_box(box, ticker):
@@ -10612,6 +10883,9 @@ if page == "🏠 Home":
             _daily_brief_raw, _f255_nc, _budget_price_map(port_df), port_df,
             lane_inputs=_home_lane_inputs(
                 _daily_brief_raw, port_df, _port_risk, _gc_pub_read, _market_context, _macro_events),
+            # C4c-0: the memo's own build stamp (a HIT keeps it; the phase it was keyed on matches this run's)
+            brief_built_at=(_get_or_offline(_synth_cache, "built_at_iso")
+                            if isinstance(_get_or_offline(_synth_cache, "built_at_iso"), str) else None),
         )
         # A6 C2 (the C1a caller contract): a memo HIT republishes `_reduce_calls` and
         # `_brief_news_flags_cache` from the Brief this run serves, as the MISS path does, so the
@@ -11126,6 +11400,8 @@ if page == "🏠 Home":
             _daily_brief_raw, _f255_nc, _budget_price_map(port_df), port_df,
             lane_inputs=_home_lane_inputs(
                 _daily_brief_raw, port_df, _port_risk, _gc_read, _market_context, _macro_events),
+            # C4c-0: the clock this build's memo signature (and phase) was keyed on, not the finish time
+            brief_built_at=_sig_now.isoformat(),
         )
 
         # Cache sectors Grow Today is already filling so the Watchlist (a separate page)
@@ -11702,6 +11978,8 @@ if page == "🏠 Home":
             # add verdict from this brief only when the epoch still matches.
             "epoch": _coord_epoch(),
             "built_at": _now_et().strftime("%H:%M"),
+            # C4c-0: the full stamp of the clock this build was keyed on (the HH:MM above is display-only)
+            "built_at_iso": _sig_now.isoformat(),
             "bundle": {
                 "alert_list": alert_list, "n_danger": n_danger, "n_warning": n_warning,
                 "actions": actions, "corr_df": corr_df, "div": div,
@@ -35138,147 +35416,31 @@ elif page == "📋 Watchlist":
         )
         st.stop()
 
-    # Held tickers — used to flag "already in portfolio" on ENTER_NOW cards
-    _wl_held: set = set(
-        st.session_state.get("holdings_df", pd.DataFrame()).get("Ticker", pd.Series()).tolist()
-    )
-    # Tickers SOLD today (2026-10-11 audit follow-up to B-H1) — a name sold
-    # this morning is no longer held, so the held check above can't catch
-    # it. Same shared rule as the Daily Brief and the cron email
-    # (stock_analyzer/sold_today.py).
-    # SoldTodayLeak (C5-B): the STRICT journal read, never `st.session_state.trades_df`
-    # (a failed read is an empty frame there = "nothing sold today"). None = couldn't be
-    # read: the run context carries `trades_read=False`, the entry check holds every
-    # name (`trades_unread`) and the banner below says so.
-    _wl_trades = _budget_strict_trades()
-    _wl_sold_today_raw = tickers_sold_on(_wl_trades, _today_et())
-    _wl_trades_read = _wl_sold_today_raw is not None
-    _wl_sold_today: set = set() if _wl_sold_today_raw is None else _wl_sold_today_raw
+    # C4c-0: every input a card is built from (the held set, the journal read, the portfolio-fit
+    # context, the tone / macro / trend run context, Grow Today's lane) is read once by
+    # `_watchlist_card_inputs`, render-free; this page renders the fit banner, the beta note and the
+    # stale banner below from its values.
+    with st.spinner("Reading your book and today's market for the watchlist…"):
+        _wl_in = _watchlist_card_inputs()
+    # ONE upper-cased held set: the card builder's price-read skip and the "already in portfolio"
+    # override below compare the same names (db upper-cases tickers on save, so it matches the
+    # journal's own spelling).
+    _wl_held: set = _wl_in["held"]
+    _wl_trades_read = _wl_in["trades_read"]
+    _wl_sold_today: set = _wl_in["sold_today"]
+    _wl_fit_source = _wl_in["fit_source"]
+    _wl_port_df = _wl_in["port_df"]
+    _wl_hold_rows = _wl_in["hold_rows"]
+    _wl_port_beta = _wl_in["portfolio_beta"]
+    _wl_fit_state = _wl_in["fit_state"]
+    _wl_fit_built_at = _wl_in["fit_built_at"]
+    _wl_home_state = _wl_in["home_state"]
+    _wl_trend_state = _wl_in["trend_state"]
+    _wl_run_ctx = _wl_in["run_ctx"]
 
     # ── Load data for all watchlist tickers ───────────────────────────────────
     with st.spinner(f"Loading analysis for {len(_wl)} watchlist ticker(s)…"):
         _wl_data = _parallel_load_all(list(_wl), period="6mo")
-
-    # ── Build portfolio-fit context (consumed by ENTER_NOW risk gate) ─────────
-    # entry-fail-closed C2b (docs/plans/entry-fail-closed-c2b-spec.md): the sector
-    # (G-05) and portfolio-beta (G-06) checks always run against a holdings frame
-    # built from the CURRENT holdings, or the name is HELD with one page banner.
-    # Which frame, which banner and which note are decided in
-    # stock_analyzer/watchlist_fit_source.py (this block is wiring only):
-    #   home        Home's ENRICHED frame (Sector + Weight + Gate Weight) + Home's
-    #               beta, only when both caches are ready and the book is unchanged
-    #   self_build  a frame built here from holdings_df (never published: its Stop
-    #               columns are blank, and publishing it would mark Home's frame
-    #               ready); a build that fails reads fit "unknown" -> held
-    #   flat        an empty book: weight 0 is true, nothing to build
-    # The self-built frame, its bundles and its beta are NEVER written to
-    # st.session_state or any coordination cache.
-    _wl_hold_df    = st.session_state.get("holdings_df")
-    _wl_hold_known = isinstance(_wl_hold_df, pd.DataFrame)
-    _wl_hold_rows  = _wl_hold_df.to_dict("records") if _wl_hold_known else None
-    _wl_home_df    = st.session_state.get("_port_df_enriched")
-    _wl_home_frame_empty = not (
-        isinstance(_wl_home_df, pd.DataFrame)
-        and not _wl_home_df.empty
-        and "Sector" in _wl_home_df.columns
-    )
-    _wl_fit_source = watchlist_fit_source.decide_source(
-        holdings_empty=(bool(_wl_hold_df.empty) if _wl_hold_known else None),
-        home_frame_state=_coord_cache_state("_port_df_enriched"),
-        home_frame_empty=_wl_home_frame_empty,
-        home_risk_state=_coord_cache_state("_port_risk_cache"),
-        # A trade logged off Home republishes the frame and bumps the epoch but
-        # leaves the risk cache on the pre-trade book: only a risk cache stamped at
-        # the CURRENT epoch may supply the beta beside Home's weights.
-        home_risk_fresh=(
-            coord_freshness.classify(
-                st.session_state.get("_coord_stamps"), _coord_epoch(), "_port_risk_cache")
-            == coord_freshness.FRESH),
-        home_stale=_portfolio_snapshot_stale(),
-    )
-    _wl_port_df = pd.DataFrame()
-    # ClusterWeightUncapped C2b: the correlated-group read the Enter Now cards meet as their LAST
-    # step (`build_watchlist_recommendation(group_read=)`). Home's published read when this page
-    # uses Home's frame, its own read of the bundles it just built on the self path, "not
-    # applicable" on an empty book; the default is the unread read, which holds every Enter Now.
-    _wl_group_read = {"state": "unread", "reason": "the group check didn't complete"}
-    # R7 C3: the risk dict the beta is read from (Home's cache, this page's self-built one,
-    # or None), so ONE `unpriced_share.beta_fit` call below derives the beta AND the fit
-    # state; an unpriced share over the unmeasured cap reads the beta as unmeasured.
-    _wl_port_risk = None
-    _wl_fit_built_at = None
-    if _wl_fit_source == watchlist_fit_source.SOURCE_HOME:
-        _wl_port_df = _wl_home_df
-        _wl_port_risk = st.session_state.get("_port_risk_cache")
-        _wl_group_read = group_cap_surfaces.read_from_cache(
-            _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())
-    elif _wl_fit_source == watchlist_fit_source.SOURCE_SELF:
-        try:
-            _wl_fit_held = sorted({
-                str(_h.get("Ticker") or "").strip().upper()
-                for _h in _wl_hold_rows if _h.get("Ticker")
-            } - {""})
-            _wl_fit_bundles = {
-                _t: _b for _t, _b in
-                _parallel_load_all(_wl_fit_held, period="6mo").items() if _b is not None
-            }
-            _wl_fit_frame = build_portfolio_df(
-                _wl_hold_rows, _wl_fit_bundles, manual_stops={}, held_stops=None)
-            _wl_fit_frame = attach_gate_weight(_wl_fit_frame)
-            _wl_port_df = (_wl_fit_frame if isinstance(_wl_fit_frame, pd.DataFrame)
-                           else pd.DataFrame())
-            _wl_fit_built_at = _now_et().strftime("%I:%M %p ET").lstrip("0")
-            try:
-                _wl_group_read = group_cap.read(
-                    _wl_fit_bundles, _wl_fit_held,
-                    group_cap_surfaces.strict_weights(_wl_port_df), _today_et())
-            except Exception:
-                _wl_group_read = {"state": "unread", "reason": "the group check didn't complete"}
-            try:
-                _wl_port_risk = compute_portfolio_risk_metrics(
-                    _wl_port_df, _wl_fit_bundles, _cached_spy("6mo"), _get_rfr())
-            except Exception:
-                _wl_port_risk = None   # frame kept; the beta note + advisor abstention speak
-        except Exception:
-            _wl_port_df = pd.DataFrame()   # no frame -> fit "unknown" -> names held
-            _wl_port_risk = None
-    else:
-        _wl_group_read = {"state": "not_applicable"}   # SOURCE_FLAT: an empty book, no group
-    _wl_beta_fit = unpriced_share.beta_fit(
-        _wl_port_risk, _wl_hold_rows,
-        _wl_port_df if _wl_fit_source != watchlist_fit_source.SOURCE_FLAT else None)
-    _wl_port_beta = _wl_beta_fit["portfolio_beta"]
-    _wl_fit_state = _wl_beta_fit["fit_state"]
-    _wl_grow_sectors_raw = _get_or_offline(st.session_state, "_grow_today_sectors_cache")
-    # {sector: {tickers}} of today's Grow Today picks, so the sector soft-caution
-    # can skip the case where the pick in that sector is THIS ticker (nothing to
-    # choose between). Today's memo brief only; None = unknown -> caution stays.
-    _wl_syn = _get_or_offline(st.session_state, "_home_synth_cache")
-    _wl_syn_b = (
-        _get_or_offline(_get_or_offline(_wl_syn, "bundle"), "_daily_brief")
-        if _get_or_offline(_wl_syn, "date") == _today_et().isoformat() else None
-    )
-    _wl_gt_sector_tickers = _budget_view.grow_sector_tickers(
-        _get_or_offline(_wl_syn_b, "grow_today"))
-    # A6 C9a-1: Grow Today's sector set feeds the sector-overlap caution only while it still stands
-    # (not after a trade); the verdict and its line come from stale_withhold.watchlist_soft.
-    _wl_soft = stale_withhold.watchlist_soft(
-        _verified_act_today_read(),
-        grow_sectors=_wl_grow_sectors_raw,
-        grow_freshness=coord_freshness.classify(
-            st.session_state.get("_coord_stamps"), _coord_epoch(), "_grow_today_sectors_cache"),
-        grow_sector_tickers=_wl_gt_sector_tickers)
-
-    # WatchlistOfflineMislabel: name the cause that is actually offline (the Brief or Grow
-    # Today's sectors), not one merged "Brief offline".
-    _wl_offline = watchlist_offline.decide(
-        brief_offline=st.session_state.get("_daily_brief_offline", False),
-        grow_sectors=_wl_grow_sectors_raw)
-    if _wl_offline is not None:
-        st.warning(
-            f"**{_wl_offline['title']}** — "
-            + " ".join(_wl_offline["lines"]).replace("$", "\\$")
-        )
 
     # entry-fail-closed C2b: the sector (G-05) and beta (G-06) checks no longer fail
     # open on a missing Home frame, so the Brief-offline banner's old G-05 clause
@@ -35309,8 +35471,9 @@ elif page == "📋 Watchlist":
     if _wl_beta_note is not None:
         st.warning(_wl_beta_note)
 
-    # STALE is a different claim from the OFFLINE banner above, and the two
-    # cannot contradict each other. The page-top banner (A6 C11,
+    # STALE is a different claim from an OFFLINE one (C4c-0 deleted this page's own offline
+    # banner; the fit banner above is the only one left), and the two cannot contradict each
+    # other. The page-top banner (A6 C11,
     # `stale_withhold.banner`) states this page's decision after a trade; its caption
     # line (`coord_freshness.decide_stale_banner`, the caption tier) is silent on ABSENT
     # by design, which alone did not deliver the invariant: a FAILED
@@ -35319,110 +35482,12 @@ elif page == "📋 Watchlist":
     # where that became visible, because both banners render here: one said the
     # gate could not run, the other said it ran against an older book. The real
     # guarantee is upstream — `_stamp_coord` now refuses to stamp a None and
-    # drops any prior stamp — so a failed producer reads ABSENT and only the
-    # OFFLINE banner above speaks. Ordered second because "the gates could not
+    # drops any prior stamp — so a failed producer reads ABSENT and this caption
+    # stays silent on it. Ordered after the fit banner because "the gates could not
     # run at all" is the stronger claim than "the gates ran on pre-trade data".
     # Both must precede the recommendations they qualify. This page's Enter Now fit checks
     # are self-built (A6 OQ3), so its book line states "from Home" scope only.
     _render_portfolio_stale_banner(key_suffix="wl")
-
-    # ── Shared new-entry check: per-run context (docs/plans/shared-entry-check.md) ──
-    # Tone: today's Home Brief first (the same object Home renders), else a live
-    # read, else unavailable (fail OPEN with a visible note). Macro events the
-    # same way. Render-only wiring: the source order and every decision live in
-    # stock_analyzer/entry_eligibility.py.
-    _wl_tone_state = {"tone": None, "sp500_pct": None, "available": False,
-                      "source": None, "as_of": None, "why": "live_failed",
-                      "home_read_at": None}
-    _wl_home_state = _entry_elig.HOME_NOT_TODAY
-    _wl_home_b = None
-    _wl_home_is_today = False
-    # Tone and macro are read in SEPARATE try blocks: a macro failure must never
-    # discard a correctly-read tone (a bear day must not fail open because the
-    # macro build raised).
-    try:
-        _wl_home_syn = _get_or_offline(st.session_state, "_home_synth_cache")
-        _wl_home_is_today = (
-            _get_or_offline(_wl_home_syn, "date") == _today_et().isoformat())
-        _wl_home_b = (_get_or_offline(_wl_home_syn, "bundle")
-                      if _wl_home_is_today else None)
-        _wl_home_mc = _get_or_offline(_wl_home_b, "_market_context")
-        _wl_home_state = _entry_elig.home_tone_state(_wl_home_mc, _wl_home_is_today)
-        # The read time lives on the market context itself (None when absent).
-        _wl_read_at = _get_or_offline(_wl_home_mc, "tone_read_at")
-        _wl_now = _now_et()
-        _wl_tone_state = _entry_elig.resolve_tone_state(
-            _wl_home_mc, _wl_home_is_today, _wl_read_at, None, False,
-            now_et=_wl_now)
-        if not _wl_tone_state["available"]:
-            # Home's read is missing, aged or from an earlier session: read the
-            # S&P live (buy-check C4a); a failed read leaves the state
-            # unavailable and the check HOLDS every new entry.
-            _wl_live_pct = None
-            _wl_live_at = None
-            _wl_live_cause = None
-            try:
-                _wl_live = _cached_sp500_read()
-                _wl_live_pct = _wl_live["pct"]
-                _wl_live_at = _wl_live["read_at"]
-            except Exception as _wl_le:
-                _wl_live_pct = None
-                _wl_live_cause = getattr(_wl_le, "cause_text", None)   # IndexMoveGap
-            _wl_tone_state = _entry_elig.resolve_tone_state(
-                _wl_home_mc, _wl_home_is_today, _wl_read_at,
-                _wl_live_pct, _wl_live_pct is not None,
-                now_et=_wl_now, live_read_at=_wl_live_at, live_cause=_wl_live_cause)
-    except Exception:
-        _wl_tone_state = {"tone": None, "sp500_pct": None, "available": False,
-                          "source": None, "as_of": None, "why": "live_failed",
-                          "home_read_at": None}
-    _wl_macro_events_final = None
-    try:
-        _wl_home_events = _get_or_offline(_wl_home_b, "_macro_events")
-        _wl_live_events = None
-        if not (_wl_home_is_today and _wl_home_events is not None):
-            _wl_mc_key = f"_wl_macro_cal_{_today_et()}"
-            _wl_live_events = st.session_state.get(_wl_mc_key)
-            if _wl_live_events is None:
-                try:
-                    _wl_fred = (
-                        st.secrets.get("fred", {}).get("api_key")
-                        or os.environ.get("FRED_API_KEY", "")
-                    )
-                    _wl_live_events = build_macro_calendar(
-                        _wl_port_df, fred_key=_wl_fred or None,
-                        days_ahead=ECONOMIC_CALENDAR_WINDOW_DAYS, days_behind=7,
-                        today=_today_et(),
-                    )
-                    st.session_state[_wl_mc_key] = _wl_live_events
-                except Exception:
-                    _wl_live_events = None
-        _wl_macro_events_final = _entry_elig.pick_macro_events(
-            _wl_home_events, _wl_home_is_today, _wl_live_events)
-    except Exception:
-        _wl_macro_events_final = None
-    # Entry-holds Batch A1: the S&P 500 trend state (hold / clear / unknown), the same read
-    # as Home and Analysis; an unreadable trend holds every name as `trend_unread`.
-    _wl_trend_state = _trend_state_now()
-    try:
-        _wl_run_ctx = _entry_elig.watchlist_run_ctx(
-            _wl_tone_state, _wl_macro_events_final, _today_et(), _now_et(),
-            trades_read=_wl_trades_read, trend_state=_wl_trend_state)
-    except Exception:
-        # Unreadable macro events -> "couldn't run" on every card, tone kept.
-        _wl_run_ctx = {"tone_state": _wl_tone_state, "macro_map": None,
-                       "trend_state": _wl_trend_state,
-                       "trades_read": _wl_trades_read}
-    # B3 (entry timing C1): Grow Today's lane, read once for the page. A name that is Grow
-    # Today's own call today is never stretch-held here; an unread budget cache or allocations
-    # read leaves the lane unknown and the stretch check applies.
-    # XcheckGrowTodaySize C3b: the RAW budget cache too, for the names Grow Today price-held today
-    # (it stands after a trade bumps the epoch, when `_wl_lane_budget` reads None).
-    _wl_budget_raw = _get_or_offline(st.session_state, "_new_position_budget_cache")
-    _wl_lane_budget = entry_rr_hold.lane_budget(
-        _get_or_offline(st.session_state, "_new_position_budget_cache"), _wl_syn,
-        _today_et(), _coord_epoch())
-    _wl_lane_allocs = _budget_strict_allocations()
 
     # ── Build recommendations ─────────────────────────────────────────────────
     _wl_recs: list[dict] = []
@@ -35435,8 +35500,6 @@ elif page == "📋 Watchlist":
     # caption — the only guard fired when EVERY ticker failed. Track which
     # tickers were skipped so a partial failure is disclosed, not silent.
     _wl_skipped: list[str] = []
-    # XcheckBuyHold C2: the validator's pause flag, read once (a paused validator is not called).
-    _wl_paused = bool(crosscheck_validator_degraded())
     for _wt, _wd in _wl_data.items():
         if _wd is None:
             # No data at all (e.g. a mistyped or delisted symbol): disclose it in
@@ -35450,71 +35513,18 @@ elif page == "📋 Watchlist":
         # sum the RAW provider sector label against port_df["Sector"], which
         # is curated via portfolio.resolve_sector — a curated-mapped ticker's
         # weight landed in the wrong bucket and the hard >= SECTOR_CEILING
-        # downgrade could never fire.
+        # downgrade could never fire. Outside the try below: a failure here propagates.
         _wl_ctx = sector_fit.sector_gate_context(
             _wt, _wd.get("sector") if isinstance(_wd, dict) else None, _wl_port_df,
         )
         _wl_sector_map[str(_wt).upper()] = _wl_ctx["sector"]
-        _wl_pctx = {
-            "sector_of_ticker":        _wl_ctx["sector"] if _wl_ctx["classified"] else "",
-            "sector_weight_pct":       _wl_ctx["weight_pct"],
-            "sector_classified":       _wl_ctx["classified"],
-            "sector_label_source":     _wl_ctx["label_source"],
-            "sector_provider_label":   _wl_ctx.get("provider_label"),
-            "portfolio_beta":          _wl_port_beta,
-            "grow_today_sectors":      _wl_soft["grow_sectors"],
-            "grow_today_sector_tickers": _wl_soft["grow_sector_tickers"],
-            # C2b: switches on the C2a abstentions (fit_unknown / beta_unknown).
-            "fit_state":               _wl_fit_state,
-        }
         try:
-            # Per-ticker headlines: the same curate_news_items derivation Grow
-            # Today's candidates use (raw VADER over the bundle's news_raw, 8 per
-            # ticker); None on a failure reads as "headlines couldn't be read".
-            try:
-                _wl_news_items = curate_news_items({_wt: _wd})
-            except Exception:
-                _wl_news_items = None
-            # XcheckGrowTodaySize C3b: a name Grow Today price-held today is out of the lane here
-            # too (no own read yet: the cached set only).
-            _wl_lane = entry_rr_hold.in_lane(
-                _wt, _wl_lane_budget, _wl_lane_allocs, _today_et(),
-                price_held=entry_rr_hold.price_held_for(
-                    _wl_budget_raw, _today_et(), _wt, None, False))
-            # XcheckBuyHold C2: ONE build site, at most two passes. Pass 0 builds the card with no
-            # price read (price_check=None = not wired, the same card as before). Only a not-held
-            # name that reached ENTER_NOW / ENTRY_HELD pays a per-ticker cross-check call (since
-            # XcheckGrowTodaySize C3b a Grow Today lane name too, from the same 5-minute cache Home
-            # reads: a lane name whose own read is DISPUTED leaves the lane, the same call 📈
-            # Analysis makes); pass 1 rebuilds its card with the read, so a price dispute holds it
-            # (ENTRY_HELD, no size). Everything below the loop sees the final rec.
-            _wl_pc = None
-            for _wl_pass in (0, 1):
-                _wl_entry_ctx = _entry_elig.watchlist_ticker_ctx(
-                    _wl_run_ctx, sector=_wl_ctx["sector"],
-                    classified=_wl_ctx["classified"], news_items=_wl_news_items,
-                    grow_lane=_wl_lane, price_check=_wl_pc)
-                # C5c: an ENTER_NOW card carries the stamps the post-trade sector / group room reads
-                # (the cron's `watchlist_card.build_card` does the same).
-                _wl_rec = watchlist_card.stamp_room(
-                    build_watchlist_recommendation(
-                        _wt, _wd, portfolio_ctx=_wl_pctx, entry_ctx=_wl_entry_ctx,
-                        group_read=_wl_group_read),
-                    _wt, _wd, _wl_ctx, _wl_group_read)
-                if (_wl_pass == 0 and _wl_rec.get("action") in ("ENTER_NOW", "ENTRY_HELD")
-                        and str(_wt).upper() not in _wl_held):
-                    _wl_pc = price_dispute_hold.ticker_input(
-                        _wt, None if _wl_paused else _price_xcheck_one(str(_wt).upper()),
-                        paused=_wl_paused)
-                    _wl_lane_was = _wl_lane
-                    _wl_lane = entry_rr_hold.in_lane(
-                        _wt, _wl_lane_budget, _wl_lane_allocs, _today_et(),
-                        price_held=entry_rr_hold.price_held_for(
-                            _wl_budget_raw, _today_et(), _wt, _wl_pc, True))
-                    if _wl_lane_was is True and _wl_lane is True:
-                        break   # Grow Today's own name, its price agrees or can't be checked: no change
-                    continue
-                break
+            # C4c-0: ONE builder (`watchlist_card.build_checked` through `_watchlist_card_for`): the
+            # headlines, the Grow Today lane, the sector / portfolio context and the two-pass price
+            # check (XcheckBuyHold C2: only a not-held name that reached ENTER_NOW / ENTRY_HELD pays a
+            # per-ticker cross-check call; a price dispute holds it, ENTRY_HELD, no size). Everything
+            # below the loop sees the final rec.
+            _wl_rec = _watchlist_card_for(_wt, _wd, _wl_in, sector_ctx=_wl_ctx)
             _wl_recs.append(_wl_rec)
         except Exception:
             _wl_skipped.append(str(_wt))
@@ -35879,14 +35889,6 @@ elif page == "📋 Watchlist":
         if _wl_cfx is not None:
             st.caption("📐 " + _wl_cfx.replace("$", "\\$"))
 
-    # A6 C9a-1: the sector-overlap caution's input was withheld after a trade; one Refresh button
-    # when an ENTER_NOW / ENTRY_HELD card below states that line.
-    if _wl_soft["refresh"]:
-        if any(_r.get("action") in ("ENTER_NOW", "ENTRY_HELD") for _r in _wl_view):
-            # Review N1: the rows are collapsed by default, so the button states its own reason.
-            st.caption(_wl_soft["line"])
-            _render_stale_refresh("wl_soft")
-
     # ── Per-ticker rows ────────────────────────────────────────────────────────
     _wl_held_hdr_done = False
     _wl_held_hdr_closed = False
@@ -35904,7 +35906,7 @@ elif page == "📋 Watchlist":
 
         # Override ENTER_NOW if ticker is already in the portfolio — buying again would
         # blindly add to an existing position without checking current size or signal.
-        _already_held = _ticker in _wl_held
+        _already_held = str(_ticker).strip().upper() in _wl_held
         if _action in ("ENTER_NOW", "ENTRY_HELD") and _already_held:
             st.warning(
                 f"**{_ticker} — Already in Portfolio** · "
@@ -36211,12 +36213,6 @@ elif page == "📋 Watchlist":
                     f"</div>",
                     unsafe_allow_html=True,
                 )
-
-            # A6 C9a-1: the sector-overlap caution's input was withheld (a trade since Home's
-            # last check, or Grow Today's sectors unread): say so. Plain text; never changes the call.
-            _wl_sl = stale_withhold.watchlist_soft_line(_wl_soft, _wr.get("action"))
-            if _wl_sl:
-                st.info(_wl_sl)
 
             # Pre-purchase deterioration disclosure (2026-09-16, ENVA incident
             # follow-on to F-39i's Grow Today fix) — set ONLY on the clean

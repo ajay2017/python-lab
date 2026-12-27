@@ -936,16 +936,17 @@ def test_every_g06_producer_goes_through_beta_fit_and_none_is_hand_built():
     # no hand-built {"portfolio_beta": ...beta_or_none(...)} pair remains anywhere
     assert _hand_built_beta_pairs(app) == []
     assert _hand_built_beta_pairs(hl) == []
-    # app: Home's helper, the Watchlist block
+    # app: Home's helper, the Watchlist's inputs (C4c-0: the page block moved into `_watchlist_card_inputs`)
     assert _calls(_fn(app, "_brief_beta_fit"), "unpriced_share.beta_fit")
-    wl = [n for n in ast.walk(app) if isinstance(n, ast.Assign)
-          and any(isinstance(t, ast.Name) and t.id == "_wl_beta_fit" for t in n.targets)]
+    inputs_fn = _fn(app, "_watchlist_card_inputs")
+    wl = [n for n in ast.walk(inputs_fn) if isinstance(n, ast.Assign)
+          and any(isinstance(t, ast.Name) and t.id == "_beta_fit" for t in n.targets)]
     assert len(wl) == 1 and ast.unparse(wl[0].value).startswith("unpriced_share.beta_fit(")
-    for name in ("_wl_port_beta", "_wl_fit_state"):
-        assigns = [n for n in ast.walk(app) if isinstance(n, ast.Assign)
+    for name in ("_port_beta", "_fit_state"):
+        assigns = [n for n in ast.walk(inputs_fn) if isinstance(n, ast.Assign)
                    and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
         assert len(assigns) == 1, name
-        assert ast.unparse(assigns[0].value).startswith("_wl_beta_fit["), name
+        assert ast.unparse(assigns[0].value).startswith("_beta_fit["), name
     # app: every beta_fit_inputs call either passes cost_rows or only reads ["fit_state"]
     subscripted = {id(n.value) for n in ast.walk(app) if isinstance(n, ast.Subscript)
                    and isinstance(n.value, ast.Call)}

@@ -650,7 +650,7 @@ def _calls(nodes, dotted):
 
 def test_the_segment_is_found_and_non_trivial():
     seg = _wl_segment_text()
-    assert "build_watchlist_recommendation(" in seg and "for _wr in _wl_view:" in seg
+    assert "_watchlist_card_for(" in seg and "for _wr in _wl_view:" in seg
     assert len(_wl_nodes()) > 1000
 
 
@@ -663,77 +663,44 @@ def test_no_alert_cache_or_alert_key_on_the_watchlist_page():
     assert "_risk_high_alerts_cache" not in consts and "active_high_risk_alerts" not in consts
 
 
-def test_decide_gets_exactly_the_two_inputs():
-    calls = _calls(_wl_nodes(), "watchlist_offline.decide")
-    assert len(calls) == 1
-    assert sorted(k.arg for k in calls[0].keywords) == ["brief_offline", "grow_sectors"]
-    assert calls[0].args == []
+# C4c-0 (BuyWindowSplit Part 2): the page's soft sector-overlap caution is DELETED (decided: the cron and
+# Home never passed it, and the one card builder takes no soft keys), so the app.py wiring pins above the
+# pure Part 10 tests are inverted: they state that no part of the old wiring is left on the page.
+def test_the_offline_banner_and_its_decide_call_are_gone_from_the_page():
+    assert _calls(_wl_nodes(), "watchlist_offline.decide") == []
+    assert "watchlist_offline.decide" not in _src()
 
 
-def test_the_grow_sectors_cache_is_read_with_get_or_offline_and_never_collapsed():
+def test_the_grow_sectors_cache_is_no_longer_read_on_the_page():
     nodes = _wl_nodes()
     reads = [c for c in _calls(nodes, "_get_or_offline")
-             if [ast.unparse(a) for a in c.args] == ["st.session_state", "'_grow_today_sectors_cache'"]]
-    assert len(reads) == 1
-    assert "set(_wl_grow_sectors_raw or [])" not in _wl_segment_text()
-    assert all(ast.unparse(c) != "set(_wl_grow_sectors_raw or [])" for c in _calls(nodes, "set"))
+             if "'_grow_today_sectors_cache'" in [ast.unparse(a) for a in c.args]]
+    assert reads == []
+    assert "_wl_grow_sectors_raw" not in _wl_segment_text()
 
 
-def test_exactly_one_soft_read_before_the_card_build_and_one_verified_act_read():
+def test_no_soft_read_no_soft_keys_and_no_verified_act_read_on_the_page():
     nodes = _wl_nodes()
-    soft_calls = _calls(nodes, "stale_withhold.watchlist_soft")
-    builds = _calls(nodes, "build_watchlist_recommendation")
-    assert len(soft_calls) == 1 and len(builds) == 1
-    assert soft_calls[0].lineno < builds[0].lineno
-    assert len(_calls(nodes, "_verified_act_today_read")) == 1
-    kw = {k.arg: k.value for k in soft_calls[0].keywords}
-    assert sorted(kw) == ["grow_freshness", "grow_sector_tickers", "grow_sectors"]
-    assert ast.unparse(kw["grow_sectors"]) == "_wl_grow_sectors_raw"
-    assert ast.unparse(kw["grow_sector_tickers"]) == "_wl_gt_sector_tickers"
-    consts = {n.value for n in ast.walk(kw["grow_freshness"])
-              if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-    assert "_grow_today_sectors_cache" in consts
-    assert any(ast.unparse(c.func).endswith("classify") for c in ast.walk(kw["grow_freshness"])
-               if isinstance(c, ast.Call))
+    assert _calls(nodes, "stale_withhold.watchlist_soft") == []
+    assert _calls(nodes, "_verified_act_today_read") == []
+    assert _calls(nodes, "build_watchlist_recommendation") == []
+    assert len(_calls(nodes, "_watchlist_card_for")) == 1
+    src = _src()
+    assert "watchlist_soft(" not in src and "grow_sector_tickers" not in src
+    assert not any(isinstance(n, ast.keyword) and n.arg == "soft" for n in ast.walk(shared_tree(_APP)))
 
 
-def test_pctx_takes_the_soft_values_and_drops_the_alerts():
-    assigns = [n for n in _wl_nodes() if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
-               and any(isinstance(t, ast.Name) and t.id == "_wl_pctx" for t in n.targets)]
-    assert len(assigns) == 1
-    d = assigns[0].value
-    pairs = {k.value: ast.unparse(v) for k, v in zip(d.keys, d.values)
-             if isinstance(k, ast.Constant)}
-    assert "active_high_risk_alerts" not in pairs
-    assert pairs["grow_today_sectors"] == "_wl_soft['grow_sectors']"
-    assert pairs["grow_today_sector_tickers"] == "_wl_soft['grow_sector_tickers']"
+def test_no_pctx_and_no_wl_soft_name_on_the_page():
+    seg = _wl_segment_text()
+    assert "_wl_pctx" not in seg and "_wl_soft" not in seg and "_wl_gt_sector_tickers" not in seg
 
 
-def test_the_wl_soft_refresh_button_is_gated_and_drawn_once_before_the_ticker_rows():
+def test_the_wl_soft_refresh_button_and_the_card_line_are_gone():
     nodes = _wl_nodes()
-    btn = [c for c in _calls(nodes, "_render_stale_refresh")
-           if c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "wl_soft"]
-    assert len(btn) == 1
-    gates = [n for n in nodes if isinstance(n, ast.If) and ast.unparse(n.test) == "_wl_soft['refresh']"
-             and any(x is btn[0] for s in n.body for x in ast.walk(s))]
-    assert len(gates) == 1, "the wl_soft button must be gated by _wl_soft['refresh']"
-    loops = [n for n in nodes if isinstance(n, ast.For) and ast.unparse(n.target) == "_wr"
-             and ast.unparse(n.iter) == "_wl_view"]
-    assert loops and btn[0].lineno < min(n.lineno for n in loops)
-
-
-def test_the_card_line_sits_between_the_caution_block_and_the_deterioration_line():
-    nodes = _wl_nodes()
-    pc = [n for n in nodes if isinstance(n, ast.Assign) and ast.unparse(n) == "_pcaution = _wr.get('portfolio_caution')"]
-    assert len(pc) == 1
-    lines = _calls(nodes, "stale_withhold.watchlist_soft_line")
-    assert len(lines) == 1
-    assert [ast.unparse(a) for a in lines[0].args][0] == "_wl_soft"
-    assert ast.unparse(lines[0].args[1]) in ("_wr.get('action')", "_wr['action']")
-    det = [n for n in nodes if isinstance(n, ast.If) and ast.unparse(n.test) == "_wr.get('deterioration_warning')"
-           and n.lineno > pc[0].lineno]
-    assert det
-    assert pc[0].lineno < lines[0].lineno < min(n.lineno for n in det)
+    assert [c for c in _calls(nodes, "_render_stale_refresh")
+            if c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "wl_soft"] == []
+    assert _calls(nodes, "stale_withhold.watchlist_soft_line") == []
+    assert "watchlist_soft_line" not in _src()
 
 
 # ═══ 17. coordination registry ═══════════════════════════════════════════════
@@ -745,9 +712,12 @@ def test_the_watchlist_surface_no_longer_claims_the_alert_cache():
 
 def test_the_watchlist_surface_keeps_its_other_keys_control():
     keys = cf.keys_for_surface("wl")
-    for k in ("_grow_today_sectors_cache", "_port_risk_cache", "_new_position_budget_cache",
+    for k in ("_port_risk_cache", "_new_position_budget_cache",
               "_home_synth_cache", "_group_cap_cache"):
         assert k in keys, k
+    # C4c-0: the sector-overlap caution it fed is gone from the page (producer and registry entry stay)
+    assert "_grow_today_sectors_cache" not in keys
+    assert "_grow_today_sectors_cache" in cf.PORTFOLIO_DEPENDENT_KEYS
 
 
 def test_the_alert_cache_stays_registered_for_the_sidebar_badge():

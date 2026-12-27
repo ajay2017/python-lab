@@ -266,9 +266,10 @@ class TestSurfaceNarrowing:
 
     def test_watchlist_warns_because_its_sector_gate_is_gate_tier(self):
         """📋 Watchlist is the ENTER NOW / sizing surface. It reads
-        _grow_today_sectors_cache, whose own copy in app.py calls it a
-        sector-overlap GATE on Ready-to-Enter, so staleness there must
-        escalate to a warning rather than a quiet caption."""
+        _new_position_budget_cache and _group_cap_cache, which gate its sizes
+        and Enter Now cards, so staleness there must escalate to a warning
+        rather than a quiet caption. (C4c-0: `_grow_today_sectors_cache`, the
+        sector-overlap gate that was its first such key, left this surface.)"""
         sev, msg = cf.decide_stale_banner(
             cf.not_fresh_keys(self._stale(), 2, cf.keys_for_surface("wl"))
         )
@@ -287,10 +288,13 @@ class TestSurfaceNarrowing:
         # memoized Brief directly (add verdicts, macro events, the buy check).
         # _group_cap_cache added with ClusterWeightUncapped C2a: the Watchlist downgrades an
         # ENTER_NOW into a group at the cap (G-39, wired in C2b) from Home's group read.
+        # C4c-0 (BuyWindowSplit Part 2): `_grow_today_sectors_cache` left this surface with the page's
+        # sector-overlap caution; its producer and registry entry stay until C4f.
         assert set(cf.keys_for_surface("wl")) == {
-            "_grow_today_sectors_cache", "_port_risk_cache",
+            "_port_risk_cache",
             "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache",
         }
+        assert "_grow_today_sectors_cache" not in cf.keys_for_surface("wl")
         # A6 C9a-1 (2026-12-24): `_risk_high_alerts_cache` left this surface with 📋 Watchlist's
         # active-risk-alert caution; it stays registered for the sidebar nav badge (unmapped).
 
@@ -542,6 +546,10 @@ class TestSurfaceMapCoversTheWidenedRegistry:
             # BuyWindowSplit Part 2 C3b-4: Home's own lane inputs, read only by the Home budget
             # republish (`_lane_inputs_from_cache`), which checks the cache's own day and epoch.
             "_wl_lane_inputs_cache",
+            # BuyWindowSplit Part 2 C4c-0: 📋 Watchlist was its only surface and the sector-overlap
+            # caution it fed is deleted; it stays registered and produced until C4f
+            # (GrowSectorsCacheNoReader), so it is unmapped on purpose, not forgotten.
+            "_grow_today_sectors_cache",
         }
 
 
@@ -705,14 +713,13 @@ class TestApplyStampsRefusesTheOfflineSentinel:
         this warned that all three dimensions "still describe the book from
         before your last trade" — about two values that never existed."""
         values = {
-            "_grow_today_sectors_cache": None,   # producer failed
+            "_group_cap_cache": None,            # producer failed (C4c-0: was the sectors cache)
             "_risk_high_alerts_cache": None,     # producer failed
             "_port_risk_cache": {"beta": 1.2},   # genuinely computed
         }
         stamps = cf.apply_stamps({}, values, cf.keys_for_surface("wl"), 0)
         nf = cf.not_fresh_keys(stamps, 1, cf.keys_for_surface("wl"))
         assert nf == {
-            "_grow_today_sectors_cache": cf.ABSENT,
             "_port_risk_cache": cf.STALE,
             # never published in this scenario -> absent (silent), like the
             # failed producer above (`_risk_high_alerts_cache` left this surface, A6 C9a-1); mapped to `wl` by the daily budget.
@@ -725,7 +732,8 @@ class TestApplyStampsRefusesTheOfflineSentinel:
         }
         # Only the genuinely-stale one speaks, and _port_risk_cache is
         # decision-tier, so it is a quiet caption -- NOT a warning claiming a
-        # suppressor is behind. The offline banner above it owns the other two.
+        # suppressor is behind. The other two read ABSENT and stay silent
+        # (C4c-0 deleted the page's own offline banner).
         sev, msg = cf.decide_stale_banner(nf)
         assert sev == "caption"
         assert "SUPPRESS" not in msg

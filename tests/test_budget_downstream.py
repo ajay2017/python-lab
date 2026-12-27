@@ -515,11 +515,12 @@ def test_watchlist_sizes_every_enter_now_ask_before_any_card_renders():
     assert "nav_page" not in seg[pre:loop]
 
 
-def test_watchlist_passes_the_same_ticker_map_to_the_advisor():
+def test_watchlist_no_longer_hands_the_advisor_a_grow_sector_map():
     seg = _segment(_app_src(), 'elif page == "📋 Watchlist":', "# PAGE — THESIS")
-    assert '"grow_today_sector_tickers": _wl_soft["grow_sector_tickers"]' in seg   # A6 C9a-1: via the withhold read
-    assert "grow_sector_tickers=_wl_gt_sector_tickers" in seg
-    assert "_budget_view.grow_sector_tickers(" in seg
+    # C4c-0: the page's sector-overlap caution (and its ticker map) is deleted; the card builder takes
+    # no soft keys, so no page hands the advisor a Grow Today sector map any more
+    assert "grow_sector_tickers" not in seg and "_wl_soft" not in seg
+    assert "_watchlist_card_for(" in seg
 
 
 def test_advisor_receives_the_ticker_it_is_judging():

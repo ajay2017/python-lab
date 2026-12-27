@@ -378,4 +378,5 @@ def test_paused_crosscheck_is_not_cached_in_app():
     # (batch 1b C3b: Research's read moved into `_relay_buy_view`, `_rb_paused` / `ticker`;
     # batch 1b C3c: and read only when `decide` reads it, `_rb_needs_pc`)
     assert "None if _rb_paused or not _rb_needs_pc else _price_xcheck_one(ticker)" in src
-    assert "None if _wl_paused else _price_xcheck_one(" in src
+    # (C4c-0: the Watchlist's read is `_watchlist_card_for`'s one-ticker reader, `_paused` from the inputs)
+    assert "None if _paused else _price_xcheck_one(str(_t).upper())" in src

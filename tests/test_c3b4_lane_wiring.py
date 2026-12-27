@@ -183,11 +183,14 @@ def test_the_lane_block_wraps_a_failure_and_escapes_text():
 
 # ── 6: one card builder ─────────────────────────────────────────────────────
 def test_home_lane_inputs_builds_cards_with_the_one_card_builder():
+    # C4c-0: the page's two-pass price check is `watchlist_card.build_checked`, reached through
+    # `_watchlist_card_for` (the page calls the same helper): Home's lane builds no card itself
     fn = _fn("_home_lane_inputs")
-    builds = _calls(fn, "build_card")
-    assert len(builds) == 2          # the page's two-pass price check
-    assert all(isinstance(b.func, ast.Attribute) and ast.unparse(b.func.value) == "watchlist_card"
-               for b in builds)
+    assert not _calls(fn, "build_card") and not _calls(fn, "build_checked")
+    (card,) = _calls(fn, "_watchlist_card_for")
+    assert ast.unparse(_kw(card, "recheck_lane")) == "False"
+    (checked,) = _calls(_fn("_watchlist_card_for"), "build_checked")
+    assert isinstance(checked.func, ast.Attribute) and ast.unparse(checked.func.value) == "watchlist_card"
     body = ast.unparse(fn)
     assert "_wl_lane_inputs_cache" in body and "_stamp_coord" in body
 
@@ -232,8 +235,15 @@ def test_home_lane_inputs_never_reads_the_grow_list_of_the_previous_publish():
     body = ast.unparse(fn)
     assert "_new_position_budget_cache" not in body and "_home_synth_cache" not in body
     assert not _calls(fn, "lane_budget")
-    (lane,) = _calls(fn, "in_lane")
-    assert isinstance(lane.args[1], ast.Constant) and lane.args[1].value is None
+    # C4c-0: the per-name `in_lane` read is `build_checked`'s; Home hands it NO Grow budget at all
+    assert not _calls(fn, "in_lane")
+    inp = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
+           and any(isinstance(t, ast.Name) and t.id == "_home_inp" for t in n.targets)]
+    assert len(inp) == 1
+    pairs = {k.value: v for k, v in zip(inp[0].value.keys, inp[0].value.values)
+             if isinstance(k, ast.Constant)}
+    for key in ("lane_budget", "budget_raw"):
+        assert isinstance(pairs[key], ast.Constant) and pairs[key].value is None, key
 
 
 def test_an_unread_input_publishes_none_not_a_cardless_dict():
@@ -254,8 +264,10 @@ def test_cards_are_not_built_when_decide_would_never_read_them():
     gate = [n for n in ast.walk(fn) if isinstance(n, ast.If)
             and ast.unparse(n.test) == "not _cards_unread"]
     assert len(gate) == 1
-    for name in ("build_card", "_parallel_load_all", "_price_xcheck_one"):
+    for name in ("_watchlist_card_for", "_parallel_load_all"):
         assert _calls(gate[0], name), name
+    # the per-ticker price cross-check is read inside the shared card helper (C4c-0)
+    assert _calls(_fn("_watchlist_card_for"), "_price_xcheck_one")
 
 
 def test_the_card_cache_key_carries_the_tone_read_time():

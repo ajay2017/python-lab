@@ -59,7 +59,16 @@ def test_no_app_tickers_sold_on_call_reads_the_session_trades_frame():
         else:
             # `trades` is `_redeploy_buy_check`'s parameter (Batch 4, F-324); its callers
             # are pinned to the strict read below.
-            assert isinstance(arg, ast.Name) and arg.id in ("_wl_trades", "trades")
+            # `_trades` is `_watchlist_card_inputs`'s own strict read (C4c-0: moved off the page)
+            assert isinstance(arg, ast.Name) and arg.id in ("_trades", "trades")
+            if arg.id == "_trades":
+                (helper,) = [n for n in ast.walk(TREE) if isinstance(n, ast.FunctionDef)
+                             and n.name == "_watchlist_card_inputs"]
+                assert any(x is c for x in ast.walk(helper)), seg
+                binds = [source_segment(APP, n.value) for n in ast.walk(helper)
+                         if isinstance(n, ast.Assign)
+                         and any(isinstance(tg, ast.Name) and tg.id == "_trades" for tg in n.targets)]
+                assert binds == ["_budget_strict_trades()"], binds
 
 
 def test_redeploy_buy_check_callers_pass_the_strict_journal():
@@ -84,10 +93,19 @@ def test_redeploy_buy_check_callers_pass_the_strict_journal():
 
 
 def test_watchlist_reads_the_strict_journal_once_and_passes_trades_read():
-    (a,) = _assigns("_wl_trades")
-    assert source_segment(APP, a.value) == "_budget_strict_trades()"
+    # C4c-0: the page's journal read moved into `_watchlist_card_inputs` (one read for the page, the
+    # run context and the sold-today set); the page binds `_wl_trades_read` from the inputs' dict
+    (fn,) = [n for n in ast.walk(TREE)
+             if isinstance(n, ast.FunctionDef) and n.name == "_watchlist_card_inputs"]
+    got = {}
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name) and t.id in ("_trades", "_trades_read"):
+                    got.setdefault(t.id, []).append(source_segment(APP, n.value))
+    assert got == {"_trades": ["_budget_strict_trades()"], "_trades_read": ["_sold_raw is not None"]}
     (r,) = _assigns("_wl_trades_read")
-    assert source_segment(APP, r.value) == "_wl_sold_today_raw is not None"
+    assert source_segment(APP, r.value) == '_wl_in["trades_read"]'
 
 
 def test_analysis_reads_the_strict_journal_and_passes_trades_read():
@@ -101,7 +119,8 @@ def test_both_run_ctx_calls_pass_trades_read():
     calls = _calls("watchlist_run_ctx")
     assert len(calls) == 3          # Analysis, the Watchlist page, and (C3b-4) Home's Watchlist lane
     got = sorted(source_segment(APP, _kw(c, "trades_read")) for c in calls)
-    assert got == ["_an_sold is not None", "_sold is not None", "_wl_trades_read"]
+    # (the page's run context is built in `_watchlist_card_inputs` since C4c-0)
+    assert got == ["_an_sold is not None", "_sold is not None", "_trades_read"]
 
 
 def test_both_run_ctx_fallback_dicts_carry_trades_read():
@@ -113,10 +132,10 @@ def test_both_run_ctx_fallback_dicts_carry_trades_read():
             if not isinstance(stmt, ast.Assign) or not isinstance(stmt.value, ast.Dict):
                 continue
             for t in stmt.targets:
-                if isinstance(t, ast.Name) and t.id in ("_an_run_ctx", "_wl_run_ctx"):
+                if isinstance(t, ast.Name) and t.id in ("_an_run_ctx", "_run_ctx"):
                     keys = [k.value for k in stmt.value.keys if isinstance(k, ast.Constant)]
                     found[t.id] = keys
-    assert set(found) == {"_an_run_ctx", "_wl_run_ctx"}
+    assert set(found) == {"_an_run_ctx", "_run_ctx"}      # `_run_ctx`: `_watchlist_card_inputs` (C4c-0)
     for name, keys in found.items():
         assert "trades_read" in keys and "tone_state" in keys and "macro_map" in keys, name
 

@@ -365,20 +365,25 @@ def test_t15_pin_engine_passes_the_lane_to_the_ticker_context():
 
 # ═════════════════════════ T16: app.py AST pins (read-only) ═════════════════════════
 def test_t16_the_watchlist_page_passes_a_grow_lane_to_the_ticker_context():
-    tree = shared_tree(ROOT / "app.py")
-    calls = _calls(tree, "watchlist_ticker_ctx")
-    assert len(calls) == 1                                       # 📋 Watchlist is the only app caller
-    # XcheckBuyHold C2: the lane is bound once to `_wl_lane` (from `in_lane`) and that name is
-    # handed to the context; the intent is unchanged: the page passes the derived lane stamp.
+    # C4c-0: app.py makes no `watchlist_ticker_ctx` call (the page and Home's lane go through
+    # `watchlist_card.build_checked` -> `build_card`); the ONE caller hands it the derived lane stamp.
+    assert _calls(shared_tree(ROOT / "app.py"), "watchlist_ticker_ctx") == []
+    tree = shared_tree(ROOT / "stock_analyzer" / "watchlist_card.py")
+    calls = _calls(_fn(tree, "build_card"), "watchlist_ticker_ctx")
+    assert len(calls) == 1
     lane = _kw(calls[0]).get("grow_lane")
-    assert isinstance(lane, ast.Name) and lane.id == "_wl_lane"
-    binds = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
-             and any(isinstance(t, ast.Name) and t.id == "_wl_lane" for t in n.targets)]
-    # XcheckGrowTodaySize C3b: bound twice, both from `in_lane`: before the loop, and again after the
-    # page's own price read (an own DISPUTED read takes a Grow Today lane name out of the lane)
-    assert len(binds) == 2
+    assert isinstance(lane, ast.Name) and lane.id == "grow_lane"
+    # `build_checked` binds the lane from `in_lane` twice (before the price read, and again after it: an
+    # own DISPUTED read takes a Grow Today lane name out of the lane, XcheckGrowTodaySize C3b) and
+    # hands each to `build_card`
+    checked = _fn(tree, "build_checked")
+    binds = [n for n in ast.walk(checked) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id in ("lane", "lane2") for t in n.targets)]
+    assert sorted(b.targets[0].id for b in binds) == ["lane", "lane2"]
     assert all(isinstance(b.value, ast.Call) and getattr(b.value.func, "attr", None) == "in_lane"
                for b in binds)
+    handed = {ast.unparse(_kw(c)["grow_lane"]) for c in _calls(checked, "build_card")}
+    assert handed == {"lane", "lane2"}
 
 
 def test_t16_the_redeploy_wrapper_passes_as_of_and_the_lane():

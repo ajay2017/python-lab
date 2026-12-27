@@ -10,10 +10,10 @@ No test imports app.py, so every end of the wiring is pinned from the parsed tre
 * 📈 Analysis builds `_an_pc` BEFORE its decide loop, passes `price_check=` into `decide`, and its
   banner reads `price_dispute_hold.split` (the old render-time alarm-worthiness split is gone);
 * 🏠 Research passes `price_check=` into `decide`;
-* 📋 Watchlist keeps ONE build site (one ctx call, one build, one stamp) run at most twice: pass 0
-  has `price_check=_wl_pc` None (not wired), and `_wl_pc` is assigned from `ticker_input` only
-  under the guard (ENTER_NOW / ENTRY_HELD, not held; a Grow Today lane name too since
-  XcheckGrowTodaySize C3b);
+* 📋 Watchlist builds each card through ONE call, `_watchlist_card_for` (BuyWindowSplit Part 2
+  C4c-0), which hands `watchlist_card.build_checked` a one-ticker reader; the two-pass procedure
+  and its guard (ENTER_NOW / ENTRY_HELD, not held; a Grow Today lane name too since
+  XcheckGrowTodaySize C3b) are `build_checked`'s, tested in tests/test_c4c1_pure.py;
 * Home publishes `_xc_bad_prev_tickers` as None (not "checked, none bad") when names are held and
   the cross-check came back with no row at all.
 
@@ -207,53 +207,46 @@ def test_research_decide_passes_price_check():
 # ── 📋 Watchlist ───────────────────────────────────────────────────────────
 
 def _wl_block():
-    return _page_block("📋 Watchlist", "watchlist_ticker_ctx")
+    return _page_block("📋 Watchlist", "_watchlist_card_for")
 
 
 def test_watchlist_has_one_build_site_and_assigns_the_read_only_under_the_guard():
+    # C4c-0: the page builds each card through `_watchlist_card_for` -> `watchlist_card.build_checked`
+    # (the two-pass procedure, one function the page and Home's lane share); the page holds no build
+    # site of its own, and the read's guard (ENTER_NOW / ENTRY_HELD, not held) is `build_checked`'s,
+    # pinned behaviourally in tests/test_c4c1_pure.py
     block = _wl_block()
-    # one build site (the pins on the card build rely on it): ctx, build, stamp each once
-    ctx_calls = _calls(block, "watchlist_ticker_ctx")
-    assert len(ctx_calls) == 1
-    assert len(_calls(block, "build_watchlist_recommendation")) == 1
-    assert len(_calls(block, "stamp_room")) == 1
-    kw = _kw(ctx_calls[0], "price_check")
-    assert kw and ast.unparse(kw[0].value) == "_wl_pc"
-    # `_wl_pc` starts None (pass 0 = not wired) and is assigned from ticker_input exactly once,
-    # inside an `if` whose test names ENTER_NOW and _wl_held
-    assigns = [n for n in ast.walk(block) if isinstance(n, ast.Assign)
-               and any(isinstance(t, ast.Name) and t.id == "_wl_pc" for t in n.targets)]
-    assert len(assigns) == 2
-    assert isinstance(assigns[0].value, ast.Constant) and assigns[0].value.value is None
-    read = [a for a in assigns if isinstance(a.value, ast.Call)]
-    assert len(read) == 1 and _call_name(read[0].value) == "ticker_input"
-    guarded = []
-    for n in ast.walk(block):
-        if isinstance(n, ast.If) and any(x is read[0] for s in n.body for x in ast.walk(s)):
-            src = ast.unparse(n.test)
-            if "ENTER_NOW" in src and "_wl_held" in src:
-                guarded.append(src)
-    assert len(guarded) == 1
-    # XcheckGrowTodaySize C3b: the read no longer skips a Grow Today lane name (its own DISPUTED read
-    # takes it out of the lane), so the guard names ENTER_NOW / ENTRY_HELD, held and the pass only
-    assert "ENTRY_HELD" in guarded[0] and "_wl_pass == 0" in guarded[0]
-    assert "_wl_lane" not in guarded[0]
-    # the wrapper is read only there, never for every ticker; the pause flag once, before the loop
-    wrapper_calls = _calls(block, "_price_xcheck_one")
-    assert len(wrapper_calls) == 1
-    assert any(x is wrapper_calls[0] for x in ast.walk(read[0]))
-    assert len(_calls(block, "crosscheck_validator_degraded")) == 1
+    assert len(_calls(block, "_watchlist_card_for")) == 1
+    for name in ("watchlist_ticker_ctx", "build_watchlist_recommendation", "stamp_room",
+                 "ticker_input", "_price_xcheck_one", "build_card", "build_checked"):
+        assert _calls(block, name) == [], name
+    # the helper: ONE read function, wrapping the per-ticker wrapper and `ticker_input` once each,
+    # handed to the builder as `read_price_check` (the builder alone decides when it is called)
+    fn = _module_func("_watchlist_card_for")
+    assert len(_calls(fn, "_price_xcheck_one")) == 1
+    assert len(_calls(fn, "ticker_input", owner="price_dispute_hold")) == 1
+    (checked,) = _calls(fn, "build_checked", owner="watchlist_card")
+    assert _kw(checked, "read_price_check")
+    assert ast.unparse(_kw(checked, "read_price_check")[0].value) == "_read"
+    # the pause flag is read ONCE per run, in the inputs (a paused validator is not called)
+    inputs_fn = _module_func("_watchlist_card_inputs")
+    assert len(_calls(inputs_fn, "crosscheck_validator_degraded")) == 1
+    assert len(_calls(_tree(), "crosscheck_validator_degraded")) >= 1
+    assert "_price_xcheck_one" not in ast.unparse(inputs_fn)
 
 
-def test_watchlist_rec_is_appended_after_the_pass_loop_and_before_downstream_reads():
+def test_watchlist_rec_is_appended_inside_the_try_and_before_downstream_reads():
     block = _wl_block()
     appends = [c for c in _calls(block, "append")
                if ast.unparse(c) == "_wl_recs.append(_wl_rec)"]
     assert len(appends) == 1
-    loops = [n for n in ast.walk(block) if isinstance(n, ast.For)
-             and isinstance(n.target, ast.Name) and n.target.id == "_wl_pass"]
-    assert len(loops) == 1 and ast.unparse(loops[0].iter) == "(0, 1)"
-    assert appends[0].lineno > loops[0].end_lineno
+    # the card is bound from the one builder call, in the same try as the append
+    binds = [n for n in ast.walk(block) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "_wl_rec" for t in n.targets)]
+    assert len(binds) == 1 and _call_name(binds[0].value) == "_watchlist_card_for"
+    assert binds[0].lineno < appends[0].lineno
+    assert not [n for n in ast.walk(block) if isinstance(n, ast.For)
+                and isinstance(n.target, ast.Name) and n.target.id == "_wl_pass"]
     downstream = {
         "watchlist_held_cache": _calls(block, "watchlist_held_cache"),
         "build_enter_now_rows": _calls(block, "build_enter_now_rows"),

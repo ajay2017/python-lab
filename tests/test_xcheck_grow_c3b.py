@@ -377,45 +377,61 @@ def _assign_in(fn, name):
 
 # ── 📋 Watchlist page ───────────────────────────────────────────────────────────────────────────
 
-def _wl_loop():
-    loops = [n for n in ast.walk(_tree()) if isinstance(n, ast.For)
-             and isinstance(n.target, ast.Name) and n.target.id == "_wl_pass"]
-    assert len(loops) == 1
-    return loops[0]
+# C4c-0: the page's two-pass loop moved into `watchlist_card.build_checked` (the one builder the page and
+# Home's lane share), so the page-side pins read that function; the page calls it through
+# `_watchlist_card_for` with the default `recheck_lane=True`.
+def _checked_fn():
+    tree = shared_tree(ROOT / "stock_analyzer" / "watchlist_card.py")
+    (fn,) = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "build_checked"]
+    return fn
 
 
 def test_watchlist_reads_its_own_price_check_for_lane_names_and_rederives_the_lane():
-    loop = _wl_loop()
-    ifs = [n for n in ast.walk(loop) if isinstance(n, ast.If)
-           and "_wl_pass == 0" in ast.unparse(n.test)]
-    assert len(ifs) == 1
-    test = ast.unparse(ifs[0].test)
-    assert "ENTER_NOW" in test and "ENTRY_HELD" in test and "_wl_held" in test
-    assert "_wl_lane" not in test, "a Grow Today lane name is read too"
-    body = ast.unparse(ifs[0])
-    assert "price_dispute_hold.ticker_input(" in body and "_price_xcheck_one(" in body
-    # the lane is re-derived from the page's own read: price_held_for(raw cache, today, t, _wl_pc, True)
-    rel = [c for c in _calls(ifs[0], "price_held_for", owner="entry_rr_hold")]
+    fn = _checked_fn()
+    guards = [n for n in ast.walk(fn) if isinstance(n, ast.If) and "ENTER_NOW" in ast.unparse(n.test)]
+    assert len(guards) == 1
+    test = ast.unparse(guards[0].test)
+    assert "ENTER_NOW" in test and "ENTRY_HELD" in test and "held_set" in test
+    # a Grow Today lane name is read too on the page (`recheck_lane` True); only Home's lane skips it
+    assert "recheck_lane or lane is not True" in test
+    # the lane is re-derived from the page's own read: price_held_for(raw cache, today, t, pc, True)
+    rel = [c for c in _calls(fn, "price_held_for", owner="entry_rr_hold")
+           if [ast.unparse(a) for a in c.args][3:] == ["pc", "True"]]
     assert len(rel) == 1
-    assert [ast.unparse(a) for a in rel[0].args] == [
-        "_wl_budget_raw", "_today_et()", "_wt", "_wl_pc", "True"]
-    lanes = [n for n in ast.walk(ifs[0]) if isinstance(n, ast.Assign)
-             and any(isinstance(t, ast.Name) and t.id == "_wl_lane" for t in n.targets)]
+    assert [ast.unparse(a) for a in rel[0].args] == ["budget_raw", "today", "ticker", "pc", "True"]
+    lanes = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "lane2" for t in n.targets)]
     assert len(lanes) == 1 and "in_lane" in ast.unparse(lanes[0].value)
+    # the app side: the page asks for the default (re-checking) variant and reads the cross-check once
+    page = [n for n in ast.walk(_tree()) if isinstance(n, ast.Call)
+            and ast.unparse(n.func) == "_watchlist_card_for"
+            and ast.unparse(n).startswith("_watchlist_card_for(_wt, _wd, _wl_in")]
+    assert len(page) == 1 and _kw(page[0], "recheck_lane") is None
+    helper = [n for n in _tree().body if isinstance(n, ast.FunctionDef) and n.name == "_watchlist_card_for"][0]
+    assert "price_dispute_hold.ticker_input(" in ast.unparse(helper) and "_price_xcheck_one(" in ast.unparse(helper)
+    assert [ast.unparse(d) for d in helper.args.kw_defaults] == ["None", "True"]
 
 
 def test_watchlist_first_lane_read_carries_the_cached_price_held_set_with_no_own_read():
-    src = _src()
-    i = src.index("_wl_lane = entry_rr_hold.in_lane(")
-    seg = src[i:i + 400]
-    assert "entry_rr_hold.price_held_for(" in seg
-    assert "_wl_budget_raw, _today_et(), _wt, None, False" in seg
-    # the raw cache is read once, with the offline-aware reader
-    assert '_wl_budget_raw = _get_or_offline(st.session_state, "_new_position_budget_cache")' in src
+    fn = _checked_fn()
+    first = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "lane" for t in n.targets)]
+    assert len(first) == 1
+    seg = ast.unparse(first[0])
+    assert "entry_rr_hold.price_held_for(budget_raw, today, ticker, None, False)" in seg
+    # the raw cache is read once, with the offline-aware reader (in the page's inputs)
+    inputs = [n for n in _tree().body if isinstance(n, ast.FunctionDef) and n.name == "_watchlist_card_inputs"][0]
+    assert ("_budget_raw = _get_or_offline(st.session_state, '_new_position_budget_cache')"
+            in [ast.unparse(n) for n in ast.walk(inputs) if isinstance(n, ast.Assign)])
 
 
 def test_a_pass_one_rebuild_is_skipped_only_when_a_lane_name_stays_in_the_lane():
-    src = _src()
-    assert "if _wl_lane_was is True and _wl_lane is True:" in src
-    i = src.index("if _wl_lane_was is True and _wl_lane is True:")
-    assert "break" in src[i:i + 200].split("continue")[0]
+    fn = _checked_fn()
+    skips = [n for n in ast.walk(fn) if isinstance(n, ast.If)
+             and ast.unparse(n.test) == "lane is True and lane2 is True"]
+    assert len(skips) == 1
+    assert [ast.unparse(x) for x in skips[0].body] == ["return card"]    # the very pass-0 card
+    # any other outcome rebuilds with the new lane and the read
+    assert "build_card(ticker, bundle, grow_lane=lane2, price_check=pc" in ast.unparse(fn)
+
+

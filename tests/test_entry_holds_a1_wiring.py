@@ -506,7 +506,9 @@ def test_pin_watchlist_page_passes_the_state_to_the_run_context_banner_and_ledge
     assert len(banner) == 1 and "trend_state" in _kw(banner[0])
     ledger = _calls(tree, "build_watchlist_suppression_rows")
     assert ledger and all("now_et" in _kw(c) for c in ledger)
-    assert "_wl_trend_state = _trend_state_now()" in _APP
+    # C4c-0: the page's trend read moved into `_watchlist_card_inputs`; the page binds it from there
+    assert "_trend_state = _trend_state_now()" in _APP
+    assert '_wl_trend_state = _wl_in["trend_state"]' in _APP
     assert '_wl_banner["trend"]' in _APP
 
 

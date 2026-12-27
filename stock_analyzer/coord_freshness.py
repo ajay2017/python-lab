@@ -683,7 +683,9 @@ SURFACE_KEYS: dict[str, tuple] = {
     "ec":    (),
     "me":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
               "_reduce_calls"),
-    "wl":    ("_grow_today_sectors_cache", "_port_risk_cache",
+    # C4c-0: `_grow_today_sectors_cache` left this set (the sector-overlap caution it fed is gone from
+    # the page; its producer and registry entry stay until C4f)
+    "wl":    ("_port_risk_cache",
               "_new_position_budget_cache", "_home_synth_cache",
               # ClusterWeightUncapped C2b: the group read the Watchlist downgrades an Enter Now from
               "_group_cap_cache"),

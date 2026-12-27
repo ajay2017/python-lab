@@ -147,7 +147,8 @@ def test_helper_sits_before_publish_and_outside_the_refresh_segment():
 # ---------------------------------------------------------------- budget callers
 def test_publish_and_plan_take_the_whole_helper_dict():
     pub = _top_def("_publish_new_position_budget")
-    assert [a.arg for a in pub.args.args] == ["raw_brief", "ncap", "price_map", "port_df", "lane_inputs"]
+    assert [a.arg for a in pub.args.args] == [
+        "raw_brief", "ncap", "price_map", "port_df", "lane_inputs", "brief_built_at"]
     plan = _top_def("_budget_downstream_plan")
     assert [a.arg for a in plan.args.args][:2] == ["ncap", "asks"]
     for fn in (pub, plan):

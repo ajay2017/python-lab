@@ -651,16 +651,19 @@ def test_clears_when_never_doubles_the_word_for_every_hold_kind(monkeypatch):
 
 # ═════════════════ 12. the fit context equals the Watchlist's gate input ═════════
 def test_portfolio_ctx_keys_equal_the_watchlists_gate_context_minus_soft_keys():
+    # C4c-0: the page's `_wl_pctx` literal is gone; the one portfolio context every Watchlist card
+    # (page, Home's lane, the cron) is judged on is `watchlist_card.build_card`'s `pctx`
     from tests._ast_cache import shared_tree
-    tree = shared_tree(_ROOT / "app.py")
+    tree = shared_tree(_ROOT / "stock_analyzer" / "watchlist_card.py")
     found = []
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
-                and any(isinstance(t, ast.Name) and t.id == "_wl_pctx" for t in node.targets)):
+                and any(isinstance(t, ast.Name) and t.id == "pctx" for t in node.targets)):
             found.append({k.value for k in node.value.keys
                           if isinstance(k, ast.Constant) and isinstance(k.value, str)})
-    assert len(found) == 1, "expected exactly one `_wl_pctx = {...}` literal in app.py"
-    soft_only = {"grow_today_sectors", "grow_today_sector_tickers"}   # A6 C9a-1: the alerts key is gone
+    assert len(found) == 1, "expected exactly one `pctx = {...}` literal in watchlist_card.py"
+    # the soft keys the builder neutralises (the cron's values: an empty list and an empty set)
+    soft_only = {"active_high_risk_alerts", "grow_today_sectors"}
     assert soft_only <= found[0]
     ours = set(afh.portfolio_ctx(_sctx(1.0), _bf(1.0)))
     assert ours == found[0] - soft_only

@@ -321,9 +321,21 @@ def test_fit_state_and_flat_state_come_from_buy_check_state():
 
 # ═════════════════════ app.py structural pins ══════════════════════════════════
 def _wl_fit_block():
-    i = APP.index("# ── Build portfolio-fit context (consumed by ENTER_NOW risk gate)")
-    j = APP.index("st.warning(_wl_beta_note)", i) + len("st.warning(_wl_beta_note)")
+    """C4c-0: the fit context moved from the page into `_watchlist_card_inputs` (render-free, one reader
+    for the page, Home's lane and the Watchlist ready source); this is its fit part."""
+    h = APP.index("def _watchlist_card_inputs()")
+    i = APP.index("# ── Portfolio-fit context (consumed by the ENTER_NOW risk gate)", h)
+    end = '_fit_state = _beta_fit["fit_state"]'
+    j = APP.index(end, i) + len(end)
     return APP[i:j]
+
+
+def _wl_banner_block():
+    """The page's own fit banner, beta note and stale banner (rendered from the inputs' values)."""
+    page = _wl_page()
+    i = page.rindex("\n", 0, page.index('_wl_fit_unpriced = _wl_fit_state.get("unpriced")')) + 1
+    j = page.index("st.warning(_wl_beta_note)", i) + len("st.warning(_wl_beta_note)")
+    return page[i:j]
 
 
 def _wl_page():
@@ -337,6 +349,11 @@ def _parse(src):
     if src.lstrip().startswith("elif page =="):
         src = src.split("\n", 1)[1]
     return ast.parse("if True:\n" + src)
+
+
+def _parse_in_function(src):
+    """Parse a slice of an indented function body (the 4-space body of a top-level def)."""
+    return ast.parse("def _x():\n" + src)
 
 
 def _calls(src, dotted):
@@ -359,20 +376,32 @@ def test_the_watchlist_block_calls_the_pure_source_and_fit_state_helpers():
     assert len(_calls(blk, "unpriced_share.beta_fit")) == 1
     assert _calls(blk, "buy_check_state.fit_state") == []
     assert _calls(blk, "buy_check_state.beta_or_none") == []
-    assert len(_calls(blk, "watchlist_fit_source.banner")) == 1
-    assert len(_calls(blk, "watchlist_fit_source.beta_note")) == 1
+    # C4c-0: the page still renders the banner and the beta note, from the inputs' values
+    banners = _wl_banner_block()
+    assert len(_calls(banners, "watchlist_fit_source.banner")) == 1
+    assert len(_calls(banners, "watchlist_fit_source.beta_note")) == 1
+    assert "watchlist_fit_source.banner" not in APP[APP.index("def _watchlist_card_inputs()"):
+                                                    APP.index("def _watchlist_card_for(")]
 
 
-def test_fit_state_is_a_key_of_the_wl_pctx_dict_literal():
-    tree = _parse(_wl_page())
+def test_fit_state_is_a_key_of_the_card_builders_pctx_dict_literal():
+    # C4c-0: the page's `_wl_pctx` literal is gone; the one portfolio context is `build_card`'s `pctx`
+    import pathlib
+    card_src = (pathlib.Path(__file__).resolve().parent.parent / "stock_analyzer"
+                / "watchlist_card.py").read_text(encoding="utf-8")
     found = []
-    for n in ast.walk(tree):
+    for n in ast.walk(ast.parse(card_src)):
         if (isinstance(n, ast.Assign) and len(n.targets) == 1
-                and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "_wl_pctx"):
+                and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "pctx"):
             found.append(n.value)
     assert len(found) == 1 and isinstance(found[0], ast.Dict)
     keys = [k.value for k in found[0].keys if isinstance(k, ast.Constant)]
     assert "fit_state" in keys and "portfolio_beta" in keys
+    # and the shared helper hands the inputs' beta and fit state to the builder
+    h = APP[APP.index("def _watchlist_card_for("):]
+    h = h[:h.index("\ndef ", 10)]
+    assert 'portfolio_beta=inp["portfolio_beta"]' in h and 'fit_state=inp["fit_state"]' in h
+    assert "_wl_pctx" not in APP
 
 
 def test_the_fails_open_text_and_the_old_beta_banner_are_gone_from_the_page():
@@ -381,14 +410,14 @@ def test_the_fails_open_text_and_the_old_beta_banner_are_gone_from_the_page():
     assert "_wl_gate_blind" not in page
     assert "Portfolio beta unavailable this session" not in page
     assert "Also off: the sector ceiling check" not in page
-    # the rest of the offline banner stays (its wording moved to watchlist_offline.decide,
-    # WatchlistOfflineMislabel)
-    assert "watchlist_offline.decide(" in page
+    # C4c-0: the page's offline banner (its wording was `watchlist_offline.decide`,
+    # WatchlistOfflineMislabel) is deleted with the sector-overlap caution it named
+    assert "watchlist_offline.decide(" not in page
 
 
 def test_the_self_built_frame_never_reaches_session_state_or_a_cache_stamp():
     blk = _wl_fit_block()
-    tree = _parse(blk)
+    tree = _parse_in_function(blk)
     for n in ast.walk(tree):
         if isinstance(n, (ast.Assign, ast.AugAssign)):
             targets = n.targets if isinstance(n, ast.Assign) else [n.target]
@@ -403,7 +432,7 @@ def test_the_self_built_frame_never_reaches_session_state_or_a_cache_stamp():
 def test_the_self_build_passes_blank_stops_and_no_published_manual_stops():
     blk = _wl_fit_block()
     calls = _calls(blk, "build_portfolio_df") or [
-        n for n in ast.walk(_parse(blk))
+        n for n in ast.walk(_parse_in_function(blk))
         if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "build_portfolio_df"]
     assert len(calls) == 1
     kws = {k.arg: k.value for k in calls[0].keywords}
@@ -412,9 +441,9 @@ def test_the_self_build_passes_blank_stops_and_no_published_manual_stops():
 
 
 def test_the_macro_calendar_reads_the_frame_actually_used():
-    page = _wl_page()
-    assert "build_macro_calendar(\n                        _wl_port_df," in page.replace("\r\n", "\n")
-    assert "_wl_port_df = pd.DataFrame()" in _wl_fit_block()
+    h = APP[APP.index("def _watchlist_card_inputs()"):APP.index("def _watchlist_card_for(")]
+    assert "build_macro_calendar(\n                        _port_df," in h.replace("\r\n", "\n")
+    assert "_port_df = pd.DataFrame()" in _wl_fit_block()
 
 
 def test_the_decide_source_call_requires_the_risk_freshness_leg_from_coord_freshness():
@@ -427,7 +456,7 @@ def test_the_decide_source_call_requires_the_risk_freshness_leg_from_coord_fresh
 
 
 def test_the_banner_call_passes_the_priced_count_and_the_fit_states_unpriced_map():
-    blk = _wl_fit_block()
+    blk = _wl_banner_block()
     call = _calls(blk, "watchlist_fit_source.banner")[0]
     kws = {k.arg: k.value for k in call.keywords}
     assert {"n_holdings", "n_priced", "unpriced"} <= set(kws)

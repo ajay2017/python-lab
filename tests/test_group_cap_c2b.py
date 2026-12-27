@@ -526,28 +526,34 @@ def _func(tree, name):
 
 
 def test_app_watchlist_passes_group_read_to_the_advisor():
-    calls = _calls(_TREE, "build_watchlist_recommendation")
-    assert len(calls) == 1
-    kws = {k.arg: ast.unparse(k.value) for k in calls[0].keywords}
-    assert kws["group_read"] == "_wl_group_read"
+    # C4c-0: the page builds its cards through `_watchlist_card_for`, which hands the inputs' group
+    # read to `watchlist_card.build_checked` (the advisor call is `build_card`'s, with the same read)
+    assert _calls(_TREE, "build_watchlist_recommendation") == []
+    fn = _func(_TREE, "_watchlist_card_for")
+    (checked,) = _calls(fn, "build_checked")
+    kws = {k.arg: ast.unparse(k.value) for k in checked.keywords}
+    assert kws["group_read"] == "inp['group_read']"
 
 
 def test_app_watchlist_reads_home_flat_and_self_sources():
-    assigns = [n for n in ast.walk(_TREE) if isinstance(n, ast.Assign)
-               and any(isinstance(t, ast.Name) and t.id == "_wl_group_read" for t in n.targets)]
+    # C4c-0: the page's inputs (`_watchlist_card_inputs`) own the read; the page and Home's lane
+    # (which passes its own run's read) hand it to the card builder
+    inputs_fn = _func(_TREE, "_watchlist_card_inputs")
+    assigns = [n for n in ast.walk(inputs_fn) if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_group_read" for t in n.targets)]
     texts = [ast.unparse(a.value) for a in assigns]
     assert any("read_from_cache" in t and "_group_cap_cache" in t and "_coord_epoch()" in t
                for t in texts)
     assert any("not_applicable" in t for t in texts)
     # the self path builds its own read, inside a try, from the bundles / holdings it built
-    ifs = [n for n in ast.walk(_TREE) if isinstance(n, ast.If)
+    ifs = [n for n in ast.walk(inputs_fn) if isinstance(n, ast.If)
            and "SOURCE_SELF" in ast.unparse(n.test)]
     own = [c for i in ifs for c in _calls(i, "read")
            if ast.unparse(c.func) == "group_cap.read"]
     assert len(own) == 1
     assert [ast.unparse(a) for a in own[0].args][:3] == [
-        "_wl_fit_bundles", "_wl_fit_held",
-        "group_cap_surfaces.strict_weights(_wl_port_df)"]
+        "_fit_bundles", "_fit_held",
+        "group_cap_surfaces.strict_weights(_port_df)"]
 
 
 def test_every_group_cap_read_call_in_app_is_accounted_for():

@@ -207,15 +207,19 @@ def test_app_feeds_both_lane_reads_through_lane_budget():
     rbc_end = src.index("\ndef ", rbc + 1)
     assert sum(1 for i, _ in calls if rbc < i < rbc_end) == 1
     assert '"_home_synth_cache"' in [c for i, c in calls if rbc < i < rbc_end][0]
-    assert "_wl_lane_budget = entry_rr_hold.lane_budget(" in src
-    wl = [c for i, c in calls if not (rbc < i < rbc_end)][0]
-    assert "_wl_syn" in wl
+    # C4c-0: the Watchlist page's read moved into `_watchlist_card_inputs` (the one reader of the page's
+    # inputs); its two `in_lane` reads moved into `watchlist_card.build_checked`
+    assert "_lane_budget = entry_rr_hold.lane_budget(" in src
+    inp = src.index("def _watchlist_card_inputs(")
+    inp_end = src.index("\ndef ", inp + 1)
+    wl = [c for i, c in calls if inp < i < inp_end][0]
+    assert "_syn" in wl
     lane = src.index("def _home_lane_inputs(")
     lane_end = src.index("\ndef ", lane + 1)
     assert not any(lane < i < lane_end for i, _ in calls)
-    # + the lane builder's per-name read (no budget); + (XcheckGrowTodaySize C3b) the Watchlist page's
-    # second read after its own price check
-    assert src.count("entry_rr_hold.in_lane(") == 4
+    # only the redeploy buy check reads `in_lane` in app.py now: the lane builder and the page go
+    # through `_watchlist_card_for`, whose `build_checked` makes the (pure) per-name reads
+    assert src.count("entry_rr_hold.in_lane(") == 1
 
 
 def test_buy_decision_reads_the_lane_through_lane_budget():

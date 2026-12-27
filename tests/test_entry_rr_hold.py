@@ -698,16 +698,20 @@ def test_app_reads_the_lane_stamp_and_never_re_derives_it():
     # + (C3b-4) Home's Watchlist lane builder, which derives the lane for each lane card it builds
     # + (XcheckGrowTodaySize C3b) the Watchlist loop re-derives the lane once after its own price
     # read (a lane name whose own read is DISPUTED leaves the lane)
-    assert src.count("entry_rr_hold.in_lane(") == 4
+    # C4c-0: the page's, Home lane builder's and re-check reads moved into `watchlist_card.build_checked`
+    # (one builder for the page and Home's lane), so app.py derives the lane only in the redeploy check
+    assert src.count("entry_rr_hold.in_lane(") == 1
     rb = src.index("def _redeploy_buy_check(")
     rb_end = src.index("\ndef ", rb + 1)
     assert src.count("entry_rr_hold.in_lane(", rb, rb_end) == 1
-    # XcheckBuyHold C2: the Watchlist loop binds the lane to `_wl_lane` once (the price-check
-    # pass rule reads it too); the intent is unchanged: the card's lane is derived from
-    # `in_lane`, and the ticker context that follows is handed that same stamp.
-    wl = src.index("_wl_lane = entry_rr_hold.in_lane(", rb_end)
-    nxt = src.index("watchlist_ticker_ctx(", wl)
-    assert "grow_lane=_wl_lane" in src[nxt:nxt + 400]
+    # XcheckBuyHold C2: the card's lane is derived from `in_lane` (in `build_checked`, bound to `lane`
+    # and, after its own price read, `lane2`), and the ticker context that follows is handed that stamp.
+    card_src = (_ROOT / "stock_analyzer" / "watchlist_card.py").read_text(encoding="utf-8")
+    assert card_src.count("entry_rr_hold.in_lane(") == 2
+    assert "lane = entry_rr_hold.in_lane(" in card_src and "lane2 = entry_rr_hold.in_lane(" in card_src
+    assert "grow_lane=lane, price_check=None" in card_src and "grow_lane=lane2, price_check=pc" in card_src
+    nxt = card_src.index("watchlist_ticker_ctx(", card_src.index("def build_card("))
+    assert "grow_lane=grow_lane" in card_src[nxt:nxt + 400]
     assert '_da_entry.get("rr_in_lane") is True' in src
 
 

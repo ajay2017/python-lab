@@ -486,8 +486,15 @@ def test_the_brief_reads_the_index_and_the_leading_sectors_in_two_independent_tr
 
 def test_the_analysis_and_watchlist_pass_the_live_read_cause():
     assert _APP.count('_an_live_cause = getattr(_an_le, "cause_text", None)') == 1
-    assert _APP.count('_wl_live_cause = getattr(_wl_le, "cause_text", None)') == 1
-    assert "live_cause=_an_live_cause" in _APP and "live_cause=_wl_live_cause" in _APP
+    assert "live_cause=_an_live_cause" in _APP
+    # C4c-0: the 📋 Watchlist page's tone read moved into `_watchlist_card_inputs` (one read for the
+    # page, Home's lane and the ready source), so the cause is passed there, and nowhere on the page
+    (fn,) = [n for n in ast.walk(shared_tree(ROOT / "app.py"))
+             if isinstance(n, ast.FunctionDef) and n.name == "_watchlist_card_inputs"]
+    seg = source_segment(_APP, fn)
+    assert seg.count('_live_cause = getattr(_le, "cause_text", None)') == 1
+    assert "live_cause=_live_cause" in seg
+    assert "_wl_live_cause" not in _APP
 
 
 def test_the_cron_engine_reads_the_trend_through_fetch_read():

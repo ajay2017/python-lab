@@ -36,28 +36,29 @@ def _fn(name):
 
 
 # ═════ WatchlistOfflineMislabel: the page and the Analysis note ═════
-def test_the_watchlist_page_names_the_cause_through_decide():
-    assert "watchlist_offline.decide(" in APP
+def test_the_watchlist_page_has_no_offline_banner_and_no_decide_call():
+    # C4c-0 (BuyWindowSplit Part 2): the page's "Today's Brief offline" / "caution can't run" banner
+    # named the cause of the sector-overlap caution that is now deleted from the page and the one card
+    # builder; `watchlist_offline.decide` has no app.py caller (Analysis and the risk surfaces keep the
+    # module's other helpers). Inverted from the WatchlistOfflineMislabel pin.
+    assert "watchlist_offline.decide(" not in APP
+    assert "_wl_offline" not in APP and "_wl_brief_offline" not in APP
     assert "Visit the Portfolio page first to rebuild the briefing" not in APP
     assert "Today's Brief offline" not in APP          # the wording lives in watchlist_offline
-    i = APP.index("watchlist_offline.decide(")
-    seg = APP[i - 200:i + 900]
-    # the two inputs are the Brief flag and Grow Today's sectors (A6 C9a-1 deleted the risk-alert leg)
-    assert 'st.session_state.get("_daily_brief_offline", False)' in seg
-    assert "grow_sectors=_wl_grow_sectors_raw" in seg
-    assert "_risk_high_alerts_cache" not in seg
-    assert "risk_coverage=" not in seg
-    assert '" ".join(_wl_offline["lines"]).replace("$", "\\\\$")' in seg   # $ escaped
+    assert _tree_calls("decide", "watchlist_offline") == []
 
 
-def test_the_decide_call_takes_the_two_cause_inputs_and_the_old_flag_is_gone():
-    assert "_wl_brief_offline" not in APP          # the merged flag is dead; decide() replaced it
-    i = APP.index("watchlist_offline.decide(")
-    call = ast.parse(APP[i:].split("\n    if _wl_offline is not None:")[0].strip())
-    kw = {k.arg: ast.unparse(k.value) for k in call.body[0].value.keywords}
-    assert kw["brief_offline"] == "st.session_state.get('_daily_brief_offline', False)"
-    assert kw["grow_sectors"] == "_wl_grow_sectors_raw"
-    assert sorted(kw) == ["brief_offline", "grow_sectors"]
+def test_the_pure_decide_still_takes_the_two_cause_inputs_control():
+    import inspect
+    from stock_analyzer import watchlist_offline
+    assert list(inspect.signature(watchlist_offline.decide).parameters) == [
+        "brief_offline", "grow_sectors"]
+
+
+def _tree_calls(attr, owner):
+    return [n for n in ast.walk(_tree())
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == attr and ast.unparse(n.func.value) == owner]
 
 
 def test_both_coverage_call_sites_pass_the_coordination_epoch():

@@ -488,12 +488,21 @@ def _calls(src, name):
 
 
 def test_advisor_call_passes_entry_ctx():
-    calls = _calls(WL, "build_watchlist_recommendation")
+    # C4c-0: the page builds each card through the ONE builder; the advisor call and the ctx live in
+    # watchlist_card.build_card (the cron's and Home's builder too)
+    assert len(_calls(WL, "_watchlist_card_for")) == 1
+    assert _calls(WL, "build_watchlist_recommendation") == []
+    assert _calls(WL, "watchlist_ticker_ctx") == []
+    card_src = (_ROOT / "stock_analyzer" / "watchlist_card.py").read_text(encoding="utf-8")
+    calls = _calls("def _x():\n" + "\n".join("    " + ln for ln in card_src.splitlines()),
+                   "build_watchlist_recommendation")
     assert len(calls) == 1
     assert any(k.arg == "entry_ctx" for k in calls[0].keywords)
-    # the ctx is built from the pure helpers, with the CURATED sector
-    assert "_entry_elig.watchlist_ticker_ctx(" in WL
-    assert 'sector=_wl_ctx["sector"]' in WL and 'classified=_wl_ctx["classified"]' in WL
+    # the ctx is built from the pure helper, with the CURATED sector
+    assert "watchlist_ticker_ctx(" in card_src
+    assert 'sector=sector_ctx["sector"]' in card_src and 'classified=sector_ctx["classified"]' in card_src
+    # and the page hands the builder the sector context it computed outside its try
+    assert "sector_ctx=_wl_ctx" in WL
 
 
 def test_budget_asks_come_from_the_pure_helper_not_an_inline_loop():
@@ -562,8 +571,8 @@ def test_held_card_text_never_uses_markdown_bold_inside_raw_html():
 
 
 def test_tone_context_reads_home_bundle_only_when_dated_today():
-    assert '_get_or_offline(_wl_home_syn, "date") == _today_et().isoformat()' in WL
-    assert "_entry_elig.resolve_tone_state(" in WL and "pick_macro_events(" in WL
+    assert '_get_or_offline(_home_syn, "date") == _today.isoformat()' in _CTX_SEG
+    assert "_entry_elig.resolve_tone_state(" in _CTX_SEG and "pick_macro_events(" in _CTX_SEG
 
 
 def test_trade_journal_confirm_notes_a_held_name_after_the_budget_line():
@@ -704,23 +713,24 @@ def test_held_card_deterioration_caption_is_not_worded_as_enter_now(monkeypatch)
     assert "ready on its own numbers" in held["deterioration_warning"]
 
 
-_CTX_SEG = WL[WL.index("# ── Shared new-entry check: per-run context"):WL.index("# ── Build recommendations")]
+# C4c-0: the run context moved into `_watchlist_card_inputs` (render-free, one reader for the page and Home's lane)
+_CTX_SEG = _page_segment("def _watchlist_card_inputs()", "def _watchlist_card_for(")
 
 
 def test_app_tone_and_macro_are_read_in_separate_try_blocks():
     tone_at = _CTX_SEG.index("_entry_elig.resolve_tone_state(")
-    macro_at = _CTX_SEG.index("_wl_macro_events_final = None")
+    macro_at = _CTX_SEG.index("_macro_events_final = None")
     assert "    except Exception:" in _CTX_SEG[tone_at:macro_at]
     assert _CTX_SEG.count("    try:\n") >= 3
     # tone survives a macro failure
     # SoldTodayLeak (C5-B): the fallback carries trades_read too (the strict journal read).
-    assert '_wl_run_ctx = {"tone_state": _wl_tone_state, "macro_map": None,' in _CTX_SEG
-    assert '"trades_read": _wl_trades_read}' in _CTX_SEG
+    assert '_run_ctx = {"tone_state": _tone_state, "macro_map": None,' in _CTX_SEG
+    assert '"trades_read": _trades_read}' in _CTX_SEG
 
 
 def test_app_stamps_the_tone_read_time_on_the_market_context_and_uses_it():
     assert '"tone_read_at":    _now_et(),' in APP
-    assert '_get_or_offline(_wl_home_mc, "tone_read_at")' in _CTX_SEG
+    assert '_get_or_offline(_home_mc, "tone_read_at")' in _CTX_SEG
     assert "_brief_built_at" not in _CTX_SEG
 
 
@@ -728,9 +738,9 @@ def test_app_banner_gets_home_state_exclusions_and_footer_helper():
     assert "home_state=_wl_home_state, exclude=_wl_held | _wl_sold_today," in WL
     assert "trades_read=_wl_trades_read," in WL           # + after_close= (TrendAsOfEveningWording)
     # SoldTodayLeak (C5-B): the sold-today set comes from the strict journal read.
-    assert "_wl_trades = _budget_strict_trades()" in WL
-    assert "_wl_sold_today_raw = tickers_sold_on(_wl_trades, _today_et())" in WL
-    assert 'tickers_sold_on(st.session_state.get("trades_df")' not in WL
+    assert "_trades = _budget_strict_trades()" in _CTX_SEG
+    assert "_sold_raw = tickers_sold_on(_trades, _today)" in _CTX_SEG
+    assert 'tickers_sold_on(st.session_state.get("trades_df")' not in WL + _CTX_SEG
     assert "_entry_elig.held_budget_footer(_wl_em_line, _wl_alloc_map)" in WL
     assert "Not counted against today's new-position budget." not in WL
 
