@@ -4,7 +4,7 @@
 
 **Owner decisions (2026-12-26, both as recommended after an Opus planner and a separate adversarial Opus pass):**
 - **Q1, hold adds:** Grow Today holds an add to a held name while its two price sources disagree. Reason: Home's held-position cross-check already says that price is in doubt, so an add beside it would be a second voice. (The planner's "a split doubles the size" reason was dropped by the adversarial pass: after F-385 C0 Yahoo's close is split-adjusted.)
-- **Q2, no Home re-check:** a 📋 Watchlist name disputed at the 09:45 check stays out of 🏠 Home's 📋 lane for the day (the 12-24 Q-B 09:45-set rule); the 📋 Watchlist page re-checks it and sizes it once the sources agree. No watchlist_lane record change (no C4).
+- **Q2, no Home re-check:** a 📋 Watchlist name disputed at the 09:45 check stays out of 🏠 Home's 📋 lane for the day (the 12-24 Q-B 09:45-set rule); the 📋 Watchlist page re-checks it and sizes it once the sources agree. No watchlist_lane record change (no C4). **Superseded by BuyWindowSplit Part 2 C4 (owner OQ2 = (a), 2026-12-26; F-393, 2026-12-27):** a name disputed at the 09:45 check gets no size that day on any page; since F-393 the 📋 Watchlist page sizes no name itself (🏠 Home's day plan is its only sizer), so the page gives it no size that day either.
 
 Register row: XcheckGrowTodaySize (docs/bug-register.md). Base: [xcheck-buy-hold.md](xcheck-buy-hold.md) (F-385).
 

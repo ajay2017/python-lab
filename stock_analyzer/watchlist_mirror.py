@@ -48,8 +48,10 @@ _STATES = (watchlist_lane.STATE_NOT_YET, watchlist_lane.STATE_UNREAD, watchlist_
 _LINE_UNREADABLE = "today's 📋 Watchlist block couldn't be read"
 _LINE_NO_DIGEST = ("No decision on a size: 🏠 Home hasn't decided today's Watchlist buys yet — "
                    "open 🏠 Home.")
-_LINE_LATE_READY = ("Not a buy today: it wasn't on the Ready list when today's scan set the "
-                    "Watchlist buys. The next scan decides it again.")
+# owner 2026-12-27 (LateWatchlistAddNoSize, "keep rule, fix words"): also true for a name added to the
+# Watchlist after the scan, which the scan never checked
+_LINE_LATE_READY = ("Not a buy today: today's scan set the Watchlist buys without it (it turned "
+                    "Ready, or joined your 📋 Watchlist, after that scan). The next scan decides it.")
 
 # Grow Today's own hold list -> the reason it states for a name (a plain restatement of the list's
 # own meaning, `daily_briefing.build_daily_briefing`). A list in `_GREY_VETO_KEYS` is a check that

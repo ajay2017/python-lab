@@ -402,8 +402,8 @@ def _build_watchlist_recommendation(
     }
     When supplied, ENTER_NOW is gated against portfolio-level risk state so the
     advisor never blindly says "enter" while a hard concentration or beta limit
-    is breached. The soft concerns that remain are the Grow Today sector overlap
-    and the provider-label lines.
+    is breached. The soft concern that remains is the provider-label lines (the
+    Grow Today sector overlap was deleted with F-393, C4d).
 
     spy_df (optional): benchmark history threaded into
         exit_advisor.candidate_deterioration_flag() for the warn-only

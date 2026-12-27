@@ -133,9 +133,12 @@ def test_not_in_list_with_no_digest_is_grey_and_never_says_late_ready():
 
 def test_not_in_list_ok_and_absent_is_the_late_ready_line():
     r = _nil(_grow(_lane()))
-    assert r["line"] == ("Not a buy today: it wasn't on the Ready list when today's scan set the "
-                         "Watchlist buys. The next scan decides it again.")
+    assert r["line"] == ("Not a buy today: today's scan set the Watchlist buys without it (it turned "
+                         "Ready, or joined your 📋 Watchlist, after that scan). The next scan decides it.")
     assert r["tone"] == "amber" and r["view"] == "not_today" and "9:45" not in r["line"]
+    # owner 2026-12-27: true for a name added after the scan too (the scan never checked it, so no
+    # "again"; no "$", which Streamlit would read as LaTeX)
+    assert "again" not in r["line"] and "$" not in r["line"]
 
 
 def test_not_in_list_not_yet_names_homes_last_sizing_time():
