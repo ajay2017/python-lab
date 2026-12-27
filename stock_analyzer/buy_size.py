@@ -122,43 +122,53 @@ def _unchecked() -> dict:
     return _view("No decision", "grey", "No decision — " + _UNCHECKED)
 
 
-def _f255_view(ask, size, t):
-    """The view for a not-held Buy whose F-255 size is not a whole share, by cause."""
-    reason = ask.get("no_size_reason")
-    inner = ask.get("ask")
-    price = inner.get("price") if isinstance(inner, dict) else None
-    pv, nc = size.get("portfolio_value"), size.get("net_capital")
+def f255_cause(reason, ticker, *, price, portfolio_value, net_capital) -> dict:
+    """Why a not-held Buy's F-255 size is not a whole share, by ``reason`` (`ask_for`'s
+    `no_size_reason`): ``{"tone", "why", "body"}``. ``why`` is the clause a view's title states after
+    its badge (no leading badge, no trailing period); ``tone`` is "amber" for a firm hold (ceiling,
+    net-capital cap) and "grey" for a check that couldn't run; ``body`` is the Analysis caption's text
+    (ceiling, capital with net capital left), "Open 🏠 Home to load it." (portfolio), else "". The one
+    source of these words for `_f255_view` and `watchlist_mirror.no_share_view`. Pure."""
+    t = ticker
 
     def caption():
         return sizing_unavailable_caption(
-            reason, price=price, portfolio_value=pv, net_capital=nc,
+            reason, price=price, portfolio_value=portfolio_value, net_capital=net_capital,
             single_ceiling_pct=SINGLE_NAME_CEILING,
             capital_cap_pct=NET_CAPITAL_POSITION_CAP_PCT)
 
     if reason == "ceiling":
-        return _view(_BADGE_NO, "amber",
-                     f"{_BADGE_NO} — one share of {t} is above the "
-                     f"{int(SINGLE_NAME_CEILING)}% single-name ceiling for this account",
-                     caption())
+        return {"tone": "amber",
+                "why": f"one share of {t} is above the "
+                       f"{int(SINGLE_NAME_CEILING)}% single-name ceiling for this account",
+                "body": caption()}
     if reason == "capital":
-        net = finite_or_none(nc)
+        net = finite_or_none(net_capital)
         if net is not None and net > 0:
-            return _view(_BADGE_NO, "amber",
-                         f"{_BADGE_NO} — one share of {t} is above the "
-                         f"{int(NET_CAPITAL_POSITION_CAP_PCT)}% net-capital cap", caption())
-        return _view(_BADGE_NO, "amber",
-                     f"{_BADGE_NO} — there is no net capital left to size a new position "
-                     "against")
+            return {"tone": "amber",
+                    "why": f"one share of {t} is above the "
+                           f"{int(NET_CAPITAL_POSITION_CAP_PCT)}% net-capital cap",
+                    "body": caption()}
+        return {"tone": "amber",
+                "why": "there is no net capital left to size a new position against", "body": ""}
     if reason == "portfolio":
-        return _view("No decision", "grey",
-                     "No decision — your portfolio value isn't loaded this session",
-                     "Open 🏠 Home to load it.")
+        return {"tone": "grey", "why": "your portfolio value isn't loaded this session",
+                "body": "Open 🏠 Home to load it."}
     if reason == "stop":
-        return _view("No decision", "grey",
-                     "No decision — the stop is missing or at or above the price, so no "
-                     "position size can be set")
-    return _view("No decision", "grey",
-                 f"No decision — no position size could be worked out for {t}")
+        return {"tone": "grey",
+                "why": "the stop is missing or at or above the price, so no position size can be set",
+                "body": ""}
+    return {"tone": "grey", "why": f"no position size could be worked out for {t}", "body": ""}
+
+
+def _f255_view(ask, size, t):
+    """The view for a not-held Buy whose F-255 size is not a whole share, by cause."""
+    inner = ask.get("ask")
+    c = f255_cause(ask.get("no_size_reason"), t,
+                   price=inner.get("price") if isinstance(inner, dict) else None,
+                   portfolio_value=size.get("portfolio_value"), net_capital=size.get("net_capital"))
+    badge = _BADGE_NO if c["tone"] == "amber" else "No decision"
+    return _view(badge, c["tone"], f"{badge} — {c['why']}", c["body"])
 
 
 def research_gate(size, ticker) -> "dict | None":

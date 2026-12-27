@@ -510,7 +510,8 @@ def test_gt_result_lane_texts():
     r = bv._gt_result(_ps(24), _entry(shares=10), False, True, lane=True)
     assert r["note"] == bv.LANE_MIRROR_NOTE and r["ps"]["shares"] == 10
     r = bv._gt_result(_ps(6), _entry(shares=10), False, True, lane=True)
-    assert r["note"] == "Grow Today's Watchlist-lane card shows 10; this page's own sizing allows 6"
+    assert r["note"] == ("Buy 6: 🏠 Home's 📋 From your Watchlist block sized 10 at its price; "
+                         "at today's price the size limits allow 6.")
     r = bv._gt_result(_ps(), _entry(dbud.BUDGET_EXHAUSTED, shares=None), False, False, lane=True)
     assert r["note"].startswith(bv.LANE_UNSIZED_PREFIX) and "Grow Today today" not in r["note"]
     r = bv._gt_result(_ps(), _entry(dbud.BUDGET_UNKNOWN, shares=None, reason="why"), False, False,

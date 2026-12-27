@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from stock_analyzer import budget_view, daily_budget, page_sizing, watchlist_lane
+from stock_analyzer import budget_view, buy_size, daily_budget, page_sizing, watchlist_lane
 from stock_analyzer.market_time import ET
 
 BADGE_BUY = "Ready to Enter"
@@ -162,6 +162,20 @@ def _clock(cache) -> str:
         return ""
 
 
+def sizes_label(cache, n_buy) -> "str | None":
+    """"Sizes as 🏠 Home set them at 9:50 AM ET." for a page that shows ``n_buy`` (an int of at least
+    one; a bool or anything else is None) sized Ready cards: the clock is `_clock(cache)`, Home's own
+    build time. None when ``n_buy`` is not such a count or the clock is unreadable (naive, garbage,
+    missing). Never raises."""
+    try:
+        if isinstance(n_buy, bool) or not isinstance(n_buy, int) or n_buy < 1:
+            return None
+        clock = _clock(cache)
+        return f"Sizes as 🏠 Home set them at {clock} ET." if clock else None
+    except Exception:
+        return None
+
+
 def _line_of_entry(d, group, t) -> "str | None":
     """The `line` of `d[group][t]` when the digest holds it as a readable entry, else None."""
     m = d.get(group)
@@ -253,7 +267,45 @@ def _v(kind, badge, tone, line, shares=None) -> dict:
     return {"kind": kind, "badge": badge, "tone": tone, "line": line, "shares": shares}
 
 
-def card_view(row, session=None) -> dict:
+_COULDNT_CHECK = "No decision on a size: it couldn't be checked."
+_NO_SHARE_KINDS = (KIND_NOT_TODAY, KIND_NO_DECISION, KIND_NOT_YET)
+_NO_SIZE_PREFIX = "No decision on a size:"
+
+
+def no_share_view(plan, reason, ticker, *, price, portfolio_value, net_capital) -> dict:
+    """The decision a Ready card states when no size row gives it a whole share (the plan passed it
+    through, or sized it under one share), in `card_view`'s shape and never a buy. ``plan`` is the
+    `page_sizing.plan` result; ``reason`` is `ask_for`'s `no_size_reason`, worded by
+    `buy_size.f255_cause`. A firm hold (single-name ceiling, net-capital cap) is amber "Not a buy
+    today" whatever the plan says (that hold doesn't depend on 🏠 Home). Otherwise a ``plan`` that is
+    not a dict or whose ``state`` is "unknown" (the plan itself could not be made: its ``reason`` is a
+    bare clause from `budget_view.plan_downstream` or one of `page_sizing`'s own "No decision on a
+    size: ..." sentences) is grey "No decision" with that reason (a missing one is "it couldn't be
+    checked"); any other plan gives the cause's grey "No decision" (with its body appended). Never
+    raises: any failure is the grey "it couldn't be checked" view."""
+    try:
+        c = buy_size.f255_cause(reason, ticker, price=price, portfolio_value=portfolio_value,
+                                net_capital=net_capital)
+        if c["tone"] == "amber":
+            return _v(KIND_NOT_TODAY, BADGE_NOT_TODAY, TONE_AMBER, f"Not a buy today: {c['why']}.")
+        if not isinstance(plan, dict) or plan.get("state") == "unknown":
+            r = plan.get("reason") if isinstance(plan, dict) else None
+            r = r.strip() if isinstance(r, str) else ""
+            if not r:
+                line = _COULDNT_CHECK
+            elif r.startswith(_NO_SIZE_PREFIX):
+                line = r if r.endswith(".") else r + "."
+            else:
+                line = f"{_NO_SIZE_PREFIX} {r.rstrip('.')}."
+            return _v(KIND_NO_DECISION, BADGE_NO_DECISION, TONE_GREY, line)
+        body = f" {c['body']}" if c["body"] else ""
+        return _v(KIND_NO_DECISION, BADGE_NO_DECISION, TONE_GREY,
+                  f"{_NO_SIZE_PREFIX} {c['why']}.{body}")
+    except Exception:
+        return _v(KIND_NO_DECISION, BADGE_NO_DECISION, TONE_GREY, _COULDNT_CHECK)
+
+
+def card_view(row, session=None, *, no_share=None) -> dict:
     """The decision one Ready to Enter card states: ``{"kind", "badge", "tone", "line", "shares"}``.
 
     "buy" (green, "Ready to Enter") ONLY when the row is a sized status with at least one whole share
@@ -262,7 +314,10 @@ def card_view(row, session=None) -> dict:
     amber "Not a buy today" (a `NOT_IN_DAY_LIST` / `HOME_WITHDRAWN` / `HOME_NO_SIZE` row, or an
     exhausted one); "not_yet" amber "Not sized yet"; "no_decision" grey "No decision" (a `NO_DECISION`
     or unknown-budget row, a missing row, and any status not listed here: fail closed). Every non-buy
-    kind carries a line. Never raises."""
+    kind carries a line. ``no_share`` (a `no_share_view`): used ONLY for a `PASSTHROUGH` row with no
+    whole share, and only when it is not itself a buy; the page's own word for why the plan gave it
+    no size. Every other path is unchanged (a session still wins), so it can never make a buy. Never
+    raises."""
     try:
         if isinstance(session, dict):
             return _v(KIND_SESSION, session.get("badge") or BADGE_NO_DECISION, TONE_GREY,
@@ -270,6 +325,14 @@ def card_view(row, session=None) -> dict:
         if not isinstance(row, dict):
             return _v(KIND_NO_DECISION, BADGE_NO_DECISION, TONE_GREY, _MISSING_LINE)
         status = row.get("status")
+        if (status == daily_budget.PASSTHROUGH and _shares_of(row) < 1 and isinstance(no_share, dict)
+                and no_share.get("kind") in _NO_SHARE_KINDS
+                and isinstance(no_share.get("badge"), str) and no_share.get("badge")
+                and no_share.get("badge") != BADGE_BUY
+                and no_share.get("tone") in (TONE_AMBER, TONE_GREY)
+                and isinstance(no_share.get("line"), str) and no_share.get("line")):
+            return _v(no_share.get("kind"), no_share.get("badge"), no_share.get("tone"),
+                      no_share.get("line"))
         if status == page_sizing.SESSION_HELD:
             badge = row.get("badge") if isinstance(row.get("badge"), str) and row.get("badge") else BADGE_NO_DECISION
             return _v(KIND_SESSION, badge, TONE_GREY, _line_of(row, _CLOCK_LINE))

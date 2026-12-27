@@ -68,7 +68,7 @@ def watchlist_no_size_caption(action, held, ticker) -> "str | None":
     if held:
         return (f"📐 No size — you already hold {ticker}; "
                 "an add is Grow Today's call (📈 Analysis).")
-    return "📐 No size yet — a share count appears once this name is Ready to Enter."
+    return "📐 No size: this name isn't Ready to Enter."
 
 
 # ── held_value ────────────────────────────────────────────────────────────────

@@ -52,6 +52,8 @@ _WHY_WL_UNREAD = "No decision on a size: your 📋 Watchlist couldn't be read."
 _WHY_WL_CARD = "No decision on a size: its 📋 Watchlist check couldn't run."
 _HOME_NO_SIZE_PREFIX = "🏠 Home has no size for it: "
 _HOME_NO_SIZE_FALLBACK = "its size couldn't be worked out"
+_TRADES_ONLY_DETAIL = "could not read: trade history"
+_WITHDRAWN_UNREAD_LINE = "Not a buy today: 🏠 Home withdrew it today; its reason couldn't be read."
 
 
 # ───────────────────────────── the session hold ─────────────────────────────
@@ -214,6 +216,26 @@ def _room_tail(shares) -> str:
     return " Its room stays held in today's budget."
 
 
+def watchlist_members(watchlist, fail_rec) -> "frozenset | None":
+    """The 📋 Watchlist tickers (upper-cased, stripped, blanks dropped) a page may hand `plan` as
+    `wl_members`, or None when the Watchlist part of the load can't be trusted. ``fail_rec`` is the
+    load-failure record `db.classify_load_result` builds: falsy (None / {}) = no failure; the
+    trades-only partial record (``scope`` "partial", ``detail`` "could not read: trade history") is
+    fine, since the Watchlist itself was read; any other record (a Watchlist or holdings failure, an
+    unknown dict, a non-dict) fails closed to None, as does a ``watchlist`` that is not a list /
+    tuple / set. Never raises."""
+    try:
+        if fail_rec:
+            if not (isinstance(fail_rec, dict) and fail_rec.get("scope") == "partial"
+                    and fail_rec.get("detail") == _TRADES_ONLY_DETAIL):
+                return None
+        if not isinstance(watchlist, (list, tuple, set, frozenset)):
+            return None
+        return frozenset(t for t in (_tk(x) for x in watchlist) if t)
+    except Exception:
+        return None
+
+
 # ───────────────────────────── plan ─────────────────────────────
 def plan(inputs, trades_df, allocs, cache, today, now_et, asks, *, mode, port_df=None, memo=None,
          epoch=None, held=None, wl_members=None, wl_ready=None, digest=None) -> dict:
@@ -239,10 +261,12 @@ def plan(inputs, trades_df, allocs, cache, today, now_et, asks, *, mode, port_df
     `wl_members` is the set of 📋 Watchlist tickers (None = the Watchlist part of the load failed:
     every not-held, non-candidate ask is `NO_DECISION`); `wl_ready` maps a member to True (its live
     Watchlist card is ENTER_NOW), False (built, another action) or None (no card could be built:
-    `NO_DECISION` for that member only). `held` is the set of held tickers (a held ask ignores
-    membership). `digest` is `watchlist_mirror.digest` of Home's budgeted Grow Today (default: the
-    cache's `lane` field). `port_df` None (the default) is "holdings frame unreadable": a size that
-    needs a room is withheld, never sized without one. Never raises."""
+    `NO_DECISION` for that member only); or a callable T -> True / False / None (called only for a
+    not-held, non-candidate, unallocated member; a raise or any non-bool is None). `held` is the set
+    of held tickers (a held ask ignores membership). `digest` is `watchlist_mirror.digest` of Home's
+    budgeted Grow Today (default: the cache's `lane` field). `port_df` None (the default) is
+    "holdings frame unreadable": a size that needs a room is withheld, never sized without one.
+    Never raises."""
     asks_n = budget_view._norm_asks(asks)
     try:
         if mode not in (MODE_WATCHLIST, MODE_ANALYSIS):
@@ -315,7 +339,17 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
             if members is None:
                 row = {"status": NO_DECISION, "ps": None, "note": _WHY_WL_UNREAD, "tone": "grey"}
             elif tk in members:
-                ready = wl_ready.get(tk) if isinstance(wl_ready, dict) else None
+                if isinstance(wl_ready, dict):
+                    ready = wl_ready.get(tk)
+                elif callable(wl_ready):
+                    try:
+                        ready = wl_ready(tk)
+                    except Exception:
+                        ready = None
+                else:
+                    ready = None
+                if ready is not True and ready is not False:
+                    ready = None
                 if ready is True:
                     row = _not_in_list_row(tk)
                 elif ready is not False:      # None / missing: its card couldn't be built
@@ -373,18 +407,25 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
             # name with none is out of Grow's lane on purpose (F-390), so the page sizes it itself
             withdrawn_now = in_digest or ((tk in price_held or tk in d_vetoes) and has_alloc)
             if withdrawn_now and (has_alloc or _row_shares(row) >= 1):
+                own_line = False        # a digest line already ends "Its N sh stay held."
                 if (in_digest and isinstance(w_digest[tk], dict)
                         and isinstance(w_digest[tk].get("line"), str)):
                     line, tone = w_digest[tk]["line"], "amber"
+                    own_line = True
                 elif d_keys is not None and tk in d_keys:
                     vl = watchlist_mirror.veto_line(d_keys[tk])
                     line, tone = vl["line"], vl["tone"]
                 elif tk in price_held:
                     vl = watchlist_mirror.veto_line("price_held_picks")
                     line, tone = vl["line"], vl["tone"]
+                elif in_digest:
+                    # Home withdrew it, but its own entry is unreadable: never another reason's words
+                    line, tone = _WITHDRAWN_UNREAD_LINE, "amber"
                 else:
                     nl = watchlist_mirror.not_in_list(dg, tk, use)
                     line, tone = nl["line"], nl["tone"]
+                if has_alloc and not own_line:
+                    line += _room_tail(alloc_shares.get(tk))
                 results[tk] = {"status": HOME_WITHDRAWN, "ps": None, "tone": tone, "note": line,
                                "reserved": bool(has_alloc)}
                 continue

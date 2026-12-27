@@ -9,6 +9,8 @@ Every surface that decides a Watchlist name builds the card through `build_card`
              grow_lane, group_read, soft=None, sector_ctx=None)
       the sector context (`sector_fit.sector_gate_context`) -> the portfolio context ->
       `entry_eligibility.watchlist_ticker_ctx` -> `watchlist_advisor.build_watchlist_recommendation`
+  build_checked(ticker, bundle, *, ..., read_price_check, recheck_lane=True)
+      `build_card` plus the page's two-pass price check (not wired yet; BuyWindowSplit Part 2 C4c)
   lane_read(grow, today)
       the cron's copy of the budget cache 🏠 Home publishes (moved here from
       `headless_alert_engine._grow_lane_cache`, which stays as a thin alias)
@@ -101,6 +103,49 @@ def stamp_room(card, ticker, bundle, sector_ctx, group_read):
     except Exception:
         pass
     return out
+
+
+def build_checked(ticker, bundle, *, port_df, portfolio_beta, fit_state, run_ctx, news_items,
+                  group_read, held, lane_budget, budget_raw, allocs, today, read_price_check,
+                  recheck_lane=True, sector_ctx=None) -> dict:
+    """One Watchlist card with the page's two-pass price check (XcheckBuyHold C2), as a pure
+    function: the 📋 Watchlist page's procedure and 🏠 Home lane's, in one place. Not wired yet
+    (BuyWindowSplit Part 2 C4c-0 wires the page and Home). Pass 0 builds the card with no price
+    read (the Grow lane read from ``lane_budget`` / ``allocs`` and the cached price holds in
+    ``budget_raw``). Only a not-held name whose card reached ENTER_NOW / ENTRY_HELD pays one
+    ``read_price_check(TICKER)`` call (it returns `price_dispute_hold.ticker_input`'s dict), and
+    pass 1 rebuilds the card with that read, so a price dispute holds the name (ENTRY_HELD, no
+    size). ``recheck_lane`` True (the page): the lane is re-read with the new price check, and a
+    Grow Today name whose price agrees or can't be checked keeps its pass-0 card unchanged (the
+    same object). ``recheck_lane`` False (🏠 Home's lane): the lane is not recomputed, a name in
+    Grow's lane (``lane is True``) makes no price read at all, and any other name is rebuilt with
+    the pass-0 lane and the read, call for call what Home does today. Raises whatever
+    `build_card`, `entry_rr_hold` or ``read_price_check`` raise; each caller keeps its own try.
+    """
+    # imported here, as `lane_read` imports `budget_view`: keeps this module's load-time imports as they were
+    from stock_analyzer import entry_rr_hold
+    tk = str(ticker).strip().upper()
+    held_set = ({str(h).strip().upper() for h in held}
+                if isinstance(held, (list, tuple, set, frozenset)) else set())
+    lane = entry_rr_hold.in_lane(
+        ticker, lane_budget, allocs, today,
+        price_held=entry_rr_hold.price_held_for(budget_raw, today, ticker, None, False))
+    kw = dict(port_df=port_df, portfolio_beta=portfolio_beta, fit_state=fit_state,
+              run_ctx=run_ctx, news_items=news_items, group_read=group_read, soft=None,
+              sector_ctx=sector_ctx)
+    card = build_card(ticker, bundle, grow_lane=lane, price_check=None, **kw)
+    if not (isinstance(card, dict) and card.get("action") in ("ENTER_NOW", "ENTRY_HELD")
+            and tk not in held_set and (recheck_lane or lane is not True)):
+        return card
+    pc = read_price_check(tk)
+    if not recheck_lane:
+        return build_card(ticker, bundle, grow_lane=lane, price_check=pc, **kw)
+    lane2 = entry_rr_hold.in_lane(
+        ticker, lane_budget, allocs, today,
+        price_held=entry_rr_hold.price_held_for(budget_raw, today, ticker, pc, True))
+    if lane is True and lane2 is True:
+        return card
+    return build_card(ticker, bundle, grow_lane=lane2, price_check=pc, **kw)
 
 
 def lane_read(grow, today) -> dict:

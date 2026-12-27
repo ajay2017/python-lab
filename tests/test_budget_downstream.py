@@ -757,8 +757,8 @@ def test_n1_mirror_min_is_pinned_and_the_note_is_honest():
     small = _plan([_ask("GT1", 90, shares=8)], cache, mirror_gt=True,
                   independent=True)["results"]["GT1"]
     assert small["ps"]["shares"] == 8                   # never above Analysis's own
-    assert small["note"] == ("Grow Today's card shows 24; this page's own sizing "
-                             "allows 8")
+    assert small["note"] == ("Buy 8: 🏠 Grow Today sized 24 at its price; at today's price "
+                             "the size limits allow 8.")
     same = _plan([_ask("GT1", 90, shares=24)], cache, mirror_gt=True,
                  independent=True)["results"]["GT1"]
     assert same["note"] == bv.GROW_TODAY_MIRROR_NOTE

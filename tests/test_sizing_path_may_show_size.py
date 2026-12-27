@@ -47,5 +47,5 @@ def test_held_near_entry_says_add_is_grow_todays_call():
 
 def test_not_held_near_entry_says_ready_to_enter():
     assert sp.watchlist_no_size_caption("NEAR_ENTRY", False, "ABC") == (
-        "📐 No size yet — a share count appears once this name is Ready to Enter.")
+        "📐 No size: this name isn't Ready to Enter.")
     assert sp.watchlist_no_size_caption("", False, "ABC") is not None

@@ -217,9 +217,13 @@ def watchlist_release_offered(result, is_trading) -> bool:
     """True when a Watchlist Enter Now card should offer "Not buying <TK> today": its
     `budget_view.plan_downstream` result is `budget_reserved` (an emailed size is holding
     its room) AND `is_trading` is True (the caller passes `data.is_trading_day(today)`).
-    A released, sized-fresh, withheld or unknown card offers nothing."""
+    `page_sizing`'s HOME_WITHDRAWN rows carry `reserved` True when an emailed size is still holding
+    its room (Home withdrew the name, but the room is not released): the release is offered on those
+    too. `reserved` is read by key (this module must not import `page_sizing`). A released,
+    sized-fresh, withheld or unknown card offers nothing."""
     return (isinstance(result, dict)
-            and result.get("status") == daily_budget.BUDGET_RESERVED
+            and (result.get("status") == daily_budget.BUDGET_RESERVED
+                 or result.get("reserved") is True)
             and is_trading is True)
 
 

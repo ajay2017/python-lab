@@ -1161,12 +1161,12 @@ def _gt_result(ps, entry, called, mirror, lane=False):
         out = scale_ps(ps, shown)
         if lane:
             note = (LANE_MIRROR_NOTE if shown == int(gt_sh) else
-                    f"Grow Today's Watchlist-lane card shows {int(gt_sh)}; this page's own "
-                    f"sizing allows {shown}")
+                    f"Buy {shown}: 🏠 Home's 📋 From your Watchlist block sized {int(gt_sh)} at "
+                    f"its price; at today's price the size limits allow {shown}.")
         else:
             note = (GROW_TODAY_MIRROR_NOTE if shown == int(gt_sh) else
-                    f"Grow Today's card shows {int(gt_sh)}; this page's own sizing "
-                    f"allows {shown}")
+                    f"Buy {shown}: 🏠 Grow Today sized {int(gt_sh)} at its price; "
+                    f"at today's price the size limits allow {shown}.")
         return _ps_result("grow_today_mirror", out, note)
     if status == daily_budget.BUDGET_EXHAUSTED:
         return _ps_result(status, None, _exhausted_note(called, entry), entry)
