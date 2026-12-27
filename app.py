@@ -100,6 +100,7 @@ from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import stale_history_refetch as _stale_history_refetch   # YahooCloseLagNoFallback C1
+from stock_analyzer import verdict_distance as _verdict_distance   # A8 R1: the "What would change this signal?" tier distances
 from stock_analyzer import risk_window
 from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
@@ -545,7 +546,6 @@ from stock_analyzer.util import sizing_cap_lines as _sizing_cap_lines
 from stock_analyzer.util import sizing_unavailable_caption as _sizing_unavailable_caption
 from stock_analyzer.util import get_or_offline as _get_or_offline
 from stock_analyzer.util import todays_macro_regime as _todays_macro_regime
-from stock_analyzer.util import numeric_or as _numeric_or
 from stock_analyzer.util import day_cached_or_none as _day_cached_or_none
 from stock_analyzer.sector_fund_coverage import (
     sector_fund_coverage, missing_fund_sectors as _missing_fund_sectors,
@@ -32276,61 +32276,11 @@ elif page == "📈 Analysis":
                             st.caption(_da_cap_txt)
                     except Exception:
                         pass
-                    # ── Upgrade / Downgrade trigger computation ───────────────────────────
-                    # Pure display — reads pillar scores already in `r`; no scoring changes.
-                    # numeric_or, not `or` — a pillar that genuinely scored 0.0 is the
-                    # most bearish reading there is, and `or 50` inverts it to neutral.
-                    # Load-bearing here: _others below subtracts _pscore * _pw from the
-                    # REAL composite, so a fabricated 50 corrupts the arithmetic, not
-                    # just the label (see stock_analyzer.util.numeric_or).
-                    _composite = _numeric_or(r.get("total"), 0)
-                    _t_sc   = _numeric_or(r.get("t_score"), 50)
-                    _bq_sc  = _numeric_or(r.get("bq_score", r.get("f_score")), 50)
-                    _val_sc = _numeric_or(r.get("val_score"), 50)
-                    _s_sc   = _numeric_or(r.get("s_score"), 50)
-                    _verdict_ladder = [
-                        ("Strong Buy", COMPOSITE_STRONG_BUY),
-                        ("Buy",        COMPOSITE_BUY),
-                        ("Hold",       COMPOSITE_HOLD),
-                        ("Sell",       COMPOSITE_SELL),
-                    ]
-                    _current_tier = next(
-                        (i for i, (_, thr) in enumerate(_verdict_ladder) if _composite >= thr),
-                        len(_verdict_ladder),
-                    )
-                    # _pillars defined before downgrade block (downgrade reuses max-weight pillar)
-                    _pillars = [
-                        ("Technical",        _t_sc,   COMPOSITE_WEIGHTS["technical"]),
-                        ("Business Quality", _bq_sc,  COMPOSITE_WEIGHTS["business_quality"]),
-                        ("Valuation",        _val_sc, COMPOSITE_WEIGHTS["valuation"]),
-                        ("Sentiment",        _s_sc,   COMPOSITE_WEIGHTS["sentiment"]),
-                    ]
-                    _upgrade_info   = None
-                    _downgrade_info = None
-                    if _current_tier > 0:
-                        _up_label, _up_threshold = _verdict_ladder[_current_tier - 1]
-                        _gap_up = round(_up_threshold - _composite, 1)
-                        _pillar_triggers = []
-                        for _pname, _pscore, _pw in _pillars:
-                            _others = _composite - _pscore * _pw
-                            _needed = (_up_threshold - _others) / _pw
-                            _needed = round(_needed, 1)
-                            if 0 <= _needed <= 100 and _needed > _pscore:
-                                _pillar_triggers.append((_pname, _pscore, _needed, round(_needed - _pscore, 1)))
-                        _pillar_triggers.sort(key=lambda x: x[3])
-                        _upgrade_info = {"label": _up_label, "gap": _gap_up, "triggers": _pillar_triggers}
-                    if _current_tier < len(_verdict_ladder):
-                        _current_threshold = _verdict_ladder[_current_tier][1]
-                        _buffer            = round(_composite - _current_threshold, 1)
-                        _max_wt_pillar     = max(_pillars, key=lambda x: x[2])
-                        _downgrade_info = {
-                            "buffer":                _buffer,
-                            "current_threshold":     _current_threshold,
-                            "current_label":         _verdict_ladder[_current_tier][0],
-                            "most_impactful_pillar": _max_wt_pillar[0],
-                            "most_impactful_score":  _max_wt_pillar[1],
-                            "most_impactful_weight": _max_wt_pillar[2],
-                        }
+                    # Tier distances: the pure math lives in stock_analyzer/verdict_distance.py (no scoring change).
+                    _vd = _verdict_distance.compute(r)
+                    _composite = _vd["composite"]
+                    _upgrade_info = _vd["upgrade"]
+                    _downgrade_info = _vd["downgrade"]
                     with st.expander("📈 What would change this signal?", expanded=False):
                         _exp_c1, _exp_c2 = st.columns(2)
                         with _exp_c1:

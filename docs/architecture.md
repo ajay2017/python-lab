@@ -1137,7 +1137,7 @@ Earnings growth and debt/equity retain universal thresholds. The sector P/E norm
 
 For each pillar p with score Sp and weight Wp, the score needed to reach the next verdict threshold T is:
   S_p_needed = (T − Σ(other pillars Sk × Wk)) / Wp
-Rendered in the "📈 What would change this signal?" expander (app.py ~12148).
+Computed by `verdict_distance.compute`, rendered in the "📈 What would change this signal?" expander (app.py ~32284).
 Pillar triggers sorted by ascending gain needed (easiest lever first); top 2 shown.
 Downgrade buffer = composite − current_threshold; most-impactful pillar = max(Wp).
 Constants: COMPOSITE_STRONG_BUY=75, COMPOSITE_BUY=65, COMPOSITE_HOLD=44, COMPOSITE_SELL=30; COMPOSITE_WEIGHTS keys technical/business_quality/valuation/sentiment.

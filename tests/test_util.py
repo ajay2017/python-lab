@@ -124,7 +124,7 @@ class TestNumericOr:
         assert numeric_or(0.0, 50) != numeric_or(None, 50)
 
     def test_upgrade_trigger_arithmetic_is_not_corrupted(self):
-        """Regression for the app.py "What would change this signal?" block.
+        """Regression for the "What would change this signal?" math (now `verdict_distance.compute`).
 
         It derives the other pillars' contribution by subtracting
         `pillar * weight` from the REAL composite. A fabricated 50 understates
