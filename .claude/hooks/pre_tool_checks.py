@@ -2110,6 +2110,11 @@ _GATE_FILES = {
     # computed from COMPOSITE_* (and, from C1, the research report's Buy-line boundary); a wrong tier
     # misstates how far a name is from a buy.
     "stock_analyzer/verdict_distance.py",
+    # Added 2026-12-27 (A8 ResearchReportPack C1-b1): the 📄 Full report's decision sections (check
+    # rows, what would change the call, the stop / dollar figures and the Next step), relayed from the
+    # Research box's decision; a wrong row shows a check as passed or offers a step the app's decision
+    # doesn't make.
+    "stock_analyzer/research_report.py",
 }
 
 
