@@ -256,6 +256,22 @@ _ALSO_HELD = "Also held when the trend lifts: "
 _ALSO_HELD_UNREAD = _ALSO_HELD + _DIDNT_COMPLETE + "."
 
 
+def also_held_line(d, *, lifts: str = "the trend") -> "str | None":
+    """The one "Also held when {lifts} lifts: ..." sentence for a group decision `d` (A8 C1-a, owner
+    N5: Home's trend-held cards and the research report state the same line). None for a CLEAR
+    decision; else the decision's `clause` after the lead; a non-dict, an empty clause or any
+    failure reads "the group check didn't complete" (never silent). Never raises."""
+    try:
+        if isinstance(d, dict) and d.get("decision") == group_cap.CLEAR:
+            return None
+        c = clause(d)
+        if isinstance(c, str) and c:
+            return f"Also held when {lifts} lifts: {c}"
+    except Exception:
+        pass
+    return f"Also held when {lifts} lifts: {_DIDNT_COMPLETE}."
+
+
 def _also_held_card(card, read, cands: dict, held: bool):
     """One greyed card: a copy, with `group_also_held` when the group cap would not clear it. A
     clear card is copied unchanged; a non-dict is kept as is; any failure reads as held."""
@@ -266,10 +282,10 @@ def _also_held_card(card, read, cands: dict, held: bool):
         t = card.get("ticker")
         d = (group_cap.decide(read, t, held=True) if held
              else decide_for(read, t, cands.get(group_cap._norm(t))))
-        if d.get("decision") == group_cap.CLEAR:
+        line = also_held_line(d)
+        if line is None:
             return out
-        c = clause(d)
-        out["group_also_held"] = _ALSO_HELD + c if c else _ALSO_HELD_UNREAD
+        out["group_also_held"] = line
     except Exception:
         out["group_also_held"] = _ALSO_HELD_UNREAD
     return out

@@ -637,8 +637,9 @@ def _rv(d, sells=frozenset(), reduce=False, **kw):
 
 
 def _keys(v):
-    assert set(v) == {"badge", "tone", "title", "body", "source", "caption"}
+    assert set(v) == {"badge", "tone", "title", "body", "source", "caption", "by"}
     assert v["tone"] in ("green", "amber", "grey", "red")
+    assert v["by"] in bd.VIEW_BY      # A8 C1-a: every view names the branch that made it
     return v
 
 
@@ -937,7 +938,9 @@ def test_the_not_held_view_is_the_research_gates_view(monkeypatch):
         return gate
     monkeypatch.setattr(bd.buy_size, "research_gate", fake)
     sz = {"marker": 1}
-    assert _rv(_decide(), size=sz, ticker=f" {TICKER.lower()} ") is gate
+    # A8 C1-a: the view is a copy of the gate's own, plus the branch it came from
+    got = _rv(_decide(), size=sz, ticker=f" {TICKER.lower()} ")
+    assert got == {**gate, "by": "size"} and got is not gate and "by" not in gate
     assert seen["args"] == (sz, TICKER)
 
 
@@ -1825,3 +1828,109 @@ def test_a_relay_breach_always_has_the_stop_caption_beside_it(price, stop, gap):
     now = datetime.datetime(2026, 12, 21, 10, 30, tzinfo=ZoneInfo("America/New_York"))
     cap = hv.held_exit_stop_caption(row, price, now_et=now)
     assert cap is not None and cap.startswith("⛔"), (price, stop, gap, cap)
+
+
+# ═══════════════════════ A8 C1-a: every view names the branch that made it (`by`) ═══════════
+_ET = ZoneInfo("America/New_York")
+_CLOSED = datetime.datetime(2026, 12, 21, 16, 0, tzinfo=_ET)      # at the close: session hold
+_NAIVE = datetime.datetime(2026, 12, 21, 10, 5)                   # unreadable clock: "No decision"
+
+
+def _crashed_decision():
+    return bd.decide(ticker=TICKER, bundle=None, sctx=None, news_items=None, book=None,
+                     run=None, today=TODAY, now_et=NOW, epoch=EPOCH)
+
+
+def _by_fixtures(monkeypatch):
+    """(expected `by`, view) for every branch of `research_view`; the not-held `buy_size` gate
+    branches use a stand-in gate (the real gate's views are pinned in tests/test_buy_size.py)."""
+    out = []
+    held = _decide(book=_held_book())
+    out.append(("crash", _rv(None)))
+    out.append(("crash", _rv(_crashed_decision())))
+    out.append(("act_sell", _rv(held, sells={TICKER})))
+    out.append(("withheld", _rv(_decide(bundle={}))))
+    out.append(("withheld", _rv(_decide(bundle={}, book=_held_book()))))
+    out.append(("holdings_unknown", _rv(_decide(book=_book(holdings_state="unknown")))))
+    out.append(("unpriced", _rv(_decide(book=_book(unpriced={TICKER})))))
+    out.append(("reduce", _rv(held, reduce=True)))
+    out.append(("stop_breached", _rv(held, stop_breached=True)))
+    out.append(("trend", _rv(_decide(book=_held_book(), run=_run(trend=HOLD_S)),
+                             trend_state=HOLD_S)))
+    out.append(("stale", _rv(held, withheld_line=f"No decision on {TICKER}: its sale couldn't be read.")))
+    out.append(("session", _rv(held, now_et=_CLOSED)))
+    out.append(("session", _rv(held, now_et=_NAIVE)))             # badge "No decision", still the session
+    out.append(("budget", _rv(held, budget=CALLED)))
+    out.append(("budget", _rv(held, budget=None)))
+    out.append(("budget", _rv(held, budget=_bud(_PLAIN))))
+    out.append(("add_call", _rv(held)))
+    out.append(("add_call", _rv(_decide(book=_held_book(grow=_PAUSED)))))
+    out.append(("not_a_buy", _rv(_decide(bundle=_bundle("Hold")))))
+    out.append(("size", _rv(_decide(), size=None)))
+    out.append(("buy", _rv(_decide())))
+    out.append(("entry_hold", _rv(_decide(run=_run(tone=BEAR)), tone_state=BEAR)))
+    crashed_run = _run()
+    crashed_run["run_ctx"] = None
+    cd = _decide(run=crashed_run)
+    assert cd.get("crashed") is True
+    out.append(("entry_crashed", _rv(cd)))
+    out.append(("no_decision", _rv({
+        "basis": "equity", "label": "Buy", "held": False, "unpriced": False,
+        "offer_size": False, "entry_checked": False, "reason_if_no_size": "no reading today"})))
+    # the not-held gate branches: the session hold's two badges are "session", any other "size"
+    for badge, want in (("Before the open", "session"), ("Market closed", "session"),
+                        ("No decision", "size"), ("Not a buy today", "size")):
+        gate = {"badge": badge, "tone": "grey", "title": "T", "body": "", "source": None,
+                "caption": None}
+        monkeypatch.setattr(bd.buy_size, "research_gate", lambda size, t, _g=gate: _g)
+        out.append((want, _rv(_decide())))
+    return out
+
+
+def test_every_view_carries_the_branch_it_came_from(monkeypatch):
+    for want, v in _by_fixtures(monkeypatch):
+        assert v["by"] == want, (want, v)
+
+
+def test_the_eighteen_branches_are_exactly_view_by_and_each_is_reachable(monkeypatch):
+    assert len(bd.VIEW_BY) == 18
+    assert {w for w, _ in _by_fixtures(monkeypatch)} == set(bd.VIEW_BY)
+
+
+def test_view_by_is_a_frozen_closed_set():
+    assert isinstance(bd.VIEW_BY, frozenset)
+    assert bd.VIEW_BY == frozenset({
+        "crash", "act_sell", "withheld", "holdings_unknown", "unpriced", "reduce",
+        "stop_breached", "trend", "stale", "session", "budget", "add_call", "not_a_buy", "size",
+        "buy", "entry_hold", "entry_crashed", "no_decision"})
+
+
+def test_a_view_that_raises_inside_is_the_crash_view_by_crash(monkeypatch):
+    monkeypatch.setattr(bd._sizing_path, "add_call_box",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert _rv(_decide(book=_held_book()))["by"] == "crash"
+
+
+def test_the_six_display_keys_are_unchanged_by_the_new_key(monkeypatch):
+    # `by` is the only new key; every display key still reads its own value (the per-branch
+    # wordings are pinned by the tests above) and the gate's own view is not mutated.
+    plain = {k: v for k, v in _rv(_decide()).items() if k != "by"}
+    assert plain == {"badge": "Buy today", "tone": "green",
+                     "title": "✅ Buy today — the entry checks pass",
+                     "body": (f"Share count: ▶ Analyze {TICKER} "
+                              "(it sizes against today's new-position budget)."),
+                     "source": None, "caption": None}
+    crash = {k: v for k, v in _rv(None).items() if k != "by"}
+    assert crash == {"badge": "No decision", "tone": "grey",
+                     "title": "No decision — the buy check couldn't run",
+                     "body": "No buy or add call until it can run; reload the page to retry.",
+                     "source": None, "caption": None}
+    for _want, v in _by_fixtures(monkeypatch):      # last: it stubs the gate for the rest of the test
+        assert set(v) - {"by"} == {"badge", "tone", "title", "body", "source", "caption"}
+
+
+def test_the_session_view_of_a_held_add_with_a_budget_caption_keeps_both():
+    held = _decide(book=_held_book())
+    v = _rv(held, now_et=_CLOSED, sells=None)
+    assert v["by"] == "session" and v["caption"] == (
+        f"⚪ Today's Act Today call couldn't be checked for {TICKER}.")

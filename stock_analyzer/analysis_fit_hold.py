@@ -262,6 +262,9 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
     `check` is "group" (a firm hold, gate_value = the group's weight) or "group_unmeasured" /
     "group_unread" (no decision); `reason` is the decision's text without its lead, so the
     banner reads "Not an entry today — held: {reason}" and "Clears when: {clears_when}.".
+    The returned copy (CLEAR or held) also carries `group_decision` (A8 C1-a): the
+    `group_cap_surfaces.decide_for` dict, or None when the step raised; the key is absent when the
+    step didn't run (the no-op return above).
     Any exception withholds with `fit_check_failed`. Never raises."""
     if not isinstance(decision, dict) or group_read is None or decision.get("offer_size") is not True:
         return decision
@@ -278,11 +281,16 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
                     cleared[_k] = list(v)
             cleared["group_room"] = group_cap.room_stamp(
                 d, group_read.get("as_of") if isinstance(group_read, dict) else None)
+            # A8 C1-a: the decision itself rides along, so the report states the group's call
+            # (three-state: key absent = the step didn't run, None = it couldn't, dict = it ran).
+            cleared["group_decision"] = d
             return cleared
         hold_ = {"check": d["check"], "reason": _no_stop(group_cap_surfaces.clause(d)),
                  "clears_when": _plain(d["clears_when"]), "gate_value": d.get("lo")}
+        d_out = d
     except Exception:
         hold_ = _failed()
+        d_out = None
     hold_["same_check"] = _ETF_SAME_CHECK if etf else _GROUP_SAME_CHECK
     out = dict(decision)
     for _k in ("holds", "unchecked", "passed"):
@@ -293,4 +301,5 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
     out["hold"] = hold_
     out["holds"] = [hold_]
     out["reason_if_no_size"] = hold_["reason"]
+    out["group_decision"] = d_out
     return out

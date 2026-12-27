@@ -445,7 +445,8 @@ def test_8_apply_group_carries_room_stamp_on_clear_and_none_on_a_hold():
     d = gcs.decide_for(r, "XYZ", cand)
     assert d["decision"] == group_cap.CLEAR
     assert clear["group_room"] == group_cap.room_stamp(d, r.get("as_of"))
-    assert {k: v for k, v in clear.items() if k != "group_room"} == on
+    assert {k: v for k, v in clear.items() if k not in ("group_room", "group_decision")} == on
+    assert clear["group_decision"] == d       # A8 C1-a: the decision rides along
     # lists are copied (the same pattern as the hold branch)
     on2 = _offering(holds=[{"check": "x"}])
     out2 = afh.apply_group(on2, ticker="XYZ", candidate=cand, group_read=r)
