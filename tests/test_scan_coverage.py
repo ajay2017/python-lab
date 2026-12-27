@@ -729,3 +729,125 @@ def test_scan_coverage_is_a_gate_file():
 def test_scan_coverage_has_no_hardcoded_gain_threshold():
     src = (_ROOT / "stock_analyzer" / "scan_coverage.py").read_text(encoding="utf-8")
     assert "5.0" not in src and "+5%" not in src and "MOVER_MIN_DAY_GAIN_PCT" in src
+
+
+# ── empty_scan_line (C2g: the empty-scan states) ─────────────────────────────
+
+_HEAD = "No momentum ranking this run: "
+
+
+def _empty_frame(**attrs):
+    df = pd.DataFrame()
+    df.attrs.update(attrs)
+    return df
+
+
+def test_empty_scan_line_none_input_says_it_didnt_record_why():
+    assert sc.empty_scan_line(None, retry="🔍 Scan Now") == (
+        _HEAD + "the scan returned nothing and didn't record why; 🔍 Scan Now retries.")
+
+
+def test_empty_scan_line_attr_less_frame_is_case_one():
+    assert sc.empty_scan_line(pd.DataFrame(), retry="🔍 Scan Now") == sc.empty_scan_line(
+        None, retry="🔍 Scan Now")
+
+
+def test_empty_scan_line_download_failed():
+    df = _empty_frame(download_failed=True, requested=3, requested_tickers=["A", "B", "C"])
+    assert sc.empty_scan_line(df, retry="🔄 Refresh Signals") == (
+        _HEAD + "the price download failed, nothing was read; 🔄 Refresh Signals retries.")
+
+
+def test_empty_scan_line_nothing_requested_has_no_retry_clause():
+    for df in (_empty_frame(requested=0, requested_tickers=[], unread=[], unscored=[], stale=[]),
+               _empty_frame(requested_tickers=[]),
+               _empty_frame(requested=0)):
+        line = sc.empty_scan_line(df, retry="🔍 Scan Now")
+        assert line == _HEAD + "no stock was selected to scan."
+        assert "retries" not in line
+
+
+def test_empty_scan_line_all_unread():
+    df = _empty_frame(requested=3, requested_tickers=["A", "B", "C"],
+                      unread=["A", "B", "C"], unscored=[], stale=[])
+    assert sc.empty_scan_line(df, retry="🔍 Scan Now") == (
+        _HEAD + "none of the 3 names could be ranked (3 couldn't be read). 🔍 Scan Now retries.")
+
+
+def test_empty_scan_line_mixed_unread_unscored_stale():
+    df = _empty_frame(requested=3, requested_tickers=["A", "B", "C"], unread=["A", "B"],
+                      unscored=["C"], stale=[])
+    assert sc.empty_scan_line(df, retry="🔍 Scan Now") == (
+        _HEAD + "none of the 3 names could be ranked (2 couldn't be read, 1 couldn't be "
+        "scored). 🔍 Scan Now retries.")
+    df = _empty_frame(requested=6, requested_tickers=list("ABCDEF"), unread=["A"],
+                      unscored=["B", "C"],
+                      stale=[{"ticker": "D", "last_bar": "2026-12-01"},
+                             {"ticker": "E", "last_bar": None},
+                             {"ticker": "F", "last_bar": "2026-12-02"}])
+    assert sc.empty_scan_line(df, retry="🔍 Scan Now") == (
+        _HEAD + "none of the 6 names could be ranked (1 couldn't be read, 2 couldn't be "
+        "scored, 3 not trading recently). 🔍 Scan Now retries.")
+
+
+def test_empty_scan_line_singular_name():
+    df = _empty_frame(requested=1, requested_tickers=["A"], unread=["A"], unscored=[], stale=[])
+    line = sc.empty_scan_line(df, retry="🔍 Scan Now")
+    assert "none of the 1 name could be ranked" in line and "1 names" not in line
+
+
+def test_empty_scan_line_inconsistent_record_falls_back_to_case_one():
+    df = _empty_frame(requested=3, requested_tickers=["A", "B", "C"], unread=[], unscored=[],
+                      stale=[])
+    assert sc.empty_scan_line(df, retry="🔍 Scan Now") == sc.empty_scan_line(
+        None, retry="🔍 Scan Now")
+
+
+def test_empty_scan_line_escapes_a_dollar_in_the_retry_label():
+    line = sc.empty_scan_line(None, retry="Scan $5 now")
+    assert "Scan \\$5 now retries." in line
+    assert "$5" not in line.replace("\\$5", "")
+
+
+def test_empty_scan_line_prior_shown_suffix_on_every_case():
+    suffix = " The table below is from the last scan."
+    frames = [None,
+              _empty_frame(download_failed=True),
+              _empty_frame(requested=0, requested_tickers=[]),
+              _empty_frame(requested=2, requested_tickers=["A", "B"], unread=["A", "B"])]
+    for f in frames:
+        plain = sc.empty_scan_line(f, retry="🔍 Scan Now")
+        shown = sc.empty_scan_line(f, retry="🔍 Scan Now", prior_shown=True)
+        assert not plain.endswith(suffix)
+        assert shown == plain + suffix
+
+
+def test_empty_scan_line_never_raises_on_garbage():
+    class Boom:
+        def __str__(self):
+            raise RuntimeError("no")
+
+    assert sc.empty_scan_line(object(), retry="🔍 Scan Now").startswith(_HEAD)
+    assert sc.empty_scan_line(None, retry=Boom()).endswith("the button retries.")
+
+
+def test_empty_scan_line_home_has_no_selection_so_an_empty_list_says_so_and_retries():
+    # C2g review: 🏠 Home scans the whole sector list; an empty request there means the list
+    # resolved empty, never that the owner picked nothing.
+    df = _empty_frame(requested=0, requested_tickers=[], unread=[], unscored=[], stale=[])
+    assert sc.empty_scan_line(df, retry="🔄 Refresh Signals", selectable=False) == (
+        _HEAD + "the scan list was empty; 🔄 Refresh Signals retries.")
+    assert "selected" not in sc.empty_scan_line(df, retry="x", selectable=False)
+
+
+def test_empty_scan_line_a_self_contradicting_record_is_case_one():
+    case1 = sc.empty_scan_line(None, retry="🔍 Scan Now")
+    # requested differs from the request list
+    assert sc.empty_scan_line(_empty_frame(requested=3, requested_tickers=[]),
+                              retry="🔍 Scan Now") == case1
+    assert sc.empty_scan_line(_empty_frame(requested=0, requested_tickers=["A"]),
+                              retry="🔍 Scan Now") == case1
+    # the unranked counts don't add up to what was requested
+    df = _empty_frame(requested=3, requested_tickers=["A", "B", "C"], unread=["A"],
+                      unscored=[], stale=[])
+    assert sc.empty_scan_line(df, retry="🔍 Scan Now") == case1

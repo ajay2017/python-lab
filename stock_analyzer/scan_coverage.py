@@ -404,6 +404,71 @@ def _sector_line(not_ranked: "list[dict]", n_expected: int, grow: bool) -> str:
     return _esc(f"{head} {' '.join(parts)}")
 
 
+_EMPTY_SCAN_HEAD = "No momentum ranking this run: "
+_EMPTY_SCAN_PRIOR = " The table below is from the last scan."
+
+
+def empty_scan_line(df, *, retry: str, prior_shown: bool = False,
+                    selectable: bool = True) -> str:
+    """The one line an EMPTY sector-scan frame states: why there is no momentum ranking.
+
+    `retry` is the caller's own button label ("🔍 Scan Now" on the Scanner, "🔄 Refresh
+    Signals" on Home); it is `$`-escaped with the rest. `prior_shown` appends "The table below
+    is from the last scan." to every case (an older frame stays on the page). `selectable`
+    False is a caller with no selection control (🏠 Home scans the whole sector list, so an
+    empty request there means the list resolved empty, not that the owner picked nothing).
+
+    Always starts "No momentum ranking this run: ", then, first match wins:
+      1. not a frame, or a frame with no read record, or a record that contradicts itself
+         (`requested` differs from len(`requested_tickers`), or unread + unscored + stale
+         doesn't equal `requested`) -> "the scan returned nothing and didn't record why;
+         <retry> retries."
+      2. `download_failed` -> "the price download failed, nothing was read; <retry> retries."
+      3. nothing requested (`requested` 0 / an empty `requested_tickers`) -> "no stock was
+         selected to scan." (no retry clause: a retry changes nothing); with `selectable`
+         False -> "the scan list was empty; <retry> retries."
+      4. otherwise -> "none of the N names could be ranked (u couldn't be read, s couldn't be
+         scored, t not trading recently). <retry> retries." (the non-zero counts only)
+    Never raises."""
+    label = "the button"
+    try:
+        label = _esc(str(retry))
+    except Exception:
+        pass
+    tail = _EMPTY_SCAN_PRIOR if prior_shown else ""
+    case1 = (f"{_EMPTY_SCAN_HEAD}the scan returned nothing and didn't record why; "
+             f"{label} retries.{tail}")
+    try:
+        rec = read_record(df)
+        if rec is None:
+            return case1
+        if rec.get("download_failed"):
+            return (f"{_EMPTY_SCAN_HEAD}the price download failed, nothing was read; "
+                    f"{label} retries.{tail}")
+        req_tickers = rec.get("requested_tickers")
+        n = rec.get("requested")
+        if n is None and req_tickers is not None:
+            n = len(req_tickers)
+        if n is not None and req_tickers is not None and n != len(req_tickers):
+            return case1
+        if n == 0:
+            if not selectable:
+                return f"{_EMPTY_SCAN_HEAD}the scan list was empty; {label} retries.{tail}"
+            return f"{_EMPTY_SCAN_HEAD}no stock was selected to scan.{tail}"
+        u = len(_none_is_empty(rec.get("unread")))
+        s = len(_none_is_empty(rec.get("unscored")))
+        t = len(_none_is_empty(rec.get("stale")))
+        if not n or u + s + t != n:
+            return case1
+        parts = [txt for k, txt in ((u, f"{u} couldn't be read"),
+                                    (s, f"{s} couldn't be scored"),
+                                    (t, f"{t} not trading recently")) if k]
+        return (f"{_EMPTY_SCAN_HEAD}none of the {n} {_plural(n, 'name', 'names')} could be "
+                f"ranked ({', '.join(parts)}). {label} retries.{tail}")
+    except Exception:
+        return case1
+
+
 # ── the movers scan (Grow Today) ─────────────────────────────────────────────
 
 def movers_view(movers_checked, coverage, *, n_movers: "int | None" = None,
