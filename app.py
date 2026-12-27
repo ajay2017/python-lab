@@ -221,6 +221,8 @@ from stock_analyzer.constants import (
     ROSTER_STALE_MAX_SESSIONS,   # A7 C2e: the System Trust liveness-sweep caption names the stale-session bar
     POSITION_SETTLING_DAYS,
     RELAY_BUNDLE_MAX_AGE_SEC,   # batch 1b C3c: the Scanner's how-to-read line names the age limit in minutes
+    EARNINGS_URGENCY_SOON_DAYS,   # batch 1b C3d: 📋 Positions' urgency-tier caption names the Soon window
+    CATALYST_ENTRY_WINDOW_DAYS,   # batch 1b C3d: 🧭 Entry Candidates' display window, was a bare 30
     PORTFOLIO_BETA_CEILING,
     PORTFOLIO_BETA_ELEVATED,
     PORTFOLIO_DRAWDOWN_ACTION_MAX,
@@ -7835,10 +7837,9 @@ def _brief_card_earnings_lines(ticker, earnings_trim, brief, on_card) -> list:
 def _render_holdings_earnings(port_df, held_data):
     st.caption(
         "Upcoming earnings dates for all holdings. "
-        "Earnings are high-volatility events — positions within 7 days warrant extra attention. "
         "Dates from Yahoo Finance, checked against the Financial Modeling Prep calendar; "
         "a date on file that has passed with no confirmed next date shows as Unconfirmed. "
-        "Confirm with the company's IR page before trading."
+        "The 📋 Pre-Earnings Playbook below states the decision for each holding with a report coming up."
     )
 
     # Build earnings rows from already-loaded held_data
@@ -7895,14 +7896,15 @@ def _render_holdings_earnings(port_df, held_data):
 
     # KPI strip
     _with_date  = [r for r in _earn_rows if r["Days Until"] is not None]
-    _in_7d      = [r for r in _with_date  if 0 <= r["Days Until"] <= 7]
-    _in_30d     = [r for r in _with_date  if 0 <= r["Days Until"] <= 30]
+    _in_imminent = [r for r in _earn_rows if r["State"] == "imminent"]
+    _in_30d    = [r for r in _with_date  if 0 <= r["Days Until"] <= 30]
     _no_date    = [r for r in _earn_rows  if r["State"] in ("none", "n/a")]
     _reported   = [r for r in _earn_rows  if r["State"] == "reported"]
     _unconf     = [r for r in _earn_rows  if r["State"] == "unconfirmed"]
 
     _ek1, _ek2, _ek3, _ek4, _ek5 = st.columns(5)
-    _ek1.metric("Within 7 days",  len(_in_7d),  help="Earnings in the next week — highest risk")
+    _ek1.metric(f"Within {EARNINGS_IMMINENT_DAYS} days", len(_in_imminent),
+                help=f"Reports in the next {EARNINGS_IMMINENT_DAYS} days (the 🔴 Imminent tier)")
     _ek2.metric("Within 30 days", len(_in_30d), help="Earnings in the next month")
     _ek3.metric("No date found",  len(_no_date),help="No upcoming date announced (a fresh listing) or not applicable (a fund)")
     _ek4.metric("Reported (next not announced)", len(_reported), help="Already reported; the next date isn't announced yet or isn't on a calendar yet")
@@ -7911,16 +7913,15 @@ def _render_holdings_earnings(port_df, held_data):
         st.warning(
             "⚠️ **Next earnings date unconfirmed:** "
             + ", ".join(str(r["Ticker"]) for r in _unconf)
-            + ". It could report any day; confirm it on the company's investor-relations page."
+            + ". It could report any day; 🏠 Grow Today makes no add to it while the date is unconfirmed."
         )
 
     # Timeline chart
     _upcoming = [r for r in _earn_rows if r["Days Until"] is not None and r["Days Until"] >= 0]
     if _upcoming:
-        def _earn_color(days):
-            if days <= 7:  return "#ff4444"
-            if days <= 14: return "#ffbb33"
-            return "#00C851"
+        def _earn_color(state):
+            # By earnings_date.display's urgency State (its windows are the EARNINGS_* constants).
+            return {"imminent": "#ff4444", "soon": "#ffbb33"}.get(state, "#00C851")
 
         _earn_fig = go.Figure()
         # Reference line — today (add_vline annotation_position breaks on string axes)
@@ -7936,7 +7937,7 @@ def _render_holdings_earnings(port_df, held_data):
             xanchor="left", font=dict(size=11, color="#888"),
         )
         for _r in _upcoming:
-            _clr = _earn_color(_r["Days Until"])
+            _clr = _earn_color(_r["State"])
             _earn_fig.add_trace(go.Scatter(
                 x=[str(_r["Earnings Date"])],
                 y=[_r["Ticker"]],
@@ -8016,11 +8017,13 @@ def _render_holdings_earnings(port_df, held_data):
             width='stretch', hide_index=True,
         )
         st.caption(
-            "🔴 Imminent = ≤7 days · 🟡 Soon = 8–14 days · 🟢 Ahead = >14 days · "
+            f"🔴 Imminent = ≤{EARNINGS_IMMINENT_DAYS} days · "
+            f"🟡 Soon = {EARNINGS_IMMINENT_DAYS + 1}–{EARNINGS_URGENCY_SOON_DAYS} days · "
+            f"🟢 Ahead = >{EARNINGS_URGENCY_SOON_DAYS} days · "
             "✅ Reported = already out, next date not announced · "
             "❓ Unconfirmed = no confirmed next date  |  "
             "Fwd EPS = analyst consensus for the next fiscal year (full year, Yahoo Finance) · "
-            "Earnings dates from Yahoo Finance, checked against FMP — verify before acting."
+            "Earnings dates from Yahoo Finance, checked against FMP."
         )
 
     # ── Pre-Earnings Playbook ─────────────────────────────────────────────
@@ -8099,7 +8102,7 @@ def _render_holdings_earnings(port_df, held_data):
         _pb_reduce   = sum(1 for p in _playbook if _pb_cards[p["ticker"]]["count_reduce"])
         _pb_k1, _pb_k2, _pb_k3, _pb_k4 = st.columns(4)
         _pb_k1.metric("Earnings in 30d",  len(_playbook))
-        _pb_k2.metric("🔴 Imminent (≤7d)", _pb_imminent)
+        _pb_k2.metric(f"🔴 Imminent (≤{EARNINGS_IMMINENT_DAYS}d)", _pb_imminent)
         _pb_k3.metric("Sells on Act Today", _pb_exit,
                       delta="Action required" if _pb_exit else None,
                       delta_color="inverse" if _pb_exit else "off")
@@ -50964,10 +50967,9 @@ elif page == "🔔 Catalyst Watch":
     _fill_news_slot(_news_slot, _get_or_offline(st.session_state, "_sidebar_news"))
     st.title("🔔 Catalyst Watch")
     st.caption(
-        "Upcoming earnings for the names you track — held positions, your watchlist, "
-        "and the curated sector universe. **Awareness only:** the app does not recommend "
-        "initiating into earnings (binary risk) — this just removes the blind spot so you "
-        "aren't surprised by a report. Confirmed post-print moves still surface via Movers."
+        "Upcoming earnings for the names you track — your positions, your watchlist and the "
+        "curated sector universe — and the app's call on each: 📋 Positions states each "
+        "holding's pre-earnings decision; 📡 Radar and 🧭 Entry Candidates state today's buy call."
     )
 
     # ── Tier 1: Your Holdings — deep detail + Pre-Earnings Playbook ──────────
@@ -51007,11 +51009,16 @@ elif page == "🔔 Catalyst Watch":
                         st.rerun()
 
     with _cw_tab_radar:
-        # ── Tier 2: On Your Radar — watchlist + universe (awareness only) ───────
+        # ── Tier 2: On Your Radar — watchlist + universe (each row states the app's call) ───
+        # Batch 1b C3d: the Radar and Entry Candidates tabs are each entered twice, the data first,
+        # then (after ONE relay over every name, below) the rows; a ticker on both tabs states one call.
         st.markdown("## 🔭 On Your Radar — Watchlist & Universe")
         st.caption(
-            "Upcoming earnings for names you don't hold yet — your watchlist and the "
-            "curated sector universe. Pure awareness; research any name on the Analysis page."
+            f"Names you don't hold that report in the next {CATALYST_WATCH_WINDOW_DAYS} days — your "
+            "watchlist and the curated sector universe — each with today's call. A name 🏠 Home "
+            f"analysed in the last {RELAY_BUNDLE_MAX_AGE_SEC // 60} minutes states that analysis's "
+            "call (the buy check 📈 Analysis runs); any other name whose report is inside the "
+            "earnings hold is not bought until the report is out."
         )
 
         from datetime import timedelta as _cw_td
@@ -51066,71 +51073,15 @@ elif page == "🔔 Catalyst Watch":
                 _cw_lead_raw, _get_or_offline(st.session_state, "_leading_funds_unread_cache"))
         )
 
-        if not _cw_rows:
-            st.info(
-                f"No earnings in your tracked names in the next {CATALYST_WATCH_WINDOW_DAYS} days. "
-                "Check back — this refreshes daily."
-            )
-        else:
-            _cw_chip = {
-                "held":      ("#1e3a8a", "#bfdbfe", "held"),
-                "watchlist": ("#4c1d95", "#ddd6fe", "watchlist"),
-                "universe":  ("#374151", "#d1d5db", "universe"),
-            }
-            # Group by timeframe so the eye lands on the most imminent first.
-            _cw_buckets = [("📍 Today", 0, 0), ("🔜 Tomorrow", 1, 1),
-                           (f"🗓️ Next {CATALYST_WATCH_WINDOW_DAYS} days", 2, CATALYST_WATCH_WINDOW_DAYS)]
-            for _blabel, _lo, _hi in _cw_buckets:
-                _grp = [r for r in _cw_rows if _lo <= r["days"] <= _hi]
-                if not _grp:
-                    continue
-                st.markdown(f"#### {_blabel}")
-                for _r in _grp:
-                    _when = f" · {_r['when']}" if _r["when"] else ""
-                    _hot  = " 🔥" if _r["sector_hot"] else ""
-                    _bg, _fg, _lbl = _cw_chip.get(_r["ownership"], _cw_chip["universe"])
-                    st.markdown(
-                        "<div style='background:#0b1220;border:1px solid #334155;"
-                        "border-radius:8px;padding:8px 14px;margin:4px 0;"
-                        "display:flex;justify-content:space-between;align-items:center'>"
-                        f"<span><b style='font-size:1.05em;color:#f9fafb'>{_r['ticker']}</b> "
-                        f"<span style='color:#9ca3af'>· {_r['sector']}{_hot}</span></span>"
-                        f"<span><span style='color:#fbbf24;font-size:0.85em'>{_r['date']}{_when}</span> "
-                        f"<span style='background:{_bg};color:{_fg};border-radius:8px;"
-                        f"padding:1px 7px;font-size:0.8em;margin-left:8px'>{_lbl}</span></span>"
-                        "</div>",
-                        unsafe_allow_html=True,
-                    )
-
-            # Analyze link for any radar name (the ticker→research jump).
-            _cw_radar_tk = sorted({r["ticker"] for r in _cw_rows})
-            if _cw_radar_tk:
-                st.markdown("**🔎 Jump to full Analysis →**")
-                _cw_rc3, _cw_rc4 = st.columns([3, 1])
-                with _cw_rc3:
-                    _cw_ran = st.selectbox("radar", _cw_radar_tk, key="_cw_radar_analyze_sel",
-                                           label_visibility="collapsed")
-                with _cw_rc4:
-                    if st.button("▶ Open", key="_cw_radar_analyze_btn", width="stretch"):
-                        st.session_state["_pending_page"]    = "📈 Analysis"
-                        st.session_state["_analysis_ticker"] = _cw_ran
-                        st.rerun()
-
-        st.markdown(
-            "<div style='color:#94a3b8;font-size:0.78em;margin-top:12px;font-style:italic'>"
-            "🔥 = sector currently leading. Awareness only — the app does not recommend "
-            "initiating into earnings; the proximity gates still suppress that. Decide for "
-            "yourself, and let confirmed post-print moves surface via Movers.</div>",
-            unsafe_allow_html=True,
-        )
-
     with _cw_tab_entry:
         # ── Phase 3 — Catalyst Scanner: watchlist entry candidates ──────────────
         st.markdown("## 🧭 Entry Candidates")
         st.caption(
-            "Watchlist names near earnings with a strong historical beat rate, a positive or "
-            "mixed post-earnings reaction pattern, and a composite score above the entry threshold. "
-            "Awareness only — never a Buy recommendation. Research any name on the Analysis page."
+            f"Watchlist names reporting in the next {CATALYST_ENTRY_WINDOW_DAYS} days with a "
+            f"historical beat rate of {EARNINGS_MIN_BEAT_RATE_ENTRY:.0f}% or more, a post-earnings "
+            f"reaction that isn't bearish and a composite of {COMPOSITE_BUY:.0f} or more. Each "
+            "states today's call: the buy check 📈 Analysis and 🏠 Research a Stock run, on "
+            "🏠 Home's analysis of the name."
         )
 
         _cw_watchlist_tickers = list(st.session_state.get("watchlist", []))
@@ -51145,6 +51096,7 @@ elif page == "🔔 Catalyst Watch":
         _cw_comp_state        = _coord_cache_state("_grow_composites")
         _cw_composites        = st.session_state.get("_grow_composites") or {}
 
+        _cw_candidates = []
         if not _cw_watchlist_tickers:
             st.info("No watchlist names configured. Add tickers to your watchlist to use the Catalyst Scanner.")
         else:
@@ -51170,7 +51122,7 @@ elif page == "🔔 Catalyst Watch":
                 composites=_cw_composites,
                 earnings_context=_cw_ec_batch,
                 today=_cw_today,
-                lookahead_days=30,
+                lookahead_days=CATALYST_ENTRY_WINDOW_DAYS,
                 withheld_out=_cw_withheld,
             )
             if _cw_withheld:
@@ -51178,8 +51130,8 @@ elif page == "🔔 Catalyst Watch":
                 # rests on an unmeasured pillar (fabricated neutral 50) —
                 # never ranked, and never silently dropped either.
                 st.caption(
-                    f"🚫 {len(_cw_withheld)} name{'s' if len(_cw_withheld) != 1 else ''} held out — "
-                    "verdict withheld, so no composite is used to rank them: "
+                    f"🚫 No decision on {len(_cw_withheld)} name{'s' if len(_cw_withheld) != 1 else ''} — "
+                    "verdict withheld, so no composite ranks them: "
                     + ", ".join(
                         f"{w['ticker']} ({', '.join(w.get('missing') or ['a pillar']) } not measured)"
                         for w in _cw_withheld
@@ -51222,38 +51174,140 @@ elif page == "🔔 Catalyst Watch":
                 else:
                     st.info(
                         f"No watchlist names currently pass all filters (beat rate ≥ {EARNINGS_MIN_BEAT_RATE_ENTRY:.0f}%, "
-                        f"composite ≥ {COMPOSITE_BUY:.0f}, reaction not bearish, earnings within 30 days)."
+                        f"composite ≥ {COMPOSITE_BUY:.0f}, reaction not bearish, earnings within {CATALYST_ENTRY_WINDOW_DAYS} days)."
                     )
-            else:
-                st.caption(f"{len(_cw_candidates)} candidate{'s' if len(_cw_candidates) != 1 else ''} · ranked by beat rate × composite × reaction")
-                for _cand in _cw_candidates:
-                    _rxn_emoji = {"bullish": "🟢", "mixed": "🟡"}.get(_cand["reaction"], "🟡")
-                    with st.expander(
-                        f"**{_cand['ticker']}** · Beat rate {_cand['beat_rate']:.0f}% · "
-                        f"Score {_cand['score']:.0f} · {_cand['earn_date']} ({_cand['days_until']}d) "
-                        f"· {_rxn_emoji} {_cand['reaction'].capitalize()} reaction",
-                        expanded=False,
-                    ):
-                        _info_parts = [
-                            f"Beat rate **{_cand['beat_rate']:.0f}%**",
-                            f"Composite **{_score_text.composite_score_text(_cand['score'])}/100**",
-                            f"**{_cand['days_until']}d** to earnings",
-                        ]
-                        if _cand["consensus_growth_pct"] is not None:
-                            _info_parts.append(f"Consensus growth **{_cand['consensus_growth_pct']:+.0f}%**")
-                        st.caption("  ·  ".join(_info_parts))
-                        if _cand["what_to_watch_cnbc"]:
-                            st.caption(f"What to watch (CNBC): {_cand['what_to_watch_cnbc']}")
-                        if st.button("🔍 Research on Analysis page", key=f"_cw_cand_analyze_{_cand['ticker']}"):
-                            st.session_state["_pending_page"]    = "📈 Analysis"
-                            st.session_state["_analysis_ticker"] = _cand["ticker"]
-                            st.rerun()
-        st.markdown(
-            "<div style='color:#94a3b8;font-size:0.78em;margin-top:12px;font-style:italic'>"
-            "Candidates shown only when CNBC Pre-Earnings articles have been pasted for these tickers "
-            "via AI Insights → Ideas Inbox. The engine does not recommend buying into earnings; "
-            "proximity gates remain active on Grow Today.</div>",
-            unsafe_allow_html=True,
+
+    # Batch 1b C3d (sweep #31, owner Q9 / OQ2 = A): ONE relay per page run over every Radar and
+    # Entry Candidates name, so a ticker on both tabs states one call.
+    with st.spinner("Checking today's call on each name…"):
+        _cw_calls = _relay_buy_views(
+            list(dict.fromkeys([str(r["ticker"]).strip().upper() for r in _cw_rows]
+                               + [str(c["ticker"]).strip().upper() for c in _cw_candidates])),
+            surface="catalyst", portfolio_value=portfolio_value)
+    _cw_na = {"row": buy_call_relay.row_call(None), "bundle": None, "decision": None, "held": False}
+    _cw_radar_days = {str(r["ticker"]).strip().upper(): r["days"] for r in _cw_rows}
+    _cw_tone_hex = {"green": "#22c55e", "amber": "#f59e0b", "grey": "#9ca3af", "red": "#ef4444"}
+
+    with _cw_tab_radar:
+        if not _cw_rows:
+            st.info(
+                f"No earnings in your tracked names in the next {CATALYST_WATCH_WINDOW_DAYS} days. "
+                "Check back — this refreshes daily."
+            )
+        else:
+            _cw_chip = {
+                "held":      ("#1e3a8a", "#bfdbfe", "held"),
+                "watchlist": ("#4c1d95", "#ddd6fe", "watchlist"),
+                "universe":  ("#374151", "#d1d5db", "universe"),
+            }
+            # Group by timeframe so the eye lands on the most imminent first.
+            _cw_buckets = [("📍 Today", 0, 0), ("🔜 Tomorrow", 1, 1),
+                           (f"🗓️ Next {CATALYST_WATCH_WINDOW_DAYS} days", 2, CATALYST_WATCH_WINDOW_DAYS)]
+            for _blabel, _lo, _hi in _cw_buckets:
+                _grp = [r for r in _cw_rows if _lo <= r["days"] <= _hi]
+                if not _grp:
+                    continue
+                st.markdown(f"#### {_blabel}")
+                for _r in _grp:
+                    _when = f" · {_r['when']}" if _r["when"] else ""
+                    _hot  = " 🔥" if _r["sector_hot"] else ""
+                    _bg, _fg, _lbl = _cw_chip.get(_r["ownership"], _cw_chip["universe"])
+                    # The app's call on this name (batch 1b C3d): a loaded 🏠 Home analysis states
+                    # its call, any other name inside the earnings hold states the hold.
+                    _cw_k   = str(_r["ticker"]).strip().upper()
+                    _cw_rel = _cw_calls.get(_cw_k, _cw_na)
+                    _cw_er  = buy_call_relay.calendar_row(_cw_rel, _r["days"])
+                    _cw_el  = (buy_call_relay.earnings_line(
+                                   _cw_rel["bundle"], _cw_today, decision=_cw_rel["decision"],
+                                   held=_cw_rel["held"])
+                               if _cw_er["source"] == "relay" and buy_call_relay.call_decided(_cw_er)
+                               else None)
+                    st.markdown(
+                        "<div style='background:#0b1220;border:1px solid #334155;"
+                        "border-radius:8px;padding:8px 14px;margin:4px 0'>"
+                        "<div style='display:flex;justify-content:space-between;align-items:center'>"
+                        f"<span><b style='font-size:1.05em;color:#f9fafb'>{_safe_html(_r['ticker'])}</b> "
+                        f"<span style='color:#9ca3af'>· {_safe_html(_r['sector'])}{_safe_html(_hot)}</span></span>"
+                        f"<span><span style='color:#fbbf24;font-size:0.85em'>{_safe_html(_r['date'])}{_safe_html(_when)}</span> "
+                        f"<span style='background:{_safe_html(_bg)};color:{_safe_html(_fg)};border-radius:8px;"
+                        f"padding:1px 7px;font-size:0.8em;margin-left:8px'>{_safe_html(_lbl)}</span></span>"
+                        "</div>"
+                        "<div style='margin-top:4px;font-size:0.85em'>"
+                        f"<span style='color:{_safe_html(_cw_tone_hex.get(_cw_er['tone'], '#9ca3af'))};"
+                        f"font-weight:700'>{_safe_text(_cw_er['cell'])}</span> "
+                        f"<span style='color:#d1d5db'>{_safe_text(_cw_er['why'])}</span></div>"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                    # The earnings line (`buy_call_relay.earnings_line`) sits under the card, its own
+                    # markdown so every interpolation stays a direct escaper call.
+                    if _cw_el is not None:
+                        st.markdown(
+                            f"<div style='margin:-2px 0 6px 14px;font-size:0.8em;"
+                            f"color:{_safe_html(_cw_tone_hex.get(_cw_el['tone'], '#9ca3af'))}'>"
+                            f"{_safe_text(_cw_el['text'])}</div>",
+                            unsafe_allow_html=True,
+                        )
+
+            # Analyze link for any radar name (the ticker→research jump).
+            _cw_radar_tk = sorted({r["ticker"] for r in _cw_rows})
+            if _cw_radar_tk:
+                st.markdown("**🔎 Jump to full Analysis →**")
+                _cw_rc3, _cw_rc4 = st.columns([3, 1])
+                with _cw_rc3:
+                    _cw_ran = st.selectbox("radar", _cw_radar_tk, key="_cw_radar_analyze_sel",
+                                           label_visibility="collapsed")
+                with _cw_rc4:
+                    if st.button("▶ Open", key="_cw_radar_analyze_btn", width="stretch"):
+                        st.session_state["_pending_page"]    = "📈 Analysis"
+                        st.session_state["_analysis_ticker"] = _cw_ran
+                        st.rerun()
+
+        st.caption("🔥 = sector currently leading.")
+
+    with _cw_tab_entry:
+        if _cw_candidates:
+            st.caption(f"{len(_cw_candidates)} candidate{'s' if len(_cw_candidates) != 1 else ''} · ranked by beat rate × composite × reaction")
+            for _cand in _cw_candidates:
+                _rxn_emoji = {"bullish": "🟢", "mixed": "🟡"}.get(_cand["reaction"], "🟡")
+                # The app's call on this candidate (batch 1b C3d): the same relayed row the Radar
+                # states; a name on the Radar too reads its own report days. The composite and the
+                # score show only beside a call the row states.
+                _cw_k   = str(_cand["ticker"]).strip().upper()
+                _cw_rel = _cw_calls.get(_cw_k, _cw_na)
+                _cw_er  = buy_call_relay.calendar_row(_cw_rel, _cw_radar_days.get(_cw_k))
+                _cw_own = _cw_er["source"] == "relay" and buy_call_relay.call_decided(_cw_er)
+                _cw_el  = (buy_call_relay.earnings_line(
+                               _cw_rel["bundle"], _cw_today, decision=_cw_rel["decision"],
+                               held=_cw_rel["held"])
+                           if _cw_own else None)
+                with st.expander(
+                    f"{_cw_er['cell']} · **{_cand['ticker']}** · Beat rate {_cand['beat_rate']:.0f}% · "
+                    + (f"Score {_cand['score']:.0f} · " if _cw_own else "")
+                    + f"{_cand['earn_date']} ({_cand['days_until']}d) "
+                    f"· {_rxn_emoji} {_cand['reaction'].capitalize()} reaction",
+                    expanded=False,
+                ):
+                    st.caption(_cw_er["why"].replace("$", "\\$").replace("**", "\\*\\*"))
+                    if _cw_el is not None:
+                        (st.warning if _cw_el["tone"] == "amber" else st.caption)(
+                            _cw_el["text"].replace("$", "\\$").replace("**", "\\*\\*"))
+                    _info_parts = [f"Beat rate **{_cand['beat_rate']:.0f}%**"]
+                    if _cw_own:
+                        _info_parts.append(f"Composite **{_score_text.composite_score_text(_cand['score'])}/100**")
+                    _info_parts.append(f"**{_cand['days_until']}d** to earnings")
+                    if _cand["consensus_growth_pct"] is not None:
+                        _info_parts.append(f"Consensus growth **{_cand['consensus_growth_pct']:+.0f}%**")
+                    st.caption("  ·  ".join(_info_parts))
+                    if _cand["what_to_watch_cnbc"]:
+                        st.caption(f"What to watch (CNBC): {_cand['what_to_watch_cnbc']}")
+                    if st.button(f"▶ Analyze {_cand['ticker']}", key=f"_cw_cand_analyze_{_cand['ticker']}"):
+                        st.session_state["_pending_page"]    = "📈 Analysis"
+                        st.session_state["_analysis_ticker"] = _cand["ticker"]
+                        st.rerun()
+        st.caption(
+            "Candidates appear only for watchlist names with a CNBC Pre-Earnings article pasted via "
+            "🧠 AI Insights → Ideas Inbox → 📅 Pre-Earnings."
         )
 
 
@@ -52773,7 +52827,7 @@ Setup is a one-time, three-step process shown on the page itself (it needs a fre
 - **📒 Trade Journal** — three tabs: **📝 Log Trade** (log by hand or **📥 import a Robinhood statement**; pick the trade date and, when asked, the fill time in Eastern Time from Robinhood. Before 9:30 AM ET on a trading day the date starts blank, so you choose between yesterday's after-hours fill and today's pre-market fill, and the fill time is required. During market hours a blank time records the moment you press Record. Type Robinhood's fill time if you have it; if you don't, leave it blank rather than estimate, because the app treats a blank as unknown and stays on the safe side. If you already logged that ticker today, the confirm card shows the order the trades will be stored in. On a past date the time is optional (blank places it at 4:00 PM ET) unless you already logged that ticker that day. The confirm card spells out the date and time it will record ("Logging as …"), asks for a tick on a weekend or holiday date or a time outside regular hours (extended-hours fills are fine), and refuses a time in the future or a SELL that would be replayed before the BUY covering it. It also checks the price against that day's trading range ("so far" for today until the close) and asks for the same tick when it sits outside; it says so when it couldn't check (no price data, an older trade, or a stock split since). It compares the entry with Robinhood fills still waiting in Pending Imports: an identical fill that day is linked to the entry and leaves Pending Imports once you confirm; the same size at a different price, or the same order dated a different day, asks for the tick. With nothing to flag it tells you whether Robinhood's fills for that date had synced yet; it never says the entry matches Robinhood. A wrong date can't auto-match your broker's own record and keeps showing up as an unmatched transaction in 💰 Account → Broker Sync. Backdating a Buy shows the same "🔮 Retrospective Pre-Mortem" framing broker-imported trades use — the pre-mortem is still required, just honestly reframed since the trade already happened), **📊 Performance** (dashboard, behavioral analytics, decision patterns, engine trust), **📋 History** (your logged trades — the source of truth for holdings, P&L, position age). When you confirm a Buy, a note appears if you also sold the same ticker on that trade date (or says it couldn't check because the journal couldn't be read); the note never blocks the entry, since a trade you made is a fact. When you log a Buy of a name the app held back today (a gate such as the S&P 500 trend hold, with no buy call on it), a caption says so ("it was not a buy call"); it never changes the "Did you follow the signal?" answer. The same kind of note says when the 📋 Watchlist or 🏠 Grow Today is holding that name today, or when Grow Today is holding every new buy today.
 - **🪞 Trade Review** — behavioural retrospective on every recorded trade, over a selectable look-back window (2wk/30d/60d/90d/all-time). Categorizes each trade *App-Followed* (aligned with the app's recommendation), *Deviated* (external info/discretionary), or *Discretionary* (neither recorded) — inferred from the Journal columns, no manual tagging — and flags panic-window trades (made on a day the S&P 500 closed ≤ -1.5%) plus a vs-SPY benchmark per trade. **💡 What the Data Says** turns the raw numbers into a facts line (your app-followed, deviated and discretionary buy counts, net P&L and, with 3+ closed trades, how many beat SPY), concrete findings, and one next move. It gives no coloured verdict (in a small sample one trade flips the rate, and stop-out sells count as losses), its tiles stay grey until 3 trades are judged, and a next move never tells you to pause entries: that is 📈 Grow Today's call. Its judgment-vs-app finding compares your app-followed buys with your deviated buys (sells are left out) and gives advice only when the gap is at least 15 points and bigger than chance at those counts (a standard statistical test at 95% confidence); otherwise it shows both win rates with their counts and says there is no call yet. **📈 Performance Trends** charts cumulative P&L and rolling win rate over the window. **⚖ Risk Discipline** checks position-size discipline against your single-name ceiling and sector mix. **🎯 Course-Correction Recommendations** and a **📜 Per-Trade Scorecard** round it out for drilling into individual trades.
 - **📜 Recommendations History** — every recommendation the app surfaced over time (the audit trail). When the S&P 500 trend hold held names back during the chosen range, a note says how many (there was no buy call on those days), so a quiet stretch isn't read as the app having no view.
-- **🔔 Catalyst Watch** — three tabs: **📋 Positions** and **📡 Radar** (upcoming earnings for held + watchlist + sector names — awareness, not a buy signal), plus **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite — still awareness only, never a buy recommendation).
+- **🔔 Catalyst Watch** — three tabs: **📋 Positions** (each holding's earnings date and its pre-earnings decision), **📡 Radar** (upcoming earnings for watchlist + sector names, each with today's buy call) and **🧭 Entry Candidates** (watchlist names near earnings with a strong beat rate and a passing composite, each with today's buy call).
 - **📅 Economic Calendar** — three tabs. **📅 Calendar** lists upcoming macro releases (FOMC, CPI, NFP, GDP, PPI, Retail Sales) with a KPI strip (events in the coming window, high-impact count, events this week, next major event). Those counts, and "next major event", skip anything already released. An event released today moves to ✅ Completed once FRED has it or its release time (for example 8:30 AM ET) has passed, and then shows its Actual. "This week" means the current Monday to Friday week (on a weekend, the coming week) and "next week" the one after. Each FRED value shows its month after the number, for example "CPI YoY: +3.74% (Sep 2026)". When a 12-month change can't be computed because FRED has no value for the same month a year earlier (October 2025 for CPI), the card says so instead of showing a number, and the macro regime banner uses the month before, labelled with its month (it looks back one month only); if that month has none either it reads "CPI unavailable" and Rate-Cut Optimism can't be selected. **📋 Pre-Event Playbook** runs bull/base/bear scenario impact on your actual holdings for each upcoming high-impact event and assigns each position a pre-event action — **PROTECT** (reduce exposure), **WATCH** (no action yet, but have a plan for when the number drops), **OPPORTUNITY**, shown as 🎯 Add (a high-conviction name with a tailwind; it carries no share count — for an add and its size, check 📈 Analysis, which shows Grow Today's call; within 3 days of the release it isn't shown as an add: it reads WATCH if a WATCH rule applies, otherwise HOLD), or **HOLD** — plus **🎯 Post-Event Decision Rules** for the PROTECT/WATCH names. **📊 Post-Event Results** shows the same scenario-impact analysis after a release, for the outcome that played out. FRED publishes a release's result, not the forecast, so the app can't tell a beat from a miss by itself: it names Beat / In-Line / Missed only against a consensus forecast you type in the "Consensus est." box (in line = within the band shown in each outcome's condition text: 50K for jobs, 0.05 pp for CPI, 0.3 pp for GDP), and only when FRED's figure is for this release's month or quarter. Otherwise it shows a plain change against the previous print (never a verdict) and you pick the outcome from what you saw reported. FOMC is never compared: FRED's fed funds figure is a monthly average that doesn't contain the decision, so you always pick it. The per-holding notes use the pre-event constants (`MACRO_OPP_BULL_MOVE` and `MACRO_OPP_SCORE`, `MACRO_PROTECT_BEAR_MOVE` and `MACRO_WATCH_MED_WEIGHT`, `MACRO_WATCH_BEAR_MOVE`) and are awareness only: **TAILWIND** (a high-conviction name with a sector tailwind) points to 📈 Analysis for any add and its size; **PROTECT** and **WATCH** point to the sell and stop checks on 🏠 Act Today (no trim size, no stop instruction); **HOLD** means no change from this release. The dollar impact and market move shown are the scenario model's, not today's actual move. Awareness only on both playbook tabs — a name still has to clear the composite bar on its own to become a buy.
 - **🤖 AI Snapshot** (on 🏠 Home) — an on-demand, point-in-time LLM narrative of your book right now: executive summary, risk flags, and a “what the app is telling you today” list copied from Today's Brief (the AI narrative is instructed not to add trades; it is paused while the Brief is offline). Pick your own AI provider (Claude/OpenAI/Gemini/Groq). Claude uses the ⚙️ App Settings `fast` model by default (you can pick another under ⚙️ Provider settings). For thesis health see 🧠 AI Insights; for the weekly / monthly reviews see 📄 Reports.
 - **🔬 Model Lab** — owner-only, **EXPERIMENTAL**, not shown in read-only viewer mode. A quarantined measurement layer with two independent sections. **Forward Volatility Forecaster** (Phase 1) tests whether a simple 20-day forward-volatility forecast (EWMA) beats a naive "next 20 days ≈ last 20 days" baseline, per ticker + the portfolio aggregate. **Earnings-Move Magnitude** (Phase 2) tests whether the app's own already-live pre-earnings sizing heuristic beats a naive "assume it moves like its own past prints" baseline, per held ticker around its scheduled print — unsigned magnitude only, never a directional call, and no "upcoming, not yet matured" preview (an outcome is only ever shown after it's known). Both sections feed **no gate, no recommendation, no composite score, no threshold** — a dead end by design that consumes nothing from elsewhere in the app and publishes nothing back. Each section's skill number is withheld until enough forecasts have matured to be meaningful, and is shown both blended and live-only so a mostly-backfilled number can't masquerade as live-validated.
@@ -52842,21 +52896,21 @@ It's a **learning** surface, not a recommendation surface — it shows how the e
 """
             )
 
-        with st.expander("🔔 Catalyst Watch — forward earnings awareness", expanded=False):
+        with st.expander("🔔 Catalyst Watch — earnings dates and the app's call", expanded=False):
             st.markdown(
                 """
 The **🔔 Catalyst Watch** page lists **upcoming earnings dates** so a report never blindsides you, across three tiers: **your holdings**, your **watchlist**, and the broader **sector universe** the scanner follows. A 🔥 flag marks a sector heating up with near-term reports. It marks confirmed leading sectors only: if a sector fund's price couldn't be read, a note says so, because a leading sector may then be unmarked.
 
-It is **awareness, not a buy signal** — an upcoming earnings date is a *reason to be careful*, not a reason to act. It actually works *with* the gates: when a name you'd otherwise be told to buy reports within a few days, the app **holds that entry back** (an earnings print is a coin-flip you don't need to step into) and tells you why. For names you already hold, it surfaces a short pre-earnings checklist so you can decide whether to trim or hold into the print.
+Each name states **the app's call**. On 📡 Radar and 🧭 Entry Candidates, a name 🏠 Home analysed in the last {RELAY_MIN} minutes states that analysis's call, the buy check 📈 Analysis and 🏠 Research a Stock run; any other name whose report is inside the earnings hold reads **🟠 Not an entry today** ("No buy until the report is out"), and a name with no recent analysis outside the hold reads "No decision" (▶ Analyze it for today's call). When a name you'd otherwise be told to buy reports within a few days, the app **holds that entry back** (an earnings print is a coin-flip you don't need to step into) and says why. For names you already hold, 📋 Positions states the pre-earnings decision for each one with a report coming up.
 
-Some signals on that checklist are **flagged to watch, never acted on**: net analyst **rating changes** (upgrades and initiations minus downgrades over about 90 days — rating changes, not earnings-estimate cuts) at or below the watch line, and a poor beat history or a bearish post-earnings reaction from a pasted CNBC preview. None of these has a measured record here, so none sizes a trim; the same ⚑ rating-change line appears on the playbook, on 🏠 Today's Brief earnings card and in 📡 Signals. In the week before each report the app records every held name, flagged or not, so it can later check whether the flag predicted a weak report.
+Some signals on that playbook are **flagged to watch, never acted on**: net analyst **rating changes** (upgrades and initiations minus downgrades over about 90 days — rating changes, not earnings-estimate cuts) at or below the watch line, and a poor beat history or a bearish post-earnings reaction from a pasted CNBC preview. None of these has a measured record here, so none sizes a trim; the same ⚑ rating-change line appears on the playbook, on 🏠 Today's Brief earnings card and in 📡 Signals. In the week before each report the app records every held name, flagged or not, so it can later check whether the flag predicted a weak report.
 
 **On the report day itself** the playbook follows the report's timing when the earnings calendar knows it: a company that reports after today's close keeps its trim, due before today's close; one that reported this morning, or any name once the session has ended, shows "the pre-report call no longer applies" and your normal rules take over; when the time isn't known, a trim is worded as a condition ("If it hasn't reported yet, …"). The Brief, the alerts, the Rebalancer and 📡 Signals say the same.
 
 **A session ahead** the playbook counts trading sessions, not days: on the last regular session before a company that reports before the open (or on a weekend or holiday), the trim is due before today's close ("today is the last session before it"); once that session has closed, "no session is left to trim before it" and the name stays on watch with no trim. Pre-market and overnight hours don't count as a session. When the time isn't known, the last session still gets the trim, and after its close the trim becomes a condition ("it may be out before that session opens"). Buy checks still treat the report as coming.
 
-The page has three tabs: **📋 Positions** (your positions' earnings + pre-earnings playbook), **📡 Radar** (watchlist & universe upcoming reports), and **🧭 Entry Candidates** — watchlist names near earnings that have historically beaten estimates *and* clear the composite bar. Entry Candidates is still **awareness only** (never a buy recommendation) and only populates once you've pasted CNBC earnings previews via 🧠 AI Insights → Ideas Inbox → 📅 Pre-Earnings.
-"""
+The page has three tabs: **📋 Positions** (your positions' earnings + pre-earnings playbook), **📡 Radar** (watchlist & universe upcoming reports), and **🧭 Entry Candidates** — watchlist names near earnings that have historically beaten estimates *and* clear the composite bar. Each candidate states today's call, the same one as on 📡 Radar, and shows its score only beside a call the app states; Entry Candidates only populates once you've pasted CNBC earnings previews via 🧠 AI Insights → Ideas Inbox → 📅 Pre-Earnings.
+""".replace("{RELAY_MIN}", str(RELAY_BUNDLE_MAX_AGE_SEC // 60))
             )
             st.markdown(
                 f"""

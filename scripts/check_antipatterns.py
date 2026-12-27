@@ -161,7 +161,8 @@ Rules (each an AST signature, low false-positive by design):
       "awareness only", "informational only", "context only", "not a gate", "never changes a
       recommendation", "your call", "worth confirming", "not a reason to ignore", "not a signal
       to act", "not a prediction", "verify against your broker", "verify on your broker", "check
-      your broker"). The app decides, it does not inform (CLAUDE.md "Operating
+      your broker", "proceed carefully", "consider sizing down", "not a buy signal", "decide for
+      yourself", "recommend initiating", "does not recommend buying"). The app decides, it does not inform (CLAUDE.md "Operating
       posture", owner 2026-12-20): text beside a decision that disclaims it ("awareness only;
       this never changes a recommendation") is a second voice, and was false once a gate
       existed (the leverage stopgap). Batch 1d added this rule; the ~100 sites that existed
@@ -262,6 +263,10 @@ _DISCLAIMER_PHRASES = (
     # Batch 1b C3c (2026-12-26): the 🔍 Market Scanner's Top Picks hedges ("Proceed carefully",
     # "consider sizing down"); the app's call stands in their place.
     "proceed carefully", "consider sizing down",
+    # Batch 1b C3d (2026-12-26): 🔔 Catalyst Watch's hedges ("not a buy signal", "Decide for
+    # yourself", "does not recommend initiating / buying into earnings"); the app's call on each
+    # name stands in their place. ("pure awareness" is NOT listed: it also sits at other sites.)
+    "not a buy signal", "decide for yourself", "recommend initiating", "does not recommend buying",
 )
 _DISCLAIMER_WINDOW = 50   # characters of the literal kept on each side of a match, for the key
 

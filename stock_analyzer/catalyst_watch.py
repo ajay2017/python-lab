@@ -1,14 +1,14 @@
 """
-Catalyst Watch — forward-looking earnings awareness for names the app tracks.
+Catalyst Watch — forward-looking earnings calendar for names the app tracks.
 
-AWARENESS ONLY. This panel does NOT recommend initiating into earnings — the
-earnings-proximity gates still suppress that (buying into a binary event is the
-gamble the app's posture avoids). Its job is to remove the BLIND SPOT: a tracked
+Each row the page shows states the app's own call on the name (batch 1b C3d,
+`buy_call_relay.calendar_row`): the shared buy check, and the earnings hold
+(`entry_eligibility.check_earnings`) over a name whose report is close. This module
+only builds the calendar rows. Its job is to remove the BLIND SPOT: a tracked
 name (held / watchlist / sector universe) reporting without the user ever seeing
 it coming (the PANW case — a cybersecurity leader beat after close and the app
 had surfaced nothing about it). Post-print, confirmed moves still surface via
-the Movers scan; this is the pre-print heads-up that lets the user make their
-OWN call.
+the Movers scan; this is the pre-print calendar.
 
 Pure logic — no I/O. The caller supplies the earnings rows (from the data
 layer's market-wide calendar), the tracked sets, a sector lookup, and which

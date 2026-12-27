@@ -1329,11 +1329,17 @@ MACRO_IMMINENT_DAYS    = 3       # HIGH-impact macro event within this window = 
 MACRO_HEADWIND_WARN_PCT = 30.0
 
 # Forward window (days) for the Catalyst Watch panel — upcoming earnings for
-# names the app tracks (held + watchlist + sector universe). AWARENESS ONLY: it
-# does not recommend initiating into earnings (the proximity gates still
-# suppress that); it just removes the blind spot of a tracked name reporting
-# without warning. Post-print confirmation still surfaces via the Movers scan.
+# names the app tracks (held + watchlist + sector universe). Display window for the Radar;
+# each row states the app's call (batch 1b C3d). Post-print confirmation still surfaces via
+# the Movers scan.
 CATALYST_WATCH_WINDOW_DAYS = 7
+
+# Forward window (days) for the 🔔 Catalyst Watch 🧭 Entry Candidates tab: a watchlist name with
+# a pasted CNBC pre-earnings article that reports within this many days is listed (the
+# `lookahead_days` of `earnings_advisor.build_earnings_catalyst_candidates`). Display window,
+# not a gate: each candidate states the app's call (batch 1b C3d). Value unchanged from the
+# bare literal it replaced.
+CATALYST_ENTRY_WINDOW_DAYS = 30
 
 # Earnings Playbook — beat-rate and reaction-posture thresholds.
 # These are investment-policy values; discuss with the user before changing.

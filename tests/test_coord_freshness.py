@@ -214,22 +214,38 @@ class TestSurfaceNarrowing:
             assert "Analysis" not in cf.PORTFOLIO_DEPENDENT_KEYS[k]["why"] or \
                 "no page reads" in cf.PORTFOLIO_DEPENDENT_KEYS[k]["why"]
 
-    def test_a_decorative_only_surface_stays_a_caption(self):
-        """🔔 Catalyst Watch (`cw`) reads only decorative keys, so it stays a caption.
+    def test_cw_reads_the_relay_keys_but_not_reduce_calls(self):
+        """🔔 Catalyst Watch (`cw`) states the buy call 🏠 Research states on every Radar /
+        Entry Candidates row (batch 1b C3d), relayed from Home's caches: the bundles, the risk
+        cache, the budget, the book memo and the group read, the "sc" six minus `_reduce_calls`.
 
-        U6b (2026-11-25) briefly added `_reduce_calls` to `cw`; the Opus review
-        found the resulting warning false there: Catalyst's EXIT / REDUCE cards are
-        built live from the current book, nothing on the page is held back by
-        `_reduce_calls`, and its Act Today mention fails closed when `_reduce_calls`
-        is stale (act_sell_mention's unverified caption is the disclosure). History:
-        the test first used 💰 Account until 2026-08-28, when review found that
-        mapping was a FALSE claim — app.py ~30041 says Account computes its leverage
-        panel live, "NOT from _leverage_cache" — so `acct` is now (). A surface list
-        is a claim about what a page reads, and a wrong one captions a live figure
-        as stale."""
+        `_reduce_calls` stays out. U6b (2026-11-25) briefly added it to `cw`; the Opus review
+        found that warning false there: the EXIT / REDUCE cards are built live from the current
+        book, and both tabs list not-held names, where `_reduce_calls` reaches no call
+        (`analysis_plan_note` is silent for a not-held name; `research_view` reads
+        `reduce_call` only under `if held:`). History: the test first used 💰 Account until
+        2026-08-28, when review found that mapping was a FALSE claim (app.py ~30041 says Account
+        computes its leverage panel live, "NOT from _leverage_cache"), so `acct` is now ().
+        A surface list is a claim about what a page reads, and a wrong one captions a live figure
+        as stale (or, the unsafe direction, leaves a read one fresh)."""
+        assert cf.SURFACE_KEYS["cw"] == ("_grow_composites", "_port_risk_cache",
+                                         "_new_position_budget_cache", "_home_synth_cache",
+                                         "_group_cap_cache")
         assert "_reduce_calls" not in cf.SURFACE_KEYS["cw"]
+        for k in cf.SURFACE_KEYS["cw"]:
+            assert k in cf.PORTFOLIO_DEPENDENT_KEYS, k
         sev, msg = cf.decide_stale_banner(
             cf.not_fresh_keys(self._stale(), 2, cf.keys_for_surface("cw"))
+        )
+        assert sev == "warn"
+        assert "SUPPRESS" not in msg
+        assert "Reduce/Exit calls" not in msg
+
+    def test_a_decorative_only_key_stays_a_caption_on_cw(self):
+        """A stale `_grow_composites` alone (the one decorative key `cw` read before C3d) is
+        still only a caption."""
+        sev, msg = cf.decide_stale_banner(
+            cf.not_fresh_keys({"_grow_composites": 1}, 2, cf.keys_for_surface("cw"))
         )
         assert sev == "caption"
         assert "SUPPRESS" not in msg
@@ -558,14 +574,14 @@ class TestRegistryGapsC2:
     def test_the_home_memo_reaches_exactly_the_pages_that_read_it_directly(self):
         """MEASURED by grep of `_home_synth_cache` per `elif page ==` block:
         Summary, Signals, Risk Analysis, Portfolio Overview, Analysis,
-        Watchlist, Trade Journal. 🔔 Catalyst Watch reads it only through
-        `stale_withhold.playbook_card` over `_verified_act_today_read`
-        (A6 C8a; it was `_verified_act_today_sells`), which fails closed on a stale
-        `_reduce_calls` (its caption is the disclosure; Opus review 2026-11-25),
-        so it stays out for the same reason `_reduce_calls` does."""
+        Watchlist, Trade Journal. 🔔 Catalyst Watch's playbook cards read it through
+        `stale_withhold.playbook_card` over `_verified_act_today_read` (A6 C8a), which fails
+        closed on a stale `_reduce_calls` (its caption is the disclosure; Opus review
+        2026-11-25); since batch 1b C3d its Radar / Entry Candidates rows also read it through
+        the relayed buy call, so "cw" is a reader too."""
         surfaces = {s for s, keys in cf.SURFACE_KEYS.items() if "_home_synth_cache" in keys}
-        # "sc": 🔍 Market Scanner's relayed call (batch 1b C3c)
-        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj", "sc"}
+        # "sc": 🔍 Market Scanner's relayed call (batch 1b C3c); "cw": 🔔 Catalyst Watch's (C3d)
+        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj", "sc", "cw"}
 
     def test_the_judge_surface_reads_the_opinion_list(self):
         assert "_judgment_opinions_today" in cf.SURFACE_KEYS["judge"]

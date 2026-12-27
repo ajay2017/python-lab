@@ -617,12 +617,14 @@ SURFACE_KEYS: dict[str, tuple] = {
     # U6b: "aa" (📡 Signals: its "Today's Brief says sell" headline and breach demotion
     # come from Home's Brief) and "ra" (🔗 Risk Analysis: the beta card reads raw
     # `_reduce_calls`, app.py ~19302) name "Reduce/Exit calls" when stale. "cw" (🔔
-    # Catalyst Watch) does NOT: its EXIT / REDUCE cards are built live from the current
-    # book, and its Act Today mention fails closed when `_reduce_calls` is stale (the
-    # unverified caption is the disclosure), so a "from before your last trade" warning
-    # naming Reduce/Exit calls there would be false (Opus review 2026-11-25). (A6 C11: the
-    # warning is now `decide_stale_banner`'s caption tier only; the page-top
-    # `stale_withhold.banner` states the page's decision.)
+    # Catalyst Watch) does NOT (batch 1b C3d): its EXIT / REDUCE cards are built live from the
+    # current book, and its Radar / Entry Candidates rows are not-held names (both tabs filter
+    # held names), where `_reduce_calls` reaches no call: `analysis_plan_note` is silent for a
+    # not-held name and `research_view` reads `reduce_call` only under `if held:`
+    # (buy_decision.py), so a "from before your last trade" warning naming Reduce/Exit calls
+    # there would be false (Opus review 2026-11-25). (A6 C11: the warning is now
+    # `decide_stale_banner`'s caption tier only; the page-top `stale_withhold.banner` states
+    # the page's decision.)
     "aa":    ("_actions_cache", "_alert_list_cache", "_concentration_recs_cache",
               "_div_recs_cache", "_grow_composites",
               "_reduce_calls", "_risk_advisor_recs_cache", "_home_synth_cache",
@@ -665,7 +667,13 @@ SURFACE_KEYS: dict[str, tuple] = {
     # would caption a figure recomputed this run as stale. Pre-existing Phase 1
     # error, found in review 2026-08-28.
     "acct":  (),
-    "cw":    ("_grow_composites",),
+    # Batch 1b C3d: 🔔 Catalyst Watch's Radar / Entry Candidates rows state the buy call 🏠 Research
+    # states, relayed from 🏠 Home's caches through the one `_relay_buy_views` read: the bundles
+    # (`_grow_composites`), the risk cache the add gate reads, the budget, the book memo and the
+    # group read: the "sc" six minus `_reduce_calls`, which reaches only a held name's add (see the
+    # note above: both tabs are not-held names).
+    "cw":    ("_grow_composites", "_port_risk_cache", "_new_position_budget_cache",
+              "_home_synth_cache", "_group_cap_cache"),
     # Batch 1b C3c: 🔍 Market Scanner's "Today's call" on every row is the buy call 🏠 Research
     # states, relayed from 🏠 Home's caches: the bundles (`_grow_composites`), the Act Today
     # sells (`_reduce_calls`), the budget, the book memo and the group read, plus the risk

@@ -130,7 +130,7 @@ def test_the_scanner_page_relays_once_before_the_first_card_columns():
     assert len(relays) == 1
     assert _kw(relays[0])["surface"] == "'scanner'"
     assert len(_calls(_page_block(), "_relay_buy_views")) == 1
-    assert len(_calls(_TREE, "_relay_buy_views")) == 1      # the one call in app.py
+    assert len(_calls(_TREE, "_relay_buy_views")) == 2      # the Scanner's and, since 1b C3d, Catalyst Watch's
     cols = [c for c in ast.walk(block) if isinstance(c, ast.Call)
             and ast.unparse(c.func) == "st.columns"]
     assert cols and relays[0].lineno < min(c.lineno for c in cols)
