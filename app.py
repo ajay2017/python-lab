@@ -30765,7 +30765,6 @@ elif page == "🔍 Market Scanner":
                 _ev_esrc = _ev_cb if isinstance(_ev_cb, dict) else _bndl
                 _ev_comp_data  = _ev_cb if isinstance(_ev_cb, dict) else {}
                 _ev_comp_score = float(_ev_comp_data.get("total") or 0) if _ev_comp_data else None
-                _ev_comp_label = str((_ev_comp_data.get("rec") or {}).get("label", "")) if _ev_comp_data else ""
                 _ev_tech_score = float(_ev_comp_data.get("t_score") or 0) if _ev_comp_data else None
                 _ev_bq_score   = float(_ev_comp_data.get("bq_score", _ev_comp_data.get("f_score") or 0) or 0) if _ev_comp_data else None
                 _ev_val_score  = float(_ev_comp_data.get("val_score") or 0) if _ev_comp_data else None
@@ -30848,7 +30847,6 @@ elif page == "🔍 Market Scanner":
                     "earn_note":  earnings_date.bundle_note(_ev_esrc, _today_et()),
                     "call_cell":  _ev_call["row"]["cell"],
                     "call_why":   _ev_call["row"]["why"],
-                    "call_decided": buy_call_relay.call_decided(_ev_call["row"]),
                     "earn_line":  buy_call_relay.earnings_line(
                         _ev_esrc, _today_et(), decision=_ev_call["decision"],
                         held=_ev_call["held"]),
@@ -30861,7 +30859,7 @@ elif page == "🔍 Market Scanner":
                     "mom_1m": _ev_m1m, "mom_1m_pts": _ev_m1m_pts,
                     "mom_3m": _ev_m3m, "mom_3m_pts": _ev_m3m_pts,
                     # Composite score (None if not yet pre-fetched)
-                    "comp_score": _ev_comp_score, "comp_label": _ev_comp_label,
+                    "comp_score": _ev_comp_score,
                     "tech_score": _ev_tech_score, "bq_score": _ev_bq_score,
                     "val_score": _ev_val_score, "sent_score": _ev_sent_score,
                     "bq_ok": _ev_bq_ok,        "val_ok": _ev_val_ok,
@@ -30964,15 +30962,16 @@ elif page == "🔍 Market Scanner":
 
                     # ── Score breakdown panel ──────────────────────────────
                     _comp_sc  = _evr.get("comp_score")
-                    _comp_lbl = _evr.get("comp_label", "")
                     _t_sc     = _evr.get("tech_score")
                     _bq_sc    = _evr.get("bq_score")
                     _val_sc   = _evr.get("val_score")
                     _s_sc     = _evr.get("sent_score")
 
-                    # Build composite line if available
+                    # Build composite line if available. The number is a fact, in one neutral
+                    # colour with no verdict word: the row's call above is the decision, and a
+                    # "Buy" label or a green score beside "Not a buy today" is a second voice
+                    # (ScannerDrilldownVerdictLabel).
                     if _comp_sc is not None:
-                        _comp_clr = "#22c55e" if _comp_sc >= 68 else "#f59e0b" if _comp_sc >= 60 else "#ef4444"
                         _comp_breakdown = ""
                         if _t_sc is not None and _bq_sc is not None and _s_sc is not None:
                             _bq_txt  = f"{_bq_sc:.0f}" if _evr.get("bq_ok", True) else "not measured"
@@ -30991,9 +30990,8 @@ elif page == "🔍 Market Scanner":
                         _comp_line = (
                             f"<div style='margin-top:4px'>"
                             f"<span style='color:#9ca3af;font-size:0.82em'>Composite: </span>"
-                            f"<span style='color:{_comp_clr};font-weight:700;font-size:0.9em'>"
-                            f"{_comp_sc:.1f}/100"
-                            f"{(' — ' + _comp_lbl) if _evr['call_decided'] else ''}</span>"
+                            f"<span style='color:#e5e7eb;font-weight:700;font-size:0.9em'>"
+                            f"{_comp_sc:.1f}/100</span>"
                             f"{_comp_breakdown}</div>"
                         )
                     else:

@@ -665,12 +665,13 @@ def test_the_drill_down_states_the_calls_reason_right_under_the_header_row():
     assert 'markdown(_evr["call_why"]' not in ast.unparse(loop)      # a caption, not markdown
 
 
-def test_the_evidence_row_carries_the_calls_why_and_whether_it_was_decided():
+def test_the_evidence_row_carries_the_calls_why_and_no_decided_flag():
     src = _page_src()
     assert '"call_why":   _ev_call["row"]["why"]' in src
-    # C3c-4 (ScannerNoDecisionSecondVoice): decided means the row STATES a call, not that a
-    # decision dict exists (a holdings-unknown / unpriced / crashed decision renders "No decision")
-    assert '"call_decided": buy_call_relay.call_decided(_ev_call["row"])' in src
+    # ScannerDrilldownVerdictLabel (2026-12-26): the drill-down's composite line no longer reads
+    # whether the call was decided (no label beside any call), so the row carries no flag; a
+    # decision dict existing never stands in for "decided" (C3c-4, ScannerNoDecisionSecondVoice)
+    assert '"call_decided":' not in src
     assert '_ev_call["decision"] is not None' not in src
 
 
@@ -682,11 +683,14 @@ def test_the_top5_trend_cap_note_shows_only_beside_a_stated_call():
     assert '["decision"] is not None' not in src
 
 
-def test_the_composite_line_names_no_verdict_label_beside_a_call_that_was_not_decided():
+def test_the_composite_line_names_no_verdict_label_beside_any_call():
+    # ScannerDrilldownVerdictLabel (2026-12-26): the drill-down's composite is a number in one
+    # neutral colour; no engine verdict word and no score-band colour beside the row's call.
     src = _page_src()
-    assert "{_comp_sc:.1f}/100" in src
-    assert "{(' — ' + _comp_lbl) if _evr['call_decided'] else ''}" in src
-    assert "/100 — {_comp_lbl}" not in src
+    assert "f\"{_comp_sc:.1f}/100</span>\"" in src
+    assert "_comp_lbl" not in src
+    assert '"comp_label"' not in src
+    assert "_comp_clr" not in src
 
 
 def test_the_evidence_table_names_the_analyst_column_consensus():
