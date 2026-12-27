@@ -21,6 +21,10 @@ streamlit, no session state. Never raises.
 ``build_evidence`` (A8 C1-b2a) adds the evidence sections under the decision: ``position``,
 ``score_parts``, ``levels``, ``exit_plan``, ``news``, ``fundamentals``, ``analysts`` (same state / why
 contract, same rules: relay only, no verdict, no rating word, no bull / base / bear card).
+A8 C1-b2b adds the time-bound sections: ``as_of`` (the clock, the session phase, the last completed
+session), ``move`` (ticker / sector fund / index moves over three windows ending on that session's
+close, a missing close read "not read", never shifted), ``stretch`` (the entry stretch row plus raw
+price facts at that close) and ``history`` (your journal's round trips in the name).
 
 Not wired to any page yet (C2 wires the popup).
 """
@@ -28,22 +32,23 @@ from __future__ import annotations
 
 import inspect
 import logging
-from datetime import date, datetime
+import re
+from datetime import date, datetime, timedelta
 
 from stock_analyzer import (
     analysis_fit_hold, buy_call_relay, buy_check_state, buy_decision, earnings_date,
     entry_eligibility, entry_rr_hold, entry_stretch, etf_scoring, fundamentals, group_cap,
-    group_cap_surfaces, held_stop_view, journal_read, macro_read, pillar_availability, portfolio,
-    price_dispute_hold, scan_freshness, session_labels, session_phase, stop_breach_text, targets,
-    technicals, tone_freshness, trend_hold, trim_sizing, valuation, valuation_target,
-    verdict_distance,
+    group_cap_surfaces, held_stop, held_stop_view, index_move, journal_read, macro_read,
+    market_trend, pillar_availability, portfolio, price_dispute_hold, scan_freshness,
+    session_labels, session_phase, stop_breach_text, targets, technicals, ticker_history,
+    tone_freshness, trend_hold, trim_sizing, valuation, valuation_target, verdict_distance,
 )
 from stock_analyzer import constants as _const
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import (
     CORR_HIGH_PAIRS_THRESHOLD, FUNDAMENTALS_GATE_MIN_METRICS, GROUP_CEILING, RR_ENTRY_MIN, VALUATION_COVERAGE_FRESH_DAYS,
 )
-from stock_analyzer.data import title_key
+from stock_analyzer.data import previous_trading_day, title_key
 from stock_analyzer.market_time import ET
 from stock_analyzer.util import finite_or_none, sentiment_value_or_none
 
@@ -52,7 +57,7 @@ _log = logging.getLogger(__name__)
 SECTIONS = ("header", "decision", "checks", "change", "risk", "book", "next_step")
 # The evidence sections (`build_evidence`); the key set is disjoint from SECTIONS.
 EVIDENCE_SECTIONS = ("position", "score_parts", "levels", "exit_plan", "news", "fundamentals",
-                     "analysts")
+                     "analysts", "as_of", "move", "stretch", "history")
 SECTION_STATES = ("ok", "unavailable", "not_applicable")
 ROW_STATES = ("pass", "hold", "unread", "not_reached", "not_run", "not_wired", "lane")
 
@@ -1097,6 +1102,7 @@ def _position(c) -> dict:
         _prow("pnl", "Profit / loss", _signed_money(pnl) if pnl is not None else None, True),
         _prow("pnl_pct", "Return on cost", f"{pct:+.1f}%" if pct is not None else None),
         _prow("stop", "Stop", stop_text),
+        _open_since_row(c),
     ]
     return {"state": "ok", "why": None, "title": "Your position", "shares": shares, "rows": rows,
             "source": f"🏠 Home's figures, {_built(_stamp(c['home_built_at'], c['today']))}"}
@@ -1680,24 +1686,477 @@ def _analysts(c) -> dict:
             "used_in_scoring": used, "saved_state": saved_state, "saved": saved_lines}
 
 
+# ═════════════════════════════ the time-bound sections (C1-b2b) ═════════════════════════════
+# Every table here ends on `as_of`, the last COMPLETED NYSE session before the clock reading
+# (`market_trend.as_of_session`), and uses completed bars only (`held_stop.completed_bars`: a partial
+# bar, or a pre-market row dated the day itself, can't enter). A close that isn't there reads "not
+# read" and is never replaced by a nearby day: the report shifts no base.
+_CLOCK_UNREAD = "the clock couldn't be read"
+_INDEX_LABELS = {"^GSPC": "S&P 500", "SPY": "SPY (S&P 500 fund)"}
+_SMA_COLUMN = re.compile(r"^SMA_(\d+)$")
+_JOURNAL_UNREAD = "your trade journal couldn't be read"
+_MOVE_KEYS = ("as_of", "short", "long")
+
+
+def _et_clock(v) -> "datetime | None":
+    """`v` as an ET datetime when it is an aware datetime, else None (a naive clock is not read)."""
+    if not isinstance(v, datetime) or v.tzinfo is None or v.tzinfo.utcoffset(v) is None:
+        return None
+    return v.astimezone(ET)
+
+
+def _clock(c) -> tuple:
+    """``(now in ET, as_of session)``, or ``(None, None)`` when the clock isn't an aware datetime."""
+    t = _et_clock(c["now_et"])
+    if t is None:
+        return None, None
+    return t, market_trend.as_of_session(t)
+
+
+def _bars(frame, as_of) -> "object | None":
+    """The completed bars through `as_of` as a new frame indexed by ET session date, or None when
+    `frame` can't be read as price bars."""
+    if frame is None:
+        return None
+    try:
+        cb = held_stop.completed_bars(frame, as_of + timedelta(days=1))
+        return cb if "Close" in cb.columns else None
+    except Exception:
+        return None
+
+
+def _col_map(cb, col, positive=False) -> dict:
+    """``{session date: finite value}`` of one column of completed bars (positive only when asked)."""
+    if col not in cb.columns:
+        return {}
+    out = {}
+    for ts, v in cb[col].items():
+        x = finite_or_none(v)
+        if x is not None and (x > 0 or not positive):
+            out[ts.date()] = x
+    return out
+
+
+def _no_close(d) -> str:
+    return f"not read: no close for {session_labels.day_label(d)}"
+
+
+# ── as of ──
+def _as_of(c) -> dict:
+    b = c["bundle"]
+    t, as_of = _clock(c)
+    if as_of is None:
+        return _unavailable(_CLOCK_UNREAD)
+    ph = session_phase.phase(t)
+    name, now_day = ph.get("phase"), session_labels.day_label(t.date())
+    close, nxt = ph.get("close_et"), ph.get("next_session")
+    if name == session_phase.PRE_OPEN:
+        phase_text = f"before the {now_day} open"
+    elif name == session_phase.OPEN:
+        phase_text = (f"open; closes {session_labels.clock_text(close)} ET"
+                      if isinstance(close, datetime) else "open")
+    elif name == session_phase.AFTER_CLOSE:
+        phase_text = f"after the {now_day} close"
+    elif name == session_phase.CLOSED_DAY:
+        phase_text = (f"market closed; next session {session_labels.day_label(nxt)}"
+                      if isinstance(nxt, date) else "market closed")
+    else:
+        phase_text = "market hours couldn't be read"
+    bar_day = _iso_day(_last_bar_date(b.get("df")))
+    if bar_day is None:
+        price = "Price: the date of the last price couldn't be read"
+    else:
+        price = f"Price: the last price of the {session_labels.day_label(bar_day)} session"
+        if name == session_phase.OPEN and bar_day == t.date():
+            price += " (session open)"
+    stale = None
+    if b.get("stale_as_of") is not None:
+        d = _iso_day(b.get("stale_as_of"))
+        copy_of = session_labels.day_label(d) if d is not None else _txt(b.get("stale_as_of"))
+        stale = (f"Price and history from the saved copy of {copy_of}." if copy_of
+                 else "Price and history from a saved copy.")
+    return {"state": "ok", "why": None, "title": "As of", "as_of": as_of.isoformat(),
+            "built": f"Report built {session_labels.clock_text(t)} ET on {now_day}",
+            "phase_state": name, "phase": phase_text, "price": price, "stale": stale,
+            "tables": f"Tables use completed sessions through {session_labels.day_label(as_of)}.",
+            "home": f"🏠 Home's figures: {_built(_stamp(c['home_built_at'], c['today']))}."}
+
+
+# ── sector fund ──
+def sector_fund_for(sctx) -> dict:
+    """The sector fund a name's sector maps to, from the decision's sector read (``decision["sctx"]``):
+    ``{"state": "fund" | "unclassified" | "unmapped" | "unread", "fund", "sector"}``. "unread" = the
+    sector read failed or isn't there; "unclassified" = the sector is the unclassified bucket;
+    "unmapped" = no fund is mapped for the sector (the "Other" bucket's stand-in, SPY, is never a
+    sector fund). Pure; never raises."""
+    s = _dict(sctx)
+    sector = _txt(s.get("sector"))
+    if not s or s.get("error") is True or sector is None or not isinstance(s.get("classified"), bool):
+        return {"state": "unread", "fund": None, "sector": None}
+    if not s["classified"] or sector == _const.UNCLASSIFIED_SECTOR:
+        return {"state": "unclassified", "fund": None, "sector": sector}
+    fund = _txt(portfolio.SECTOR_ETF.get(sector))
+    if fund is None or fund.upper() == "SPY":
+        return {"state": "unmapped", "fund": None, "sector": sector}
+    return {"state": "fund", "fund": fund, "sector": sector}
+
+
+# ── move ──
+def _windows() -> "list | None":
+    """The three session counts the move table reads: one session, the dock's one-week window and
+    its four-week window; None when one of them isn't a positive whole number."""
+    ws = [1, market_trend._ONE_WEEK_SESSIONS, _const.TREND_RETURN_SESSIONS]
+    if any(not isinstance(n, int) or isinstance(n, bool) or n <= 0 for n in ws):
+        return None
+    return ws
+
+
+def _move_columns(as_of, ws) -> list:
+    cols = []
+    for key, n in zip(_MOVE_KEYS, ws):
+        anchor = as_of
+        for _ in range(n):
+            anchor = previous_trading_day(anchor)
+        label = (f"{session_labels.day_label(as_of)} close" if not cols else
+                 f"{_plural(n, 'session')} (from the {session_labels.day_label(anchor)} close)")
+        cols.append({"key": key, "label": label, "sessions": n, "anchor": anchor.isoformat(),
+                     "_anchor": anchor})
+    return cols
+
+
+def _cells(closes, as_of, cols) -> list:
+    """One cell per column: the move from the anchor's close to `as_of`'s close, or why it isn't read."""
+    base, out = closes.get(as_of), []
+    for col in cols:
+        anchor = col["_anchor"]
+        if base is None:
+            out.append({"pct": None, "text": _no_close(as_of)})
+        elif anchor not in closes:
+            out.append({"pct": None, "text": _no_close(anchor)})
+        else:
+            pct = (base / closes[anchor] - 1) * 100
+            shown = round(pct, 1)
+            out.append({"pct": pct, "text": f"{(shown if shown != 0 else 0.0):+.1f}%"})
+    return out
+
+
+def _mrow(key, label, state, *, why=None, cells=None) -> dict:
+    return {"key": key, "label": label, "state": state, "why": why,
+            "cells": cells if cells is not None else []}
+
+
+def _frame_row(key, label, frame, name, as_of, cols) -> dict:
+    if frame is None:
+        return _mrow(key, label, "unread", why=f"the {name} price history couldn't be fetched")
+    cb = _bars(frame, as_of)
+    if cb is None:
+        return _mrow(key, label, "unread", why=f"the {name} price history couldn't be read")
+    return _mrow(key, label, "ok", cells=_cells(_col_map(cb, "Close", True), as_of, cols))
+
+
+def _move(c) -> dict:
+    t, as_of = _clock(c)
+    if as_of is None:
+        return _unavailable(_CLOCK_UNREAD)
+    ws = _windows()
+    if ws is None:
+        return _unavailable("the move windows couldn't be read")
+    T, b = c["T"], c["bundle"]
+    cols = _move_columns(as_of, ws)
+    day = session_labels.day_label(as_of)
+    volume = None
+    if not index_move.nyse_calendar_applies(c["t"]):
+        trow = _mrow("ticker", T, "unread", why=f"{T} trades on its own calendar")
+    else:
+        cb = _bars(b.get("df"), as_of)
+        if cb is None:
+            trow = _mrow("ticker", T, "unread", why=f"{T}'s price history couldn't be read")
+        else:
+            trow = _mrow("ticker", T, "ok", cells=_cells(_col_map(cb, "Close", True), as_of, cols))
+            v = _col_map(cb, "Volume", True).get(as_of)
+            if v is not None:
+                volume = f"{day} volume: {v:,.0f} shares"
+    if c["basis"] == "etf" or b.get("asset_type") == ASSET_TYPE_ETF:
+        srow = _mrow("sector", "Sector fund", "not_applicable", why=f"{T} is a fund: no sector fund applies")
+    else:
+        sf = sector_fund_for(_dict(c["decision"]).get("sctx"))
+        if sf["state"] == "unread":
+            srow = _mrow("sector", "Sector fund", "unread", why=f"{T}'s sector couldn't be read")
+        elif sf["state"] == "unclassified":
+            srow = _mrow("sector", "Sector fund", "unread", why=f"{T}'s sector isn't classified")
+        elif sf["state"] == "unmapped":
+            srow = _mrow("sector", "Sector fund", "unread",
+                         why=f"no sector fund is mapped for {sf['sector']}")
+        else:
+            srow = _frame_row("sector", f"{sf['sector']} fund ({sf['fund']})", c["fund_frame"],
+                              sf["fund"], as_of, cols)
+    sym = c["index_symbol"]
+    label = _INDEX_LABELS.get(sym) if isinstance(sym, str) else None
+    if label is None:
+        irow = _mrow("index", "Index", "unread", why="the index symbol isn't one the report reads")
+    else:
+        irow = _frame_row("index", label, c["index_frame"], sym if sym == "SPY" else label, as_of,
+                          cols)
+    return {"state": "ok", "why": None, "title": "Price moves", "as_of": as_of.isoformat(),
+            "columns": [{k: v for k, v in col.items() if k != "_anchor"} for col in cols],
+            "rows": [trow, srow, irow], "volume": volume,
+            "footer": (f"Every row ends on the {day} close; a missing close reads 'not read', "
+                       "never a nearby day.")}
+
+
+# ── stretch ──
+def _stretch_row(c) -> dict:
+    """The entry stretch row exactly as `build_core`'s checks section builds it."""
+    why = _no_eval_why(c)
+    if why is not None:
+        return _row("stretch", "not_run", f"not run: {why}")
+    try:
+        return _r_stretch(c, _Evidence(c))
+    except Exception:
+        _log.warning("research_report: the stretch row failed", exc_info=True)
+        return _row("stretch", "unread", "this row couldn't be built")
+
+
+def _fact(key, label, text) -> dict:
+    return {"key": key, "label": label, "text": text}
+
+
+def _stretch_facts(c, as_of) -> list:
+    T, b = c["T"], c["bundle"]
+    cb = _bars(b.get("df"), as_of)
+    if cb is None:
+        return [_fact("history", "Price history", f"{T}'s price history couldn't be read")]
+    day = session_labels.day_label(as_of)
+    closes = _col_map(cb, "Close", True)
+    close = closes.get(as_of)
+    facts = []
+    smas = sorted((int(m.group(1)), col) for col in cb.columns
+                  if isinstance(col, str) and (m := _SMA_COLUMN.match(col)))
+    if not smas:
+        facts.append(_fact("average", "Moving averages", "not in the price data"))
+    for n, col in smas:
+        key, label = f"sma_{n}", f"{n}-day average"
+        avg = _col_map(cb, col, True).get(as_of)
+        if close is None:
+            facts.append(_fact(key, label, _no_close(as_of)))
+        elif avg is None:
+            facts.append(_fact(key, label, f"the {n}-day average at the {day} close couldn't be read"))
+        else:
+            facts.append(_fact(key, label, f"{(close / avg - 1) * 100:+.1f}% vs its {n}-day average "
+                                           f"({_fmt_money(avg)}) at the {day} close"))
+    if "Technical" in pillar_availability.unmeasured_pillars(b):
+        facts.append(_fact("rsi", "RSI", "not shown: Technical is not measured ("
+                           + pillar_availability.technical_clause(b.get("t_bars")) + ")"))
+    elif close is None:
+        facts.append(_fact("rsi", "RSI", _no_close(as_of)))
+    else:
+        rsi = _col_map(cb, "RSI").get(as_of)
+        facts.append(_fact("rsi", "RSI", f"{rsi:.1f} at the {day} close" if rsi is not None
+                           else f"couldn't be read at the {day} close"))
+    prev = previous_trading_day(as_of)
+    opened, prev_close = _col_map(cb, "Open", True).get(as_of), closes.get(prev)
+    if opened is None:
+        gap = f"not read: no open for {day}"
+    elif prev_close is None:
+        gap = _no_close(prev)
+    else:
+        pct = (opened / prev_close - 1) * 100
+        pday = session_labels.day_label(prev)
+        gap = (f"{day} opened {abs(pct):.1f}% above the {pday} close" if pct > 0 else
+               f"{day} opened {abs(pct):.1f}% below the {pday} close" if pct < 0 else
+               f"{day} opened at the {pday} close")
+    facts.append(_fact("gap", "Opening gap", gap))
+    return facts
+
+
+def _stretch(c) -> dict:
+    t, as_of = _clock(c)
+    if as_of is None:
+        return _unavailable(_CLOCK_UNREAD)
+    return {"state": "ok", "why": None, "title": "Price stretch", "as_of": as_of.isoformat(),
+            "g40": _stretch_row(c), "facts": _stretch_facts(c, as_of)}
+
+
+# ── history (your journal) ──
+def _journal(c) -> tuple:
+    """``(why, history)`` once per build: the journal's round trips in this name from
+    `ticker_history.build_ticker_history`, or ``(why it can't be read, None)``. The builder is never
+    called with a journal or a date that isn't there."""
+    if "journal" in c:
+        return c["journal"]
+    frame, today = c.get("trades_df"), c["today"]
+    out = (_JOURNAL_UNREAD, None)
+    if frame is None or "ticker" not in getattr(frame, "columns", ()):
+        pass
+    elif today is None:
+        out = ("the date couldn't be read", None)
+    elif not c["t"]:
+        out = ("the ticker couldn't be read", None)
+    else:
+        try:
+            day = today.date() if isinstance(today, datetime) else today
+            h = ticker_history.build_ticker_history(
+                frame, c["t"], finite_or_none(c["bundle"].get("current_price")), None, day)
+            out = (_JOURNAL_UNREAD, None) if not isinstance(h, dict) else (None, h)
+        except Exception:
+            _log.warning("research_report: the journal history failed", exc_info=True)
+    c["journal"] = out
+    return out
+
+
+def _open_since_row(c) -> dict:
+    t = c["T"]
+    why, h = _journal(c)
+    unread = "first-bought date couldn't be read"
+    text, state = unread, "unread"
+    if h is not None:
+        ep = next((e for e in _list(h.get("episodes")) if isinstance(e, dict)
+                   and e.get("status") == "open"), None)
+        if ep is None:
+            text = f"the journal has no open entry for {t}"
+        elif isinstance(ep.get("entry_date"), date):
+            n = ep.get("hold_days")
+            text = f"open since {_long_day(ep['entry_date'])}"
+            if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+                text += f" ({_plural(n, 'calendar day')})"
+            state = "ok"
+    return {"key": "open_since", "label": "Journal", "state": state, "text": text, "money": False}
+
+
+def _shares_word(x) -> "str | None":
+    v = finite_or_none(x)
+    if v is None or v <= 0:
+        return None
+    s = trim_sizing.fmt_shares(v)
+    return f"{s} {'share' if s == '1' else 'shares'}"
+
+
+def _at_on(price, d) -> str:
+    s = f" at {_fmt_money(price)}" if price is not None else ""
+    return s + (f" on {_long_day(d)}" if isinstance(d, date) else "")
+
+
+def _episode_line(ep) -> tuple:
+    """``(text, money)`` for one round trip or the open position."""
+    ed = ep.get("entry_date")
+    if ep.get("status") == "open":
+        return (f"Open since {_long_day(ed)}." if isinstance(ed, date)
+                else "Open; the first buy's date couldn't be read."), False
+    shares = _shares_word(ep.get("shares_total"))
+    text = (f"Bought{' ' + shares if shares else ''}{_at_on(finite_or_none(ep.get('entry_avg')), ed)}"
+            f"; sold{_at_on(finite_or_none(ep.get('exit_avg')), ep.get('exit_date'))}")
+    pct, pnl, days = (finite_or_none(ep.get("realized_pct")), finite_or_none(ep.get("realized_pnl")),
+                      ep.get("hold_days"))
+    parts = [f"{pct:+.1f}%"] if pct is not None else []
+    if pnl is not None:
+        parts.append(_signed_money(pnl))
+    if isinstance(days, int) and not isinstance(days, bool) and days >= 0:
+        parts.append(_plural(days, "calendar day"))
+    if parts:
+        text += f" ({', '.join(parts)})"
+    if ep.get("realized_estimated") is True:
+        text += " (estimated)"
+    return text, True
+
+
+_GAP_KINDS = ("orphan_sell", "bad_row")
+
+
+def _warning_text(w) -> "str | None":
+    """One journal note in the report's own words (the history builder's notes name the day basis in
+    a way this report doesn't use)."""
+    kind, d = w.get("kind"), _iso_day(w.get("date"))
+    on = f"on {_long_day(d)}" if d is not None else "on a date that couldn't be read"
+    if kind == "bad_row":
+        return f"A journal row {on} has an invalid share count or price and was skipped."
+    if kind == "orphan_sell":
+        return f"A sale {on} has no earlier buy in your journal and was skipped."
+    if kind == "oversell":
+        return (f"A sale {on} is for more shares than your journal shows held; this round trip's "
+                "percentages may be understated.")
+    if kind == "split_in_window":
+        return (f"A stock split {on}: this round trip's share counts and per-share prices are shown "
+                "split-adjusted, so they won't match your original confirmations. Dollar P&L is "
+                "unaffected.")
+    return f"A journal note {on} couldn't be shown."
+
+
+def _history(c) -> dict:
+    T = c["T"]
+    why, h = _journal(c)
+    if h is None:
+        return _unavailable(why)
+    eps = [e for e in _list(h.get("episodes")) if isinstance(e, dict)]
+    warns = [w for w in _list(h.get("warnings")) if isinstance(w, dict)]
+    out = {"state": "ok", "why": None, "title": f"Your history in {T}", "rows": [], "episodes": [],
+           "warnings": [_warning_text(w) for w in warns], "gap": None, "last_exit": None,
+           "empty": None}
+    if not eps:
+        out["empty"] = f"No trades of {T} in your journal."
+        return out
+    totals = _dict(h.get("totals"))
+    closed = [e for e in eps if e.get("status") == "closed"]
+    n_open = len([e for e in eps if e.get("status") == "open"])
+    trips = f"{_plural(len(closed), 'round trip')} in {T}"
+    if n_open:
+        trips += ", plus an open position in your journal"
+    out["rows"].append(_prow("round_trips", "Round trips", trips + "."))
+    first = totals.get("first_entry_date")
+    if isinstance(first, date):
+        out["rows"].append(_prow("first_bought", "First bought", _long_day(first)))
+    net = finite_or_none(totals.get("net_realized"))
+    if closed and net is not None:
+        out["rows"].append(_prow("net_realized", "Net realized", _signed_money(net), True))
+        k = len([w for w in warns if w.get("kind") in _GAP_KINDS])
+        if k:
+            out["gap"] = (f"Net realized leaves out {_plural(k, 'journal row')} that couldn't be "
+                          "used.")
+    for ep in eps:
+        text, money = _episode_line(ep)
+        j = _dict(ep.get("journal"))
+        lines = []
+        if _txt(j.get("user_thesis")):
+            lines.append(f"What you wrote at the buy: {_txt(j.get('user_thesis'))}")
+        if ep.get("status") == "closed" and _txt(j.get("lesson")):
+            lines.append(f"At the sale: {_txt(j.get('lesson'))}")
+        out["episodes"].append({"status": ep.get("status"), "text": text, "money": money,
+                                "journal": lines})
+    last = closed[0] if closed else None
+    xa, xd = (finite_or_none(last.get("exit_avg")), last.get("exit_date")) if last else (None, None)
+    if xa is not None and isinstance(xd, date) and not (c["by_ok"] and c["by"] in _EXIT_HELD_SELL):
+        price = finite_or_none(c["bundle"].get("current_price"))
+        out["last_exit"] = {"text": (f"Your last exit: {_fmt_money(xa)} on {_long_day(xd)}"
+                                     + (f"; the price above is {_fmt_money(price)}" if price is not None
+                                        else "") + "."), "money": True}
+    return out
+
+
 # ── the builder ──
 def build_evidence(rl, *, ticker, bundle, now_et, today, home_row=None, home_built_at=None,
-                   saved_research=None) -> dict:
+                   saved_research=None, trades_df=None, fund_frame=None, index_frame=None,
+                   index_symbol="^GSPC") -> dict:
     """The report's evidence sections: ``{"ticker", "position", "score_parts", "levels",
-    "exit_plan", "news", "fundamentals", "analysts"}``, each ``{"state", "why", ...}`` (the key set
+    "exit_plan", "news", "fundamentals", "analysts", "as_of", "move", "stretch", "history"}``, each ``{"state", "why", ...}`` (the key set
     is disjoint from ``SECTIONS`` apart from "ticker", so a caller merges it with ``build_core``).
     Relays ``rl``'s decision and decides nothing: the entry zone shows only for a not-held Buy with a
     size on offer, the exit plan only for a not-held Buy or a held name whose call isn't a sale,
     and a no-decision call gives "no decision". Never raises: a section that fails is
     "unavailable" (logged) and leaves the others alone. ``saved_research`` is the saved-research
     frame (``db.load_analyst_coverage_or_none``'s result): None = couldn't read, empty = none saved.
-    Nothing is fetched and no clock is read here."""
+    ``trades_df`` is the strict journal read (None = couldn't read; a failed read is never an empty
+    frame); ``fund_frame`` / ``index_frame`` are single-symbol OHLC frames (the sector fund
+    ``sector_fund_for`` names; ``index_symbol``'s own, "^GSPC" or "SPY"), None = couldn't be
+    fetched. The time-bound sections read ``now_et`` / ``today`` as passed: a naive or missing
+    clock makes ``as_of`` / ``move`` / ``stretch`` unavailable, and a missing ``today`` makes
+    ``history`` unavailable. Nothing is fetched and no clock is read here."""
     t = ticker.strip().upper() if isinstance(ticker, str) else ""
     try:
         c = _context(rl, ticker, bundle, now_et, today, None, None, None, None, NOT_COMPUTED,
                      home_row, home_built_at, None)
         c["rl_inputs"] = _dict(_dict(rl).get("inputs"))
         c["saved_research"] = saved_research
+        c.update(trades_df=trades_df, fund_frame=fund_frame, index_frame=index_frame,
+                 index_symbol=index_symbol)
         if not c["by_ok"]:
             _log.warning("research_report: unknown or missing view `by` %r for %s", c["by"], t)
     except Exception:
@@ -1712,4 +2171,8 @@ def build_evidence(rl, *, ticker, bundle, now_et, today, home_row=None, home_bui
         "news": _guard("news", _news, c),
         "fundamentals": _guard("fundamentals", _fundamentals, c),
         "analysts": _guard("analysts", _analysts, c),
+        "as_of": _guard("as_of", _as_of, c),
+        "move": _guard("move", _move, c),
+        "stretch": _guard("stretch", _stretch, c),
+        "history": _guard("history", _history, c),
     }

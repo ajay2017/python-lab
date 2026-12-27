@@ -41,7 +41,7 @@ from tests.test_research_report import (
 
 pytestmark = pytest.mark.fast
 
-EV = ("position", "score_parts", "levels", "exit_plan", "news", "fundamentals", "analysts")
+EV = tuple(rr.EVIDENCE_SECTIONS)        # the 7 b2a sections plus the 4 time-bound ones (b2b)
 BAD_WORDS = BANNED + ("lost", "missed", "short of")
 RATING_WORDS = ("strong buy", "buy", "hold", "sell", "underperform", "outperform", "consensus")
 ALLOWED_TODAY = ("No entry zone: the decision above isn't Buy today.",)
@@ -168,9 +168,9 @@ def _every_evidence(monkeypatch):
 
 
 # ═══════════════ the builder contract ═══════════════════════════════════════════════════
-def test_the_key_set_is_the_seven_sections_and_disjoint_from_the_core():
+def test_the_key_set_is_every_evidence_section_and_disjoint_from_the_core():
     out = _ev(_buy_rl())
-    assert set(out) == {"ticker", *EV} and tuple(rr.EVIDENCE_SECTIONS) == EV
+    assert set(out) == {"ticker", *EV} and len(EV) == 11
     assert set(rr.EVIDENCE_SECTIONS).isdisjoint(rr.SECTIONS)
     assert set(out) - {"ticker"} == set(EV)
 
@@ -272,6 +272,14 @@ def _allowed_today(s):
     return s in ALLOWED_TODAY or s.startswith("Act Today on 🏠 Home") or " Act Today's stop rule" in s
 
 
+def _today_checked_strings(out):
+    """Every string except the `stretch.g40` subtree: that row is build_core's decision row relayed
+    unchanged ("Grow Today" is a page name; the entry check's "today's price" is the live price)."""
+    return list(_walk_strings({k: ({kk: vv for kk, vv in v.items() if kk != "g40"}
+                                   if k == "stretch" and isinstance(v, dict) else v)
+                               for k, v in out.items() if k != "ticker"}))
+
+
 def test_phrase_test_over_every_evidence_string(monkeypatch):
     n = 0
     for out in _every_evidence(monkeypatch):
@@ -280,11 +288,12 @@ def test_phrase_test_over_every_evidence_string(monkeypatch):
             low = s.lower()
             assert not [p for p in BAD_WORDS if p in low], s
             assert "<" not in s and "**" not in s, s
-            assert "today" not in low or _allowed_today(s), s
             # "Reduce/Exit call" is the view's own name for the call; no other "exit call"
             assert "exit call" not in low.replace("reduce/exit call", "") and \
                 "it only moves up" not in low, s
             assert "6 months" not in low and "14-day" not in low, s
+        for s in _today_checked_strings(out):
+            assert "today" not in s.lower() or _allowed_today(s), s
     assert n > 800
 
 
