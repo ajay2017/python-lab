@@ -192,9 +192,11 @@ def test_the_base_set_includes_a_priceless_grow_pick():
     g = _grow([_gpick("P"), nopx], [_gcard("W")])
     names = L.link_names(g, {}, set())
     assert names["base"] == ["P", "NOPX"]
-    # attach_room_links' own rule would have dropped it: that is the gap this closes
+    # C3b-8b: attach_room_links' own rule no longer drops it either (it measures the priceless pick,
+    # an unmeasured pair reading linked), so Grow's own links and this module agree on the base set
     read = {"held_weights": {}}
-    assert group_cap_surfaces.attach_room_links(g, read, {}, MON) is g
+    out = group_cap_surfaces.attach_room_links(g, read, {}, MON)
+    assert out is not g and out["room_links"]["neighbours"] == {"NOPX": ["P"], "P": ["NOPX"]}
     assert ("NOPX", "W") in names["pairs"]
 
 
@@ -469,3 +471,90 @@ def test_a_failed_decision_cuts_the_pick_end_to_end(monkeypatch):
     out = _post(L.extend_brief(b, names, {}), allocs=allocs, port_df=_book_df())
     assert _per(out)["P"]["shares"] == 2 and _per(out)["P"]["cut_by"] == "group"
     assert _per(out)["P"]["shares"] < plain["P"]["shares"]
+
+
+# ═════════════════ C3b-8b: the cron leg's pure half (`also`, `held_from_frame`, the log line) ═════════════════
+def test_t1_also_joins_not_held_not_base_blanks_dropped_and_deduped_against_the_allocations():
+    g = _grow([_gpick("P")], [])
+    allocs = {"A1": {"shares": 1, "dollars": 100.0}, "W2": {"shares": 1, "dollars": 100.0}}
+    names = L.link_names(g, allocs, {"X"}, also=["w1", "X", "P", "", None, "W2", "  ", "W1"])
+    assert names["base"] == ["P"]
+    assert names["extra"] == ["A1", "W2", "W1"]                    # allocations first, then `also`
+    # pairs = base x extra + extra x extra (every pair over base + extra with an extra name)
+    assert set(names["pairs"]) == {("A1", "P"), ("A1", "W1"), ("A1", "W2"), ("P", "W1"), ("P", "W2"),
+                                   ("W1", "W2")}
+    assert len(names["pairs"]) == 6
+    assert "failed" not in names
+
+
+def test_t2_home_identity_also_none_empty_or_absent_is_the_call_the_home_makes():
+    cases = [
+        (_grow([_gpick("P")], [_gcard("W")]), {}, {"X"}),
+        (_grow([_gpick("P")], [_gcard("W")], state="not_yet"), {"W": {"shares": 3, "dollars": 300.0}}, set()),
+        (_grow([_gpick("P"), _gpick("P2")], []), {"E": {"shares": 1, "dollars": 9.0}}, None),
+        (_grow([_gpick("P")], []), {}, {"X"}),                                  # nothing to add -> None
+        (_grow([_gpick("P")], [_gcard("W")], entry_hold={"check": "trend"}), {}, set()),  # held day
+        (_grow([_gpick("P")], [_gcard("W")], tone="bear"), {}, set()),
+    ]
+    for g, allocs, held in cases:
+        base = L.link_names(g, allocs, held)
+        for also in (None, [], (), set(), "junk", {"W": 1}, [None, "", "  "]):
+            assert L.link_names(g, allocs, held, also=also) == base, (also, base)
+    for also in (None, [], "junk"):
+        assert L._worst_names(cases[0][0], {"E": {}}, also=also) == L._worst_names(cases[0][0], {"E": {}})
+
+
+def test_t3_a_non_empty_also_lifts_the_held_day_short_circuit_and_nothing_else_does():
+    for kw in ({"entry_hold": {"check": "trend"}}, {"tone": "bear"}):
+        g = _grow([_gpick("P")], [], **kw)
+        assert L.link_names(g, {}, set()) is None
+        assert L.link_names(g, {}, set(), also=[]) is None
+        names = L.link_names(g, {}, set(), also=["W"])
+        assert names["extra"] == ["W"] and ("P", "W") in names["pairs"]
+        # also names that are held / base / blank do not lift anything
+        assert L.link_names(g, {}, {"W"}, also=["W", "", "P"]) is None
+    assert L.link_names("junk", {}, set(), also=["W"]) is None and L.link_names(None, {}, set(), also=["W"]) is None
+
+
+def test_t4_the_worst_case_names_include_also():
+    g = _grow([_gpick("P")], [])
+    names = L._worst_names(g, {"E": {"shares": 1, "dollars": 1.0}}, also=["w1", "e", ""])
+    assert names["failed"] is True and names["extra"] == ["E", "W1"]
+    assert names["pairs"] == [("E", "P"), ("E", "W1"), ("P", "W1")]
+    assert L._worst_names(_grow([_gpick("P")], []), {}, also=["W"])["pairs"] == [("P", "W")]
+
+
+def test_t5_held_from_frame_reads_only_an_ok_frame():
+    frame = cap_room.frame_of(_book_df())
+    assert L.held_from_frame(frame) == {"X", "Y"}
+    assert L.held_from_frame(cap_room.frame_of(pd.DataFrame())) is None           # state unknown
+    for junk in (None, "junk", 3, {}, {"state": "ok"}, {"state": "ok", "mv": [1]},
+                 {"state": "unknown", "mv": {"X": 1.0}}, cap_room.NOT_WIRED):
+        assert L.held_from_frame(junk) is None
+    assert L.held_from_frame({"state": "ok", "mv": {" x ": 1.0, "": 2.0, None: 3.0}}) == {"X"}
+
+
+def test_t6_an_empty_grow_still_links_two_also_names_to_each_other():
+    names = L.link_names({}, None, None, also=["P", "W"])
+    assert names == {"base": [], "extra": ["P", "W"], "pairs": [("P", "W")]}
+    states = L.measure(names["pairs"], _bundles(), MON)
+    assert states == {("P", "W"): "linked"}
+    out = L.extend({}, names, states)["room_links"]
+    assert out["neighbours"] == {"P": ["W"], "W": ["P"]} and out["components"] == [["P", "W"]]
+    assert out["worst"] == []
+    assert L.link_names({}, None, None, also=["W"]) == {"base": [], "extra": ["W"], "pairs": []}
+    assert L.link_names(None, None, None, also=["P", "W"]) is None                 # the cron passes {}
+
+
+def test_the_log_line_states_the_names_the_pairs_and_the_fetches():
+    names = {"base": ["P", "Q", "R"], "extra": ["W1", "W2"],
+             "pairs": [("P", "W1"), ("P", "W2"), ("Q", "W1"), ("W1", "W2")]}
+    states = {("P", "W1"): "linked", ("P", "W2"): "clear", ("Q", "W1"): "unmeasured"}   # last is missing
+    line = L.links_log_line(names, states, 1, 0)
+    assert line == ("room links: +2 name(s) (W1, W2) over 3 Grow name(s); 4 pair(s): 1 linked, 1 clear, "
+                    "2 unmeasured; histories fetched 1, failed 0")
+    assert L.links_log_line(None, {}) == "room links: nothing to add"
+    assert L.links_log_line(names, {}, 0, 2, "RuntimeError: boom") == (
+        "room links: FAILED (RuntimeError: boom) -- every pair read linked")
+    assert L.links_log_line("junk", None).startswith("room links:")
+    assert L.links_log_line({"extra": 5, "pairs": 5, "base": 5}, 5, "x", "y").startswith("room links:")

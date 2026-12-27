@@ -10,7 +10,7 @@
 * The helper is EXECUTED here: its source is cut out of app.py and run against a stubbed session
   and spy loaders, so the bundle map (`_grow_composites` first, only the missing names loaded), the
   per-ET-day pair memo and the 5-minute negative load memo are exercised, not just grepped.
-* Both versions are 13 and equal, and the golden file carries only 13.
+* Both versions are 14 and equal, and the golden file carries only 14.
 """
 import ast
 import datetime
@@ -297,18 +297,20 @@ def test_an_unreadable_composites_value_is_treated_as_no_bundles():
 
 
 # ═════════════════ the version bump ═════════════════
-def test_both_sizing_versions_are_13_and_equal_and_the_golden_carries_only_13():
-    assert dbud.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 13
+def test_both_sizing_versions_are_14_and_equal_and_the_golden_carries_only_14():
+    # 13 -> 14 with BuyWindowSplit Part 2 C3b-8b (2026-12-26); the version 13 lines stay pinned
+    assert dbud.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 14
     src = (_ROOT / "stock_analyzer" / "daily_briefing.py").read_text(encoding="utf-8")
     assert re.search(r"^#\s+13 = BuyWindowSplit Part 2 C3b-8a \(2026-12-26\)", src, re.M)
     bsrc = (_ROOT / "stock_analyzer" / "daily_budget.py").read_text(encoding="utf-8")
     assert "# Version 13 (BuyWindowSplit Part 2 C3b-8a, 2026-12-26)" in bsrc
     text = (_ROOT / "tests" / "fixtures" / "grow_today_golden.json").read_text(encoding="utf-8")
-    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"13"}
+    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"14"}
     assert json.loads(text)
 
 
-def test_the_architecture_list_names_13_and_the_cron_rows_note():
+def test_the_architecture_list_names_14_and_keeps_the_version_13_cron_note():
     arch = (_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
-    assert "currently `13`" in arch
+    assert "currently `14`" in arch
+    assert "14 = BuyWindowSplit Part 2 C3b-8b" in arch
     assert "cron rows stamped 13 carry no cron sizing change" in arch

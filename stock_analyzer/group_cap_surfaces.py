@@ -228,8 +228,9 @@ def hold_overflow(grow, read, candidates):
 
 def attach_room_links(grow, read, candidates, today):
     """OQ3 (ClusterWeightUncapped C5b): a NEW grow carrying `room_links` = `cap_room.link_candidates`
-    over the CLEAR, priced, not-held names Grow Today sized picks from (the surviving `new_picks`
-    and `overflow_picks`), measured on the candidate bundles the group pass already loaded, so the
+    over the CLEAR, not-held names Grow Today sized picks from (the surviving `new_picks` and
+    `overflow_picks`; a priceless pick joins too, since `allocate` can size it off its own sizing,
+    C3b-8b), measured on the candidate bundles the group pass already loaded, so the
     post-trade room merges candidates that move together into one group. Added only when two or
     more names are measured; otherwise `grow` is returned as given. A name with no usable bundle
     reads as an unmeasured pair (the worst case), never as unlinked. A grow that is not a dict, or
@@ -242,8 +243,7 @@ def attach_room_links(grow, read, candidates, today):
     for key in ("new_picks", "overflow_picks"):
         for it in _lst(grow.get(key)):
             t = group_cap._norm(it.get("ticker")) if isinstance(it, dict) else None
-            if (t and t not in held_names and t not in names
-                    and group_cap._price_of(it.get("price")) is not None):
+            if t and t not in held_names and t not in names:
                 names.append(t)
     if len(names) < 2:
         return grow

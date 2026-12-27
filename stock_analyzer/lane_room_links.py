@@ -8,6 +8,11 @@ pair could break `GROUP_CEILING`. This module decides which names join, which pa
 `group_cap.pair_link`, the group read's own rule), and extends Grow Today's `room_links` with the
 measured pairs. An unmeasured pair counts as linked (the group read's own worst case).
 
+C3b-8b (the cron leg): the scan and intraday emails run the same decision (`link_names` with its
+keyword-only `also` = the emailed Watchlist entries, `measure`, `extend`) inside the budget pass, so an
+emailed size is cut for a group the same way Home's is. `held_from_frame` and `links_log_line` are its
+two cron-side helpers.
+
 Pure: no streamlit, db or clock reads (the caller passes `today` and the candidate bundles); never
 raises; never mutates an input. The consumers read only `room_links["neighbours"]` and `["worst"]`
 (`cap_room.apply_links`, `budget_view.grow_rooms`).
@@ -64,10 +69,34 @@ def _held_names(held) -> set:
     return {n for n in (_norm(t) for t in held) if n}
 
 
+def held_from_frame(frame):
+    """The normalised held tickers of the rooms' holdings frame (`cap_room.frame_of`): the keys of
+    its `mv` when `frame` is a dict in state "ok" with a dict `mv`, else None (= unread: exclude no
+    one, so a name that may be held still joins). Never raises."""
+    try:
+        if isinstance(frame, dict) and frame.get("state") == "ok" and isinstance(frame.get("mv"), dict):
+            return {n for n in (_norm(k) for k in frame["mv"]) if n}
+    except Exception:
+        return None
+    return None
+
+
+def _also_names(also) -> list:
+    """`also` as normalised, de-duplicated, non-blank tickers; None / a non-collection = none."""
+    out: list = []
+    if isinstance(also, (list, tuple, set, frozenset)):
+        for t in also:
+            n = _norm(t)
+            if n and n not in out:
+                out.append(n)
+    return out
+
+
 def _base_names(grow: dict, held: set) -> list:
     """The `attach_room_links` name rule over `new_picks` + `overflow_picks` (not held, de-duplicated,
-    normalised) WITHOUT its price filter: `allocate` can size a priceless Grow pick off its own
-    sizing (`budget_view._price_of`), so a price filter would leave that pick unlinked."""
+    normalised). Neither rule filters on price (attach_room_links dropped its filter in C3b-8b):
+    `allocate` can size a priceless Grow pick off its own sizing (`budget_view._price_of`), so a
+    price filter would leave that pick unlinked."""
     names: list = []
     for key in ("new_picks", "overflow_picks"):
         for it in _lst(grow.get(key)):
@@ -82,7 +111,7 @@ def _links_wellformed(grow: dict) -> bool:
     return isinstance(rl, dict) and isinstance(rl.get("neighbours"), dict)
 
 
-def link_names(grow, allocs, held):
+def link_names(grow, allocs, held, *, also=None):
     """{"base": [...], "extra": [...], "pairs": [(a, b), ...]} for one run, or None when there is
     nothing to extend (`grow` not a dict, the day already held, or no extra name).
     A decision that couldn't run is NOT "nothing to extend": the fallback `_worst_names` returns the
@@ -95,9 +124,14 @@ def link_names(grow, allocs, held):
     `allocs` not a dict adds no allocation names. `pairs` = every unordered pair (a < b, upper-case)
     over base + extra with at least one name in `extra`, plus every base x base pair when Grow's
     own `room_links` is not a well-formed dict (a base pair then has no measurement to keep).
+    `also` (keyword-only, C3b-8b; the cron's emailed Watchlist tickers) joins `extra` like an
+    allocation name (less held, base and blanks). A non-empty `also` also lifts the held-day
+    short-circuit: a Watchlist entry is sized on its own entry check, not Grow's day-held flag.
+    `also` None / empty = the Home call, unchanged.
     Never raises (a failure returns `_worst_names`, never a silent Grow-only None)."""
     try:
-        if not isinstance(grow, dict) or group_cap_surfaces._day_held(grow):
+        also_l = _also_names(also)
+        if not isinstance(grow, dict) or (not also_l and group_cap_surfaces._day_held(grow)):
             return None
         held_set = _held_names(held)
         base = _base_names(grow, held_set)
@@ -114,6 +148,8 @@ def link_names(grow, allocs, held):
             for k, v in allocs.items():
                 if isinstance(v, dict) and not v.get("released_at"):
                     _add(k)
+        for t in also_l:
+            _add(t)
         if not extra:
             return None
         ex = set(extra)
@@ -124,15 +160,16 @@ def link_names(grow, allocs, held):
                 pairs.append((a, b))
         return {"base": base, "extra": extra, "pairs": pairs}
     except Exception:
-        return _worst_names(grow, allocs)
+        return _worst_names(grow, allocs, also=also)
 
 
-def _worst_names(grow, allocs):
+def _worst_names(grow, allocs, *, also=None):
     """The fail-closed names when `link_names` couldn't decide: every ticker of Grow Today's picks
     (`base`) and of any lane card or allocation key (`extra`), NO held exclusion and NO held-day check,
     and every sorted pair over them, with `"failed": True` (every pair reads linked, every name worst;
-    the caller measures nothing). None only when fewer than two names can be read, or when this
-    fallback itself raises. Never raises."""
+    the caller measures nothing). `also` names (the cron's emailed Watchlist tickers) are in `extra`
+    too. None only when fewer than two names can be read, or when this fallback itself raises. Never
+    raises."""
     try:
         if not isinstance(grow, dict):
             return None
@@ -156,6 +193,8 @@ def _worst_names(grow, allocs):
         if isinstance(allocs, dict):
             for k in allocs:
                 _add(k)
+        for t in _also_names(also):
+            _add(t)
         names = sorted(set(base) | set(extra))
         if len(names) < 2:
             return None
@@ -300,3 +339,29 @@ def extend_brief(brief, names, states):
     out = dict(brief)
     out["grow_today"] = extend(brief["grow_today"], names, states)
     return out
+
+
+def links_log_line(names, states, fetched=0, fetch_failed=0, error=None) -> str:
+    """The cron's one log line per run for the link pass: "room links: +2 name(s) (W1, W2) over 3
+    Grow name(s); 9 pair(s): 1 linked, 7 clear, 1 unmeasured; histories fetched 1, failed 0";
+    "room links: nothing to add" when `names` is None; "room links: FAILED (<error>) -- every pair
+    read linked" when `error` is set. A pair missing from `states` counts as unmeasured (it is a
+    link). Never raises."""
+    try:
+        if error:
+            return f"room links: FAILED ({error}) -- every pair read linked"
+        if not isinstance(names, dict):
+            return "room links: nothing to add"
+        extra = [str(x) for x in _lst(names.get("extra"))]
+        base = _lst(names.get("base"))
+        pairs = _lst(names.get("pairs"))
+        st = states if isinstance(states, dict) else {}
+        n = {LINKED: 0, CLEAR: 0, UNMEASURED: 0}
+        for p in pairs:
+            s_ = st.get(p, UNMEASURED)
+            n[s_ if s_ in n else UNMEASURED] += 1
+        return (f"room links: +{len(extra)} name(s) ({', '.join(extra)}) over {len(base)} Grow name(s); "
+                f"{len(pairs)} pair(s): {n[LINKED]} linked, {n[CLEAR]} clear, {n[UNMEASURED]} unmeasured; "
+                f"histories fetched {fetched}, failed {fetch_failed}")
+    except Exception:
+        return "room links: line unavailable"

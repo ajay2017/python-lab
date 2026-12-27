@@ -86,7 +86,10 @@ from stock_analyzer.sold_today import _et_trade_dates
 # Version 13 (BuyWindowSplit Part 2 C3b-8a, 2026-12-26): Home links Watchlist lane and emailed-allocation names into
 # the group room (`lane_room_links`), so a Grow Today pick's group room cut, and a lane size, can change; cron rows
 # stamped 13 carry no cron sizing change.
-BUDGET_SIZING_VERSION = 13
+# Version 14 (BuyWindowSplit Part 2 C3b-8b, 2026-12-26): the scan and intraday emails link the emailed Watchlist entries and
+# every unreleased allocation into the group room, and Grow Today links a priceless pick, so an emailed size can be smaller or
+# None where v13 sized it.
+BUDGET_SIZING_VERSION = 14
 
 SIZED = "sized"
 BUDGET_PARTIAL = "budget_partial"

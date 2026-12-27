@@ -136,9 +136,9 @@ def test_apply_floor_flags_and_no_size_keys():
     assert base["shares"] == 8   # input never mutated
 
 
-def test_sizing_version_is_thirteen_in_both_places():
-    # 12 -> 13 with BuyWindowSplit Part 2 C3b-8a (2026-12-26); 11 -> 12 was C3b-4, 10 -> 11 ClusterWeightUncapped C5b
-    assert db.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 13
+def test_sizing_version_is_fourteen_in_both_places():
+    # 13 -> 14 with BuyWindowSplit Part 2 C3b-8b (2026-12-26); 12 -> 13 was C3b-8a, 11 -> 12 C3b-4, 10 -> 11 ClusterWeightUncapped C5b
+    assert db.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 14
 
 
 def test_rec_budget_state_unchanged_for_a_floor_cut_name():

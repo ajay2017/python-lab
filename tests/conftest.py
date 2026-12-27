@@ -214,6 +214,18 @@ def _no_real_finnhub_quote(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_room_history_fetch(monkeypatch):
+    """BuyWindowSplit Part 2 C3b-8b: the cron budget pass's room-link pass fetches ONE price history for
+    a name it has no bundle for (`headless_alert_engine._room_history_bundle`, through
+    `fetch_price_history`). That goes to a provider, so a cron-lane test that holds an allocation or an
+    emailed Watchlist entry would make a real call. Read "no history" (the pair reads unmeasured =
+    linked, the safe direction); a test that needs a frame patches it itself (monkeypatch stacks)."""
+    import importlib
+    m = importlib.import_module("stock_analyzer.headless_alert_engine")
+    monkeypatch.setattr(m, "fetch_price_history", lambda *_a, **_k: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_price_crosscheck(monkeypatch):
     """XcheckGrowTodaySize C2: the headless engine reads one price cross-check per run (Grow
     Today's batch and each Watchlist ENTER_NOW name). `data.crosscheck_prices` goes out to Finnhub

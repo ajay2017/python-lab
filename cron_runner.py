@@ -3520,17 +3520,33 @@ def _run_scan(now_et, force: bool) -> int:
         # (every Go pick, the overflow picks), so an emailed size for a name this pass doesn't size
         # still resolves its buckets; a missing frame or stamp reddens the lane (`room_unknown`).
         _ov_now, _links_now = cap_room.grow_extras(payload)
+        # BuyWindowSplit Part 2 C3b-8b: the emailed Watchlist entries and every unreleased allocation
+        # join Grow's picks in the group room (the link pass inside the budget pass; the bundles are
+        # the ones this run already loaded, a missing one is fetched once there).
+        _wl_rb = _wle_payload.get("room_bundles") if isinstance(_wle_payload, dict) else None
+        _gr_rb = payload.get("room_bundles")
+        _link_spec_now = {
+            "grow": payload.get("grow"),
+            "also": [str(_e.get("ticker")) for _k, _e in _emailed_items
+                     if _k == "entry" and isinstance(_e, dict) and _e.get("ticker")],
+            "bundles": {**(_wl_rb if isinstance(_wl_rb, dict) else {}),
+                        **(_gr_rb if isinstance(_gr_rb, dict) else {})}}
         _bud = run_daily_budget(now_et.date(), now_et, payload.get("budget_inputs"),
                                 _emailed_items, _other_items,
                                 room_frame=payload.get("cap_room_frame"),
                                 known_items=list(hi) + _ov_now,
-                                room_links=_links_now)
+                                room_links=_links_now, link_spec=_link_spec_now)
         _b = _bud["budget"]
         _log(f"budget: state={_b.get('state')} pct_used={_b.get('pct_used')} "
              f"left={_b.get('left')} written={_bud.get('written')}"
              + (f" · reason={_b.get('reason')}" if _b.get("reason") else "")
              + _effective_capital.budget_log_suffix(_b)
              + cap_room.rooms_log_suffix(_b.get("rooms"), _b.get("room_unknown")))
+        if isinstance(_bud.get("links_line"), str):
+            _log(_bud["links_line"])
+        if _bud.get("links_failed"):
+            failures.append(f"room_links: {_bud['links_failed']} -- every pair read linked "
+                            "(group rooms read the worst case)")
         if _bud.get("crashed"):
             failures.append(f"budget: {_bud['crashed']}")
         if _bud.get("save_failed"):
@@ -4227,17 +4243,28 @@ def _run_intraday(now_et, force: bool) -> int:
             # this lane never computes the Watchlist, so 09:45's Watchlist allocations resolve from
             # their own row stamps. A missing frame or stamp reddens the lane (`room_unknown`).
             _ov_id, _links_id = cap_room.grow_extras(payload)
+            # C3b-8b: the 09:45 / 10:45 allocation rows (Watchlist names, a Grow pick that left the
+            # lists) are linked into the entries' group room; the entries are Grow's own picks, so
+            # `also` is empty. The bundles are the ones this run's Grow Today measured with.
+            _id_rb = payload.get("room_bundles")
+            _link_spec_id = {"grow": payload.get("grow"), "also": [],
+                             "bundles": dict(_id_rb) if isinstance(_id_rb, dict) else {}}
             _id_bud = run_daily_budget(now_et.date(), now_et, payload.get("budget_inputs"),
                                        [("intraday", _e) for _e in entries],
                                        room_frame=payload.get("cap_room_frame"),
                                        known_items=list(picks) + _ov_id,
-                                       room_links=_links_id)
+                                       room_links=_links_id, link_spec=_link_spec_id)
             _id_b = _id_bud["budget"]
             _log(f"intraday budget: state={_id_b.get('state')} left={_id_b.get('left')} "
                  f"written={_id_bud.get('written')}"
                  + (f" · reason={_id_b.get('reason')}" if _id_b.get("reason") else "")
                  + _effective_capital.budget_log_suffix(_id_b)
                  + cap_room.rooms_log_suffix(_id_b.get("rooms"), _id_b.get("room_unknown")))
+            if isinstance(_id_bud.get("links_line"), str):
+                _log("intraday " + _id_bud["links_line"])
+            if _id_bud.get("links_failed"):
+                _id_failures.append(f"room_links: {_id_bud['links_failed']} -- every pair read "
+                                    "linked (group rooms read the worst case)")
             if _id_bud.get("crashed"):
                 _id_failures.append(f"budget: {_id_bud['crashed']}")
             if _id_bud.get("save_failed"):

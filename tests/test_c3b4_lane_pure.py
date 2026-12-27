@@ -149,6 +149,6 @@ def test_lane_member_text_takes_the_refresh_sentence_like_the_others():
 
 
 # ── A5: the sizing version ──────────────────────────────────────────────────
-def test_both_sizing_versions_are_13_and_equal():
-    # 12 -> 13 with BuyWindowSplit Part 2 C3b-8a (2026-12-26)
-    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 13
+def test_both_sizing_versions_are_14_and_equal():
+    # 13 -> 14 with BuyWindowSplit Part 2 C3b-8b (2026-12-26); 12 -> 13 was C3b-8a
+    assert daily_budget.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 14

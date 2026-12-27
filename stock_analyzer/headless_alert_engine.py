@@ -76,7 +76,7 @@ from stock_analyzer.bundle_loader import load_bundle
 from stock_analyzer.text_fmt import share_word
 from stock_analyzer.data import (
     fetch_spy, fetch_vix, fetch_risk_free_rate, is_trading_day, fetch_session_range,
-    fetch_finnhub_quote_or_none, finnhub_quote_ready,
+    fetch_finnhub_quote_or_none, finnhub_quote_ready, fetch_price_history,
 )
 from stock_analyzer.portfolio import build_portfolio_df
 from stock_analyzer.risk import compute_portfolio_risk_metrics
@@ -1726,7 +1726,12 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
             "beta_unread_why": _beta_unread_why,
             # Additive -- news_feed.feed_state over the held + Grow-candidate
             # bundles this run loaded; the cron reddens the heartbeat on an outage.
-            "news_feed": news_feed.feed_state({**grow_composites, **held_data})}
+            "news_feed": news_feed.feed_state({**grow_composites, **held_data}),
+            # C3b-8b, additive: the exact candidate bundles `attach_room_links` measured Grow's own
+            # pairs with (the budget pass's room-link pass measures the Watchlist / allocation pairs
+            # on them, so a name already loaded costs no second fetch). Not on the early returns.
+            "room_bundles": group_cap_surfaces.candidate_bundles(grow_composites,
+                                                                  etf_candidates_for_grow)}
 
 
 def _prior_trading_day(d: date) -> date:
@@ -2211,6 +2216,10 @@ def compute_watchlist_entries(
     _PILLAR_KEYS = ("t_score", "bq_score", "f_score",
                     "val_score", "s_score", "avg_sent")
     bundle_map: dict = {}
+    # C3b-8b: ticker -> {"df": frame} for the cards whose FINAL action is ENTER_NOW (after the price
+    # pass), so the budget pass can measure their group links. The frame only (the note above);
+    # a price-held card is ENTRY_HELD and never lands here.
+    _room_bundles: dict = {}
     _news_status_map: dict = {}   # ticker -> {"news_status"} only (never the bundle)
     # entry-fail-closed C1: ticker -> earnings_state of each LOADED bundle, for the
     # scan-log count only (nothing here reads it for a decision).
@@ -2323,6 +2332,8 @@ def compute_watchlist_entries(
         # it is never captured as enter_now, emailed or allocated.
         if card.get("action") == "ENTER_NOW":
             qualifying.append(card)
+            if isinstance(data, dict) and data.get("df") is not None:
+                _room_bundles[_t_key] = {"df": data["df"]}
 
     # ── Capture scope vs. announce scope — deliberately DIFFERENT (coordinator
     # decision, 2026-09-10) ──────────────────────────────────────────────────
@@ -2760,6 +2771,9 @@ def compute_watchlist_entries(
         "news_feed": news_feed.feed_state(_news_status_map),
         # Additive -- {"counts": {state: n}, "failed_tickers": [...]} (or None).
         "earnings_states": _earnings_states,
+        # C3b-8b, additive: {TICKER: {"df": frame}} for the final ENTER_NOW cards (the budget
+        # pass's room-link pass reads it; a price-held card is absent). Not on the early returns.
+        "room_bundles": _room_bundles,
     }
 
 
@@ -2794,8 +2808,92 @@ def _budget_candidate(item: dict, kind: str) -> dict:
     return cand
 
 
+def _room_history_bundle(ticker):
+    """{"df": frame} from one 6-month history fetch, or None (a failure or an empty frame). Never
+    raises. The link pass's one attempt per missing name."""
+    try:
+        df = fetch_price_history(ticker, "6mo")
+        if isinstance(df, pd.DataFrame) and not df.empty:
+            return {"df": df}
+    except Exception:
+        pass
+    return None
+
+
+def _worst_room_links(tickers) -> dict:
+    """Every ticker linked to every other, all worst: the last-resort `room_links`."""
+    every = sorted({n for n in (str(t).strip().upper() for t in tickers if t is not None) if n})
+    many = len(every) >= 2
+    return {"neighbours": {n: [x for x in every if x != n] for n in every} if many else {},
+            "components": [every] if many else [], "worst": every if many else []}
+
+
+def _room_links_for_run(link_spec, allocs, room_frame, items, today):
+    """C3b-8b: (room_links | None, {"line": str, "failed": str | None}) for one run. Names that
+    join = Grow's picks (`link_spec["grow"]`, {} when none), the emailed Watchlist tickers
+    (`["also"]`) and every unreleased row of `allocs`, less the holdings frame's held names; pairs are
+    measured on `link_spec["bundles"]` (a name with no usable bundle gets ONE history fetch, then reads
+    unmeasured = linked). room_links None = nothing to add (the passed links stand: Grow's own). A
+    failure never leaves a name Grow-only: it ends in `extend` over every pair read linked, and if that
+    fails too, `cap_room.link_candidates` over every ticker with no bundles (all unmeasured), and
+    last a hand-built all-linked dict; `failed` then says why. A missing price history is not a failure
+    (its pairs read linked and the email's room note states the cut). Never raises."""
+    from stock_analyzer import lane_room_links as _lrl
+    names, states, fetched, fetch_failed, err = None, {}, 0, 0, None
+    spec = link_spec if isinstance(link_spec, dict) else {}
+    _g = spec.get("grow")
+    grow = _g if isinstance(_g, dict) else {}
+    try:
+        names = _lrl.link_names(grow, allocs, _lrl.held_from_frame(room_frame),
+                                also=spec.get("also"))
+        if names is None:
+            return None, {"line": _lrl.links_log_line(None, {}), "failed": None}
+        if names.get("failed") is True:
+            err = "the link names couldn't be decided"
+            states = {}
+        else:
+            bmap = _lrl._bundle_map(spec.get("bundles"))
+            for n in sorted({x for pair in names["pairs"] for x in pair}):
+                if _lrl.bundle_ok(bmap.get(n)):
+                    continue
+                b = _room_history_bundle(n)      # one attempt per name per run
+                if b is None:
+                    fetch_failed += 1
+                else:
+                    fetched += 1
+                    bmap[n] = b
+            states = _lrl.measure(names["pairs"], bmap, today)
+        links = _lrl.extend(grow, names, states).get("room_links")
+        if not isinstance(links, dict):
+            raise ValueError("no room_links were built")
+        return links, {"line": _lrl.links_log_line(names, states, fetched, fetch_failed, err),
+                       "failed": err}
+    except Exception as exc:
+        err = f"{type(exc).__name__}: {str(exc)[:80]}"
+    try:
+        if names is None:
+            raise ValueError("no names")
+        links = _lrl.extend(grow, names, {}).get("room_links")
+        if not isinstance(links, dict):
+            raise ValueError("no room_links were built")
+    except Exception:
+        tickers: list = []
+        try:
+            tickers = [it.get("ticker") for it in (items if isinstance(items, (list, tuple)) else ())
+                       if isinstance(it, dict)]
+            if isinstance(allocs, dict):
+                tickers += list(allocs)
+            tickers += list(_lrl._also_names(spec.get("also")))
+            links = cap_room.link_candidates(tickers, {}, today)
+        except Exception:
+            links = _worst_room_links(tickers)
+    return links, {"line": _lrl.links_log_line(names, {}, fetched, fetch_failed, err),
+                   "failed": err}
+
+
 def run_daily_budget(today, now, budget_inputs, emailed, others=(), *,
-                     room_frame=cap_room.NOT_WIRED, known_items=(), room_links=None) -> dict:
+                     room_frame=cap_room.NOT_WIRED, known_items=(), room_links=None,
+                     link_spec=None) -> dict:
     """Never-raises wrapper around `_run_daily_budget`. If the budget pass
     itself crashes, every size it was meant to bound is WITHHELD (status
     budget_unknown) rather than left at its un-budgeted F-255 size -- an
@@ -2810,10 +2908,18 @@ def run_daily_budget(today, now, budget_inputs, emailed, others=(), *,
     still resolves its buckets; `room_links` = Grow Today's `grow["room_links"]` (OQ3). The result
     gains `budget["room_unknown"]` (None = not wired / nothing unbounded, else the names, or
     ["frame"]), `budget["rooms"]` (the room ledger's summary, None when not wired) and, only when a
-    stamp column was missing in the database, a top-level `stamps_dropped` True."""
+    stamp column was missing in the database, a top-level `stamps_dropped` True.
+
+    C3b-8b (keyword-only): `link_spec` = {"grow": the run's grow dict, "also": the emailed Watchlist
+    tickers, "bundles": {ticker: held_data-shaped bundle}} turns on the room-link pass: the names
+    that join (`lane_room_links.link_names`) are measured and merged into `room_links` before the
+    rooms are built, so an emailed Watchlist entry and every unreleased allocation share the group
+    room with the run's Grow picks. None (the default) = no pass, identical to before. With a
+    spec the result also gains `links_line` (the log line) and `links_failed` (None or why every
+    pair read linked)."""
     try:
         return _run_daily_budget(today, now, budget_inputs, emailed, others,
-                                 room_frame, known_items, room_links)
+                                 room_frame, known_items, room_links, link_spec)
     except Exception as exc:
         why = "the budget check failed"
         for _k, it in list(emailed) + list(others):
@@ -2834,7 +2940,8 @@ def run_daily_budget(today, now, budget_inputs, emailed, others=(), *,
 
 
 def _run_daily_budget(today, now, budget_inputs, emailed, others=(),
-                      room_frame=cap_room.NOT_WIRED, known_items=(), room_links=None) -> dict:
+                      room_frame=cap_room.NOT_WIRED, known_items=(), room_links=None,
+                      link_spec=None) -> dict:
     """Size a lane's candidates against today's new-position budget and (for
     the EMAILED set) write the allocations. Never raises.
 
@@ -2895,6 +3002,18 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=(),
     wired = room_frame is not cap_room.NOT_WIRED
     rooms1 = rooms2 = cap_room.NOT_WIRED
     room_unknown = None
+    links_line = links_failed = None
+    if wired and link_spec is not None:
+        # C3b-8b: the link pass sits on THIS run's strict allocations read (`allocs`, the same map the
+        # Ledger charges), after it and before the rooms are built, so every name that holds dollars
+        # here is linked and every stamp below carries the links. Never raises.
+        _ext, _li = _room_links_for_run(
+            link_spec, allocs, room_frame,
+            [it for _k, it in emailed + others] + [it for it in (known_items or ())
+                                                   if isinstance(it, dict)], today)
+        if _ext is not None:
+            room_links = _ext
+        links_line, links_failed = _li.get("line"), _li.get("failed")
     if wired:
         rooms1 = cap_room.build_rooms(
             room_frame,
@@ -3031,9 +3150,13 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=(),
                        for e in res1["per_ticker"].values()),
         **_effective_capital.broker_fields(basis),
     }
-    return {"budget": budget, "per_ticker": per, "save_failed": save_failed,
-            "save_error": save_error, "written": 0 if save_failed else len(rows),
-            "stamps_dropped": stamps_dropped}
+    out_res = {"budget": budget, "per_ticker": per, "save_failed": save_failed,
+               "save_error": save_error, "written": 0 if save_failed else len(rows),
+               "stamps_dropped": stamps_dropped}
+    if link_spec is not None:
+        out_res["links_line"] = links_line
+        out_res["links_failed"] = links_failed
+    return out_res
 
 
 def pullback_read(spy_6mo, fragility, threshold: float, today: date | None = None) -> dict:

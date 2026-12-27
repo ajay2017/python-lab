@@ -451,7 +451,7 @@ def test_19_oq3_links_merge_candidates_before_the_meta_is_built():
     assert grow["new_picks"][0]["group_room"] == {"set": ["X"], "worst": False}      # not mutated
 
 
-def test_19_attach_room_links_measures_the_surviving_not_held_priced_candidates():
+def test_19_attach_room_links_measures_the_surviving_not_held_candidates_priced_or_not():
     data, a, b = _chain_data()
     read = _read(data, _fill(data, {"ANT": 10.0, "CRWD": 10.0, "SNDK": 20.0}))
     cands = {"A": a, "B": b}
@@ -460,8 +460,11 @@ def test_19_attach_room_links_measures_the_surviving_not_held_priced_candidates(
     before = copy.deepcopy(grow)
     out = gcs.attach_room_links(grow, read, cands, MON)
     assert grow == before and "room_links" not in grow
-    assert out["room_links"]["neighbours"] == {"A": ["B"], "B": ["A"]}
-    # SNDK is held and NOPX has no price: neither is measured; one name left = nothing to link
+    # C3b-8b: a priceless pick joins (`allocate` can size it off its own sizing); it has no candidate
+    # bundle, so its pairs read unmeasured = linked (the worst case). SNDK is held: never measured.
+    assert out["room_links"]["neighbours"] == {"A": ["B", "NOPX"], "B": ["A", "NOPX"],
+                                               "NOPX": ["A", "B"]}
+    assert out["room_links"]["worst"] == ["NOPX"]       # A-B is a confirmed link, NOPX only unmeasured
     one = gcs.attach_room_links({"tone": "bull", "new_picks": [{"ticker": "A", "price": 10.0}]},
                                 read, cands, MON)
     assert "room_links" not in one
@@ -600,23 +603,25 @@ def test_22_on_a_held_day_no_candidate_reaches_allocate_and_no_unknown_appears()
 
 
 # ═══ G (23): versions and the golden file ════════════════════════════════════
-def test_23_versions_are_equal_and_12_and_the_history_lines_are_dated():
-    # 11 -> 12 with BuyWindowSplit Part 2 C3b-4 (2026-12-26); version 11's own lines stay pinned
-    assert dbud.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 13
+def test_23_versions_are_equal_and_14_and_the_history_lines_are_dated():
+    # 13 -> 14 with BuyWindowSplit Part 2 C3b-8b (2026-12-26); versions 11-13's own lines stay pinned
+    assert dbud.BUDGET_SIZING_VERSION == daily_briefing.SIZING_FORMULA_VERSION == 14
     src = (ROOT / "stock_analyzer" / "daily_briefing.py").read_text(encoding="utf-8")
     assert re.search(r"^#\s+11 = ClusterWeightUncapped C5b \(2026-12-24\)", src, re.M)
     assert re.search(r"^#\s+12 = BuyWindowSplit Part 2 C3b-4 \(2026-12-26\)", src, re.M)
     assert re.search(r"^#\s+13 = BuyWindowSplit Part 2 C3b-8a \(2026-12-26\)", src, re.M)
+    assert re.search(r"^#\s+14 = BuyWindowSplit Part 2 C3b-8b \(2026-12-26\)", src, re.M)
     assert re.search(r"^#\s+10 = ", src, re.M)                       # a number is never reused
     bsrc = (ROOT / "stock_analyzer" / "daily_budget.py").read_text(encoding="utf-8")
     assert "# Version 11 (ClusterWeightUncapped C5b, 2026-12-24)" in bsrc
     assert "# Version 12 (BuyWindowSplit Part 2 C3b-4, 2026-12-26)" in bsrc
     assert "# Version 13 (BuyWindowSplit Part 2 C3b-8a, 2026-12-26)" in bsrc
+    assert "# Version 14 (BuyWindowSplit Part 2 C3b-8b, 2026-12-26)" in bsrc
 
 
 def test_23_the_golden_file_moved_only_by_its_version():
     text = (ROOT / "tests" / "fixtures" / "grow_today_golden.json").read_text(encoding="utf-8")
-    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"13"}   # 12 until C3b-8a, 11 until C3b-4
+    assert set(re.findall(r'"sizing_version":\s*(\d+)', text)) == {"14"}   # 13 until C3b-8b, 12 until C3b-8a, 11 until C3b-4
     assert json.loads(text)
 
 
