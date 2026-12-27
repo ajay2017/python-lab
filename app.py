@@ -102,6 +102,7 @@ from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import stale_history_refetch as _stale_history_refetch   # YahooCloseLagNoFallback C1
 from stock_analyzer import research_report   # A8 C2-1: 📈 Analysis's "What would change the call?" lines (one code path with the 📄 report)
 from stock_analyzer import research_report_html   # A8 C2-3: the 📄 Full report's renderer (escapes everything; st.html takes its output as is)
+from stock_analyzer import report_chart   # A8 C3: the 📄 Full report's price chart (pure: draws only fetched prices and the report's own values)
 from stock_analyzer import risk_window
 from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
@@ -6433,14 +6434,15 @@ def _cached_market_trend_read(as_of_iso: str) -> dict:
 @st.cache_data(ttl=3600, show_spinner=False)
 def _report_bars_ok(symbol: str, as_of_iso: str):
     """One symbol's daily bars up to the as-of close, for the 📄 Full report's move table (the sector fund and the
-    index). RAISES on an empty or unreadable download, so st.cache_data never stores a failure."""
+    index) and its price chart (the ticker and the index; `report_chart.fetch_start` reaches back far enough for
+    a 1Y window with its 200-day average). RAISES on an empty or unreadable download, so st.cache_data never stores a failure."""
     import yfinance as yf
     from stock_analyzer.data import _retry
     from stock_analyzer import yf_watch
     _rb_as_of = date.fromisoformat(as_of_iso)
     raw = _retry(
         yf_watch.watched("research_report", yf.download), symbol,
-        start=market_trend.history_start(_rb_as_of).isoformat(),
+        start=report_chart.fetch_start(_rb_as_of).isoformat(),
         end=(_rb_as_of + timedelta(days=1)).isoformat(),  # end is exclusive: no partial bar for today
         auto_adjust=True, progress=False, threads=False,
     )
@@ -7457,6 +7459,7 @@ def _report_dialog(t, raw, rl):
                               if _rp_asof is not None and _rp_sf["state"] == "fund" else None)
             _rp_index_frame = (_report_bars("^GSPC", _rp_asof.isoformat())
                                if _rp_asof is not None else None)
+            _rp_frame = (_report_bars(t, _rp_asof.isoformat()) if _rp_asof is not None else None)
             _rp_core = research_report.build_core(
                 rl, ticker=t, bundle=raw, now_et=_rp_now, today=_rp_today,
                 price_check=_rp_pc, watchlist_members=_rp_wl,
@@ -7468,17 +7471,55 @@ def _report_dialog(t, raw, rl):
                 home_row=_rp_home["home_row"], home_built_at=_rp_home["home_built_at"],
                 saved_research=_rp_saved, trades_df=_rp_trades,
                 fund_frame=_rp_fund_frame, index_frame=_rp_index_frame, index_symbol="^GSPC")
-        # `render_body` escapes every value; C3 passes the chart here, None until then.
-        st.html(research_report_html.render_body(_rp_core, _rp_ev, mask=_rp_mask, chart_html=None))
+            # The chart draws only the fetched prices and values the report's own sections state. Under
+            # Hide values the window omits the journal's trades; the download (the owner's own file) keeps them.
+            if _rp_asof is None:
+                _rp_chart = {"state": "unavailable", "why": "the clock couldn't be read", "fig": None, "notes": []}
+            else:
+                _rp_chart = report_chart.build(
+                    ticker=t, frame=_rp_frame, index_frame=_rp_index_frame, as_of=_rp_asof,
+                    core=_rp_core, evidence=_rp_ev, home_row=_rp_home["home_row"], trades_df=_rp_trades,
+                    today=_rp_today, show_trades=not _rp_mask,
+                    sr=raw.get("sr") if isinstance(raw, dict) else None)
+
+        def _rp_document():
+            """The download, built only when it is clicked (streamlit runs `data` then, on its own thread;
+            no st.* here). The owner's own file: never masked, the journal's trades shown."""
+            _rp_chart_dl = (report_chart.build(
+                ticker=t, frame=_rp_frame, index_frame=_rp_index_frame, as_of=_rp_asof,
+                core=_rp_core, evidence=_rp_ev, home_row=_rp_home["home_row"], trades_df=_rp_trades,
+                today=_rp_today, show_trades=True,
+                sr=raw.get("sr") if isinstance(raw, dict) else None)
+                if _rp_mask and _rp_asof is not None else _rp_chart)
+            try:
+                _rp_dl_html = (report_chart.html(_rp_chart_dl["fig"])
+                               if _rp_chart_dl["fig"] is not None else None)
+            except Exception:
+                import logging as _rp_dlog
+                _rp_dlog.getLogger(__name__).warning("the report chart's HTML failed for %s", t, exc_info=True)
+                _rp_dl_html = None
+                _rp_chart_dl = {**_rp_chart_dl, "why": "an error while drawing it"}
+            return research_report_html.render_document(
+                _rp_core, _rp_ev, chart_html=_rp_dl_html,
+                chart_why=None if _rp_dl_html is not None else _rp_chart_dl["why"],
+                chart_notes=_rp_chart_dl["notes"],
+                title=f"{t} full report, {_rp_today.isoformat()}")
+        # `render_body_parts` escapes every value; plotly draws between its two halves (st.html runs no script).
+        _rp_head, _rp_tail = research_report_html.render_body_parts(
+            _rp_core, _rp_ev, mask=_rp_mask,
+            chart_why=None if _rp_chart["fig"] is not None else _rp_chart["why"],
+            chart_notes=_rp_chart["notes"])
+        st.html(_rp_head)
+        if _rp_chart["fig"] is not None:
+            st.plotly_chart(_rp_chart["fig"], width="stretch", key="_rp_chart", config={"displaylogo": False})
+        st.html(_rp_tail)
         _rp_step = _rp_core["next_step"] if isinstance(_rp_core.get("next_step"), dict) else {}
         _rp_btn = _rp_step.get("button") if _rp_step.get("state") == "ok" else None
         _rp_c1, _rp_c2 = st.columns([1, 1])
         with _rp_c1:
             st.download_button(
                 "⬇ Download report",
-                data=research_report_html.render_document(
-                    _rp_core, _rp_ev, chart_html=None,
-                    title=f"{t} full report, {_rp_today.isoformat()}"),
+                data=_rp_document,   # deferred: the ~4.6 MB document is built on the click, not on every rerun
                 file_name=f"{t}_report_{_rp_today.isoformat()}.html",
                 mime="text/html", on_click="ignore", key="_rp_dl")
         with _rp_c2:

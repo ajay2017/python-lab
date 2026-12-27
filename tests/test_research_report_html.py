@@ -222,6 +222,104 @@ def test_no_chart_heading_without_chart_html_and_a_given_one_appears_verbatim_on
     assert out.count(frag) == 1 and "<h3>Price chart</h3>" in out
 
 
+# ═══════════════ A8 C3: the chart's why and notes, and the head / tail split ═══════════════
+def _inner(fragment):
+    """The `drp` div's content of one fragment (the stylesheet and the wrapper dropped)."""
+    pre = f"<style>{rh._CSS}</style>" + '<div class="drp">'
+    assert fragment.startswith(pre) and fragment.endswith("</div>")
+    return fragment[len(pre):-len("</div>")]
+
+
+def test_c3_no_chart_no_why_is_the_plain_body_and_equals_the_two_halves_joined(monkeypatch):
+    core, ev = _scenarios(monkeypatch)["held_add"]
+    plain = _body(core, ev)
+    assert plain == _body(core, ev, chart_html=None, chart_why=None, chart_notes=())
+    assert "Price chart" not in plain
+    head, tail = rh.render_body_parts(core, ev, mask=False)
+    heading = "<h3>Price chart</h3>"
+    assert _inner(head).endswith(heading)
+    assert f"<style>{rh._CSS}</style>" + f'<div class="drp">{_inner(head)[:-len(heading)]}{_inner(tail)}</div>' == plain
+
+
+def test_c3_head_and_tail_carry_render_bodys_sections_in_its_order(monkeypatch):
+    for name, (core, ev) in _scenarios(monkeypatch).items():
+        whole = _body(core, ev, chart_html="<div>CHART</div>")
+        head, tail = rh.render_body_parts(core, ev, mask=False)
+        assert _h3s(head) + _h3s(tail) == _h3s(whole), name
+        assert _h3s(head)[-1] == "Price chart", name
+        assert _inner(head) + _inner(tail) == _inner_whole_without_chart(whole), name
+        masked_whole = _body(core, ev, mask=True, chart_html="<div>CHART</div>")
+        mh, mt = rh.render_body_parts(core, ev, mask=True)
+        assert _inner(mh) + _inner(mt) == _inner_whole_without_chart(masked_whole), name
+
+
+def _inner_whole_without_chart(whole):
+    return _inner(whole).replace('<div class="chart"><div>CHART</div></div>', "")
+
+
+def test_c3_a_chart_shows_its_notes_as_muted_lines_after_it(monkeypatch):
+    core, ev = _scenarios(monkeypatch)["buy"]
+    out = _body(core, ev, chart_html="<div>CHART</div>", chart_notes=("No 200-day average: X has 9 sessions.", "b"))
+    assert ('<div class="chart"><div>CHART</div></div><p class="muted">No 200-day average: X has 9 sessions.</p>'
+            '<p class="muted">b</p><h3>The move in context</h3>') in out
+
+
+def test_c3_a_chart_that_couldnt_be_drawn_is_its_heading_one_muted_line_and_the_notes(monkeypatch):
+    core, ev = _scenarios(monkeypatch)["buy"]
+    out = _body(core, ev, chart_why="NEWT's prices couldn't be read", chart_notes=("n1",))
+    assert ("<h3>Price chart</h3><p class=\"muted\">The price chart couldn&#x27;t be drawn: "
+            "NEWT&#x27;s prices couldn&#x27;t be read.</p><p class=\"muted\">n1</p>") in out
+    assert 'class="chart"' not in out
+    # a chart in hand wins over a why
+    both = _body(core, ev, chart_html="<div>CHART</div>", chart_why="W")
+    assert "couldn&#x27;t be drawn" not in both and both.count("<div>CHART</div>") == 1
+
+
+def test_c3_the_popup_halves_put_the_why_in_the_head_and_the_notes_in_the_tail(monkeypatch):
+    core, ev = _scenarios(monkeypatch)["buy"]
+    head, tail = rh.render_body_parts(core, ev, mask=False, chart_why="the clock couldn't be read",
+                                      chart_notes=("n1", "n2"))
+    assert _inner(head).endswith('<h3>Price chart</h3><p class="muted">The price chart couldn&#x27;t be '
+                                 'drawn: the clock couldn&#x27;t be read.</p>')
+    assert "n1" not in head and _inner(tail).startswith('<p class="muted">n1</p><p class="muted">n2</p>'
+                                                      '<h3>The move in context</h3>')
+    assert "couldn&#x27;t be drawn" not in tail
+
+
+def test_c3_the_chart_why_and_notes_are_escaped_in_every_entry_point(monkeypatch):
+    core, ev = _scenarios(monkeypatch)["buy"]
+    for out in (_body(core, ev, chart_why=SCRIPT, chart_notes=(SCRIPT,)),
+                _body(core, ev, chart_html="<div>C</div>", chart_notes=(SCRIPT,)),
+                rh.render_document(core, ev, chart_why=SCRIPT, chart_notes=(SCRIPT,), title="t"),
+                "".join(rh.render_body_parts(core, ev, mask=False, chart_why=SCRIPT, chart_notes=(SCRIPT,)))):
+        assert "<script" not in out.lower()
+        assert html.escape(SCRIPT, quote=True) in out
+
+
+def test_c3_the_document_carries_the_chart_notes_and_the_why():
+    doc = rh.render_document({}, {}, chart_html="<div>CHART</div>", chart_notes=("note one",), title="t")
+    assert doc.count("<div>CHART</div>") == 1 and "note one" in doc
+    doc = rh.render_document({}, {}, chart_why="why one", title="t")
+    assert "The price chart couldn&#x27;t be drawn: why one." in doc
+
+
+def test_c3_render_body_parts_never_raises():
+    for g in _GARBAGE:
+        for mask in (False, True):
+            head, tail = rh.render_body_parts(g, g, mask=mask, chart_why=g, chart_notes=g)
+            assert isinstance(head, str) and isinstance(tail, str)
+    head, tail = rh.render_body_parts(None, None, mask=True)
+    assert "couldn&#x27;t be built" in head + tail
+
+
+def test_c3_a_failing_half_falls_back_alone(monkeypatch, caplog):
+    core, ev = _scenarios(monkeypatch)["buy"]
+    monkeypatch.setattr(rh, "_tail_parts", lambda *a, **k: 1 / 0)
+    with caplog.at_level(logging.WARNING):
+        head, tail = rh.render_body_parts(core, ev, mask=False)
+    assert tail == rh._fallback_fragment() and head.startswith("<style>") and "Price chart" in head
+
+
 # ═══════════════ the no-false-pass icons ═══════════════
 def _icon_rows(states):
     rows = [{"key": f"k{i}", "label": f"L{i}", "state": s, "reading": f"R{i}", "clears_when": None}

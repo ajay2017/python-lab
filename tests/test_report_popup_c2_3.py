@@ -158,7 +158,7 @@ def test_4_the_dialog_reads_the_strict_journal_the_privacy_state_and_the_home_ro
     gets = [c for c in calls if _dotted(c.func) == "st.session_state.get"
             and c.args and _is_str(c.args[0], "_privacy")]
     assert len(gets) == 1 and len(gets[0].args) == 2 and gets[0].args[1].value is True
-    rb = [c for c in calls if _name_of(c) == "render_body"]
+    rb = [c for c in calls if _name_of(c) == "render_body_parts"]
     assert len(rb) == 1 and isinstance(_kw(rb[0], "mask"), ast.Name)
     # the download is never tied to a rerun, and its document is rendered unmasked (no mask= at all)
     dl = [c for c in calls if _name_of(c) == "download_button"]
@@ -174,7 +174,8 @@ def test_4_the_dialog_reads_the_strict_journal_the_privacy_state_and_the_home_ro
         hr = _kw(c, "home_row")
         if hr is not None:
             assert _dotted(hr) == "_rp_home['home_row']"
-    assert len([c for c in calls if _kw(c, "home_row") is not None]) == 2
+    # build_core, build_evidence and the chart's two builds (the window's and the download's)
+    assert len([c for c in calls if _kw(c, "home_row") is not None]) == 4
     # the cross-check, the clock and the group read are the decision's own
     for n in ("rl['price_check']", "rl['now_et']", "rl['book']"):
         assert n in ast.unparse(fn), n
@@ -197,10 +198,80 @@ def test_4c_the_dialog_renders_the_renderers_output_with_st_html_and_no_dynamic_
     fn = _fn("_report_dialog")
     assert not [k for c in _calls(fn) for k in c.keywords if k.arg == "unsafe_allow_html"]
     html = [c for c in _calls(fn) if _dotted(c.func) == "st.html"]
-    assert len(html) == 1 and _name_of(html[0].args[0]) == "render_body"
-    assert _is_str(_kw(html[0].args[0], "chart_html"), None) or \
-        (isinstance(_kw(html[0].args[0], "chart_html"), ast.Constant)
-         and _kw(html[0].args[0], "chart_html").value is None)
+    # the two halves of the report, in order: the head, then (after the chart) the tail
+    assert [_dotted(c.args[0]) for c in html] == ["_rp_head", "_rp_tail"]
+    assert not [c for c in _calls(fn) if _name_of(c) == "render_body"]
+
+
+def test_4d_plotly_draws_between_the_two_halves_and_only_when_there_is_a_figure():
+    fn = _fn("_report_dialog")
+    html = [c for c in _calls(fn) if _dotted(c.func) == "st.html"]
+    pc = [c for c in _calls(fn) if _dotted(c.func) == "st.plotly_chart"]
+    assert len(html) == 2 and len(pc) == 1
+    assert html[0].lineno < pc[0].lineno < html[1].lineno
+    assert _dotted(pc[0].args[0]) == "_rp_chart['fig']"
+    assert _is_str(_kw(pc[0], "key"), "_rp_chart")
+    guards = [n for n in ast.walk(fn) if isinstance(n, ast.If)
+              and any(c is pc[0] for c in ast.walk(n))]
+    assert guards and _dotted(guards[-1].test) == "_rp_chart['fig'] is not None"
+
+
+def test_4e_the_chart_hides_the_trades_under_hide_values_and_the_download_keeps_them():
+    fn = _fn("_report_dialog")
+    builds = [c for c in _calls(fn) if _dotted(c.func) == "report_chart.build"]
+    assert len(builds) == 2
+    by_flag = {_dotted(_kw(b, "show_trades")): b for b in builds}
+    assert set(by_flag) == {"not _rp_mask", "True"}
+    for b in builds:
+        assert _dotted(_kw(b, "home_row")) == "_rp_home['home_row']"
+        assert _dotted(_kw(b, "frame")) == "_rp_frame"
+        assert _dotted(_kw(b, "index_frame")) == "_rp_index_frame"
+        assert _dotted(_kw(b, "core")) == "_rp_core" and _dotted(_kw(b, "evidence")) == "_rp_ev"
+        assert _dotted(_kw(b, "trades_df")) == "_rp_trades"
+        assert _dotted(_kw(b, "as_of")) == "_rp_asof" and _dotted(_kw(b, "today")) == "_rp_today"
+        assert "raw.get('sr')" in _dotted(_kw(b, "sr"))
+    # the download build runs only under the mask; otherwise the download reuses the window's chart
+    src = ast.unparse(fn)
+    assert "_rp_chart_dl = report_chart.build(" in src and "if _rp_mask and _rp_asof is not None else _rp_chart" in src
+    # the window's build sits inside the spinner; the download's runs only on the click (`_rp_document`)
+    spin = [n for n in ast.walk(fn) if isinstance(n, ast.With)
+            and any(_dotted(i.context_expr.func) == "st.spinner" for i in n.items
+                    if isinstance(i.context_expr, ast.Call))]
+    assert len(spin) == 1 and any(c is by_flag["not _rp_mask"] for c in ast.walk(spin[0]))
+    doc = [n for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n.name == "_rp_document"]
+    assert len(doc) == 1 and any(c is by_flag["True"] for c in ast.walk(doc[0]))
+    # an unread clock is the chart's own unavailable state, with no build
+    assert "the clock couldn't be read" in src
+
+
+def test_4f_the_download_carries_the_unmasked_chart_or_its_reason():
+    fn = _fn("_report_dialog")
+    rd = [c for c in _calls(fn) if _name_of(c) == "render_document"]
+    assert len(rd) == 1
+    assert _dotted(_kw(rd[0], "chart_html")) == "_rp_dl_html"
+    assert _dotted(_kw(rd[0], "chart_notes")) == "_rp_chart_dl['notes']"
+    assert "_rp_chart_dl['why']" in _dotted(_kw(rd[0], "chart_why"))
+    # deferred: the document is built inside `_rp_document`, which the button gets uncalled
+    doc = [n for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n.name == "_rp_document"]
+    assert len(doc) == 1 and not doc[0].args.args
+    assert any(c is rd[0] for c in ast.walk(doc[0]))
+    assert "report_chart.html(_rp_chart_dl['fig'])" in ast.unparse(doc[0])
+    assert not [c for c in _calls(doc[0]) if _dotted(c.func).startswith("st.")]
+    dl = [c for c in _calls(fn) if _name_of(c) == "download_button"]
+    assert len(dl) == 1 and _dotted(_kw(dl[0], "data")) == "_rp_document"
+    # the masked window's download is the trades-shown build; an unmasked window reuses its own
+    builds = [c for c in _calls(doc[0]) if _name_of(c) == "build"]
+    assert len(builds) == 1 and _kw(builds[0], "show_trades").value is True
+    assert "if _rp_mask and _rp_asof is not None else _rp_chart" in ast.unparse(doc[0])
+
+
+def test_4g_the_ticker_frame_comes_through_the_same_cached_fetch_as_the_move_table():
+    fn = _fn("_report_dialog")
+    asg = [n for n in ast.walk(fn) if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == "_rp_frame" for t in n.targets)]
+    assert len(asg) == 1
+    assert "_report_bars(t, _rp_asof.isoformat())" in ast.unparse(asg[0].value)
+    assert "if _rp_asof is not None else None" in ast.unparse(asg[0].value)
 
 
 # ── 5. the Watchlist add ────────────────────────────────────────────────────────────────────
@@ -265,7 +336,7 @@ def test_8_report_bars_ok_downloads_through_the_session_end_and_raises_on_a_bad_
     dl = [c for c in _calls(fn) if _name_of(c) == "_retry"]
     assert len(dl) == 1
     assert "yf_watch.watched('research_report', yf.download)" in ast.unparse(dl[0].args[0])
-    assert "market_trend.history_start(" in ast.unparse(_kw(dl[0], "start"))
+    assert "report_chart.fetch_start(" in ast.unparse(_kw(dl[0], "start"))
     end = ast.unparse(_kw(dl[0], "end"))
     assert "+ timedelta(days=1)" in end   # end is exclusive: no partial bar for today
     assert isinstance(_kw(dl[0], "threads"), ast.Constant) and _kw(dl[0], "threads").value is False

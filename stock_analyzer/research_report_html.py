@@ -7,8 +7,13 @@ decides nothing. Two entry points:
 * ``render_body(core, evidence, *, mask, chart_html=None)``: a ``<style>`` block plus one ``<div
   class="drp">``, the fragment ``st.html`` draws inside the popup. Every CSS rule is scoped under
   ``.drp`` (``st.html`` renders into the app's own page, so an unscoped rule would restyle the app).
+* ``render_body_parts(core, evidence, *, mask, chart_why=None, chart_notes=())``: the same fragment as
+  a ``(head, tail)`` pair split at the chart, for the popup (plotly draws between the halves).
 * ``render_document(core, evidence, *, chart_html=None, title)``: a complete ``<!DOCTYPE html>``
   document for the download (never masked: the download is the owner's own file).
+
+``render_body`` and ``render_document`` also take ``chart_why`` (why the chart couldn't be drawn) and
+``chart_notes`` (muted lines under the chart); both are escaped.
 
 Rules (each test-pinned):
 
@@ -23,7 +28,8 @@ Rules (each test-pinned):
   isn't in state "ok" is a failure note, not a figure, and shows as written.
 * Every user-facing text field of an ok section is rendered; a section that is not ok shows its heading
   and one muted line with its ``why``.
-* ``chart_html`` is app-generated and inserted verbatim (never escaped); None means no chart section.
+* ``chart_html`` is app-generated and inserted verbatim (never escaped); None with no ``chart_why``
+  means no chart section.
 * Never raises: any failure is a one-line "couldn't be built" fragment, logged.
 """
 from __future__ import annotations
@@ -550,15 +556,34 @@ def _next_html(core) -> str:
 
 
 # ───────────────────────────── the entry points ─────────────────────────────
-def _content(core, evidence, mask, chart_html) -> str:
-    core, evidence = _d(core), _d(evidence)
+def _head_parts(core, evidence) -> list:
+    """The sections above the chart. `_content` and `render_body_parts` share this list, and
+    `_tail_parts`, so the order is written once."""
+    return [_strip_html(core, evidence), _asof_html(evidence), _decision_html(core)]
+
+
+def _note_lines(notes) -> str:
+    return "".join(_muted(n) for n in _l(notes) if _s(n))
+
+
+def _chart_block(chart_html, chart_why, chart_notes) -> str:
+    """The chart section: heading, the chart (verbatim) and its notes; or, when the chart couldn't be
+    drawn, the heading and one muted line with why. Neither given: no section."""
+    if isinstance(chart_html, str) and chart_html.strip():
+        return _h3("Price chart") + f'<div class="chart">{chart_html}</div>' + _note_lines(chart_notes)
+    if isinstance(chart_why, str):
+        return _h3("Price chart") + _why_line(chart_why) + _note_lines(chart_notes)
+    return ""
+
+
+def _why_line(why) -> str:
+    w = _s(why).strip().rstrip(".")
+    return _muted(f"The price chart couldn't be drawn: {w}." if w else "The price chart couldn't be drawn.")
+
+
+def _tail_parts(core, evidence, mask) -> list:
     hist_fallback = f"Your history in {_s(core.get('ticker')) or _s(evidence.get('ticker')) or 'this name'}"
-    parts = [
-        _strip_html(core, evidence),
-        _asof_html(evidence),
-        _decision_html(core),
-        (_h3("Price chart") + f'<div class="chart">{chart_html}</div>')
-        if isinstance(chart_html, str) and chart_html.strip() else "",
+    return [
         _context_html(evidence),
         _position_html(evidence, mask),
         _block(core.get("checks"), "Checks behind the decision", lambda s: _checks_body(s, mask)),
@@ -573,29 +598,59 @@ def _content(core, evidence, mask, chart_html) -> str:
         _block(evidence.get("history"), hist_fallback, lambda s: _history_body(s, mask)),
         _next_html(core),
     ]
-    return "".join(parts)
+
+
+def _content(core, evidence, mask, chart_html, chart_why=None, chart_notes=()) -> str:
+    core, evidence = _d(core), _d(evidence)
+    return ("".join(_head_parts(core, evidence)) + _chart_block(chart_html, chart_why, chart_notes)
+            + "".join(_tail_parts(core, evidence, mask)))
 
 
 def _fallback_fragment() -> str:
     return f'<div class="drp"><p>{_e(_REPORT_UNBUILT)}</p></div>'
 
 
-def render_body(core, evidence, *, mask, chart_html=None) -> str:
+def render_body(core, evidence, *, mask, chart_html=None, chart_why=None, chart_notes=()) -> str:
     """The popup fragment: ``<style>`` plus ``<div class="drp">``. ``mask`` True = Hide values is on.
     Either dict may be None or malformed (the sections it owns then say they couldn't be built). Never
     raises."""
     try:
-        return f"<style>{_CSS}</style>" + f'<div class="drp">{_content(core, evidence, bool(mask), chart_html)}</div>'
+        return (f"<style>{_CSS}</style>"
+                + f'<div class="drp">{_content(core, evidence, bool(mask), chart_html, chart_why, chart_notes)}</div>')
     except Exception:
         _log.warning("research_report_html: the report couldn't be rendered", exc_info=True)
         return _fallback_fragment()
 
 
-def render_document(core, evidence, *, chart_html=None, title) -> str:
+def render_body_parts(core, evidence, *, mask, chart_why=None, chart_notes=()) -> tuple:
+    """``(head, tail)`` for the popup, where the chart is drawn between the two halves (``st.html`` runs
+    no script, so plotly draws through ``st.plotly_chart``). ``head`` is the strip, the as-of line, the
+    decision, the "Price chart" heading and, when `chart_why` is given, the couldn't-be-drawn line;
+    ``tail`` is the chart's notes and every section after the chart, in ``render_body``'s order. Each
+    half is its own ``<style>`` plus ``<div class="drp">``. Never raises: a half that fails is the
+    fragment fallback."""
+    core, evidence = _d(core), _d(evidence)
+    try:
+        head = ("".join(_head_parts(core, evidence)) + _h3("Price chart")
+                + (_why_line(chart_why) if isinstance(chart_why, str) else ""))
+        head_html = f"<style>{_CSS}</style>" + f'<div class="drp">{head}</div>'
+    except Exception:
+        _log.warning("research_report_html: the report head couldn't be rendered", exc_info=True)
+        head_html = _fallback_fragment()
+    try:
+        tail = _note_lines(chart_notes) + "".join(_tail_parts(core, evidence, bool(mask)))
+        tail_html = f"<style>{_CSS}</style>" + f'<div class="drp">{tail}</div>'
+    except Exception:
+        _log.warning("research_report_html: the report tail couldn't be rendered", exc_info=True)
+        tail_html = _fallback_fragment()
+    return head_html, tail_html
+
+
+def render_document(core, evidence, *, chart_html=None, chart_why=None, chart_notes=(), title) -> str:
     """A complete HTML document for the download: never masked (the owner's own file), the same scoped
     stylesheet, a dark page background. Never raises."""
     try:
-        content = f'<div class="drp">{_content(core, evidence, False, chart_html)}</div>'
+        content = f'<div class="drp">{_content(core, evidence, False, chart_html, chart_why, chart_notes)}</div>'
     except Exception:
         _log.warning("research_report_html: the document couldn't be rendered", exc_info=True)
         content = _fallback_fragment()

@@ -2123,6 +2123,10 @@ _GATE_FILES = {
     # wrong icon shows a check as passed), the Hide values masking of the owner's money and the section
     # order.
     "stock_analyzer/research_report_html.py",
+    # Added 2026-12-27 (A8 ResearchReportPack C3): the 📄 Full report's price chart. It draws a stop
+    # line, the entry zone and support / resistance only where the report states them, and hides the
+    # owner's trades under Hide values; a wrong gate draws a level or zone that disagrees with the call.
+    "stock_analyzer/report_chart.py",
 }
 
 
