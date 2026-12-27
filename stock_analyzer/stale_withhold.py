@@ -1988,7 +1988,7 @@ def journal_buy_note(ticker, *, held_cache, held_cache_freshness, grow, brief_da
 # withheld decision; a FIGURE surface (it shows figures from Home's frame and states no Home decision)
 # states only that its holdings are from before the last change. An unknown suffix, including "", is a
 # decision surface (fail toward the stronger statement). No `$`, `**`, `<` or `>`, and no count.
-DECISION_SURFACES = frozenset({"judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph", "sc"})
+DECISION_SURFACES = frozenset({"judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph", "sc", "rp"})
 _FIGURE_SURFACES = frozenset({"pi", "macro", "tr", "acct", "ec"})
 # A page that PRODUCES some registry keys never states those as stale on itself (🎯 My Edge
 # re-publishes its own mirrors after its banner): surface suffix -> `PORTFOLIO_DEPENDENT_KEYS` producer.

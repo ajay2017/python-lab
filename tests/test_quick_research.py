@@ -444,9 +444,12 @@ def test_research_ticker_key_context_upside_pct_clause():
     data["val_pt_choice"] = {"target": 120.0, "source": "provider"}
     data["upside_tag"] = "Yahoo Finance mean, 31 analysts"
     result = qr.research_ticker("XYZ", data)
-    assert "target" in result["bullets"][2]
-    assert "Yahoo Finance mean, 31 analysts" in result["bullets"][2]
+    # A8 C2-3: the Analyst target bullet is gone (the 📄 Full report carries the figures); the
+    # data keys stay.
+    assert "target" not in result["bullets"][2].lower()
+    assert "Yahoo Finance mean, 31 analysts" not in result["bullets"][2]
     assert result["upside_pct"] == pytest.approx(20.0)
+    assert result["analyst_target"] == pytest.approx(120.0)
 
 
 def test_research_ticker_ignores_raw_financials_analyst_target():

@@ -101,6 +101,7 @@ from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import stale_history_refetch as _stale_history_refetch   # YahooCloseLagNoFallback C1
 from stock_analyzer import research_report   # A8 C2-1: 📈 Analysis's "What would change the call?" lines (one code path with the 📄 report)
+from stock_analyzer import research_report_html   # A8 C2-3: the 📄 Full report's renderer (escapes everything; st.html takes its output as is)
 from stock_analyzer import risk_window
 from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
@@ -6429,6 +6430,53 @@ def _cached_market_trend_read(as_of_iso: str) -> dict:
         return {"result": None, "cause": _c}
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _report_bars_ok(symbol: str, as_of_iso: str):
+    """One symbol's daily bars up to the as-of close, for the 📄 Full report's move table (the sector fund and the
+    index). RAISES on an empty or unreadable download, so st.cache_data never stores a failure."""
+    import yfinance as yf
+    from stock_analyzer.data import _retry
+    from stock_analyzer import yf_watch
+    _rb_as_of = date.fromisoformat(as_of_iso)
+    raw = _retry(
+        yf_watch.watched("research_report", yf.download), symbol,
+        start=market_trend.history_start(_rb_as_of).isoformat(),
+        end=(_rb_as_of + timedelta(days=1)).isoformat(),  # end is exclusive: no partial bar for today
+        auto_adjust=True, progress=False, threads=False,
+    )
+    if raw is None or raw.empty:
+        raise RuntimeError(f"empty download for {symbol}")
+    if isinstance(raw.columns, pd.MultiIndex):
+        # a single-symbol download can still come back as ("Close", "XLK"): keep this symbol's columns
+        _rb_hit = [_v for _v in dict.fromkeys(raw.columns.get_level_values(1))
+                   if str(_v).upper() == symbol.upper()]
+        if not _rb_hit:
+            raise RuntimeError(f"no columns for {symbol} in the download")
+        raw = raw.xs(_rb_hit[0], axis=1, level=1)
+    if "Close" not in raw.columns:
+        raise RuntimeError(f"no Close column for {symbol}")
+    # No finite close ON the as-of session (a Yahoo-lag missing row, an all-NaN Close) is a failed
+    # read: raise so the 1-hour cache never keeps it; `_report_bars` holds the None for 5 minutes.
+    _rb_close = pd.to_numeric(raw["Close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    _rb_days = pd.DatetimeIndex(raw.index)
+    if _rb_days.tz is not None:
+        _rb_days = _rb_days.tz_localize(None)
+    if not _rb_close[_rb_days.normalize() == pd.Timestamp(_rb_as_of)].notna().any():
+        raise RuntimeError(f"no close for {symbol} on {as_of_iso}")
+    return raw
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _report_bars(symbol: str, as_of_iso: str):
+    """`_report_bars_ok` with the failure turned into None (cached 5 min only, so a bad fetch
+    retries soon). None = couldn't be fetched; the report builder says so per row."""
+    try:
+        return _report_bars_ok(symbol, as_of_iso)
+    except Exception as _e:
+        print(f"[research_report] bars read failed for {symbol} {as_of_iso}: {type(_e).__name__}: {_e}")
+        return None
+
+
 def _trend_cause(result, as_of_iso=None):
     """The proven cause dict of an UNREAD trend (`result` None) for the as-of session, else
     None (the trend read, or no cause could be proven). Display plumbing only: never decides.
@@ -7350,6 +7398,116 @@ def _trend_dialog(result):
         st.rerun()
 
 
+# ── 🏠 Research a Stock → 📄 Full report (A8 C2-3; docs/plans/research-report-pack.md) ──
+# Render-only wiring: the decision is the Research box's own (`rl`, from `_relay_buy_view`), the
+# sections are `research_report.build_core` / `build_evidence`, the HTML is `research_report_html`.
+# This dialog NEVER reads the book or the decision a second time (no `_relay_buy_view`, no `load_all`).
+@st.dialog("📄 Full report", width="large")
+def _report_dialog(t, raw, rl):
+    """The Research box's own `_qr_t`, `_qr_raw` and `_qr_rl`, rendered as the full report. A failure
+    to build says so and logs; it never takes the page down."""
+    try:
+        _render_portfolio_stale_banner(key_suffix="rp")
+        t = str(t).strip().upper()   # as 📈 Analysis does; the box's `_qr_t` is already upper-case
+        _rp_book = rl["book"]
+        _rp_dec = rl.get("decision")
+        _rp_dec = _rp_dec if isinstance(_rp_dec, dict) else None
+        _rp_now = rl["now_et"]
+        _rp_today = _today_et()
+        _rp_pc = rl["price_check"]
+        _rp_wl = page_sizing.watchlist_members(
+            st.session_state.get("watchlist"), st.session_state.get("_db_load_failure"))
+        # The C2-1 Analysis rule: None = the book couldn't be read; an unpriced holding is held.
+        _rp_held = (None if _rp_book["holdings_state"] == "unknown"
+                    else (t in _rp_book["held_set"] or t in _rp_book["unpriced"]))
+        # Display-only (owner N5): the group read the decision used, for a NOT-held name only.
+        _rp_gwb = research_report.NOT_COMPUTED
+        if _rp_held is False:
+            try:
+                _rp_gwb = group_cap_surfaces.decide_for(_rp_book["group_read"], t, raw)
+            except Exception:
+                import logging as _rp_glog
+                _rp_glog.getLogger(__name__).warning(
+                    "report group read failed for %s", t, exc_info=True)
+                _rp_gwb = None
+        _rp_rc_raw = (_get_or_offline(st.session_state, "_reduce_calls")
+                      if _coord_cache_state("_reduce_calls") == "ready" else None)
+        _rp_home = research_report.home_inputs(
+            memo=_rp_book["memo"],
+            port_df=_rp_book["pdf"],
+            held_data=_get_or_offline(st.session_state, "_last_held_data"),
+            ticker=t,
+            read_row=stale_withhold.analysis_read(
+                _verified_act_today_read(), _rp_rc_raw, t, decision=_rp_dec,
+                frame_current=_frame_current(), held=bool(_rp_held)))
+        _rp_mask = bool(st.session_state.get("_privacy", True))   # unreadable = masked
+        with st.spinner("Building the report…"):
+            # STRICT journal read (None = couldn't read): never `st.session_state.trades_df`, whose
+            # zero-row frame reads "No trades of T in your journal" even after a failed read.
+            _rp_trades = _budget_strict_trades()
+            # saved-research rows: the report lists every row it is handed, so the page asks for 5
+            _rp_saved = db.load_analyst_coverage_or_none(ticker=t, limit=5)
+            # The move table's frames end at the report's own as-of session. A naive or missing
+            # clock means no fetch (the builder then shows the clock as unread).
+            _rp_asof = (market_trend.as_of_session(_rp_now)
+                        if isinstance(_rp_now, datetime) and _rp_now.tzinfo is not None else None)
+            _rp_sf = research_report.sector_fund_for(
+                _rp_dec.get("sctx") if isinstance(_rp_dec, dict) else None)
+            _rp_fund_frame = (_report_bars(_rp_sf["fund"], _rp_asof.isoformat())
+                              if _rp_asof is not None and _rp_sf["state"] == "fund" else None)
+            _rp_index_frame = (_report_bars("^GSPC", _rp_asof.isoformat())
+                               if _rp_asof is not None else None)
+            _rp_core = research_report.build_core(
+                rl, ticker=t, bundle=raw, now_et=_rp_now, today=_rp_today,
+                price_check=_rp_pc, watchlist_members=_rp_wl,
+                etf_fund_list=None, candidate_tickers=None, group_would_be=_rp_gwb,
+                home_row=_rp_home["home_row"], home_built_at=_rp_home["home_built_at"],
+                in_earnings_window=_rp_home["in_earnings_window"])
+            _rp_ev = research_report.build_evidence(
+                rl, ticker=t, bundle=raw, now_et=_rp_now, today=_rp_today,
+                home_row=_rp_home["home_row"], home_built_at=_rp_home["home_built_at"],
+                saved_research=_rp_saved, trades_df=_rp_trades,
+                fund_frame=_rp_fund_frame, index_frame=_rp_index_frame, index_symbol="^GSPC")
+        # `render_body` escapes every value; C3 passes the chart here, None until then.
+        st.html(research_report_html.render_body(_rp_core, _rp_ev, mask=_rp_mask, chart_html=None))
+        _rp_step = _rp_core["next_step"] if isinstance(_rp_core.get("next_step"), dict) else {}
+        _rp_btn = _rp_step.get("button") if _rp_step.get("state") == "ok" else None
+        _rp_c1, _rp_c2 = st.columns([1, 1])
+        with _rp_c1:
+            st.download_button(
+                "⬇ Download report",
+                data=research_report_html.render_document(
+                    _rp_core, _rp_ev, chart_html=None,
+                    title=f"{t} full report, {_rp_today.isoformat()}"),
+                file_name=f"{t}_report_{_rp_today.isoformat()}.html",
+                mime="text/html", on_click="ignore", key="_rp_dl")
+        with _rp_c2:
+            if _rp_btn == "analyze":
+                if st.button(f"▶ Analyze {t}", key="_rp_an"):
+                    st.session_state["_pending_page"]    = "📈 Analysis"
+                    st.session_state["_analysis_ticker"] = t
+                    st.session_state["_nav_origin"]      = "📋 Today's Brief"
+                    st.rerun()
+            elif _rp_btn == "watchlist":
+                _rp_ro = bool(st.session_state.get("_readonly", False))
+                if st.button(f"➕ Add {t} to your 📋 Watchlist", key="_rp_wl", disabled=_rp_ro,
+                             help="Read-only viewer — changes are disabled" if _rp_ro else None):
+                    # DB first: the session list changes only after the save succeeded.
+                    if db.add_to_watchlist([t]) is True:
+                        _rp_sess_wl = st.session_state.get("watchlist")
+                        if isinstance(_rp_sess_wl, list) and t not in _rp_sess_wl:
+                            _rp_sess_wl.append(t)
+                        st.success(f"{t} is on your 📋 Watchlist.")
+                    else:
+                        st.error(f"{t} wasn't added: the Watchlist save failed. Try again.")
+        if _rp_mask:
+            st.caption("The download shows your figures; Hide values masks only this window.")
+    except Exception:
+        import logging as _rp_log
+        _rp_log.getLogger(__name__).warning("the full report couldn't be built for %s", t, exc_info=True)
+        st.error("The report couldn't be built.")
+
+
 def _trend_tile_lines(result):
     """{tile short name: {"text", "label"}} for the S&P 500 and NASDAQ tiles, from
     the trend result's index rows; None when the trend wasn't read (no lines)."""
@@ -7980,7 +8138,9 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
     not-held Buy's size and the view inputs. `view_pdf` is the frame the held row is read from
     (Research: Home's `port_df`); `portfolio_value` / `net_capital` / `ncap` are the sizing inputs
     the page already holds (Home: `portfolio_value`, `_f255_net_cap`, `_f255_nc`). Returns
-    `compose`'s dict plus `book` and `run`. Raises what `compose` raises.
+    `compose`'s dict plus `book` and `run`, and (A8 C2-3) the `price_check` and `now_et` the
+    decision read, so the 📄 Full report reads the same cross-check and clock. Raises what
+    `compose` raises.
 
     Batch 1b C3c: a caller-passed `book` must come with the `run` context built over the same
     set of tickers (`_relay_buy_views` builds ONE of each per page run), else this raises
@@ -8055,7 +8215,7 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
             ticker, _rb_d, view_pdf, surface=surface),
         budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
         today=_today_et(), now_et=_rb_now, epoch=_coord_epoch())
-    return {**_rb_out, "book": _rb_bk, "run": _rb_rcx}
+    return {**_rb_out, "book": _rb_bk, "run": _rb_rcx, "price_check": _rb_pc, "now_et": _rb_now}
 
 
 def _relay_buy_views(tickers, *, surface, portfolio_value) -> dict:
@@ -14146,13 +14306,17 @@ if page == "🏠 Home":
                         unsafe_allow_html=True,
                     )
             # Action buttons
-            _qr_bc1, _qr_bc2 = st.columns([3, 1])
+            # A8 C2-3: ▶ Analyze, 📄 Full report (a popup over the same decision), ✕ Clear
+            _qr_bc1, _qr_bcr, _qr_bc2 = st.columns([2, 1.4, 1])
             with _qr_bc1:
                 if st.button(f"▶ Analyze {_qr_res['ticker']}", key="_qr_full_btn"):
                     st.session_state["_pending_page"]    = "📈 Analysis"
                     st.session_state["_analysis_ticker"] = _qr_res["ticker"]
                     st.session_state["_nav_origin"]      = "📋 Today's Brief"
                     st.rerun()
+            with _qr_bcr:
+                if st.button("📄 Full report ↗", key="_qr_report_btn"):
+                    _report_dialog(_qr_t, _qr_raw, _qr_rl)
             with _qr_bc2:
                 if st.button("✕ Clear", key="_qr_clear_btn"):
                     st.session_state.pop("_qr_ticker", None)

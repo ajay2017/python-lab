@@ -661,6 +661,10 @@ SURFACE_KEYS: dict[str, tuple] = {
     # cache the add gate reads.
     "sc":    ("_grow_composites", "_port_risk_cache", "_reduce_calls",
               "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache"),
+    # A8 C2-3: the 📄 Full report relays 🔍 Research a Stock's decision; the same reads as "sc"
+    # (the bundles, the Act Today sells, the budget, the book memo, the group read, the risk cache).
+    "rp":    ("_grow_composites", "_port_risk_cache", "_reduce_calls",
+              "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache"),
     "ec":    (),
     "me":    ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_port_risk_cache",
               "_reduce_calls"),

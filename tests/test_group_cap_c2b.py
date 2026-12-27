@@ -507,7 +507,7 @@ def test_pick_hold_groups_label_firm_and_no_decision_apart():
 def test_coord_freshness_names_exactly_the_surfaces_that_read_the_cache():
     key = "_group_cap_cache"
     readers = {s for s, keys in coord_freshness.SURFACE_KEYS.items() if key in keys}
-    assert readers == {"wl", "an", "aa", "sc", "cw"}  # Watchlist, Analysis, Signals (redeploy check), Market Scanner (buy-call relay, 1b C3c-3), Catalyst Watch (1b C3d)
+    assert readers == {"wl", "an", "aa", "sc", "cw", "rp"}  # Watchlist, Analysis, Signals (redeploy check), Market Scanner (buy-call relay, 1b C3c-3), Catalyst Watch (1b C3d), 📄 Full report (A8 C2-3)
 
 
 def test_gate_registry_scan_covers_group_cap():

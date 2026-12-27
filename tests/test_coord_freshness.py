@@ -585,7 +585,8 @@ class TestRegistryGapsC2:
         the relayed buy call, so "cw" is a reader too."""
         surfaces = {s for s, keys in cf.SURFACE_KEYS.items() if "_home_synth_cache" in keys}
         # "sc": 🔍 Market Scanner's relayed call (batch 1b C3c); "cw": 🔔 Catalyst Watch's (C3d)
-        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj", "sc", "cw"}
+        # "rp": the 📄 Full report relays 🔍 Research's decision (A8 C2-3), the same reads as "sc"
+        assert surfaces == {"sm", "aa", "ra", "pa", "an", "wl", "tj", "sc", "cw", "rp"}
 
     def test_the_judge_surface_reads_the_opinion_list(self):
         assert "_judgment_opinions_today" in cf.SURFACE_KEYS["judge"]

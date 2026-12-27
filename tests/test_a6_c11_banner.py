@@ -41,7 +41,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 _APP = _ROOT / "app.py"
 ET = ZoneInfo("America/New_York")
 
-DECISION = ("judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph", "sc")   # ph: HealthOtherDimensionCopy; sc: 1b C3c
+DECISION = ("judge", "sm", "aa", "ra", "pa", "an", "wl", "tj", "me", "cw", "ph", "sc", "rp")   # ph: HealthOtherDimensionCopy; sc: 1b C3c; rp: A8 C2-3
 FIGURE = ("pi", "macro", "tr", "acct", "ec")
 _SURFACES_ALL = [s for s in cf.SURFACE_KEYS if s != "dock"] + ["", "brand_new_page"]
 _UNKNOWN = ("", "brand_new_page")
@@ -913,7 +913,9 @@ def _inside_with(call, page_if):
     return False
 
 
-@pytest.mark.parametrize("suffix", DECISION)
+# "rp" (A8 C2-3) is the 📄 Full report dialog, not a page: its banner is pinned in
+# test_22_rp_banner_is_the_first_thing_the_report_dialog_draws below.
+@pytest.mark.parametrize("suffix", [s for s in DECISION if s != "rp"])
 def test_22_the_banner_sits_at_page_level_before_any_tab_or_refresh_slot(suffix):
     calls = _banner_calls(suffix)
     assert len(calls) == 1, f"{suffix}: {len(calls)} banner calls"
@@ -924,6 +926,16 @@ def test_22_the_banner_sits_at_page_level_before_any_tab_or_refresh_slot(suffix)
     early = [n.lineno for stmt in page_if.body for n in ast.walk(stmt)
              if isinstance(n, ast.Call) and ast.unparse(n.func) in _BEFORE and n.lineno < call.lineno]
     assert not early, f"{suffix}: tab / Refresh-slot / holdings-earnings calls before the banner at {early}"
+
+
+def test_22_rp_banner_is_the_first_thing_the_report_dialog_draws():
+    calls = _banner_calls("rp")
+    assert len(calls) == 1
+    fn = next(n for n in _tree().body if isinstance(n, ast.FunctionDef) and n.name == "_report_dialog")
+    assert any(n is calls[0] for n in ast.walk(fn))
+    first = [n for n in ast.walk(fn) if isinstance(n, ast.Call)
+             and n.lineno < calls[0].lineno and ast.unparse(n.func) not in ("st.dialog",)]
+    assert not first, [ast.unparse(n.func) for n in first]
 
 
 def test_22_cw_banner_is_above_st_tabs_and_the_holdings_earnings_render():

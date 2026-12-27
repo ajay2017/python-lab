@@ -26,11 +26,12 @@ pytestmark = [pytest.mark.fast, pytest.mark.xdist_group(name="yf_watch")]
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _NAN = float("nan")
 
-SITES_16 = {
+SITES_17 = {
     "sector_returns", "factor_etfs", "scorecard_ohlc", "monthly_spy", "benchmark_mirror",
     "macro_regime", "cross_asset", "market_trend", "historical_close", "market_indices",
     "live_prices", "scanner_sectors", "scanner_movers", "stress_drawdowns",
     "stress_window", "ticker_liveness",
+    "research_report",   # A8 C2-3: the 📄 Full report's move-table frames (display only, not a decision site)
 }
 
 
@@ -777,7 +778,7 @@ def test_the_table_is_in_the_system_health_inventory():
     assert st[0].lane == "premarket" and st[0].label == "Yahoo batch-drop measurement"
 
 
-# ── AST guard: every .download is wrapped, 16 unique sites ──────────────────
+# ── AST guard: every .download is wrapped, 17 unique sites (16 + A8 C2-3's research_report) ──────────────────
 def _py_files():
     files = [_ROOT / "app.py", _ROOT / "cron_runner.py"]
     for p in sorted((_ROOT / "stock_analyzer").rglob("*.py")):
@@ -818,7 +819,7 @@ def _scan(tree):
     return sites, bad
 
 
-def test_every_download_reference_is_wrapped_and_the_16_sites_are_exact():
+def test_every_download_reference_is_wrapped_and_the_17_sites_are_exact():
     sites, unwrapped = [], []
     for path in _py_files():
         if path.name != "app.py":
@@ -830,8 +831,8 @@ def test_every_download_reference_is_wrapped_and_the_16_sites_are_exact():
         sites += found
         unwrapped += [f"{path.name}: {b}" for b in bad]
     assert unwrapped == [], f"unwrapped yfinance download reference(s): {unwrapped}"
-    assert len(sites) == len(set(sites)) == 16, sorted(sites)
-    assert set(sites) == SITES_16
+    assert len(sites) == len(set(sites)) == 17, sorted(sites)
+    assert set(sites) == SITES_17
 
 
 def test_the_guard_flags_every_unwrapped_form():
@@ -845,8 +846,8 @@ def test_the_guard_flags_every_unwrapped_form():
                 'getattr(yf, "download")(1)\n',
                 'yf_watch.watched("a", other)(yf.download)\n'):
         assert _scan(ast.parse(src))[1], src
-    # a 17th wrapped site would break the exact-16 assertion above (names unique and exact)
-    assert _scan(ast.parse('yf_watch.watched("seventeen", yf.download)(1)\n'))[0] == ["seventeen"]
+    # an 18th wrapped site would break the exact-17 assertion above (names unique and exact)
+    assert _scan(ast.parse('yf_watch.watched("eighteen", yf.download)(1)\n'))[0] == ["eighteen"]
 
 
 def test_cron_main_finally_flushes_after_the_llm_health_flush_and_before_the_disarm():

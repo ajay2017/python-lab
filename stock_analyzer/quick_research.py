@@ -123,7 +123,6 @@ def research_ticker(ticker: str, data: dict, portfolio_ctx: dict | None = None,
     # target must not reappear here. No chooser result -> no target shown.
     _pt_choice = data.get("val_pt_choice")
     target     = _pt_choice.get("target") if isinstance(_pt_choice, dict) else None
-    _pt_tag    = data.get("upside_tag")
     upside_pct = float((target - price) / price * 100) if target and price else None
 
     # Bullet 1: overall signal + composite score — withheld when fundamentals
@@ -195,7 +194,9 @@ def research_ticker(ticker: str, data: dict, portfolio_ctx: dict | None = None,
     ] if p]
     b2 = "**Price:** " + " · ".join(b2_parts)
 
-    # Bullet 3: key contextual facts (earnings, analyst revisions, price target, short interest)
+    # Bullet 3: key contextual facts (earnings, analyst revisions, short interest). The analyst
+    # target is not stated here (A8 C2-3, ResearchAnalystTargetBesideCall: a second voice beside
+    # the app's call); the 📄 Full report's Analysts section carries the figures.
     b4_parts = []
     if earnings:
         b4_parts.append(f"Earnings {earnings}")
@@ -207,10 +208,6 @@ def research_ticker(ticker: str, data: dict, portfolio_ctx: dict | None = None,
     elif net <= -2:
         b4_parts.append(
             f"📉 {revs['downgrades_90d']} analyst downgrades in 90 days (net {net:+d})"
-        )
-    if upside_pct is not None:
-        b4_parts.append(
-            f"🎯 Analyst target ${target:.2f}" + (f" ({_pt_tag})" if _pt_tag else "") + f" = {upside_pct:+.0f}% from current price"
         )
     short_pct = fins.get("short_pct_float") or 0
     if short_pct > 15:
