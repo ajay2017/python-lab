@@ -197,8 +197,7 @@ def test_every_sentinel_key_is_classified_exactly_once():
 
 
 def test_day_self_checked_and_independent_hold_what_the_plan_says():
-    assert {"_wl_budget_plan_cache", "_wl_held_cache",
-            "_new_position_budget_cache"} <= hc.DAY_SELF_CHECKED
+    assert {"_wl_held_cache", "_new_position_budget_cache"} <= hc.DAY_SELF_CHECKED
     for k in ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs",
               "_pi_factor_tilt_cache", "_coord_epoch", "_coord_stamps", "_prev_signals"):
         assert k in hc.DAY_INDEPENDENT, k
@@ -212,7 +211,7 @@ _STAMP = hc.snapshot_stamp(_et(2026, 12, 4, 14, 0))
 def _present():
     return set(hc.expiry_keys()) | {
         "_mirror_orphans", "_mirror_overexp", "_mirror_overhangs", "_pi_factor_tilt_cache",
-        "_wl_held_cache", "_wl_budget_plan_cache", "_new_position_budget_cache",
+        "_wl_held_cache", "_new_position_budget_cache",
         "_coord_epoch", "_coord_stamps", "_brief_refresh_nonce", "_prev_signals",
         "holdings_df", "nav_page", "_privacy", "_snapshot_stamp"}
 
@@ -243,7 +242,7 @@ def test_plan_expiry_prunes_only_the_expiry_stamps():
 def test_plan_expiry_leaves_the_day_independent_and_self_checked_keys():
     plan = hc.plan_expiry(_present(), _stamps(), _STAMP, _NOW_EXPIRED)
     for k in ("_mirror_orphans", "_mirror_overexp", "_mirror_overhangs",
-              "_pi_factor_tilt_cache", "_wl_held_cache", "_wl_budget_plan_cache",
+              "_pi_factor_tilt_cache", "_wl_held_cache",
               "_new_position_budget_cache", "_coord_epoch", "_coord_stamps",
               "_brief_refresh_nonce", "_prev_signals", "holdings_df", "nav_page", "_privacy"):
         assert k not in plan["pop"], k

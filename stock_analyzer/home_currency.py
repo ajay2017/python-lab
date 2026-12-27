@@ -166,11 +166,11 @@ EXPIRY_EXTRA_KEYS = frozenset({
 _EXPIRY_EXPLICIT_OTHER = frozenset({"_earnings_posture_alerts_cache"})
 
 # Keys that carry and check their own ET day, so they are NOT expired here.
-# `budget_view.grow_list_known` / `wl_plan_known` compare `cache["day"]` to today;
+# `budget_view.grow_list_known` compares `cache["day"]` to today;
 # `entry_eligibility.journal_hold_note` and `stale_withhold.journal_buy_note` check the
 # `day` of `_wl_held_cache`.
 DAY_SELF_CHECKED = frozenset({
-    "_new_position_budget_cache", "_wl_budget_plan_cache", "_wl_held_cache",
+    "_new_position_budget_cache", "_wl_held_cache",
 })
 
 # Keys whose content does not describe a Home build's day: the other producers' caches

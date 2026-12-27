@@ -99,7 +99,7 @@ def test_home_variant_rebuilds_with_the_same_lane_and_the_read(monkeypatch):
     rest1 = {k: v for k, v in k1.items() if k != "price_check"}
     assert rest0 == rest1
     assert rest0 == dict(port_df="PD", portfolio_beta=1.1, fit_state="ok", run_ctx="RC",
-                         news_items=["n"], group_read="GR", soft=None, sector_ctx=None,
+                         news_items=["n"], group_read="GR", sector_ctx=None,
                          grow_lane=None)
 
 

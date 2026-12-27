@@ -1,35 +1,27 @@
 """A6 C9a-1 (lead, failing first; spec c:/tmp/a6_handoff/a6_c9_spec.md "C9a REVISED SPEC", owner U1
 2026-12-24): 📋 Watchlist's three size hedges are DELETED with no replacement text and no size multiplier,
-and the one soft caution that stays (the Grow Today sector-overlap caution) is withheld after a trade.
+and (until C4d) the one soft caution that stayed, the Grow Today sector-overlap caution, was withheld after a trade.
+C4d deleted that caution and its stale_withhold Part 10 with it; the tests for those are gone (see
+tests/test_c4d_retired.py).
 
 U1 (stock_analyzer/watchlist_advisor.py `_portfolio_risk_gate`): the "consider a half-size entry" line
 (SECTOR_ELEVATED <= sector < SECTOR_CEILING), the "use conservative sizing" line (portfolio beta over
 PORTFOLIO_BETA_ELEVATED and ticker beta over TICKER_BETA_HIGH) and the "Active HIGH risk alert ... consider
 sizing down" block are gone. ENTER_NOW and its size are the decision; the hard gates are unchanged.
 
-watchlist_offline.decide(*, brief_offline, grow_sectors): the Risk Advisor legs are gone; one banner when the
-Brief is offline or Grow Today's sectors are unread.
+watchlist_offline.decide (deleted in C4d): the Risk Advisor legs were gone; one banner when the Brief is offline
+or Grow Today's sectors are unread.
 
 coord_freshness: `_risk_high_alerts_cache` leaves the `wl` surface (it stays registered: the sidebar badge).
 
-stale_withhold Part 10: `watchlist_soft` hands the advisor the Grow Today sector set only when it still
-stands; after a trade (a CHANGED book, an UNREAD one, or a STALE `_grow_today_sectors_cache`) the caution's
-input is withheld and the card says so (`watchlist_soft_line`). The sector-overlap caution is a SOFT line
-only: withholding it never changes the card's action.
-
 No network, no DB, no live clock."""
 import ast
-import importlib.util
-import inspect
 import json
 import pathlib
-import re
 
 import pytest
 
 from stock_analyzer import coord_freshness as cf
-from stock_analyzer import stale_withhold as sw
-from stock_analyzer import watchlist_advisor as wa
 from stock_analyzer import watchlist_offline as wo
 from stock_analyzer.constants import (
     PORTFOLIO_BETA_CEILING,
@@ -41,8 +33,6 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer.watchlist_advisor import _portfolio_risk_gate, build_watchlist_recommendation
 from tests._ast_cache import shared_tree
-from tests.test_a6_c5_signals import _changed, _cur, _view
-from tests.test_stale_withhold_c1b import _act, _book
 from tests.test_watchlist_entry_page import BEAR, _ctx, _data
 
 pytestmark = pytest.mark.fast
@@ -52,23 +42,7 @@ _APP = _ROOT / "app.py"
 _ADVISOR = _ROOT / "stock_analyzer" / "watchlist_advisor.py"
 _BASELINE = _ROOT / "scripts" / "antipattern_baseline.json"
 
-# the gate script lives in scripts/, not the package: loaded by path (tests/test_risk_card_decision.py idiom)
-_spec = importlib.util.spec_from_file_location("check_antipatterns", _ROOT / "scripts" / "check_antipatterns.py")
-_ca = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_ca)
-
-_REFRESH = "🔄 Refresh from Home."
-_NOUN = "sector-overlap caution"
-_L_CHANGED = ("No sector-overlap caution decision: your holdings or sectors changed after "
-              "🏠 Home's last check. 🔄 Refresh from Home.")
-_L_UNREAD = ("No sector-overlap caution decision: 🏠 Home hasn't checked today's holdings yet. "
-             "🔄 Refresh from Home.")
-_L_NONE = "No sector-overlap caution decision today: the check couldn't run."
-_OVERLAP_TECH = ("Daily Briefing → Grow Today is also recommending a **Technology** pick today. "
-                 "Opening both stacks sector exposure — pick the higher-conviction setup, "
-                 "or wait a day so each sector trade gets evaluated on its own merits.")
 _HEDGE_PHRASES = ("half-size", "conservative sizing", "sizing down", "active high risk alert", "consider")
-_BAD_CHARS = re.compile(r"\$|\*\*|\d|<|>")
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
@@ -77,28 +51,6 @@ def _ctx_gate(sector_wt=5.0, **over):
     c = {"sector_weight_pct": sector_wt, "sector_of_ticker": "Technology"}
     c.update(over)
     return c
-
-
-def _read_current():
-    return _cur(_view(_act("deterioration_exit", "AAA")))
-
-
-def _read_unread():
-    return {"view": None, "why": "stale", "book": _book(sw.UNREAD, None, None), "partial": None}
-
-
-def _read_offline():
-    return {"view": None, "why": "offline", "book": _book(sw.OFFLINE, None, None), "partial": None}
-
-
-def _soft(read, grow=("Technology",), fresh=cf.FRESH, tickers=None):
-    return sw.watchlist_soft(read, grow_sectors=list(grow) if isinstance(grow, tuple) else grow,
-                             grow_freshness=fresh, grow_sector_tickers=tickers)
-
-
-def _withheld(reason, line, refresh):
-    return {"grow_sectors": set(), "grow_sector_tickers": None, "withheld": True,
-            "reason": reason, "line": line, "refresh": refresh}
 
 
 def _all_strings(o):
@@ -110,14 +62,6 @@ def _all_strings(o):
     elif isinstance(o, (list, tuple, set, frozenset)):
         for v in o:
             yield from _all_strings(v)
-
-
-def _card(pctx, tone=None, ticker="XYZ"):
-    """A real Watchlist card: ENTER_NOW (flat / no entry check) or ENTRY_HELD (bear tone)."""
-    if tone is None:
-        return build_watchlist_recommendation(ticker, _data(), portfolio_ctx=pctx)
-    return build_watchlist_recommendation(ticker, _data(), portfolio_ctx=pctx,
-                                          entry_ctx=_ctx(tone_state=tone))
 
 
 _BETA_PAIR_ENTER = dict(portfolio_beta=PORTFOLIO_BETA_ELEVATED + 0.05)     # below the hard pair
@@ -171,16 +115,6 @@ def test_active_high_risk_alerts_are_ignored(alerts):
     assert _portfolio_risk_gate(1.0, _ctx_gate(5.0, active_high_risk_alerts=alerts), "XYZ") is None
 
 
-def test_overlap_with_alerts_carries_the_overlap_text_only():
-    base = _ctx_gate(5.0, grow_today_sectors={"Technology"})
-    plain = _portfolio_risk_gate(1.0, base, "XYZ")
-    assert plain == {"severity": "soft", "kind": "mixed", "reason": _OVERLAP_TECH}
-    with_alerts = _portfolio_risk_gate(
-        1.0, {**base, "active_high_risk_alerts": ["Beta too high", "Sharpe low"]}, "XYZ")
-    assert with_alerts == plain
-    assert "Active HIGH" not in with_alerts["reason"] and "Beta too high" not in with_alerts["reason"]
-
-
 # ═══ 4. no size multiplier ═══════════════════════════════════════════════════
 
 @pytest.mark.parametrize("name,pctx,data_over", [
@@ -228,24 +162,6 @@ def test_no_card_string_carries_a_size_hedge(pctx, tone):
 
 # ═══ 6. firing controls: the two soft lines that stay ════════════════════════
 
-def test_overlap_soft_line_still_fires_on_a_card():
-    card = _card(_ctx_gate(5.0, grow_today_sectors={"Technology"}))
-    assert card["action"] == "ENTER_NOW"
-    assert card["portfolio_caution"] == _OVERLAP_TECH
-
-
-def test_overlap_soft_line_still_fires_on_a_held_card():
-    card = _card(_ctx_gate(5.0, grow_today_sectors={"Technology"}), tone=BEAR)
-    assert card["action"] == "ENTRY_HELD"
-    assert card["portfolio_caution"] == _OVERLAP_TECH
-
-
-def test_overlap_skips_when_the_grow_pick_is_this_ticker_control():
-    g = _portfolio_risk_gate(1.0, _ctx_gate(5.0, grow_today_sectors={"Technology"},
-                                            grow_today_sector_tickers={"Technology": {"XYZ"}}), "XYZ")
-    assert g is None
-
-
 def test_provider_label_soft_lines_still_fire():
     g = _portfolio_risk_gate(1.0, _ctx_gate(5.0, sector_label_source="provider"), "XYZ")
     assert g == {"severity": "soft", "kind": "mixed", "reason": (
@@ -256,15 +172,6 @@ def test_provider_label_soft_lines_still_fire():
     assert g == {"severity": "soft", "kind": "mixed", "reason": (
         "Sector taken from the provider label (Information Technology → Technology); add it to the "
         "curated sector map to confirm.")}
-
-
-def test_overlap_and_provider_lines_join_with_a_space_and_nothing_else():
-    g = _portfolio_risk_gate(1.0, _ctx_gate(27.0, grow_today_sectors={"Technology"},
-                                            sector_label_source="provider",
-                                            active_high_risk_alerts=["x"]), "XYZ")
-    assert g["reason"] == (
-        _OVERLAP_TECH + " Sector taken from the provider label (Technology); the curated sector "
-        "ceiling may undercount. Add this ticker to the curated sector map for an exact check.")
 
 
 # ═══ 7. source pins ══════════════════════════════════════════════════════════
@@ -286,330 +193,17 @@ def test_advisor_still_imports_the_hard_gate_constants_control():
 
 # ═══ 8. watchlist_offline ════════════════════════════════════════════════════
 
-_LINE_BRIEF = ("Today's Brief couldn't be built — open 🏠 Home to rebuild it. Until it is, the "
-               "sector-overlap caution on Ready to Enter can't run.")
-_LINE_SECTORS = ("Grow Today's sectors couldn't be read, so the sector-overlap caution on "
-                 "Ready to Enter can't run — open 🏠 Home to rebuild today's Brief.")
-_TITLE_CAUTIONS = "⚠ A Ready to Enter caution can't run"
-_FOOTER = "The Watchlist still shows stock-level signals; only this cross-check is off."
-
-
-def test_offline_literals():
-    assert wo.TITLE_BRIEF == "⚠ Today's Brief offline"
-    assert wo.TITLE_CAUTIONS == _TITLE_CAUTIONS
-    assert wo.LINE_BRIEF == _LINE_BRIEF
-    assert wo.LINE_SECTORS == _LINE_SECTORS
-    assert wo.LINE_FOOTER == _FOOTER
-
 
 def test_offline_risk_advisor_lines_are_deleted():
     assert not hasattr(wo, "LINE_RISK_UNMEASURED")
     assert not hasattr(wo, "LINE_RISK_ADVISOR")
 
 
-def test_offline_decide_signature_is_two_keyword_only_args():
-    params = inspect.signature(wo.decide).parameters
-    assert list(params) == ["brief_offline", "grow_sectors"]
-    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in params.values())
-
 
 def test_offline_kept_helpers_still_there_control():
     assert wo._UNMEASURED_NOTE_OPENS == "Portfolio risk can't be measured"
     assert callable(wo.todays_risk_coverage) and callable(wo._unmeasured)
 
-
-@pytest.mark.parametrize("grow", [[], ["Technology"], set(), {"Technology"}, ("Energy",), "junk", 7, {}])
-def test_offline_no_banner_when_the_brief_is_up_and_sectors_were_read(grow):
-    assert wo.decide(brief_offline=False, grow_sectors=grow) is None
-
-
-@pytest.mark.parametrize("brief", [False, None, 0, ""])
-def test_offline_unread_sectors_alone_state_the_sectors_line(brief):
-    assert wo.decide(brief_offline=brief, grow_sectors=None) == {
-        "title": _TITLE_CAUTIONS, "lines": [_LINE_SECTORS, _FOOTER]}
-
-
-@pytest.mark.parametrize("grow", [None, [], ["Technology"]])
-def test_offline_a_failed_brief_names_the_brief_not_the_sectors(grow):
-    assert wo.decide(brief_offline=True, grow_sectors=grow) == {
-        "title": "⚠ Today's Brief offline", "lines": [_LINE_BRIEF, _FOOTER]}
-
-
-class _BoomBool:
-    def __bool__(self):
-        raise RuntimeError("x")
-
-
-def test_offline_a_junk_input_reads_as_the_sectors_banner_never_raises():
-    assert wo.decide(brief_offline=_BoomBool(), grow_sectors=[]) == {
-        "title": _TITLE_CAUTIONS, "lines": [_LINE_SECTORS, _FOOTER]}
-
-
-# ═══ 9. watchlist_soft: constants and the standing leg ═══════════════════════
-
-def test_soft_wordings_are_pinned():
-    assert sw._WL_SOFT_NOUN == _NOUN
-    assert sw._WL_SOFT_NONE == _L_NONE
-    assert sw.text("changed", noun=sw._WL_SOFT_NOUN) == _L_CHANGED
-    assert sw.text("unread", noun=sw._WL_SOFT_NOUN) == _L_UNREAD
-
-
-@pytest.mark.parametrize("raw", [["Technology", "Energy"], ("Technology", "Energy"),
-                                 {"Technology", "Energy"}, frozenset({"Technology", "Energy"})])
-def test_a_current_book_with_a_fresh_cache_stands_and_equals_the_old_set_of_raw(raw):
-    s = sw.watchlist_soft(_read_current(), grow_sectors=raw, grow_freshness=cf.FRESH,
-                          grow_sector_tickers=None)
-    assert s == {"grow_sectors": set(raw), "grow_sector_tickers": None, "withheld": False,
-                 "reason": None, "line": None, "refresh": False}
-    assert isinstance(s["grow_sectors"], set)
-
-
-def test_a_clean_empty_list_stands_as_an_empty_set_not_a_withhold():
-    s = _soft(_read_current(), grow=[])
-    assert s == {"grow_sectors": set(), "grow_sector_tickers": None, "withheld": False,
-                 "reason": None, "line": None, "refresh": False}
-
-
-def test_a_standing_leg_passes_the_ticker_map_through_and_does_not_mutate_the_input():
-    raw = ["Technology"]
-    tk = {"Technology": {"XYZ"}}
-    s = sw.watchlist_soft(_read_current(), grow_sectors=raw, grow_freshness=cf.FRESH,
-                          grow_sector_tickers=tk)
-    assert s["grow_sector_tickers"] == {"Technology": {"XYZ"}}
-    assert s["grow_sectors"] == {"Technology"}
-    assert raw == ["Technology"] and tk == {"Technology": {"XYZ"}}
-
-
-def test_the_ticker_map_defaults_to_none():
-    s = sw.watchlist_soft(_read_current(), grow_sectors=["Technology"], grow_freshness=cf.FRESH)
-    assert s["grow_sector_tickers"] is None and s["withheld"] is False
-
-
-def test_the_standing_set_feeds_the_advisor_exactly_as_the_old_set_of_raw_did():
-    raw = ["Technology"]
-    soft = sw.watchlist_soft(_read_current(), grow_sectors=raw, grow_freshness=cf.FRESH,
-                             grow_sector_tickers={"Energy": {"AAA"}})
-    old = _card(_ctx_gate(5.0, grow_today_sectors=set(raw),
-                          grow_today_sector_tickers={"Energy": {"AAA"}}))
-    new = _card(_ctx_gate(5.0, grow_today_sectors=soft["grow_sectors"],
-                          grow_today_sector_tickers=soft["grow_sector_tickers"]))
-    assert new == old
-    assert new["portfolio_caution"] == _OVERLAP_TECH
-
-
-# ═══ 10. watchlist_soft: withheld legs ═══════════════════════════════════════
-
-def test_a_changed_book_withholds_as_changed_with_the_refresh_button():
-    s = sw.watchlist_soft(_changed(), grow_sectors=["Technology"], grow_freshness=cf.FRESH,
-                          grow_sector_tickers={"Technology": {"AAA"}})
-    assert s == _withheld("changed", _L_CHANGED, True)
-
-
-def test_an_unread_book_withholds_as_unread_with_the_refresh_button():
-    s = sw.watchlist_soft(_read_unread(), grow_sectors=["Technology"], grow_freshness=cf.FRESH,
-                          grow_sector_tickers={"Technology": {"AAA"}})
-    assert s == _withheld("unread", _L_UNREAD, True)
-
-
-def test_a_current_book_with_a_stale_grow_cache_withholds_as_changed():
-    s = sw.watchlist_soft(_read_current(), grow_sectors=["Technology"], grow_freshness=cf.STALE,
-                          grow_sector_tickers={"Technology": {"AAA"}})
-    assert s == _withheld("changed", _L_CHANGED, True)
-
-
-def test_a_current_book_with_a_stale_cache_and_unread_sectors_is_changed_not_none():
-    assert _soft(_read_current(), grow=None, fresh=cf.STALE) == _withheld("changed", _L_CHANGED, True)
-
-
-def test_the_book_leg_outranks_the_cache_legs_in_the_stated_order():
-    # CHANGED beats an unread cache and a stale one; UNREAD beats a stale one
-    assert _soft(_changed(), grow=None, fresh=cf.FRESH) == _withheld("changed", _L_CHANGED, True)
-    assert _soft(_changed(), grow=None, fresh=cf.STALE) == _withheld("changed", _L_CHANGED, True)
-    assert _soft(_read_unread(), grow=None, fresh=cf.FRESH) == _withheld("unread", _L_UNREAD, True)
-    assert _soft(_read_unread(), grow=["Technology"], fresh=cf.STALE) == _withheld("unread", _L_UNREAD, True)
-
-
-def test_a_withheld_leg_drops_the_ticker_map_even_when_one_is_passed():
-    for read, fresh in ((_changed(), cf.FRESH), (_read_unread(), cf.FRESH), (_read_current(), cf.STALE)):
-        s = _soft(read, grow=["Technology"], fresh=fresh, tickers={"Technology": {"AAA"}})
-        assert s["grow_sector_tickers"] is None and s["grow_sectors"] == set()
-        assert s["withheld"] is True
-
-
-# ═══ 11. watchlist_soft: unreadable sectors ("none") ═════════════════════════
-
-class _BadList(list):
-    def __iter__(self):
-        raise RuntimeError("x")
-
-
-@pytest.mark.parametrize("raw", [
-    None, "Technology", "", ["Technology", 3], ["Technology", None], [1], (1,), [["Technology"]], [{}],
-    {"Technology": 1}, {}, 7, 1.5, True, object(),
-])
-def test_unreadable_sectors_on_a_current_fresh_book_say_the_check_couldnt_run(raw):
-    s = sw.watchlist_soft(_read_current(), grow_sectors=raw, grow_freshness=cf.FRESH,
-                          grow_sector_tickers={"Technology": {"AAA"}})
-    assert s == _withheld("none", _L_NONE, False)
-
-
-def test_a_bare_string_is_never_split_into_letters():
-    s = _soft(_read_current(), grow="Technology")
-    assert s["reason"] == "none" and s["grow_sectors"] == set()
-
-
-@pytest.mark.parametrize("fresh", [cf.FRESH, cf.ABSENT])
-def test_an_offline_book_follows_the_cache_alone_and_stands(fresh):
-    s = _soft(_read_offline(), grow=["Technology"], fresh=fresh, tickers={"Technology": {"AAA"}})
-    assert s == {"grow_sectors": {"Technology"}, "grow_sector_tickers": {"Technology": {"AAA"}},
-                 "withheld": False, "reason": None, "line": None, "refresh": False}
-
-
-def test_an_offline_book_with_unread_sectors_says_none_without_a_refresh_button():
-    assert _soft(_read_offline(), grow=None, fresh=cf.FRESH) == _withheld("none", _L_NONE, False)
-    assert _soft(_read_offline(), grow=None, fresh=cf.ABSENT) == _withheld("none", _L_NONE, False)
-
-
-def test_an_offline_book_with_a_stale_cache_is_still_changed():
-    assert _soft(_read_offline(), grow=["Technology"], fresh=cf.STALE) == _withheld(
-        "changed", _L_CHANGED, True)
-
-
-@pytest.mark.parametrize("read", [None, "x", {}, 7, {"book": "x"}, {"book": {"state": "weird"}}])
-@pytest.mark.parametrize("fresh", [cf.FRESH, cf.ABSENT])
-def test_an_unknown_book_follows_the_cache_alone(read, fresh):
-    s = _soft(read, grow=["Technology"], fresh=fresh)
-    assert s == {"grow_sectors": {"Technology"}, "grow_sector_tickers": None,
-                 "withheld": False, "reason": None, "line": None, "refresh": False}
-    assert _soft(read, grow=None, fresh=fresh) == _withheld("none", _L_NONE, False)
-
-
-@pytest.mark.parametrize("read", [None, "x", {}, {"book": {"state": "weird"}}])
-def test_an_unknown_book_with_a_stale_cache_is_changed(read):
-    assert _soft(read, grow=["Technology"], fresh=cf.STALE) == _withheld("changed", _L_CHANGED, True)
-
-
-# ═══ 12. watchlist_soft never raises ═════════════════════════════════════════
-
-class _Boom(dict):
-    def get(self, *a, **k):
-        raise RuntimeError("x")
-
-    def __getitem__(self, k):
-        raise RuntimeError("x")
-
-
-# object() is an unknown book (not a dict), which stands on a FRESH cache (OQ1; test_an_unknown_book_follows_the_cache_alone); only a read whose access raises falls back.
-@pytest.mark.parametrize("read", [_Boom(), _Boom(book={"state": sw.CURRENT})])
-def test_a_read_that_raises_is_withheld_as_none(read):
-    s = sw.watchlist_soft(read, grow_sectors=["Technology"], grow_freshness=cf.FRESH,
-                          grow_sector_tickers={"Technology": {"AAA"}})
-    assert s == _withheld("none", _L_NONE, False)
-
-
-def test_sectors_that_raise_on_iteration_are_withheld_as_none():
-    s = sw.watchlist_soft(_read_current(), grow_sectors=_BadList(["Technology"]),
-                          grow_freshness=cf.FRESH, grow_sector_tickers={"Technology": {"AAA"}})
-    assert s == _withheld("none", _L_NONE, False)
-
-
-def test_unhashable_elements_do_not_raise_a_type_error():
-    for raw in ([["a"]], [{"a": 1}], [[]], [set()]):
-        s = _soft(_read_current(), grow=raw)
-        assert s == _withheld("none", _L_NONE, False)
-
-
-# ═══ 13. watchlist_soft_line ═════════════════════════════════════════════════
-
-_KINDS = {
-    "stands": lambda: _soft(_read_current()),
-    "changed": lambda: _soft(_changed()),
-    "unread": lambda: _soft(_read_unread()),
-    "none": lambda: _soft(_read_current(), grow=None),
-}
-_LINE_OF = {"stands": None, "changed": _L_CHANGED, "unread": _L_UNREAD, "none": _L_NONE}
-_REFRESH_OF = {"stands": False, "changed": True, "unread": True, "none": False}
-
-
-@pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_each_soft_carries_the_pinned_line_and_refresh(kind):
-    s = _KINDS[kind]()
-    assert s["line"] == _LINE_OF[kind]
-    assert s["refresh"] is _REFRESH_OF[kind]
-    assert s["withheld"] is (kind != "stands")
-
-
-@pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_enter_now_states_the_line_whatever_the_reason(kind):
-    assert sw.watchlist_soft_line(_KINDS[kind](), "ENTER_NOW") == _LINE_OF[kind]
-
-
-@pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_entry_held_states_the_line_only_when_a_refresh_is_offered(kind):
-    expect = _LINE_OF[kind] if _REFRESH_OF[kind] else None
-    assert sw.watchlist_soft_line(_KINDS[kind](), "ENTRY_HELD") == expect
-
-
-@pytest.mark.parametrize("action", ["NEAR_ENTRY", "WAIT_ENTRY", "REMOVE", "HOLD_OFF_EARNINGS",
-                                    "DATA_UNAVAILABLE", "enter_now", "", "x", None, 7])
-@pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_every_other_action_gets_no_line(kind, action):
-    assert sw.watchlist_soft_line(_KINDS[kind](), action) is None
-
-
-@pytest.mark.parametrize("soft", [None, "x", {}, 7, [], {"line": 5, "refresh": True},
-                                  {"line": None, "refresh": True}])
-@pytest.mark.parametrize("action", ["ENTER_NOW", "ENTRY_HELD", "NEAR_ENTRY"])
-def test_a_garbage_soft_never_raises_and_states_no_line(soft, action):
-    assert sw.watchlist_soft_line(soft, action) is None
-
-
-def test_a_hand_built_soft_line_is_relayed_verbatim_on_enter_now():
-    assert sw.watchlist_soft_line({"line": "No x", "refresh": False}, "ENTER_NOW") == "No x"
-    assert sw.watchlist_soft_line({"line": "No x", "refresh": True}, "ENTRY_HELD") == "No x"
-    assert sw.watchlist_soft_line({"line": "No x", "refresh": False}, "ENTRY_HELD") is None
-
-
-# ═══ 14. text hygiene and the refresh pairing ═══════════════════════════════
-
-@pytest.mark.parametrize("kind", ["changed", "unread", "none"])
-def test_withheld_lines_are_plain_decision_text(kind):
-    line = _KINDS[kind]()["line"]
-    assert line.startswith("No sector-overlap caution decision")
-    assert not _BAD_CHARS.search(line), line
-    low = " ".join(line.split()).lower()
-    for phrase in _ca._DISCLAIMER_PHRASES:
-        assert phrase not in low, (phrase, line)
-
-
-@pytest.mark.parametrize("kind", sorted(_KINDS))
-def test_refresh_is_offered_exactly_when_the_line_names_the_button(kind):
-    s = _KINDS[kind]()
-    assert s["refresh"] is (_REFRESH in (s["line"] or ""))
-
-
-# ═══ 15. withheld never yields the Grow Today overlap text; the action is unchanged ═══
-
-def test_a_withheld_leg_never_yields_the_overlap_caution_and_the_action_is_the_same():
-    stands = _soft(_read_current(), tickers={"Technology": {"AAA"}})
-    base = _card(_ctx_gate(5.0, grow_today_sectors=stands["grow_sectors"],
-                           grow_today_sector_tickers=stands["grow_sector_tickers"]))
-    assert base["action"] == "ENTER_NOW"
-    assert "Grow Today is also recommending" in base["portfolio_caution"]      # firing control
-    for kind in ("changed", "unread", "none"):
-        s = _KINDS[kind]()
-        card = _card(_ctx_gate(5.0, grow_today_sectors=s["grow_sectors"],
-                               grow_today_sector_tickers=s["grow_sector_tickers"]))
-        assert card["action"] == base["action"]
-        assert card["portfolio_caution"] is None
-        assert not any("Grow Today is also recommending" in t for t in _all_strings(card))
-
-
-def test_a_withheld_leg_on_a_held_card_keeps_the_held_action():
-    s = _KINDS["changed"]()
-    card = _card(_ctx_gate(5.0, grow_today_sectors=s["grow_sectors"],
-                           grow_today_sector_tickers=s["grow_sector_tickers"]), tone=BEAR)
-    assert card["action"] == "ENTRY_HELD" and card["portfolio_caution"] is None
 
 
 # ═══ 16. app.py wiring (📋 Watchlist page) ═══════════════════════════════════

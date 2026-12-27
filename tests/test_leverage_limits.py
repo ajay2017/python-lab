@@ -546,12 +546,11 @@ def test_entry_day_view_reason_and_scorecard_text_never_mislabel_a_leverage_hold
                                       called_by="leverage").count("budget used") == 1
 
 
-def _plan(called_cache, asks, wl_cache=None, need_wl=False, mirror=False,
-          world=HOT):
+def _plan(called_cache, asks, mirror=False, world=HOT):
     eff, out, trades, now = _world(**world)
     plan = bv.plan_downstream(
         eff["budget_inputs"], trades, {}, out["cache"], MON, now, asks,
-        mirror_gt=mirror, need_wl=need_wl, wl_cache=wl_cache, epoch=1)
+        mirror_gt=mirror)
     return plan, out
 
 
@@ -568,10 +567,6 @@ def test_watchlist_and_analysis_results_say_leverage_on_every_path():
               "ps": _pick("CCC", 80)["sizing"]}
     plan, out = _plan(None, [gt_ask], mirror=True)
     _says_leverage(plan["results"]["CCC"]["note"])
-    # _wl_result: Analysis re-runs the Watchlist's asks
-    wl = bv.wl_plan_cache([ask], MON, 1)
-    plan, out = _plan(None, [ask], wl_cache=wl, need_wl=True)
-    _says_leverage(plan["results"]["NEW"]["note"])
 
 
 def test_buy_preview_leverage_branch_says_not_blocked_and_never_couldnt_be_checked():

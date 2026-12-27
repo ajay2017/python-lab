@@ -11,7 +11,7 @@ Groups (spec section 6, numbered in the test names):
   10 caption tier (ph)           11 line B drops Home keys    12 non-Home only: no button
   13 My Edge own mirrors         14 time-context matrix       15 phrase guard      16 never raises (N7)
   17 button == in-card rule      18 decision / figure split   19 decide_stale_banner caption tier only
-  N2 `_wl_budget_plan_cache` leaves the 📈 Analysis surface
+  N2 control: the Analysis surface's other keys stay
   20-24 app.py wiring (render only; nothing imports app.py)
 
 Wording the spec section 1 gave in pre-adversarial form is pinned in the post-adversarial form (R2 / R3 / N3 / N4 /
@@ -769,20 +769,11 @@ def test_19_all_fresh_or_absent_is_still_none():
     assert cf.decide_stale_banner({"_reduce_calls": cf.ABSENT}) is None
 
 
-# ═══ N2 `_wl_budget_plan_cache` leaves the 📈 Analysis surface ═══════════════════════════════════════════
-def test_n2_the_watchlist_plan_cache_is_not_an_analysis_surface_key():
-    assert "_wl_budget_plan_cache" not in cf.keys_for_surface("an")
-
-
+# ═══ N2 the Analysis surface keys (C4d deleted `_wl_budget_plan_cache` itself; tests/test_c4d_retired.py) ═══
 def test_n2_control_the_other_analysis_keys_stay():
     for k in ("_port_risk_cache", "_reduce_calls", "_new_position_budget_cache", "_home_synth_cache",
               "_group_cap_cache"):
         assert k in cf.keys_for_surface("an"), k
-
-
-def test_n2_a_stale_plan_cache_alone_is_silent_on_analysis():
-    r = _b(surface="an", book=CUR, stamps=dict(_FRESH, **{"_wl_budget_plan_cache": EPOCH - 1}))
-    assert r == NOTHING
 
 
 # ═══ app.py wiring (20-24) ═══════════════════════════════════════════════════════════════════════════════

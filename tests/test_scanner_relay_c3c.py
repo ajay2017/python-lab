@@ -623,7 +623,6 @@ _SC_KEYS = ("_grow_composites", "_port_risk_cache", "_reduce_calls",
 
 def test_the_sc_surface_keys_are_pinned_exactly():
     assert cf.SURFACE_KEYS["sc"] == _SC_KEYS
-    assert "_wl_budget_plan_cache" not in cf.SURFACE_KEYS["sc"]     # as "an" (A6 C11 N2)
     for k in _SC_KEYS:
         assert k in cf.PORTFOLIO_DEPENDENT_KEYS, k
 

@@ -872,7 +872,7 @@ def _ask(tk, comp, shares):
                    "capital_pct": float(shares)}}
 
 
-def test_the_plan_relay_carries_the_room_from_the_watchlist_to_analysis(monkeypatch):
+def test_the_plan_charges_one_watchlist_ask_to_the_next_ones_sector_room(monkeypatch):
     cache = bv.postpass({"grow_today": {"tone": "bull", "new_picks": [], "add_positions": [],
                                         "overflow_picks": []}},
                         _INPUTS, pd.DataFrame(columns=_COLS), {}, _TODAY, _NOW)["cache"]
@@ -899,10 +899,6 @@ def test_the_plan_relay_carries_the_room_from_the_watchlist_to_analysis(monkeypa
     assert w2["note"] == hr.budget_note(hr.BUDGET_SECTOR_HELD, {
         "by": "floor", "n": 1, "m": 20, "label": "Tech", "cap": SECTOR_CEILING})
     assert "buys only 1 of its 20 shares" in w2["note"] and "in Tech" in w2["note"]
-    an = plan([_ask("W2", 80, 20)], mirror_gt=True, independent=True, need_wl=True,
-              wl_cache=bv.wl_plan_cache(asks, _TODAY, 7), epoch=7)["results"]["W2"]
-    assert an["status"] == "budget_exhausted" and an["ps"] is None
-    assert an["exhausted_by"] == "sector_floor" and an["note"] == w2["note"]
     # a partial the room cut: scaled size, the room flag, the room note
     meta["W3"] = {"sector": "Tech", "group": None}
     part = plan([_ask("W3", 70, 6)])["results"]["W3"]

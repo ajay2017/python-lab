@@ -132,33 +132,6 @@ def test_gate_active_high_risk_alerts_are_no_longer_read():
     assert _portfolio_risk_gate(1.0, ctx) is None
 
 
-def test_the_grow_overlap_soft_concern_reads_as_a_choice_not_a_blocking_precondition():
-    """Every soft concern rides on a card whose action stays ENTER_NOW, so it must state its
-    condition and then offer a way to proceed. HONEST SCOPE: a vocabulary proxy only (narrowed after
-    Opus review, 2026-08-28); it does not prove the class. After A6 C9a-1 the Grow Today sector
-    overlap is the one soft concern left that reads as a choice (the provider-label lines are
-    instructions about the sector map and are pinned in tests/test_a6_c9a_watchlist_soft.py)."""
-    _AFFORDANCES = ("consider", "conservative", "half-size", " or ")
-    cases = {
-        "grow_today":  {"sector_of_ticker": "Energy", "grow_today_sectors": {"Energy"}},
-    }
-    for label, ctx in cases.items():
-        gate = _portfolio_risk_gate(TICKER_BETA_HIGH + 0.01, ctx)
-        assert gate is not None, f"{label} produced no gate — test premise is stale"
-        assert gate["severity"] == "soft", f"{label} is not soft; re-check this test"
-        reason = gate["reason"].lower()
-        assert any(a in reason for a in _AFFORDANCES), (
-            f"{label} soft concern offers no way to proceed: {gate['reason']!r}"
-        )
-
-
-def test_gate_soft_same_sector_as_grow_today():
-    ctx = {"sector_of_ticker": "Energy", "grow_today_sectors": {"Energy"}}
-    gate = _portfolio_risk_gate(1.0, ctx)
-    assert gate is not None
-    assert gate["severity"] == "soft"
-
-
 def test_gate_all_clear_returns_none():
     ctx = {
         "sector_weight_pct": 5.0, "sector_of_ticker": "Technology",
@@ -285,7 +258,8 @@ def test_enter_now_downgrades_to_near_entry_on_hard_portfolio_breach():
 
 
 def test_enter_now_keeps_action_but_adds_soft_caution():
-    ctx = {"sector_of_ticker": "Technology", "grow_today_sectors": {"Technology"}}
+    # C4d: the Grow Today overlap caution is deleted; the provider-label line is the soft caution left
+    ctx = {"sector_of_ticker": "Technology", "sector_label_source": "provider"}
     rec = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=ctx)
     assert rec["action"] == "ENTER_NOW"
     assert rec["portfolio_caution"] is not None
@@ -312,15 +286,15 @@ def test_enter_now_never_files_a_soft_caution_as_a_pending_condition():
 
     The caution is NOT lost: portfolio_caution carries the identical text into
     an amber banner above, which is the more prominent of the two surfaces."""
-    # A6 C9a-1: the sector-band line this used to pin is deleted; the Grow Today overlap line
-    # is the soft caution that still rides on an ENTER_NOW card.
-    ctx = {"sector_of_ticker": "Technology", "grow_today_sectors": {"Technology"}}
+    # A6 C9a-1: the sector-band line this used to pin is deleted; C4d deleted the Grow Today overlap
+    # line too, so the provider-label line is the soft caution that still rides on an ENTER_NOW card.
+    ctx = {"sector_of_ticker": "Technology", "sector_label_source": "provider"}
     rec = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=ctx)
     assert rec["action"] == "ENTER_NOW"
     assert rec["conditions_missing"] == []
     # Still disclosed, just once and in the right place. Pins the sector NAME.
     assert rec["portfolio_caution"]
-    assert "**Technology**" in rec["portfolio_caution"]
+    assert "Technology" in rec["portfolio_caution"]
 
 
 def test_a_downgraded_card_DOES_still_list_its_blocker():
@@ -623,30 +597,6 @@ def test_regression_old_raw_ctx_weight_zero_gives_enter_now_helper_ctx_differs()
     helper_rec = build_watchlist_recommendation("XYZ", _base_data(), portfolio_ctx=_helper_ctx)
     assert helper_rec["action"] == "NEAR_ENTRY"
     assert helper_rec["suppression_kind"] == "sector"
-
-
-# ─── Grow-overlap soft caution must never match UNCLASSIFIED_SECTOR/"" ───────
-
-def test_grow_overlap_fires_for_a_real_classified_sector():
-    ctx = {"sector_of_ticker": "Semiconductors", "grow_today_sectors": {"Semiconductors"}}
-    gate = _portfolio_risk_gate(1.0, ctx)
-    assert gate is not None
-    assert gate["severity"] == "soft"
-    assert "Semiconductors" in gate["reason"]
-
-
-def test_grow_overlap_never_fires_on_blank_sector_vs_other_bucket():
-    from stock_analyzer.constants import UNCLASSIFIED_SECTOR
-    ctx = {"sector_of_ticker": "", "grow_today_sectors": {UNCLASSIFIED_SECTOR}}
-    gate = _portfolio_risk_gate(1.0, ctx)
-    assert gate is None
-
-
-def test_grow_overlap_never_fires_when_sector_of_ticker_is_unclassified():
-    from stock_analyzer.constants import UNCLASSIFIED_SECTOR
-    ctx = {"sector_of_ticker": UNCLASSIFIED_SECTOR, "grow_today_sectors": {UNCLASSIFIED_SECTOR}}
-    gate = _portfolio_risk_gate(1.0, ctx)
-    assert gate is None
 
 
 # ─── D2: soft caption when the sector came from the provider label only ─────

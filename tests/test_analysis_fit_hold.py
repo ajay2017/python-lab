@@ -650,7 +650,7 @@ def test_clears_when_never_doubles_the_word_for_every_hold_kind(monkeypatch):
 
 
 # ═════════════════ 12. the fit context equals the Watchlist's gate input ═════════
-def test_portfolio_ctx_keys_equal_the_watchlists_gate_context_minus_soft_keys():
+def test_portfolio_ctx_keys_equal_the_watchlists_gate_context():
     # C4c-0: the page's `_wl_pctx` literal is gone; the one portfolio context every Watchlist card
     # (page, Home's lane, the cron) is judged on is `watchlist_card.build_card`'s `pctx`
     from tests._ast_cache import shared_tree
@@ -662,8 +662,6 @@ def test_portfolio_ctx_keys_equal_the_watchlists_gate_context_minus_soft_keys():
             found.append({k.value for k in node.value.keys
                           if isinstance(k, ast.Constant) and isinstance(k.value, str)})
     assert len(found) == 1, "expected exactly one `pctx = {...}` literal in watchlist_card.py"
-    # the soft keys the builder neutralises (the cron's values: an empty list and an empty set)
-    soft_only = {"active_high_risk_alerts", "grow_today_sectors"}
-    assert soft_only <= found[0]
+    # C4d: the builder no longer neutralises any soft keys, so its keys are exactly the page's own
     ours = set(afh.portfolio_ctx(_sctx(1.0), _bf(1.0)))
-    assert ours == found[0] - soft_only
+    assert ours == found[0]

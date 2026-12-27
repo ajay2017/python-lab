@@ -135,7 +135,7 @@ def test_both_card_kinds_use_the_one_entry_unchecked_key():
 
 
 def test_held_card_carries_soft_portfolio_caution():
-    pctx = {"sector_of_ticker": "Energy", "grow_today_sectors": {"Energy"}}   # the Grow overlap line
+    pctx = {"sector_of_ticker": "Energy", "sector_label_source": "provider"}   # the provider-label line (C4d: the Grow overlap line is gone)
     legacy = build_watchlist_recommendation("XYZ", _data(), portfolio_ctx=pctx)
     assert legacy["action"] == "ENTER_NOW" and legacy["portfolio_caution"]   # firing control
     held = _rec(ctx=_ctx(tone_state=BEAR), portfolio_ctx=pctx)

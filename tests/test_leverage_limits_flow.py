@@ -746,8 +746,7 @@ def _real_size(gross, shares):
     cache = bv.postpass(_brief(), inputs, _NO_TRADES, {}, _R_TODAY, _R_NOW)["cache"]
     ask = _ask_out(shares)
     plan = bv.plan_downstream(inputs, _NO_TRADES, {}, cache, _R_TODAY, _R_NOW, [ask["ask"]],
-                              mirror_gt=True, independent=True, need_wl=True, wl_cache=None,
-                              epoch=_EPOCH)
+                              mirror_gt=True, independent=True)
     return {"ask": ask, "plan": plan, "portfolio_value": _PV, "net_capital": _NC}
 
 

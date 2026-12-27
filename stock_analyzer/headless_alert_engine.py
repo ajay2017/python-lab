@@ -2296,8 +2296,8 @@ def compute_watchlist_entries(
             _lane = (_entry_rr_hold.in_lane(t, _lane_cache, _lane_allocs, today)
                      if _lane_cache is not None else None)
             # BuyWindowSplit Part 2 C1a: the one shared card builder (the sector context is
-            # computed above, outside this try, and handed in; the soft-caution keys the page
-            # supplies are deliberately not passed headlessly: see watchlist_card.build_card).
+            # computed above, outside this try, and handed in; since C4d no caller passes
+            # soft-caution keys, so the cron's card and the page's are built the same way).
             def _card_for(_pc, _t=t, _data=data, _gl=_lane, _ni=_news_items, _sc=_sctx):
                 # the ONE call site of the shared card builder (pass 0 and the price pass differ
                 # only in `price_check`)

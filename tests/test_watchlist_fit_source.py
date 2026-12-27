@@ -260,7 +260,7 @@ def _data(**ov):
 
 
 def _pctx(fit, **ov):
-    """The same keys the app's Watchlist builds per ticker (app.py `_wl_pctx`)."""
+    """The same keys the app's Watchlist builds per ticker (app.py `_wl_pctx`; C4d: the page literal and the soft keys are gone)."""
     c = {
         "sector_of_ticker": "Technology", "sector_weight_pct": 10.0,
         "sector_classified": True, "sector_label_source": "curated",

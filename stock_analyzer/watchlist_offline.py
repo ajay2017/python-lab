@@ -1,5 +1,6 @@
-"""Which "cross-check is offline" cause the 📋 Watchlist / 📈 Analysis banners name
-(WatchlistOfflineMislabel, docs/bug-register.md; owner screenshots 2026-12-01), plus the
+"""Which "cross-check is offline" cause the 📈 Analysis banner names (the 📋 Watchlist's
+banner went in C4d; WatchlistOfflineMislabel, docs/bug-register.md; owner screenshots
+2026-12-01), plus the
 🔗 Risk Analysis dashboard banner / Risk Action Plan view and the list 📡 Signals' sector
 REDUCE card reads while portfolio risk is unmeasured (sell-check 3C, C3).
 
@@ -10,10 +11,10 @@ alerts were unread (``_risk_high_alerts_cache`` is None). On 2026-12-01 the thir
 alone: a young holding above ``PORTFOLIO_RISK_UNMEASURED_MAX_PCT`` made the book's risk
 unmeasurable, so the alerts are None by design (``home_risk_synthesis.build_risk_bundle``)
 and the Brief was fine. This module named the real cause, one plain-text line per cause.
-A6 C9a-1 (owner U1 2026-12-24) deleted the Watchlist's active-risk-alert caution, so the
-third cause is gone from ``decide``: two causes remain (the Brief failed; Grow Today's
-sectors unread), which stay behind the sector-overlap caution. The risk-coverage helpers
-below stay: the 📈 Analysis and 🔗 Risk Analysis banners read them.
+The Watchlist's own "cross-check is offline" banner (``decide`` and its title / line
+constants) was deleted in C4d (BuyWindowSplit Part 2): the Watchlist no longer has a
+sector-overlap caution to be offline. The risk-coverage helpers below stay: the 📈 Analysis
+and 🔗 Risk Analysis banners read them.
 
 Pure: no streamlit, no db, no clock. Plain text only (the caller escapes it at the HTML
 sink). Compares no constant; the helpers read the coverage dict's ``state`` and the existing
@@ -26,15 +27,6 @@ from stock_analyzer.concentration_recs import coverage_reason
 from stock_analyzer.util import get_or_offline
 
 _STATE_UNMEASURED = "unmeasured"
-
-TITLE_BRIEF = "⚠ Today's Brief offline"
-TITLE_CAUTIONS = "⚠ A Ready to Enter caution can't run"
-
-LINE_BRIEF = ("Today's Brief couldn't be built — open 🏠 Home to rebuild it. Until it is, the "
-              "sector-overlap caution on Ready to Enter can't run.")
-LINE_SECTORS = ("Grow Today's sectors couldn't be read, so the sector-overlap caution on "
-                "Ready to Enter can't run — open 🏠 Home to rebuild today's Brief.")
-LINE_FOOTER = "The Watchlist still shows stock-level signals; only this cross-check is off."
 
 _ANALYSIS_TAIL = ("The size/stop suggestions below are based on the stock alone, not on how "
                   "it fits your existing book.")
@@ -69,29 +61,6 @@ def todays_risk_coverage(synth, today_iso, epoch=None) -> "dict | None":
         return cov if isinstance(cov, dict) else None
     except Exception:
         return None
-
-
-def decide(*, brief_offline, grow_sectors) -> "dict | None":
-    """``{"title", "lines"}`` naming the cross-check that is offline, else None.
-
-    ``brief_offline``: the session's ``_daily_brief_offline`` bool. ``grow_sectors``: the raw
-    ``_grow_today_sectors_cache`` (None = couldn't be read; ``[]`` = checked and clean, not
-    offline). A failed Brief leaves the sectors cache None, so ``LINE_BRIEF`` (which names the
-    sector-overlap caution) replaces the sectors line. Every non-None result ends with one
-    constant reassurance line. A garbage input never raises: it reads as the generic "caution
-    can't run" banner rather than hiding a gate that may be off."""
-    try:
-        brief_failed = bool(brief_offline)
-        if brief_failed:
-            line = LINE_BRIEF
-        elif grow_sectors is None:
-            line = LINE_SECTORS
-        else:
-            return None
-        title = TITLE_BRIEF if brief_failed else TITLE_CAUTIONS
-        return {"title": title, "lines": [line, LINE_FOOTER]}
-    except Exception:
-        return {"title": TITLE_CAUTIONS, "lines": [LINE_SECTORS, LINE_FOOTER]}
 
 
 def analysis_context_note(*, port_risk, risk_coverage) -> "str | None":

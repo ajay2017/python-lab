@@ -48,13 +48,6 @@ def test_the_watchlist_page_has_no_offline_banner_and_no_decide_call():
     assert _tree_calls("decide", "watchlist_offline") == []
 
 
-def test_the_pure_decide_still_takes_the_two_cause_inputs_control():
-    import inspect
-    from stock_analyzer import watchlist_offline
-    assert list(inspect.signature(watchlist_offline.decide).parameters) == [
-        "brief_offline", "grow_sectors"]
-
-
 def _tree_calls(attr, owner):
     return [n for n in ast.walk(_tree())
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
@@ -114,15 +107,6 @@ def test_todays_risk_coverage_epoch_check_only_when_given():
                                    {"date": _TODAY, "bundle": {"risk_coverage": "x"}}, "x", 3])
 def test_todays_risk_coverage_none_on_missing_or_garbage(synth):
     assert wo.todays_risk_coverage(synth, _TODAY) is None
-
-
-def test_flag_true_always_yields_a_banner():
-    """Every case where the old merged flag fired shows a banner (decide is never None)."""
-    for brief in (False, True):
-        for sectors in (None, [], ["Tech"]):
-            flag = bool(brief) or sectors is None
-            got = wo.decide(brief_offline=brief, grow_sectors=sectors)
-            assert (got is not None) == flag, (brief, sectors)
 
 
 # ═════ HeldFlatOverflowHeaders: Grow Today's held path ═════

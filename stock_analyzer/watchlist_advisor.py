@@ -26,7 +26,6 @@ from stock_analyzer.constants import (
     COMPOSITE_HOLD,
     RR_ENTRY_MIN,
     EARNINGS_IMMINENT_DAYS,
-    UNCLASSIFIED_SECTOR,
     WATCHLIST_READINESS_SCORE_PARTIAL,
     WATCHLIST_READINESS_RR_PARTIAL,
     WATCHLIST_READINESS_EARN_CLEAR_DAYS,
@@ -186,7 +185,6 @@ def _portfolio_risk_gate(ticker_beta, portfolio_ctx: dict | None,
     sector_wt    = _f(portfolio_ctx.get("sector_weight_pct"))
     port_beta    = portfolio_ctx.get("portfolio_beta")
     sector_name  = portfolio_ctx.get("sector_of_ticker") or "this sector"
-    grow_sectors = portfolio_ctx.get("grow_today_sectors") or set()
 
     # ── Hard breach: sector ≥ ceiling ────────────────────────────────────────
     if sector_wt >= SECTOR_CEILING:
@@ -327,32 +325,6 @@ def _portfolio_risk_gate(ticker_beta, portfolio_ctx: dict | None,
     # drawdown tier stay hard above; the 25-35% sector band's size bound is group-cap
     # C5c (lane A, before tripwire (i)).
     soft: list[str] = []
-    # Same-sector overlap with Grow Today: following both stacks sector
-    # exposure. Checks the RAW sector_of_ticker (never the "this sector"
-    # display fallback used elsewhere in this function) and explicitly
-    # excludes "" and UNCLASSIFIED_SECTOR — an unclassified ticker must never
-    # be read as "same sector" as anything, including another unclassified
-    # Grow Today pick that also fell back to "Other".
-    _raw_sector = portfolio_ctx.get("sector_of_ticker") or ""
-    # "Pick the higher-conviction setup" is false when the Grow Today pick in
-    # that sector IS this same ticker -- one setup, nothing to choose between.
-    # `grow_today_sector_tickers` ({sector: {tickers}}) is optional: absent or
-    # missing this sector it stays "unknown" and the caution still fires.
-    _gt_by_sector = portfolio_ctx.get("grow_today_sector_tickers")
-    _gt_here = (_gt_by_sector.get(_raw_sector) if isinstance(_gt_by_sector, dict)
-                else None)
-    _same_ticker_only = (
-        bool(_gt_here) and bool(ticker)
-        and {str(t).upper() for t in _gt_here} == {str(ticker).upper()}
-    )
-    if (_raw_sector and _raw_sector != UNCLASSIFIED_SECTOR
-            and _raw_sector in grow_sectors and not _same_ticker_only):
-        soft.append(
-            f"Daily Briefing → Grow Today is also recommending a **{sector_name}** pick today. "
-            "Opening both stacks sector exposure — pick the higher-conviction setup, "
-            "or wait a day so each sector trade gets evaluated on its own merits."
-        )
-
     # D2 (sector_gate_spec.md, 2026-09-30): the sector was classified only via
     # the provider's own label (ticker not in TICKER_SECTORS) — the ceiling
     # check above ran, but against a label the curated map has never vetted,

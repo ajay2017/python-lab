@@ -541,9 +541,7 @@ def test_plan_a_released_emailed_size_frees_room_for_another_ask():
 
 def test_plan_released_watchlist_name_reads_released_on_analysis():
     cache = bd._gt_cache([])
-    wl = {"day": bd.TODAY.isoformat(), "epoch": 1, "asks": [bd._ask("CVX", 80)]}
-    plan = bd._plan([bd._ask("CVX", 80)], cache, allocs=_rel_alloc("CVX"),
-                    need_wl=True, wl_cache=wl, epoch=1)
+    plan = bd._plan([bd._ask("CVX", 80)], cache, allocs=_rel_alloc("CVX"))
     r = plan["results"]["CVX"]
     assert r["exhausted_by"] == daily_budget.EXHAUSTED_BY_RELEASED and r["ps"] is None
 

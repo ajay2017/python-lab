@@ -359,7 +359,7 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
     # 4. Home's plan
     res = budget_view.plan_downstream(
         inputs, trades_df, allocs, use, today, now_et, list(rest.values()),
-        mirror_gt=True, independent=(mode == MODE_ANALYSIS), epoch=epoch, port_df=port_df,
+        mirror_gt=True, independent=(mode == MODE_ANALYSIS), port_df=port_df,
         size_others=(mode == MODE_ANALYSIS))
     res_rows = get_or_offline(res, "results")
     results = dict(res_rows) if isinstance(res_rows, dict) else {}

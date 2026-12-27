@@ -60,23 +60,6 @@ def _floor_other(n, m):
 FLOOR_WHY = f"what's left of today's budget buys under {PCT}% of its full size"
 
 
-def test_analysis_mirrors_a_watchlist_floor_cut_name_as_the_floor():
-    cache = _gt_cache([("GT1", 90, 16)])               # GT takes 1,600 -> 2,400 left
-    asks = [_ask("W1", 90, 22), _ask("W2", 80, 24)]    # W1 2,200 -> 200 left = 2 of 24
-    wl_plan = _plan(asks, cache)
-    w2 = wl_plan["results"]["W2"]
-    assert (w2["status"], w2["ps"], w2["note"]) == ("budget_exhausted", None,
-                                                    _floor_other(2, 24))
-    assert (w2["exhausted_by"], w2["floor_shares"], w2["uncapped_shares"]) == (
-        "remainder_floor", 2, 24)
-    wl = bv.wl_plan_cache(asks, TODAY, 7)
-    an = _plan([_ask("W2", 80, 24)], cache, mirror_gt=True, independent=True,
-               need_wl=True, wl_cache=wl, epoch=7)["results"]["W2"]
-    assert an["status"] == "budget_exhausted" and an["ps"] is None
-    assert an["note"] == _floor_other(2, 24)
-    assert an["exhausted_by"] == "remainder_floor"
-
-
 def test_analysis_mirrors_a_grow_today_floor_cut_name_as_the_floor():
     cache = _gt_cache([("GT1", 90, 38), ("GT2", 80, 24)])   # 3,800 -> 200 left = 2 of 24
     assert cache["per_ticker"]["GT2"]["exhausted_by"] == "remainder_floor"

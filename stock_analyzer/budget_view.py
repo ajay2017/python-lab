@@ -873,22 +873,12 @@ GROW_OFFLINE_WHY = "today's Grow Today list couldn't be built"
 # couldn't be read (or, on 📈 Analysis / 🏠 Research, is stale): every size is withheld.
 ROOMS_FRAME_WHY = ("the sector and group caps can't be measured until 🏠 Home rebuilds your "
                    "holdings")
-# The stamps an ask carries for the rooms (`buy_size.ask_for`, `watchlist_asks`, `wl_plan_cache`).
+# The stamps an ask carries for the rooms (`buy_size.ask_for`, `watchlist_asks`).
 _ROOM_STAMP_KEYS = ("sector", "sector_exempt", "group_room")
 
 # BuyWindowSplit Part 2 C4a: the `_plan` row of an ask that is not one of today's candidates when the
 # caller asks for no size of its own (`size_others=False`): `page_sizing` words it. One spelling.
 NOT_IN_DAY_LIST = "not_in_day_list"
-
-WL_MIRROR_NOTE = "Same size as on 📋 Watchlist"
-WL_MISSING_NOTE = ("Doesn't yet count 📋 Watchlist's Ready-to-Enter names — open "
-                   "📋 Watchlist to include them.")
-WL_REQUIRED_WHY = "📋 Watchlist's Ready-to-Enter names aren't counted yet — open 📋 Watchlist first"
-
-# Analysis without a fresh Watchlist plan: False (owner default (a)) = show
-# Analysis's own size with WL_MISSING_NOTE; True (b) = withhold it instead.
-# One switch -- tests pin both settings.
-ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST = False
 
 _SIZED_STATUSES = (daily_budget.SIZED, daily_budget.BUDGET_PARTIAL)
 
@@ -971,7 +961,7 @@ def _ps_result(status, ps=None, note=None, entry=None):
     """One result dict. A result with no floor keeps exactly {status, ps, note}; when
     the source `entry` was cut by the remainder floor (BuyWindowSplit 1a) the result
     also carries `exhausted_by`, `floor_shares` and `uncapped_shares` from it, so a
-    consumer one step downstream (Analysis mirroring the Watchlist, the scorecard
+    consumer one step downstream (a page mirroring Home's size, the scorecard
     cell) can still say the floor. An entry the owner released (BuyWindowSplit 1b) carries
     `exhausted_by` "released" and `released_at` the same way. The two leverage
     `exhausted_by` values (LeverageLimits B) carry `exhausted_by`, `floor_shares`,
@@ -1007,7 +997,7 @@ def _ps_result(status, ps=None, note=None, entry=None):
 
 
 def _exhausted_note(called, entry=None):
-    """`entry` = the `allocate` per_ticker entry (or the Watchlist's copy of it): a
+    """`entry` = the `allocate` per_ticker entry: a
     `called_by` "leverage" on it makes the note read as the leverage hold, with the
     budget's own reason; an `exhausted_by` "leverage_room" / "leverage_floor" reads as the
     leverage room's hold (LeverageLimits B); an `exhausted_by` "remainder_floor" makes it
@@ -1175,96 +1165,11 @@ def _gt_result(ps, entry, called, mirror, lane=False):
     return _ps_result(daily_budget.PASSTHROUGH, dict(ps))
 
 
-def _wl_result(ps, wl_entry, called):
-    """Analysis ask whose ticker the Watchlist already sized today: show the
-    Watchlist's own count (one share count per ticker per day), capped by this
-    page's own F-255 size."""
-    status = (wl_entry or {}).get("status")
-    wl_sh = _num((wl_entry or {}).get("shares"))
-    if status in (daily_budget.SIZED, daily_budget.BUDGET_PARTIAL,
-                  daily_budget.BUDGET_RESERVED) and wl_sh and wl_sh >= 1:
-        shown = min(int(wl_sh), int(ps["shares"]))
-        out = scale_ps(ps, shown)
-        note = (WL_MIRROR_NOTE if shown == int(wl_sh) else
-                f"Watchlist shows {int(wl_sh)}; this page's own sizing allows {shown}")
-        return _ps_result("watchlist_mirror", out, note)
-    if status == daily_budget.BUDGET_EXHAUSTED:
-        return _ps_result(status, None, _exhausted_note(called, wl_entry), wl_entry)
-    if status == daily_budget.BUDGET_UNKNOWN:
-        return _ps_result(status, None, _unknown_note("the Watchlist couldn't size it"))
-    # Not reachable via _plan (it only routes the statuses above here); if it is
-    # ever reached, withhold -- never hand back the unbudgeted F-255 size.
-    return _ps_result(daily_budget.BUDGET_UNKNOWN, None,
-                      _unknown_note("the Watchlist's result couldn't be read"))
-
-
-# Watchlist statuses Analysis may mirror / honour. Anything else (passthrough,
-# a Watchlist label, a missing status) is budgeted normally -- never copied.
-_WL_MIRROR_STATUSES = (daily_budget.SIZED, daily_budget.BUDGET_PARTIAL,
-                       daily_budget.BUDGET_RESERVED, daily_budget.BUDGET_EXHAUSTED,
-                       daily_budget.BUDGET_UNKNOWN)
-
-
-def wl_plan_cache(asks, today, epoch) -> "dict | None":
-    """The value the Watchlist publishes as `_wl_budget_plan_cache`:
-    {"day", "epoch", "asks": [{"ticker", "composite", "price", "ps"}]} -- the
-    Watchlist's ENTER_NOW ASKS (its F-255 sizings as it passed them), NOT its
-    results. 📈 Analysis re-runs the same joint plan over these asks against ITS
-    OWN current basis / trades / allocations / Home cache, so the budget part is
-    always current. The asks' own F-255 sizes and prices are the ones the
-    Watchlist last rendered: if the portfolio value has moved since, the
-    Watchlist's next render can differ until it is revisited.
-    None when the page never built its asks; an empty list is a real "checked,
-    nothing"."""
-    if not isinstance(asks, list):
-        return None
-    out = []
-    for a in asks:
-        if not isinstance(a, dict):
-            continue
-        tk = str(a.get("ticker") or "").strip().upper()
-        if not tk:
-            continue
-        ps = a.get("ps")
-        entry = {"ticker": tk, "composite": a.get("composite"),
-                 "price": a.get("price"),
-                 "ps": dict(ps) if isinstance(ps, dict) else None}
-        _copy_room_stamps(a, entry)
-        out.append(entry)
-    return {"day": _iso(today), "epoch": epoch, "asks": out}
-
-
 def home_needed(plan) -> bool:
     """True when a plan's sizes are withheld only because 🏠 Home hasn't
     published today's Grow Today list (the caller then offers a Home button)."""
     return (isinstance(plan, dict) and plan.get("state") == "unknown"
             and plan.get("reason") == HOME_NOT_LOADED_WHY)
-
-
-def needs_watchlist(plan) -> bool:
-    """True when an Analysis plan carries the "doesn't yet count 📋 Watchlist"
-    caveat (or withheld a size for that reason) -- the caller then offers a
-    Watchlist button."""
-    if not isinstance(plan, dict):
-        return False
-    res = plan.get("results")
-    for r in (res.values() if isinstance(res, dict) else ()):
-        if r.get("caveat") or WL_REQUIRED_WHY in str(r.get("note") or ""):
-            return True
-    return False
-
-
-def wl_plan_known(wl_cache, today, epoch) -> bool:
-    """The Watchlist's published asks count only when they describe TODAY and
-    the CURRENT book generation (asks are a function of the book; a trade bumps
-    the epoch) and are well formed. Nothing else is checked on purpose: the
-    asks carry no sizes of their own, so the basis, trades, allocations and
-    Home cache are all taken fresh when Analysis re-runs the plan."""
-    return (isinstance(wl_cache, dict) and wl_cache.get("day") == _iso(today)
-            and wl_cache.get("epoch") == epoch
-            and isinstance(wl_cache.get("asks"), list)
-            and all(isinstance(a, dict) and a.get("ticker")
-                    for a in wl_cache["asks"]))
 
 
 def _norm_asks(asks):
@@ -1284,8 +1189,7 @@ def _is_sized_ps(ps):
 
 
 def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
-                    mirror_gt=False, independent=False, need_wl=False,
-                    wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED,
+                    mirror_gt=False, independent=False, port_df=cap_room.NOT_WIRED,
                     size_others=True, room_links=None) -> dict:
     """Size Watchlist / Analysis asks from what is LEFT of today's budget.
 
@@ -1305,12 +1209,6 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
     the size is withheld (the `note` says why -- the BUY call itself is never
     touched). Never raises: a crash withholds every size with a visible reason.
 
-    `need_wl=True` (Analysis) makes the Watchlist's published plan `wl_cache`
-    part of the order: its sized/partial dollars are charged after Grow Today's,
-    and a ticker it sized MIRRORS the Watchlist's count. When `wl_cache` is not
-    today's / this epoch's, each size carries `caveat` (WL_MISSING_NOTE), or is
-    withheld when ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST is True.
-
     `port_df` (ClusterWeightUncapped C5c): `cap_room.NOT_WIRED` (the default) sizes without the
     post-trade sector / group rooms, exactly as before; otherwise the holdings frame the rooms are
     measured on (None / an unreadable frame withholds every size that would need a room: a plan
@@ -1329,13 +1227,11 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
         results = {}
         for a in asks_n.values():
             sub = plan_downstream(inputs, trades_df, allocs, cache, today, now,
-                                  [a], mirror_gt=mirror_gt, need_wl=need_wl,
-                                  wl_cache=wl_cache, epoch=epoch, port_df=port_df,
+                                  [a], mirror_gt=mirror_gt, port_df=port_df,
                                   size_others=size_others, room_links=room_links)
             results.update(sub["results"])
         base = plan_downstream(inputs, trades_df, allocs, cache, today, now, [],
-                               mirror_gt=mirror_gt, need_wl=need_wl,
-                               wl_cache=wl_cache, epoch=epoch, port_df=port_df,
+                               mirror_gt=mirror_gt, port_df=port_df,
                                size_others=size_others, room_links=room_links)
         base["results"] = results
         if isinstance(base.get("summary"), dict):
@@ -1347,7 +1243,7 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
         return base
     try:
         return _plan(inputs, trades_df, allocs, cache, today, now, asks_n,
-                     mirror_gt, need_wl, wl_cache, epoch, port_df=port_df,
+                     mirror_gt, port_df=port_df,
                      size_others=size_others, room_links=room_links)
     except Exception:
         res = {}
@@ -1360,8 +1256,7 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
 
 
 def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
-          need_wl=False, wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED,
-          size_others=True, room_links=None):
+          port_df=cap_room.NOT_WIRED, size_others=True, room_links=None):
     bi = inputs if isinstance(inputs, dict) else {}
     logged = daily_budget.buys_on_et_day(trades_df, today)
     basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
@@ -1378,62 +1273,14 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
     per_gt = ({str(k).upper(): v for k, v in cache["per_ticker"].items()}
               if known else {})
     called_gt = bool(known and cache.get("state") == "called")
-    wl_known = bool(need_wl and wl_plan_known(wl_cache, today, epoch))
-    per_wl: dict = {}
-    wl_asks_n = _norm_asks(wl_cache["asks"]) if wl_known else {}
-    if wl_known:
-        # Decision-4 order: re-run the Watchlist's own plan, with the SAME call
-        # shape the Watchlist page uses (joint, not mirrored), against THIS
-        # call's basis / trades / allocations / Home cache -- never a stored
-        # result. Its sized/partial dollars are charged below, ahead of Analysis.
-        wl_res = _plan(inputs, trades_df, allocs, cache, today, now,
-                       wl_asks_n, False, port_df=port_df)
-        if wl_res["state"] != "unknown":
-            for wtk, r in wl_res["results"].items():
-                wps = r.get("ps")
-                per_wl[wtk] = {
-                    "status": r.get("status"),
-                    "shares": wps.get("shares") if isinstance(wps, dict) else None,
-                    "dollars": wps.get("total_cost") if isinstance(wps, dict) else None,
-                    # entry-holds A2: the re-run plan's own basis names a leverage hold
-                    "called_by": (basis.get("called_by")
-                                  if basis.get("state") == "called" else None),
-                    "reason": basis.get("reason"),
-                }
-                if r.get("exhausted_by") == daily_budget.EXHAUSTED_BY_FLOOR:
-                    # BuyWindowSplit 1a: Analysis says the floor for a name the Watchlist cut.
-                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
-                                       floor_shares=r.get("floor_shares"),
-                                       uncapped_shares=r.get("uncapped_shares"))
-                elif r.get("exhausted_by") in _LEVERAGE_EXHAUSTED_BY:
-                    # LeverageLimits B: ... and says the leverage room for a name it held.
-                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
-                                       floor_shares=r.get("floor_shares"),
-                                       uncapped_shares=r.get("uncapped_shares"),
-                                       leverage_max=r.get("leverage_max"))
-                elif r.get("exhausted_by") == daily_budget.EXHAUSTED_BY_RELEASED:
-                    # BuyWindowSplit 1b: ... and says "Not buying today" for a released one.
-                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
-                                       released_at=r.get("released_at"))
-                elif r.get("exhausted_by") in daily_budget.ROOM_EXHAUSTED_BY:
-                    # ClusterWeightUncapped C5a: ... and says the sector / group room for a name it held.
-                    per_wl[wtk].update(exhausted_by=r.get("exhausted_by"),
-                                       floor_shares=r.get("floor_shares"),
-                                       uncapped_shares=r.get("uncapped_shares"),
-                                       **{k: r.get(k) for k in _ROOM_FIELDS})
-                if r.get("cut_by"):
-                    per_wl[wtk].update(cut_by=r.get("cut_by"),
-                                       leverage_max=r.get("leverage_max"))
-                    if r.get("cut_by") in daily_budget.ROOM_CUT_BY:
-                        per_wl[wtk].update({k: r.get(k) for k in _ROOM_FIELDS})
     # Real emailed allocation + no logged buy: its size is the locked one, even
     # for a Grow Today ticker (the email may have landed after Home rendered).
     real_alloc = {str(k).upper() for k in (allocs or {})}
     logged_keys = {str(k).upper() for k in (logged or {})}
     # BuyWindowSplit 1b: a name the owner released gets `allocate`'s verdict ("Not buying
-    # today") on every surface, never a mirrored size from a stale Grow Today / Watchlist
-    # result. Released rows stay in `allocs`, so they stay in `real_alloc` and in the `have`
-    # sets below (a pseudo-allocation must never overwrite a released entry).
+    # today") on every surface, never a mirrored size from a stale Grow Today result.
+    # Released rows stay in `allocs`, so they stay in `real_alloc` and in the `have` set
+    # below (a pseudo-allocation must never overwrite a released entry).
     _rel_rows = budget_room.released(allocs)
     released_tks = set() if _rel_rows is None else {r["ticker"] for r in _rel_rows}
 
@@ -1453,11 +1300,6 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
               and not (mirror_gt and tk in real_alloc and tk not in logged_keys)):
             results[tk] = _gt_result(ps, per_gt.get(tk), called_gt, mirror_gt,
                                      lane=tk in lane_set)
-        elif (wl_known and tk in per_wl
-              and (per_wl[tk] or {}).get("status") in _WL_MIRROR_STATUSES
-              and tk not in released_tks
-              and not (tk in real_alloc and tk not in logged_keys)):
-            results[tk] = _wl_result(ps, per_wl[tk], called_gt)
         else:
             cand = {"ticker": tk, "composite": a.get("composite"),
                     "momentum": None, "is_etf": False,
@@ -1529,18 +1371,6 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     allocs_aug[tk] = {"shares": sh, "dollars": usd, "pseudo": True,
                                       **{k: row[k] for k in _BUCKET_KEYS if k in row}}
                     pseudo_total += usd
-        # The Watchlist's own sized/partial dollars come next in the order
-        # (Analysis only): charged like Grow Today's, never double-counted.
-        have = {str(k).upper() for k in allocs_aug}
-        for tk, e in per_wl.items():
-            if (isinstance(e, dict) and e.get("status") in _SIZED_STATUSES
-                    and tk not in have and tk not in done):
-                usd, sh = _num(e.get("dollars")), _num(e.get("shares"))
-                if usd and usd > 0 and sh and sh >= 1:
-                    stamp = (cap_room.row_stamp(cap_room.meta_of(
-                        wl_asks_n.get(tk), is_etf=False, frame=frame)) if frame is not None else {})
-                    allocs_aug[tk] = {"shares": sh, "dollars": usd, "pseudo": True, **stamp}
-                    pseudo_total += usd
     res = daily_budget.allocate(basis, logged, allocs_aug, cands, rooms=rooms)
     called = res["state"] == "called"
     for c in cands:
@@ -1552,12 +1382,6 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
             # a size", named so 🏠 Research says it (never the generic "budget couldn't be checked").
             results[tk] = dict(_ps_result(daily_budget.BUDGET_UNKNOWN, None, room_unread_note(unread)),
                                room_unread=unread)
-        if need_wl and not wl_known and results[tk]["ps"] is not None:
-            if ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST:
-                results[tk] = _ps_result(daily_budget.BUDGET_UNKNOWN, None,
-                                         _unknown_note(WL_REQUIRED_WHY))
-            else:
-                results[tk]["caveat"] = WL_MISSING_NOTE
     summary = {
         "state": res["state"],
         "pct_used": res.get("pct_used"),
@@ -1581,30 +1405,8 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
     }
     if res["state"] == "unknown":
         summary = None
-    # `wl_counted`: the Watchlist's asks were re-run and charged here, so the
-    # status line's "list" figure includes Watchlist dollars (label it so).
     return {"state": res["state"], "reason": res.get("reason"), "summary": summary,
-            "results": results, "wl_counted": bool(wl_known and per_wl)}
-
-
-def grow_sector_tickers(grow) -> "dict | None":
-    """{sector: {TICKER}} over a Daily Brief's Grow Today picks + adds (the same
-    population `_grow_today_sectors_cache` is built from), for the Watchlist's
-    sector soft-caution same-ticker exclusion. None when there is no Grow Today
-    dict (unknown -- the caution then keeps firing)."""
-    if not isinstance(grow, dict):
-        return None
-    out: dict = {}
-    for key in ("new_picks", "add_positions"):
-        lst = grow.get(key)
-        for it in (lst if isinstance(lst, list) else []):
-            if not isinstance(it, dict):
-                continue
-            sec = str(it.get("sector") or "").strip()
-            tk = str(it.get("ticker") or "").strip().upper()
-            if sec and tk:
-                out.setdefault(sec, set()).add(tk)
-    return out
+            "results": results}
 
 
 def _et_date_of(ts):

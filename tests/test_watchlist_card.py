@@ -228,7 +228,7 @@ def test_the_lane_and_the_news_read_reach_the_entry_ctx_unswapped(monkeypatch, l
     assert seen["entry_ctx"]["news_read_failed"] is news_failed
 
 
-# ═════════════ the soft-caution keys ═════════════
+# ═════════════ the portfolio context ═════════════
 def _pctx_of(c, **extra):
     seen = {}
 
@@ -241,31 +241,13 @@ def _pctx_of(c, **extra):
     return seen
 
 
-def test_soft_none_is_the_crons_pctx_exactly():
+def test_the_pctx_is_the_gate_inputs_only():
+    # C4d: the soft-caution keys (`active_high_risk_alerts`, `grow_today_sectors`) and the `soft=`
+    # parameter that carried them are gone; no reader was left.
     p = _pctx_of(_case())
-    assert p["active_high_risk_alerts"] == [] and p["grow_today_sectors"] == set()
-    assert "grow_today_sector_tickers" not in p
     assert set(p) == {"sector_of_ticker", "sector_weight_pct", "sector_classified",
                       "sector_label_source", "sector_provider_label", "portfolio_beta",
-                      "fit_state", "active_high_risk_alerts", "grow_today_sectors"}
-
-
-def test_a_soft_dict_passes_through_and_nothing_else_is_overridden():
-    soft = {"active_high_risk_alerts": ["Concentration Risk"],
-            "grow_today_sectors": {"Technology"},
-            "grow_today_sector_tickers": {"Technology": ["AAA"]},
-            "portfolio_beta": 9.9}                       # not a soft key: ignored
-    p = _pctx_of(_case(), soft=soft)
-    assert p["active_high_risk_alerts"] == ["Concentration Risk"]
-    assert p["grow_today_sectors"] == {"Technology"}
-    assert p["grow_today_sector_tickers"] == {"Technology": ["AAA"]}
-    assert p["portfolio_beta"] == 1.0
-
-
-def test_a_partial_soft_dict_keeps_the_crons_value_for_the_missing_keys():
-    p = _pctx_of(_case(), soft={"grow_today_sectors": {"Energy"}})
-    assert p["grow_today_sectors"] == {"Energy"}
-    assert p["active_high_risk_alerts"] == [] and "grow_today_sector_tickers" not in p
+                      "fit_state"}
 
 
 def test_exceptions_propagate_to_the_callers_own_try():

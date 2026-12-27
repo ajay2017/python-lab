@@ -79,13 +79,12 @@ def _ask_out(shares=1, price=100.0, reason=None, ps="auto"):
 
 
 def _size(ask=None, *, cache=None, inputs=INPUTS, allocs=None, trades=NO_TRADES,
-          wl_cache=None, plan="run", pv=PV, nc=NC):
+          plan="run", pv=PV, nc=NC):
     """`research_gate`'s `size`: the REAL plan over the REAL cache, as app.py builds it."""
     ask = _ask_out() if ask is None else ask
     if plan == "run":
         plan = bv.plan_downstream(inputs, trades, {} if allocs is None else allocs, cache,
-                                  TODAY, NOW, [ask["ask"]], mirror_gt=True, independent=True,
-                                  need_wl=True, wl_cache=wl_cache, epoch=EPOCH)
+                                  TODAY, NOW, [ask["ask"]], mirror_gt=True, independent=True)
     return {"ask": ask, "plan": plan, "portfolio_value": pv, "net_capital": nc}
 
 
@@ -383,27 +382,6 @@ def test_a_grow_today_pick_left_unsized_by_the_budget_is_not_a_buy():
     assert v["title"].startswith(f"{BADGE_NO} — ")
 
 
-def test_a_watchlist_charge_that_shrinks_the_room_below_a_share_is_not_a_buy():
-    wl = bv.wl_plan_cache([{"ticker": "WLA", "composite": 80, "price": 100.0,
-                            "ps": _ps(39)}], TODAY, EPOCH)
-    ask = _ask_out(1, 100.01)
-    cache = _cache([])
-    with_wl = _size(ask, cache=cache, wl_cache=wl)
-    assert with_wl["plan"]["wl_counted"] is True
-    v = bs.research_gate(with_wl, TICKER)
-    assert v["title"] == f"{BADGE_NO} — today's room left is less than one share of {TICKER}"
-    # control: without the Watchlist's charge the same ask has its share
-    assert bs.research_gate(_size(ask, cache=cache), TICKER) is None
-
-
-def test_a_name_the_watchlist_sized_mirrors_its_count():
-    wl = bv.wl_plan_cache([{"ticker": TICKER, "composite": 80, "price": 100.0,
-                            "ps": _ps(5)}], TODAY, EPOCH)
-    size = _size(_ask_out(5, 100.0), cache=_cache([]), wl_cache=wl)
-    assert _row(size)["status"] == "watchlist_mirror" and _shares(size) == 5
-    assert bs.research_gate(size, TICKER) is None
-
-
 @pytest.mark.parametrize("bad", [None, "x", 5, [], {}, {"ask": None, "plan": {}},
                                  {"ask": "x"}, {"plan": {}}])
 def test_a_missing_or_malformed_size_is_no_decision(bad):
@@ -458,8 +436,6 @@ def test_the_inputs_are_not_mutated():
 def _scenarios():
     pick39 = _cache([("GT1", 90, 39)])
     allocs_rel = {TICKER: {"dollars": 500.0, "released_at": "2026-10-16T14:12:00+00:00"}}
-    wl = bv.wl_plan_cache([{"ticker": "WLA", "composite": 80, "price": 100.0, "ps": _ps(39)}],
-                          TODAY, EPOCH)
     big = bs.ask_for(TICKER, {"current_price": 20000.0, "stop": 19000.0, "total": 60.0},
                      {"offer_size": True}, **KW)
     nopv = bs.ask_for(TICKER, RESULT, {"offer_size": True}, **{**KW, "portfolio_value": 0.0})
@@ -480,7 +456,6 @@ def _scenarios():
         "gt_mirror": _size(_ask_out(24, 100.0), cache=_cache([(TICKER, 90, 24)])),
         "gt_exhausted": _size(_ask_out(5, 100.0),
                               cache=_cache([("GT1", 95, 40), (TICKER, 70, 10)])),
-        "watchlist_charge": _size(_ask_out(1, 100.01), cache=_cache([]), wl_cache=wl),
         "f255_portfolio": _size(nopv, cache=_cache([]), pv=0.0),
         "f255_ceiling": _size(big, cache=_cache([]), pv=100000.0, nc=80000.0),
         "f255_stop": _size(nostop, cache=_cache([])),

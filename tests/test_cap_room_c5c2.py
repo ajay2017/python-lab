@@ -171,17 +171,17 @@ def test_w4_a_stale_frame_withholds_the_watchlist_and_analysis_alike():
     an = [_wl_ask("AN1", 65, 150, sector="Tech", group=None)]
     # the same frame: both size
     ok_wl = bv.plan_downstream(INPUTS, NO_TRADES, {}, cache, TODAY, NOW, wl, port_df=df)
-    ok_an = _analysis(df, an, cache=cache, wl_asks=wl)
-    # (Analysis sizes AN1 after the Watchlist's WL1 charged Tech: 150 + 150 would pass the cap)
-    assert _sh(ok_wl, "WL1") == 150 and _sh(ok_an, "AN1") == 100
+    ok_an = _analysis(df, an, cache=cache)
+    # (C4d: Analysis no longer re-runs the Watchlist's asks, so AN1 is sized alone against Tech's room)
+    assert _sh(ok_wl, "WL1") == 150 and _sh(ok_an, "AN1") == 150
     # Home's rebuild couldn't load market data: both pages hand the planner no frame
     bad_wl = bv.plan_downstream(INPUTS, NO_TRADES, {}, cache, TODAY, NOW, wl, port_df=None)
-    bad_an = _analysis(df, an, cache=cache, wl_asks=wl, port_df=None)
+    bad_an = _analysis(df, an, cache=cache, port_df=None)
     assert bad_wl["state"] == "unknown" and bad_wl["reason"] == bv.ROOMS_FRAME_WHY
     assert bad_wl["results"]["WL1"]["ps"] is None
     assert bad_an["results"]["AN1"]["ps"] is None
     assert bad_an["results"]["AN1"]["rooms_frame"] is True
-    # Analysis never shows a count for a name the Watchlist re-run withheld
+    # Analysis never shows a count when the frame is unread
     assert bad_an["results"]["AN1"]["note"] == bv._unknown_note(bv.ROOMS_FRAME_WHY)
 
 

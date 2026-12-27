@@ -8,12 +8,11 @@ What is pinned here, all through the real functions the pages call (`buy_size.as
   T1  (24)  Research says "Buy today" iff Analysis's plan gives the name at least one share, with rooms;
   T2  (25)  a Grow Today pseudo-allocation charges its own bucket(s) once, via `bucket_of`;
   T3  (26)  independent mode gives each ask its own room; the joint (Watchlist) plan does not;
-  T4        the Watchlist re-run inside Analysis charges its sizes to their buckets;
   T5        an ETF ask has no sector room and has a group room;
   T6        an unreadable frame withholds every size, with its own reason;
   T7        `port_df` defaults to NOT_WIRED: stamps on the asks change nothing;
   T8        `apply_group` carries the group stamp on a CLEAR decision only;
-  T9/T10    `ask_for`, `watchlist_asks` and `wl_plan_cache` copy the stamps only when present;
+  T9/T10    `ask_for` and `watchlist_asks` copy the stamps only when present;
   T11       an ask's sector is the frame's sector for a curated ticker;
   T12       the time-context matrix (weekend, holiday, DST, a trade logged late);
   T13       `room_unread` never overrides released / no price;
@@ -126,14 +125,13 @@ def _wl_ask(tk, comp, shares, sector="Tech", group=_MISSING, price=100.0):
     return a
 
 
-def _analysis(df, asks, cache=None, wl_asks=(), inputs=INPUTS, trades=NO_TRADES, allocs=None,
+def _analysis(df, asks, cache=None, inputs=INPUTS, trades=NO_TRADES, allocs=None,
               today=TODAY, now=NOW, port_df=_MISSING):
     """Analysis's / Research's plan call, as the pages make it."""
     cache = _home(df, inputs=inputs, today=today, now=now) if cache is None else cache
     return bv.plan_downstream(
         inputs, trades, {} if allocs is None else allocs, cache, today, now, asks,
-        mirror_gt=True, independent=True, need_wl=True,
-        wl_cache=bv.wl_plan_cache(list(wl_asks), today, EPOCH), epoch=EPOCH,
+        mirror_gt=True, independent=True,
         port_df=df if port_df is _MISSING else port_df)
 
 
@@ -312,25 +310,6 @@ def test_26_independent_mode_gives_each_ask_its_own_room_and_joint_does_not():
 
 
 # ═══ T4: the Watchlist re-run charges its sizes to their buckets ═══════════════
-def test_4_the_watchlist_rerun_charges_its_sizes_and_an_unstamped_ask_charges_nothing():
-    df = _tech_df(15000.0)                                              # Tech room 20,000
-    w1 = _wl_ask("WL1", 95, 150, sector="Tech", group=None)             # 15,000, sized in full
-    w2 = _wl_ask("WL2", 90, 150, sector=None)                           # no stamp at all
-    wl_plan = _watchlist(df, [w1, w2])
-    assert wl_plan["results"]["WL1"]["status"] == "sized"
-    assert wl_plan["results"]["WL2"]["status"] == "budget_unknown" and wl_plan["results"]["WL2"]["ps"] is None
-    a = _wl_ask("AN1", 80, 150, sector="Tech", group=None)
-    plan = _analysis(df, [a], wl_asks=[w1, w2])
-    assert plan["wl_counted"] is True
-    assert _sh(plan, "AN1") == 50            # 20,000 - WL1's 15,000; WL2 (not sized) charged nothing
-    # control: without the Watchlist's names in the cache Analysis sees the whole room
-    assert _sh(_analysis(df, [a]), "AN1") == 150
-    # the stamps survived the cache round trip
-    cache = bv.wl_plan_cache([w1, w2], TODAY, EPOCH)
-    assert cache["asks"][0]["sector"] == "Tech" and cache["asks"][0]["group_room"] == w1["group_room"]
-    assert "sector" not in cache["asks"][1] and "group_room" not in cache["asks"][1]
-
-
 # ═══ T5: an ETF ask has no sector room, has a group room ═══════════════════════
 def test_5_an_etf_ask_has_no_sector_room_and_has_a_group_room():
     # Tech is AT its cap (35,000): a stock ask in Tech is held; the ETF's sector is exempt, but its
@@ -425,8 +404,7 @@ def test_7_not_wired_is_the_default_and_stamps_on_the_asks_change_nothing():
     assert _sh(base, "AN1") == 150
     for kw in ({}, {"port_df": cap_room.NOT_WIRED}):
         plan = bv.plan_downstream(INPUTS, NO_TRADES, {}, cache, TODAY, NOW, [stamped], mirror_gt=True,
-                                  independent=True, need_wl=True,
-                                  wl_cache=bv.wl_plan_cache([], TODAY, EPOCH), epoch=EPOCH, **kw)
+                                  independent=True, **kw)
         assert plan["results"] == base["results"]
         assert "room_unread" not in plan["results"]["AN1"]
         assert plan["state"] == "ok"
@@ -485,7 +463,7 @@ def test_9_ask_for_copies_the_stamps_only_when_its_source_is_present():
     assert held["held"] is True and held["ask"]["sector"] == "Tech"
 
 
-def test_10_watchlist_asks_and_wl_plan_cache_copy_the_stamps_only_when_present():
+def test_10_watchlist_asks_copy_the_stamps_only_when_present():
     def sizing(price, stop):
         return {"shares": 5, "total_cost": 5 * price}
     recs = [{"ticker": "AAA", "action": "ENTER_NOW", "score": 70, "price": 10.0, "stop": 9.0,
@@ -496,11 +474,6 @@ def test_10_watchlist_asks_and_wl_plan_cache_copy_the_stamps_only_when_present()
     a, b = asks
     assert a["sector"] == "Tech" and a["sector_exempt"] is True and a["group_room"] == recs[0]["group_room"]
     assert set(b) == {"ticker", "composite", "price", "ps"}                       # the old shape
-    cache = bv.wl_plan_cache(asks, TODAY, EPOCH)
-    ca, cb = cache["asks"]
-    assert ca["sector"] == "Tech" and ca["sector_exempt"] is True
-    assert ca["group_room"] == a["group_room"] and ca["group_room"] is not a["group_room"]   # a copy
-    assert set(cb) == {"ticker", "composite", "price", "ps"}
 
 
 # ═══ T11: an ask's sector is the frame's sector ═══════════════════════════════
@@ -672,7 +645,7 @@ def _pseudo_rows(per_ticker, stamps, skip):
 
 def test_14_property_no_bucket_is_sized_past_its_cap_in_either_mode():
     rng = random.Random(20261225)
-    cuts = joint_cuts = grow_charged = wl_charged = 0
+    cuts = joint_cuts = grow_charged = 0
     for _ in range(320):
         rows, cands, allocs, _links = _prop_case(rng)
         df = _df(rows)
@@ -707,28 +680,20 @@ def test_14_property_no_bucket_is_sized_past_its_cap_in_either_mode():
         if wl:
             _closure_check(frame, wl, base_allocs, _per_of(wlp["results"]), metas(wl, base_allocs))
         joint_cuts += sum(1 for r in wlp["results"].values() if r.get("cut_by") or r.get("exhausted_by"))
-        wstamps = {a["ticker"]: cap_room.row_stamp(cap_room.meta_of(a, is_etf=False, frame=frame))
-                   for a in wl_asks}
-        wpseudo = _pseudo_rows(
-            {t: {"status": r["status"], "shares": (r["ps"] or {}).get("shares"),
-                 "dollars": (r["ps"] or {}).get("total_cost")} for t, r in wlp["results"].items()},
-            wstamps, set(base_allocs))
-        wl_charged += bool(wpseudo)
-        # Analysis: each ask alone against the same room (Grow + Watchlist charged first)
+        # Analysis: each ask alone against the same room (Grow charged first)
         an_asks = [_t14_ask(c) for c in an]
         plan = bv.plan_downstream(
             _T14_INPUTS, NO_TRADES, allocs, cache, TODAY, NOW, an_asks, mirror_gt=True,
-            independent=True, need_wl=True, wl_cache=bv.wl_plan_cache(wl_asks, TODAY, EPOCH),
-            epoch=EPOCH, port_df=df)
+            independent=True, port_df=df)
         assert plan["state"] == "ok"
-        an_allocs = {**base_allocs, **wpseudo}
+        an_allocs = dict(base_allocs)
         for c in an:
             _closure_check(frame, [c], an_allocs, _per_of({c["ticker"]: plan["results"][c["ticker"]]}),
                            metas([c], an_allocs))
             r = plan["results"][c["ticker"]]
             cuts += 1 if (r.get("cut_by") or r.get("exhausted_by")) else 0
     assert cuts > 40 and joint_cuts > 20            # firing controls: the rooms bound in this corpus
-    assert grow_charged > 60 and wl_charged > 40    # and Grow / Watchlist charges were in play
+    assert grow_charged > 60                        # and Grow charges were in play
 
 
 # ═══ every sized Grow Today pick has a bucket_of row (never a worst-case pseudo-allocation) ═══

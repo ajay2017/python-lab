@@ -20,7 +20,6 @@ from stock_analyzer import act_today_view
 from stock_analyzer import budget_view as bv
 from stock_analyzer import hold_reasons as hr
 from stock_analyzer.constants import DAILY_NEW_POSITION_BUDGET_PCT
-from stock_analyzer.watchlist_advisor import _portfolio_risk_gate
 
 pytestmark = pytest.mark.fast
 
@@ -372,45 +371,7 @@ def test_scale_ps_scales_together_and_leaves_input_alone():
     assert bv.scale_ps(ps, 24) == ps and bv.scale_ps(ps, 0) == ps
 
 
-def test_grow_sector_tickers_maps_picks_and_adds_and_is_none_when_unknown():
-    g = {"new_picks": [{"ticker": "aaa", "sector": "Tech"}],
-         "add_positions": [{"ticker": "BBB", "sector": "Tech"},
-                           {"ticker": "CCC", "sector": ""}]}
-    assert bv.grow_sector_tickers(g) == {"Tech": {"AAA", "BBB"}}
-    assert bv.grow_sector_tickers(None) is None
-    assert bv.grow_sector_tickers({}) == {}
-
-
 # ------------------------------------------------------- sector soft-caution
-def _gt_ctx(by_sector):
-    return {"sector_of_ticker": "Energy", "grow_today_sectors": {"Energy"},
-            "grow_today_sector_tickers": by_sector}
-
-
-def test_sector_caution_skips_when_the_grow_today_pick_is_the_same_ticker():
-    gate = _portfolio_risk_gate(1.0, _gt_ctx({"Energy": {"XOM"}}), "xom")
-    assert gate is None
-
-
-def test_sector_caution_still_fires_for_a_different_grow_today_pick():
-    gate = _portfolio_risk_gate(1.0, _gt_ctx({"Energy": {"CVX"}}), "XOM")
-    assert gate is not None and gate["severity"] == "soft"
-    assert "pick the higher-conviction setup" in gate["reason"]
-
-
-def test_sector_caution_still_fires_when_the_same_ticker_shares_the_sector_with_another():
-    gate = _portfolio_risk_gate(1.0, _gt_ctx({"Energy": {"XOM", "CVX"}}), "XOM")
-    assert gate is not None and "higher-conviction" in gate["reason"]
-
-
-def test_sector_caution_keeps_firing_when_the_ticker_map_is_unknown():
-    # unknown (None / sector missing from the map / no ticker passed) = old behaviour
-    for ctx, tk in ((_gt_ctx(None), "XOM"), (_gt_ctx({"Tech": {"XOM"}}), "XOM"),
-                    (_gt_ctx({"Energy": {"XOM"}}), None)):
-        gate = _portfolio_risk_gate(1.0, ctx, tk)
-        assert gate is not None and gate["severity"] == "soft"
-
-
 # ------------------------------------------------------- Trade Journal line
 def test_buy_preview_includes_the_pending_buy():
     # stamped before the cash record (13:45Z): no lag adjustment of the basis
@@ -569,123 +530,10 @@ def test_trade_journal_line_sits_in_the_buy_confirm_card_before_the_button():
 
 
 # ======================================================= review round 1 fixes
-def _wl_pub(asks, cache, **kw):
-    """Run the Watchlist plan and return (plan, the cache it publishes: the ASKS)."""
-    plan = _plan(asks, cache, **kw)
-    return plan, bv.wl_plan_cache(asks, TODAY, 7)
-
-
-def _an_plan(asks, cache, wl, epoch=7, **kw):
+def _an_plan(asks, cache, **kw):
     return bv.plan_downstream(kw.pop("inputs", INPUTS), kw.pop("trades", NO_TRADES),
                               kw.pop("allocs", {}), cache, TODAY,
-                              NOW, asks, mirror_gt=True, independent=True,
-                              need_wl=True, wl_cache=wl, epoch=epoch)
-
-
-# ---- B1: Analysis counts the Watchlist's asks
-def _b1_world():
-    cache = _gt_cache([("GT1", 90, 16)])              # GT takes 1,600 -> 2,400 left
-    # W2 is 16 shares: the 400 left buys 4 = exactly the 25% remainder floor (24 would be
-    # 4 of 24, under it, and not offered).
-    wl_plan, wl = _wl_pub([_ask("W1", 90, shares=20), _ask("W2", 80, shares=16)], cache)
-    return cache, wl_plan, wl
-
-
-def test_b1_watchlist_partial_ticker_gets_the_same_count_on_analysis():
-    cache, wl_plan, wl = _b1_world()
-    assert (_sh(wl_plan, "W1"), _sh(wl_plan, "W2")) == (20, 4)
-    an = _an_plan([_ask("W1", 90, shares=24), _ask("W2", 80, shares=24)], cache, wl)
-    assert _sh(an, "W1") == 20 and _sh(an, "W2") == 4   # same count, not 20 / 24
-    assert an["results"]["W2"]["note"] == bv.WL_MIRROR_NOTE == "Same size as on 📋 Watchlist"
-    assert an["results"]["W2"]["status"] == "watchlist_mirror"
-    assert "caveat" not in an["results"]["W2"]
-
-
-def test_b1_a_non_watchlist_ticker_is_sized_from_what_the_watchlist_left():
-    cache, wl_plan, wl = _b1_world()
-    an = _an_plan([_ask("X", 70, shares=20)], cache, wl)
-    r = an["results"]["X"]
-    assert r["ps"] is None and r["status"] == "budget_exhausted"   # 2,400 all spent
-    # control: without the Watchlist's plan the same ask gets a full size
-    # (and the caveat says the Watchlist isn't counted)
-    blind = _an_plan([_ask("X", 70, shares=20)], cache, None)["results"]["X"]
-    assert blind["ps"]["shares"] == 20 and blind["caveat"] == bv.WL_MISSING_NOTE
-
-
-def test_b1_watchlist_plus_analysis_never_exceed_what_is_left():
-    cache, wl_plan, wl = _b1_world()
-    left = 2400.0
-    an = _an_plan([_ask("W1", 90, shares=24), _ask("W2", 80, shares=24),
-                   _ask("X", 70, shares=24)], cache, wl)
-    spent = sum(r["ps"]["total_cost"] for r in an["results"].values() if r["ps"])
-    # W1+W2 (the Watchlist's own) are the only spend; X has nothing left
-    assert spent == pytest.approx(left) and spent <= left + 1e-9
-
-
-def test_b1_a_stale_watchlist_plan_is_not_trusted():
-    cache, wl_plan, wl = _b1_world()
-    for bad in (dict(wl, day="2026-10-15"), dict(wl, epoch=6), None,
-                {"day": wl["day"], "epoch": 7, "asks": None}):
-        r = _an_plan([_ask("W2", 80, shares=16)], cache, bad)["results"]["W2"]
-        assert r["caveat"] == bv.WL_MISSING_NOTE, bad     # own size + disclosure
-        assert r["status"] != "watchlist_mirror"
-    ok = _an_plan([_ask("W2", 80, shares=16)], cache, wl)["results"]["W2"]
-    assert ok["status"] == "watchlist_mirror"            # control: fresh is used
-
-
-def test_b1_one_switch_flips_default_show_to_withhold(monkeypatch):
-    cache, wl_plan, wl = _b1_world()
-    ask = [_ask("X", 70, shares=20)]
-    monkeypatch.setattr(bv, "ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST", False)
-    shown = _an_plan(ask, cache, None)["results"]["X"]
-    assert shown["ps"] is not None and shown["caveat"] == bv.WL_MISSING_NOTE
-    monkeypatch.setattr(bv, "ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST", True)
-    held = _an_plan(ask, cache, None)["results"]["X"]
-    assert held["ps"] is None and bv.WL_REQUIRED_WHY in held["note"]
-    assert "open 📋 Watchlist first" in held["note"]
-    # a FRESH Watchlist plan makes the flag irrelevant (control)
-    fresh = _an_plan(ask, _gt_cache([]), bv.wl_plan_cache([], TODAY, 7))["results"]["X"]
-    assert fresh["ps"] is not None and "caveat" not in fresh
-    assert bv.ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST is True  # patched, restored after
-
-
-def test_b1_default_is_show_with_caveat():
-    assert bv.ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST is False
-
-
-def test_b1_needs_watchlist_flags_both_settings(monkeypatch):
-    cache = _gt_cache([])
-    ask = [_ask("X", 70)]
-    monkeypatch.setattr(bv, "ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST", False)
-    assert bv.needs_watchlist(_an_plan(ask, cache, None)) is True
-    monkeypatch.setattr(bv, "ANALYSIS_WITHHOLD_WITHOUT_WATCHLIST", True)
-    assert bv.needs_watchlist(_an_plan(ask, cache, None)) is True
-    fresh = bv.wl_plan_cache([], TODAY, 7)
-    assert bv.needs_watchlist(_an_plan(ask, cache, fresh)) is False
-
-
-def test_b1_watchlist_publishes_its_asks_not_its_results():
-    assert bv.wl_plan_cache(None, TODAY, 7) is None          # never built its asks
-    assert bv.wl_plan_cache("x", TODAY, 7) is None
-    empty = bv.wl_plan_cache([], TODAY, 7)                    # checked, nothing
-    assert empty == {"day": "2026-10-16", "epoch": 7, "asks": []}
-    ps = _ps(24)
-    ok = bv.wl_plan_cache([{"ticker": "a", "composite": 80, "price": 100.0, "ps": ps},
-                           {"ticker": "", "ps": None}, "junk"], TODAY, 7)
-    assert ok["asks"] == [{"ticker": "A", "composite": 80, "price": 100.0, "ps": ps}]
-    assert "results" not in ok and "home_sig" not in ok and "alloc_sig" not in ok
-    assert ok["asks"][0]["ps"] is not ps                      # a copy, not an alias
-
-
-def test_b1_registry_and_surface_wiring():
-    from stock_analyzer import coord_freshness as cf
-    k = "_wl_budget_plan_cache"
-    assert cf.tier_of(k) == cf.TIER_GATE
-    # A6 C11 N2: the banner's caption tier no longer reads it on 📈 Analysis; plan_downstream
-    # checks the plan's day/epoch itself (budget_view WL_MISSING_NOTE)
-    assert k not in cf.keys_for_surface("an")
-    assert k in cf.keys_for_producer("watchlist")
-    assert "watchlist" in cf.PRODUCER_LABELS
+                              NOW, asks, mirror_gt=True, independent=True)
 
 
 def test_b1_helper_passes_the_epoch_and_no_longer_the_published_watchlist_cache():
@@ -738,12 +586,12 @@ def test_b2_both_app_paths_go_through_postpass():
 def test_b3_analysis_shows_the_email_size_for_a_grow_today_ticker():
     cache = _gt_cache([("GT1", 90, 24)])               # Home 09:30: GT1 = 24
     allocs = {"GT1": {"shares": 10, "dollars": 1000.0}}  # email landed at 09:45
-    an = _an_plan([_ask("GT1", 90, shares=24)], cache, None, allocs=allocs)
+    an = _an_plan([_ask("GT1", 90, shares=24)], cache, allocs=allocs)
     r = an["results"]["GT1"]
     assert r["ps"]["shares"] == 10 and r["status"] == "budget_reserved"
     assert r["note"] == "Reserved by today's email run"
     # control: no allocation -> Home's own size is mirrored
-    plain = _an_plan([_ask("GT1", 90, shares=24)], cache, None)["results"]["GT1"]
+    plain = _an_plan([_ask("GT1", 90, shares=24)], cache)["results"]["GT1"]
     assert plain["ps"]["shares"] == 24 and plain["status"] == "grow_today_mirror"
     # a logged buy replaces the allocation -> back to Home's entry (not reserved)
     early = _buy("GT1", 5, 100.0, ts="2026-10-16T13:00:00+00:00")
@@ -773,13 +621,6 @@ def test_n1_mirror_min_is_pinned_and_the_note_is_honest():
     assert same["note"] == bv.GROW_TODAY_MIRROR_NOTE
 
 
-def test_n1_watchlist_mirror_min_is_pinned_too():
-    cache, wl_plan, wl = _b1_world()
-    r = _an_plan([_ask("W2", 80, shares=2)], cache, wl)["results"]["W2"]
-    assert r["ps"]["shares"] == 2
-    assert r["note"] == "Watchlist shows 4; this page's own sizing allows 2"
-
-
 def test_n4_an_entry_without_a_status_is_unknown_never_the_full_size():
     for entry in (None, {}, {"status": None}):
         r = bv._from_entry(_ps(24), entry, False)
@@ -790,112 +631,6 @@ def test_n4_an_entry_without_a_status_is_unknown_never_the_full_size():
 
 
 # ======================================================= review round 2 fixes
-def _w1_world(allocs_then=None):
-    """Watchlist rendered W1 (20 sh) with Grow Today at 16; returns
-    (home cache, published wl cache)."""
-    cache = _gt_cache([("GT1", 90, 16)])
-    asks = [_ask("W1", 90, shares=20)]
-    plan = _plan(asks, cache, allocs={} if allocs_then is None else allocs_then)
-    assert _sh(plan, "W1") == 20
-    return cache, bv.wl_plan_cache(asks, TODAY, 7)
-
-
-def test_r2a_an_email_after_the_watchlist_render_beats_the_watchlist_count():
-    cache, wl = _w1_world()
-    allocs = {"W1": {"shares": 15, "dollars": 1500.0}}      # 09:45 email
-    r = _an_plan([_ask("W1", 90, shares=24)], cache, wl, allocs=allocs)["results"]["W1"]
-    assert r["ps"]["shares"] == 15 and r["status"] == "budget_reserved"
-    # control: no new email -> the Watchlist's 20 is mirrored
-    ok = _an_plan([_ask("W1", 90, shares=24)], cache, wl)["results"]["W1"]
-    assert ok["status"] == "watchlist_mirror" and ok["ps"]["shares"] == 20
-    # control: the SAME allocations at both times: Analysis sees the same room
-    cache2, wl2 = _w1_world(allocs_then={"X": {"shares": 4, "dollars": 400.0}})
-    same = _an_plan([_ask("W1", 90, shares=24)], cache2, wl2,
-                    allocs={"X": {"shares": 4, "dollars": 400.0}})["results"]["W1"]
-    assert same["status"] == "watchlist_mirror"
-    # a changed allocation SIZE (same ticker): Analysis re-runs against it, so
-    # the Watchlist's count shrinks with the room (4,000 - 1,600 - 900 = 1,500)
-    bumped = _an_plan([_ask("W1", 90, shares=24)], cache2, wl2,
-                      allocs={"X": {"shares": 9, "dollars": 900.0}})["results"]["W1"]
-    assert bumped["ps"]["shares"] == 15 and "caveat" not in bumped
-
-
-def test_r2b_a_home_rerender_that_changed_grow_today_invalidates_the_plan():
-    cache, wl = _w1_world()
-    # Home re-renders (no trade, same epoch) and Grow Today now also holds H:
-    cache_h = _gt_cache([("GT1", 90, 16), ("H", 85, 24)])
-    r = _an_plan([_ask("W1", 90, shares=24)], cache_h, wl)["results"]["W1"]
-    assert r["status"] != "watchlist_mirror"
-    # Home's grow list changed: the room is gone (16 + 24 sh), so the honest
-    # answer is "budget used" -- what a Watchlist re-render would also say
-    assert r["ps"] is None and r["status"] == "budget_exhausted"
-    # control: unchanged Home content -> still the Watchlist's 20
-    ok = _an_plan([_ask("W1", 90, shares=24)], cache, wl)["results"]["W1"]
-    assert ok["status"] == "watchlist_mirror"
-
-
-def test_r2b_an_unchanged_home_rerender_still_mirrors():
-    cache, wl = _w1_world()
-    later = datetime.datetime(2026, 10, 16, 15, 30, tzinfo=datetime.timezone.utc)
-    rebuilt = bv.postpass({"grow_today": {"tone": "bull", "new_picks": [
-        {"ticker": "GT1", "composite_score": 90, "score": 70.0, "price": 100.0,
-         "sector": "Tech", "sizing": {**_ps(16), "port_pct": 17.1}}],
-        "add_positions": [], "overflow_picks": []}}, INPUTS, NO_TRADES, {}, TODAY,
-        later)["cache"]
-    assert rebuilt["computed_at"] != cache["computed_at"]   # a fresh render...
-    assert rebuilt["per_ticker"] == cache["per_ticker"]     # ...same content
-    r = _an_plan([_ask("W1", 90, shares=24)], rebuilt, wl)["results"]["W1"]
-    assert r["status"] == "watchlist_mirror"
-
-
-def test_r2_malformed_published_asks_are_never_trusted():
-    cache = _gt_cache([])
-    good = bv.wl_plan_cache([_ask("A", 80)], TODAY, 7)
-    assert bv.wl_plan_known(good, TODAY, 7) is True
-    for bad in (None, dict(good, asks=None), dict(good, asks=[{"ps": None}]),
-                dict(good, asks=["x"]), dict(good, day="2026-10-15"),
-                dict(good, epoch=6), {"day": good["day"], "epoch": 7}):
-        assert bv.wl_plan_known(bad, TODAY, 7) is False, bad
-        r = _an_plan([_ask("A", 80)], cache, bad)["results"]["A"]
-        assert r["status"] != "watchlist_mirror" and r["caveat"] == bv.WL_MISSING_NOTE
-
-
-def test_r2_defence_in_depth_real_allocation_beats_a_watchlist_mirror():
-    """A ticker with a real emailed allocation (no logged buy) is sized by the
-    allocation, never copied from the Watchlist re-run."""
-    cache = _gt_cache([])
-    allocs = {"W1": {"shares": 15, "dollars": 1500.0}}
-    wl = bv.wl_plan_cache([_ask("W1", 90, shares=24)], TODAY, 7)
-    r = _an_plan([_ask("W1", 90, shares=24)], cache, wl, allocs=allocs)["results"]["W1"]
-    assert r["ps"]["shares"] == 15 and r["status"] == "budget_reserved"
-    # control: with no allocation the same ask IS mirrored
-    ok = _an_plan([_ask("W1", 90, shares=24)], cache, wl)["results"]["W1"]
-    assert ok["status"] == "watchlist_mirror" and ok["ps"]["shares"] == 24
-
-
-def test_r2c_a_watchlist_passthrough_never_unlocks_analysis():
-    cache = _gt_cache([("GT1", 90, 40)])                  # Grow Today used it all
-    wl_asks = [_ask("PT", 80, ps=None)]                   # Watchlist: no F-255 size
-    wl = bv.wl_plan_cache(wl_asks, TODAY, 7)
-    assert _plan(wl_asks, cache)["results"]["PT"]["status"] == "passthrough"
-    assert wl["asks"][0]["ps"] is None
-    r = _an_plan([_ask("PT", 80, shares=20)], cache, wl)["results"]["PT"]
-    assert r["ps"] is None and r["status"] == "budget_exhausted"
-    # control: with budget room the same ask IS sized (the branch is not a blanket no)
-    room = _gt_cache([])
-    wl_room = bv.wl_plan_cache([_ask("PT", 80, ps=None)], TODAY, 7)
-    ok = _an_plan([_ask("PT", 80, shares=20)], room, wl_room)["results"]["PT"]
-    assert ok["ps"]["shares"] == 20 and ok["status"] != "watchlist_mirror"
-
-
-def test_r2c_wl_result_never_returns_the_unbudgeted_size():
-    for st in ("passthrough", "grow_today", None, "weird"):
-        r = bv._wl_result(_ps(20), {"status": st, "shares": 20}, False)
-        assert r["ps"] is None and r["status"] == "budget_unknown", st
-    for st in ("sized", "budget_partial", "budget_reserved"):   # controls
-        assert bv._wl_result(_ps(20), {"status": st, "shares": 20}, False)["ps"] is not None
-
-
 def test_r2_watchlist_publishes_no_plan_cache_at_all():
     # C4c: the clear-before-early-stop and the later publish are gone together (the Watchlist sizes
     # nothing of its own); the held-today list keeps its page-start clear before any early stop
@@ -908,44 +643,6 @@ def test_r2_watchlist_publishes_no_plan_cache_at_all():
 
 
 # ======================================================= review round 3 fixes
-# The Watchlist publishes its ASKS; Analysis re-runs the same joint plan against
-# its OWN current basis / trades / allocations / Home cache.
-INPUTS_8K = dict(INPUTS, net_capital=8000.0)               # budget 3,200 (was 4,000)
-
-
-def _r3_world():
-    cache = _gt_cache([("GT1", 90, 16)])                   # GT takes 1,600
-    # W2 is 16 shares so the 400 left (4 shares) is exactly the 25% remainder floor.
-    asks = [_ask("W1", 90, shares=20), _ask("W2", 80, shares=16)]
-    return cache, asks, bv.wl_plan_cache(asks, TODAY, 7)
-
-
-def test_r3a_a_basis_drop_with_unchanged_home_and_epoch_is_seen_by_analysis():
-    cache, asks, wl = _r3_world()
-    base = _plan(asks, cache)
-    assert (_sh(base, "W1"), _sh(base, "W2")) == (20, 4)
-    ok = _an_plan([_ask("W2", 80)], cache, wl)["results"]["W2"]     # control
-    assert ok["ps"]["shares"] == 4 and ok["status"] == "watchlist_mirror"
-    assert ok["note"] == bv.WL_MIRROR_NOTE
-    # net capital 10,000 -> 8,000 (same Home content, same epoch): 3,200 budget
-    wl_now = _plan(asks, cache, inputs=INPUTS_8K)
-    assert (_sh(wl_now, "W1"), _sh(wl_now, "W2")) == (16, None)
-    an = _an_plan([_ask("W2", 80)], cache, wl, inputs=INPUTS_8K)["results"]["W2"]
-    assert an["ps"] is None and an["status"] == "budget_exhausted"
-    assert an["note"] == hr.budget_note(hr.BUDGET_EXHAUSTED, {"is_pick": False})
-
-
-def test_r3b_a_trade_logged_without_an_epoch_bump_is_seen_by_analysis():
-    cache, asks, wl = _r3_world()
-    early = _buy("X", 10, 100.0, ts="2026-10-16T13:00:00+00:00")   # $1,000 bought
-    wl_now = _plan(asks, cache, trades=early)
-    assert (_sh(wl_now, "W1"), _sh(wl_now, "W2")) == (14, None)
-    an = _an_plan([_ask("W2", 80)], cache, wl, trades=early)["results"]["W2"]
-    assert an["ps"] is None and an["status"] == "budget_exhausted"
-    # control: no trade -> the Watchlist's 4 is mirrored
-    assert _an_plan([_ask("W2", 80)], cache, wl)["results"]["W2"]["ps"]["shares"] == 4
-
-
 def test_r3_a_grow_today_pick_resized_with_the_same_status_frees_dollars():
     old_cache = _gt_cache([("GT1", 90, 24)])               # GT1 SIZED 24 (2,400)
     new_cache = _gt_cache([("GT1", 90, 20)])               # GT1 SIZED 20 (2,000)
@@ -953,79 +650,21 @@ def test_r3_a_grow_today_pick_resized_with_the_same_status_frees_dollars():
             == new_cache["per_ticker"]["GT1"]["status"] == "sized")
     # W2 is 8 shares: the 200 left after W1 (2 shares) is exactly the 25% remainder floor.
     asks = [_ask("W1", 90, shares=18), _ask("W2", 80, shares=8)]
-    wl = bv.wl_plan_cache(asks, TODAY, 7)
     before = _plan(asks, old_cache)                        # 1,600 left
     assert (_sh(before, "W1"), _sh(before, "W2")) == (16, None)
     after = _plan(asks, new_cache)                         # 2,000 left
     assert (_sh(after, "W1"), _sh(after, "W2")) == (18, 2)
-    an = _an_plan([_ask("W1", 90), _ask("W2", 80)], new_cache, wl)["results"]
-    assert (an["W1"]["ps"]["shares"], an["W2"]["ps"]["shares"]) == (18, 2)
-
-
-def test_r3_analysis_and_watchlist_agree_on_every_watchlist_ticker():
-    """Same inputs -> identical status / shares / dollars for every Watchlist
-    ticker, whichever page computes it (the Watchlist's displayed sizes and the
-    Analysis mirror come from the same `_plan` call shape)."""
-    asks = [_ask("W1", 90, shares=20), _ask("W2", 80, shares=24),
-            _ask("W3", 70, shares=24), _ask("PT", 60, ps=None)]
-    early = _buy("X", 10, 100.0, ts="2026-10-16T13:00:00+00:00")
-    scenarios = {
-        "basic": dict(cache=_gt_cache([("GT1", 90, 16)])),
-        "no picks": dict(cache=_gt_cache([])),
-        "basis 8k": dict(cache=_gt_cache([("GT1", 90, 16)]), inputs=INPUTS_8K),
-        "trade": dict(cache=_gt_cache([("GT1", 90, 16)]), trades=early),
-        "email": dict(cache=_gt_cache([("GT1", 90, 16)]),
-                      allocs={"W2": {"shares": 6, "dollars": 600.0}}),
-        "other email": dict(cache=_gt_cache([("GT1", 90, 16)]),
-                            allocs={"EML": {"shares": 5, "dollars": 500.0}}),
-        "gt exhausts": dict(cache=_gt_cache([("GT1", 90, 40)])),
-        "called": dict(cache=_gt_cache([]), inputs=dict(INPUTS, basis_state="called",
-                                                        net_capital=-100.0)),
-        "home missing": dict(cache=None),
-        "stale cash": dict(cache=_gt_cache([]), inputs=dict(INPUTS, basis_state="stale")),
-    }
-    wl = bv.wl_plan_cache(asks, TODAY, 7)
-    for name, kw in scenarios.items():
-        wl_plan = _plan(asks, **kw)
-        an = _an_plan([dict(a) for a in asks], kw["cache"], wl,
-                      **{k: v for k, v in kw.items() if k != "cache"})
-        for a in asks:
-            tk = a["ticker"]
-            w, n = wl_plan["results"][tk], an["results"][tk]
-            wps, nps = w["ps"], n["ps"]
-            assert (wps is None) == (nps is None), (name, tk, w, n)
-            if wps is not None:
-                assert (wps["shares"], wps["total_cost"]) == \
-                    (nps["shares"], nps["total_cost"]), (name, tk)
-            elif w["status"] not in ("passthrough",):
-                assert w["status"] == n["status"], (name, tk, w["status"], n["status"])
-    # the harness is not vacuous: at least one scenario withholds, one sizes
-    assert _plan(asks, cache=_gt_cache([]))["results"]["W1"]["ps"] is not None
-    assert _plan(asks, cache=_gt_cache([("GT1", 90, 40)]))["results"]["W1"]["ps"] is None
-
-
-def test_r3_analysis_reruns_with_its_own_inputs_not_stored_results():
-    src = (_ROOT / "stock_analyzer" / "budget_view.py").read_text(encoding="utf-8")
-    seg = src[src.index("def _plan("):src.index("def grow_sector_tickers")]
-    rerun = seg[seg.index("wl_res = _plan("):seg.index("if wl_res[\"state\"]")]
-    # the re-run is fed THIS call's inputs, in the Watchlist's own call shape
-    # (C5c-1: the asks are normalised once above as `wl_asks_n`, and the frame is forwarded)
-    for needle in ("inputs, trades_df, allocs, cache, today, now",
-                   "wl_asks_n, False", "port_df=port_df"):
-        assert needle in rerun, needle
-    assert 'wl_asks_n = _norm_asks(wl_cache["asks"]) if wl_known else {}' in seg
-    assert 'wl_cache["results"]' not in src
 
 
 def test_r3_stale_coord_stamp_of_a_none_cache_reads_absent_not_stale():
     """The Watchlist page clears + stamps its cache with None at page start:
     apply_stamps must drop (not record) a None, so it can never read STALE."""
     from stock_analyzer import coord_freshness as cf
-    k = "_wl_budget_plan_cache"
+    k = "_wl_held_cache"       # C4d: `_wl_budget_plan_cache` is gone; this one is cleared the same way
     stamps = cf.apply_stamps({k: 3}, {k: None}, [k], 4)
     assert k not in stamps
     assert cf.classify(stamps, 5, k) == cf.ABSENT
-    ok = cf.apply_stamps({}, {k: {"day": "x", "epoch": 4, "asks": []}}, [k], 4)
+    ok = cf.apply_stamps({}, {k: {"day": "x", "held": {}, "fit": []}}, [k], 4)
     assert ok[k] == 4 and cf.classify(ok, 5, k) == cf.STALE   # control: real value ages
 
 
@@ -1036,19 +675,6 @@ def test_r3_watchlist_publishes_no_asks_any_more():
 
 
 # ---- review round 3 non-blocking: Analysis's status-line label
-def test_wl_counted_true_only_when_the_watchlist_asks_were_charged():
-    cache, asks, wl = _r3_world()
-    counted = _an_plan([_ask("X", 70, shares=1)], cache, wl)
-    assert counted["wl_counted"] is True
-    # Watchlist dollars are inside the "list" figure the label names
-    assert counted["summary"]["used_list"] >= 1600.0 + 2000.0 + 400.0
-    # controls: no Watchlist cache, a stale-epoch cache, and an empty-asks cache
-    assert _an_plan([_ask("X", 70, shares=1)], cache, None)["wl_counted"] is False
-    assert _an_plan([_ask("X", 70, shares=1)], cache, wl, epoch=8)["wl_counted"] is False
-    empty = bv.wl_plan_cache([], TODAY, 7)
-    assert _an_plan([_ask("X", 70, shares=1)], cache, empty)["wl_counted"] is False
-
-
 def test_analysis_status_line_label_names_the_grow_today_and_watchlist_block():
     # C4c: the label no longer reads `wl_counted`: Home's day plan always includes its 📋 Watchlist
     # block, so the label says so on every visit

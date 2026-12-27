@@ -164,8 +164,8 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
     },
     "_grow_today_sectors_cache": {
         "producer": "home", "tier": TIER_GATE,
-        "why": "sector-overlap GATE input on 📋 Watchlist (withheld after a trade by `stale_withhold.watchlist_soft`, A6 C9a-1), which "
-               "that page's own banner calls a gate on Ready-to-Enter. I first "
+        "why": "was the sector-overlap GATE input on 📋 Watchlist until F-393 (no reader since; producer to be "
+               "retired in C4f), which that page's own banner called a gate on Ready-to-Enter. I first "
                "tiered this DECORATIVE as 'an adornment' — wrong, and the wrong "
                "direction: under this registry's own definition (can let through "
                "an action the app would otherwise withhold) it qualifies as gate. "
@@ -259,20 +259,6 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "Home's last build; stale after a logged trade, so the line "
                "states only the Act Today calls that still stand, or no decision",
     },
-    # Added with daily-budget chunk 5 (B1): the Watchlist's ENTER_NOW ASKS
-    # (ticker, composite, price, F-255 sizing -- not their budgeted sizes),
-    # published for 📈 Analysis, which re-runs the Watchlist's plan over them so
-    # the same ticker never gets two counts and the two pages never spend the
-    # same leftover twice. Carries its own day + epoch too (checked by
-    # budget_view.plan_downstream); this entry is the visible-banner half.
-    # None = the page never built its asks (published even when the budget is
-    # unknown).
-    "_wl_budget_plan_cache": {
-        "producer": "watchlist", "tier": TIER_GATE,
-        "why": "the Watchlist's Ready-to-Enter asks; Analysis re-sizes them "
-               "against the current budget and sizes from what they leave, so "
-               "a stale copy re-sizes asks the Watchlist no longer shows",
-    },
     # Added with the shared new-entry check (chunk 4): {day, held: {TICKER:
     # hold reason}, fit: [TICKER]} of today's ENTRY_HELD and portfolio-fit-held
     # Watchlist cards (`fit` lists the fit-held names, A6 C9b), read ONLY by the
@@ -299,11 +285,10 @@ PORTFOLIO_DEPENDENT_KEYS: dict[str, dict] = {
                "directly by 🧾 Summary, 📡 Signals, 🔗 Risk Analysis, 🥧 Portfolio "
                "Overview, 📈 Analysis, 📋 Watchlist and 📒 Trade Journal. The add "
                "verdicts on Analysis / Portfolio Overview already gate on the memo's "
-               "epoch (they read 'unknown' when it is behind); the reads that go quiet "
-               "on a pre-trade memo are 📋 Watchlist's sector-caution skip (book-checked by "
-               "stale_withhold.watchlist_soft since A6 C9a-1; date-checked only on an "
-               "offline Act Today read) and overflow caption (date-checked only), and 📡 Signals' 'Brief says sell' headline, which "
-               "can name a pre-trade sell",
+               "epoch (they read 'unknown' when it is behind); the read that goes quiet "
+               "on a pre-trade memo is 📡 Signals' 'Brief says sell' headline, which can name a "
+               "pre-trade sell (📋 Watchlist's sector-caution skip, book-checked by "
+               "stale_withhold.watchlist_soft from A6 C9a-1, and its overflow caption went with F-393)",
     },
     # The sidebar alert badges (module scope, every page). Written beside
     # _alert_list_cache on both Home paths (memo HIT and MISS). Chrome with no page
@@ -539,7 +524,6 @@ _DIMENSION_LABELS = {
     "_wl_lane_inputs_cache": "Home's Watchlist lane",
     "_group_cap_cache": "correlated-group cap",
     "_corr_add_blocks_cache": "correlation add pauses",
-    "_wl_budget_plan_cache": "Watchlist share counts",
     "_wl_held_cache": "Watchlist held-today list",
     "_home_dock_digest": "Home's Act Today line",
     "_home_synth_cache": "Home's Brief",
@@ -648,9 +632,6 @@ SURFACE_KEYS: dict[str, tuple] = {
     "ph":    ("_avg_corr_cache", "_div_score_cache", "_fragility_cache", "_highbeta_share",
               "_port_risk_cache", "_corr_coverage_cache", "_corr_unchecked_cache"),
     "macro": (),
-    # A6 C11 N2: `_wl_budget_plan_cache` is NOT listed: plan_downstream checks the plan's own
-    # day / epoch and rejects a stale plan (budget_view WL_MISSING_NOTE), so a "Watchlist
-    # share counts below still describe the book" caption on 📈 was false.
     "an":    ("_port_risk_cache",
               "_reduce_calls", "_new_position_budget_cache",
               "_home_synth_cache",
@@ -677,7 +658,7 @@ SURFACE_KEYS: dict[str, tuple] = {
     # Batch 1b C3c: 🔍 Market Scanner's "Today's call" on every row is the buy call 🏠 Research
     # states, relayed from 🏠 Home's caches: the bundles (`_grow_composites`), the Act Today
     # sells (`_reduce_calls`), the budget, the book memo and the group read, plus the risk
-    # cache the add gate reads. `_wl_budget_plan_cache` stays out, as for "an" (A6 C11 N2).
+    # cache the add gate reads.
     "sc":    ("_grow_composites", "_port_risk_cache", "_reduce_calls",
               "_new_position_budget_cache", "_home_synth_cache", "_group_cap_cache"),
     "ec":    (),
