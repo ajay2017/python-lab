@@ -18,27 +18,41 @@ Every threshold is read from ``constants`` (or from the module that owns it) at 
 only: no HTML (the renderer escapes). Pure: no clock (``now_et`` / ``today`` are arguments), no I/O, no
 streamlit, no session state. Never raises.
 
+``build_evidence`` (A8 C1-b2a) adds the evidence sections under the decision: ``position``,
+``score_parts``, ``levels``, ``exit_plan``, ``news``, ``fundamentals``, ``analysts`` (same state / why
+contract, same rules: relay only, no verdict, no rating word, no bull / base / bear card).
+
 Not wired to any page yet (C2 wires the popup).
 """
 from __future__ import annotations
 
+import inspect
 import logging
 from datetime import date, datetime
 
 from stock_analyzer import (
-    analysis_fit_hold, buy_call_relay, buy_check_state, buy_decision, entry_eligibility,
-    entry_rr_hold, entry_stretch, group_cap, group_cap_surfaces, journal_read, macro_read,
-    price_dispute_hold, scan_freshness, session_labels, session_phase, tone_freshness,
-    trend_hold, trim_sizing, verdict_distance,
+    analysis_fit_hold, buy_call_relay, buy_check_state, buy_decision, earnings_date,
+    entry_eligibility, entry_rr_hold, entry_stretch, etf_scoring, fundamentals, group_cap,
+    group_cap_surfaces, held_stop_view, journal_read, macro_read, pillar_availability, portfolio,
+    price_dispute_hold, scan_freshness, session_labels, session_phase, stop_breach_text, targets,
+    technicals, tone_freshness, trend_hold, trim_sizing, valuation, valuation_target,
+    verdict_distance,
 )
+from stock_analyzer import constants as _const
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
-from stock_analyzer.constants import CORR_HIGH_PAIRS_THRESHOLD, GROUP_CEILING, RR_ENTRY_MIN
+from stock_analyzer.constants import (
+    CORR_HIGH_PAIRS_THRESHOLD, FUNDAMENTALS_GATE_MIN_METRICS, GROUP_CEILING, RR_ENTRY_MIN, VALUATION_COVERAGE_FRESH_DAYS,
+)
+from stock_analyzer.data import title_key
 from stock_analyzer.market_time import ET
-from stock_analyzer.util import finite_or_none
+from stock_analyzer.util import finite_or_none, sentiment_value_or_none
 
 _log = logging.getLogger(__name__)
 
 SECTIONS = ("header", "decision", "checks", "change", "risk", "book", "next_step")
+# The evidence sections (`build_evidence`); the key set is disjoint from SECTIONS.
+EVIDENCE_SECTIONS = ("position", "score_parts", "levels", "exit_plan", "news", "fundamentals",
+                     "analysts")
 SECTION_STATES = ("ok", "unavailable", "not_applicable")
 ROW_STATES = ("pass", "hold", "unread", "not_reached", "not_run", "not_wired", "lane")
 
@@ -958,4 +972,744 @@ def build_core(rl, *, ticker, bundle, now_et, today, price_check=None, watchlist
         "risk": _guard("risk", _risk, c),
         "book": _guard("book", _book, c),
         "next_step": _guard("next_step", _next_step, c),
+    }
+
+
+# ═════════════════════════════ the evidence sections (C1-b2a) ═════════════════════════════
+# `build_evidence` relays facts under the decision: your position, what the score is made of, the
+# price levels, the exit plan after a buy, the news the sentiment part scored, the company figures
+# and the Street's figures. It carries no verdict of its own, no scenario card and no rating word.
+# The word "today" is never written here: every date is a day label.
+_EXIT_NO_DECISION = "no decision"
+_EXIT_NO_BUY = "No exit plan: the decision above makes no buy."
+_EXIT_HELD_SELL = {
+    "act_sell": "Act Today on 🏠 Home has {t}'s sell; no exit plan is shown beside it.",
+    "reduce": "Act Today on 🏠 Home has {t}'s Reduce/Exit call; no exit plan is shown beside it.",
+    "stop_breached": ("{t}'s held stop is breached: exit per Act Today's stop rule on 🏠 Home; "
+                      "no exit plan is shown beside it."),
+}
+_RULE_HIGHEST = ("The automatic stop is the highest of the entry stop, the trailing stop and the "
+                 "floor reached.")
+_RULE_AFTER_ADD = ("After an add, the floors are worked from the new average cost and the highest "
+                   "close is counted from the add.")
+_RULE_NOT_HELD = ("Worked from the price above; after a fill the ladder is worked from your "
+                  "average cost.")
+_FLOOR_UNREAD = "Which floor applies couldn't be read."
+_THESIS_LINE = ("When you log the buy in 📒 Trade Journal, ✨ Draft thesis can draft a thesis for "
+                "you to edit; a saved thesis is reviewed weekly.")
+_BASE_SOURCE_WORDS = {
+    "analyst": "the analyst target used in scoring",
+    "resistance": "the nearest resistance level",
+    "momentum": "the 3-month momentum projection",
+    "flat": "a flat placeholder",
+}
+_BUY_DAY_NOTE = "No completed close since the buy yet: the automatic stop is the entry stop."
+_NOT_REPORTED = "not reported"
+
+
+def _fmt_money(x) -> str:
+    return f"${x:,.2f}"
+
+
+def _signed_money(x) -> str:
+    return f"{'+' if x >= 0 else '-'}${abs(x):,.2f}"
+
+
+def _plural(n, word) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _iso_day(v) -> "date | None":
+    """A date from a date / datetime / ISO text (a plain date or a full timestamp), else None."""
+    try:
+        if isinstance(v, datetime):
+            return v.date()
+        if isinstance(v, date):
+            return v
+        if isinstance(v, str) and v.strip():
+            s = v.strip()
+            try:
+                return date.fromisoformat(s)
+            except ValueError:
+                return datetime.fromisoformat(s.replace("Z", "+00:00")).date()
+    except Exception:
+        return None
+    return None
+
+
+def _long_day(d) -> str:
+    return f"{d.strftime('%b')} {d.day}, {d.year}"
+
+
+def _sentence(note) -> "str | None":
+    """A reader's note as one sentence: first letter capitalised, a full stop at the end."""
+    s = _txt(note)
+    if s is None:
+        return None
+    s = s[0].upper() + s[1:]
+    return s if s.endswith(".") else s + "."
+
+
+# ── position ──
+def _prow(key, label, text, money=False) -> dict:
+    return {"key": key, "label": label, "state": "ok" if text else "unread",
+            "text": text if text else "couldn't be read", "money": money}
+
+
+def _position(c) -> dict:
+    t, by = c["T"], c["by"]
+    if c["decision"] is None:
+        return _unavailable(f"whether you hold {t} couldn't be read")
+    if c["by_ok"] and by in ("crash", "no_decision"):
+        return _not_applicable("no decision")
+    if by == "holdings_unknown":
+        return _unavailable("your holdings couldn't be read")
+    if by == "unpriced":
+        return _unavailable(f"your {t} holding couldn't be priced")
+    if not c["held"]:
+        return _not_applicable(f"you don't hold {t}")
+    hr = c["home_row"]
+    if hr is None:
+        return _unavailable(f"🏠 Home's row for {t} couldn't be read")
+    shares = trim_sizing.exact_shares(hr)
+    avg, price = finite_or_none(hr.get("Avg Cost")), finite_or_none(hr.get("Price"))
+    value, pnl = finite_or_none(hr.get("Market Value")), finite_or_none(hr.get("P&L ($)"))
+    pct = finite_or_none(hr.get("P&L (%)"))
+    stop, gap = finite_or_none(hr.get("Stop")), finite_or_none(hr.get("Gap to Stop (%)"))
+    noun = stop_breach_text.stop_noun(hr.get("Stop Type"))
+    if c["vi"].get("stop_breached") is True:
+        stop_text = (f"Your {noun} {_fmt_money(stop)} is breached." if stop is not None and stop > 0
+                     else f"Your {noun} is breached.")
+    elif stop is None or stop <= 0:
+        stop_text = f"There is no held stop for {t}."
+    elif gap is None:
+        stop_text = f"Your {noun} is {_fmt_money(stop)}."
+    elif gap > 0:
+        stop_text = f"Your {noun} is {_fmt_money(stop)}, {gap:.1f}% below the price."
+    else:
+        stop_text = f"Your {noun} is {_fmt_money(stop)}, at or above the price."
+    rows = [
+        _prow("shares", "Shares", trim_sizing.fmt_shares(shares) if shares > 0 else None, True),
+        _prow("avg_cost", "Average cost", _fmt_money(avg) if avg is not None else None, True),
+        _prow("value", "Value",
+              (f"{_fmt_money(value)} at 🏠 Home's price {_fmt_money(price)}"
+               if value is not None and price is not None else None), True),
+        _prow("pnl", "Profit / loss", _signed_money(pnl) if pnl is not None else None, True),
+        _prow("pnl_pct", "Return on cost", f"{pct:+.1f}%" if pct is not None else None),
+        _prow("stop", "Stop", stop_text),
+    ]
+    return {"state": "ok", "why": None, "title": "Your position", "shares": shares, "rows": rows,
+            "source": f"🏠 Home's figures, {_built(_stamp(c['home_built_at'], c['today']))}"}
+
+
+# ── score parts ──
+_HALF_NOTE = "A line at exactly half its points sits in neither column."
+
+
+def _pillar(key, label, state, *, why=None, score=None, weight_pct=None, lifts=None, weighs=None,
+            neither=None, notes=None, lines=None, text=None) -> dict:
+    return {"key": key, "label": label, "state": state, "why": why, "score": score,
+            "weight_pct": weight_pct, "lifts": lifts if lifts is not None else [],
+            "weighs": weighs if weighs is not None else [],
+            "neither": neither if neither is not None else [],
+            "half_note": _HALF_NOTE if neither else None,
+            "notes": notes if notes is not None else [],
+            "lines": lines if lines is not None else [], "text": text}
+
+
+def _weight_pct(weights, key) -> "float | None":
+    w = finite_or_none(_dict(weights).get(key))
+    return None if w is None else w * 100
+
+
+def _identity_ok(breakdown, signals, score) -> bool:
+    """The breakdown is the one the stored score came from: the same line texts AND the same
+    rounded score (a different sector reading would change one or the other)."""
+    sig, sc = _dict(signals), finite_or_none(score)
+    if sc is None or not isinstance(breakdown, list):
+        return False
+    try:
+        if {e["leg"]: e["text"] for e in breakdown} != sig:
+            return False
+        mx = sum(e["max"] for e in breakdown)
+        return mx > 0 and round(sum(e["points"] for e in breakdown) / mx * 100, 1) == sc
+    except Exception:
+        return False
+
+
+def _points_item(e) -> "dict | None":
+    p, m = finite_or_none(e.get("points")), finite_or_none(e.get("max"))
+    if p is None or m is None:
+        return None
+    return {"leg": str(e.get("leg")), "points": p, "max": m,
+            "text": f"{e.get('text')} · {p:g} of {m:g} points"}
+
+
+def _split_breakdown(breakdown) -> tuple:
+    """``(lifts, weighs, neither, notes)``: a scored line with more than half its points lifts the
+    score, one with fewer weighs on it, one at exactly half is in neither column; a line with no
+    points of its own (a display-only note) is a note."""
+    lifts, weighs, neither, notes = [], [], [], []
+    for e in breakdown:
+        if e.get("scored") is not True:
+            notes.append(str(e.get("text")))
+            continue
+        item = _points_item(e)
+        if item is None:
+            continue
+        if item["points"] * 2 > item["max"]:
+            lifts.append(item)
+        elif item["points"] * 2 < item["max"]:
+            weighs.append(item)
+        else:
+            neither.append(item)
+    return lifts, weighs, neither, notes
+
+
+def _measured_pillar(key, label, weights, sectors, fn, signals, score) -> dict:
+    wp, sc = _weight_pct(weights, key), finite_or_none(score)
+    for s in sectors:
+        try:
+            bd = fn(s)
+        except Exception:
+            continue
+        if _identity_ok(bd, signals, score):
+            lifts, weighs, neither, notes = _split_breakdown(bd)
+            return _pillar(key, label, "ok", score=sc, weight_pct=wp, lifts=lifts, weighs=weighs,
+                           neither=neither, notes=notes)
+    lines = [{"leg": str(k), "text": str(v)} for k, v in _dict(signals).items()]
+    return _pillar(key, label, "unmatched", why="points per line couldn't be matched to the score",
+                   score=sc, weight_pct=wp, lines=lines)
+
+
+def _guard_pillar(key, label, fn) -> dict:
+    try:
+        return fn()
+    except Exception:
+        _log.warning("research_report: the %s score part failed", key, exc_info=True)
+        return _pillar(key, label, "unavailable", why="this part couldn't be read")
+
+
+def _technical_pillar(b, unmeasured, weights) -> dict:
+    if "Technical" in unmeasured:
+        return _pillar("technical", "Technical", "unmeasured",
+                       why="not measured: " + pillar_availability.technical_clause(b.get("t_bars")),
+                       weight_pct=_weight_pct(weights, "technical"))
+    df = b["df"]
+    return _measured_pillar("technical", "Technical", weights, (None,),
+                            lambda _s: technicals.technical_breakdown(df),
+                            b.get("t_signals"), b.get("t_score"))
+
+
+def _bq_pillar(b, unmeasured, weights) -> dict:
+    if "Business Quality" in unmeasured:
+        return _pillar("business_quality", "Business Quality", "unmeasured",
+                       why=(f"not measured: fewer than {FUNDAMENTALS_GATE_MIN_METRICS} of the "
+                            "company figures it reads were reported"),
+                       weight_pct=_weight_pct(weights, "business_quality"))
+    fin, sector = b["financials"], b.get("sector")
+    cands = (sector if isinstance(sector, str) else "", "")
+    return _measured_pillar("business_quality", "Business Quality", weights,
+                            tuple(dict.fromkeys(cands)),
+                            lambda s: fundamentals.business_quality_breakdown(fin, s),
+                            b.get("bq_signals"), b.get("bq_score"))
+
+
+def _val_pillar(b, unmeasured, weights) -> dict:
+    if "Valuation" in unmeasured:
+        return _pillar("valuation", "Valuation", "unmeasured",
+                       why="not measured: neither forward P/E nor free-cash-flow yield was reported",
+                       weight_pct=_weight_pct(weights, "valuation"))
+    fin, analyst, price, sector = (b["financials"], b["val_analyst_data"], b.get("current_price"),
+                                   b.get("sector"))
+    cands = (sector if isinstance(sector, str) else "", "")
+    return _measured_pillar("valuation", "Valuation", weights, tuple(dict.fromkeys(cands)),
+                            lambda s: valuation.valuation_breakdown(fin, analyst, price, s),
+                            b.get("val_signals"), b.get("val_score"))
+
+
+def _sentiment_pillar(b, weights) -> dict:
+    wp = _weight_pct(weights, "sentiment")
+    s_raw = finite_or_none(b.get("s_score"))
+    heads = [h for h in _list(b.get("headlines")) if isinstance(h, dict)]
+    if sentiment_value_or_none(b.get("s_score"), b) is None:
+        text = "No headline was scored"
+        text += (f"; the composite counts this part as {s_raw:.0f}." if s_raw is not None else ".")
+        return _pillar("sentiment", "Sentiment", "unmeasured", why=text, weight_pct=wp, text=text)
+    n = len(heads)
+    labels = [h.get("label") for h in heads]
+    text = (f"{_plural(n, 'headline')} scored: {labels.count('Positive')} positive, "
+            f"{labels.count('Negative')} negative, {labels.count('Neutral')} neutral")
+    avg = finite_or_none(b.get("avg_sent"))
+    if avg is not None:
+        text += f"; average {avg:+.2f} on a −1 to +1 scale"
+    return _pillar("sentiment", "Sentiment", "ok", score=s_raw, weight_pct=wp, text=text)
+
+
+def _cost_pillar(b, unmeasured, weights) -> dict:
+    wp = _weight_pct(weights, "cost")
+    if "Expense ratio" in unmeasured:
+        text = "not measured: the fund's expense ratio wasn't reported"
+        return _pillar("cost", "Cost", "unmeasured", why=text, weight_pct=wp, text=text)
+    ratio = finite_or_none(_dict(b.get("etf_facts")).get("net_expense_ratio"))
+    cost = finite_or_none(b.get("etf_cost_score"))
+    if ratio is None or cost is None:
+        return _pillar("cost", "Cost", "unavailable", why="the fund's cost figures couldn't be read",
+                       weight_pct=wp)
+    return _pillar("cost", "Cost", "ok", score=cost, weight_pct=wp,
+                   text=f"Expense ratio {ratio:.2f}% gives a cost score of {cost:.0f}")
+
+
+def _equity_weights_line(weights) -> "str | None":
+    parts = []
+    for key, label in (("technical", "Technical"), ("business_quality", "Business Quality"),
+                       ("valuation", "Valuation"), ("sentiment", "Sentiment")):
+        w = _weight_pct(weights, key)
+        if w is None:
+            return None
+        parts.append(f"{label} {w:g}%")
+    return "Composite weights: " + ", ".join(parts) + "."
+
+
+def _etf_weights_line(b, weights) -> "str | None":
+    t, cost, total = (finite_or_none(b.get("t_score")), finite_or_none(b.get("etf_cost_score")),
+                      finite_or_none(b.get("etf_total")))
+    if t is None or cost is None or total is None or etf_scoring.etf_composite(t, cost) != total:
+        return None
+    wt, wc = _weight_pct(weights, "technical"), _weight_pct(weights, "cost")
+    if wt is None or wc is None:
+        return None
+    return f"Fund weights: Technical {wt:g}%, Cost {wc:g}%."
+
+
+def _score_parts(c) -> dict:
+    b, t = c["bundle"], c["T"]
+    if not b:
+        return _unavailable(f"{t}'s score data couldn't be read")
+    basis = (c["basis"] if c["basis"] in ("equity", "etf", "withheld")
+             else pillar_availability.verdict_basis(b))
+    fund = basis == "etf" or b.get("asset_type") == ASSET_TYPE_ETF
+    unmeasured = pillar_availability.unmeasured_pillars(b)
+    if fund:
+        w = _const.ETF_COMPOSITE_WEIGHTS
+        pillars = [_guard_pillar("technical", "Technical", lambda: _technical_pillar(b, unmeasured, w)),
+                   _guard_pillar("cost", "Cost", lambda: _cost_pillar(b, unmeasured, w))]
+    else:
+        w = _const.COMPOSITE_WEIGHTS
+        pillars = [
+            _guard_pillar("technical", "Technical", lambda: _technical_pillar(b, unmeasured, w)),
+            _guard_pillar("business_quality", "Business Quality",
+                          lambda: _bq_pillar(b, unmeasured, w)),
+            _guard_pillar("valuation", "Valuation", lambda: _val_pillar(b, unmeasured, w)),
+            _guard_pillar("sentiment", "Sentiment", lambda: _sentiment_pillar(b, w)),
+        ]
+    line = total = None
+    if basis == "equity" and not fund:
+        line, total = _equity_weights_line(w), finite_or_none(b.get("total"))
+    elif basis == "etf":
+        line, total = _etf_weights_line(b, w), finite_or_none(b.get("etf_total"))
+    return {"state": "ok", "why": None, "basis": basis, "pillars": pillars, "weights_line": line,
+            "total": total}
+
+
+# ── levels ──
+def _lookback() -> "int | None":
+    """The turning-point window `targets.support_resistance` reads, from its own signature."""
+    try:
+        v = inspect.signature(targets.support_resistance).parameters["lookback"].default
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+    except Exception:
+        return None
+
+
+def _level_lines(sr, price, n) -> dict:
+    window = f"the last {n} sessions" if n is not None else "the recent sessions"
+    nr, ns = finite_or_none(sr.get("nearest_resistance")), finite_or_none(sr.get("nearest_support"))
+    if price is None:
+        above = below = "The nearest levels couldn't be compared with the price."
+    else:
+        above = (f"Nearest level above the price: {_fmt_money(nr)}" if nr is not None and nr >= price
+                 else f"No turning point above the price in {window}")
+        below = (f"Nearest level below the price: {_fmt_money(ns)}" if ns is not None and ns <= price
+                 else f"No turning point below the price in {window}")
+    hi = [finite_or_none(x) for x in _list(sr.get("resistances"))]
+    lo = [finite_or_none(x) for x in _list(sr.get("supports"))]
+    hi, lo = [x for x in hi if x is not None], [x for x in lo if x is not None]
+    highest = (f"Highest turning points in {window}: "
+               + (", ".join(_fmt_money(x) for x in hi) if hi else "none found"))
+    lowest = (f"Lowest turning points in {window}: "
+              + (", ".join(_fmt_money(x) for x in lo) if lo else "none found"))
+    return {"above": above, "below": below, "highest": highest, "lowest": lowest}
+
+
+def _saved_copy_note(b, what) -> "list[str]":
+    """The one note a section carries when its figures come from the saved copy of the company
+    figures (`fund_source` "cache"): empty otherwise. One age formatter for every section."""
+    if b.get("fund_source") != "cache":
+        return []
+    age = b.get("fund_cache_age_days")
+    old = (f"{_plural(age, 'calendar day')} old." if isinstance(age, int)
+           and not isinstance(age, bool) and age >= 0 else "age not recorded.")
+    return [f"{what} from the saved copy, {old}"]
+
+
+def _range_line(fin, price) -> str:
+    lo, hi = finite_or_none(fin.get("52_week_low")), finite_or_none(fin.get("52_week_high"))
+    if lo is None and hi is None:
+        return "52-week range from the data provider: not reported."
+    s = ("52-week range from the data provider: "
+         f"{_fmt_money(lo) if lo is not None else _NOT_REPORTED} to "
+         f"{_fmt_money(hi) if hi is not None else _NOT_REPORTED}")
+    if hi is not None and hi > 0 and price is not None:
+        below = (hi - price) / hi * 100
+        s += (f"; the price is {below:.1f}% below the 52-week high" if below > 0
+              else "; the price is at or above the 52-week high")
+    return s + "."
+
+
+def _entry_zone(c) -> tuple:
+    """``(zone | None, why | None)``: a zone only for a not-held Buy whose checks leave a size on
+    offer (`buy_decision.show_entry_zone`, the call 📈 Analysis makes) and a readable band."""
+    t, d = c["T"], _dict(c["decision"])
+    lo, hi = finite_or_none(c["bundle"].get("entry_lo")), finite_or_none(c["bundle"].get("entry_hi"))
+    if c["held"]:
+        return None, f"No entry zone: you hold {t}."
+    if c["by"] != "buy":
+        return None, "No entry zone: the decision above isn't Buy today."
+    if not buy_decision.show_entry_zone(c["basis"], c["label"], c["held"], d.get("offer_size")):
+        return None, "No entry zone: the decision above isn't Buy today."
+    if lo is None or hi is None or lo > hi:
+        return None, "No entry zone: the entry band couldn't be read."
+    return {"lo": lo, "hi": hi, "text": f"Entry zone {_fmt_money(lo)} to {_fmt_money(hi)}"}, None
+
+
+def _levels(c) -> dict:
+    b, t = c["bundle"], c["T"]
+    if not b:
+        return _unavailable(f"{t}'s price data couldn't be read")
+    price = finite_or_none(b.get("current_price"))
+    out = {"state": "ok", "why": None, "title": "Price levels"}
+    out.update(_level_lines(_dict(b.get("sr")), price, _lookback()))
+    out["range52"] = _range_line(_dict(b.get("financials")), price)
+    out["notes"] = _saved_copy_note(b, "52-week range")
+    atr = finite_or_none(b.get("atr"))
+    out["atr"] = (f"Average true range (ATR): {_fmt_money(atr)}, {atr / price * 100:.1f}% of the price"
+                  if atr is not None and atr > 0 and price is not None and price > 0
+                  else "Average true range (ATR) couldn't be read.")
+    out["entry_zone"], out["entry_zone_why"] = _entry_zone(c)
+    return out
+
+
+# ── exit plan ──
+def _earnings_line(c) -> str:
+    t, b = c["T"], c["bundle"]
+    if c["basis"] == "etf" or b.get("asset_type") == ASSET_TYPE_ETF:
+        return f"No earnings: {t} is a fund."
+    if c["today"] is None:
+        return "The next report date couldn't be read."
+    v = earnings_date.held_view(b, None, c["today"])
+    if v.get("urgency") == "n/a":
+        return f"No earnings: {t} is a fund."
+    d, days = v.get("date"), v.get("days")
+    if isinstance(d, date) and isinstance(days, int) and not isinstance(days, bool):
+        if days >= 1:
+            return f"Next report: {session_labels.day_label(d)} ({_plural(days, 'calendar day')} away)."
+        if days == 0:
+            return f"Next report: {session_labels.day_label(d)}."
+    return _sentence(v.get("note")) or "The next report date couldn't be read."
+
+
+def _base_target_line(c) -> "str | None":
+    tg = _dict(c["bundle"].get("targets"))
+    base, pct, src = finite_or_none(tg.get("base")), finite_or_none(tg.get("base_pct")), tg.get("base_source")
+    words = _BASE_SOURCE_WORDS.get(src) if isinstance(src, str) else None
+    if base is None or pct is None or words is None:
+        return None
+    s = f"Base target {_fmt_money(base)} ({pct:+.1f}%), from {words}"
+    if _dict(c["decision"]).get("rr_in_lane") is not True:
+        s += ": the target the entry reward : risk check reads"
+    return s + "."
+
+
+def _rung_text(r, basis_word) -> str:
+    return (f"A completed close at or above {_fmt_money(r['trigger_price'])} (+{r['gain_pct']:g}%): "
+            f"the automatic stop can't go below {_fmt_money(r['floor'])} "
+            f"({basis_word} +{r['floor_pct']:g}%) · {r['label']}")
+
+
+def _rungs(ladder, basis_word, money) -> list:
+    out = []
+    for r in _list(_dict(ladder).get("ratchet_rungs")):
+        keys = ("gain_pct", "trigger_price", "floor", "floor_pct")
+        vals = {k: finite_or_none(r.get(k)) for k in keys}
+        if None in vals.values() or not isinstance(r.get("label"), str):
+            continue
+        row = {**vals, "label": r["label"]}
+        row["text"] = _rung_text(row, basis_word)
+        row.update({"reached": False, "reached_text": None, "money": money})
+        out.append(row)
+    return sorted(out, key=lambda r: r["gain_pct"])
+
+
+def _mark_reached(rungs, hv) -> "str | None":
+    """Mark the rung the stop's own ratchet label names and every lower one; return the one line
+    that says which floor applies (None when the marks say it)."""
+    label, stop = hv.get("ratchet_label"), hv.get("stop")
+    if label is None:
+        if stop is None or not rungs:
+            return _FLOOR_UNREAD
+        return f"No completed close the stop counts has reached +{rungs[0]['gain_pct']:g}%."
+    idx = next((i for i, r in enumerate(rungs) if r["label"] == label), None)
+    if idx is None:
+        return _FLOOR_UNREAD
+    hw = finite_or_none(hv.get("hw_close"))
+    why = ("reached: the highest completed close the stop counts is " + _fmt_money(hw)
+           if hw is not None else "reached")
+    for r in rungs[:idx + 1]:
+        r["reached"], r["reached_text"] = True, why
+    return None
+
+
+def _exit_plan(c) -> dict:
+    t, by, b = c["T"], c["by"], c["bundle"]
+    if not c["by_ok"] or by in _NO_DECISION_BYS:
+        return _not_applicable(_EXIT_NO_DECISION)
+    held = c["held"]
+    if held and by in _EXIT_HELD_SELL:
+        return _not_applicable(_EXIT_HELD_SELL[by].format(t=t))
+    if not held and by != "buy":
+        return _not_applicable(_EXIT_NO_BUY)
+    if held:
+        hr = c["home_row"]
+        if hr is None:
+            return _unavailable(f"🏠 Home's row for {t} couldn't be read")
+        price, avg = finite_or_none(hr.get("Price")), finite_or_none(hr.get("Avg Cost"))
+        atr = finite_or_none(b.get("atr"))
+        atr = atr if atr is not None and atr > 0 else finite_or_none(hr.get("Stop ATR"))
+        basis_word, title = "average cost", "Your exit plan"
+    else:
+        price = finite_or_none(b.get("current_price"))
+        avg, atr = price, finite_or_none(b.get("atr"))
+        basis_word, title = "the price above", "The exit plan after a buy"
+    ladder = None
+    if price is not None and avg is not None and atr is not None:
+        ladder = (portfolio.stop_ladder(price, avg, atr) if held else
+                  portfolio.stop_ladder(price, avg, atr, atr_stop_override=finite_or_none(b.get("stop"))))
+    rungs = _rungs(ladder, basis_word, held)
+    if ladder is None or not rungs:
+        return _unavailable("the ladder couldn't be worked out")
+    lines = []
+    if held:
+        hv = held_stop_view.from_row(c["home_row"])
+        basis = hv.get("basis")
+        if basis == "full":
+            note = _mark_reached(rungs, hv)
+            if note is not None:
+                lines.append(note)
+            # a saved floor or a carried stop that binds is a fourth part of the rule: no summary then
+            if note != _FLOOR_UNREAD and hv.get("saved") is None and hv.get("carried") is None:
+                lines.append(_RULE_HIGHEST)
+        elif basis == "buy_day":
+            lines.append(_BUY_DAY_NOTE)
+        else:
+            lines.append(_FLOOR_UNREAD)
+        lines.append(_RULE_AFTER_ADD)
+    else:
+        lines.extend([_RULE_HIGHEST, _RULE_NOT_HELD])
+    return {"state": "ok", "why": None, "title": title, "held": held, "rungs": rungs,
+            "lines": lines, "base_target": None if held else _base_target_line(c),
+            "earnings": _earnings_line(c), "thesis": None if held else _THESIS_LINE}
+
+
+# ── news ──
+def _when(ts) -> "str | None":
+    v = finite_or_none(ts)
+    if v is None or v <= 0:
+        return None
+    try:
+        t = datetime.fromtimestamp(v, ET)
+        return f"{session_labels.day_label(t.date())} {session_labels.clock_text(t)} ET"
+    except Exception:
+        return None
+
+
+def _news(c) -> dict:
+    b, t = c["bundle"], c["T"]
+    status = b.get("news_status")
+    if status == "error":
+        return _unavailable(f"{t}'s news couldn't be read")
+    if status == "cached":
+        d = _iso_day(b.get("stale_as_of"))
+        copy_of = session_labels.day_label(d) if d is not None else _txt(b.get("stale_as_of"))
+        return _unavailable("the price data is a saved copy"
+                            + (f" from {copy_of}" if copy_of else "") + ", which carries no news")
+    heads = [h for h in _list(b.get("headlines")) if isinstance(h, dict)]
+    if not heads and status not in ("ok", "none"):
+        return _unavailable(f"{t}'s news couldn't be read")
+    index = {}
+    for it in _list(c["rl_inputs"].get("news_items")):
+        if isinstance(it, dict):
+            index.setdefault(title_key(it.get("title")), it)
+    rows = []
+    for h in heads:
+        joined = index.get(title_key(h.get("headline")))
+        pub = _txt(joined.get("publisher")) if joined is not None else None
+        ts = finite_or_none(joined.get("ts")) if joined is not None else None
+        rows.append({"headline": str(h.get("headline")), "label": h.get("label"),
+                     "url": _txt(h.get("url")), "publisher": None if pub == "Unknown" else pub,
+                     "when": _when(ts), "_ts": ts if ts is not None else 0})
+    rows.sort(key=lambda r: -r["_ts"])
+    for r in rows:
+        del r["_ts"]
+    out = {"state": "ok", "why": None, "title": "Headlines", "rows": rows,
+           "empty": None if rows else f"No headlines naming {t} were found.", "unrelated": None}
+    n = b.get("news_unrelated_n")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        out["unrelated"] = (f"1 headline that doesn't name {t} was left out." if n == 1
+                            else f"{n} headlines that don't name {t} were left out.")
+    return out
+
+
+# ── company figures ──
+_FUND_FIELDS = (
+    ("revenue_growth", "Revenue growth", lambda x: f"{x * 100:+.1f}%"),
+    ("earnings_growth", "Earnings growth", lambda x: f"{x * 100:+.1f}%"),
+    ("profit_margins", "Profit margin", lambda x: f"{x * 100:+.1f}%"),
+    ("return_on_equity", "Return on equity", lambda x: f"{x * 100:+.1f}%"),
+    ("debt_to_equity", "Debt to equity", lambda x: f"{x:.0f}%"),
+    ("current_ratio", "Current ratio", lambda x: f"{x:.2f}"),
+    ("pe_ratio", "P/E", lambda x: f"{x:.1f}"),
+    ("forward_pe", "Forward P/E", lambda x: f"{x:.1f}"),
+    ("fcf_yield", "Free cash flow yield", lambda x: f"{x:.2f}%"),
+    ("short_pct_float", "Short interest", lambda x: f"{x:.1f}% of float"),
+    ("held_pct_insiders", "Held by insiders", lambda x: f"{x:.1f}%"),
+)
+
+
+def _fundamentals(c) -> dict:
+    b, t = c["bundle"], c["T"]
+    if c["basis"] == "etf" or b.get("asset_type") == ASSET_TYPE_ETF:
+        return _not_applicable(f"{t} is a fund: no company figures")
+    fin = b.get("financials")
+    if not isinstance(fin, dict):
+        return _unavailable(f"{t}'s company figures couldn't be read")
+    rows = []
+    for key, label, fmt in _FUND_FIELDS:
+        v = finite_or_none(fin.get(key))
+        rows.append({"key": key, "label": label, "text": fmt(v) if v is not None else _NOT_REPORTED})
+    notes = _saved_copy_note(b, "Company figures")
+    src = _txt(b.get("info_source"))
+    if src:
+        label = {"fmp": "FMP", "finnhub": "Finnhub"}.get(src, src)
+        notes.append(f"Some company profile fields came from {label}.")
+    return {"state": "ok", "why": None, "title": "Company figures", "rows": rows, "notes": notes}
+
+
+# ── analysts ──
+def _saved_research(x) -> "list | None":
+    """The saved-research rows as dicts, in the order passed; None = couldn't be read."""
+    if x is None:
+        return None
+    try:
+        recs = (x.to_dict("records") if hasattr(x, "to_dict")
+                else list(x) if isinstance(x, (list, tuple)) else None)
+    except Exception:
+        return None
+    return [r for r in recs if isinstance(r, dict)] if isinstance(recs, list) else None
+
+
+def _saved_line(r) -> str:
+    d = _iso_day(r.get("article_date"))
+    company = _txt(r.get("company"), "company not recorded")
+    avg, lo, hi = (finite_or_none(r.get("avg_pt")), finite_or_none(r.get("low_pt")),
+                   finite_or_none(r.get("high_pt")))
+    s = f"{_long_day(d) if d is not None else 'date not recorded'} · {company} · "
+    if avg is None:
+        return s + "no average target recorded"
+    s += f"average target {_fmt_money(avg)}"
+    if lo is not None and hi is not None:
+        s += f" (range {_fmt_money(lo)} – {_fmt_money(hi)})"
+    return s
+
+
+def _street_lines(fin, price) -> list:
+    n, mean = finite_or_none(fin.get("num_analyst_opinions")), finite_or_none(fin.get("analyst_target"))
+    lo, hi = finite_or_none(fin.get("target_low")), finite_or_none(fin.get("target_high"))
+    if n is None and mean is None and lo is None and hi is None:
+        return ["No Street analyst figures were reported."]
+    mean_text = _NOT_REPORTED
+    if mean is not None:
+        mean_text = _fmt_money(mean)
+        if price is not None and price > 0:
+            mean_text += f" ({(mean - price) / price * 100:+.1f}% against the price above)"
+    return [
+        f"Analysts: {_plural(int(n), 'analyst') if n is not None else _NOT_REPORTED}",
+        f"Mean target: {mean_text}",
+        ("Target range: "
+         f"{_fmt_money(lo) if lo is not None else _NOT_REPORTED} – "
+         f"{_fmt_money(hi) if hi is not None else _NOT_REPORTED}"),
+    ]
+
+
+def _analysts(c) -> dict:
+    b, t = c["bundle"], c["T"]
+    if c["basis"] == "etf" or b.get("asset_type") == ASSET_TYPE_ETF:
+        return _not_applicable(f"{t} is a fund: no analyst figures")
+    fin = b.get("financials")
+    if not isinstance(fin, dict):
+        return _unavailable(f"{t}'s analyst figures couldn't be read")
+    used = None
+    choice = b.get("val_pt_choice")
+    if isinstance(choice, dict):
+        try:
+            used = ("Used in scoring: "
+                    + valuation_target.pt_label(choice, fresh_days=VALUATION_COVERAGE_FRESH_DAYS))
+        except Exception:
+            _log.warning("research_report: the price-target label failed", exc_info=True)
+            used = "Used in scoring: couldn't be read."
+    saved = _saved_research(c["saved_research"])
+    if saved is None:
+        saved_state, saved_lines = "unread", ["Your saved research couldn't be read."]
+    elif not saved:
+        saved_state, saved_lines = "none", [f"No saved research for {t}."]
+    else:
+        saved_state, saved_lines = "rows", [_saved_line(r) for r in saved]
+    return {"state": "ok", "why": None, "title": "Analyst figures",
+            "street": _street_lines(fin, finite_or_none(b.get("current_price"))),
+            "notes": _saved_copy_note(b, "Street figures"),
+            "used_in_scoring": used, "saved_state": saved_state, "saved": saved_lines}
+
+
+# ── the builder ──
+def build_evidence(rl, *, ticker, bundle, now_et, today, home_row=None, home_built_at=None,
+                   saved_research=None) -> dict:
+    """The report's evidence sections: ``{"ticker", "position", "score_parts", "levels",
+    "exit_plan", "news", "fundamentals", "analysts"}``, each ``{"state", "why", ...}`` (the key set
+    is disjoint from ``SECTIONS`` apart from "ticker", so a caller merges it with ``build_core``).
+    Relays ``rl``'s decision and decides nothing: the entry zone shows only for a not-held Buy with a
+    size on offer, the exit plan only for a not-held Buy or a held name whose call isn't a sale,
+    and a no-decision call gives "no decision". Never raises: a section that fails is
+    "unavailable" (logged) and leaves the others alone. ``saved_research`` is the saved-research
+    frame (``db.load_analyst_coverage_or_none``'s result): None = couldn't read, empty = none saved.
+    Nothing is fetched and no clock is read here."""
+    t = ticker.strip().upper() if isinstance(ticker, str) else ""
+    try:
+        c = _context(rl, ticker, bundle, now_et, today, None, None, None, None, NOT_COMPUTED,
+                     home_row, home_built_at, None)
+        c["rl_inputs"] = _dict(_dict(rl).get("inputs"))
+        c["saved_research"] = saved_research
+        if not c["by_ok"]:
+            _log.warning("research_report: unknown or missing view `by` %r for %s", c["by"], t)
+    except Exception:
+        _log.warning("research_report: the evidence context couldn't be built", exc_info=True)
+        return {"ticker": t, **{s: _unavailable() for s in EVIDENCE_SECTIONS}}
+    return {
+        "ticker": t,
+        "position": _guard("position", _position, c),
+        "score_parts": _guard("score_parts", _score_parts, c),
+        "levels": _guard("levels", _levels, c),
+        "exit_plan": _guard("exit_plan", _exit_plan, c),
+        "news": _guard("news", _news, c),
+        "fundamentals": _guard("fundamentals", _fundamentals, c),
+        "analysts": _guard("analysts", _analysts, c),
     }
