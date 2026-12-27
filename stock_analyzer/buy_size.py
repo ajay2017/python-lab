@@ -20,6 +20,7 @@ from __future__ import annotations
 from stock_analyzer import budget_view as _budget_view
 from stock_analyzer import cap_room as _cap_room
 from stock_analyzer import daily_budget as _daily_budget
+from stock_analyzer import page_sizing as _page_sizing
 from stock_analyzer import risk as _risk
 from stock_analyzer import sizing_path as _sizing_path
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
@@ -185,6 +186,63 @@ def research_gate(size, ticker) -> "dict | None":
             return _unchecked()
         results = get_or_offline(plan, "results")
         row = results.get(t) if isinstance(results, dict) else None
+        inner = ask.get("ask")
+        return row_view(plan, row, t, inner.get("price") if isinstance(inner, dict) else None)
+    except Exception:
+        return _unchecked()
+
+
+def _title(badge, note) -> str:
+    """"badge — note", or the note alone when it already opens with the badge's words (a line such
+    as "Not a buy today: ..." / "No decision on a size: ..." never reads twice)."""
+    if note.startswith(badge) or (badge == "No decision" and note.startswith("No decision")):
+        return note
+    return f"{badge} — {note}"
+
+
+def _page_row_view(row) -> "dict | None":
+    """The view of a row `page_sizing.plan` wrote with a status of its own (C4a / C4b), or None for
+    any other row. Read BEFORE `_sized(row["ps"])`: these rows carry no size, and one must never fall
+    through to "Buy today". SESSION_HELD is grey (never "Buy today"); NOT_IN_DAY_LIST /
+    HOME_WITHDRAWN / HOME_NO_SIZE are amber "Not a buy today" unless the row's own tone is grey;
+    NO_DECISION is grey "No decision"."""
+    status = row.get("status")
+    note = row.get("note")
+    note = note.strip() if isinstance(note, str) and note.strip() else ""
+    if status == _page_sizing.SESSION_HELD:
+        # one closed set of session badges (`page_sizing.session_hold`), as literals so the Scanner's
+        # badge classifier can read them; anything else reads "No decision" (fail closed)
+        _sb = row.get("badge")
+        badge = ("Before the open" if _sb == "Before the open"
+                 else "Market closed" if _sb == "Market closed" else "No decision")
+        # the same headline form as `buy_decision._budget_gate`'s session view (`session_hold["title"]`)
+        title = row.get("title")
+        if not (isinstance(title, str) and title.strip()):
+            title = f"{badge} — " + (note or "No decision on a size: the market clock couldn't be read.")
+        return _view(badge, "grey", title)
+    if status in (_page_sizing.NOT_IN_DAY_LIST, _page_sizing.HOME_WITHDRAWN,
+                  _page_sizing.HOME_NO_SIZE):
+        if row.get("tone") == "grey":
+            return _view("No decision", "grey", _title("No decision", note or "no size"))
+        return _view(_BADGE_NO, "amber", _title(_BADGE_NO, note or "no size"))
+    if status == _page_sizing.NO_DECISION:
+        return _view("No decision", "grey", _title("No decision", note or _UNCHECKED))
+    return None
+
+
+def row_view(plan, row, ticker, price, no_size_reason=None) -> "dict | None":
+    """None when "Buy today" stands for `row` (the plan's own row for `ticker`), else the view that
+    replaces it: the tail of `research_gate` (zero behaviour change), plus the rows `page_sizing.plan`
+    gives a status of its own (`_page_row_view`, checked first). `price` is the ask's price (the
+    "room left is less than one share" reason). `no_size_reason` is accepted for the 📋 Watchlist
+    caller (C4c) and not read yet. Never raises: any failure is the grey "couldn't be checked" view."""
+    try:
+        t = str(ticker).strip().upper()
+        if isinstance(row, dict):
+            page_view = _page_row_view(row)
+            if page_view is not None:
+                return page_view
+        ask = {"ask": {"price": price}}
         # ClusterWeightUncapped C5c: the plan could not measure the sector / group caps because the
         # holdings frame couldn't be read (or is stale): title it with the reason once, and say what clears it.
         if isinstance(row, dict) and row.get("rooms_frame") is True:

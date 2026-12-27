@@ -38,6 +38,7 @@ from stock_analyzer import entry_stretch as _entry_stretch
 from stock_analyzer import hold_reasons as _hold_reasons
 from stock_analyzer import leverage_limits as _leverage_limits
 from stock_analyzer import journal_read
+from stock_analyzer import page_sizing as _page_sizing
 from stock_analyzer import price_dispute_hold as _pdh
 from stock_analyzer import sector_fit
 from stock_analyzer import sizing_path as _sizing_path
@@ -455,7 +456,7 @@ def _crash_view() -> dict:
     return _view("No decision", "grey", _CRASH_TITLE, _CRASH_BODY)
 
 
-def _budget_gate(budget, held, t, today=None) -> "dict | None":
+def _budget_gate(budget, held, t, today=None, session=None) -> "dict | None":
     """The view that replaces "Buy today" / "Add today" when today's new-position budget
     (Home's ``_new_position_budget_cache``) leaves no room for ``t``, or None when it does.
     In order: ``budget`` None / not a dict / a state other than ok or called = couldn't be
@@ -466,7 +467,19 @@ def _budget_gate(budget, held, t, today=None) -> "dict | None":
     on its Grow Today card): exhausted (the room, the remainder floor or the owner's "Not
     buying today") reads amber with the card's own short reason, unknown reads grey; then a
     whole budget with nothing left. A name with its own sized / partial / reserved entry has
-    its room, so the whole-budget check skips it. Never re-words the budget's reasons."""
+    its room, so the whole-budget check skips it. Never re-words the budget's reasons.
+
+    ``session`` (BuyWindowSplit Part 2 C4b, ``page_sizing.session_hold``'s dict; None = the default,
+    byte-identical): outside the session no add or buy is sized, so a non-None ``session`` returns
+    the session view (grey, the session's own badge and headline) before the budget is read, and
+    never "Add today"."""
+    if isinstance(session, dict):
+        # one closed set of session badges (`page_sizing.session_hold`), as literals so the Scanner's
+        # badge classifier can read them; anything else reads "No decision" (fail closed)
+        _sb = session.get("badge")
+        return _view("Before the open" if _sb == "Before the open"
+                     else "Market closed" if _sb == "Market closed" else "No decision", "grey",
+                     str(session.get("title") or session.get("line") or "No decision"))
     badge = "No add today" if held else "Not a buy today"
     unsure = "No add decision" if held else "No decision"
     if not isinstance(budget, dict) or budget.get("state") not in ("ok", "called"):
@@ -502,7 +515,7 @@ def _budget_gate(budget, held, t, today=None) -> "dict | None":
 def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                   tone_state, home_state, trend_state, built_at, budget,
                   stop_breached, size, today=None, withheld_line=None,
-                  withheld_caption=None) -> dict:
+                  withheld_caption=None, now_et=None) -> dict:
     """``{badge, tone, title, body, source, caption}`` for the banner on top of the
     🏠 Research a Stock box: the app's buy call (not held) or add call (held) for the
     ticker, from ``decide``'s dict. ``tone`` is green / amber / grey / red. ``act_note`` is
@@ -522,7 +535,9 @@ def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
     (A6 C7, ``stale_withhold.analysis_read``'s ``line`` / ``withheld_caption``; a HELD name only)
     say the name's sale couldn't be read after a trade: a trend-hold or Reduce/Exit view keeps
     its call and carries the caption, else the view is grey "No decision" with the line, never
-    "Add today". None (default) is HEAD. Never raises: any
+    "Add today". None (default) is HEAD. ``now_et`` (BuyWindowSplit Part 2 C4b, an aware ET clock
+    reading; None = the default, byte-identical) makes a held add read the session hold outside the
+    session (``page_sizing.session_hold``: grey, never "Add today"). Never raises: any
     failure is the "No decision — the buy check couldn't run" view."""
     try:
         return _research_view(
@@ -530,7 +545,7 @@ def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
             reduce_call=reduce_call, tone_state=tone_state, home_state=home_state,
             trend_state=trend_state, built_at=built_at, budget=budget,
             stop_breached=stop_breached, size=size, today=today,
-            withheld_line=withheld_line, withheld_caption=withheld_caption)
+            withheld_line=withheld_line, withheld_caption=withheld_caption, now_et=now_et)
     except Exception:
         return _crash_view()
 
@@ -538,7 +553,7 @@ def research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
 def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
                    tone_state, home_state, trend_state, built_at, budget,
                    stop_breached, size, today=None, withheld_line=None,
-                   withheld_caption=None) -> dict:
+                   withheld_caption=None, now_et=None) -> dict:
     d = decision
     if not isinstance(d, dict) or d.get("decide_crashed") is True:
         return _crash_view()
@@ -594,7 +609,8 @@ def _research_view(decision, *, ticker, act_note, sells_checked, reduce_call,
             va, ps=None, size_text=_ADD_SIZE_TEXT, built_at=built_at)
         state = va.get("state") if isinstance(va, dict) else None
         if state == "add":
-            gate = _budget_gate(budget, True, t, today)
+            session = _page_sizing.session_hold(now_et) if now_et is not None else None
+            gate = _budget_gate(budget, True, t, today, session=session)
             if gate is not None:
                 gate["caption"] = caption
                 return gate

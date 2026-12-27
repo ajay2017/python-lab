@@ -735,6 +735,9 @@ def _rv(decision, **over):
 _DECIDED_BADGES = frozenset({
     "Act Today sells", "No add today", "Not an add today", "Add today", "Add paused",
     "Not a buy", "Buy today", "Not an entry today", "Not a buy today",
+    # BuyWindowSplit Part 2 C4b: the session hold's badges (`page_sizing.session_hold`) state the
+    # app's decision (no buy is sized outside the session; the next session decides it)
+    "Before the open", "Market closed",
 })
 _NOT_DECIDED_BADGES = frozenset({"No decision", "No add decision"})
 

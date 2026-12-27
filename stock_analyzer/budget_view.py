@@ -876,6 +876,10 @@ ROOMS_FRAME_WHY = ("the sector and group caps can't be measured until 🏠 Home 
 # The stamps an ask carries for the rooms (`buy_size.ask_for`, `watchlist_asks`, `wl_plan_cache`).
 _ROOM_STAMP_KEYS = ("sector", "sector_exempt", "group_room")
 
+# BuyWindowSplit Part 2 C4a: the `_plan` row of an ask that is not one of today's candidates when the
+# caller asks for no size of its own (`size_others=False`): `page_sizing` words it. One spelling.
+NOT_IN_DAY_LIST = "not_in_day_list"
+
 WL_MIRROR_NOTE = "Same size as on 📋 Watchlist"
 WL_MISSING_NOTE = ("Doesn't yet count 📋 Watchlist's Ready-to-Enter names — open "
                    "📋 Watchlist to include them.")
@@ -1281,7 +1285,8 @@ def _is_sized_ps(ps):
 
 def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
                     mirror_gt=False, independent=False, need_wl=False,
-                    wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED) -> dict:
+                    wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED,
+                    size_others=True, room_links=None) -> dict:
     """Size Watchlist / Analysis asks from what is LEFT of today's budget.
 
     Order (plan decision 4): emailed allocations (locked) -> Grow Today picks +
@@ -1310,18 +1315,28 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
     post-trade sector / group rooms, exactly as before; otherwise the holdings frame the rooms are
     measured on (None / an unreadable frame withholds every size that would need a room: a plan
     whose asks are sized says `ROOMS_FRAME_WHY`). Each ask carries its own `sector` /
-    `sector_exempt` / `group_room` stamps; Home's `bucket_of` stamps Grow Today's sizes."""
+    `sector_exempt` / `group_room` stamps; Home's `bucket_of` stamps Grow Today's sizes.
+
+    `size_others` (BuyWindowSplit Part 2 C4a): True (the default) is exactly the behaviour above.
+    False sizes NO ask of its own: with Home's Grow Today list known, an ask that is neither one of
+    Grow Today's / the lane's tickers nor a ticker holding an emailed allocation (released rows
+    included, so `allocate`'s "Not buying today" still reads) comes back
+    `{"status": NOT_IN_DAY_LIST, "ps": None, "note": None, "not_candidate": True}`; the caller words
+    it. `room_links` (default None) is `cap_room.build_rooms`'s `links` input, passed straight
+    through; nothing wires it yet."""
     asks_n = _norm_asks(asks)
     if independent:
         results = {}
         for a in asks_n.values():
             sub = plan_downstream(inputs, trades_df, allocs, cache, today, now,
                                   [a], mirror_gt=mirror_gt, need_wl=need_wl,
-                                  wl_cache=wl_cache, epoch=epoch, port_df=port_df)
+                                  wl_cache=wl_cache, epoch=epoch, port_df=port_df,
+                                  size_others=size_others, room_links=room_links)
             results.update(sub["results"])
         base = plan_downstream(inputs, trades_df, allocs, cache, today, now, [],
                                mirror_gt=mirror_gt, need_wl=need_wl,
-                               wl_cache=wl_cache, epoch=epoch, port_df=port_df)
+                               wl_cache=wl_cache, epoch=epoch, port_df=port_df,
+                               size_others=size_others, room_links=room_links)
         base["results"] = results
         if isinstance(base.get("summary"), dict):
             # the base run had no asks; `limited` is about THESE asks' results
@@ -1332,7 +1347,8 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
         return base
     try:
         return _plan(inputs, trades_df, allocs, cache, today, now, asks_n,
-                     mirror_gt, need_wl, wl_cache, epoch, port_df=port_df)
+                     mirror_gt, need_wl, wl_cache, epoch, port_df=port_df,
+                     size_others=size_others, room_links=room_links)
     except Exception:
         res = {}
         for tk, a in asks_n.items():
@@ -1344,7 +1360,8 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
 
 
 def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
-          need_wl=False, wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED):
+          need_wl=False, wl_cache=None, epoch=None, port_df=cap_room.NOT_WIRED,
+          size_others=True, room_links=None):
     bi = inputs if isinstance(inputs, dict) else {}
     logged = daily_budget.buys_on_et_day(trades_df, today)
     basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
@@ -1424,7 +1441,13 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
     cands: list = []
     for tk, a in asks_n.items():
         ps = a.get("ps")
-        if not _is_sized_ps(ps):
+        if (not size_others and known and tk not in gt_set and tk not in real_alloc):
+            # C4a: Home's day plan is the only sizer. Not a candidate, no emailed row: no size of
+            # its own, whatever its F-255 size (the caller words it). Without Home's list there is
+            # no "not a candidate" to say: that case keeps its own, fail-closed path below.
+            results[tk] = {"status": NOT_IN_DAY_LIST, "ps": None, "note": None,
+                           "not_candidate": True}
+        elif not _is_sized_ps(ps):
             results[tk] = _ps_result(daily_budget.PASSTHROUGH, ps)
         elif (known and tk in gt_set and tk not in released_tks
               and not (mirror_gt and tk in real_alloc and tk not in logged_keys)):
@@ -1478,7 +1501,7 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                 return {"state": "unknown", "reason": ROOMS_FRAME_WHY, "summary": None,
                         "results": results}
         else:
-            rooms = cap_room.build_rooms(frame, cands)
+            rooms = cap_room.build_rooms(frame, cands, room_links)
     # Home's `bucket_of` ({TICKER: row_stamp}) stamps Grow Today's own sizes with their buckets.
     bucket_raw = cache.get("bucket_of") if known else None
     bucket = ({str(k).upper(): v for k, v in bucket_raw.items() if isinstance(v, dict)}

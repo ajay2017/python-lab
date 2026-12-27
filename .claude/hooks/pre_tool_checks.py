@@ -2094,6 +2094,18 @@ _GATE_FILES = {
     # offered) or is simply not a buy today; a wrong line calls a held name a buy, or a reserved
     # room free.
     "stock_analyzer/grow_price_held_view.py",
+    # Added 2026-12-26 (BuyWindowSplit Part 2 C4a, docs/plans/one-buy-window.md): the one sizing entry
+    # point of 📋 Watchlist / 📈 Analysis / 🏠 Research and the relays. Decides that no buy is sized
+    # outside the session, that Home's cache must describe an open session, that a name Home withdrew
+    # is never a reserved size, that a page never shows more shares than Home gave a candidate (none
+    # when Home has none), and which Watchlist names get no size; a wrong rule sizes a buy past a cap
+    # or after the close.
+    "stock_analyzer/page_sizing.py",
+    # Added 2026-12-26 (BuyWindowSplit Part 2 C4b, docs/plans/one-buy-window.md): the decision one
+    # Ready to Enter card states once Home is the only sizer (green only with a whole share), Home's
+    # reason for a name with no size, and the card text that never says "open the position" beside
+    # a no-size decision; a wrong view shows a buy with no size or hides one that is sized.
+    "stock_analyzer/watchlist_mirror.py",
 }
 
 
