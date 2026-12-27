@@ -43,8 +43,8 @@ import re
 import pandas as pd
 
 from stock_analyzer import (
-    act_today_view, broker_frame, budget_room, cap_room, daily_budget, effective_capital,
-    hold_reasons, leverage_limits, watchlist_lane,
+    act_today_view, ask_room_links, broker_frame, budget_room, cap_room, daily_budget,
+    effective_capital, hold_reasons, leverage_limits, watchlist_lane,
 )
 from stock_analyzer.constants import (
     DAILY_NEW_POSITION_BUDGET_PCT,
@@ -1190,7 +1190,8 @@ def _is_sized_ps(ps):
 
 def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
                     mirror_gt=False, independent=False, port_df=cap_room.NOT_WIRED,
-                    size_others=True, room_links=None) -> dict:
+                    size_others=True, room_links=None,
+                    link_states=cap_room.NOT_WIRED) -> dict:
     """Size Watchlist / Analysis asks from what is LEFT of today's budget.
 
     Order (plan decision 4): emailed allocations (locked) -> Grow Today picks +
@@ -1221,18 +1222,29 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
     included, so `allocate`'s "Not buying today" still reads) comes back
     `{"status": NOT_IN_DAY_LIST, "ps": None, "note": None, "not_candidate": True}`; the caller words
     it. `room_links` (default None) is `cap_room.build_rooms`'s `links` input, passed straight
-    through; nothing wires it yet."""
+    through; nothing wires it yet.
+
+    `link_states` (C4g PlanDownstreamNoLinks): `cap_room.NOT_WIRED` (the default) is the behaviour
+    above, byte-identical. A callable `link_states(pairs, today)` -> {(a, b): "linked" | "clear" |
+    "unmeasured"} measures every pair of an unreserved ask and a name already bought / allocated today
+    and not held (`ask_room_links.pairs_for`), so the ask shares that name's group room instead of
+    being sized as if alone. It is called only when there is a pair; a raise, a non-dict result and a
+    pair it leaves out all read as linked. An explicit `room_links` wins (nothing is measured). Every
+    ask is also withheld ("group couldn't be read") when its merged group holds a bought name whose
+    own group is unread (`cap_room.Ledger.bridges_unknown`)."""
     asks_n = _norm_asks(asks)
     if independent:
         results = {}
         for a in asks_n.values():
             sub = plan_downstream(inputs, trades_df, allocs, cache, today, now,
                                   [a], mirror_gt=mirror_gt, port_df=port_df,
-                                  size_others=size_others, room_links=room_links)
+                                  size_others=size_others, room_links=room_links,
+                                  link_states=link_states)
             results.update(sub["results"])
         base = plan_downstream(inputs, trades_df, allocs, cache, today, now, [],
                                mirror_gt=mirror_gt, port_df=port_df,
-                               size_others=size_others, room_links=room_links)
+                               size_others=size_others, room_links=room_links,
+                               link_states=link_states)
         base["results"] = results
         if isinstance(base.get("summary"), dict):
             # the base run had no asks; `limited` is about THESE asks' results
@@ -1244,7 +1256,8 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
     try:
         return _plan(inputs, trades_df, allocs, cache, today, now, asks_n,
                      mirror_gt, port_df=port_df,
-                     size_others=size_others, room_links=room_links)
+                     size_others=size_others, room_links=room_links,
+                     link_states=link_states)
     except Exception:
         res = {}
         for tk, a in asks_n.items():
@@ -1255,8 +1268,48 @@ def plan_downstream(inputs, trades_df, allocs, cache, today, now, asks,
                 "results": res}
 
 
+def _ask_room_links(link_states, cands, allocs_aug, logged, frame, released, today):
+    """(links, spec) for one `_plan` run (C4g): `ask_room_links.pairs_for` names the pairs, the caller's
+    `link_states(pairs, today)` measures them (only when there is one; a raise or a non-dict result
+    leaves every pair a link), `ask_room_links.links_for` turns the states into the `links` input.
+    A `failed` spec with no pair at all can't say what to link: raise, so `plan_downstream`'s own
+    guard withholds every size (fail closed)."""
+    spec = ask_room_links.pairs_for(cands, allocs_aug, logged, frame, released)
+    if spec.get("failed") is True and not spec["pairs"]:
+        raise RuntimeError("the ask's group links couldn't be decided")
+    states = None
+    if spec["pairs"]:
+        try:
+            states = link_states(spec["pairs"], today)
+        except Exception:
+            states = None
+    return ask_room_links.links_for(spec, states), spec
+
+
+def _mark_bridged_unknown(rooms, spec, logged, allocs_aug, released):
+    """`rooms` with the group of every ask whose merged bucket holds a bought name with an unread group
+    marked UNKNOWN (C4g rule 2), so `allocate` withholds it and `_room_unread_kind` words it as the
+    group not being read, never as "no room". Only the unreserved asks of `spec` are touched: a reserved
+    row's meta is what the Ledger charges it by. Not marked when the Ledger can't be built (`allocate`
+    then withholds on its own). Never mutates `rooms`."""
+    if not spec["asks"]:
+        return rooms
+    led = cap_room.build_ledger(rooms, logged, allocs_aug, released)
+    if led is None:
+        return rooms
+    meta = dict(rooms["meta"])
+    changed = False
+    for tk in spec["asks"]:
+        m = meta.get(tk)
+        if isinstance(m, dict) and led.bridges_unknown(tk, m):
+            meta[tk] = {**m, "group": cap_room.UNKNOWN}
+            changed = True
+    return {**rooms, "meta": meta} if changed else rooms
+
+
 def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
-          port_df=cap_room.NOT_WIRED, size_others=True, room_links=None):
+          port_df=cap_room.NOT_WIRED, size_others=True, room_links=None,
+          link_states=cap_room.NOT_WIRED):
     bi = inputs if isinstance(inputs, dict) else {}
     logged = daily_budget.buys_on_et_day(trades_df, today)
     basis = effective_capital.reconciled_basis(bi, trades_df, today, now)
@@ -1342,8 +1395,6 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                         rooms_frame=True)
                 return {"state": "unknown", "reason": ROOMS_FRAME_WHY, "summary": None,
                         "results": results}
-        else:
-            rooms = cap_room.build_rooms(frame, cands, room_links)
     # Home's `bucket_of` ({TICKER: row_stamp}) stamps Grow Today's own sizes with their buckets.
     bucket_raw = cache.get("bucket_of") if known else None
     bucket = ({str(k).upper(): v for k, v in bucket_raw.items() if isinstance(v, dict)}
@@ -1371,6 +1422,23 @@ def _plan(inputs, trades_df, allocs, cache, today, now, asks_n, mirror_gt,
                     allocs_aug[tk] = {"shares": sh, "dollars": usd, "pseudo": True,
                                       **{k: row[k] for k in _BUCKET_KEYS if k in row}}
                     pseudo_total += usd
+    if frame is not None:
+        # C4g: the rooms are built AFTER `allocs_aug` (the names bought / allocated today are what an ask
+        # is linked to). `link_states` NOT_WIRED = HEAD: the explicit `room_links` (or none).
+        # Measured only when the basis is checkable and un-called: otherwise `allocate` sizes nothing,
+        # and the caller's history loads (no timeout) would be spent for no size.
+        links, spec = room_links, None
+        if (callable(link_states) and allocs_aug is not None and room_links is None
+                and basis["state"] == "ok"):
+            links, spec = _ask_room_links(link_states, cands, allocs_aug, logged, frame,
+                                          released_tks, today)
+        rooms = cap_room.build_rooms(frame, cands, links)
+        if callable(link_states) and allocs_aug is not None:
+            if spec is None:
+                spec = ask_room_links.pairs_for(cands, allocs_aug, logged, frame, released_tks)
+                if spec.get("failed") is True and not spec["pairs"]:
+                    raise RuntimeError("the ask's group links couldn't be decided")
+            rooms = _mark_bridged_unknown(rooms, spec, logged, allocs_aug, released_tks)
     res = daily_budget.allocate(basis, logged, allocs_aug, cands, rooms=rooms)
     called = res["state"] == "called"
     for c in cands:

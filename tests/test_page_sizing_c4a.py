@@ -773,10 +773,17 @@ def test_a_missing_memo_or_a_non_int_epoch_strips_too(monkeypatch):
         assert "group_set" not in seen["cache"]["bucket_of"]["GT1"], kw
 
 
+def _all_clear(pairs, today):
+    """C4g: a `link_states` that measures every pair clear, so these tests keep pinning the pre-trade
+    strip alone (the default `None` reads every pair linked: tests/test_ask_room_links.py)."""
+    return {p: "clear" for p in pairs}
+
+
 def test_a_correlated_ask_is_sized_smaller_after_a_trade_and_never_larger():
     df, cache, grow = _stamped_cache()
     ask = _ask("ENRG", 190, sector="Energy", group_room={"set": ["HE"], "as_of": None, "worst": False})
-    kw = dict(mode="analysis", grow=grow, port_df=df, wl_members=set(), wl_ready={})
+    kw = dict(mode="analysis", grow=grow, port_df=df, wl_members=set(), wl_ready={},
+              link_states=_all_clear)
     same = _plan(cache, [ask], **kw)
     after = _plan(cache, [ask], epoch=EPOCH + 1, **kw)
     assert _sh(same, "ENRG") == 190
@@ -786,7 +793,8 @@ def test_a_correlated_ask_is_sized_smaller_after_a_trade_and_never_larger():
 def test_the_sector_side_stays_exact_so_an_unrelated_sector_is_not_cut_after_a_trade():
     df, cache, grow = _stamped_cache()
     ask = _ask("HLTH", 150, sector="Health", group_room={"set": None, "as_of": None, "worst": False})
-    kw = dict(mode="analysis", grow=grow, port_df=df, wl_members=set(), wl_ready={})
+    kw = dict(mode="analysis", grow=grow, port_df=df, wl_members=set(), wl_ready={},
+              link_states=_all_clear)
     assert _sh(_plan(cache, [ask], epoch=EPOCH + 1, **kw), "HLTH") >= 1
     assert _sh(_plan(cache, [ask], epoch=EPOCH + 1, **kw), "HLTH") == _sh(_plan(cache, [ask], **kw), "HLTH")
 
@@ -799,7 +807,8 @@ def test_an_etf_pick_is_not_charged_to_every_sector_bucket_after_a_trade():
     row = cache["bucket_of"].get("ETF1")
     assert row is not None and row["sector_exempt"] is True
     ask = _ask("ENRG", 150, sector="Energy", group_room={"set": None, "as_of": None, "worst": False})
-    kw = dict(mode="analysis", grow=grow, port_df=df, wl_members=set(), wl_ready={})
+    kw = dict(mode="analysis", grow=grow, port_df=df, wl_members=set(), wl_ready={},
+              link_states=_all_clear)
     assert _sh(_plan(cache, [ask], epoch=EPOCH + 1, **kw), "ENRG") == _sh(_plan(cache, [ask], **kw), "ENRG") == 150
 
 

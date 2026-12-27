@@ -597,6 +597,25 @@ class Ledger:
                    "sector": self._closed(KIND_SECTOR, "its sector")}
         return out
 
+    def bridges_unknown(self, ticker, meta=None) -> bool:
+        """True when the merged group bucket `ticker` would form (the same closure `room_for` reads:
+        its own set, today's links, the row stamps and `_joined`) holds a BOUGHT name (in a bucket,
+        not held) whose group resolves UNKNOWN. That name's own held group is unread, so its value is
+        in no bucket and the ask's room would be under-charged: the caller marks the ask's group
+        UNKNOWN (C4g; never read this inside `room_for`: its closed room words "no room"). False when
+        the ticker's own group is already UNKNOWN (the caller withholds it first). Never raises (an
+        error reads True: fail closed)."""
+        try:
+            t = _norm(ticker)
+            grp = self._meta_dict(t, meta).get("group", UNKNOWN)
+            if grp is UNKNOWN:
+                return False
+            tickers, _ids = self._closure(t, grp)
+            return any(x != t and x in self._bucket and x not in self._mv
+                       and self._resolve(x).get("group") is UNKNOWN for x in tickers)
+        except Exception:
+            return True
+
     @staticmethod
     def _room(kind, cap_d, mv, committed, unknown, label, holders, merged=False) -> dict:
         used = mv + committed + unknown

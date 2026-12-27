@@ -1773,6 +1773,10 @@ _GATE_FILES = {
     # extends Grow Today's `room_links`; a wrong link leaves a pair of names that move together sized as
     # unlinked and can break GROUP_CEILING.
     "stock_analyzer/lane_room_links.py",
+    # Added 2026-12-27 (C4g PlanDownstreamNoLinks, owner OQ1 = A): decides which names bought or allocated
+    # today a page ask (📈 Analysis, 🏠 Research, the relays) is linked to for the group room; a wrong
+    # pair set sizes an ask that moves with a name bought today as if alone and can break GROUP_CEILING.
+    "stock_analyzer/ask_room_links.py",
     # Added 2026-12-26 (batch 1b C3a, docs/plans/batch-1b-golden-rule-legs.md Q7): the shared
     # composite lookup and the buy / verify reconciler. A wrong class reads a withheld or ETF
     # verdict as a buy call ("go" / "Signals Agree") on every surface that asks it.

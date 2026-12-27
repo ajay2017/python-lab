@@ -235,8 +235,15 @@ def watchlist_members(watchlist, fail_rec) -> "frozenset | None":
 
 
 # ───────────────────────────── plan ─────────────────────────────
+def _no_link_states(pairs, today):
+    """The `link_states` of a caller that measures nothing: no state for any pair, so every pair of an
+    ask and a name bought today reads as linked (fail closed, `ask_room_links.links_for`)."""
+    return {}
+
+
 def plan(inputs, trades_df, allocs, cache, today, now_et, asks, *, mode, port_df=None, memo=None,
-         epoch=None, held=None, wl_members=None, wl_ready=None, digest=None) -> dict:
+         epoch=None, held=None, wl_members=None, wl_ready=None, digest=None,
+         link_states=None) -> dict:
     """Size `asks` (`budget_view.plan_downstream`'s ask shape) from Home's day plan; returns
     `plan_downstream`'s result shape (``state`` / ``reason`` / ``summary`` / ``results``), with the
     extra row statuses of this module. `mode` is "watchlist" (📋 Watchlist: sizes no name Home didn't
@@ -264,6 +271,11 @@ def plan(inputs, trades_df, allocs, cache, today, now_et, asks, *, mode, port_df
     of held tickers (a held ask ignores membership). `digest` is `watchlist_mirror.digest` of Home's
     budgeted Grow Today (default: the cache's `lane` field). `port_df` None (the default) is
     "holdings frame unreadable": a size that needs a room is withheld, never sized without one.
+    `link_states` (C4g) is `budget_view.plan_downstream`'s: a callable `(pairs, today)` -> {(a, b):
+    "linked" | "clear" | "unmeasured"} that measures an ask's links to the names bought or allocated
+    today (so an ask shares their group room); None (the default) measures nothing, so every such pair
+    reads as linked (fail closed, like `port_df` None). It is never called outside the session: step 1
+    returns before anything is read.
     Never raises."""
     asks_n = budget_view._norm_asks(asks)
     try:
@@ -271,13 +283,14 @@ def plan(inputs, trades_df, allocs, cache, today, now_et, asks, *, mode, port_df
             return _no_decision_rows(asks_n, _WHY_BAD_MODE)
         return _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, mode=mode,
                      port_df=port_df, memo=memo, epoch=epoch, held=held, wl_members=wl_members,
-                     wl_ready=wl_ready, digest=digest)
+                     wl_ready=wl_ready, digest=digest,
+                     link_states=link_states if callable(link_states) else _no_link_states)
     except Exception:
         return _no_decision_rows(asks_n, _WHY_CRASH)
 
 
 def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port_df, memo, epoch,
-          held, wl_members, wl_ready, digest) -> dict:
+          held, wl_members, wl_ready, digest, link_states) -> dict:
     # Imported here: watchlist_mirror imports this module's status constants (a cycle at load time).
     from stock_analyzer import watchlist_mirror
 
@@ -360,7 +373,7 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
     res = budget_view.plan_downstream(
         inputs, trades_df, allocs, use, today, now_et, list(rest.values()),
         mirror_gt=True, independent=(mode == MODE_ANALYSIS), port_df=port_df,
-        size_others=(mode == MODE_ANALYSIS))
+        size_others=(mode == MODE_ANALYSIS), link_states=link_states)
     res_rows = get_or_offline(res, "results")
     results = dict(res_rows) if isinstance(res_rows, dict) else {}
 
