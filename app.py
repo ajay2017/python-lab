@@ -30681,8 +30681,10 @@ elif page == "🔍 Market Scanner":
                             unsafe_allow_html=True,
                         )
                     try:
+                        # Only beside a call the row states (C3c-4, ScannerNoDecisionSecondVoice):
+                        # a decision dict can still render "No decision".
                         _sc_cap_txt = (pillar_ceiling.trend_cap_note(_scx_rb)
-                                       if _scx_c["decision"] is not None else None)
+                                       if buy_call_relay.call_decided(_scx_c["row"]) else None)
                         if _sc_cap_txt:
                             st.caption(_sc_cap_txt)
                     except Exception:
@@ -30843,7 +30845,7 @@ elif page == "🔍 Market Scanner":
                     "earn_note":  earnings_date.bundle_note(_ev_esrc, _today_et()),
                     "call_cell":  _ev_call["row"]["cell"],
                     "call_why":   _ev_call["row"]["why"],
-                    "call_decided": _ev_call["decision"] is not None,
+                    "call_decided": buy_call_relay.call_decided(_ev_call["row"]),
                     "earn_line":  buy_call_relay.earnings_line(
                         _ev_esrc, _today_et(), decision=_ev_call["decision"],
                         held=_ev_call["held"]),

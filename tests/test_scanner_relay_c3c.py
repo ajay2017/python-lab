@@ -668,7 +668,18 @@ def test_the_drill_down_states_the_calls_reason_right_under_the_header_row():
 def test_the_evidence_row_carries_the_calls_why_and_whether_it_was_decided():
     src = _page_src()
     assert '"call_why":   _ev_call["row"]["why"]' in src
-    assert '"call_decided": _ev_call["decision"] is not None' in src
+    # C3c-4 (ScannerNoDecisionSecondVoice): decided means the row STATES a call, not that a
+    # decision dict exists (a holdings-unknown / unpriced / crashed decision renders "No decision")
+    assert '"call_decided": buy_call_relay.call_decided(_ev_call["row"])' in src
+    assert '_ev_call["decision"] is not None' not in src
+
+
+def test_the_top5_trend_cap_note_shows_only_beside_a_stated_call():
+    src = _page_src()
+    assert 'if buy_call_relay.call_decided(_scx_c["row"]) else None' in src
+    assert '_scx_c["decision"] is not None' not in src
+    # no other Scanner gate reads "a decision exists" as "decided"
+    assert '["decision"] is not None' not in src
 
 
 def test_the_composite_line_names_no_verdict_label_beside_a_call_that_was_not_decided():
