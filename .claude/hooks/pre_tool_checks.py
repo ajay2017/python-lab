@@ -2106,9 +2106,9 @@ _GATE_FILES = {
     # reason for a name with no size, and the card text that never says "open the position" beside
     # a no-size decision; a wrong view shows a buy with no size or hides one that is sized.
     "stock_analyzer/watchlist_mirror.py",
-    # Added 2026-12-27 (A8 ResearchReportPack R1): the "What would change this signal?" tier distances
-    # computed from COMPOSITE_* (and, from C1, the research report's Buy-line boundary); a wrong tier
-    # misstates how far a name is from a buy.
+    # Added 2026-12-27 (A8 ResearchReportPack R1): the report's and 📈 Analysis's Buy-line / held-line
+    # distances, computed from COMPOSITE_*; a wrong line misstates how far a name is from a buy, an
+    # add or a trim.
     "stock_analyzer/verdict_distance.py",
     # Added 2026-12-27 (A8 ResearchReportPack C1-b1): the 📄 Full report's decision sections (check
     # rows, what would change the call, the stop / dollar figures and the Next step), relayed from the

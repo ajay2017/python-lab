@@ -124,7 +124,8 @@ class TestNumericOr:
         assert numeric_or(0.0, 50) != numeric_or(None, 50)
 
     def test_upgrade_trigger_arithmetic_is_not_corrupted(self):
-        """Regression for the "What would change this signal?" math (now `verdict_distance.compute`).
+        """Regression for the old "What would change this signal?" pillar-lever math (the ladder, `verdict_distance.compute`,
+        was deleted in A8 C2-1; this pins the `numeric_or` arithmetic it relied on).
 
         It derives the other pillars' contribution by subtracting
         `pillar * weight` from the REAL composite. A fabricated 50 understates

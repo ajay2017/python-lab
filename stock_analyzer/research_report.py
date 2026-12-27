@@ -26,7 +26,8 @@ session), ``move`` (ticker / sector fund / index moves over three windows ending
 close, a missing close read "not read", never shifted), ``stretch`` (the entry stretch row plus raw
 price facts at that close) and ``history`` (your journal's round trips in the name).
 
-Not wired to any page yet (C2 wires the popup).
+The popup is not wired yet (C2). ``home_inputs`` and ``change_lines`` are already read by 📈 Analysis's
+"What would change the call?" expander (A8 C2-1), so the page and the report share one code path.
 """
 from __future__ import annotations
 
@@ -35,13 +36,16 @@ import logging
 import re
 from datetime import date, datetime, timedelta
 
+import pandas as pd
+
 from stock_analyzer import (
     analysis_fit_hold, buy_call_relay, buy_check_state, buy_decision, earnings_date,
     entry_eligibility, entry_rr_hold, entry_stretch, etf_scoring, fundamentals, group_cap,
     group_cap_surfaces, held_stop, held_stop_view, index_move, journal_read, macro_read,
     market_trend, pillar_availability, portfolio, price_dispute_hold, scan_freshness,
-    session_labels, session_phase, stop_breach_text, targets, technicals, ticker_history,
-    tone_freshness, trend_hold, trim_sizing, valuation, valuation_target, verdict_distance,
+    sell_signal_trim, session_labels, session_phase, stale_withhold, stop_breach_text, targets,
+    technicals, ticker_history, tone_freshness, trend_hold, trim_sizing, valuation,
+    valuation_target, verdict_distance,
 )
 from stock_analyzer import constants as _const
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
@@ -667,6 +671,111 @@ _NA_CHANGE_WHY = {
 }
 
 
+def home_inputs(*, memo, port_df, held_data, ticker, read_row) -> dict:
+    """What a HELD name's change lines read from 🏠 Home, one reading for the report and 📈 Analysis.
+
+    Always the keys ``home_row`` (the name's row of Home's enriched book as a dict, only on frame
+    "ok"), ``home_built_at`` (Home's build clock, ``memo["built_at_iso"]``), ``in_earnings_window``
+    (Act Today's own full-exit window test, read at that build clock from Home's held bundles;
+    None = unread) and ``frame``. ``read_row`` is ``stale_withhold.analysis_read``'s row for the
+    name; the frame reads its ``state`` and ``book["touched"]`` (never ``frame_shares_ok``, which is
+    also True after a post-trade refresh and so would call a name Home never scored current):
+    "ok" = Home's check is today's and the book is the one it checked (CURRENT), or a later trade
+    didn't touch this name; "traded" = a trade since Home's build touched this name, or which names
+    it touched couldn't be read; "unread" = Home's check isn't today's or couldn't run. Pure: no
+    clock, no I/O. Never raises (any failure reads all None, frame "unread")."""
+    out = {"home_row": None, "home_built_at": None, "in_earnings_window": None, "frame": "unread"}
+    try:
+        t = ticker.strip().upper() if isinstance(ticker, str) else ""
+        if isinstance(read_row, dict):
+            state = read_row.get("state")
+            if state == stale_withhold.CURRENT:
+                out["frame"] = "ok"
+            elif state == stale_withhold.CHANGED:
+                book = read_row.get("book")
+                touched = book.get("touched") if isinstance(book, dict) else None
+                names = ({str(x).strip().upper() for x in touched}
+                         if isinstance(touched, (set, frozenset, list, tuple)) else None)
+                out["frame"] = "ok" if (names is not None and t and t not in names) else "traded"
+        built = memo.get("built_at_iso") if isinstance(memo, dict) else None
+        if isinstance(built, str) and built.strip():
+            out["home_built_at"] = built
+        if (out["frame"] == "ok" and t and isinstance(port_df, pd.DataFrame) and not port_df.empty
+                and "Ticker" in port_df.columns):
+            keys = port_df["Ticker"].astype(str).str.strip().str.upper()
+            hit = port_df[keys == t]
+            if not hit.empty:
+                out["home_row"] = hit.iloc[0].to_dict()
+        if out["home_built_at"] is not None and t and isinstance(held_data, dict):
+            entry = held_data.get(t)
+            if not isinstance(entry, dict) and isinstance(ticker, str):
+                entry = held_data.get(ticker)
+            if isinstance(entry, dict):
+                try:
+                    dt = datetime.fromisoformat(out["home_built_at"].strip().replace("Z", "+00:00"))
+                    dt = (dt.astimezone(ET)
+                          if dt.tzinfo is not None and dt.tzinfo.utcoffset(dt) is not None
+                          else dt.replace(tzinfo=ET))
+                    view = sell_signal_trim.read_view({t: entry}, dt.date(), dt)
+                    out["in_earnings_window"] = sell_signal_trim.full_exit_window(
+                        view.get(t) if isinstance(view, dict) else None)
+                except Exception:
+                    out["in_earnings_window"] = None   # an unparsable clock: the window is unread
+        return out
+    except Exception:
+        return {"home_row": None, "home_built_at": None, "in_earnings_window": None,
+                "frame": "unread"}
+
+
+def change_lines(*, held, unpriced, ticker, bundle, basis, home, today) -> dict:
+    """What would change the call, as sentences: the ONE code path the report's change section and
+    📈 Analysis's "What would change the call?" expander both read.
+
+    ``held`` True / False / None (None = holdings couldn't be read). A name you do NOT hold gets the
+    Buy line only (``verdict_distance.buy_line``); a name you HOLD gets Grow Today's add line, Act
+    Today's sell-signal trim line and, only when Act Today's own exit condition holds
+    (``home["in_earnings_window"]`` True), the earnings-window exit line, all from 🏠 Home's row
+    Score stamped with Home's build time. ``home`` is ``home_inputs``' dict. Returns
+    ``{"state": "ok", "why": None, "lines": [...], "source": str | None}`` or a section shape
+    (``unavailable`` / ``not_applicable``) with a ``why``. Never raises."""
+    try:
+        t = ticker.strip().upper() if isinstance(ticker, str) else ""
+        tt = t if t else "this name"
+        home = _dict(home)
+        if held is None:
+            return _not_applicable("your holdings couldn't be read, so no distance is shown")
+        if held is True and unpriced:
+            return _not_applicable(f"your {tt} holding couldn't be priced, so no distance is shown")
+        # A trade after Home's build touched this name (or the touched set couldn't be read): Home's
+        # held / not-held reading of it is itself out of date, so neither branch is measured.
+        if home.get("frame") == "traded":
+            return _unavailable(
+                f"🏠 Home's figures for {tt} are from before your latest trade, so no distance "
+                f"is shown")
+        if held is True:
+            if home.get("frame") == "unread":
+                return _unavailable(f"🏠 Home hasn't checked {tt} for today's book, so no distance is shown")
+            hr = home.get("home_row")
+            score = finite_or_none(hr.get("Score")) if isinstance(hr, dict) else None
+            win = home.get("in_earnings_window")
+            hb = verdict_distance.held_boundaries(
+                score, in_earnings_window=win if isinstance(win, bool) else None)
+            lines = verdict_distance.held_lines(hb, t)
+            if hb is None or not lines:
+                return _unavailable(f"🏠 Home's score for {tt} couldn't be read, so no distance is shown")
+            stamp = _stamp(home.get("home_built_at"), today)
+            return {"state": "ok", "why": None, "lines": lines,
+                    "source": f"Score {hb['score']:.1f} from 🏠 Home ({_built(stamp)})"}
+        bb = verdict_distance.buy_boundary(bundle, basis)
+        line = verdict_distance.buy_line(bb, t)
+        if line is None:
+            return _unavailable(f"{tt}'s score couldn't be read, so no distance is shown")
+        return {"state": "ok", "why": None, "lines": [line], "source": None}
+    except Exception:
+        _log.warning("research_report: change_lines failed", exc_info=True)
+        return _unavailable()
+
+
 def _change(c) -> dict:
     by, t = c["by"], c["T"]
     if not c["by_ok"]:
@@ -675,27 +784,23 @@ def _change(c) -> dict:
         return _not_applicable(f"your {t} holding couldn't be priced")
     if by in _NA_CHANGE_WHY:
         return _not_applicable(_NA_CHANGE_WHY[by])
+    cl = change_lines(
+        held=c["held"], unpriced=False, ticker=c["t"], bundle=c["bundle"], basis=c["basis"],
+        home={"home_row": c["home_row"], "home_built_at": c["home_built_at"],
+              "in_earnings_window": c["in_earnings_window"], "frame": "ok"},
+        today=c["today"])
+    if cl["state"] != "ok":
+        return _unavailable(cl["why"])
     if c["held"]:
-        hr = c["home_row"]
-        score = finite_or_none(hr.get("Score")) if hr is not None else None
-        hb = verdict_distance.held_boundaries(score, in_earnings_window=c["in_earnings_window"])
-        lines = verdict_distance.held_lines(hb, c["t"])
-        if hb is None or not lines:
-            return _unavailable(f"🏠 Home's score for {t} couldn't be read, so no distance is shown")
-        stamp = _stamp(c["home_built_at"], c["today"])
-        return {"state": "ok", "why": None, "clears_when": None, "lines": lines,
-                "source": f"Score {hb['score']:.1f} from 🏠 Home ({_built(stamp)})"}
-    bb = verdict_distance.buy_boundary(c["bundle"], c["basis"])
-    line = verdict_distance.buy_line(bb, c["t"])
-    if line is None:
-        return _unavailable(f"{t}'s score couldn't be read, so no distance is shown")
+        return {"state": "ok", "why": None, "clears_when": None, "lines": cl["lines"],
+                "source": cl["source"]}
     clears = None
     v = c["view"]
     banner = " ".join(x for x in (v.get("title"), v.get("body")) if isinstance(x, str))
     if "Clears when" not in banner:
         h = c["decision"].get("hold") if c["decision"] is not None else None
         clears = _txt(h.get("clears_when")) if isinstance(h, dict) else None
-    return {"state": "ok", "why": None, "clears_when": clears, "lines": [line]}
+    return {"state": "ok", "why": None, "clears_when": clears, "lines": cl["lines"]}
 
 
 # ───────────────────────────── §5 risk ─────────────────────────────

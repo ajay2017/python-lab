@@ -100,7 +100,7 @@ from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer import held_stop_wiring as _held_stop_wiring
 from stock_analyzer import held_stop_view as _held_stop_view
 from stock_analyzer import stale_history_refetch as _stale_history_refetch   # YahooCloseLagNoFallback C1
-from stock_analyzer import verdict_distance as _verdict_distance   # A8 R1: the "What would change this signal?" tier distances
+from stock_analyzer import research_report   # A8 C2-1: 📈 Analysis's "What would change the call?" lines (one code path with the 📄 report)
 from stock_analyzer import risk_window
 from stock_analyzer import login_throttle   # N1 C3: login failures counted per client in server memory, not per session
 from stock_analyzer import judgment_opinion   # R7 C11: capture-failed helpers (build_opinion stays imported locally)
@@ -12026,8 +12026,8 @@ if page == "🏠 Home":
             # disputed subset (the memo check re-reads the first and compares the second).
             "price_checked": _pc_miss_reader.checked(),
             "price_disputed_at_build": _pc_miss_reader.disputed(),
-            # ET date this synthesis was built -- lets cross-page readers (the
-            # Watchlist overflow caption) refuse a brief that is not today's.
+            # ET date this synthesis was built -- lets cross-page readers (the Watchlist
+            # tone read in `_watchlist_card_inputs`) refuse a brief that is not today's.
             "date": _sig_now.date().isoformat(),
             # Book generation + build time (S-D C2): Analysis reads Grow Today's
             # add verdict from this brief only when the epoch still matches.
@@ -32610,47 +32610,33 @@ elif page == "📈 Analysis":
                             st.caption(_da_cap_txt)
                     except Exception:
                         pass
-                    # Tier distances: the pure math lives in stock_analyzer/verdict_distance.py (no scoring change).
-                    _vd = _verdict_distance.compute(r)
-                    _composite = _vd["composite"]
-                    _upgrade_info = _vd["upgrade"]
-                    _downgrade_info = _vd["downgrade"]
-                    with st.expander("📈 What would change this signal?", expanded=False):
-                        _exp_c1, _exp_c2 = st.columns(2)
-                        with _exp_c1:
-                            if _upgrade_info:
-                                st.markdown(f"**⬆ To reach {_upgrade_info['label']}**")
-                                st.markdown(
-                                    f"Composite needs **+{_upgrade_info['gap']} pts** "
-                                    f"(currently {_composite:.1f})"
-                                )
-                                if _upgrade_info["triggers"]:
-                                    for _pname, _pcur, _pneeded, _pgain in _upgrade_info["triggers"][:2]:
-                                        st.markdown(
-                                            f"<small>• {_pname}: {_pcur:.0f} → "
-                                            f"**{_pneeded:.0f}** (+{_pgain:.0f} pts)</small>",
-                                            unsafe_allow_html=True,
-                                        )
-                            else:
-                                st.markdown("**⬆ Already at Strong Buy**")
-                                st.markdown("No upgrade available — highest signal tier reached.")
-                        with _exp_c2:
-                            if _downgrade_info:
-                                st.markdown(f"**⬇ To drop from {_downgrade_info['current_label']}**")
-                                st.markdown(
-                                    f"**{_downgrade_info['buffer']} pts** above the "
-                                    f"{_downgrade_info['current_label']} floor "
-                                    f"({_downgrade_info['current_threshold']})"
-                                )
-                                st.markdown(
-                                    f"<small>• {_downgrade_info['most_impactful_pillar']} "
-                                    f"({_downgrade_info['most_impactful_score']:.0f}/100) "
-                                    f"carries {_downgrade_info['most_impactful_weight']:.0%} weight — "
-                                    f"most impactful if it deteriorates</small>",
-                                    unsafe_allow_html=True,
-                                )
-                            else:
-                                st.markdown("**⬇ Already at lowest tier**")
+                    # N1 (A8 C2-1): what would change the call, one code path with the 📄 report
+                    # (`research_report.change_lines`). Not held: the Buy line only. Held: Grow Today's
+                    # add line, Act Today's sell-signal trim line and, only in Act Today's own exit
+                    # window, the exit line, all from 🏠 Home's row Score stamped with its build time.
+                    _cx_t = str(ticker).strip().upper()
+                    _cx_hs = _an_bk["holdings_state"]
+                    _cx_held = (None if _cx_hs == "unknown"
+                                else (_cx_t in _an_bk["held_set"] or _cx_t in _an_bk["unpriced"]))
+                    _cx_home = research_report.home_inputs(
+                        memo=_an_bk["memo"],
+                        port_df=_an_bk["pdf"],
+                        held_data=_get_or_offline(st.session_state, "_last_held_data"),
+                        ticker=_cx_t,
+                        read_row=stale_withhold.analysis_read(
+                            _an_read, _an_rc_raw, ticker, decision=_da_entry,
+                            frame_current=_an_fc, held=bool(_cx_held)))
+                    _cx = research_report.change_lines(
+                        held=_cx_held, unpriced=_cx_t in _an_bk["unpriced"], ticker=_cx_t,
+                        bundle=r, basis=_da_basis, home=_cx_home, today=_today_et())
+                    with st.expander("📈 What would change the call?", expanded=False):
+                        if _cx["state"] == "ok":
+                            for _cx_line in _cx["lines"]:
+                                st.markdown("- " + _cx_line.replace("$", chr(92) + "$"))
+                            if _cx.get("source"):
+                                st.caption(_cx["source"])
+                        else:
+                            st.caption(_cx["why"])
 
             # Source links
             st.markdown(
@@ -52464,7 +52450,7 @@ The **technical trend** is withheld the same way when it can't be measured: a st
         with st.expander("📊 Understanding verdict changes — what would flip the signal?", expanded=False):
             st.markdown(
                 """
-The **verdict upgrade/downgrade expander** ("📈 What would change this signal?") appears below the verdict banner on every Analysis page. On the left, it shows how many composite points separate the current verdict from the next tier up, and which of the four pillars — Technical, Business Quality, Valuation, or Sentiment — would most easily close that gap (the smallest lift shown first). On the right, it shows your downgrade buffer: how many points above the current verdict floor, and which pillar carries the most weight (most impactful if it deteriorates). This lets you see exactly what the engine considers the core case for a stock — and what would break it.
+The **"📈 What would change the call?" expander** sits under the verdict banner on 📈 Analysis, for a stock with a real verdict (a fund or a withheld verdict gets none). For a name you **don't hold**, it shows how far its score is from the Buy line, below which the app doesn't buy it. For a name you **hold**, it shows how far 🏠 Home's score is from Grow Today's add line (Strong Buy, with the stop far enough below) and from the line where Act Today's sell-signal trim starts, plus the full-exit line when Act Today's full-exit rule applies in its earnings window. Each line names the card on 🏠 Home that makes the call, and the score's source shows Home's build time.
 """
             )
 
@@ -52765,7 +52751,7 @@ Under the cash figures, a **🧪 Net capital check** line shows your net capital
 
 Once set, the page shows **Total Account Value** (equity + net cash), **Cash %**, and **true concentration** — each holding as a % of your *whole account*, not just your invested stocks (so a name looks as big as it really is relative to all your money).
 
-**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and your 2.25× leverage limit caps new buys (1.75× while the account is 10% or more below its 21-session high, or when that can't be read):** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner state the limit's decision today: under 2.25× (measured on the budget's own basis, which the line names) buys aren't held for leverage and the line gives the room left under it; at or above it no new buy is sized; net capital at or below zero also holds every size; an unread budget says so. No trim for leverage today. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, your 2.25× new-buy leverage limit, and no leverage trim today. **Groups that move together are capped at 35% for buys:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the group cap's decision for the largest group of your holdings whose prices move closely together (linked by a correlation of 0.65 or more in any correlation window ending on one of the last 5 completed sessions): its members, their combined weight and whether it is at or above your 35% group cap. At or above the cap, the app holds every add to the group and every new buy that moves with it; under it, no add is held for group weight, a new buy is held only when the holdings it moves with together reach 35% or its links can't be measured, and any size 🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under 35% after the trade. When today's buys already reach the group, the line also states how much of your holdings a further buy into it can be, or that no further buy into it is sized today. On the 🕸 Correlation Clusters tab and 🏆 Health that figure is left out, with the reason, when a buy email came after 🏠 Home's last check (it may have used some of the room) or today's buy emails couldn't be read; 🏠 Home's own line always counts them. There is no group trim. While a holding can't be measured yet, or the check can't run, the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk Analysis state "No trim on this pair" on each correlated pair. **🏠 Grow Today, the buy emails, 📋 Watchlist, 📈 Analysis and 🏠 Research size every new buy to keep its sector and its group at or under 35% (since 2026-12-25):** any size 🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research, the 9:45 morning email or the 11:30 pick email gives a new buy or an add keeps, after the trade, its sector and its correlated group at or under 35% of your holdings (measured on your holdings before the trade), counting today's other buys: the other sizes on the same list, emailed sizes you haven't logged or marked "Not buying today", and buys already logged. A buy the room cuts says "Buy n shares, not m: cut so … stays at or under your 35% group cap." (or sector cap). A buy it holds says "Not buying today: …" with the reason: the group or sector is already at or above the cap at today's prices, the room left is under one share, today's other buys use the room (they are named), or the room buys under a quarter of the buy's full size. An ETF has no sector room; the group room still applies. If your holdings can't be read, no buy is sized ("the sector and group caps couldn't be measured"). A sector between 25% and 35% gets no separate caption on the card: the size is the decision. 📈 Analysis and 🏠 Research size each name on its own against the room left after today's 🏠 Grow Today, 📋 Watchlist and emailed sizes, so two names you look at there are not added together; 📋 Watchlist sizes its Ready to Enter names together, highest composite first. A name whose sector or group can't be read reads "No decision" with the reason and what clears it. If 🏠 Home's last rebuild couldn't load market data, or the refresh after a trade didn't finish, 📈 Analysis sizes no new buy of its own, and 📋 Watchlist none while it reads 🏠 Home's old holdings, until 🏠 Home rebuilds your holdings (a 🏠 Grow Today name still shows Grow Today's size). No sector is trimmed below 38%: at or above the 35% cap new buys in it are held, and 🏠 Act Today trims your largest sector back to 25% of what stays invested only from 38%.
+**How the gates use this — % of total holdings at market value, with leverage watched separately.** The concentration gates (the 15% single-name and 35% sector ceilings) measure each name against your **total holdings at market value** — its share of your stock holdings. That's deliberately **stable**: a *transient* margin balance won't suddenly make a well-sized book look over-concentrated and demand a large trim. **Leverage isn't ignored — it's surfaced separately, and your 2.25× leverage limit caps new buys (1.75× while the account is 10% or more below its 21-session high, or when that can't be read):** when you carry a margin debit, the **🔗 Risk Analysis** page shows a leverage read — your margin debit, your net capital (equity minus the loan), the leverage multiple, and roughly what a −10% move on your largest sector would cost your equity — and the ⚖️ note on this Account page flags it too. 🏠 Home's 📐 Leveraged line and the 🔗 Risk Analysis leverage banner state the limit's decision today: under 2.25× (measured on the budget's own basis, which the line names) buys aren't held for leverage and the line gives the room left under it; at or above it no new buy is sized; net capital at or below zero also holds every size; an unread budget says so. No trim for leverage today. When you're leveraged and a held position is worth more than 25% of your net capital, the Account page also flags it in a separate **"📐 Positions Over Your Net-Capital Cap"** banner; existing holdings are never forced to trim, only new sizing respects the cap going forward. So *position sizing* is judged on your total holdings at market value (and won't lurch when you dip in and out of margin), while the *financing* dimension has its own rule, your 2.25× new-buy leverage limit, and no leverage trim today. **Groups that move together are capped at 35% for buys:** 🏠 Home's ⚠️ Notices tab shows, under the 📐 Leveraged line, the group cap's decision for the largest group of your holdings whose prices move closely together (linked by a correlation of 0.65 or more in any correlation window ending on one of the last 5 completed sessions): its members, their combined weight and whether it is at or above your 35% group cap. At or above the cap, the app holds every add to the group and every new buy that moves with it; under it, no add is held for group weight, a new buy is held only when the holdings it moves with together reach 35% or its links can't be measured, and any size 🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research or a buy email gives keeps the group at or under 35% after the trade. When today's buys already reach the group, the line also states how much of your holdings a further buy into it can be, or that no further buy into it is sized today. On the 🕸 Correlation Clusters tab and 🏆 Health that figure is left out, with the reason, when a buy email came after 🏠 Home's last check (it may have used some of the room) or today's buy emails couldn't be read; 🏠 Home's own line always counts them. There is no group trim. While a holding can't be measured yet, or the check can't run, the line says no buy or add decision is made today and why. 📡 Signals and 🔗 Risk Analysis state "No trim on this pair" on each correlated pair. **🏠 Grow Today, the buy emails, 📋 Watchlist, 📈 Analysis and 🏠 Research size every new buy to keep its sector and its group at or under 35% (since 2026-12-25):** any size 🏠 Grow Today, 📋 Watchlist, 📈 Analysis, 🏠 Research, the 9:45 morning email or the 11:30 pick email gives a new buy or an add keeps, after the trade, its sector and its correlated group at or under 35% of your holdings (measured on your holdings before the trade), counting today's other buys: the other sizes on the same list, emailed sizes you haven't logged or marked "Not buying today", and buys already logged. A buy the room cuts says "Buy n shares, not m: cut so … stays at or under your 35% group cap." (or sector cap). A buy it holds says "Not buying today: …" with the reason: the group or sector is already at or above the cap at today's prices, the room left is under one share, today's other buys use the room (they are named), or the room buys under a quarter of the buy's full size. An ETF has no sector room; the group room still applies. If your holdings can't be read, no buy is sized ("the sector and group caps couldn't be measured"). A sector between 25% and 35% gets no separate caption on the card: the size is the decision. 📈 Analysis and 🏠 Research size each name on its own against the room left after today's 🏠 Grow Today, 📋 Watchlist and emailed sizes, so two names you look at there are not added together; 📋 Watchlist shows the size 🏠 Home's day plan or today's email gave each of its Ready to Enter names. A name whose sector or group can't be read reads "No decision" with the reason and what clears it. If 🏠 Home's last rebuild couldn't load market data, or the refresh after a trade didn't finish, 📈 Analysis sizes no new buy of its own, and 📋 Watchlist none while it reads 🏠 Home's old holdings, until 🏠 Home rebuilds your holdings (a 🏠 Grow Today name still shows Grow Today's size). No sector is trimmed below 38%: at or above the 35% cap new buys in it are held, and 🏠 Act Today trims your largest sector back to 25% of what stays invested only from 38%.
 
 **2. Set a baseline + log deposits/withdrawals (to see real growth).**
 Under **Growth & Contributions**, set a **baseline** (your contributed capital — default = today's total, which tracks growth from today; or enter your lifetime net deposits for all-time gain). Then log **deposits** and **withdrawals** as they happen. The app computes:

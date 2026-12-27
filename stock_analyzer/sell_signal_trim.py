@@ -19,6 +19,8 @@ visible line (`SUBSHARE_KEY`); nothing is dropped silently.
   read_view(held_data, today, now_et) -> {TICKER: entry} | None
         per held name: days, iso, resolved_state, report (`trim_sizing.day0_report_state`),
         anchor. Pure: the caller supplies the clock (the build passes `now_et or now_et()`).
+  full_exit_window(view_entry) -> bool | None   Act Today's own full-exit window test for one view
+        entry (in the earnings window and not MAYBE; None = unread or unconfirmed date)
   bucket(score) -> "strong" | "sell"      a non-finite score is never a Strong Sell
   decide(ticker, row, view_entry, ctx, now_et) -> dict   {mode: exit | trim | rest | done |
         done_unknown | subshare | unread_count, ...}; records a done entry on `ctx`
@@ -160,6 +162,23 @@ def view_states(view) -> dict:
     except Exception:  # noqa: BLE001
         return {}
     return out
+
+
+def full_exit_window(view_entry) -> "bool | None":
+    """Act Today's full-exit condition for one `read_view` entry: True when the name is in the earnings
+    window and not in the MAYBE report state (the `_window` test `_decide` reads for its sell-all and
+    in-window trims), False when it is known outside the window (including an entry with no earnings
+    date: no window is known) or MAYBE, None only when the entry isn't a dict or its date read failed
+    (unconfirmed: Act Today never exits on it). Never raises."""
+    try:
+        if not isinstance(view_entry, dict):
+            return None
+        in_win, maybe, unconfirmed = _window(view_entry)[:3]
+        if unconfirmed:
+            return None
+        return bool(in_win and not maybe)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def bucket(score) -> str:

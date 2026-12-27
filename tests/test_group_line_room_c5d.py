@@ -374,8 +374,8 @@ def test_the_user_guide_states_the_new_buy_sizing_and_the_room_line():
            "decision." in guide
     assert ("📈 Analysis and 🏠 Research size each name on its own against the room left after "
             "today's 🏠 Grow Today, 📋 Watchlist and emailed sizes, so two names you look at there are "
-            "not added together; 📋 Watchlist sizes its Ready to Enter names together, highest "
-            "composite first. A name whose sector or group can't be read reads \"No decision\" with "
+            "not added together; 📋 Watchlist shows the size 🏠 Home's day plan or today's email gave "
+            "each of its Ready to Enter names. A name whose sector or group can't be read reads \"No decision\" with "
             "the reason and what clears it. If 🏠 Home's last rebuild couldn't load market data, "
             "or the refresh after a trade didn't finish, 📈 Analysis sizes no new buy of its own, and "
             "📋 Watchlist none while it reads 🏠 Home's old holdings, until 🏠 Home rebuilds your "

@@ -64,7 +64,7 @@ The deterministic gates are the safety net; the **paid agents are for judgment o
 
 255 on 2026-12-27 (latest): `research_report.py` joined with A8 ResearchReportPack C1-b1 (the 📄 Full report's decision sections: check rows, what would change the call, the stop / dollar figures and the Next step, relayed from the Research box's decision; a wrong row shows a check as passed or offers a step the app's decision doesn't make).
 
-254 on 2026-12-27: `verdict_distance.py` joined with A8 ResearchReportPack R1 (the 📈 Analysis "What would change this signal?" tier distances computed from `COMPOSITE_*`, and from C1 the research report's Buy-line boundary; a wrong tier misstates how far a name is from a buy).
+254 on 2026-12-27: `verdict_distance.py` joined with A8 ResearchReportPack R1 (the report's and 📈 Analysis's Buy-line / held-line distances, computed from `COMPOSITE_*`; a wrong line misstates how far a name is from a buy, an add or a trim).
 
 253 on 2026-12-26: `watchlist_mirror.py` joined with BuyWindowSplit Part 2 C4b (the decision one Ready to Enter card states once 🏠 Home is the only sizer: green "Ready to Enter" only with a whole share, Home's reason for a Watchlist name with no size, and the card text that never says "open the position" beside a no-size decision; a wrong view shows a buy with no size or hides one that is sized).
 

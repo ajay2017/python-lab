@@ -285,12 +285,6 @@ def test_helpers_never_raise_on_garbage():
         vd.held_lines(bad, bad)
 
 
-def test_compute_is_untouched_by_the_new_helpers():
-    # the R1 identity block lives in tests/test_verdict_distance.py; this only pins the shape
-    out = vd.compute({"total": 70.0})
-    assert set(out) == {"composite", "upgrade", "downgrade"} and out["composite"] == 70.0
-
-
 # ═══════════════ coupling pins: the helper can't drift from the rules it describes ═══════
 def _held_row(signal, score, gap):
     return {"Signal": signal, "Score": score, "Gap to Stop (%)": gap}

@@ -1133,14 +1133,13 @@ Earnings growth and debt/equity retain universal thresholds. The sector P/E norm
 | PT Upside to consensus avg target | 25 | ≥30%=25; ≥15%=20; ≥5%=12; ≥0%=6; ≥−5%=2; <−5%=0 |
 | Analyst consensus rating | 15 | Strong Buy=15; Buy=12; Hold=8; Mixed=5; Sell=0 (compressed 2026-09-13, analyst-weight-audit Phase B — see `docs/plans/analyst-weight-audit.md`; was 30/24/15/9/0) |
 
-### 5.4 Upgrade/Downgrade Trigger Computation
+### 5.4 Distance to the call's lines ("What would change the call?")
 
-For each pillar p with score Sp and weight Wp, the score needed to reach the next verdict threshold T is:
-  S_p_needed = (T − Σ(other pillars Sk × Wk)) / Wp
-Computed by `verdict_distance.compute`, rendered in the "📈 What would change this signal?" expander (app.py ~32284).
-Pillar triggers sorted by ascending gain needed (easiest lever first); top 2 shown.
-Downgrade buffer = composite − current_threshold; most-impactful pillar = max(Wp).
-Constants: COMPOSITE_STRONG_BUY=75, COMPOSITE_BUY=65, COMPOSITE_HOLD=44, COMPOSITE_SELL=30; COMPOSITE_WEIGHTS keys technical/business_quality/valuation/sentiment.
+Computed by `research_report.change_lines` (A8 C2-1), the one code path behind both the 📄 research report's change section and the "📈 What would change the call?" expander on 📈 Analysis (app.py, under the verdict banner; a real equity verdict only: a fund or a withheld verdict gets none). The line math is `verdict_distance.buy_boundary` / `held_boundaries` (+ `buy_line` / `held_lines` for the sentences), read from `constants` at call time.
+- **Not held:** the Buy line only (score vs `COMPOSITE_BUY`). No "To reach Strong Buy", no pillar levers, no downgrade column.
+- **Held:** 🏠 Home's row Score against Grow Today's add line (`COMPOSITE_STRONG_BUY`, stop at least `ADD_WINNER_MIN_GAP_PCT` % below) and Act Today's sell-signal trim line (`COMPOSITE_HOLD`); plus the earnings-window full-exit line (`COMPOSITE_SELL`) only when Act Today's own exit condition holds (`sell_signal_trim.full_exit_window`, read by `research_report.home_inputs` at Home's build clock `memo["built_at_iso"]` from `_last_held_data`). The source line carries Home's build time. A trade since Home's build that touched this name (held or not), or one whose touched names couldn't be read, or, for a name you hold, a Home check that isn't today's or couldn't run, reads as a stated reason, never a distance; so do an unpriced holding, unreadable holdings and an unreadable score.
+Constants: COMPOSITE_STRONG_BUY=75, COMPOSITE_BUY=65, COMPOSITE_HOLD=44, COMPOSITE_SELL=30, ADD_WINNER_MIN_GAP_PCT=8.0.
+(`verdict_distance.compute`, the old pillar-lever ladder, was deleted in C2-1.)
 
 ### 5.5 Gate Checklist Display
 
