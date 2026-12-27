@@ -343,9 +343,9 @@ def test_budget_and_leverage_behind_a_hold_are_dated_facts_never_a_pass():
     rl["book"] = TB._book(budget=BUDGET)
     rows = _rows(_build(rl))
     assert rows["budget"]["state"] == "not_reached"
-    assert rows["budget"]["reading"] == (
-        "An earlier check holds the name. For reference: $1,234 left today (🏠 Home, built "
-        "10:42 AM ET)")
+    # The budget's dollar figure is the owner's money: stated only in the book's masked budget row.
+    assert rows["budget"]["reading"] == "An earlier check holds the name."
+    assert rows["budget"].get("money") is not True
     assert rows["leverage"]["state"] == "not_reached"
     assert rows["leverage"]["reading"] == (
         "An earlier check holds the name. For reference: 1.80× (🏠 Home, built 10:42 AM ET)")
@@ -371,7 +371,9 @@ def test_a_buy_today_passes_only_the_checks_it_has_evidence_for():
     assert rows["earnings"]["state"] == "unread"
     for k in ("stretch", "price_dispute", "group"):
         assert rows[k]["state"] == "not_wired", k
-    assert rows["budget"]["reading"].endswith("(🏠 Home, built 10:42 AM ET)")
+    # the budget row states the pass; its dollar figure is in the book's masked budget row only
+    assert rows["budget"]["reading"] == "Today's new-position budget leaves room."
+    assert rows["leverage"]["reading"].endswith("(🏠 Home, built 10:42 AM ET)")
 
 
 # ── per-row evidence ──
@@ -706,7 +708,12 @@ def test_a_budget_from_another_day_never_prints_left_today(monkeypatch):
     rl["book"] = TB._book(budget={**BUDGET})
     out = _build(rl)
     assert "$1,234 left today" in _book_row(out, "budget")["text"]
-    assert "$1,234 left today" in _rows(out)["budget"]["reading"]
+    assert _book_row(out, "budget")["money"] is True
+    # no dollar figure in any check row, in any decision: the book row is its one place
+    for by, rl2 in _by_cases(monkeypatch):
+        rl2["book"] = TB._book(budget={**BUDGET})
+        assert not any("$" in (r["reading"] or "") for r in _build(rl2)["checks"]["rows"]
+                       if r["key"] == "budget"), by
 
 
 def test_change_held_lines_and_source_from_the_home_row():
@@ -856,6 +863,27 @@ def test_book_rows_sector_beta_leverage_budget_group():
     assert "(🏠 Home, built 10:42 AM ET)" in _book_row(out, "sector")["text"]
     assert "1.80×" in _book_row(out, "leverage")["text"]
     assert "$1,234 left today" in _book_row(out, "budget")["text"]
+
+
+def test_money_flags_on_the_held_loss_the_not_held_stop_and_every_book_row(monkeypatch):
+    # the renderer masks only money-flagged text: the owner's dollar loss and budget are money,
+    # a market stop price and the book's ratios are not
+    assert _build(_held_rl(), home_row=dict(HOME_ROW))["risk"]["money"] is True
+    assert _build(_buy_rl())["risk"]["money"] is False
+    rl = _buy_rl()
+    rl["book"] = TB._book(budget=BUDGET)
+    rows = {r["key"]: r for r in _build(rl, home_built_at=HOME_AT)["book"]["rows"]}
+    assert {k: r["money"] for k, r in rows.items()} == {
+        "sector": False, "beta": False, "leverage": False, "budget": True, "group": False}
+    assert rows["budget"]["state"] == "ok" and "$" in rows["budget"]["text"]
+    for by, rl2 in _by_cases(monkeypatch):                  # every row carries the flag, whatever its state
+        for row in _build(rl2, home_row=dict(HOME_ROW))["book"]["rows"]:
+            assert isinstance(row["money"], bool), (by, row["key"])
+            assert row["money"] is (row["key"] == "budget"), (by, row["key"])
+        risk = _build(rl2, home_row=dict(HOME_ROW))["risk"]
+        if risk["state"] == "ok":                           # an ok risk text with a dollar figure is flagged
+            assert isinstance(risk["money"], bool), by
+            assert risk["money"] is ("Dollar loss" in risk["line"]), by
 
 
 def test_book_unreadable_figures_say_so_never_a_number():
@@ -1266,4 +1294,4 @@ def test_research_report_is_a_gate_file():
     sys.path.insert(0, str(_ROOT / ".claude" / "hooks"))
     import pre_tool_checks as p
     assert "stock_analyzer/research_report.py" in p._GATE_FILES
-    assert len(p._GATE_FILES) == 255
+    assert len(p._GATE_FILES) == 256   # 255 + research_report_html.py (A8 C2-2b)

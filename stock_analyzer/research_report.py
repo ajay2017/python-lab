@@ -26,6 +26,10 @@ session), ``move`` (ticker / sector fund / index moves over three windows ending
 close, a missing close read "not read", never shifted), ``stretch`` (the entry stretch row plus raw
 price facts at that close) and ``history`` (your journal's round trips in the name).
 
+A field or row carries ``"money": True`` when its text holds the owner's own dollar figures (position,
+P&L, the dollar loss at the held stop, the budget, realized P&L, the last exit); market prices (stops,
+levels, targets, ranges) are not money. The renderer masks only money-flagged text.
+
 The popup is not wired yet (C2). ``home_inputs`` and ``change_lines`` are already read by 📈 Analysis's
 "What would change the call?" expander (A8 C2-1), so the page and the report share one code path.
 """
@@ -607,7 +611,9 @@ def _home_figure(c, kind) -> "str | None":
 
 def _r_figure(c, e, key):
     by = c["by"]
-    fig = _home_figure(c, key)
+    # The budget's dollar figure is the owner's money: it's stated once, in the book section's
+    # money-flagged "Today's budget" row (masked under Hide values), never in this check row.
+    fig = _home_figure(c, key) if key != "budget" else None
     if by == "buy":
         base = ("Today's new-position budget leaves room." if key == "budget"
                 else "The leverage limit leaves room.")
@@ -818,7 +824,8 @@ def _risk(c) -> dict:
         pct = (price - stop) / price * 100
         return {"state": "ok", "why": None, "stop": stop, "pct_below": pct,
                 "line": f"The stop the app would use: ${stop:,.2f}, {pct:.1f}% below the price.",
-                "next": f"▶ Analyze {t} for the share count and the dollar loss at the stop."}
+                "next": f"▶ Analyze {t} for the share count and the dollar loss at the stop.",
+                "money": False}
     if by == "not_a_buy":
         return _not_applicable("not a buy, so no size and no dollar figure")
     return _not_applicable("no size today, so no dollar figure")
@@ -844,7 +851,7 @@ def _held_loss(c) -> dict:
     loss = shares * (price - stop)
     return {"state": "ok", "why": None, "shares": shares, "loss": loss,
             "line": (f"Dollar loss at your held stop: {trim_sizing.fmt_shares(shares)} shares × "
-                     f"${price - stop:,.2f} = ${loss:,.0f}")}
+                     f"${price - stop:,.2f} = ${loss:,.0f}"), "money": True}
 
 
 # ───────────────────────────── §6 book ─────────────────────────────
@@ -874,11 +881,12 @@ def _book_rows(c) -> list:
             else ("unread", "today's new-position budget couldn't be read"))
     gs, gt, _ = _group_row(c)
     return [
-        {"key": "sector", "label": "Sector weight", "state": sec[0], "text": sec[1]},
-        {"key": "beta", "label": "Book beta", "state": bet[0], "text": bet[1]},
-        {"key": "leverage", "label": "Account leverage", "state": levr[0], "text": levr[1]},
-        {"key": "budget", "label": "Today's budget", "state": budr[0], "text": budr[1]},
-        {"key": "group", "label": "Correlated holdings", "state": gs, "text": gt},
+        {"key": "sector", "label": "Sector weight", "state": sec[0], "text": sec[1], "money": False},
+        {"key": "beta", "label": "Book beta", "state": bet[0], "text": bet[1], "money": False},
+        {"key": "leverage", "label": "Account leverage", "state": levr[0], "text": levr[1],
+         "money": False},
+        {"key": "budget", "label": "Today's budget", "state": budr[0], "text": budr[1], "money": True},
+        {"key": "group", "label": "Correlated holdings", "state": gs, "text": gt, "money": False},
     ]
 
 
@@ -2050,8 +2058,8 @@ def _stretch_facts(c, as_of) -> list:
             facts.append(_fact(key, label, f"{(close / avg - 1) * 100:+.1f}% vs its {n}-day average "
                                            f"({_fmt_money(avg)}) at the {day} close"))
     if "Technical" in pillar_availability.unmeasured_pillars(b):
-        facts.append(_fact("rsi", "RSI", "not shown: Technical is not measured ("
-                           + pillar_availability.technical_clause(b.get("t_bars")) + ")"))
+        facts.append(_fact("rsi", "RSI", "not shown: Technical is not measured because "
+                           + pillar_availability.technical_clause(b.get("t_bars"))))
     elif close is None:
         facts.append(_fact("rsi", "RSI", _no_close(as_of)))
     else:
@@ -2091,7 +2099,9 @@ def _journal(c) -> tuple:
         return c["journal"]
     frame, today = c.get("trades_df"), c["today"]
     out = (_JOURNAL_UNREAD, None)
-    if frame is None or "ticker" not in getattr(frame, "columns", ()):
+    if isinstance(frame, pd.DataFrame) and len(frame) == 0:
+        out = (None, {"episodes": [], "warnings": [], "totals": {}})     # read fine: an empty journal
+    elif frame is None or "ticker" not in getattr(frame, "columns", ()):
         pass
     elif today is None:
         out = ("the date couldn't be read", None)
@@ -2136,8 +2146,13 @@ def _shares_word(x) -> "str | None":
     return f"{s} {'share' if s == '1' else 'shares'}"
 
 
-def _at_on(price, d) -> str:
-    s = f" at {_fmt_money(price)}" if price is not None else ""
+def _several(n) -> bool:
+    """More than one fill (a count that isn't an int, is a bool or is missing reads as one fill)."""
+    return isinstance(n, int) and not isinstance(n, bool) and n > 1
+
+
+def _at_on(price, d, avg=False) -> str:
+    s = f" at {'an average ' if avg else ''}{_fmt_money(price)}" if price is not None else ""
     return s + (f" on {_long_day(d)}" if isinstance(d, date) else "")
 
 
@@ -2148,8 +2163,9 @@ def _episode_line(ep) -> tuple:
         return (f"Open since {_long_day(ed)}." if isinstance(ed, date)
                 else "Open; the first buy's date couldn't be read."), False
     shares = _shares_word(ep.get("shares_total"))
-    text = (f"Bought{' ' + shares if shares else ''}{_at_on(finite_or_none(ep.get('entry_avg')), ed)}"
-            f"; sold{_at_on(finite_or_none(ep.get('exit_avg')), ep.get('exit_date'))}")
+    text = (f"Bought{' ' + shares if shares else ''}"
+            f"{_at_on(finite_or_none(ep.get('entry_avg')), ed, _several(ep.get('n_buys')))}"
+            f"; sold{_at_on(finite_or_none(ep.get('exit_avg')), ep.get('exit_date'), _several(ep.get('n_sells')))}")
     pct, pnl, days = (finite_or_none(ep.get("realized_pct")), finite_or_none(ep.get("realized_pnl")),
                       ep.get("hold_days"))
     parts = [f"{pct:+.1f}%"] if pct is not None else []
@@ -2177,11 +2193,11 @@ def _warning_text(w) -> "str | None":
     if kind == "orphan_sell":
         return f"A sale {on} has no earlier buy in your journal and was skipped."
     if kind == "oversell":
-        return (f"A sale {on} is for more shares than your journal shows held; this round trip's "
-                "percentages may be understated.")
+        return (f"A sale {on} is for more shares than your journal shows held; that sale's round trip "
+                "may show understated percentages.")
     if kind == "split_in_window":
-        return (f"A stock split {on}: this round trip's share counts and per-share prices are shown "
-                "split-adjusted, so they won't match your original confirmations. Dollar P&L is "
+        return (f"A stock split {on}: the round trip spanning it shows split-adjusted share counts and "
+                "per-share prices, so they won't match your original confirmations. Dollar P&L is "
                 "unaffected.")
     return f"A journal note {on} couldn't be shown."
 
@@ -2228,9 +2244,14 @@ def _history(c) -> dict:
                                 "journal": lines})
     last = closed[0] if closed else None
     xa, xd = (finite_or_none(last.get("exit_avg")), last.get("exit_date")) if last else (None, None)
-    if xa is not None and isinstance(xd, date) and not (c["by_ok"] and c["by"] in _EXIT_HELD_SELL):
+    # Fail closed: no last exit beside a sale, and none when the decision didn't run (every
+    # `_NO_DECISION_BYS` member, "stale" included), since a Reduce/Exit call or a breached stop
+    # is checked after those exits and so can't be ruled out there.
+    if (xa is not None and isinstance(xd, date) and c["by_ok"] and c["by"] not in _EXIT_HELD_SELL
+            and c["by"] not in _NO_DECISION_BYS):
         price = finite_or_none(c["bundle"].get("current_price"))
-        out["last_exit"] = {"text": (f"Your last exit: {_fmt_money(xa)} on {_long_day(xd)}"
+        avg = "an average " if _several(last.get("n_sells")) else ""
+        out["last_exit"] = {"text": (f"Your last exit: {avg}{_fmt_money(xa)} on {_long_day(xd)}"
                                      + (f"; the price above is {_fmt_money(price)}" if price is not None
                                         else "") + "."), "money": True}
     return out

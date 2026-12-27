@@ -2115,6 +2115,10 @@ _GATE_FILES = {
     # Research box's decision; a wrong row shows a check as passed or offers a step the app's decision
     # doesn't make.
     "stock_analyzer/research_report.py",
+    # Added 2026-12-27 (A8 ResearchReportPack C2-2b): the 📄 Full report's HTML: the check icons (a
+    # wrong icon shows a check as passed), the Hide values masking of the owner's money and the section
+    # order.
+    "stock_analyzer/research_report_html.py",
 }
 
 

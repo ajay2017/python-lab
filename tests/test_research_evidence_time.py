@@ -491,7 +491,9 @@ def test_stretch_a_missing_previous_close_and_a_missing_as_of_row_read_not_read(
 def test_stretch_rsi_is_omitted_when_technical_is_unmeasured_with_its_clause():
     sec = _st(bundle=_bundle_for(_frame(AS_OF_MON), t_available=False, t_bars=30))
     rsi = _facts(sec)["rsi"]
-    assert rsi.startswith("not shown: Technical is not measured (the price history is too short (30 sessions;")
+    assert rsi.startswith("not shown: Technical is not measured because the price history is too short "
+                          "(30 sessions;")
+    assert "(the " not in rsi and rsi.count("(") == 1           # no nested parentheses
     assert "RSI" not in rsi.replace("RSI", "", 1) and ":" in rsi
     assert not any(ch.isdigit() and "at the Thu Dec 24 close" in rsi for ch in rsi)
     assert _facts(sec)["sma_20"].endswith("at the Thu Dec 24 close")
@@ -558,6 +560,14 @@ def test_history_empty_journal_for_the_name():
         sec = _hist(frame)
         assert sec["state"] == "ok" and sec["episodes"] == [] and sec["rows"] == []
         assert sec["empty"] == f"No trades of {T} in your journal."
+    # a zero-row frame is a successful read of an empty journal, whatever its columns; None and a
+    # non-empty frame without a ticker column stay unread
+    for bare in (pd.DataFrame(), pd.DataFrame({"x": []})):
+        sec = _hist(bare)
+        assert sec["state"] == "ok" and sec["empty"] == f"No trades of {T} in your journal."
+        assert sec["episodes"] == [] and sec["last_exit"] is None
+    assert _hist(None) == {"state": "unavailable", "why": "your trade journal couldn't be read"}
+    assert _hist(pd.DataFrame({"x": [1]}))["state"] == "unavailable"
 
 
 def test_history_closed_round_trip_text_rows_and_money_flags():
@@ -644,8 +654,11 @@ def test_history_oversell_and_split_notes_name_no_clock_word():
            {"kind": "split_in_window", "date": "2026-12-06", "msg": "split to today's basis"},
            {"kind": "mystery", "date": "garbage", "msg": "x"}]
     texts = [rr._warning_text(w) for w in raw]
-    assert texts[0].startswith("A sale on Dec 5, 2026 is for more shares than your journal shows held")
-    assert texts[1].startswith("A stock split on Dec 6, 2026: this round trip's share counts")
+    assert texts[0] == ("A sale on Dec 5, 2026 is for more shares than your journal shows held; that "
+                        "sale's round trip may show understated percentages.")
+    assert texts[1].startswith("A stock split on Dec 6, 2026: the round trip spanning it shows "
+                               "split-adjusted share counts and per-share prices")
+    assert texts[1].endswith("Dollar P&L is unaffected.")
     assert texts[2] == "A journal note on a date that couldn't be read couldn't be shown."
     assert not [t for t in texts if "today" in t.lower()]
 
@@ -671,17 +684,50 @@ def test_history_a_future_dated_buy_gives_no_negative_days():
 
 def test_history_last_exit_is_absent_beside_a_sale_and_present_otherwise(monkeypatch):
     trades = _trades(*CLOSED_TRIP)
+    # a sale, or no decision (a Reduce/Exit call or a breached stop can't be ruled out there)
+    hidden = SELL_BYS + tuple(rr._NO_DECISION_BYS)
+    seen = set()
     for by, rl in _by_cases(monkeypatch):
+        seen.add(by)
         sec = _ev(rl, trades_df=trades, home_row=_home(), today=MON_TODAY, now_et=MON)["history"]
         assert sec["state"] == "ok", by
-        assert (sec["last_exit"] is None) == (by in SELL_BYS), by
-        if by not in SELL_BYS:
+        assert (sec["last_exit"] is None) == (by in hidden), by
+        if by not in hidden:
             assert sec["last_exit"]["text"].startswith("Your last exit: $100.00 on Dec 10, 2026"), by
-    # no closed episode, no exit line; an unknown `by` still shows the fact
+    assert "stale" in seen and seen & (set(rr._NO_DECISION_BYS) - {"stale"})
+    # no closed episode, no exit line; an unknown or missing `by` fails closed (no line)
     assert _hist(_trades(BUY1))["last_exit"] is None
     rl = _buy_rl()
     rl["view"] = {**rl["view"], "by": "mystery"}
-    assert _hist(trades, rl=rl)["last_exit"] is not None
+    assert _hist(trades, rl=rl)["last_exit"] is None
+    rl["view"] = {k: v for k, v in rl["view"].items() if k != "by"}
+    assert _hist(trades, rl=rl)["last_exit"] is None
+
+
+def test_history_several_fills_read_an_average_and_one_fill_keeps_its_price():
+    two_buys = _trades(BUY1, dict(BUY1, traded_at="2026-12-02T15:00:00+00:00", price=90.0),
+                       dict(SELL1, shares=20))
+    ep = _hist(two_buys)["episodes"][0]
+    assert ep["text"].startswith("Bought 20 shares at an average $85.00 on Dec 1, 2026; sold at $100.00 on")
+    two_sells = _trades(dict(BUY1, shares=20), dict(SELL1, shares=10),
+                        dict(SELL1, shares=10, traded_at="2026-12-11T15:00:00+00:00", price=110.0))
+    sec = _hist(two_sells)
+    assert "Bought 20 shares at $80.00 on Dec 1, 2026; sold at an average $105.00 on " in (
+        sec["episodes"][0]["text"])
+    assert sec["last_exit"]["text"].startswith("Your last exit: an average $105.00 on ")
+    one = _hist(_trades(*CLOSED_TRIP))
+    assert "average" not in one["episodes"][0]["text"] and "average" not in one["last_exit"]["text"]
+
+
+def test_history_an_unreadable_fill_count_reads_as_one_fill():
+    base = {"status": "closed", "entry_date": D(2026, 12, 1), "exit_date": D(2026, 12, 10),
+            "entry_avg": 80.0, "exit_avg": 100.0, "shares_total": 10.0}
+    for bad in (None, True, 1, 0, "2", 2.0, float("nan")):
+        text, _money = rr._episode_line({**base, "n_buys": bad, "n_sells": bad})
+        assert "average" not in text, bad
+    text, _money = rr._episode_line({**base, "n_buys": 2, "n_sells": 3})
+    assert text.startswith("Bought 10 shares at an average $80.00 on Dec 1, 2026; sold at an average $100.00")
+    assert rr._several(2) and not rr._several(True) and not rr._several(None)
 
 
 def test_history_last_exit_without_a_price_leaves_out_the_price_clause():
