@@ -418,7 +418,7 @@ def test_24_research_and_loop_kwargs():
     assert 'withheld_caption=vi["withheld_caption"]' in compose
     loop = _dloop(src)
     b = loop.index("_adl_vw = buy_decision.research_view(")
-    vblk = loop[b:loop.index("today=_today_et())", b)]
+    vblk = loop[b:loop.index("today=_today_et(), now_et=_an_now_et)", b)]
     assert 'withheld_line=_adl_vi["withheld_line"]' in vblk
     assert 'withheld_caption=_adl_vi["withheld_caption"]' in vblk
     assert 'unread_text=_adl_vi["sell_text"]' in loop

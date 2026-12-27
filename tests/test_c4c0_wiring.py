@@ -268,8 +268,8 @@ def test_the_helpers_are_defined_before_any_module_level_caller_runs():
         assert module_level, helper
         assert at < min(module_level), helper
         in_defs = {owner[id(c)] for c in _calls(_TREE, helper) if owner[id(c)] is not None}
-        # in-def callers: the helper itself (inputs / for), Home's lane builder; nothing else
-        assert in_defs <= {"_home_lane_inputs"}, (helper, in_defs)
+        # in-def callers: Home's lane builder and (C4c) the lazy Watchlist ready source; nothing else
+        assert in_defs <= {"_home_lane_inputs", "_watchlist_ready_source"}, (helper, in_defs)
     lane_calls = [c.lineno for c in _calls(_TREE, "_home_lane_inputs") if owner[id(c)] is None]
     assert lane_calls and min(lane_calls) > max(defs.values())
     # both helpers sit right after `_buy_check_run_ctx`

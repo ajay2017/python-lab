@@ -84,14 +84,12 @@ def session_hold(now_et) -> "dict | None":
                     "open (📋 Watchlist names after the 9:45 scan).")
         elif name == session_phase.AFTER_CLOSE:
             badge = "Market closed"
-            line = (f"No buy is sized after today's {_clock_text(ph['close_et'])} ET close. "
-                    "The next session decides it.")
+            line = f"No buy is sized after today's {_clock_text(ph['close_et'])} ET close."
         elif name == session_phase.CLOSED_DAY:
             badge = "Market closed"
             nxt = ph.get("next_session")
-            tail = (f"The next session ({_day_text(nxt)}) decides it." if isinstance(nxt, date)
-                    else "The next session decides it.")
-            line = f"No buy is sized today: the market is closed. {tail}"
+            line = (f"No buy is sized today: the market is closed (next session {_day_text(nxt)})."
+                    if isinstance(nxt, date) else "No buy is sized today: the market is closed.")
         else:
             name = session_phase.UNKNOWN
             badge = "No decision"

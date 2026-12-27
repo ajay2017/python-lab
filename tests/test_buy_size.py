@@ -525,7 +525,11 @@ def test_the_research_block_runs_one_downstream_plan_and_only_for_a_not_held_buy
     blk = _research_block()
     assert blk.count("_budget_downstream_plan(") == 1
     assert "buy_size.ask_for(" in blk
-    assert "mirror_gt=True" in blk and "independent=True" in blk and "need_wl=True" in blk
+    # C4c: one entry point in analysis mode, with the page's held set, the lazy Watchlist ready
+    # source and the run's one clock
+    assert "mode=page_sizing.MODE_ANALYSIS" in blk and "wl_ready=_rb_ready" in blk
+    assert 'held=_rb_bk["held_set"]' in blk and "now_et=_rb_now" in blk
+    assert "mirror_gt" not in blk and "independent" not in blk and "need_wl" not in blk
     # The held / offer_size gate is `buy_call_relay.compose`'s (unit-tested in
     # tests/test_buy_call_relay.py); here the sizing callable and Research's inputs to it.
     compose = (_ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
@@ -549,7 +553,7 @@ def test_the_research_view_call_passes_size():
     # `_rb_size_for`.
     compose = (_ROOT / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
     i = compose.index("buy_decision.research_view(")
-    call = compose[i:compose.index("today=today)", i)]
+    call = compose[i:compose.index("today=today, now_et=now_et)", i)]
     assert 'stop_breached=vi["stop_breached"], size=size,' in call
     assert "size_for=_rb_size_for," in _research_block()
 

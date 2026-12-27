@@ -59,7 +59,8 @@ def test_both_research_view_calls_pass_today():
         kw = _kw(c, "today")
         assert kw is not None
         assert isinstance(kw.value, ast.Call) and getattr(kw.value.func, "id", None) == "_today_et"
-    # Research's `today`: the relay passes `_today_et()` to compose, compose passes it on
+    # Research's `today`: the relay passes `_today_et()` to compose (and, C4c, its one `_rb_now` clock
+    # as `now_et`), compose passes both on
     relay = next(n for n in ast.walk(shared_tree(APP_PY))
                  if isinstance(n, ast.FunctionDef) and n.name == "_relay_buy_view")
     comp = next(n for n in ast.walk(relay) if isinstance(n, ast.Call)
@@ -68,7 +69,7 @@ def test_both_research_view_calls_pass_today():
     assert kw is not None and ast.unparse(kw.value) == "_today_et()"
     mod = (APP_PY.parent / "stock_analyzer" / "buy_call_relay.py").read_text(encoding="utf-8")
     i = mod.index("buy_decision.research_view(")
-    assert "today=today)" in mod[i:mod.index("return {", i)]
+    assert "today=today, now_et=now_et)" in mod[i:mod.index("return {", i)]
 
 
 def test_risk_analysis_banner_tone_comes_from_holds_buys():

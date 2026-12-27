@@ -151,8 +151,9 @@ _HELD = [
     ("dst_edt_0929", et(2027, 3, 15, 9, 29), "pre_open", "Before the open", "9:30 AM ET open"),
     ("close_1600_00", et(2026, 12, 28, 16, 0, 0), "after_close", "Market closed", "4:00 PM ET close"),
     ("half_day_1300_00", et(2026, 12, 24, 13, 0, 0), "after_close", "Market closed", "1:00 PM ET close"),
-    ("holiday_fri_1225", et(2026, 12, 25, 11, 0), "closed_day", "Market closed", "(Mon Dec 28)"),
-    ("saturday", et(2026, 12, 26, 11, 0), "closed_day", "Market closed", "(Mon Dec 28)"),
+    ("holiday_fri_1225", et(2026, 12, 25, 11, 0), "closed_day", "Market closed",
+     "(next session Mon Dec 28)"),
+    ("saturday", et(2026, 12, 26, 11, 0), "closed_day", "Market closed", "(next session Mon Dec 28)"),
     ("utc_aware_0830_et", datetime.datetime(2026, 12, 28, 13, 30, tzinfo=datetime.timezone.utc),
      "pre_open", "Before the open", "9:30 AM ET open"),
     ("naive_clock", datetime.datetime(2026, 12, 28, 11, 0), "unknown", "No decision",
@@ -171,7 +172,8 @@ def test_session_hold_wording_by_phase(name, t, phase, badge, frag):
 
 def test_session_hold_names_the_next_session_after_a_long_weekend_friday():
     # Fri 2026-12-25 is a holiday: the next session is Mon 12-28, not Sat
-    assert "Mon Dec 28" in ps.session_hold(et(2026, 12, 25, 9, 0))["line"]
+    assert ("(next session Mon Dec 28)" in ps.session_hold(et(2026, 12, 25, 9, 0))["line"]
+            and "decides it" not in ps.session_hold(et(2026, 12, 25, 9, 0))["line"])
 
 
 # ═══ 2. cache_in_session ═════════════════════════════════════════════════════

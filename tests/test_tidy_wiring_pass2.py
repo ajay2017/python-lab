@@ -205,7 +205,8 @@ def test_app_passes_after_close_into_watchlist_banner_from_session_phase():
     kw = {k.arg: k.value for k in call.keywords}
     assert "after_close" in kw
     src = ast.unparse(kw["after_close"])
-    assert src == ("session_phase.phase(_now_et()).get('phase') == "
+    # C4c: the page run's ONE clock (`_wl_now`, the same instant the sizing plan reads)
+    assert src == ("session_phase.phase(_wl_now).get('phase') == "
                    "session_phase.AFTER_CLOSE")
 
 

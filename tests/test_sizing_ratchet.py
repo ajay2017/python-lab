@@ -135,7 +135,9 @@ def test_watchlist_calls_are_gated():
     for call in _scan(tree)["calls"]:
         anc = list(_ancestors(call, par))
         assign = next((a for a in anc if isinstance(a, ast.Assign)), None)
-        if assign is not None and any(isinstance(t, ast.Name) and t.id == "_wl_ps"
+        # C4c: the page's position_sizing call feeds ONLY the F-255 cap lines (`_wl_ps_f255`); the
+        # card's size (`_wl_ps`) is the plan row's and is never assigned from position_sizing
+        if assign is not None and any(isinstance(t, ast.Name) and t.id == "_wl_ps_f255"
                                       for t in assign.targets):
             panel.append(any(isinstance(a, ast.If) and "_wl_may_size" in _names_in(a.test)
                              for a in anc))

@@ -177,7 +177,7 @@ def test_compose_maps_every_research_view_argument(monkeypatch):
         ticker="NEWT", act_note=VI["act_note"], sells_checked=True, reduce_call=False,
         tone_state="T", home_state="H", trend_state="S", built_at="10:00", budget=BUDGET,
         stop_breached=False, size={"sized": True}, withheld_line="WL",
-        withheld_caption="WC", today=TODAY)
+        withheld_caption="WC", today=TODAY, now_et=NOW)
     assert out["view"] is VIEW
 
 

@@ -85,7 +85,8 @@ def test_w1_every_budget_downstream_plan_call_passes_port_df_and_the_helper_requ
               if isinstance(n, ast.FunctionDef) and n.name == "_budget_downstream_plan")
     kwonly = {a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults)}
     assert "port_df" in kwonly and kwonly["port_df"] is None      # keyword-only, no default
-    fwd = [c for c in _calls_named(fn, "plan_downstream") if "port_df" in _kw(c)]
+    # C4c: the wrapper forwards it to `page_sizing.plan`, the one sizing entry point
+    fwd = [c for c in _calls_named(fn, "plan") if "port_df" in _kw(c)]
     assert len(fwd) == 1 and ast.unparse(_kw(fwd[0])["port_df"]) == "port_df"
 
 
@@ -103,9 +104,9 @@ def test_w2_analysis_and_research_make_the_same_call_with_a_current_frame_only()
     plan_calls = _calls_named(tree, "_budget_downstream_plan")
     by_port = {ast.unparse(_kw(c)["port_df"]): c for c in plan_calls}
     an, qr = by_port["_an_rooms_pdf"], by_port["_rb_rooms_pdf"]   # Research: `_relay_buy_view` (C3b)
-    assert set(_kw(an)) == set(_kw(qr)) == {"port_df", "mirror_gt", "independent", "need_wl"}
-    for k in ("mirror_gt", "independent", "need_wl"):
-        assert ast.unparse(_kw(an)[k]) == ast.unparse(_kw(qr)[k]) == "True"
+    # C4c: the same analysis-mode call (the page's held set, the lazy ready source, the run's clock)
+    assert set(_kw(an)) == set(_kw(qr)) == {"port_df", "mode", "held", "wl_ready", "now_et"}
+    assert ast.unparse(_kw(an)["mode"]) == ast.unparse(_kw(qr)["mode"]) == "page_sizing.MODE_ANALYSIS"
     for local, frame in (("_an_rooms_pdf", "_an_pdf"), ("_rb_rooms_pdf", "_rb_bk['pdf']")):
         v = _assign_value(tree, local)
         assert isinstance(v, ast.IfExp) and _is_frame_current_call(v.test)

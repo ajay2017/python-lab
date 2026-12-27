@@ -238,6 +238,7 @@ def test_relay_buy_views_calls_the_relay_inside_the_loop_with_one_book_and_run()
     assert len(calls) == 1 and _inside(calls[0], par, ast.For)
     kws = _kw(calls[0])
     assert kws["book"] == "_rbv_book" and kws["run"] == "_rbv_run" and kws["surface"] == "surface"
+    assert kws["wl_ready"] == "_rbv_ready"      # C4c: the page run's ONE lazy ready source
     assert _calls(fn, "age_row", "buy_call_relay") and _calls(fn, "bundle_for", "buy_call_relay")
 
 
@@ -351,7 +352,7 @@ def test_the_relay_pin_is_not_vacuous():
 def _load_views(monkey_state, *, book=None, relay_view=None, run_ctx=None, book_raises=False):
     """Exec app.py's `_relay_buy_views` with `st`, the cache readers and the relay stubbed."""
     src = source_segment(_APP, _fn("_relay_buy_views"))
-    calls = {"book": 0, "run": 0, "relay": []}
+    calls = {"book": 0, "run": 0, "relay": [], "ready": 0}
     the_book = book if book is not None else {"pdf": "PDF", "held_set": set()}
 
     def _buy_book_inputs():
@@ -372,8 +373,14 @@ def _load_views(monkey_state, *, book=None, relay_view=None, run_ctx=None, book_
                          "caption": None, "source": None},
                 "decision": {"held": False, "for": ticker}}
 
+    def _watchlist_ready_source():
+        # BuyWindowSplit Part 2 C4c: ONE lazy source per page run (stands for the app's closure)
+        calls["ready"] += 1
+        return lambda t: None
+
     ns = {
         "st": types.SimpleNamespace(session_state=monkey_state),
+        "_watchlist_ready_source": _watchlist_ready_source,
         "_get_or_offline": get_or_offline, "buy_call_relay": bcr, "buy_decision": bd,
         "_now_et": lambda: NOW, "_buy_book_inputs": _buy_book_inputs,
         "_buy_check_run_ctx": _buy_check_run_ctx, "_relay_buy_view": _relay_buy_view,
@@ -424,6 +431,10 @@ def test_views_fresh_rows_share_one_book_and_one_run_context():
     books = {id(kw["book"]) for _, kw in calls["relay"]}
     runs = {id(kw["run"]) for _, kw in calls["relay"]}
     assert len(books) == 1 and len(runs) == 1
+    # C4c: ONE lazy Watchlist-ready source for the whole page run, handed to every row
+    assert calls["ready"] == 1
+    assert len({id(kw["wl_ready"]) for _, kw in calls["relay"]}) == 1
+    assert all(callable(kw["wl_ready"]) for _, kw in calls["relay"])
     assert all(kw["surface"] == "scanner" and kw["net_capital"] == 123.0
                for _, kw in calls["relay"])
     assert out["AAA"]["row"]["call"] == "Buy today" and out["AAA"]["decision"]["for"] == "AAA"
@@ -736,7 +747,7 @@ _DECIDED_BADGES = frozenset({
     "Act Today sells", "No add today", "Not an add today", "Add today", "Add paused",
     "Not a buy", "Buy today", "Not an entry today", "Not a buy today",
     # BuyWindowSplit Part 2 C4b: the session hold's badges (`page_sizing.session_hold`) state the
-    # app's decision (no buy is sized outside the session; the next session decides it)
+    # app's decision (no buy is sized outside the session)
     "Before the open", "Market closed",
 })
 _NOT_DECIDED_BADGES = frozenset({"No decision", "No add decision"})

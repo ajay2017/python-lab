@@ -106,7 +106,7 @@ def compose(ticker, bundle, *, book, run, price_check, size_for, view_inputs_for
         trend_state=run["trend_state"], built_at=book["built_at"],
         budget=budget, stop_breached=vi["stop_breached"], size=size,
         withheld_line=vi["withheld_line"], withheld_caption=vi["withheld_caption"],
-        today=today)
+        today=today, now_et=now_et)
     return {"decision": dec, "inputs": ti, "size": size, "vi": vi, "view": view}
 
 

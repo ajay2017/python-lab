@@ -481,7 +481,9 @@ def test_downstream_helper_re_reads_strictly_and_never_trusts_session_trades():
     assert "_budget_strict_trades()" in seg and "_budget_strict_allocations()" in seg
     assert "_new_position_budget_cache" in seg
     assert "trades_df" not in seg.replace("_budget_strict_trades", "")
-    assert "plan_downstream" in seg
+    # C4c: the wrapper is `page_sizing.plan`, the one sizing entry point (plan_downstream is its
+    # inner step); the session / epoch / day checks are inside it
+    assert "page_sizing.plan(" in seg and "plan_downstream" not in seg
 
 
 def test_watchlist_sizes_every_enter_now_ask_before_any_card_renders():
@@ -497,15 +499,13 @@ def test_watchlist_sizes_every_enter_now_ask_before_any_card_renders():
     asks = seg[seg.index("_wl_budget_asks = _budget_view.watchlist_asks("):pre]
     for needle in ("_wl_recs", "_wl_held", "_wl_sold_today", "_f255_wl_pv"):
         assert needle in asks, needle
-    # the row consumes the plan's result and keeps the F-255 size for the cap lines
-    assert '_wl_ps = _wl_bud["ps"]' in seg
+    # the row consumes the plan's result (a size only when its decision is a buy: C4c) and keeps the
+    # F-255 size for the cap lines
+    assert '_wl_ps = (_wl_bud.get("ps")' in seg
     assert "_sizing_cap_lines(\n                            _wl_ps_f255" in seg
-    assert 'elif _wl_bud is not None and _wl_bud["note"]:' in seg
     assert seg.count("_budget_downstream_plan(") == 1
-    # B1: the Watchlist publishes its counts for Analysis, before any card
-    pub = seg.index('st.session_state["_wl_budget_plan_cache"] = _budget_view.wl_plan_cache(')
-    assert pre < pub < loop
-    assert '_stamp_coord(["_wl_budget_plan_cache"])' in seg[pub:loop]
+    # C4c: the Watchlist no longer publishes a plan cache (Analysis reads Home's plan)
+    assert "_wl_budget_plan_cache" not in seg
     # N5: the row looks its result up by the upper-cased ticker (the plan's key)
     assert '_wl_bplan["results"].get(str(_ticker).upper())' in seg
     # N3: a Home-not-loaded withhold offers ONE nav button via _pending_page
@@ -513,6 +513,8 @@ def test_watchlist_sizes_every_enter_now_ask_before_any_card_renders():
     assert seg[:loop].count('key="_wl_budget_goto_home"') == 1
     assert 'st.session_state["_pending_page"] = "🏠 Home"' in seg[:loop]
     assert "nav_page" not in seg[pre:loop]
+    # C4c: the line it states is "No Watchlist sizes: ..." (never "Share counts below are withheld")
+    assert "No Watchlist sizes: " in seg[:loop] and "Share counts below are withheld" not in seg
 
 
 def test_watchlist_no_longer_hands_the_advisor_a_grow_sector_map():
@@ -532,19 +534,23 @@ def test_analysis_plan_is_independent_and_mirrors_grow_today():
     seg = _segment(_app_src(), 'elif page == "📈 Analysis":', 'elif page == "📋 Watchlist":')
     call = seg[seg.index("_an_bplan = _budget_downstream_plan("):]
     call = call[:call.index(")\n")]
-    assert "mirror_gt=True" in call and "independent=True" in call
-    assert "need_wl=True" in call                     # B1: counts the Watchlist
+    # C4c: one entry point, analysis mode: Home's plan, then what is left (`page_sizing.plan`
+    # reads the 📋 Watchlist through the lazy ready source, no longer a published cache)
+    assert "mode=page_sizing.MODE_ANALYSIS" in call and "wl_ready=_watchlist_ready_source()" in call
+    assert "mirror_gt" not in call and "independent" not in call and "need_wl" not in call
     # N2: an unknown plan says WHY (not just a blank Shares column)
     pre = seg[:seg.index("# ── Summary scorecard")]
     assert "Share counts are withheld" in pre and "_an_bplan['reason']" in pre
     # N3: one button per page each, via _pending_page only
-    for key, page in (("_an_budget_goto_home", "🏠 Home"),
-                      ("_an_budget_goto_wl", "📋 Watchlist")):
+    # C4c: the "📋 Open Watchlist" button is gone (nothing waits for a Watchlist visit any more)
+    for key, page in (("_an_budget_goto_home", "🏠 Home"),):
         assert pre.count(f'key="{key}"') == 1
         assert f'st.session_state["_pending_page"] = "{page}"' in pre
+    assert "_an_budget_goto_wl" not in pre
     assert "nav_page" not in pre.replace("_pending_page", "")
-    # the caveat travels with the note into every Analysis surface
-    assert '_res.get("caveat")' in pre
+    # C4c: the row's own note is the only line every Analysis surface reads (the "doesn't yet count
+    # 📋 Watchlist" caveat is gone with the published Watchlist plan)
+    assert '_res.get("note")' in pre and '_res.get("caveat")' not in pre
 
 
 def test_trade_journal_line_sits_in_the_buy_confirm_card_before_the_button():
@@ -682,10 +688,12 @@ def test_b1_registry_and_surface_wiring():
     assert "watchlist" in cf.PRODUCER_LABELS
 
 
-def test_b1_helper_passes_the_published_watchlist_cache_and_epoch():
+def test_b1_helper_passes_the_epoch_and_no_longer_the_published_watchlist_cache():
     seg = _segment(_app_src(), "def _budget_downstream_plan(",
                    "def _refresh_portfolio_cache_after_trade")
-    assert 'wl_cache=st.session_state.get("_wl_budget_plan_cache")' in seg
+    # C4c: the Watchlist no longer publishes a plan for Analysis to mirror (Analysis reads Home's
+    # plan and the lazy Watchlist ready source); the epoch still reaches the plan
+    assert "_wl_budget_plan_cache" not in seg and "wl_cache" not in seg
     assert "epoch=_coord_epoch()" in seg
 
 
@@ -888,15 +896,15 @@ def test_r2c_wl_result_never_returns_the_unbudgeted_size():
         assert bv._wl_result(_ps(20), {"status": st, "shares": 20}, False)["ps"] is not None
 
 
-def test_r2_watchlist_clears_its_published_plan_before_any_early_stop():
+def test_r2_watchlist_publishes_no_plan_cache_at_all():
+    # C4c: the clear-before-early-stop and the later publish are gone together (the Watchlist sizes
+    # nothing of its own); the held-today list keeps its page-start clear before any early stop
     seg = _segment(_app_src(), 'elif page == "📋 Watchlist":', "# PAGE — THESIS")
-    clear = seg.index('st.session_state["_wl_budget_plan_cache"] = None')
+    assert "_wl_budget_plan_cache" not in seg and "wl_plan_cache(" not in seg
+    clear = seg.index('st.session_state["_wl_held_cache"] = None')
     import re as _re
     stop = _re.search(r"^\s+st\.stop\(\)$", seg, _re.M).start()
     assert clear < stop
-    assert '_stamp_coord(["_wl_budget_plan_cache"])' in seg[clear:stop]
-    # ...and the real publish comes after, so it overwrites the clear
-    assert seg.index("_budget_view.wl_plan_cache(") > stop
 
 
 # ======================================================= review round 3 fixes
@@ -1021,10 +1029,10 @@ def test_r3_stale_coord_stamp_of_a_none_cache_reads_absent_not_stale():
     assert ok[k] == 4 and cf.classify(ok, 5, k) == cf.STALE   # control: real value ages
 
 
-def test_r3_watchlist_publishes_asks_and_helper_passes_cache_and_epoch():
+def test_r3_watchlist_publishes_no_asks_any_more():
+    # C4c: Analysis no longer re-runs the Watchlist's joint plan, so the page publishes no asks
     seg = _segment(_app_src(), 'elif page == "📋 Watchlist":', "# PAGE — THESIS")
-    assert "_budget_view.wl_plan_cache(\n        _wl_budget_asks, _today_et(), _coord_epoch())" in seg
-    assert "wl_plan_cache(\n        _wl_bplan" not in seg
+    assert "wl_plan_cache(" not in seg
 
 
 # ---- review round 3 non-blocking: Analysis's status-line label
@@ -1041,9 +1049,11 @@ def test_wl_counted_true_only_when_the_watchlist_asks_were_charged():
     assert _an_plan([_ask("X", 70, shares=1)], cache, empty)["wl_counted"] is False
 
 
-def test_analysis_status_line_label_reads_the_wl_counted_flag():
+def test_analysis_status_line_label_names_the_grow_today_and_watchlist_block():
+    # C4c: the label no longer reads `wl_counted`: Home's day plan always includes its 📋 Watchlist
+    # block, so the label says so on every visit
     seg = _app_src()
     i = seg.index('_an_bplan["summary"], mask=')
     window = seg[i:i + 300]
-    assert '"Grow Today + 📋 Watchlist" if _an_bplan.get("wl_counted")' in window
-    assert 'else "Grow Today"' in window
+    assert 'list_label="Grow Today + its 📋 Watchlist block"' in window
+    assert "wl_counted" not in window

@@ -512,17 +512,19 @@ def test_budget_asks_come_from_the_pure_helper_not_an_inline_loop():
 
 def test_sizing_is_skipped_for_entry_held_in_both_places():
     body = WL[WL.index("for _wr in _wl_view:"):]
-    first_sizing = body.index("_wl_ps = position_sizing(")
+    first_sizing = body.index("_wl_ps_f255 = position_sizing(")   # C4c: the F-255 count, cap lines only
     # S-D C4: the guard is sizing_path.may_show_size, which excludes ENTRY_HELD.
     from stock_analyzer.sizing_path import may_show_size
     assert may_show_size("watchlist", "ENTRY_HELD") is False
     guard = body.rindex("_wl_may_size and", 0, first_sizing)
     assert first_sizing - guard < 300          # the guard is the condition of THAT call
     assert '_wl_may_size = _sizing_path.may_show_size("watchlist", _action)' in body[:guard]
-    assert 'elif _price and _action != "ENTRY_HELD":' in body   # no "can't size" caption either
-    # and no trade button for it: the log-buy is keyed on ENTER_NOW only
+    # C4c: the ENTER_NOW-only F-255 "can't size" caption is gone (the card's decision line says why),
+    # so no card, ENTRY_HELD or any other, carries one
+    assert 'elif _price and _action != "ENTRY_HELD":' not in body
+    # and no trade button for it: the log-buy is keyed on ENTER_NOW and a buy decision only
     qa = body[body.index("_qa_col1:"):body.index("_qa_col2:")]
-    assert 'if _action == "ENTER_NOW":' in qa and "ENTRY_HELD" not in qa
+    assert '_action == "ENTER_NOW"' in qa and "KIND_BUY" in qa and "ENTRY_HELD" not in qa
 
 
 def test_held_and_sold_today_overrides_cover_entry_held():
