@@ -1,7 +1,7 @@
 """The one assembly of the app's per-ticker buy / add call (batch 1b C3).
 
-🏠 Research a Stock and the 🔍 Market Scanner (since C3c) use it; 🔔 Catalyst Watch (C3d)
-will, so the three never state different calls for one ticker. A surface that builds its own
+🏠 Research a Stock, the 🔍 Market Scanner (since C3c) and 🔔 Catalyst Watch (since C3d) use
+it, so the three never state different calls for one ticker. A surface that builds its own
 book dict drops the group cap (`group_read`), so `compose` refuses one.
 
 Pure: no streamlit import, no I/O. Every input is read by the caller (app.py) and passed in.
@@ -229,6 +229,52 @@ def age_row(ticker, bundle, now_et) -> "dict | None":
         return unreadable
 
 
+# Batch 1b C3d: what a calendar row (🔔 Catalyst Watch) states for a name whose report is inside
+# the earnings hold and that has no decided call of its own.
+CALENDAR_HOLD_CALL = "Not an entry today"
+
+
+def _earnings_hold_text(r) -> str:
+    """The one wording of the earnings hold, from a ``check_earnings`` hold result (``earnings_line``
+    and ``calendar_row`` both use it, so the two can't drift)."""
+    return f"No buy until the report is out ({r['reason']})"
+
+
+def calendar_row(relayed, days) -> dict:
+    """``{"call", "why", "tone", "cell", "source"}`` for one row of a calendar page (🔔 Catalyst
+    Watch, batch 1b C3d). ``relayed`` is one app.py ``_relay_buy_views`` value
+    (``{"row", "bundle", "decision", "held"}``); ``days`` the calendar days to the report the page
+    shows (a non-int, a bool or a float is treated as no days: it never holds). In order:
+    a malformed ``relayed`` or ``row`` is the not-analysed row; a held name, or a row that states a
+    call (``call_decided``: a loaded analysis wins), is the relayed row as it is, source "relay";
+    else, when ``entry_eligibility.check_earnings`` holds the name on ``days`` alone, the row is
+    ``CALENDAR_HOLD_CALL`` (amber, source "earnings_hold") with the same hold wording as
+    ``earnings_line``; any other row is the relayed no-decision row. The hold is stated over
+    every row that states no call, a fresh "No decision" included (a crashed check, a withheld
+    verdict, holdings unknown, unpriced): the earnings rule holds the name whatever those reads
+    would say, so the row states that decision and never a buy (owner OQ2 = A). The hold edge is
+    ``check_earnings``'s own (this function names no day count). Plain text. Never raises."""
+    not_analysed = {**row_call(None), "source": "relay"}
+    try:
+        if not isinstance(relayed, dict) or not isinstance(relayed.get("row"), dict):
+            return not_analysed
+        if not all(isinstance(relayed["row"].get(k), str) for k in ("call", "why", "tone", "cell")):
+            return not_analysed
+        row = {**relayed["row"], "source": "relay"}
+        d = days if isinstance(days, int) and not isinstance(days, bool) else None
+        if relayed.get("held") is True or call_decided(row):
+            return row
+        if d is not None:
+            r = entry_eligibility.check_earnings({"earnings_days": d, "bundle": None})
+            if isinstance(r, dict) and r.get("kind") == "hold" and r.get("check") == "earnings":
+                return {"call": CALENDAR_HOLD_CALL, "why": _earnings_hold_text(r),
+                        "tone": "amber", "cell": f"{TONE_DOT['amber']} {CALENDAR_HOLD_CALL}",
+                        "source": "earnings_hold"}
+        return row
+    except Exception:
+        return not_analysed
+
+
 def _days_out(d) -> str:
     return f"{d} day{'s' if d != 1 else ''}"
 
@@ -289,8 +335,7 @@ def earnings_line(bundle, today, *, decision=None, held=None) -> "dict | None":
         r = entry_eligibility.check_earnings({"earnings_days": d, "bundle": bundle})
         if isinstance(r, dict) and r.get("kind") == "hold":
             if r.get("check") == "earnings":
-                return {"text": f"No buy until the report is out ({r['reason']})",
-                        "tone": "amber"}
+                return {"text": _earnings_hold_text(r), "tone": "amber"}
             if r.get("check") == buy_check_state.CHECK_EARNINGS_UNKNOWN:
                 return {"text": ("No buy until the earnings date is confirmed: "
                                  f"{r['reason']}"), "tone": "amber"}

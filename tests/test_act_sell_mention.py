@@ -620,8 +620,8 @@ def test_scanner_surface_covered_has_no_line_and_silent_cases_stay_silent():
             asm.analysis_plan_note("AAA", "buy", sells, held=held)
 
 
-def test_relay_surfaces_is_exactly_scanner_and_other_surfaces_are_unchanged():
-    assert asm.RELAY_SURFACES == frozenset({"scanner"})
+def test_relay_surfaces_is_exactly_scanner_and_catalyst_and_other_surfaces_are_unchanged():
+    assert asm.RELAY_SURFACES == frozenset({"scanner", "catalyst"})
     a = asm.analysis_plan_note("AAA", "buy", {"AAA"}, held=True)
     assert a == asm.analysis_plan_note("AAA", "buy", {"AAA"}, held=True, surface="analysis")
     assert a["line"] != asm.RELAY_SELL_LINE.format(t="AAA")
