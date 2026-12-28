@@ -301,7 +301,9 @@ def test_handler_order_release_then_pop_then_republish_then_stamp_then_rerun():
 
 def test_handler_never_bumps_the_coord_epoch_or_assigns_nav_page():
     body = ast.unparse(_func("_release_budget_allocation_ui"))
-    assert "_coord_epoch" not in body
+    # GroupReReadAfterTrade B2: the handler READS the epoch (`_coord_epoch()`, to compare the memo's), never moves it
+    assert "_bump_coord_epoch" not in body
+    assert "_coord_epoch" not in body.replace("_coord_epoch()", "")
     assert "nav_page" not in body
 
 

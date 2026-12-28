@@ -192,6 +192,7 @@ from stock_analyzer import unpriced_share   # R7 C3: the unpriced share of the b
 from stock_analyzer import watchlist_offline   # WatchlistOfflineMislabel: which cross-check is offline, named plainly (Analysis note, Signals / Risk views)
 from stock_analyzer import trend_hold          # entry-holds Batch A1: the S&P 500 trend holds new entries (G-37 / G-37g)
 from stock_analyzer import group_cap, group_cap_surfaces   # ClusterWeightUncapped C2a: the correlated-group cap (G-39g), read once per Home run
+from stock_analyzer import group_restamp   # GroupReReadAfterTrade C3: a trade / release re-decides each Grow pick's group room from the post-trade read
 from stock_analyzer import market_trend_fetch   # entry-holds Batch A1: the ONE network read of the market trend (shared with the cron)
 from stock_analyzer import corr_add_unread      # entry-holds Batch A1: wording for a correlation map that couldn't be built
 from stock_analyzer import journal_read       # buy-check C5-B (SoldTodayLeak): an unreadable trade journal holds new buys; the Journal's same-day-sell note
@@ -3959,8 +3960,11 @@ def _lane_room_links_brief(brief, allocs, held):
         return _lrl.extend_brief(brief, _names, {})
 
 
+_NO_RESTAMP = object()   # `restamp_read` default: the re-stamp isn't wired (today's behaviour, no marker)
+
+
 def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, lane_inputs=None,
-                                 brief_built_at=None):
+                                 brief_built_at=None, restamp_read=_NO_RESTAMP):
     """Budget-adjust a RAW Daily Brief and publish `_new_position_budget_cache`
     (None whenever the budget couldn't be checked -- never {}). Returns the
     brief to render; the raw brief (the `_home_synth_cache` copy) is never
@@ -3977,7 +3981,13 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, 
     `brief_built_at` (C4c-0): the ISO stamp of the Brief build this cache describes, copied from the memo
     (never the publish clock; None when unknown), published as `cache["brief_built_at"]`. The cache also
     carries `cache["lane"]`, `watchlist_mirror.digest` of the published brief's Grow Today (None = the lane
-    isn't wired or couldn't be read). Nothing reads either field yet."""
+    isn't wired or couldn't be read). Nothing reads either field yet.
+    `restamp_read` (GroupReReadAfterTrade C3; default `_NO_RESTAMP` = not wired, exactly today's behaviour):
+    a value is the POST-trade `group_cap.read` (or None = unread); each Grow Today item's `group_room` is
+    re-decided from it by `group_restamp.restamp` before the post-pass, on a NEW brief. An unreadable / None
+    read drops every stamp (B1), and a restamp that cannot run publishes None and returns the brief
+    unbudgeted. `cache["group_stamp_epoch"]` (the current epoch) is set only after a re-stamp from an "ok"
+    read. Only the trade and release paths pass it."""
     import logging
     _allocs = _budget_strict_allocations()
     _trades = _budget_strict_trades()
@@ -3998,6 +4008,18 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, 
     if lane_inputs is not None:
         # C3b-8a: the lane's and the emailed names share the group room with Grow Today's picks
         _brief = _lane_room_links_brief(_brief, _allocs, _held)
+    _marker = False
+    if restamp_read is not _NO_RESTAMP:
+        _g = _brief.get("grow_today") if isinstance(_brief, dict) else None
+        if isinstance(_g, dict):
+            _gb = _get_or_offline(st.session_state, "_grow_composites")
+            _r = group_restamp.restamp(_g, restamp_read, _gb if isinstance(_gb, dict) else None)
+            if _r.get("grow") is None:
+                st.session_state["_new_position_budget_cache"] = None
+                return _brief   # unbudgeted, as a failed publish; the caller stamps
+            _brief = {**_brief, "grow_today": _r["grow"]}
+            _marker = (_r.get("ok") is True and isinstance(restamp_read, dict)
+                       and restamp_read.get("state") == "ok")
     _out = _budget_view.postpass(
         _brief, ncap["budget_inputs"], _trades, _allocs,
         _today_et(), _now_et(), price_map, port_df=port_df,
@@ -4012,6 +4034,8 @@ def _publish_new_position_budget(raw_brief, ncap, price_map=None, port_df=None, 
                 _get_or_offline(_get_or_offline(_out, "brief"), "grow_today"))
         except Exception:
             _out["cache"]["lane"] = None
+        if _marker:
+            _out["cache"]["group_stamp_epoch"] = _coord_epoch()
     st.session_state["_new_position_budget_cache"] = _out["cache"]
     if _out.get("crashed"):
         logging.warning("Daily budget post-pass crashed: %s", _out["crashed"])
@@ -4088,7 +4112,9 @@ def _release_budget_allocation_ui(tk):
     decision. On success: drop the 5-minute allocations cache, republish
     `_new_position_budget_cache` the way a logged trade does (from today's raw memo brief
     only; None on any failure), stamp it, rerun. No coordination-epoch bump: the book
-    did not change. A failed release shows the error and changes nothing."""
+    did not change. A failed release shows the error and changes nothing.
+    B2 (GroupReReadAfterTrade): the memo's group stamps are current only at the memo's own epoch;
+    at any other epoch the republish re-stamps from Home's group read (an unread / stale cache drops every stamp)."""
     res = db.release_budget_allocation(_today_et(), tk, _now_et())
     if not res.get("ok"):
         st.error(f"Couldn't mark {tk} as not buying today: {res.get('error')}")
@@ -4109,6 +4135,13 @@ def _release_budget_allocation_ui(tk):
             _get_or_offline(_rl_raw, "_daily_brief") if _rl_today_memo else None
         )
         _rl_at = _get_or_offline(_rl_memo, "built_at_iso") if _rl_today_memo else None
+        # B2: the memo's stamps are current only at the memo's own epoch; otherwise re-stamp from
+        # Home's group read (an unread / stale cache drops every stamp, B1).
+        _rl_ep = _get_or_offline(_rl_memo, "epoch")
+        _rl_kw = {}
+        if not (isinstance(_rl_ep, int) and not isinstance(_rl_ep, bool) and _rl_ep == _coord_epoch()):
+            _rl_kw["restamp_read"] = group_cap_surfaces.read_from_cache(
+                _get_or_offline(st.session_state, "_group_cap_cache"), _today_et(), _coord_epoch())
         _publish_new_position_budget(
             _rl_brief, _rl_nc,
             _budget_price_map(st.session_state.get("_port_df_enriched")),
@@ -4116,6 +4149,7 @@ def _release_budget_allocation_ui(tk):
             lane_inputs=_lane_inputs_from_cache(),   # C3b-4: same epoch, so the cards are reused
             # C4c-0: the memo's own build stamp (never this click's clock), only for a today memo
             brief_built_at=_rl_at if isinstance(_rl_at, str) else None,
+            **_rl_kw,
         )
     except Exception:
         st.session_state["_new_position_budget_cache"] = None
@@ -4232,6 +4266,13 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
         # thereby SILENCE that banner on 9 pages while risk, correlation and
         # Reduce/Exit still described the pre-trade book.
         _bump_coord_epoch()
+        # GroupReReadAfterTrade C': one post-trade group read feeds both the budget re-stamp and
+        # _group_cap_cache (its own try: a failure is None = unread, B1 drops every stamp).
+        try:
+            _trade_gc_read = group_cap.read(held_data, sorted(tickers),
+                                      group_cap_surfaces.strict_weights(port_df), _today_et())
+        except Exception:
+            _trade_gc_read = None
         # Daily new-position budget: re-count from a fresh strict trades read so
         # a just-logged buy can't leave `_new_position_budget_cache` under-
         # counted on the next render (it is a GATE-tier cache). Its own try: a
@@ -4256,16 +4297,17 @@ def _refresh_portfolio_cache_after_trade(h_df: pd.DataFrame) -> None:
                 lane_inputs=_lane_inputs_from_cache(),
                 # C4c-0: the memo's own build stamp (never this trade's clock), only for a today memo
                 brief_built_at=_rb_at if isinstance(_rb_at, str) else None,
+                restamp_read=_trade_gc_read,
             )
         except Exception:
             st.session_state["_new_position_budget_cache"] = None
-        # ClusterWeightUncapped C2a: re-read the correlated groups from the new book (its own
-        # try: a failure publishes None and never undoes the atomic commit above).
+        # ClusterWeightUncapped C2a: publish the correlated groups from the new book (the read above;
+        # its own try: a failure publishes None and never undoes the atomic commit above).
         try:
-            st.session_state["_group_cap_cache"] = group_cap_surfaces.cache_entry(
-                group_cap.read(held_data, sorted(tickers),
-                               group_cap_surfaces.strict_weights(port_df), _today_et()),
-                day=_today_et(), epoch=_coord_epoch(), built_at=_now_et().isoformat())
+            st.session_state["_group_cap_cache"] = (
+                group_cap_surfaces.cache_entry(_trade_gc_read, day=_today_et(), epoch=_coord_epoch(),
+                                               built_at=_now_et().isoformat())
+                if _trade_gc_read is not None else None)
         except Exception:
             st.session_state["_group_cap_cache"] = None
         # C4c: the G-25 / G-26 add-pause maps describe the PRE-trade book too; Home republishes them
