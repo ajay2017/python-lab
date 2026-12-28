@@ -36354,7 +36354,8 @@ elif page == "📋 Watchlist":
                 _bclr = "#888"
             _wl_ct = watchlist_mirror.card_text(_wl_view_k, _wr)
             _wr = {**_wr, "title": _wl_ct["title"], "summary": _wl_ct["summary"],
-                   "detail": _wl_ct["detail"]}
+                   "detail": _wl_ct["detail"],
+                   "deterioration_warning": _wl_ct["deterioration_warning"]}
             _wl_ct_sized = _wl_ct["sized_line"]
         else:
             _wl_ct_sized = None
@@ -36596,10 +36597,12 @@ elif page == "📋 Watchlist":
                     unsafe_allow_html=True,
                 )
 
-            # Pre-purchase deterioration disclosure (2026-09-16, ENVA incident
-            # follow-on to F-39i's Grow Today fix) — set ONLY on the clean
-            # ENTER_NOW pass-through branch (stock_analyzer/watchlist_advisor.py).
-            # Awareness only — never suppresses or changes the call above.
+            # Pre-purchase deterioration line (2026-09-16, ENVA incident follow-on to
+            # F-39i's Grow Today fix), set ONLY on the clean ENTER_NOW pass-through
+            # branch (stock_analyzer/watchlist_advisor.py). The buy card carries its
+            # verdict clause; any other card the chart description only
+            # (watchlist_mirror.card_text, WatchlistDetCaptionEnterNow). It never
+            # changes the card's call.
             if _wr.get("deterioration_warning"):
                 st.caption(_wr["deterioration_warning"])
 

@@ -219,6 +219,7 @@ def test_watchlist_page_no_longer_says(gone):
     '"✅ Buy now"', "No Watchlist sizes: ", "sizes_label(", "🎯 Ready or near",
     "Grow Today + its 📋 Watchlist block", "back at or near their entry",
     "back at or near its entry", "watchlist_release_offered(", "card_text(",
+    '"deterioration_warning": _wl_ct["deterioration_warning"]',
 ])
 def test_watchlist_page_says(present):
     assert present in _wl_page_src()
