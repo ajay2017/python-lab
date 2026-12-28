@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer import budget_view, hold_reasons, session_phase, watchlist_lane
+from stock_analyzer import budget_view, hold_reasons, pick_order, session_phase, watchlist_lane
 
 UNREAD_LINE = "📋 No decision on Watchlist buys: today's Watchlist couldn't be read."
 # The first scan slot is 09:45 ET all year (the Railway cron-scan schedule); not a constants.py value.
@@ -88,36 +88,21 @@ def _unchecked_notes(card) -> list:
     return out
 
 
-def _size_text(card, sz, shares, mask) -> str:
-    n = int(shares) if shares == int(shares) else shares
-    parts = [f"{n if isinstance(n, int) else format(n, 'g')} share" + ("" if n == 1 else "s")]
-    lo = _num(sz.get("entry_lo"))
-    hi = _num(sz.get("entry_hi"))
-    if lo is None or hi is None:
-        lo, hi = _num(card.get("entry_lo")), _num(card.get("entry_hi"))
-    zone = f"entry zone ${lo:.2f}–${hi:.2f}" if lo is not None and hi is not None else None
-    tc = _num(sz.get("total_cost"))
-    cost = None
-    if tc is not None:
-        cost = "≈ " + (budget_view._MASK if mask else f"${tc:,.0f}")
-        pct = _num(sz.get("port_pct"))
-        if pct is not None:
-            cost += f" ({pct:.1f}% of portfolio)"
-    if zone:
-        parts.append(zone)
-    if cost:
-        parts.append(cost)
-    stop = _num(sz.get("stop"))
-    if stop is not None:
-        st = f"stop ${stop:.2f}"
-        sp = _num(sz.get("stop_pct"))
-        if sp is not None:
-            st += f" ({sp:.1f}% below)"
-        parts.append(st)
-    return " · ".join(parts)
+def _size_text(card, sz, shares, mask, day=None) -> "str | None":
+    """The card's budgeted size as `pick_order`'s one dated buy line (PickZoneGuardEmailOnly
+    follow-on, owner Q6 2026-12-28), the same line the morning email's Watchlist card states:
+    "Buy today: ≈N shares between $lo and $hi (≈$cost, P% of book) · stop $S". The cost is masked
+    under Hide values (prices and percentages stay). None when `pick_order` finds no honest order
+    line (the sizing's band or its price is missing or disagrees): no band is ever shown without
+    its size, so the caller states no size. `card` is unused: the sizing is the one source."""
+    line = pick_order.order_line(sz, mode=pick_order.MORNING)
+    # "≈", not the email's "~": 🏠 Home prints this through st.caption (markdown), where two "~"
+    # pair up as strikethrough and would cross the buy out (docs/queue.md #31, 2026-10-31)
+    return pick_order.order_text(
+        line, day=day, money=lambda d: budget_view._MASK if mask else f"${d:,.0f}", approx="≈")
 
 
-def _card_view(card, called, mask) -> "dict | None":
+def _card_view(card, called, mask, day=None) -> "dict | None":
     tk = _tk(card.get("ticker"))
     if not tk:
         return None
@@ -136,11 +121,17 @@ def _card_view(card, called, mask) -> "dict | None":
     elif not sz:
         out["no_size_reason"] = NOT_SIZED_NO_PRICE
     elif shares is not None and shares > 0:
-        out["shares"] = int(shares) if shares == int(shares) else shares
-        out["size_text"] = _size_text(card, sz, shares, mask)
-        note = budget_view.card_note(sz, "lane", called)
-        if note and not (emailed and sz.get("budget_reserved")):
-            out["notes"].append(note)
+        text = _size_text(card, sz, shares, mask, day)
+        if text is None:
+            # sized, but no honest order line (band or price missing / disagreeing): no band is
+            # shown without its size, so the card states no size and no budget note beside it
+            out["no_size_reason"] = NOT_SIZED_NO_PRICE
+        else:
+            out["shares"] = int(shares) if shares == int(shares) else shares
+            out["size_text"] = text
+            note = budget_view.card_note(sz, "lane", called)
+            if note and not (emailed and sz.get("budget_reserved")):
+                out["notes"].append(note)
     else:
         note = budget_view.card_note(sz, "lane", called)
         if isinstance(note, str) and note.strip() and note != reserved:
@@ -165,7 +156,7 @@ def _entries(lane, key) -> list:
     return [e for e in v if isinstance(e, dict)] if isinstance(v, list) else []
 
 
-def _view(grow, allocs, held, sold, phase, called, mask, releasable) -> dict:
+def _view(grow, allocs, held, sold, phase, called, mask, releasable, day=None) -> dict:
     lane = grow["watchlist_lane"]
     if not isinstance(lane, dict):
         return _unread()
@@ -197,7 +188,7 @@ def _view(grow, allocs, held, sold, phase, called, mask, releasable) -> dict:
         if c.get("action") != "ENTER_NOW" or (tk and tk in seen):
             return _unread()
         seen.add(tk)
-    views = [v for v in (_card_view(c, called, mask) for c in cards) if v is not None]
+    views = [v for v in (_card_view(c, called, mask, day) for c in cards) if v is not None]
     lines = []
     if state != watchlist_lane.STATE_OK:
         banner = lane.get("banner")
@@ -253,7 +244,7 @@ def shown_buys(grow) -> dict:
 
 
 def view(grow, *, allocs=None, held=None, sold=None, phase=None, called=False,
-         mask=False, releasable=None) -> "dict | None":
+         mask=False, releasable=None, day=None) -> "dict | None":
     """The render-ready Watchlist lane, or None when it isn't wired.
 
     `grow`: the BUDGETED Grow Today dict. None when `grow` is not a dict or carries no
@@ -274,12 +265,15 @@ def view(grow, *, allocs=None, held=None, sold=None, phase=None, called=False,
     ticker in it, so the pointer never names a control that isn't on screen. In C3b-5 it is the
     tickers of `budget_room.releasable(...)`, empty when the budget cache state isn't "ok".
     A lane card that isn't an ENTER_NOW call, or two cards for one ticker, read as unread.
-    Never raises."""
+    `day`: the ET date the size line is dated with ("Buy today (Mon 12-28): ..."); None (the
+    default) leaves the date out. A card's `size_text` is `pick_order`'s one buy line (shares, both
+    band bounds, cost, % of book, stop); a sized card with no honest order line reads as no size
+    (`no_size_reason` NOT_SIZED_NO_PRICE), never a band beside a missing size. Never raises."""
     if not isinstance(grow, dict):
         return None
     try:
         if "watchlist_lane" not in grow:
             return None
-        return _view(grow, allocs, held, sold, phase, called, mask, releasable)
+        return _view(grow, allocs, held, sold, phase, called, mask, releasable, day)
     except Exception:
         return _unread()

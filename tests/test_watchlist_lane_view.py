@@ -251,7 +251,7 @@ def test_not_yet_says_its_banner_and_still_renders_an_emailed_locked_card():
     c = out["cards"][0]
     assert c["ticker"] == "AAA" and c["emailed"] is True and c["tag"] == V.EMAILED_TAG
     assert c["tier_name"] == "locked" and c["shares"] == 6
-    assert c["size_text"].startswith("6 shares") and c["no_size_reason"] is None
+    assert c["size_text"].startswith("Buy today: ≈6 shares between") and c["no_size_reason"] is None
     assert c["notes"] == []                      # the tag says "reserved"
 
 
@@ -494,50 +494,69 @@ def test_a_room_held_card_reads_the_room_hold_text(by, kind):
 
 # ═════════════════ the sized text ═════════════════
 def test_sized_text_the_full_format():
+    # PickZoneGuardEmailOnly follow-on (Q6): the lane card states pick_order's one buy line
     c, _ = _one(_card())
-    assert c["size_text"] == ("6 shares · entry zone $10.00–$10.50 · ≈ $63 (1.2% of portfolio) · "
-                              "stop $9.20 (8.0% below)")
+    assert c["size_text"] == ("Buy today: ≈6 shares between $10.00 and $10.50 (≈$63, 1.2% of book)"
+                              " · stop $9.20")
     assert c["shares"] == 6 and c["no_size_reason"] is None and c["notes"] == []
+
+
+def test_sized_text_is_dated_when_the_caller_passes_the_day():
+    from datetime import date
+    c, _ = _one(_card(), day=date(2026, 12, 28))
+    assert c["size_text"].startswith("Buy today (Mon 12-28): ≈6 shares between $10.00 and $10.50")
+    c, _ = _one(_card(), day=None)
+    assert c["size_text"].startswith("Buy today: ≈6 shares")
 
 
 def test_sized_text_one_share_is_singular():
     c, _ = _one(_card(sizing=_sz(shares=1, tc=10.4)))
-    assert c["size_text"].startswith("1 share · ") and c["shares"] == 1
+    assert c["size_text"].startswith("Buy today: ≈1 share between ") and c["shares"] == 1
 
 
-def test_sized_text_a_whole_float_share_count_is_an_int_and_a_fraction_stays():
+def test_sized_text_a_whole_float_share_count_is_an_int():
     c, _ = _one(_card(sizing=_sz(shares=6.0)))
-    assert c["shares"] == 6 and isinstance(c["shares"], int) and c["size_text"].startswith("6 shares")
-    c, _ = _one(_card(sizing=_sz(shares=2.5)))
-    assert c["shares"] == 2.5 and c["size_text"].startswith("2.5 shares")
+    assert c["shares"] == 6 and isinstance(c["shares"], int)
+    assert c["size_text"].startswith("Buy today: ≈6 shares")
+    # position_sizing never makes a fraction; pick_order floors one to a whole share if it came
+    c, _ = _one(_card(sizing=_sz(shares=2.5, tc=20.8)))
+    assert c["size_text"].startswith("Buy today: ≈2 shares")
 
 
 def test_sized_text_mask_hides_the_cost_but_not_the_prices_or_percentages():
     c, _ = _one(_card(), mask=True)
-    assert c["size_text"] == ("6 shares · entry zone $10.00–$10.50 · ≈ " + bv._MASK +
-                              " (1.2% of portfolio) · stop $9.20 (8.0% below)")
+    assert c["size_text"] == ("Buy today: ≈6 shares between $10.00 and $10.50 (≈" + bv._MASK +
+                              ", 1.2% of book) · stop $9.20")
     assert "$63" not in c["size_text"]
 
 
 def test_sized_text_drops_the_parts_it_cannot_state():
     c, _ = _one(_card(sizing=_sz(stop=None)))
-    assert c["size_text"] == "6 shares · entry zone $10.00–$10.50 · ≈ $63 (1.2% of portfolio)"
-    c, _ = _one(_card(sizing=_sz(lo=None, hi=None), entry_lo=None, entry_hi=None))
-    assert c["size_text"] == "6 shares · ≈ $63 (1.2% of portfolio) · stop $9.20 (8.0% below)"
-    c, _ = _one(_card(sizing=_sz(lo=10.0, hi=None), entry_lo=None, entry_hi=None))
-    assert "entry zone" not in c["size_text"]
-    c, _ = _one(_card(sizing=_sz(tc=None)))
-    assert c["size_text"] == "6 shares · entry zone $10.00–$10.50 · stop $9.20 (8.0% below)"
+    assert c["size_text"] == "Buy today: ≈6 shares between $10.00 and $10.50 (≈$63, 1.2% of book)"
     c, _ = _one(_card(sizing=_sz(pct=None, stop_pct=None)))
-    assert c["size_text"] == "6 shares · entry zone $10.00–$10.50 · ≈ $63 · stop $9.20"
-    c, _ = _one(_card(sizing=_sz(tc=float("nan"), stop=float("inf"), lo=None, hi=None),
-                      entry_lo=None, entry_hi=None))
-    assert c["size_text"] == "6 shares"
+    assert c["size_text"] == "Buy today: ≈6 shares between $10.00 and $10.50 (≈$63) · stop $9.20"
 
 
-def test_sized_text_falls_back_to_the_cards_own_entry_zone():
+@pytest.mark.parametrize("mask", [False, True])
+def test_sized_text_never_carries_a_tilde_because_home_renders_it_as_markdown(mask):
+    # Opus review FIX-FIRST 2026-12-28: "~6 shares … (~$63" renders struck through in st.caption
+    # (GFM single-tilde strikethrough; seen live 2026-10-31, docs/queue.md #31)
+    c, _ = _one(_card(), mask=mask)
+    assert c["size_text"] and "~" not in c["size_text"]
+
+
+def test_no_order_line_means_no_band_and_no_size():
+    # a sized card whose band or price pick_order cannot state reads as no size, never a band
+    for sz in (_sz(lo=None, hi=None), _sz(lo=10.0, hi=None), _sz(tc=None), _sz(tc=float("nan")),
+               _sz(tc=120.0)):                                   # price 20 outside [10, 10.5]
+        c, _ = _one(_card(sizing=sz, entry_lo=11.0, entry_hi=11.5))
+        assert c["size_text"] is None and c["shares"] is None, sz
+        assert c["no_size_reason"] == V.NOT_SIZED_NO_PRICE and c["notes"] == [], sz
+
+
+def test_the_card_s_own_entry_zone_is_not_a_band_source():
     c, _ = _one(_card(sizing=_sz(lo=None, hi=None), entry_lo=11.0, entry_hi=11.5))
-    assert "entry zone $11.00–$11.50" in c["size_text"]
+    assert c["size_text"] is None
     assert c["entry_lo"] == 11.0 and c["entry_hi"] == 11.5     # the pass-through is the card's own
 
 
@@ -657,8 +676,8 @@ def test_end_to_end_a_sized_still_ready_card_reads_the_budgeted_size():
     c = out["cards"][0]
     assert c["ticker"] == "NVDA" and c["tag"] is None and c["tier_name"] == "still_ready"
     assert c["shares"] == 40
-    assert c["size_text"] == ("40 shares · entry zone $98.00–$101.00 · ≈ $4,000 (4.0% of portfolio) · "
-                              "stop $94.00 (6.0% below)")
+    assert c["size_text"] == ("Buy today: ≈40 shares between $98.00 and $101.00 "
+                              "(≈$4,000, 4.0% of book) · stop $94.00")
     assert c["notes"] == ["Sized from what's left of today's budget — 40 of 150 shares."]
 
 
@@ -668,7 +687,7 @@ def test_end_to_end_an_emailed_locked_card_keeps_its_size_with_the_tag_and_no_re
     out = V.view(g, allocs=allocs, held=set(), sold=set())
     c = out["cards"][0]
     assert c["emailed"] is True and c["tag"] == V.EMAILED_TAG and c["tier_name"] == "locked"
-    assert c["shares"] == 5 and c["size_text"].startswith("5 shares") and c["notes"] == []
+    assert c["shares"] == 5 and c["size_text"].startswith("Buy today: ≈5 shares") and c["notes"] == []
 
 
 def test_end_to_end_two_cards_one_without_a_price_each_state_a_size_or_the_reason():
@@ -734,3 +753,16 @@ def test_the_card_order_is_the_lanes_whatever_the_input_order(perm):
     cards = [_card("AAA"), _card("BBB"), _card("CCC")]
     out = V.view(_grow(_lane([cards[i] for i in perm])))
     assert [c["ticker"] for c in out["cards"]] == [cards[i]["ticker"] for i in perm]
+
+
+def test_both_the_watchlist_email_card_and_the_lane_size_text_call_the_one_helper():
+    import ast
+    import inspect
+    import textwrap
+    from stock_analyzer import notify
+    for fn in (V._size_text, notify._watchlist_card_html):
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        calls = [n.func.attr for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and isinstance(n.func.value, ast.Name) and n.func.value.id == "pick_order"]
+        assert "order_text" in calls and "order_line" in calls, fn.__name__

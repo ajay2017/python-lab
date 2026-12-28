@@ -109,23 +109,24 @@ def watch_tickers(exit_alerts) -> "list[str]":
 
 
 def _share_cost(item, is_pick=False):
-    """(shares, dollars) the item's CARD prints, else (None, None). A Watchlist card prints
-    its share count whenever sizing.shares is truthy; the top-pick card prints one only
-    when `pick_order.order_line` (MORNING) finds an order line (PickZoneGuardEmailOnly: a size
-    of at least one share, both band bounds, and the sizing's own price inside the band), so the
-    preview and the subject flag follow the card's own decision for the pick."""
+    """(shares, dollars) the item's CARD prints, else (None, None). The top-pick card and,
+    since the PickZoneGuardEmailOnly follow-on (owner Q6, 2026-12-28), the Watchlist card print
+    a share count only when `pick_order.order_line` (MORNING) finds an order line (a size of at
+    least one share, both band bounds, and the sizing's own price inside the band), so the
+    preview and the subject flag follow each card's own decision. `is_pick` is kept for callers;
+    both kinds of card now read the same rule."""
     sz = item.get("sizing") if isinstance(item, dict) else None
     sz = sz if isinstance(sz, dict) else {}
-    if is_pick and pick_order.order_line(sz, mode=pick_order.MORNING) is None:
+    if pick_order.order_line(sz, mode=pick_order.MORNING) is None:
         return None, None
     return (sz.get("shares") or None), (sz.get("total_cost") or None)
 
 
 def buy_rows(top_pick, entries) -> "list[tuple]":
     """[(ticker, shares | None, dollars | None)] for the preview, in `buy_names` order. A
-    missing or zero share count is None (the preview says '(no size)'); for the top pick a
-    share count also needs its buy line (`pick_order.order_line`: a finite band with the size's
-    price inside it), because its card prints none without one."""
+    missing or zero share count is None (the preview says '(no size)'); a share count also needs
+    its buy line (`pick_order.order_line`: a finite band with the size's price inside it), for the
+    top pick and the Watchlist cards alike, because a card prints none without one."""
     rows, seen = [], set()
     items = ([(top_pick, True)] if isinstance(top_pick, dict) else []) \
         + [(e, False) for e in (entries or [])]

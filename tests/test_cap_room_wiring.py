@@ -628,7 +628,7 @@ def test_23_the_golden_file_moved_only_by_its_version():
 # ═══ H: room_unknown reddens the lane ════════════════════════════════════════
 def test_h_a_missing_frame_withholds_every_size_and_reddens_the_scan_lane(monkeypatch):
     ok = tcb.Scan(monkeypatch, [tcb._pick("AAA", 80)], [tcb._entry("WLB", 70)])
-    assert ok.rc == 0 and "Suggested size:</b> 16 shares" in ok.emails["morning-action"]
+    assert ok.rc == 0 and "~16 shares between $99.00 and $101.00" in ok.emails["morning-action"]
     bad = tcb.Scan(monkeypatch, [tcb._pick("AAA", 80)], [tcb._entry("WLB", 70)], frame=None)
     assert bad.rc == 1
     assert "morning-action" in bad.sent                                 # the BUY call email still goes

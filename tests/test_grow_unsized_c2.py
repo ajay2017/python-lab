@@ -621,8 +621,11 @@ def _lane(*cards):
 
 
 def _lcard(tk="NVDA", shares=10, action="ENTER_NOW"):
+    # PickZoneGuardEmailOnly follow-on (owner Q6, 2026-12-28): a lane card shows a size only through
+    # pick_order's buy line, so the sizing carries its band and a cost whose price (100) sits inside it
     return {"ticker": tk, "action": action, "score": 72.0, "rr": 2.4,
-            "sizing": {"shares": shares} if shares is not None else None}
+            "sizing": ({"shares": shares, "total_cost": 1000.0, "entry_lo": 99.0, "entry_hi": 101.0}
+                       if shares is not None else None)}
 
 
 def test_lane_sized_count_counts_only_sized_enter_now_cards():
@@ -633,9 +636,10 @@ def test_lane_sized_count_counts_only_sized_enter_now_cards():
     assert f({"watchlist_lane": _lane(_lcard("A", shares=None))}) == 0
     assert f({"watchlist_lane": _lane(_lcard("A", shares=True))}) == 0
     assert f({"watchlist_lane": _lane(_lcard("A", shares=float("nan")))}) == 0
-    # the count reads the block's own reader (watchlist_lane_view.shown_buys): a numeric-string size
-    # the block states is counted, so the count never disagrees with the block
-    assert f({"watchlist_lane": _lane(_lcard("A", shares="10"))}) == 1
+    # the count reads the block's own reader (watchlist_lane_view.shown_buys), so it never disagrees
+    # with the block: since the follow-on (Q6) the block states a size only through pick_order's line,
+    # which reads no numeric string as a share count, so the block shows no size and the count is 0
+    assert f({"watchlist_lane": _lane(_lcard("A", shares="10"))}) == 0
     for bad in (None, "x", 7, [], {}, {"cards": None}, {"cards": "y"}, {"cards": [None, 3, "z"]}):
         assert f({"watchlist_lane": bad}) == 0
     assert f(None) == 0 and f({}) == 0 and f("g") == 0

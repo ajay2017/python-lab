@@ -1,9 +1,10 @@
 """PickZoneGuardEmailOnly (owner 2026-12-28, option E): `pick_order` is the one place the top Grow
 pick's buy price is stated; the morning email's top card and the 11:30 pull-back card print it.
 
-Sections: the helper's boundaries, its exact text, the parity with `morning_email._share_cost`, the
-morning email render (no guard line; exhausted / leverage-held picks print no order line), the 11:30
-card, and the source pins on notify.py.
+Sections: the helper's boundaries, its exact text, the `money=` formatter (Hide values on Home), the
+parity with `morning_email._share_cost`, the morning email render (no guard line; exhausted /
+leverage-held picks print no order line), the Watchlist card's one buy line (the follow-on, owner Q6),
+the 11:30 card, and the source pins on notify.py.
 """
 import ast
 import inspect
@@ -161,6 +162,66 @@ def test_cost_parens_and_stop_clause_are_dropped_when_missing():
     assert m == "Buy today (Mon 12-28): ~10 shares between $100.00 and $105.00 (~$1,020)"
 
 
+_TEXT_CASES = [
+    (dict(), MORNING, None),
+    (dict(shares=1, total_cost=102.0), MORNING, None),
+    (dict(port_pct=_DROP), MORNING, None),
+    (dict(total_cost=_DROP, stop=_DROP), PULLBACK, 95.0),
+    (dict(entry_lo=100.0, entry_hi=101.0, total_cost=970.0), PULLBACK, None),
+    (dict(stop=_DROP), MORNING, None),
+]
+
+
+@pytest.mark.parametrize("kw,mode,stop", _TEXT_CASES)
+def test_money_none_and_the_default_formatter_leave_the_text_byte_identical(kw, mode, stop):
+    line = order_line(_sz(**kw), mode=mode, stop=stop)
+    base = order_text(line, day=DAY)
+    assert base is not None
+    assert order_text(line, day=DAY, money=None) == base
+    assert order_text(line, day=DAY, money=lambda d: f"${d:,.0f}") == base
+    assert order_text(line, day=DAY, money="not callable") == base
+    assert order_text(line, day=DAY, approx="~") == base
+
+
+@pytest.mark.parametrize("kw,mode,stop", _TEXT_CASES)
+def test_the_approx_sign_replaces_every_tilde_for_a_markdown_sink(kw, mode, stop):
+    # 🏠 Home prints through markdown, where two "~" pair up as strikethrough (docs/queue.md #31)
+    line = order_line(_sz(**kw), mode=mode, stop=stop)
+    md = order_text(line, day=DAY, approx="≈")
+    assert "~" not in md and md == order_text(line, day=DAY).replace("~", "≈")
+
+
+def test_a_mask_formatter_hides_only_the_cost():
+    mask = "\u2022\u2022\u2022\u2022\u2022\u2022"
+    t = order_text(order_line(_sz(), mode=MORNING), day=DAY, money=lambda d: mask)
+    assert t == ("Buy today (Mon 12-28): ~10 shares between $100.00 and $105.00 "
+                 f"(~{mask}, 2.0% of book) · stop $95.00")
+    assert "$1,020" not in t
+    p = order_text(order_line(_sz(entry_lo=100.0, entry_hi=101.0, total_cost=970.0), mode=PULLBACK),
+                   day=DAY, money=lambda d: mask)
+    assert f"(~{mask}, 2.0% of book)" in p and "$101.00 or less" in p and "$95.00 stop" in p
+
+
+def _boom(d):
+    raise ValueError("boom")
+
+
+@pytest.mark.parametrize("bad", [_boom, lambda d: None, lambda d: 5, lambda d: b"x"])
+def test_a_raising_or_non_string_formatter_leaves_the_cost_out_and_never_raises(bad):
+    t = order_text(order_line(_sz(), mode=MORNING), day=DAY, money=bad)
+    assert t == ("Buy today (Mon 12-28): ~10 shares between $100.00 and $105.00 "
+                 "(2.0% of book) · stop $95.00")
+    t2 = order_text(order_line(_sz(port_pct=_DROP), mode=MORNING), day=DAY, money=bad)
+    assert t2 == "Buy today (Mon 12-28): ~10 shares between $100.00 and $105.00 · stop $95.00"
+
+
+def test_the_formatter_is_never_called_without_a_cost():
+    calls = []
+    line = order_line(_sz(total_cost=_DROP), mode=PULLBACK)
+    t = order_text(line, day=DAY, money=lambda d: calls.append(d) or "X")
+    assert calls == [] and "(" not in t.split(":", 1)[1]
+
+
 def test_none_line_and_a_garbage_line_give_none():
     assert order_text(None, day=DAY) is None
     assert order_text({}, day=DAY) is None
@@ -218,9 +279,11 @@ def test_parity_grid_the_preview_and_subject_follow_the_card_s_decision():
     assert seen[True] and seen[False]
 
 
-def test_share_cost_for_a_non_pick_is_unchanged():
-    sz = {"shares": 4, "total_cost": 400.0}                 # a Watchlist card: no band needed
-    assert morning_email._share_cost({"sizing": sz}, False) == (4, 400.0)
+def test_share_cost_reads_the_order_line_for_a_watchlist_card_too():
+    # follow-on (owner Q6): the Watchlist card prints a size only through its order line
+    sz = {"shares": 4, "total_cost": 400.0}                 # no band: the card prints no size
+    assert morning_email._share_cost({"sizing": sz}, False) == (None, None)
+    assert morning_email._share_cost({"sizing": _sz()}, False) == (10, 1020.0)
     assert morning_email._share_cost({"sizing": {}}, False) == (None, None)
     assert morning_email._share_cost({"sizing": _sz()}, True) == (10, 1020.0)
     assert morning_email._share_cost({"sizing": _sz(entry_hi=None)}, True) == (None, None)
@@ -321,6 +384,83 @@ def test_a_hostile_looking_value_cannot_reach_the_order_line_unescaped():
     assert "<i>x" not in html
 
 
+# ═════════════════════════ the Watchlist card's one buy line (follow-on, owner Q6) ═════════════════════════
+
+WSZ = {"shares": 4, "total_cost": 400.0, "stop": 94.0, "port_pct": 4.0, "entry_lo": 99.0,
+       "entry_hi": 101.0, "portfolio_value": 10000.0}
+WENT = dict(ENT, sizing=WSZ, economics={"risk_per_share": 6.0, "risk_pct": 6.0},
+            net_capital=10000.0, capital_basis="levered", rr_target_note="Base target")
+WLINE = "→ Buy today (Mon 12-28): ~4 shares between $99.00 and $101.00 (~$400, 4.0% of book) · stop $94.00"
+
+
+def _wl_card(e, built_at=T, budget=None):
+    return notify._watchlist_card_html(e, budget, None, built_at=built_at)
+
+
+def test_a_sized_watchlist_card_states_the_one_dated_buy_line_with_rr_and_no_separate_zone():
+    card = _wl_card(WENT)
+    assert card.count(WLINE) == 1 and card.count("between $") == 1
+    assert "entry $" not in card and "Suggested size" not in card and "stop $94.00" in card
+    assert card.count("stop $94.00") == 1                               # only inside the one line
+    assert "R:R 2.5:1" in card and "Base target" in card
+    assert "Risking ~$24" in card                                       # what the capital line refers to
+    assert card.index(WLINE) < card.index("R:R 2.5:1")
+
+
+def test_the_watchlist_card_is_dated_from_built_at_and_undated_without_it():
+    assert "→ Buy today (Tue 12-29): ~4 shares" in _wl_card(WENT, built_at="2026-12-29T09:45:00")
+    assert "→ Buy today: ~4 shares between $99.00 and $101.00" in _wl_card(WENT, built_at=None)
+
+
+@pytest.mark.parametrize("held", [
+    {"budget_exhausted": True},
+    {"budget_leverage_held": True, "budget_exhausted": True, "budget_reason": "leverage"},
+    {"ceiling_infeasible": True},
+    {},
+])
+def test_an_exhausted_or_held_or_unsized_watchlist_card_prints_no_band_and_no_stop(held):
+    sz = {"entry_lo": 99.0, "entry_hi": 101.0, "stop": 94.0, **held}      # band kept, no shares
+    card = _wl_card(dict(WENT, sizing=sz), budget={"state": "ok", "pct_used": 100.0, "left": 0})
+    assert "between $" not in card and "entry $" not in card and "→ Buy" not in card
+    assert "$99.00" not in card and "$101.00" not in card and "stop $94.00" not in card
+    assert "R:R 2.5:1" in card                                           # R:R keeps its own line
+
+
+def test_an_exhausted_watchlist_card_keeps_its_budget_note():
+    from stock_analyzer import daily_budget
+    sz = daily_budget.apply_to_sizing(dict(WSZ), {"status": "budget_exhausted"})
+    card = _wl_card(dict(WENT, sizing=sz), budget={"state": "ok", "pct_used": 100.0, "left": 0})
+    assert "between $" not in card and "entry $" not in card
+    assert "Suggested size" not in card and len(card) > len(_wl_card(dict(WENT, sizing={})))
+
+
+def test_a_sized_card_whose_price_is_outside_its_band_prints_no_size_at_all():
+    # no honest order line: no band, no stop, no size, no risk; `morning_email._share_cost` reads
+    # the same order line, so the preview and the subject say "(no size)" too
+    went = dict(WENT, sizing=dict(WSZ, total_cost=440.0))                  # price 110 > hi
+    card = _wl_card(went)
+    assert "between $" not in card and "entry $" not in card and "→ Buy" not in card
+    assert "Suggested size" not in card and "4 shares" not in card and "stop $94.00" not in card
+    assert "Risking" not in card
+    assert morning_email.buy_rows(None, [went]) == [(went["ticker"].upper(), None, None)]
+
+
+def test_the_watchlist_buy_line_escapes_and_a_hostile_ticker_never_reaches_it():
+    card = _wl_card(dict(WENT, ticker="<i>x"))
+    assert "<i>x" not in card and "&lt;i&gt;x" in card
+    html = notify.render_daily_action_email(
+        None, [], [], T, watchlist_state="ok", watchlist_entries=[dict(WENT, ticker="<b>Z")],
+        still_ready=[])[1]
+    assert "<b>Z" not in html and html.count("between $") == 1
+
+
+def test_the_morning_email_dates_the_watchlist_buy_line_from_built_at():
+    html = notify.render_daily_action_email(
+        PICK, [], [], T, watchlist_state="ok", watchlist_entries=[WENT], still_ready=[])[1]
+    assert html.count(WLINE) == 1 and html.count(ONE_LINE) == 1
+    assert "entry $" not in html
+
+
 # ═════════════════════════ the 11:30 pull-back card ═════════════════════════
 
 def _intra(**kw):
@@ -386,6 +526,16 @@ def test_both_live_pick_cards_call_the_one_helper_in_the_right_mode():
         modes = [k.value.attr for c in lines for k in c.keywords
                  if k.arg == "mode" and isinstance(k.value, ast.Attribute)]
         assert modes == [mode], (fn.__name__, modes)
+
+
+def test_the_watchlist_card_calls_the_one_helper_in_morning_mode():
+    for fn in (notify._watchlist_card_html,):
+        assert _calls_of(fn, "order_text"), fn.__name__
+        modes = [k.value.attr for c in _calls_of(fn, "order_line") for k in c.keywords
+                 if k.arg == "mode" and isinstance(k.value, ast.Attribute)]
+        assert modes == ["MORNING"], modes
+    src = inspect.getsource(notify._watchlist_card_html)
+    assert 'f"entry $' not in src and "entry ${" not in src          # no card-level entry band
 
 
 def test_no_live_notify_render_still_builds_the_guard_or_a_zone_line():

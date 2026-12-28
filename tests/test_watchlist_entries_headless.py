@@ -843,8 +843,10 @@ def test_render_watchlist_entries_email_never_uses_forecast_language():
 def test_render_watchlist_entries_email_sizing_block_shows_shares_and_capital_basis():
     from stock_analyzer.notify import render_watchlist_entries_email
     card = _wl_card("NVDA")
+    # the band brackets the sizing's own price (1000 / 10): the card states the size only through
+    # pick_order's order line (PickZoneGuardEmailOnly follow-on, owner Q6 2026-12-28)
     card["sizing"] = {"shares": 10, "total_cost": 1000.0, "portfolio_value": 40000.0,
-                       "sizing_version": 3}
+                       "sizing_version": 3, "entry_lo": 99.0, "entry_hi": 101.0}
     card["economics"] = {
         "state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25,
@@ -852,9 +854,24 @@ def test_render_watchlist_entries_email_sizing_block_shows_shares_and_capital_ba
     card["net_capital"] = 20000.0
     card["capital_basis"] = "levered"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "10 shares" in html
-    assert "Suggested size" in html
+    assert "~10 shares between $99.00 and $101.00" in html
+    assert "Risking ~$89" in html
+    assert "Suggested size" not in html
     assert "net capital" in html
+
+
+def test_watchlist_card_with_shares_but_no_order_line_prints_no_size():
+    # no band on the sizing: no order line, so no size, no risk and no capital-basis line
+    from stock_analyzer.notify import render_watchlist_entries_email
+    card = _wl_card("NVDA")
+    card["sizing"] = {"shares": 10, "total_cost": 1000.0, "portfolio_value": 40000.0}
+    card["economics"] = {"state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
+                         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25}
+    card["net_capital"] = 20000.0
+    card["capital_basis"] = "levered"
+    _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
+    assert "10 shares" not in html and "Suggested size" not in html
+    assert "Risking" not in html and "net capital" not in html
 
 
 def test_render_watchlist_entries_email_portfolio_unknown_shows_reason_not_shares():
@@ -900,7 +917,7 @@ def test_render_watchlist_entries_email_stale_capital_basis_discloses_instead_of
     from stock_analyzer.notify import render_watchlist_entries_email
     card = _wl_card("NVDA")
     card["sizing"] = {"shares": 10, "total_cost": 1000.0, "portfolio_value": 40000.0,
-                       "sizing_version": 3}
+                       "sizing_version": 3, "entry_lo": 99.0, "entry_hi": 101.0}
     card["economics"] = {
         "state": "ok", "risk_per_share": 8.88, "risk_pct": 4.39,
         "gain_per_share": 19.53, "target": 221.74, "breakeven_pct": 31.25,
@@ -908,7 +925,7 @@ def test_render_watchlist_entries_email_stale_capital_basis_discloses_instead_of
     card["net_capital"] = None
     card["capital_basis"] = "stale"
     _, html = render_watchlist_entries_email([card], built_at="2026-09-10T09:45:00")
-    assert "10 shares" in html
+    assert "~10 shares between $99.00 and $101.00" in html
     assert "missing or too old" in html
     # Must never assert the un-checked state as "no leverage".
     assert "of your net capital (vs" not in html

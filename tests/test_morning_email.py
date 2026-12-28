@@ -404,7 +404,7 @@ def _item(t, shares=None, cost=None, sizing=True, lo_hi=False):
 
 def test_buy_rows_follow_buy_names_order_with_shares_and_dollars():
     pick = _item("lin", 9, 1593.0, lo_hi=True)
-    entries = [_item("HUBB", 4, 1560.0), _item("LIN", 1, 1.0), _item("ROK", None, None),
+    entries = [_item("HUBB", 4, 1560.0, lo_hi=True), _item("LIN", 1, 1.0), _item("ROK", None, None),
                _item("ETN", sizing=False), {"ticker": "MU", "sizing": None}]
     assert me.buy_rows(pick, entries) == [
         ("LIN", 9, 1593.0), ("HUBB", 4, 1560.0), ("ROK", None, None),
@@ -418,7 +418,7 @@ def test_buy_rows_zero_shares_is_no_size_and_without_a_pick_is_just_the_entries(
 
 def test_sizes_shown_is_true_when_any_emailed_card_has_a_positive_share_count():
     assert me.sizes_shown(_item("A", 3, 30.0, lo_hi=True), [_item("B")]) is True
-    assert me.sizes_shown(None, [_item("B"), _item("C", 2, 20.0)]) is True
+    assert me.sizes_shown(None, [_item("B"), _item("C", 2, 20.0, lo_hi=True)]) is True
     assert me.sizes_shown(_item("A", 0, 0.0, lo_hi=True), [_item("B", None, None)]) is False
     assert me.sizes_shown(_item("A", sizing=False), []) is False
     assert me.sizes_shown(None, []) is False
@@ -461,14 +461,19 @@ def test_a_zero_zone_end_is_no_band_so_no_size_like_the_card_does():
     assert me.buy_rows(pick, []) == [("A", None, None)]
 
 
-def test_a_watchlist_entry_keeps_its_rule_shares_alone_make_it_sized():
+def test_a_watchlist_entry_follows_the_pick_rule_shares_alone_are_no_size():
+    # PickZoneGuardEmailOnly follow-on (owner Q6, 2026-12-28): the Watchlist card prints its
+    # size only through the order line, so the preview needs the band too
     entry = _item("W", 4, 400.0)                      # no entry zone on the sizing dict
-    assert me.buy_rows(None, [entry]) == [("W", 4, 400.0)]
-    assert me.sizes_shown(None, [entry]) is True
+    assert me.buy_rows(None, [entry]) == [("W", None, None)]
+    assert me.sizes_shown(None, [entry]) is False
+    zoned = _item("W", 4, 400.0, lo_hi=True)
+    assert me.buy_rows(None, [zoned]) == [("W", 4, 400.0)]
+    assert me.sizes_shown(None, [zoned]) is True
 
 
 def test_an_unzoned_pick_does_not_hide_a_sized_watchlist_entry_in_the_subject_flag():
-    assert me.sizes_shown(_item("A", 9, 900.0), [_item("W", 4, 400.0)]) is True
+    assert me.sizes_shown(_item("A", 9, 900.0), [_item("W", 4, 400.0, lo_hi=True)]) is True
 
 
 def test_the_same_ticker_as_pick_and_entry_follows_the_pick_row():

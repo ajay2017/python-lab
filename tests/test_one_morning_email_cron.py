@@ -294,7 +294,8 @@ def test_leverage_held_day_one_email_no_sizes_no_allocation_rows(monkeypatch):
 def test_normal_day_subject_has_no_no_sizes_suffix(monkeypatch):
     r = Run(monkeypatch, [_pick("AAA")], [_entry("HUBB")])
     assert "no sizes" not in r.subject
-    assert "Suggested size:</b> 10 shares" in r.html
+    assert r.html.count("~10 shares between $99.00 and $101.00") == 2   # the pick card and HUBB's
+    assert "Suggested size" not in r.html
     assert sorted(a["ticker"] for a in r.alloc_saved) == ["AAA", "HUBB"]     # control: written
 
 

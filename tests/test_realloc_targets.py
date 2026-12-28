@@ -325,7 +325,8 @@ def test_the_pass_rule_is_the_shared_g32_predicate():
 
 def _lane_card(t, score=70.0, rr=2.4, shares=10, action="ENTER_NOW", sizing=None):
     c = {"ticker": t, "action": action, "score": score, "rr": rr, "emailed": False,
-         "sizing": _sz(shares) if sizing is None else sizing}
+         # a real lane sizing carries its band (the lane card's one buy line needs it)
+         "sizing": _sz(shares, entry_lo=99.0, entry_hi=101.0) if sizing is None else sizing}
     return c
 
 

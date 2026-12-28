@@ -1342,7 +1342,8 @@ def render_daily_action_email(
             watchlist_html += "".join(
                 _watchlist_card_html(
                     e, budget, wash_notes,
-                    new_tag=_tags_up.get(str(e.get("ticker") or "").strip().upper()))
+                    new_tag=_tags_up.get(str(e.get("ticker") or "").strip().upper()),
+                    built_at=built_at)
                 for e in _wl_entries)
         _sr = morning_email.still_ready_parts(still_ready)
         if _sr is not None:
@@ -1731,7 +1732,8 @@ def _watchlist_degraded_html(gate_degraded: bool, fit_read: bool, beta_read: boo
 
 def _watchlist_card_html(e: dict, budget: "dict | None" = None,
                          wash_notes: "dict[str, str] | None" = None,
-                         new_tag: "str | None" = None) -> str:
+                         new_tag: "str | None" = None,
+                         built_at: "str | None" = None) -> str:
     """One Watchlist "Ready to Enter" card, as the one morning email (and, byte-for-byte,
     the standalone `render_watchlist_entries_email`) shows it. `e` is a card from
     `headless_alert_engine.compute_watchlist_entries`. `new_tag` (1c: "NEW SINCE 9:45 AM")
@@ -1739,12 +1741,16 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
     this but has no production caller since 1c (the cron now sends one email through
     `render_daily_action_email`); it is kept so a revert resumes the old email.
     The composite prints via `composite_score_text` (ScoreRound: a score one tenth under a
-    band edge reads with a decimal, never rounded across the edge)."""
+    band edge reads with a decimal, never rounded across the edge).
+    PickZoneGuardEmailOnly follow-on (owner Q6, 2026-12-28): a sized card states ONE dated
+    "→ Buy today (...): ~N shares between $lo and $hi (...) · stop $S" line from `pick_order`
+    (the same helper as the top pick's card), built from the entry's own sizing; the card then
+    prints no separate entry band, stop or size line. With no honest order line (no shares, or
+    the sizing's price outside its band) it prints no band and no stop; its hold notes stay.
+    `built_at` dates the line (`pick_order.day_of`); None leaves the date out."""
     ticker  = _html.escape(str(e.get("ticker") or ""))
     score   = e.get("score")
     rr      = e.get("rr")
-    stop    = e.get("stop")
-    lo, hi  = e.get("entry_lo"), e.get("entry_hi")
     summary = _email_md_inline(str(e.get("summary") or ""))
     det_warning = e.get("deterioration_warning")
     _unch = e.get("entry_unchecked")
@@ -1768,13 +1774,18 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
         else "✅ READY TO ENTER"
     )
 
+    # The buy's price is `pick_order`'s one line (both band bounds, the stop, the date), from the
+    # entry's own sizing; the card-level `entry_lo` / `entry_hi` / `stop` are never printed as an
+    # order, so no band or stop stands beside a no-size note. R:R keeps its own line.
+    sz = e.get("sizing")
+    if sz is None:
+        sz = {}
+    order_str = pick_order.order_text(
+        pick_order.order_line(sz, mode=pick_order.MORNING),
+        day=pick_order.day_of(built_at)) or ""
     zone_bits = []
-    if lo is not None and hi is not None:
-        zone_bits.append(f"entry ${float(lo):.2f}–${float(hi):.2f}")
     if rr is not None:
         zone_bits.append(f"R:R {float(rr):.1f}:1")
-    if stop is not None:
-        zone_bits.append(f"stop ${float(stop):.2f}")
     zone_str = "  ·  ".join(zone_bits)
     # Where the Base target (so the R:R above) came from; own line under the zone.
     _rr_note = e.get("rr_target_note")
@@ -1819,28 +1830,26 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
     # fabricated number (F-261 posture, non-negotiable); `_sizing_cap_note`
     # is reused as-is for every capped/infeasible disclosure rather than
     # re-implemented here.
-    # Same explicit `is None` rationale as `econ` above.
-    sz = e.get("sizing")
-    if sz is None:
-        sz = {}
+    # Same explicit `is None` rationale as `econ` above (`sz` is read above, with the order line).
     sizing_html = ""
-    if sz.get("shares"):
-        _sh, _tc = sz.get("shares"), sz.get("total_cost")
+    # A size prints only through the order line: shares with no honest line (the sizing's price
+    # outside its band, or no band) print no size, no risk and no cap note, the same as the top
+    # pick's card and 🏠 Home's lane card (PickLineSilentDrop logs the missing reason).
+    if sz.get("shares") and order_str:
+        _sh = sz.get("shares")
         _risk_dollars = None
         try:
             if econ.get("risk_per_share") is not None:
                 _risk_dollars = round(float(_sh) * float(econ["risk_per_share"]), 2)
         except (TypeError, ValueError):
             _risk_dollars = None
-        _size_bits = [f"{int(_sh)} {share_word(int(_sh))}"]
-        if _tc is not None:
-            _size_bits.append(f"~${float(_tc):,.0f}")
+        # the order line above states the shares and the cost; only the risk stays, which the
+        # capital-basis line below refers to ("That risk")
         if _risk_dollars is not None:
-            _size_bits.append(f"risking ~${_risk_dollars:,.0f}")
-        sizing_html = (
-            f'<div style="color:#f1f5f9;font-size:13px;margin-top:6px">'
-            f'<b style="color:{accent}">Suggested size:</b> {"  ·  ".join(_size_bits)}</div>'
-        )
+            sizing_html = (
+                f'<div style="color:#f1f5f9;font-size:13px;margin-top:6px">'
+                f'Risking ~${_risk_dollars:,.0f}</div>'
+            )
         # Capital-basis re-expression (F-272 disclosure pattern) — awareness
         # only, no sizing/gate change. `basis` is authoritative per
         # capital_equivalent_risk's own contract, so a failed/absent
@@ -1894,7 +1903,7 @@ def _watchlist_card_html(e: dict, budget: "dict | None" = None,
             {header_label} &nbsp;·&nbsp; <span style="color:#e5e7eb">{ticker}</span>
             {(f'<span style="color:#9ca3af;font-weight:400">&nbsp;·&nbsp;composite {composite_score_text(score)}/100</span>' if score is not None else '') + _new_tag_html}
           </div>
-          {f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{zone_str}</div>' if zone_str else ''}
+          {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-top:5px">→ {_html.escape(order_str)}</div>' if order_str else ''}{f'<div style="color:#cbd5e1;font-size:12px;margin-top:5px">{zone_str}</div>' if zone_str else ''}
           {f'<div style="color:#9ca3af;font-size:11px;margin-top:2px">{_html.escape(rr_note)}</div>' if rr_note else ''}
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{econ_str}</div>' if econ_str else ''}
           {sizing_html}{_wash_note_html(wash_notes, e.get("ticker"))}

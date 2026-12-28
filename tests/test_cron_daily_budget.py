@@ -183,6 +183,16 @@ def _esc(t):
     return _html.escape(t)
 
 
+def _wl_card(mo):
+    """The Watchlist cards' part of the one morning email (PickZoneGuardEmailOnly follow-on: the
+    card states ONE dated "→ Buy today (...): ~N shares between $99.00 and $101.00 ..." line)."""
+    return mo[mo.index("NEWLY READY TO ENTER"):]
+
+
+def _buy_line(n):
+    return f"~{n} shares between $99.00 and $101.00"
+
+
 # ── 1. binding day ────────────────────────────────────────────────────────────
 
 def test_binding_day_watchlist_entry_is_sized_from_what_is_left_in_the_email(monkeypatch):
@@ -190,8 +200,8 @@ def test_binding_day_watchlist_entry_is_sized_from_what_is_left_in_the_email(mon
     assert s.rc == 0
     assert s.sent == ["morning-action"]                          # ONE email (1c)
     wl = s.emails["morning-action"]
-    assert "Suggested size:</b> 16 shares" in wl                # 4,000 - 2,400 = 1,600
-    assert "Suggested size:</b> 24 shares" not in wl
+    assert _buy_line(16) in _wl_card(wl)                        # 4,000 - 2,400 = 1,600
+    assert _buy_line(24) not in _wl_card(wl) and "Suggested size" not in wl
     assert _esc(hold_reasons.budget_note(
         hold_reasons.BUDGET_PARTIAL, {"n": 16, "m": 24})) in wl
     assert "24 shares" in s.emails["morning-action"]            # top scan pick keeps its size
@@ -201,7 +211,7 @@ def test_binding_day_watchlist_entry_is_sized_from_what_is_left_in_the_email(mon
 def test_non_binding_day_leaves_both_sizes_untouched(monkeypatch):
     """Control for the binding test: 10% + 10% fits the 40% budget."""
     s = Scan(monkeypatch, [_pick("AAA", 80, shares=10)], [_entry("WLB", 70, shares=10)])
-    assert "Suggested size:</b> 10 shares" in s.emails["morning-action"]
+    assert _wl_card(s.emails["morning-action"]).count(_buy_line(10)) == 1
     assert "Sized from what" not in s.emails["morning-action"]
     assert {r["ticker"]: r["shares"] for r in s.written} == {"AAA": 10, "WLB": 10}
 
@@ -300,7 +310,7 @@ def test_watchlist_outage_does_not_block_the_picks_email(monkeypatch):
 def test_failed_allocation_save_still_emails_adds_footer_and_fails_the_lane(monkeypatch, bad):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 70)], save=lambda rows: bad)
     assert "24 shares" in s.emails["morning-action"]          # emails still go with sizes
-    assert "Suggested size:</b> 16 shares" in s.emails["morning-action"]
+    assert _buy_line(16) in _wl_card(s.emails["morning-action"])
     assert s.sent == ["morning-action"]
     assert "budget record" in s.emails["morning-action"].replace("&#39;", "'")
     assert "later suggestions may not account for these" in s.emails["morning-action"].replace("&#39;", "'")
@@ -323,8 +333,8 @@ def test_unreadable_trades_withhold_every_consuming_size_but_the_buy_still_goes(
              trades=None)
     why = "the trade log couldn't be read"
     mo = s.emails["morning-action"]
-    pick_card = mo[:mo.index("NEWLY READY TO ENTER")]     # the WLB card's own "entry $99.00" is a follow-on
-    assert "AAA" in mo and "→ Buy" not in mo and "$99.00" not in pick_card and "24 shares" not in mo
+    assert "AAA" in mo and "→ Buy" not in mo and "$99.00" not in mo and "24 shares" not in mo
+    assert "entry $" not in mo                           # the Watchlist card states no band either
     assert "WLB" in mo and "Suggested size" not in mo
     note = _esc(hold_reasons.budget_note(hold_reasons.BUDGET_UNKNOWN, {"why": why}))
     assert note in mo
@@ -341,7 +351,7 @@ def test_unreadable_trades_control_readable_trades_size_normally(monkeypatch):
     s = Scan(monkeypatch, [_pick("AAA", 80)], [_entry("WLB", 60)])
     assert "24 shares" in s.emails["morning-action"]
     assert "Size withheld" not in s.emails["morning-action"]
-    assert "Suggested size:</b> 16 shares" in s.emails["morning-action"]
+    assert _buy_line(16) in _wl_card(s.emails["morning-action"])
 
 
 def test_unreadable_allocations_withhold_sizes(monkeypatch):
@@ -391,7 +401,7 @@ def test_existing_allocation_is_reserved_and_not_rewritten(monkeypatch):
     assert "24 shares" in mo
     assert _esc(hold_reasons.budget_note(hold_reasons.BUDGET_RESERVED)) in mo
     assert [r["ticker"] for r in s.written] == ["WLB"]       # AAA is NOT re-written
-    assert "Suggested size:</b> 16 shares" in mo              # 4,000 - 2,400 left
+    assert _buy_line(16) in _wl_card(mo)              # 4,000 - 2,400 left
     assert s.rec_row("AAA")["rec_budget_state"] == hold_reasons.BUDGET_RESERVED
 
 
@@ -704,7 +714,7 @@ def test_non_go_pick_that_is_also_a_watchlist_entry_gets_the_budget_size(monkeyp
     wlb_pick = _pick("WLB", 70)
     wlb_pick["xref"] = {"verdict": "wait", "verdict_reconciled": {"verdict": "wait"}}
     s = Scan(monkeypatch, [_pick("AAA", 80), wlb_pick], [_entry("WLB", 70)])
-    assert "Suggested size:</b> 16 shares" in s.emails["morning-action"]
+    assert _buy_line(16) in _wl_card(s.emails["morning-action"])
     assert [r["shares"] for r in s.written if r["ticker"] == "WLB"] == [16]
     r = s.rec_row("WLB")
     assert r["rec_shares"] == 16

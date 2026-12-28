@@ -31,6 +31,14 @@ size was computed at is read back as `total_cost / shares` (`risk.position_sizin
 `total_cost = shares * price` to cents; a budget cut re-prices it the same way). A sizing with no
 `total_cost` therefore has no price to check and gets no `MORNING` line.
 
+`order_text` takes an optional `money` formatter (PickZoneGuardEmailOnly follow-on, owner Q6
+2026-12-28: the Watchlist card and 🏠 Home's lane card state the same line): 🏠 Home masks the owner's
+dollar cost under Hide values, so it passes a callable that formats the cost in place of the default
+`$N`; prices, shares and the % of book are never masked. A formatter that raises or returns a
+non-string leaves the cost out of the line, never an exception.
+`approx` (default "~") is the approximation sign; 🏠 Home's markdown captions pass "≈", because two
+"~" in one line render as strikethrough there.
+
 Pure: no streamlit, no I/O, no clock reads (the caller passes the day). No threshold lives here:
 the band and stop come from the sizing, and the one number below is a one-cent rounding slack for the
 price-in-band check, not a decision value. Plain text out; each sink escapes it. This decides what a
@@ -108,24 +116,38 @@ def day_of(built_at) -> "date | None":
     return None
 
 
-def order_text(line, *, day=None) -> "str | None":
+def order_text(line, *, day=None, money=None, approx="~") -> "str | None":
     """The plain-text order line for `line` (from `order_line`), or None. `day` is the date the
-    line is for (`day_of(built_at)`); a missing or non-date day leaves its clause out."""
+    line is for (`day_of(built_at)`); a missing or non-date day leaves its clause out. `money`, when
+    callable, formats the cost (float -> str) in place of the default `$N` (Hide values); a
+    formatter that raises or returns a non-str leaves the cost out, keeping only the % of book.
+    `approx` is the approximation sign before the share count and the cost (default "~", the email's
+    HTML). A markdown sink passes "≈": two "~" in one line pair up as strikethrough in Streamlit
+    markdown (seen live 2026-10-31, docs/queue.md #31), which would print the buy crossed out."""
     if not isinstance(line, dict) or line.get("mode") not in (MORNING, PULLBACK):
         return None
     when = f" ({day:%a} {day:%m-%d})" if isinstance(day, date) else ""
     if line["mode"] == PULLBACK and line.get("stop") is None:
         return None
     n = line["shares"]
-    money = ""
+    bits = []
     if line.get("cost") is not None:
-        money = f" (~${line['cost']:,.0f}"
-        if line.get("port_pct") is not None:
-            money += f", {line['port_pct']:.1f}% of book"
-        money += ")"
-    head = f"Buy today{when}: ~{n} {share_word(n)}"
+        cost = f"${line['cost']:,.0f}"
+        if callable(money):
+            try:
+                cost = money(line["cost"])
+            except Exception:
+                cost = None
+            if not isinstance(cost, str):
+                cost = None
+        if cost is not None:
+            bits.append(f"{approx}{cost}")
+    if line.get("cost") is not None and line.get("port_pct") is not None:
+        bits.append(f"{line['port_pct']:.1f}% of book")
+    paren = f" ({', '.join(bits)})" if bits else ""
+    head = f"Buy today{when}: {approx}{n} {share_word(n)}"
     if line["mode"] == MORNING:
-        text = f"{head} between ${line['lo']:.2f} and ${line['hi']:.2f}{money}"
+        text = f"{head} between ${line['lo']:.2f} and ${line['hi']:.2f}{paren}"
         return text + (f" · stop ${line['stop']:.2f}" if line.get("stop") is not None else "")
     return (f"{head} at ${line['hi']:.2f} or less, while above the "
-            f"${line['stop']:.2f} stop{money}")
+            f"${line['stop']:.2f} stop{paren}")

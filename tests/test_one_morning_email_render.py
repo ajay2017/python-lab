@@ -102,7 +102,20 @@ def test_watchlist_entries_email_is_byte_identical_to_head_after_the_card_helper
     c = notify.render_watchlist_entries_email(
         [ENT, ENT2], T, budget=BUDGET, gate_degraded=True, fit_read=True, beta_read=False,
         unpriced_line="Part (PLTR)", wash_notes={"WLB": "Wash"}, entry_run={"tone_state": "ok"})
-    assert (c[0], c[1]) == (_GOLDEN["wl_subject_c"], _GOLDEN["wl_html_c"])
+    # PickZoneGuardEmailOnly follow-on (Q6): the card prints no card-level "entry $lo-$hi" /
+    # "stop $S" (the entry's sizing has no band here, so no order line either); R:R stays. With
+    # no order line the card prints no size either: the "Suggested size" line and the capital-basis
+    # line under it ("That risk ...") are gone. The golden file itself is never regenerated.
+    _size_div = ('<div style="color:#f1f5f9;font-size:13px;margin-top:6px"><b style="color:#f59e0b">'
+                 'Suggested size:</b> 4 shares  ·  ~$400  ·  risking ~$24</div>'
+                 '<div style="color:#94a3b8;font-size:11px;margin-top:3px">⚖️ That risk is ~0.2% of '
+                 'your net capital (vs 0.2% of gross book) — you&#39;re trading on margin, so it&#39;s a '
+                 'larger share of the capital you actually hold.</div>')
+    assert _GOLDEN["wl_html_c"].count(_size_div) == 1
+    golden_c = _GOLDEN["wl_html_c"].replace("entry $99.00–$101.00  ·  R:R 2.5:1  ·  stop $94.00",
+                                            "R:R 2.5:1").replace(_size_div, "")
+    assert golden_c != _GOLDEN["wl_html_c"]
+    assert (c[0], c[1]) == (_GOLDEN["wl_subject_c"], golden_c)
     d = notify.render_watchlist_entries_email([ENT2], T)
     assert (d[0], d[1]) == (_GOLDEN["wl_subject_d"], _GOLDEN["wl_html_d"])
 
