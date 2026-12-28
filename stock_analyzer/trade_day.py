@@ -11,8 +11,9 @@ next day) one day LATE. `2026-12-10T19:30:00-05:00` read as 12-11 while
 WHY THE UTC READ IS NO LONGER NEEDED. Imported bare-date rows used to land at
 midnight UTC, which is the previous evening in ET, and that is why several
 readers were written against the UTC date. `trade_time.normalize_traded_at`
-now re-anchors MARKED import rows (a broker_txn_id or an import notes marker) at load (`db.load_trades_or_none`, the single choke
-point every trades read passes through) to 16:00 ET on the same calendar day,
+now re-anchors MARKED import rows (a broker_txn_id or an import notes marker,
+and `fill_time_typed` not True) at load (`db.load_trades_or_none`, the single
+choke point every trades read passes through) to 16:00 ET on the same calendar day,
 so the ET date is right for imported rows and for real fills alike.
 Known residual (Opus review 2026-12-15): a midnight-UTC row with no import
 marker is not re-anchored and reads as the previous ET day here, as it already

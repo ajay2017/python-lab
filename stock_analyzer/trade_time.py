@@ -205,7 +205,8 @@ def normalize_traded_at(
     trades_df: "pd.DataFrame | None",
     anchor_hour: int = IMPORTED_TRADE_ANCHOR_ET_HOUR,
 ) -> "pd.DataFrame | None":
-    """Re-anchor imported midnight-UTC `traded_at` values to `anchor_hour` ET.
+    """Re-anchor imported midnight-UTC `traded_at` values to `anchor_hour` ET
+    (never a row whose fill time was typed: `fill_time_typed` True).
 
     Returns a COPY with `traded_at` rewritten for qualifying rows only, plus a
     boolean `traded_at_time_known` column (False exactly for rows this touched)
@@ -281,7 +282,17 @@ def normalize_traded_at(
         & (_ts.dt.second == 0) & (_ts.dt.microsecond == 0)
         & _ts.notna()
     )
-    _touch = [bool(imp and mid) for imp, mid in zip(_is_import, _is_midnight)]
+    # TypedFillReanchoredNextDay: a TYPED fill time is never an import's bare date.
+    # 19:00 ET in winter / 20:00 ET in summer is exactly 00:00Z, and a hand entry
+    # linked to a Robinhood fill carries `broker_txn_id` (import provenance), so
+    # without this the row was re-dated to 16:00 ET on the NEXT ET day. Only the
+    # typed-time hand entry writes `fill_time_typed = True`; every import / broker
+    # writer stores False, so no import repair is skipped. Strict: only a real
+    # boolean True counts (`_tri_state`).
+    _typed = ([_tri_state(v) is True for v in df["fill_time_typed"]]
+              if "fill_time_typed" in df.columns else [False] * len(df))
+    _touch = [bool(imp and mid and not typ)
+              for imp, mid, typ in zip(_is_import, _is_midnight, _typed)]
 
     if any(_touch):
         # Reuse the dates already parsed above rather than re-parsing per row.

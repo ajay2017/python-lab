@@ -648,10 +648,25 @@ def test_kind_16_00_with_microseconds_is_not_the_anchor():
     assert _kind("2026-11-13T16:00:00.000001-05:00", typed=None) == "recorded"
 
 
-def test_kind_reanchored_import_is_placeholder_even_if_typed_true():
-    """A re-anchored row's time was invented here; no flag can make it a fill."""
+def test_kind_typed_true_midnight_with_provenance_is_not_reanchored():
+    """TypedFillReanchoredNextDay (2026-12-28) replaced the old pin "a re-anchored
+    row's time was invented here; no flag can make it a fill". A row with
+    `fill_time_typed` True was never invented: only the typed-time hand entry
+    writes True, and a C2b-linked one carries `broker_txn_id`. Its 00:00Z is a
+    typed 20:00 EDT / 19:00 EST fill, so it keeps its time and reads "fill".
+    (Re-anchoring it re-dated the trade to 16:00 ET on the next ET day.)"""
     r = _row("2026-07-16T00:00:00+00:00", broker_txn_id="s1")
     r["fill_time_typed"] = True
+    out = tt.normalize_traded_at(pd.DataFrame([r]))
+    assert pd.to_datetime(out["traded_at"].iloc[0], utc=True) == pd.Timestamp("2026-07-16T00:00:00Z")
+    assert out["traded_at_time_kind"].iloc[0] == "fill"
+    assert bool(out["traded_at_time_known"].iloc[0]) is True
+
+
+def test_kind_reanchored_import_untyped_is_placeholder():
+    """The import repair itself is unchanged: an untyped midnight-UTC import row."""
+    r = _row("2026-07-16T00:00:00+00:00", broker_txn_id="s1")
+    r["fill_time_typed"] = False
     out = tt.normalize_traded_at(pd.DataFrame([r]))
     assert out["traded_at_time_kind"].iloc[0] == "placeholder"
     assert bool(out["traded_at_time_known"].iloc[0]) is False
