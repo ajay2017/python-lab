@@ -362,7 +362,8 @@ def test_card_text_derives_the_ticker_from_the_title_when_the_card_has_none():
 def test_card_text_never_raises(junk):
     for view in (None, {}, wm.card_view(None), wm.card_view({"status": dbud.SIZED, "ps": _ps(2)})):
         t = wm.card_text(view, junk)
-        assert set(t) == {"title", "summary", "detail", "sized_line", "deterioration_warning"}
+        assert set(t) == {"title", "summary", "detail", "sized_line", "deterioration_warning",
+                          "institutional_lens"}
 
 
 def test_the_advisors_ready_card_still_carries_the_phrases_card_text_removes():

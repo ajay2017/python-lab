@@ -401,7 +401,8 @@ def _badge_line(badge, line) -> str:
 
 
 def card_text(view, card) -> dict:
-    """``{"title", "summary", "detail", "sized_line", "deterioration_warning"}`` for a Ready card, so its
+    """``{"title", "summary", "detail", "sized_line", "deterioration_warning", "institutional_lens"}`` for a
+    Ready card, so its
     words agree with its decision (one voice per card). For kind "buy" the card's own title / summary /
     detail are returned
     unchanged (the "Use the position sizing panel above to set share count." sentence, if present,
@@ -412,8 +413,10 @@ def card_text(view, card) -> dict:
     `deterioration_warning` is the chart caption to show under the card: for a buy, the card's own
     ENTER NOW caption; for any other kind, the card's chart-only caption (no "the composite still rates it
     ENTER NOW" clause, which would be a second voice beside the decision), or None when the card has
-    none (never the ENTER NOW caption: no caption beats a second voice). No HTML is
-    added. Never raises."""
+    none (never the ENTER NOW caption: no caption beats a second voice). `institutional_lens` is the
+    card's "Why this matters" text for a buy (None when it has none), and None for every other kind:
+    the ENTER_NOW lens ("Execute the plan") beside a hold would be a second voice urging a buy
+    (WatchlistLensBesideHold). No HTML is added. Never raises."""
     c = card if isinstance(card, dict) else {}
     v = view if isinstance(view, dict) else {}
     try:
@@ -428,14 +431,18 @@ def card_text(view, card) -> dict:
                     "summary": c.get("summary") if isinstance(c.get("summary"), str) else "",
                     "detail": detail, "sized_line": sized,
                     "deterioration_warning": (c.get("deterioration_warning")
-                                              if isinstance(c.get("deterioration_warning"), str) else None)}
+                                              if isinstance(c.get("deterioration_warning"), str) else None),
+                    "institutional_lens": (c.get("institutional_lens")
+                                           if isinstance(c.get("institutional_lens"), str)
+                                           and c.get("institutional_lens").strip() else None)}
         badge = v.get("badge") if isinstance(v.get("badge"), str) else BADGE_NO_DECISION
         line = v.get("line") if isinstance(v.get("line"), str) else ""
         return {"title": f"{_card_ticker(c)} — Ready on its numbers",
                 "summary": _badge_line(badge, line),
                 "detail": _strip_enter(c.get("detail")), "sized_line": None,
                 "deterioration_warning": (c.get("deterioration_chart_only")
-                                          if isinstance(c.get("deterioration_chart_only"), str) else None)}
+                                          if isinstance(c.get("deterioration_chart_only"), str) else None),
+                "institutional_lens": None}
     except Exception:
         return {"title": "", "summary": BADGE_NO_DECISION, "detail": "", "sized_line": None,
-                "deterioration_warning": None}
+                "deterioration_warning": None, "institutional_lens": None}
