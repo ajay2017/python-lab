@@ -31,7 +31,7 @@ A blank-time row is not fully unknown: the blank default is offered only while t
 
 ### S2. Classification (C1), pure, in `trade_time.normalize_traded_at`
 Derived column `traded_at_time_kind` ∈ {`"fill"`, `"recorded"`, `"placeholder"`}, vectorized. First match wins:
-1. `"placeholder"`: re-anchored here (`_touch`), OR the ET wall clock is 16:00:00.000000 and `fill_time_typed is not True` (a typed 16:00 is a fill).
+1. `"placeholder"`: re-anchored here (`_touch`; since 2026-12-28 `_touch` also requires `fill_time_typed` not True, TypedFillReanchoredNextDay: a typed 19:00 EST / 20:00 EDT fill is 00:00Z and a C2b-linked entry has import provenance), OR the ET wall clock is 16:00:00.000000 and `fill_time_typed is not True` (a typed 16:00 is a fill).
 2. `fill_time_typed is True` → `"fill"`.
 3. `fill_time_typed is False` → `"recorded"`.
 4. NULL (legacy) fallback, value-only: microsecond ≠ 0 → `"recorded"`; microsecond == 0 → `"fill"` (status quo).

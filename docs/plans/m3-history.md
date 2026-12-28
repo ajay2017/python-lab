@@ -172,7 +172,7 @@ If C0 shows no new mismatch since 12-10 and few real fill times, deferring M3b's
 | Q7 | v1 kinds | LINK, SELL PRICE_FIX, REDATE-back, SPLIT-back, `*_FILLED` only | More kinds = more paths that can move money |
 | Q8 | Fills with only a placement time | Display-only in v1; revisit after C0(a) | The alternative is typing Robinhood's Filled time per fill |
 | Q9 | `JOURNAL_CORRECTION_REPAIR_MARGIN_DAYS` | 5 | Smaller allows older fixes but risks missing the repair window |
-| Q10 | `fill_time_typed` on new rows whose time comes from Robinhood | True (it's a real fill time; False is read as an upper bound); document the meaning | The column name says "typed" |
+| Q10 | `fill_time_typed` on new rows whose time comes from Robinhood | True (it's a real fill time; False is read as an upper bound); document the meaning. Never True on a date-only row: since 2026-12-28 (TypedFillReanchoredNextDay) the loader does not re-anchor a True row, so a bare date stored with True would stay on the previous ET evening | The column name says "typed" |
 | Q11 | Owner fields on a split | The latest fill (as with ANT) | Ticker History's first BUY then shows no thesis |
 | Q12 | Undo | No button; the audit row allows a reviewed SQL undo | No one-click way back |
 

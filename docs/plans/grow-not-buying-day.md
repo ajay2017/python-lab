@@ -103,7 +103,7 @@ Held cards, the muted banner and the hero line are raw HTML: every interpolation
 
 - **Q1** Hold 📋 Watchlist / 📈 Analysis sizes after the close now, or in BuyWindowSplit 2d by widening Q6 from "pre-open / weekend" to "outside the session"? **In 2d** (now would alter the pre-registered `enter_now` population before ~12-15); log sibling row WatchlistAfterCloseSized.
 - **Q2** After the close (and pre-open) Grow Today shows leads only, no greyed evaluated cards. **Yes** (fix (a) "exactly like pre-open"); on a trend-hold day the greyed cards turn into leads at 16:00.
-- **Q3** Bear + trend: keep U9's Protect-only Grow Today plus a display-only trend caption (no ledger change)? **Yes** (the existing caption "Tone flips to Neutral or Growth once SPY recovers…", `app.py:11184-11187`, implies entries resume with the tone).
+- **Q3** Bear + trend: keep U9's Protect-only Grow Today plus a display-only trend caption (no ledger change)? **Yes** (the existing caption "Tone flips to Neutral or Growth once SPY recovers…", `app.py:11184-11187`, implies entries resume with the tone; that caption was superseded 2026-12-28 by ToneFlipCaptionWrongRule: Grow Today now states the bear hold's real rule and when it lifts, from `tone_freshness.bear_hold_caption`).
 - **Q4** Hero line scope: every whole-day hold, or the trend only? **Every whole-day hold except tone-unread**, worded from the binding hold.
 - **Q5** Unsized card: inline reason or "(see the note below)"? **Inline.**
 - **Q6** Unread + time hold: unread binds, time clears merged. **Yes.**
