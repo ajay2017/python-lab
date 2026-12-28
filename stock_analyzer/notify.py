@@ -22,7 +22,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer import broker_frame, budget_room, cash_as_of, grow_rr_note, hold_reasons, leverage_limits
 from stock_analyzer import debrief_standing as _ds
-from stock_analyzer import morning_email
+from stock_analyzer import morning_email, pick_order
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
 from stock_analyzer.score_text import composite_score_text
@@ -1168,9 +1168,6 @@ def render_daily_action_email(
     thesis  = _html.escape(str(_tp.get("thesis") or ""))[:240]
     sz      = _tp.get("sizing")
     sz      = sz if isinstance(sz, dict) else {}
-    _lo, _hi_p = sz.get("entry_lo"), sz.get("entry_hi")
-    _sh, _tc   = sz.get("shares"), sz.get("total_cost")
-    _stop, _pp = sz.get("stop"), sz.get("port_pct")
     _cap_note  = _sizing_cap_note(sz, budget)
     day     = _tp.get("day_change")
 
@@ -1285,18 +1282,13 @@ def render_daily_action_email(
         score_bits.append(f"<b style='color:#22c55e'>+{float(day):.1f}% today</b>")
     score_str = "  ·  ".join(score_bits)
 
-    act_bits = []
-    if _lo is not None and _hi_p is not None:
-        _buy = f"Buy ${float(_lo):.2f}–${float(_hi_p):.2f}"
-        if _sh:  _buy += f", ~{int(_sh)} {share_word(int(_sh))}"
-        if _tc:  _buy += f" (~${float(_tc):,.0f}" + (f", {float(_pp):.1f}% of book" if _pp is not None else "") + ")"
-        act_bits.append(_buy)
-    if _stop is not None:
-        act_bits.append(f"stop ${float(_stop):.2f}")
-    act_str = "  ·  ".join(act_bits)
-
-    guard = (f"Only act if price is still inside ${float(_lo):.2f}–${float(_hi_p):.2f}."
-             if _lo is not None and _hi_p is not None else "")
+    # PickZoneGuardEmailOnly (owner 2026-12-28, E): the pick's price is ONE decision line from
+    # `pick_order` (both band bounds, the stop, the date), shared with 🏠 Grow Today and the 11:30
+    # card. With no honest order line (no size, or the size's price outside the band) the card
+    # prints no "Buy" / "stop" line at all; its hold notes stay.
+    act_str = pick_order.order_text(
+        pick_order.order_line(sz, mode=pick_order.MORNING),
+        day=pick_order.day_of(built_at)) or ""
 
     conviction_badge = (
         "<span style='color:#22c55e;font-weight:700'>HIGH CONVICTION</span>"
@@ -1322,8 +1314,7 @@ def render_daily_action_email(
         {f'<span style="color:#9ca3af;font-size:14px;font-weight:400"> · {sector}</span>' if sector else ''}
       </div>
       {f'<div style="color:#cbd5e1;font-size:13px;margin-bottom:6px">{score_str}</div>' if score_str else ''}
-      {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-bottom:3px">→ {act_str}</div>' if act_str else ''}
-      {f'<div style="color:#fbbf24;font-size:12px;margin-bottom:4px">⚠️ {guard}</div>' if guard else ''}
+      {f'<div style="color:#f1f5f9;font-size:14px;font-weight:600;margin-bottom:3px">→ {_html.escape(act_str)}</div>' if act_str else ''}
       {f'<div style="color:#a8a29e;font-size:12px">{thesis}</div>' if thesis else ''}
       {_cap_note}{_rr_line_html(_tp)}{_price_unchecked_line_html(_tp)}{_wash_note_html(wash_notes, _tp.get("ticker"))}
     </div>"""
@@ -1525,22 +1516,19 @@ def render_intraday_entry_email(
         comp   = e.get("composite_score")
         sector = _html.escape(str(e.get("sector") or ""))
         sz     = e.get("sizing") or {}
-        _lo, _hi_p = sz.get("entry_lo"), sz.get("entry_hi")
         # The stop the 11:30 check actually used (an ETF's is measured from the
         # open); older callers / entries without it fall back to the pick's own.
         _stop  = e.get("stop") if e.get("stop") is not None else sz.get("stop")
         _cap_note = _sizing_cap_note(sz, budget)
         # An intraday allocation always means "a size was shown to you": every
         # entry whose budget-adjusted sizing still carries shares (sized /
-        # partial / reserved) shows them, formatted like the morning email's
-        # #1 pick. Exhausted / unknown / F-255 no-size markers have no `shares`
-        # key and keep their notes instead (never a blank, never "0 shares").
-        _sh, _tc, _pp = sz.get("shares"), sz.get("total_cost"), sz.get("port_pct")
-        size_str = ""
-        if _sh:
-            size_str = f"~<b style='color:#e5e7eb'>{int(_sh)} {share_word(int(_sh))}</b>"
-            if _tc:
-                size_str += f" (~${float(_tc):,.0f}" + (f", {float(_pp):.1f}% of book" if _pp is not None else "") + ")"
+        # partial / reserved) shows them. PickZoneGuardEmailOnly (owner 2026-12-28, E): the size
+        # line is `pick_order`'s 11:30 order ("at $hi or less, while above the $stop stop"), the
+        # same helper as the morning card and 🏠 Grow Today. Exhausted / unknown / F-255 no-size
+        # markers have no `shares` key and keep their notes instead (no order line at all).
+        size_str = pick_order.order_text(
+            pick_order.order_line(sz, mode=pick_order.PULLBACK, stop=_stop),
+            day=pick_order.day_of(built_at)) or ""
 
         price_line = ""
         if cur is not None and opn is not None and drop is not None:
@@ -1548,8 +1536,6 @@ def render_intraday_entry_email(
             price_line = f"<b style='color:#f87171'>{_drop_f:.1f}%</b> from open (${_opn_f:.2f}) → now <b style='color:#e5e7eb'>${_cur_f:.2f}</b>"
 
         entry_bits = []
-        if _lo is not None and _hi_p is not None:
-            entry_bits.append(f"original zone ${float(_lo):.2f}–${float(_hi_p):.2f}")
         if _stop is not None:
             _sd = e.get("stop_distance_pct")
             entry_bits.append(
@@ -1568,10 +1554,7 @@ def render_intraday_entry_email(
           </div>
           {f'<div style="color:#f1f5f9;font-size:14px;margin-top:6px">{price_line}</div>' if price_line else ''}
           {f'<div style="color:#cbd5e1;font-size:12px;margin-top:4px">{_html.escape(entry_str)}</div>' if entry_str else ''}
-          {f'<div style="color:#f1f5f9;font-size:14px;margin-top:6px"><b style="color:#22c55e">→ SIZE:</b> {size_str}</div>' if size_str else ''}
-          <div style="color:#fbbf24;font-size:12px;margin-top:3px">
-            ⚠️ Price moves fast — verify live before acting.
-          </div>
+          {f'<div style="color:#f1f5f9;font-size:14px;margin-top:6px"><b style="color:#22c55e">→</b> {_html.escape(size_str)}</div>' if size_str else ''}
           {_cap_note}{_rr_line_html(e)}{_price_unchecked_line_html(e)}{_wash_note_html(wash_notes, e.get("ticker"))}
         </div>""")
 
@@ -1634,9 +1617,7 @@ def render_intraday_entry_email(
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
           These names passed today's buy checks (composite score, market tone, sector cap,
           macro events, news, earnings, portfolio beta) and are still above each pick's stop.
-          The intraday dip may offer a better entry price than the morning scan's open. <b>Verify the
-          price is still near the current level before acting — this email may be minutes old.</b>
-          Advisory only — you place the trade. Original morning entry zone shown for reference.
+          The intraday dip may offer a better entry price than the morning scan's open.
         </div>
       </div>
     """)

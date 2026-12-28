@@ -225,7 +225,9 @@ def test_exhausted_pick_keeps_its_buy_call_and_gets_null_rec_shares(monkeypatch)
                            "ticker": "ZZZ", "shares": 40, "price": 100.0}])
     s = Scan(monkeypatch, [_pick("AAA", 80)], trades=spent, budget_inputs=FRESH_CASH)
     html = s.emails["morning-action"]
-    assert "AAA" in html and "Buy $99.00" in html          # the BUY still goes out
+    # the call stands (the pick card and its hold note); PickZoneGuardEmailOnly: with no size there
+    # is no order line, so no band and no stop beside the "no size" note
+    assert "AAA" in html and "→ Buy" not in html and "$99.00" not in html
     assert "24 shares" not in html
     assert _esc(hold_reasons.budget_note(hold_reasons.BUDGET_EXHAUSTED)) in html
     r = s.rec_row("AAA")
@@ -321,7 +323,8 @@ def test_unreadable_trades_withhold_every_consuming_size_but_the_buy_still_goes(
              trades=None)
     why = "the trade log couldn't be read"
     mo = s.emails["morning-action"]
-    assert "AAA" in mo and "Buy $99.00" in mo and "24 shares" not in mo
+    pick_card = mo[:mo.index("NEWLY READY TO ENTER")]     # the WLB card's own "entry $99.00" is a follow-on
+    assert "AAA" in mo and "→ Buy" not in mo and "$99.00" not in pick_card and "24 shares" not in mo
     assert "WLB" in mo and "Suggested size" not in mo
     note = _esc(hold_reasons.budget_note(hold_reasons.BUDGET_UNKNOWN, {"why": why}))
     assert note in mo
@@ -475,8 +478,8 @@ def test_intraday_reuses_existing_allocation_and_allocates_a_new_name_from_what_
     assert "New positions today" in html                                             # banner
     # Every allocation means "a size was shown": the written name AND the
     # reserved one show their share counts.
-    assert "→ SIZE:</b> ~<b style='color:#e5e7eb'>24 shares</b>" in html            # AAA reserved
-    assert "→ SIZE:</b> ~<b style='color:#e5e7eb'>16 shares</b>" in html            # BBB new
+    assert _shares_visible(html, 24)                                                 # AAA reserved
+    assert _shares_visible(html, 16)                                                 # BBB new
 
 
 def test_intraday_control_no_prior_allocations_writes_both(monkeypatch):
@@ -812,7 +815,8 @@ def test_allocate_unknown_result_carries_its_top_level_reason():
 # ── 12. intraday shows the size of every name it allocates (owner decision 2026-10-16) ──
 
 def _shares_visible(html, n):
-    return f"<b style='color:#e5e7eb'>{n} shares</b>" in html
+    # the 11:30 card's `pick_order` line: "Buy today (Fri 10-16): ~24 shares at $101.00 or less, ..."
+    return f": ~{n} shares at $101.00 or less, while above the $94.00 stop" in html
 
 
 def test_every_intraday_written_allocation_has_its_share_count_in_the_email(monkeypatch):
@@ -826,7 +830,7 @@ def test_every_intraday_written_allocation_has_its_share_count_in_the_email(monk
         assert r["source"] == "intraday"
         assert _shares_visible(html, int(r["shares"])), r
     assert _shares_visible(html, 24)            # reserved shows the morning size
-    assert "→ SIZE:" in html and html.count("→ SIZE:") == 2   # CCC: budget used, no size
+    assert html.count("or less, while above the") == 2        # CCC: budget used, no size
 
 
 def test_intraday_no_size_entries_show_no_share_count(monkeypatch):
@@ -834,7 +838,7 @@ def test_intraday_no_size_entries_show_no_share_count(monkeypatch):
         monkeypatch, [_pick("AAA", 80)], allocations={}, trades=None)
     html = emails["intraday-entry"]
     assert written == []
-    assert "→ SIZE:" not in html and "shares</b>" not in html
+    assert "or less" not in html and "Buy today" not in html and "shares</b>" not in html
     assert "Size withheld" in html
 
 
@@ -844,7 +848,7 @@ def test_intraday_f255_no_size_marker_keeps_its_note_and_shows_no_count(monkeypa
                    "net_capital": 10000.0, "portfolio_value": 14000.0, "sizing_version": 3}
     rc, emails, written, _ = _run_intraday(monkeypatch, [p], allocations={})
     html = emails["intraday-entry"]
-    assert written == [] and "→ SIZE:" not in html and "No size suggested" in html
+    assert written == [] and "or less" not in html and "No size suggested" in html
 
 
 def test_morning_email_control_shows_the_top_pick_size_with_the_same_invariant(monkeypatch):

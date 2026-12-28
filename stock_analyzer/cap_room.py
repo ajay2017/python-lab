@@ -398,7 +398,9 @@ class Ledger:
     every name this run decided; a name it lacks reads its allocation row's stamp, then
     `orphan_meta`. An UNKNOWN sector / group on an emailed allocation is charged to EVERY bucket of
     that kind (the worst case); `ok` is False when the ledger couldn't be built (callers fail
-    closed). Never raises."""
+    closed). A live row flagged `group_stale` True (GroupReReadAfterTrade; an in-memory copy made by
+    `page_sizing`, never stored) keeps its stamped set bridged but charges its dollars to the worst-case
+    group charge like an UNKNOWN one (`_seed`). Never raises."""
 
     def __init__(self, frame, meta, logged, live_allocs, extra_committed=None, stamp_rows=None):
         self.ok = False
@@ -458,7 +460,8 @@ class Ledger:
                 # a `pseudo` row (`budget_view._plan`'s Grow Today / Watchlist sizes, not emailed) is
                 # charged its dollars like any other but never named as an emailed holder
                 self._seed(t, row.get("dollars"), row.get("shares"),
-                           holder=row.get("pseudo") is not True)
+                           holder=row.get("pseudo") is not True,
+                           stale=row.get("group_stale") is True)
         for k, usd in (extra_committed or {}).items():
             t = _norm(k)
             if t:
@@ -514,7 +517,18 @@ class Ledger:
             self._bucket[t] = keep
         return keep
 
-    def _seed(self, t, dollars, shares, holder=True) -> None:
+    def _is_stale(self, t) -> bool:
+        """True when `t`'s allocation row is flagged `group_stale` (GroupReReadAfterTrade: a row whose
+        `group_set` predates an in-app trade; set on an in-memory copy by `page_sizing`, never stored)."""
+        row = self._rows.get(t)
+        return isinstance(row, dict) and row.get("group_stale") is True
+
+    def _seed(self, t, dollars, shares, holder=True, stale=False) -> None:
+        """Charge one live allocation. `stale` (GroupReReadAfterTrade, a row flagged `group_stale` True):
+        its stamped group set is pre-trade, so it still MERGES that set (the held names stay bridged, as
+        before the flag) but its dollars go to the worst-case charge `_unk_grp` (every group bucket),
+        never to the merged bucket's own committed dollars; a stale stamp of None / UNKNOWN charges
+        `_unk_grp` as UNKNOWN does. The sector side is unchanged. A row without the flag is unchanged."""
         d = _num(dollars)
         if d is None or d <= 0:
             return
@@ -529,10 +543,12 @@ class Ledger:
             self._sec_comm[sec] = self._sec_comm.get(sec, 0.0) + d
             if holder:
                 self._sec_hold.setdefault(sec, []).append(h)
-        if grp is UNKNOWN:
+        if grp is UNKNOWN or stale:
             self._unk_grp += d
             if holder:
                 self._unk_grp_hold.append(h)
+            if stale and isinstance(grp, frozenset):
+                self._merge(self._joined(grp, t))        # the stamped members stay bridged
         else:
             bid = self._merge(self._joined(grp, t) if isinstance(grp, frozenset) else {t})
             self._buckets[bid]["committed"] += d
@@ -600,7 +616,9 @@ class Ledger:
     def bridges_unknown(self, ticker, meta=None) -> bool:
         """True when the merged group bucket `ticker` would form (the same closure `room_for` reads:
         its own set, today's links, the row stamps and `_joined`) holds a BOUGHT name (in a bucket,
-        not held) whose group resolves UNKNOWN. That name's own held group is unread, so its value is
+        not held) whose group resolves UNKNOWN, or whose allocation row is flagged `group_stale`
+        (GroupReReadAfterTrade: its stamped set predates an in-app trade, so it is untrusted). That
+        name's own held group is unread, so its value is
         in no bucket and the ask's room would be under-charged: the caller marks the ask's group
         UNKNOWN (C4g; never read this inside `room_for`: its closed room words "no room"). False when
         the ticker's own group is already UNKNOWN (the caller withholds it first). Never raises (an
@@ -612,7 +630,8 @@ class Ledger:
                 return False
             tickers, _ids = self._closure(t, grp)
             return any(x != t and x in self._bucket and x not in self._mv
-                       and self._resolve(x).get("group") is UNKNOWN for x in tickers)
+                       and (self._resolve(x).get("group") is UNKNOWN or self._is_stale(x))
+                       for x in tickers)
         except Exception:
             return True
 

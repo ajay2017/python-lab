@@ -57,8 +57,16 @@ def _relabel(html):
     """HEAD's legacy render with the documented label changes applied: the two 1c labels, plus
     C5c ("OTHER SETUPS (context — not the primary action)" becomes "OTHER BUYS TODAY" with one Q-D
     line under it) and C5d (the footer's "Check price is still in the entry zone" / "Advisory
-    only" sentences are gone). The golden file itself is never regenerated."""
+    only" sentences are gone), and PickZoneGuardEmailOnly (owner 2026-12-28, E: the pick's "Buy
+    $lo-$hi" line plus the "Only act if price is still inside" warning become ONE line from
+    `pick_order`, dated from T). The golden file itself is never regenerated."""
     return (html.replace("#1 ENTRY TODAY", "TOP SCAN PICK")
+                .replace("→ Buy $100.00–$105.00, ~10 shares (~$1,020, 2.0% of book)  ·  stop $95.00"
+                         "</div>\n"
+                         '      <div style="color:#fbbf24;font-size:12px;margin-bottom:4px">'
+                         "⚠️ Only act if price is still inside $100.00–$105.00.</div>\n",
+                         "→ Buy today (Thu 01-15): ~10 shares between $100.00 and $105.00 "
+                         "(~$1,020, 2.0% of book) · stop $95.00</div>\n")
                 .replace("confirm the #1 pick", "confirm the top scan pick")
                 .replace("OTHER SETUPS (context — not the primary action)\n          </div>\n",
                          "OTHER BUYS TODAY\n          </div>\n"

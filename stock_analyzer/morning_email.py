@@ -42,7 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from stock_analyzer import conditional_exit, watchlist_lane
+from stock_analyzer import conditional_exit, pick_order, watchlist_lane
 
 _PREFIX = "DRISHTA · "
 _SUBJECT_NAMES = 4        # names shown in the subject before "+N more" (display length)
@@ -111,11 +111,12 @@ def watch_tickers(exit_alerts) -> "list[str]":
 def _share_cost(item, is_pick=False):
     """(shares, dollars) the item's CARD prints, else (None, None). A Watchlist card prints
     its share count whenever sizing.shares is truthy; the top-pick card prints one only
-    when shares AND entry_lo / entry_hi are all present (notify's `act_bits`), so the
-    preview and the subject flag must follow that same condition for the pick."""
+    when `pick_order.order_line` (MORNING) finds an order line (PickZoneGuardEmailOnly: a size
+    of at least one share, both band bounds, and the sizing's own price inside the band), so the
+    preview and the subject flag follow the card's own decision for the pick."""
     sz = item.get("sizing") if isinstance(item, dict) else None
     sz = sz if isinstance(sz, dict) else {}
-    if is_pick and (sz.get("entry_lo") is None or sz.get("entry_hi") is None):
+    if is_pick and pick_order.order_line(sz, mode=pick_order.MORNING) is None:
         return None, None
     return (sz.get("shares") or None), (sz.get("total_cost") or None)
 
@@ -123,7 +124,8 @@ def _share_cost(item, is_pick=False):
 def buy_rows(top_pick, entries) -> "list[tuple]":
     """[(ticker, shares | None, dollars | None)] for the preview, in `buy_names` order. A
     missing or zero share count is None (the preview says '(no size)'); for the top pick a
-    share count also needs its entry zone, because its card prints none without one."""
+    share count also needs its buy line (`pick_order.order_line`: a finite band with the size's
+    price inside it), because its card prints none without one."""
     rows, seen = [], set()
     items = ([(top_pick, True)] if isinstance(top_pick, dict) else []) \
         + [(e, False) for e in (entries or [])]
@@ -138,7 +140,7 @@ def buy_rows(top_pick, entries) -> "list[tuple]":
 
 def sizes_shown(top_pick, entries) -> bool:
     """True when any emailed card prints a positive share count (see `buy_rows`: the pick
-    needs its entry zone too); False on a leverage-held / exhausted day, where the subject
+    needs its buy line too); False on a leverage-held / exhausted day, where the subject
     says 'no sizes'."""
     return any(sh for _t, sh, _c in buy_rows(top_pick, entries))
 

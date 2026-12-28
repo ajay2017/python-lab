@@ -2127,6 +2127,15 @@ _GATE_FILES = {
     # line, the entry zone and support / resistance only where the report states them, and hides the
     # owner's trades under Hide values; a wrong gate draws a level or zone that disagrees with the call.
     "stock_analyzer/report_chart.py",
+    # Added 2026-12-28 (PickZoneGuardEmailOnly, owner option E): the one buy line a top pick states on
+    # the morning email, the 11:30 pull-back card and 🏠 Grow Today ("between $lo and $hi · stop $S";
+    # "at $hi or less, while above the $S stop"), and when no line exists (no shares, a bad band, the
+    # size's price outside the band); a wrong rule invites a buy below the stop or above the limit.
+    "stock_analyzer/pick_order.py",
+    # Added 2026-12-28 (GroupReReadAfterTrade, owner option C′ with guards): re-decides Grow Today's
+    # pick / add group-room stamps against the POST-trade group read before the budget republish, and
+    # drops every stamp when that read can't be used; a wrong stamp sizes a buy past `GROUP_CEILING`.
+    "stock_analyzer/group_restamp.py",
 }
 
 

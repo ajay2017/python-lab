@@ -178,13 +178,61 @@ def _strip_groups(cache) -> dict:
     """A DEEP COPY of `cache` whose `bucket_of` rows lose ONLY `group_set` (the sector fields stay):
     after a trade Home's group sets are pre-trade, and a missing group is charged by `cap_room`'s
     orphan rule to every group bucket (fail closed), while the sector side stays exact. The caller's
-    cache is never mutated."""
+    cache is never mutated. Skipped only for a cache re-stamped at the current epoch (`_marker_ok`;
+    GroupReReadAfterTrade): a missing, bool, str or other-epoch marker strips."""
     out = copy.deepcopy(cache)
     rows = out.get("bucket_of")
     if isinstance(rows, dict):
         out["bucket_of"] = {k: ({kk: vv for kk, vv in v.items() if kk != "group_set"}
                                 if isinstance(v, dict) else v)
                             for k, v in rows.items()}
+    return out
+
+
+def _marker_ok(marker, epoch) -> bool:
+    """True only when `marker` (a cache's `group_stamp_epoch`) and `epoch` are both real ints (a bool is
+    not one) and equal: the one test of "this cache was re-stamped at the current epoch"."""
+    return (isinstance(marker, int) and not isinstance(marker, bool)
+            and isinstance(epoch, int) and not isinstance(epoch, bool) and marker == epoch)
+
+
+def _align_alloc_stamps(allocs, cache):
+    """A COPY of `allocs` for a re-stamped post-trade cache (GroupReReadAfterTrade B3 / B3b). Each real
+    (dict, not released) allocation row is handled by what `group_restamp` did to its name:
+
+    * B3, one stamp per name: a name in the cache's `grow_tickers` (the names `group_restamp` re-decided)
+      whose `bucket_of` row carries a `group_set` key, and whose allocation row carries one too, takes the
+      re-stamped `group_set`;
+    * B3b, every other row (an emailed name `group_restamp` didn't re-decide: a locked Watchlist lane
+      card, a name Home never built, a row with no `group_set` key) keeps its stored `group_set` but is
+      flagged `group_stale` True. `cap_room.Ledger._seed` then keeps that set's members bridged (a
+      stored set can merge two held groups) and charges the row's dollars to EVERY group bucket, as an
+      UNKNOWN stamp is charged. Dropping the stamp instead would lose the merge and could widen a room.
+
+    The flag lives only on this in-memory copy: nothing persists these rows (they feed `plan_downstream`,
+    never the database). Released rows and non-dict rows are left as they are. `allocs` None or not a
+    dict is returned as given. Neither `allocs` nor its rows are mutated."""
+    if not isinstance(allocs, dict):
+        return allocs
+    rows = cache.get("bucket_of") if isinstance(cache, dict) else None
+    grow_t = _tickers(cache.get("grow_tickers")) if isinstance(cache, dict) else set()
+    new_sets = {}
+    if isinstance(rows, dict):
+        for k, v in rows.items():
+            if isinstance(v, dict) and "group_set" in v and _tk(k) in grow_t:
+                new_sets[_tk(k)] = v["group_set"]
+    out = {}
+    for k, row in allocs.items():
+        if not isinstance(row, dict) or row.get("released_at"):
+            out[k] = row
+            continue
+        new = dict(row)
+        if _tk(k) in new_sets and "group_set" in row:
+            new["group_set"] = new_sets[_tk(k)]
+            new.pop("group_stale", None)
+        else:
+            new["group_stale"] = True
+        out[k] = new
     return out
 
 
@@ -253,7 +301,15 @@ def plan(inputs, trades_df, allocs, cache, today, now_et, asks, *, mode, port_df
     Steps: (1) session hold, with no budget read (every ask `SESSION_HELD`, `ps` None); (2) a Home
     cache that doesn't describe an open session (`cache_in_session`) is passed as None, so the plan's
     own "Home's list isn't loaded" path runs; (3) a cache from before a trade (its memo is from another
-    epoch, `entry_rr_hold.lane_budget`) loses its `group_set` stamps; (4) `plan_downstream(mirror_gt=True)`;
+    epoch, `entry_rr_hold.lane_budget`) loses its `group_set` stamps, unless it carries a real-int
+    `group_stamp_epoch` equal to `epoch` (GroupReReadAfterTrade: the post-trade republish re-stamped it
+    from the post-trade group read; only app.py's republish writes the marker, which lane A's chunk 3
+    adds, so until then behaviour is exactly the strip): such a cache is kept whole and the emailed
+    allocation rows are aligned to it (`_align_alloc_stamps`; the strip never touched allocation rows:
+    B3: a name `group_restamp` re-decided, i.e. in its `grow_tickers`, takes the re-stamped set; B3b: every
+    other emailed row keeps its stored set but is flagged `group_stale`, so the Ledger keeps its members
+    bridged and charges its dollars to every group bucket);
+    (4) `plan_downstream(mirror_gt=True)`;
     (5) the Home-count cap on every Grow Today / lane candidate (never above Home's whole shares, none
     when Home has none: `HOME_NO_SIZE`); (6) both modes: a name Home withdrew (or a Grow price hold
     / veto on an emailed name, or any emailed name on a held day) is `HOME_WITHDRAWN`, never a size;
@@ -304,9 +360,20 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
 
     # 2. Home's cache counts only when it describes an open session
     use = cache if cache_in_session(cache, today, now_et) else None
-    # 3. the pre-trade strip: group stamps only (the sector side stays exact)
+    # 3. the pre-trade strip: group stamps only (the sector side stays exact). GroupReReadAfterTrade
+    # (owner 2026-12-28): a cache that carries a real-int `group_stamp_epoch` equal to the current epoch
+    # was re-stamped from the post-trade group read (`group_restamp`, published only by app.py's trade
+    # republish), so its stamps are post-trade and the strip is skipped; any other marker (missing, a
+    # bool, another epoch, a str) strips as before. A restamped cache also gets its emailed allocation
+    # rows aligned to it (`_align_alloc_stamps`: B3 copies the re-stamped set to a re-decided Grow name;
+    # B3b flags every other row `group_stale`: its stored set stays bridged and its dollars are charged
+    # to every group bucket. The strip itself never touched allocation rows).
+    restamped = use is not None and _marker_ok(use.get("group_stamp_epoch"), epoch)
     if use is not None and entry_rr_hold.lane_budget(use, memo, today, epoch) is None:
-        use = _strip_groups(use)
+        if restamped:
+            allocs = _align_alloc_stamps(allocs, use)
+        else:
+            use = _strip_groups(use)
 
     known = budget_view.grow_list_known(use, today)
     grow_t = _tickers(use.get("grow_tickers")) if known else set()

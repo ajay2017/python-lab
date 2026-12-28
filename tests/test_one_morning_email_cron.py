@@ -283,7 +283,8 @@ def test_leverage_held_day_one_email_no_sizes_no_allocation_rows(monkeypatch):
     assert r.labels == ["morning-action"]
     assert r.subject.endswith(" · no sizes"), r.subject
     assert "Suggested size" not in r.html and "~10 shares" not in r.html
-    assert "Buy $99.00" in r.html                              # the call itself stands
+    # the call stands in the held note; PickZoneGuardEmailOnly: with no size there is no order line
+    assert "AAA" in r.html and "→ Buy today" not in r.html and "between $99.00" not in r.html
     # one leverage banner (the card notes also read "Not buying today", without the ⛔)
     assert r.html.count("⛔ Not buying today") == 1
     assert "shares" not in r.payload["picks"][0]["sizing"]      # the pick's size was withheld

@@ -395,7 +395,10 @@ def _item(t, shares=None, cost=None, sizing=True, lo_hi=False):
     if sizing:
         d["sizing"] = {"shares": shares, "total_cost": cost}
         if lo_hi:
-            d["sizing"].update(entry_lo=99.0, entry_hi=101.0)
+            # the band brackets the sizing's own price (total_cost / shares): the pick's order line
+            # (PickZoneGuardEmailOnly) is only printed when the price is inside it
+            px = cost / shares if shares and cost else 100.0
+            d["sizing"].update(entry_lo=round(px - 1.0, 2), entry_hi=round(px + 1.0, 2))
     return d
 
 
@@ -450,10 +453,12 @@ def test_a_pick_with_shares_and_the_full_zone_is_sized_with_dollars():
     assert me.sizes_shown(pick, []) is True
 
 
-def test_a_zero_zone_end_still_counts_as_present_like_the_card_does():
+def test_a_zero_zone_end_is_no_band_so_no_size_like_the_card_does():
+    # PickZoneGuardEmailOnly: the card's order line needs both ends finite and > 0 (it was
+    # `is not None`), and the preview follows the card
     pick = _item("A", 9, 900.0)
-    pick["sizing"].update(entry_lo=0.0, entry_hi=0.0)    # card tests `is not None`
-    assert me.buy_rows(pick, []) == [("A", 9, 900.0)]
+    pick["sizing"].update(entry_lo=0.0, entry_hi=0.0)
+    assert me.buy_rows(pick, []) == [("A", None, None)]
 
 
 def test_a_watchlist_entry_keeps_its_rule_shares_alone_make_it_sized():

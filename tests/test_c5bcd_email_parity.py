@@ -36,7 +36,7 @@ RECHECK = ("🏠 Grow Today re-checks each 📋 Watchlist buy in this email when
            "today's call on it, or that it can't decide.")
 RECHECK_HTML = RECHECK.replace("'", "&#x27;")
 GONE = ("Check price is still in the entry zone", "intraday moves can leave it", "Advisory only",
-        "the selection is yours")
+        "the selection is yours", "Only act if", "still inside")
 
 
 # ═════════════════════════ C5b: order parity ═════════════════════════
@@ -357,10 +357,14 @@ def test_the_recheck_line_is_escaped_where_it_renders():
     assert RECHECK not in _layouts()["one_email"]
 
 
-def test_the_pick_guard_line_is_untouched():
+def test_the_pick_states_both_band_bounds_as_one_decision_line_and_no_guard_line():
+    # PickZoneGuardEmailOnly (owner 2026-12-28, E): was "Only act if price is still inside $lo-$hi";
+    # now the band is the pick's buy price (`pick_order`, dated), so no warning is printed
     for name in ("legacy", "pick_only", "one_email"):
-        assert "Only act if price is still inside $100.00–$105.00." in _layouts()[name], name
-    assert "Only act if price is still inside" not in _layouts()["watchlist_only"]
+        html = _layouts()[name]
+        assert html.count("between $100.00 and $105.00") == 1, name
+        assert "Only act if" not in html and "still inside" not in html, name
+    assert "between $" not in _layouts()["watchlist_only"]
 
 
 def test_the_footer_still_reads_as_a_sentence_after_the_deletion():

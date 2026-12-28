@@ -494,7 +494,12 @@ WATCHLIST_CONSTRUCTIVE_SCORE = 55
 # One level upstream of RR_ENTRY_MIN above (which IS the actual entry gate) —
 # these size the bull/base/bear price levels R:R is computed from. Named per
 # 2026-07-29 audit Medium finding for tunability/documentation; pure
-# extraction, no value changes, not a Hard Rule #1 gate boundary itself.
+# extraction, no value changes. Since 2026-12-28 (owner, PickZoneGuardEmailOnly
+# option E) they are also the pick's STATED buy bounds: the morning email's top
+# pick and 🏠 Grow Today's pick card say "Buy today: ~N shares between $lo and $hi
+# · stop $S" (`pick_order.order_line`), and the 11:30 pull-back card says "at $hi
+# or less, while above the $S stop". Values unchanged; changing either moves the
+# owner's buy limit, so treat it as an investment-policy decision (Hard Rule #1).
 TARGETS_ENTRY_ZONE_LOW_ATR_FRAC  = 0.25  # entry-zone lower bound = price − this × ATR
 TARGETS_ENTRY_ZONE_HIGH_ATR_FRAC = 0.10  # entry-zone upper bound = price + this × ATR
 TARGETS_52W_HIGH_FALLBACK_MULT = 1.3   # fallback 52w-high (× current price) when financials data missing
