@@ -401,13 +401,18 @@ def _badge_line(badge, line) -> str:
 
 
 def card_text(view, card) -> dict:
-    """``{"title", "summary", "detail", "sized_line"}`` for a Ready card, so its words agree with its
-    decision (one voice per card). For kind "buy" the card's own title / summary / detail are returned
+    """``{"title", "summary", "detail", "sized_line", "deterioration_warning"}`` for a Ready card, so its
+    words agree with its decision (one voice per card). For kind "buy" the card's own title / summary /
+    detail are returned
     unchanged (the "Use the position sizing panel above to set share count." sentence, if present,
     becomes "Buy N shares (sized above)."), and `sized_line` is that sentence. For any other kind
     the title is "T — Ready on its numbers", the summary is "<badge>: <line>", and the detail keeps
     the analysis sentences with every "open the position" / "enter within today's range" / "every entry
-    check passes" / "place the ATR stop ... on entry" sentence removed (their `**` markers go with them); `sized_line` is None. No HTML is
+    check passes" / "place the ATR stop ... on entry" sentence removed (their `**` markers go with them); `sized_line` is None.
+    `deterioration_warning` is the chart caption to show under the card: for a buy, the card's own
+    ENTER NOW caption; for any other kind, the card's chart-only caption (no "the composite still rates it
+    ENTER NOW" clause, which would be a second voice beside the decision), or None when the card has
+    none (never the ENTER NOW caption: no caption beats a second voice). No HTML is
     added. Never raises."""
     c = card if isinstance(card, dict) else {}
     v = view if isinstance(view, dict) else {}
@@ -421,11 +426,16 @@ def card_text(view, card) -> dict:
                 detail = detail.replace(_SIZING_PANEL_SENTENCE, sized)
             return {"title": c.get("title") if isinstance(c.get("title"), str) else "",
                     "summary": c.get("summary") if isinstance(c.get("summary"), str) else "",
-                    "detail": detail, "sized_line": sized}
+                    "detail": detail, "sized_line": sized,
+                    "deterioration_warning": (c.get("deterioration_warning")
+                                              if isinstance(c.get("deterioration_warning"), str) else None)}
         badge = v.get("badge") if isinstance(v.get("badge"), str) else BADGE_NO_DECISION
         line = v.get("line") if isinstance(v.get("line"), str) else ""
         return {"title": f"{_card_ticker(c)} — Ready on its numbers",
                 "summary": _badge_line(badge, line),
-                "detail": _strip_enter(c.get("detail")), "sized_line": None}
+                "detail": _strip_enter(c.get("detail")), "sized_line": None,
+                "deterioration_warning": (c.get("deterioration_chart_only")
+                                          if isinstance(c.get("deterioration_chart_only"), str) else None)}
     except Exception:
-        return {"title": "", "summary": BADGE_NO_DECISION, "detail": "", "sized_line": None}
+        return {"title": "", "summary": BADGE_NO_DECISION, "detail": "", "sized_line": None,
+                "deterioration_warning": None}

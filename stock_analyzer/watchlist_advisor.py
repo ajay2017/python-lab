@@ -804,6 +804,12 @@ def _build_watchlist_recommendation(
         _det_warning = exit_advisor.candidate_deterioration_caption(
             _cand_det, ticker, verdict_phrase="ENTER NOW",
         )
+        # The chart description with no verdict clause: 📋 Watchlist shows it instead of the
+        # ENTER NOW caption on a Ready card that is not a sized buy today
+        # (WatchlistDetCaptionEnterNow; `watchlist_mirror.card_text`).
+        _det_chart_only = exit_advisor.candidate_deterioration_caption(
+            _cand_det, ticker, verdict_phrase=None,
+        )
         # A held card is not an ENTER NOW call: same flag, its own phrase.
         _det_warning_held = exit_advisor.candidate_deterioration_caption(
             _cand_det, ticker, verdict_phrase="ready on its own numbers",
@@ -970,6 +976,8 @@ def _build_watchlist_recommendation(
             _enter_card["entry_unchecked"] = _entry_unchecked
         if _entry_passed is not None:
             _enter_card["entry_passed"] = _entry_passed
+        if _det_chart_only is not None:
+            _enter_card["deterioration_chart_only"] = _det_chart_only
         return _enter_card
 
     # ── NEAR ENTRY — price already in zone, R:R not yet validated ───────────

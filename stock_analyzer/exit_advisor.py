@@ -494,7 +494,7 @@ _CANDIDATE_TIER_PHRASE = {
 }
 
 
-def candidate_deterioration_caption(flag: dict | None, ticker: str, *, verdict_phrase: str) -> str | None:
+def candidate_deterioration_caption(flag: dict | None, ticker: str, *, verdict_phrase: str | None) -> str | None:
     """Render `candidate_deterioration_flag`'s payload into a warn-only caption.
 
     Returns None when `flag` is None (no signal / insufficient data — the
@@ -502,7 +502,11 @@ def candidate_deterioration_caption(flag: dict | None, ticker: str, *, verdict_p
 
     `verdict_phrase` lets each buy surface describe its own verdict in its own
     words (Grow Today's "a buy", Watchlist's "ENTER NOW") without this helper
-    needing to know which surface called it. Plain text only — no markdown
+    needing to know which surface called it. `verdict_phrase=None` drops the
+    "the composite still rates it ..." clause and keeps only the chart
+    description: for a card that is not a sized buy today (WatchlistDetCaptionEnterNow),
+    where a verdict clause would be a second voice beside the card's own decision.
+    Plain text only — no markdown
     `**`, no `$...$` math-mode syntax, no HTML — safe for both `st.caption()`
     and an email context (callers that render to HTML still `_html.escape()`
     this string themselves; it is not pre-escaped here).
@@ -510,13 +514,15 @@ def candidate_deterioration_caption(flag: dict | None, ticker: str, *, verdict_p
     if flag is None:
         return None
     tier_phrase = _CANDIDATE_TIER_PHRASE.get(flag["tier"], "technical weakness")
-    return (
+    head = (
         f"📉 {ticker}'s own recent price action shows {tier_phrase} — "
         f"down {flag['dd_from_peak_pct']:.1f}% from its ~3-month "
         f"high and recently below its {flag['trend_ma']}-day trend "
         "line. This describes the stock's chart, not a position (you "
-        f"don't own it yet); the composite still rates it {verdict_phrase}."
     )
+    if verdict_phrase is None:
+        return head + "don't own it yet)."
+    return head + f"don't own it yet); the composite still rates it {verdict_phrase}."
 
 
 # ── Risk-off protective de-risk (Phase 2) ─────────────────────────────────────
