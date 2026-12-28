@@ -1,6 +1,8 @@
 # ResearchReportPack: a full report for one ticker (📄 Full report popup)
 
-**Status:** BUILT 2026-12-27 (F-394). R1 `05524cc8`, C1b `5c713669`, C1-a `b1319dfe`, C1-b1 `efc1dab5`, C1-b2a `19ed9fbc`, C1-b2b `11119062`, C2-1 `4aee4c7f`, C2-2 `1da8756e`, C2-3 `84f69d8d`, C3 `81c4cb2d`, display fix `6cfc81e1`, C4 docs. Each commit Opus reviewer SHIP, 0 blocking. Owner live checks 1–2 seen 12-27; checks 3–8 owed (`docs/live-checks.md`). Not built from this plan: re-pointing 📈 Analysis's 📋 Analysis Summary export at the builder (register AnalysisSummaryNotFromReport).
+**Status:** 2026-12-28: N5 REVERSED by the owner (GroupCapUnnamedBehindHold, U1 = A): behind an earlier hold the group step now runs as a listed hold (`analysis_fit_hold.note_group`) on 📈 Analysis and 🏠 Research, and the report's group row relays that call (✓ / ✗ / couldn't run); app.py's display-only `_rp_gwb` read and `build_core(group_would_be=)` are gone (F-356 addendum).
+
+Earlier, BUILT 2026-12-27 (F-394). R1 `05524cc8`, C1b `5c713669`, C1-a `b1319dfe`, C1-b1 `efc1dab5`, C1-b2a `19ed9fbc`, C1-b2b `11119062`, C2-1 `4aee4c7f`, C2-2 `1da8756e`, C2-3 `84f69d8d`, C3 `81c4cb2d`, display fix `6cfc81e1`, C4 docs. Each commit Opus reviewer SHIP, 0 blocking. Owner live checks 1–2 seen 12-27; checks 3–8 owed (`docs/live-checks.md`). Not built from this plan: re-pointing 📈 Analysis's 📋 Analysis Summary export at the builder (register AnalysisSummaryNotFromReport).
 
 **Earlier status:** REFRESHED 2026-12-27.
 - An Opus planner re-check against HEAD `c753d8a9`: PROCEED WITH CHANGES.
@@ -195,7 +197,7 @@ The first answers to N1, N2, N5 and N6 (all "as recommended" in the planner's se
   - Unknown clock: reload.
   - Under C4 OQ1 = C, a name added in the session after 9:45 that then reads Ready gets no size anywhere that day. Without the add, Analysis would have sized it. So the in-session Watchlist step's Q11 wording must say so.
   - Register row SessionHoldNextSessionOverclaim (lane B): the shared line "The next session decides it." is false for a name nothing re-checks.
-- **N5, correlated holdings behind an earlier hold (CHANGED: the cap's would-be call, display only).**
+- **N5, correlated holdings behind an earlier hold (CHANGED: the cap's would-be call, display only). REVERSED 2026-12-28 (owner U1 = A, GroupCapUnnamedBehindHold): the group cap's call is now a listed "Also:" hold behind the binding one, and the report's group row relays it; the bullets below are the superseded 12-27 design.**
   - Applies to a not-held Buy that an earlier check holds. Show the group cap's own decision, from ONE shared helper beside `group_cap_surfaces._also_held_card` (C4b, F-356) so the wording matches 🏠 Home:
     - Held: "Also held when the {trend / hold} lifts: {clause}".
     - Clear: the linked holdings and the group weight (P7).
@@ -464,7 +466,7 @@ C1 does NOT edit buy_size.py (lane B in flight), page_sizing.py or coord_freshne
 | sold today | `run["sold"]` is a set without the name | ✗ on `sold_today` |
 | portfolio fit (G-05 / G-06) | `entry_checked`, `book["holdings_state"]` ∈ {ready, flat}, not held or unpriced, no `fit_*` hold (this step runs behind earlier holds) | ✗; `fit_check_failed` reads "couldn't run" |
 | entry R:R (G-13) | `rr_in_lane is False` and no `rr*` hold | "— Grow Today decides" when `rr_in_lane is True`; "not run" when the key is absent |
-| group (G-39) | `group_decision["decision"] == group_cap.CLEAR` | "not reached (an earlier check holds the name)" when absent; "couldn't run" when None |
+| group (G-39) | `group_decision["decision"] == group_cap.CLEAR` (also behind an earlier hold since 2026-12-28, `note_group`) | "— 🏠 Grow Today decides" (lane) when absent behind a hold for Grow Today's own lane name (`group_in_lane`), else "the group check didn't run behind today's hold" (unread: the read isn't wired); "couldn't run" when None |
 | today's size | `by == "buy"` | the view's own title for `size` / `session`; "not reached" otherwise |
 
 Held names: the entry rows read "not run: T is held; its add is Grow Today's call", and the size row reads the add call (`add_call` / `budget` / `session`).
@@ -477,7 +479,7 @@ Held names: the entry rows read "not run: T is held; its add is Grow Today's cal
 **Correlated holdings (P7)**
 - From `group_decision`: its `linked_to` pairs, the group weight `lo`, and `unmeasured`.
 - "No holding moves with T at or above {CORR_HIGH_PAIRS_THRESHOLD:g}" only on CLEAR with empty `linked_to` and empty `unmeasured`.
-- Absent reads "not reached" (see N5).
+- Absent reads "not reached" (see N5). Since 2026-12-28 (N5 reversed): absent behind a hold reads "🏠 Grow Today decides" for Grow Today's own lane name (`group_in_lane`), else "the group check didn't run behind today's hold" (the read isn't wired).
 
 **Against your book**
 - Sector weight from `decision["sctx"]["weight_pct"]`, what G-05 read (not `_qr_sctx`).

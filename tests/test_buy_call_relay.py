@@ -164,7 +164,8 @@ def test_compose_passes_decide_exactly_its_inputs(monkeypatch):
     assert rec.calls["ti"] == [(("NEWT", bundle, "PDF"), {})]
     assert rec.calls["decide"] == [dict(
         ticker="NEWT", bundle=bundle, sctx=rec.ti["sctx"], news_items=rec.ti["news_items"],
-        book=book, run=RUN, today=TODAY, now_et=NOW, epoch=EPOCH, price_check=PC)]
+        book=book, run=RUN, today=TODAY, now_et=NOW, epoch=EPOCH, price_check=PC,
+        group_behind_hold=False)]
 
 
 def test_compose_maps_every_research_view_argument(monkeypatch):

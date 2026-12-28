@@ -70,7 +70,7 @@ def bundle_for(ticker, held_data, grow_composites):
 
 
 def compose(ticker, bundle, *, book, run, price_check, size_for, view_inputs_for, budget,
-            today, now_et, epoch):
+            today, now_et, epoch, group_behind_hold=False):
     """``{"decision", "inputs", "size", "vi", "view"}``: the app's buy / add call for one ticker,
     the exact composition 🏠 Research ran inline before batch 1b C3b.
 
@@ -85,7 +85,9 @@ def compose(ticker, bundle, *, book, run, price_check, size_for, view_inputs_for
     (``act_note``, ``sells_checked``, ``reduce_call``, ``stop_breached``, ``withheld_line``,
     ``withheld_caption``); ``budget`` is ``_new_position_budget_cache`` as published (None =
     couldn't be checked); ``today`` an ET date, ``now_et`` an aware ET datetime, ``epoch`` the
-    coordination epoch. No try / except of its own: an exception reaches the caller."""
+    coordination epoch; ``group_behind_hold`` is passed to ``buy_decision.decide`` (True only for
+    🏠 Research a Stock: the group cap's call joins an earlier hold's list).
+    No try / except of its own: an exception reaches the caller."""
     if not isinstance(book, dict) or not isinstance(book.get("group_read"), dict):
         raise ValueError(
             "buy_call_relay.compose needs app.py _buy_book_inputs()'s book "
@@ -94,7 +96,7 @@ def compose(ticker, bundle, *, book, run, price_check, size_for, view_inputs_for
     dec = buy_decision.decide(
         ticker=ticker, bundle=bundle, sctx=ti["sctx"], news_items=ti["news_items"],
         book=book, run=run, today=today, now_et=now_et, epoch=epoch,
-        price_check=price_check)
+        price_check=price_check, group_behind_hold=group_behind_hold)
     size = None
     if dec.get("held") is not True and dec.get("offer_size") is True:
         size = size_for(dec)

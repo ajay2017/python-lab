@@ -72,15 +72,6 @@ ROW_STATES = ("pass", "hold", "unread", "not_reached", "not_run", "not_wired", "
 _UNAVAILABLE_WHY = "this part of the report couldn't be built"
 
 
-class _NotComputed:
-    """The ``group_would_be`` default: the caller didn't compute the group cap's would-be call."""
-
-    def __repr__(self) -> str:
-        return "NOT_COMPUTED"
-
-
-NOT_COMPUTED = _NotComputed()
-
 # `by` groups (names from `buy_decision.VIEW_BY`; the set is checked against it in the tests).
 # A call that carries no decision to relay: a crash, a withheld verdict, unreadable / unpriced
 # holdings, a crashed entry check, "no reading", a held name whose sale couldn't be read.
@@ -186,7 +177,7 @@ def _slot_text() -> str:
 
 # ───────────────────────────── the context ─────────────────────────────
 def _context(rl, ticker, bundle, now_et, today, price_check, watchlist_members, etf_fund_list,
-             candidate_tickers, group_would_be, home_row, home_built_at, in_earnings_window) -> dict:
+             candidate_tickers, home_row, home_built_at, in_earnings_window) -> dict:
     rl_d = _dict(rl)
     dec = rl_d.get("decision") if isinstance(rl_d.get("decision"), dict) else None
     view = rl_d.get("view") if isinstance(rl_d.get("view"), dict) else None
@@ -204,7 +195,7 @@ def _context(rl, ticker, bundle, now_et, today, price_check, watchlist_members, 
         "now_et": now_et, "today": today if isinstance(today, date) else None,
         "price_check": price_check,
         "watchlist_members": _frozen(watchlist_members), "etf_fund_list": _frozen(etf_fund_list),
-        "candidate_tickers": _frozen(candidate_tickers), "group_would_be": group_would_be,
+        "candidate_tickers": _frozen(candidate_tickers),
         "home_row": home_row if isinstance(home_row, dict) else None,
         "home_built_at": home_built_at,
         "in_earnings_window": in_earnings_window if isinstance(in_earnings_window, bool) else None,
@@ -556,16 +547,12 @@ def _group_row(c) -> tuple:
     hold = d.get("hold")
     if (entry_eligibility.analysis_needs_check(c["basis"], c["label"], False)
             and d.get("offer_size") is not True and isinstance(hold, dict)):
-        # an earlier check holds the name, so the group step never ran: the would-be call is shown as
-        # a dated-by-the-caller fact, never a pass, never a hold, never in a holds list
-        lifts = "the trend" if hold.get("check") == trend_hold.CHECK_TREND else "today's hold"
-        head = "An earlier check holds the name."
-        w = c["group_would_be"]
-        if w is NOT_COMPUTED:
-            return ("not_reached", head, None)
-        if isinstance(w, dict) and w.get("decision") == group_cap.CLEAR:
-            return ("not_reached", f"{head} For reference: {_p7(w, t)}", None)
-        return ("not_reached", f"{head} {group_cap_surfaces.also_held_line(w, lifts=lifts)}", None)
+        # an earlier check holds the name and the group step left no decision: `note_group` runs on
+        # every page that wires the group read (GroupCapUnnamedBehindHold), so this is either Grow
+        # Today's own lane name (it ran the cap on its own list) or a decision built without the read
+        if d.get("group_in_lane") is True:
+            return ("lane", _LANE_TEXT, None)
+        return ("unread", "the group check didn't run behind today's hold", None)
     return ("not_wired", "—", None)
 
 
@@ -1054,7 +1041,7 @@ def _next_step(c) -> dict:
 
 # ───────────────────────────── the public builder ─────────────────────────────
 def build_core(rl, *, ticker, bundle, now_et, today, price_check=None, watchlist_members=None,
-               etf_fund_list=None, candidate_tickers=None, group_would_be=NOT_COMPUTED,
+               etf_fund_list=None, candidate_tickers=None,
                home_row=None, home_built_at=None, in_earnings_window=None) -> dict:
     """The report's decision core: ``{"ticker", "header", "decision", "checks", "change", "risk",
     "book", "next_step"}``, every section ``{"state", "why", ...}``. Relays ``rl``'s decision
@@ -1063,10 +1050,9 @@ def build_core(rl, *, ticker, bundle, now_et, today, price_check=None, watchlist
     (the decision relayed as is, every check "not run: no decision", the reload step) and logs.
 
     ``watchlist_members`` / ``etf_fund_list`` / ``candidate_tickers`` are frozensets of upper-case
-    tickers on a known-good read, else None (unread). ``group_would_be`` is ``NOT_COMPUTED`` (the
-    caller didn't compute it), a ``group_cap_surfaces.decide_for`` dict, or None (it failed); it is
-    read only for a not-held Buy an earlier check holds. ``home_row`` is 🏠 Home's port_df row for a
-    HELD name as a dict, ``home_built_at`` Home's build time. ``in_earnings_window`` is passed
+    tickers on a known-good read, else None (unread). The group row reads the decision's own
+    ``group_decision`` (``analysis_fit_hold.apply_group`` / ``note_group``). ``home_row`` is
+    🏠 Home's port_df row for a HELD name as a dict, ``home_built_at`` Home's build time. ``in_earnings_window`` is passed
     straight to ``verdict_distance.held_boundaries``: True means Act Today's own full-exit
     condition (the name is in the earnings window and not in the MAYBE report state, from the same
     ``sell_signal_trim.read_view`` entry Act Today reads) and gives the exit line; False / None
@@ -1074,7 +1060,7 @@ def build_core(rl, *, ticker, bundle, now_et, today, price_check=None, watchlist
     t = ticker.strip().upper() if isinstance(ticker, str) else ""
     try:
         c = _context(rl, ticker, bundle, now_et, today, price_check, watchlist_members,
-                     etf_fund_list, candidate_tickers, group_would_be, home_row, home_built_at,
+                     etf_fund_list, candidate_tickers, home_row, home_built_at,
                      in_earnings_window)
         if not c["by_ok"]:
             _log.warning("research_report: unknown or missing view `by` %r for %s", c["by"], t)
@@ -2277,7 +2263,7 @@ def build_evidence(rl, *, ticker, bundle, now_et, today, home_row=None, home_bui
     ``history`` unavailable. Nothing is fetched and no clock is read here."""
     t = ticker.strip().upper() if isinstance(ticker, str) else ""
     try:
-        c = _context(rl, ticker, bundle, now_et, today, None, None, None, None, NOT_COMPUTED,
+        c = _context(rl, ticker, bundle, now_et, today, None, None, None, None,
                      home_row, home_built_at, None)
         c["rl_inputs"] = _dict(_dict(rl).get("inputs"))
         c["saved_research"] = saved_research

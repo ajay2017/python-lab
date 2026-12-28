@@ -4,6 +4,8 @@
 
 ### Live checks pending (app.py has no tests, so a screenshot is the only check)
 
+- **GroupCapUnnamedBehindHold C1+C2 (2026-12-28; F-356 addendum):** after the redeploy (Ctrl+F5), during the session: (1) 📈 Analysis on a name you don't hold that reads Buy, is held by an earlier check (e.g. stretch, R:R, news, or a price dispute) and moves with a group at or above 35% (e.g. a name linked to ANT / CRWD / OKTA / SNDK): the "Not an entry today" banner ends with "Also: … at or above your 35% group cap." and offers no size. (2) 🏠 Research a Stock on the same name states the same banner; its 📄 Full report's Checks row for correlated holdings shows ✗ with the same words (a clear group shows ✓ with the linked holdings). (3) 🔍 Market Scanner row for that name still shows only "Not an entry today" and the page loads no slower. (4) Before 🏠 Home has loaded today, the same banner says "Also: the group check couldn't run (…)".
+
 *Only legs not yet seen; what each should read is in the docs/queue.md snapshot. For every check: no literal `**`, `$` as text.*
 
 - **C5f WatchlistDetCaptionEnterNow (2026-12-27; lane B `90545f70`, lane A `b2cac7e4`; F-393 C5f note):** after the redeploy (Ctrl+F5), 📋 Watchlist: (1) a Ready card that isn't a sized buy (market closed, held by the trend hold, not in today's scan, or no size) with a 📉 chart caption ends it "…This describes the stock's chart, not a position (you don't own it yet).", with no "the composite still rates it ENTER NOW" (OXY on Sun 12-27 showed the old clause; any visit while the trend hold binds will do). (2) Waits for tripwire (i): a sized Watchlist buy with a 📉 caption still ends "…the composite still rates it ENTER NOW."

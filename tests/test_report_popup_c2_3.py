@@ -113,14 +113,15 @@ def test_3_the_dialog_never_reads_the_decision_or_the_book_again():
     assert not cache_reads
 
 
-def test_3b_the_group_line_is_computed_only_for_a_name_not_held_from_the_decisions_group_read():
+def test_3b_the_dialog_computes_no_group_line_of_its_own():
+    # GroupCapUnnamedBehindHold: the group row reads the decision's own `group_decision` (stamped by
+    # `note_group` / `apply_group` inside `buy_decision.decide`), so the dialog neither calls
+    # `decide_for` nor hands `build_core` a would-be call.
     fn = _fn("_report_dialog")
-    dec = [c for c in _calls(fn) if _name_of(c) == "decide_for"]
-    assert len(dec) == 1
-    assert _dotted(dec[0].args[0]) == "_rp_book['group_read']"
-    guards = [n for n in ast.walk(fn) if isinstance(n, ast.If)
-              and any(c is dec[0] for c in ast.walk(n))]
-    assert guards and _dotted(guards[-1].test) == "_rp_held is False"
+    assert not [c for c in _calls(fn) if _name_of(c) == "decide_for"]
+    core = [c for c in _calls(fn) if _name_of(c) == "build_core"]
+    assert len(core) == 1 and _kw(core[0], "group_would_be") is None
+    assert "_rp_gwb" not in ast.unparse(fn)
 
 
 def test_3c_the_home_row_read_has_the_same_shape_as_analysis():

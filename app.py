@@ -7481,16 +7481,6 @@ def _report_dialog(t, raw, rl):
         # The C2-1 Analysis rule: None = the book couldn't be read; an unpriced holding is held.
         _rp_held = (None if _rp_book["holdings_state"] == "unknown"
                     else (t in _rp_book["held_set"] or t in _rp_book["unpriced"]))
-        # Display-only (owner N5): the group read the decision used, for a NOT-held name only.
-        _rp_gwb = research_report.NOT_COMPUTED
-        if _rp_held is False:
-            try:
-                _rp_gwb = group_cap_surfaces.decide_for(_rp_book["group_read"], t, raw)
-            except Exception:
-                import logging as _rp_glog
-                _rp_glog.getLogger(__name__).warning(
-                    "report group read failed for %s", t, exc_info=True)
-                _rp_gwb = None
         _rp_rc_raw = (_get_or_offline(st.session_state, "_reduce_calls")
                       if _coord_cache_state("_reduce_calls") == "ready" else None)
         _rp_home = research_report.home_inputs(
@@ -7522,7 +7512,7 @@ def _report_dialog(t, raw, rl):
             _rp_core = research_report.build_core(
                 rl, ticker=t, bundle=raw, now_et=_rp_now, today=_rp_today,
                 price_check=_rp_pc, watchlist_members=_rp_wl,
-                etf_fund_list=None, candidate_tickers=None, group_would_be=_rp_gwb,
+                etf_fund_list=None, candidate_tickers=None,
                 home_row=_rp_home["home_row"], home_built_at=_rp_home["home_built_at"],
                 in_earnings_window=_rp_home["in_earnings_window"])
             _rp_ev = research_report.build_evidence(
@@ -8319,7 +8309,8 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
         view_inputs_for=lambda _rb_d: _decision_view_inputs(
             ticker, _rb_d, view_pdf, surface=surface),
         budget=_get_or_offline(st.session_state, "_new_position_budget_cache"),
-        today=_today_et(), now_et=_rb_now, epoch=_coord_epoch())
+        today=_today_et(), now_et=_rb_now, epoch=_coord_epoch(),
+        group_behind_hold=(surface == "research"))
     return {**_rb_out, "book": _rb_bk, "run": _rb_rcx, "price_check": _rb_pc, "now_et": _rb_now}
 
 
@@ -32192,7 +32183,7 @@ elif page == "📈 Analysis":
         _an_entry[_t] = buy_decision.decide(
             ticker=_t, bundle=_r, sctx=_an_in["sctx"], news_items=_an_in["news_items"],
             book=_an_book, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch,
-            price_check=_an_pc.get(_t))
+            price_check=_an_pc.get(_t), group_behind_hold=True)
         _an_gbk = _an_book.get("group_bundle")
         # A 3-month page whose 6-month load failed seeds nothing: ~62 returns can read a pair "clear"
         # that six months reads linked, so the helper retries the 6-month load and a failure reads
@@ -52804,7 +52795,7 @@ It reads two things together: how far a name has fallen **from its highest point
 
 **The Trade Plan states the app's call, never a score rule (since 2026-12-20).** On a **Hold you own**, the add box is 🏠 Grow Today's own add call for that name (Add today, Add paused or No add today, or a grey "Add call not available" box when it couldn't be checked; the size is on its Grow Today card), and *"No add today — the stop is breached"* when your held stop is breached. On a **Sell you own**, when Act Today doesn't sell it the plan says *"No sell today — Act Today doesn't sell X; the held stop \\$Y is the exit."*; when today's sell check couldn't run it says *"No sell decision"*; on a breached stop the ⛔ caption is the call. On a name you **don't own** whose verdict isn't Buy or Strong Buy it says *"Not a buy — the verdict is …"*, with no entry zone or stop sizing, and a Sell reads *"X is not in your portfolio."* (or *"No sell decision"* when your holdings couldn't be read or that holding couldn't be priced). An entry zone shows only on a Buy the entry checks would size. The 🪞 Investor Mirror lines are on 🎯 My Edge only.
 
-**🔍 Research a Stock (🏠 Home) gives the same decision (since 2026-12-20).** It runs the same buy check as 📈 Analysis and shows one banner: **Buy today** (only when 📈 Analysis's own budget plan gives it at least one share; the share count is on ▶ Analyze), **Not an entry today** (with the check that held it back), **Not a buy**, **Not a buy today** (today's room left is less than one share, the budget is used up, you marked it Not buying today, the leverage hold applies, or one share is above a position cap), for a name you own **Add today / Add paused / No add today / Not an add today** (the S&P 500 trend hold), or **No decision** when a check couldn't run. The lines under it are facts only: the verdict and score, one price line (RSI and moves; a weekend or holiday says "on Fri" rather than "today"), key context and your position. **📄 Full report ↗ (since 2026-12-27).** The box's 📄 Full report ↗ button, between ▶ Analyze and ✕ Clear, opens a popup with the same decision first and the evidence behind it: a price chart (completed sessions to the last close; 1W to 1Y, 3M first; switches for the S&P 500, the 50 / 200-day averages, the stop and turning points, and your trades), the checks behind the decision, what would change the call, what the score is made of, price levels, the exit plan, your position and your history with the name, the move against its sector fund and the S&P 500, the fit against your book, headlines, company figures and analyst figures. The popup decides nothing of its own: each check row is the decision's own (a check that didn't run reads "not run", never ✓), and it ends with one Next step: ▶ Analyze on a Buy today, ➕ Add to your 📋 Watchlist for a name you don't hold or watch that the app wouldn't buy today, otherwise a sentence. With 🙈 Hide values on, the popup masks your money and leaves your trades off the chart; ⬇ Download report saves the whole report with your figures as an HTML file that opens offline.
+**🔍 Research a Stock (🏠 Home) gives the same decision (since 2026-12-20).** It runs the same buy check as 📈 Analysis and shows one banner: **Buy today** (only when 📈 Analysis's own budget plan gives it at least one share; the share count is on ▶ Analyze), **Not an entry today** (with the check that held it back; under **Also:** every other check that holds it too, including, since 2026-12-28, the correlated-group cap), **Not a buy**, **Not a buy today** (today's room left is less than one share, the budget is used up, you marked it Not buying today, the leverage hold applies, or one share is above a position cap), for a name you own **Add today / Add paused / No add today / Not an add today** (the S&P 500 trend hold), or **No decision** when a check couldn't run. The lines under it are facts only: the verdict and score, one price line (RSI and moves; a weekend or holiday says "on Fri" rather than "today"), key context and your position. **📄 Full report ↗ (since 2026-12-27).** The box's 📄 Full report ↗ button, between ▶ Analyze and ✕ Clear, opens a popup with the same decision first and the evidence behind it: a price chart (completed sessions to the last close; 1W to 1Y, 3M first; switches for the S&P 500, the 50 / 200-day averages, the stop and turning points, and your trades), the checks behind the decision, what would change the call, what the score is made of, price levels, the exit plan, your position and your history with the name, the move against its sector fund and the S&P 500, the fit against your book, headlines, company figures and analyst figures. The popup decides nothing of its own: each check row is the decision's own (a check that didn't run reads "not run", never ✓), and it ends with one Next step: ▶ Analyze on a Buy today, ➕ Add to your 📋 Watchlist for a name you don't hold or watch that the app wouldn't buy today, otherwise a sentence. With 🙈 Hide values on, the popup masks your money and leaves your trades off the chart; ⬇ Download report saves the whole report with your figures as an HTML file that opens offline.
 """.replace("{RISK_OFF_RETRIM_SPY_DROP_PCT}", f"{RISK_OFF_RETRIM_SPY_DROP_PCT:g}").replace("{RISK_OFF_RETRIM_MAX_SESSIONS}", str(int(RISK_OFF_RETRIM_MAX_SESSIONS))).replace("{MATERIAL_ADD_RESET_THRESHOLD}", f"{MATERIAL_ADD_RESET_THRESHOLD:g}")
             )
 

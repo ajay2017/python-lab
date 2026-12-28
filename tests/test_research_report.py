@@ -3,8 +3,8 @@
 `research_report.build_core` relays the Research box's decision (`rl`, app.py `_relay_buy_view`'s
 dict) and decides nothing. Pinned here: the decision banner equals the view field by field for every
 `by`; an unknown `by` fails closed; the check-row registry is total over `DEFAULT_CHECKS` and never shows
-a pass without evidence the check ran; the group row's states and its not_reached form (never a pass,
-never a hold); the change / risk / book / next-step sections; the AST rule (it never calls a decision
+a pass without evidence the check ran; the group row's states and its unread form behind a hold the group step
+didn't run for (never a pass); the change / risk / book / next-step sections; the AST rule (it never calls a decision
 function); the golden-rule phrase list; never raises. No network, no DB, no app.py.
 """
 from __future__ import annotations
@@ -582,44 +582,41 @@ def test_group_row_present_none_is_unread():
     assert row["state"] == "unread" and row["reading"] == "the group check didn't complete"
 
 
-def test_group_row_absent_with_an_earlier_hold_is_not_reached_never_a_pass_or_a_hold():
+def test_group_row_absent_with_an_earlier_hold_is_unread_never_a_pass_or_a_hold():
+    # GroupCapUnnamedBehindHold: `note_group` stamps `group_decision` behind a hold on every page that
+    # wires the read, so an absent key means the step did not run for this decision
     rl = _hold_rl(tone=TB.BEAR)
     assert "group_decision" not in rl["decision"]
-    for w in (rr.NOT_COMPUTED, _gd_clear(), _gd_hold(), None, "x", 3):
-        out = _build(rl, group_would_be=w)
-        row = _rows(out)["group"]
-        assert row["state"] == "not_reached", w
-        assert row["reading"].startswith("An earlier check holds the name."), w
-        assert row["clears_when"] is None
-        assert [r["key"] for r in out["checks"]["rows"] if r["state"] == "hold"] == ["tone"], w
-    assert _rows(_build(rl, group_would_be=rr.NOT_COMPUTED))["group"]["reading"] == \
-        "An earlier check holds the name."
-    assert "the group check didn't complete" in _rows(_build(rl, group_would_be=None))["group"]["reading"]
+    out = _build(rl)
+    row = _rows(out)["group"]
+    assert row["state"] == "unread"
+    assert row["reading"] == "the group check didn't run behind today's hold"
+    assert row["clears_when"] is None
+    assert [r["key"] for r in out["checks"]["rows"] if r["state"] == "hold"] == ["tone"]
 
 
-def test_group_row_not_reached_names_what_lifts_the_hold():
-    g = _gd_hold()
-    trend = _rows(_build(_hold_rl(trend=TB.HOLD_S), group_would_be=g))["group"]["reading"]
-    assert gcs.also_held_line(g, lifts="the trend") in trend
-    today = _rows(_build(_hold_rl(tone=TB.BEAR), group_would_be=g))["group"]["reading"]
-    assert gcs.also_held_line(g, lifts="today's hold") in today
+def test_the_group_would_be_argument_is_retired():
+    import inspect
+    assert "group_would_be" not in inspect.signature(rr.build_core).parameters
+    assert not hasattr(rr, "NOT_COMPUTED")
 
 
 def test_group_row_for_a_held_name_is_not_run(monkeypatch):
     rl = next(rl for by, rl in _by_cases(monkeypatch) if by == "add_call")
-    row = _rows(_build(rl, group_would_be=_gd_clear()))["group"]
+    row = _rows(_build(rl))["group"]
     assert row["state"] == "not_run"
     assert row["reading"] == f"not run: {T} is held; its add is Grow Today's call"
 
 
 def test_the_checks_group_text_and_the_book_group_text_are_equal(monkeypatch):
-    cases = [(_with_group(g), rr.NOT_COMPUTED) for g in (_gd_clear(), _gd_hold(), None)]
-    cases.append((_buy_rl(), rr.NOT_COMPUTED))
+    cases = [_with_group(g) for g in (_gd_clear(), _gd_hold(), None)]
+    cases.append(_buy_rl())
     hold_rl = _hold_rl(tone=TB.BEAR)
-    cases += [(hold_rl, w) for w in (rr.NOT_COMPUTED, _gd_clear(), _gd_hold(), None)]
-    cases += [(rl, rr.NOT_COMPUTED) for _by, rl in _by_cases(monkeypatch)]
-    for rl, w in cases:
-        out = _build(rl, group_would_be=w)
+    cases += [hold_rl] + [_with_decision(hold_rl, group_decision=g)
+                          for g in (_gd_clear(), _gd_hold(), None)]
+    cases += [rl for _by, rl in _by_cases(monkeypatch)]
+    for rl in cases:
+        out = _build(rl)
         assert _book_row(out, "group")["text"] == _rows(out)["group"]["reading"]
 
 
@@ -1197,8 +1194,8 @@ def _every_output(monkeypatch):
         outs.append(_build(_held_rl(), home_row=dict(HOME_ROW), in_earnings_window=w))
     for when in (SAT, MON_PRE, MON_CLOSE, datetime.datetime(2026, 12, 28, 10, 0, tzinfo=ET)):
         for rl in (_hold_rl(tone=TB.BEAR), _hold_rl(trend=TB.HOLD_S), _buy_rl()):
-            for w in (rr.NOT_COMPUTED, None, _gd_clear(), _gd_hold()):
-                outs.append(rr.build_core(rl, **_kw(now_et=when, group_would_be=w)))
+            for w in (None, _gd_clear(), _gd_hold()):
+                outs.append(rr.build_core(_with_decision(rl, group_decision=w), **_kw(now_et=when)))
     for g in (_gd_clear(), _gd_hold(), _gd_unread(), None):
         outs.append(_build(_with_group(g), price_check=_pc(price_dispute_hold.AGREE)))
     for label in ("Hold", "Sell", "Strong Sell"):
@@ -1253,7 +1250,7 @@ def test_garbage_for_every_argument_still_returns_every_section_key():
     base = _kw()
     rl = _buy_rl()
     for name in ("ticker", "bundle", "now_et", "today", "price_check", "watchlist_members",
-                 "etf_fund_list", "candidate_tickers", "group_would_be", "home_row",
+                 "etf_fund_list", "candidate_tickers", "home_row",
                  "home_built_at", "in_earnings_window"):
         for bad in _GARBAGE:
             out = rr.build_core(rl, **{**base, name: bad})

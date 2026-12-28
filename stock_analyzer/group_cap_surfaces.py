@@ -257,8 +257,9 @@ _ALSO_HELD_UNREAD = _ALSO_HELD + _DIDNT_COMPLETE + "."
 
 
 def also_held_line(d, *, lifts: str = "the trend") -> "str | None":
-    """The one "Also held when {lifts} lifts: ..." sentence for a group decision `d` (A8 C1-a, owner
-    N5: Home's trend-held cards and the research report state the same line). None for a CLEAR
+    """The one "Also held when {lifts} lifts: ..." sentence for a group decision `d` (A8 C1-a): 🏠 Home's
+    trend-held cards. (The research report stopped calling it on 2026-12-28: owner U1 = A reversed N5,
+    so the report relays the decision's own `group_decision`.) None for a CLEAR
     decision; else the decision's `clause` after the lead; a non-dict, an empty clause or any
     failure reads "the group check didn't complete" (never silent). Never raises."""
     try:

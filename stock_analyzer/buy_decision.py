@@ -165,7 +165,7 @@ def held_add_for(ticker, book, *, today, now_et, epoch) -> dict:
 
 
 def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
-           price_check=None) -> dict:
+           price_check=None, group_behind_hold: bool = False) -> dict:
     """The decision dict for one ticker (``analysis_entry_decision``'s keys plus the
     later steps' ``held_add`` / ``holdings_unknown`` / ``holdings_note``), plus ``basis``,
     ``label``, ``held``, ``unpriced`` and ``sctx`` so a second page reads the same facts
@@ -179,7 +179,11 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
     two price sources disagree is held (``price_dispute``), one whose price couldn't be checked
     carries a "Not checked" note; None = not wired (no hold, no note). A name Grow Today price-held
     today, or this ``price_check`` reads DISPUTED on a not-held Buy / Strong Buy, is out of Grow's lane
-    (XcheckGrowTodaySize C3a).
+    (XcheckGrowTodaySize C3a). ``group_behind_hold`` (GroupCapUnnamedBehindHold) is True only for
+    📈 Analysis and 🏠 Research a Stock: behind an earlier hold the correlated-group cap's call is
+    added to the hold list (``analysis_fit_hold.note_group``). The 🔍 Scanner / 🔔 Catalyst rows
+    never show the banner body and pay no per-row correlation cost (owner N5,
+    research-report-pack.md), so they leave it False.
     Any exception -> a
     fail-CLOSED dict with ``decide_crashed`` True (no size; the caller says "no decision")."""
     basis = label = held = unpriced = None
@@ -268,7 +272,22 @@ def decide(*, ticker, bundle, sctx, news_items, book, run, today, now_et, epoch,
         _lane_plain = entry_rr_hold.in_lane(tk, _lane_budget, book.get("allocs"), today)
         if _lane_plain is True and _lane is False:
             out = _dispute_clears(out, price_check, _needs_check)
+        # GroupCapUnnamedBehindHold: behind an earlier hold the correlated-group cap's call joins the
+        # banner's "Also:" list (`analysis_fit_hold.note_group`; never a size, never the binding
+        # hold). Only the two pages that show the banner body ask for it (`group_behind_hold`); a
+        # Grow Today lane name already ran the cap on its own list, and an extra non-lane hold would
+        # defeat `_dispute_clears`' guard above, so its "Clears when" text would lie.
+        if (group_behind_hold is True and not held and not unpriced
+                and holdings_state != "unknown" and _lane_plain is not True):
+            out = analysis_fit_hold.note_group(
+                out, ticker=ticker, candidate=book.get("group_bundle") or bundle,
+                group_read=book.get("group_read"))
         out = dict(out)
+        # The report's group row says "🏠 Grow Today decides" for a lane name the step skipped (the
+        # key is set only then, so every other decision keeps its exact keys).
+        if (group_behind_hold is True and not held and not unpriced
+                and holdings_state != "unknown" and _lane_plain is True):
+            out["group_in_lane"] = True
         # VerifyWithBrokerLines: the lane read above, carried so 📈 Analysis's withheld-verdict
         # line says whether Grow Today's buy call stands (True / False / None = unread).
         out.update(basis=basis, label=label, held=held, unpriced=unpriced, sctx=sctx,

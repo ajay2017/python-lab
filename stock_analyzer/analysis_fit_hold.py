@@ -263,8 +263,8 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
     "group_unread" (no decision); `reason` is the decision's text without its lead, so the
     banner reads "Not an entry today — held: {reason}" and "Clears when: {clears_when}.".
     The returned copy (CLEAR or held) also carries `group_decision` (A8 C1-a): the
-    `group_cap_surfaces.decide_for` dict, or None when the step raised; the key is absent when the
-    step didn't run (the no-op return above).
+    `group_cap_surfaces.decide_for` dict, or None when the step raised. The key is also set by
+    `note_group` behind an earlier hold (always a dict there, never None); absent = neither step ran.
     Any exception withholds with `fit_check_failed`. Never raises."""
     if not isinstance(decision, dict) or group_read is None or decision.get("offer_size") is not True:
         return decision
@@ -302,4 +302,61 @@ def apply_group(decision, *, ticker, candidate, group_read) -> dict:
     out["holds"] = [hold_]
     out["reason_if_no_size"] = hold_["reason"]
     out["group_decision"] = d_out
+    return out
+
+
+def also_hold(d) -> "dict | None":
+    """The "Also:" entry for a correlated-group decision `d` behind an earlier hold (GroupCapUnnamed
+    BehindHold C1): None for a CLEAR decision; else a hold-shaped dict ({"check", "reason",
+    "clears_when", "gate_value"}) worded by the SAME text path `apply_group` uses for its hold
+    (`_no_stop(clause(d))`, `_plain(d["clears_when"])`), so the two can never differ. A firm HELD
+    decision carries `gate_value` = the group's weight; an unmeasured / unread one carries None.
+    A non-dict, or a decision with no clause, reads as the unread decision (`group_unread`, never
+    `fit_check_failed`: `research_report._r_fit` keys on that). Never a size, never binding. Never
+    raises."""
+    try:
+        if isinstance(d, dict) and d.get("decision") == group_cap.CLEAR:
+            return None
+        c = group_cap_surfaces.clause(d) if isinstance(d, dict) else None
+        if isinstance(d, dict) and isinstance(c, str) and c and d.get("check") and d.get("clears_when"):
+            return {"check": d["check"], "reason": _no_stop(c), "clears_when": _plain(d["clears_when"]),
+                    "gate_value": d.get("lo") if d.get("decision") == group_cap.HELD else None}
+    except Exception:
+        pass
+    u = group_cap._unread_decision(None, group_cap._DIDNT_COMPLETE)
+    return {"check": u["check"], "reason": _no_stop(group_cap_surfaces.clause(u)),
+            "clears_when": _plain(u["clears_when"]), "gate_value": None}
+
+
+def note_group(decision, *, ticker, candidate, group_read) -> dict:
+    """The correlated-group cap's call joins the "Also:" list of a not-held Buy an EARLIER check
+    already holds (GroupCapUnnamedBehindHold C1; owner 2026-12-28 U1 = A). A NEW dict; the input is
+    never mutated. A no-op (the decision as given) unless a read is wired (`group_read` not None),
+    the name isn't sized (``offer_size`` not True: `apply_group` owns that case) and an entry check
+    stands with a binding hold (``entry_checked`` True, ``hold`` a dict), and `group_decision` isn't
+    already set. Then the `group_cap_surfaces.decide_for` dict is stored as `group_decision` (a
+    failed step stores the unread decision, NEVER None: None would make `research_report._r_fit`
+    read a real `fit_check_failed` hold as a pass) and, unless CLEAR, `also_hold(d)` is appended
+    to `holds`. `offer_size`, `hold`, `reason_if_no_size`, `group_room` and the binding hold's
+    `clears_when` are never touched. Never raises."""
+    if (not isinstance(decision, dict) or group_read is None or "group_decision" in decision
+            or decision.get("offer_size") is True or not isinstance(decision.get("hold"), dict)
+            or decision.get("entry_checked") is not True):
+        return decision
+    try:
+        d = group_cap_surfaces.decide_for(group_read, ticker, candidate)
+        if not isinstance(d, dict):
+            raise ValueError("no group decision")
+    except Exception:
+        d = group_cap._unread_decision(group_cap._norm(ticker), group_cap._DIDNT_COMPLETE)
+    out = dict(decision)
+    for _k in ("holds", "unchecked", "passed"):
+        v = out.get(_k)
+        if isinstance(v, list):
+            out[_k] = list(v)
+    h = also_hold(d)
+    if h is not None:
+        prior = out.get("holds")
+        out["holds"] = (list(prior) if isinstance(prior, (list, tuple)) else []) + [h]
+    out["group_decision"] = d
     return out
