@@ -24,13 +24,16 @@ instant or an ET calendar date.
 
 from __future__ import annotations
 
+import math
+import numbers
+
 import numpy as np
 import pandas as pd
 
 from stock_analyzer.daily_pnl import today_trade_cash_delta, today_trade_share_delta
 from stock_analyzer.market_time import ET
 from stock_analyzer.trade_time import (
-    KIND_FILL, KIND_PLACEHOLDER, KIND_RECORDED, et_trade_date,
+    KIND_FILL, KIND_PLACEHOLDER, KIND_RECORDED, et_trade_date, normalize_traded_at,
 )
 
 
@@ -121,6 +124,123 @@ def after_sync(traded_at, kind, sync_at) -> "bool | None":
                     the same date -> None.
     """
     return _after_sync_ts(_instant(traded_at), kind, _instant(sync_at))
+
+
+UNTIMED_BUY_NOTE = (
+    "This buy has no fill time, so until the next broker sync the app counts it as made after "
+    "Robinhood's {sync} sync: new-buy sizes and the leverage limit take its {usd} as not yet paid "
+    "from that sync's cash. If Robinhood shows it filled at or before {sync_time}, press Cancel and "
+    "type that fill time: the app then counts the {usd} as already paid.")
+
+
+def _positive_finite(x) -> "float | None":
+    """`x` as a float when it is a real number (not a bool) that is finite and
+    above zero, else None."""
+    if isinstance(x, bool) or not isinstance(x, numbers.Real):
+        return None
+    v = float(x)
+    return v if math.isfinite(v) and v > 0 else None
+
+
+def untimed_buy_note(action, shares, price, traded_at, kind, sync_at,
+                     fmt_usd=None) -> "str | None":
+    """The confirm-card line for a BUY with no fill time, or None. (S6 /
+    UntimedFillDoubleCounted, owner wording 2026-12-28.)
+
+    WHY. A blank-time hand buy on today's date is stored as "recorded" (the
+    moment Record was pressed, an upper bound on the fill); a past-date blank
+    entry or an import is a "placeholder" (the date only). When such a row is
+    logged on the sync's own ET date after the sync, `after_sync` is None: the
+    app can't tell whether Robinhood's cash already reflects it. The cash
+    consumers subtract an UNKNOWN row from the synced cash anyway (fail closed,
+    rank rule (2) don't lose money: tightening-only. Counting a buy the sync
+    already holds only makes the book look more spent, so buy sizes shrink and
+    the leverage gate holds, never the reverse). If the sync did already
+    contain the buy, that figure is off by its dollars until the next broker
+    save, which clears it (that save is later than the row, so `after_sync`
+    reads False). This line tells the owner so, and that a fill Robinhood
+    shows at or before the sync, typed in, counts the buy as paid now.
+    The caller passes the cash record's `cash_as_of` (the budget's cut); the
+    leverage gate's broker cut is the frame's `captured_at`, paired within
+    `BROKER_FRAME_PAIR_MAX_MINUTES`, so only a Record press inside that gap
+    can read differently for the leverage clause.
+
+    Returns `UNTIMED_BUY_NOTE` with `{usd}` (the buy's dollars, `shares * price`,
+    the sentence carries it twice) filled by `fmt_usd(dollars)` when callable,
+    else a plain dollar figure, ONLY when ALL hold: `action` is BUY (case /
+    space insensitive); `kind` is "recorded" or "placeholder" (a typed "fill"
+    time, a missing kind or an unrecognised kind is never this case);
+    `traded_at` and `sync_at` are readable; `after_sync(traded_at, kind, sync_at)` is None; and
+    `shares` and `price` are finite numbers above zero (not a bool). Every
+    other case is None: a SELL, a typed time, `after_sync` True or False (the
+    row is certainly after / before the sync), an unreadable `traded_at` or
+    `sync_at` (the check can't run, which is NOT the untimed case, so the card
+    shows nothing), junk inputs, any exception.
+
+    Pure, no clock. The caller shows this only on a hand entry (the import form
+    has no time field) and must escape `$` for Streamlit markdown
+    (`MARKDOWN_DOLLAR_PAIR`: the sentence carries the amount twice); this
+    helper does not escape.
+    """
+    try:
+        if str(action).strip().upper() != "BUY":
+            return None
+        if _kind_or_fill(kind) not in (KIND_RECORDED, KIND_PLACEHOLDER):
+            return None
+        sh, px = _positive_finite(shares), _positive_finite(price)
+        if sh is None or px is None:
+            return None
+        # `after_sync` is also None for an unreadable instant; that is "the check
+        # can't run", not the untimed case, so both must parse first.
+        if _instant(sync_at) is None or _instant(traded_at) is None:
+            return None
+        if after_sync(traded_at, kind, sync_at) is not None:
+            return None
+        # The sync in ET, "Mon Dec 28, 11:16 AM ET", by the same formatter the cash
+        # banners use; the bare time for the "at or before" clause (the note only
+        # fires on the sync's own ET date, so the time alone is unambiguous).
+        from stock_analyzer.cash_as_of import floor_text
+        sync_label = floor_text(sync_at)
+        if ", " not in sync_label:
+            return None
+        sync_clock = sync_label.split(", ", 1)[1]
+        usd = sh * px
+        text = fmt_usd(usd) if callable(fmt_usd) else f"${usd:,.2f}"
+        return UNTIMED_BUY_NOTE.format(usd=text, sync=sync_label, sync_time=sync_clock)
+    except Exception:
+        return None
+
+
+def untimed_buy_note_for_entry(action, shares, price, traded_at, fill_time_typed,
+                               sync_at, *, notes=None, broker_txn_id=None,
+                               fmt_usd=None) -> "str | None":
+    """`untimed_buy_note` for a hand entry about to be saved, with the time kind
+    worked out the way the trade loader will read the saved row.
+
+    The caller passes what it will store (`traded_at` from
+    `trade_entry_checks.resolve_traded_at`, `fill_time_typed`) and never maps a
+    kind by hand: a blank past-date entry is stored at the 16:00 ET anchor and
+    reads "placeholder", not "recorded", and a hand mapping that got that wrong
+    would hide the line while the cash check still counts the buy as UNKNOWN.
+    The row is built with the record's own `notes` and `broker_txn_id` (a C2b
+    match sets the id on a hand entry), so it carries the same import provenance
+    the saved row will, run through `trade_time.normalize_traded_at`, and its
+    `traded_at_time_kind` and `traded_at` go to `untimed_buy_note`. Pure, no clock; None on any failure
+    (no kind column, unreadable inputs, any exception).
+    """
+    try:
+        row = pd.DataFrame([{
+            "traded_at": traded_at, "fill_time_typed": fill_time_typed,
+            "notes": notes, "broker_txn_id": broker_txn_id,
+        }])
+        norm = normalize_traded_at(row)
+        if norm is None or "traded_at_time_kind" not in norm.columns:
+            return None
+        kind = norm["traded_at_time_kind"].iloc[0]
+        return untimed_buy_note(action, shares, price, norm["traded_at"].iloc[0],
+                                kind, sync_at, fmt_usd=fmt_usd)
+    except Exception:
+        return None
 
 
 def _bucket_summary(rows: "list[dict]") -> dict:
