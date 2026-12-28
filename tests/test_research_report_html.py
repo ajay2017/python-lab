@@ -253,6 +253,48 @@ def test_c3_head_and_tail_carry_render_bodys_sections_in_its_order(monkeypatch):
         assert _inner(mh) + _inner(mt) == _inner_whole_without_chart(masked_whole), name
 
 
+def _assert_balanced(out, where):
+    """Every table / tr / div opens and closes the same number of times, and every `<tr` sits inside a table."""
+    for tag in ("table", "tr", "div", "td", "th"):
+        opens = len(re.findall(rf"<{tag}[\s>]", out))
+        closes = len(re.findall(rf"</{tag}>", out))
+        assert opens == closes, (where, tag, opens, closes)
+    depth = 0
+    for m in re.finditer(r"<(/?)(table|tr)[\s>]", out):
+        if m.group(2) == "table":
+            depth += -1 if m.group(1) else 1
+            assert depth >= 0, where
+        else:
+            assert depth > 0, (where, "a <tr outside any <table")
+
+
+def test_every_render_has_balanced_tables_rows_and_divs_and_every_row_sits_in_a_table(monkeypatch):
+    sc = _scenarios(monkeypatch)
+    for name, (core, ev) in sc.items():
+        chart = "<div>CHART</div>"
+        _assert_balanced(_body(core, ev, chart_html=chart), (name, "body"))
+        _assert_balanced(_body(core, ev, mask=True, chart_html=chart), (name, "masked body"))
+        head, tail = rh.render_body_parts(core, ev, mask=False)
+        _assert_balanced(head, (name, "head"))
+        _assert_balanced(tail, (name, "tail"))
+        _assert_balanced(rh.render_document(core, ev, chart_html=chart, title="T"), (name, "document"))
+    assert "<table" in _body(*sc["held_add"])
+
+
+def test_the_score_section_pillar_rows_sit_inside_a_table(monkeypatch):
+    core, ev = _scenarios(monkeypatch)["held_add"]
+    sec = ev["score_parts"] if "score_parts" in ev else core["score_parts"]
+    assert sec["state"] == "ok" and sec.get("pillars")
+    out = _body(core, ev)
+    start = out.index("<h3>", out.index(html.escape(sec["title"], quote=True)) - 4) if sec.get("title") else \
+        out.index("<h3>What the score is made of</h3>")
+    chunk = out[start:]
+    chunk = chunk[:chunk.index("</table>") + len("</table>")]
+    assert chunk.count("<table>") == 1 and chunk.index("<table>") < chunk.index("<th>Pillar</th>")
+    first = sec["pillars"][0]
+    assert html.escape(first["label"], quote=True) in chunk
+
+
 def _inner_whole_without_chart(whole):
     return _inner(whole).replace('<div class="chart"><div>CHART</div></div>', "")
 

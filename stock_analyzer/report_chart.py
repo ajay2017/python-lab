@@ -38,6 +38,13 @@ MA_SESSIONS = (50, 200)
 _PAD = 0.05
 _MUTED = "#6b7280"
 _NO_CHART = "an error while drawing it"
+# The button colours (plain display plumbing). plotly.js paints a hovered or active button a fixed
+# near-white (#F4FAFF) that no layout property changes (updatemenus have no activecolor), so the menus use
+# DARK text on a light grey: legible both at rest and under the fixed highlight. The greyed "1D (later)"
+# keeps a dark button with muted-but-legible text.
+_MENU_BG, _MENU_BORDER = "#d1d5db", "#374151"
+_MENU_FONT = {"color": "#111827", "size": 12}
+_DISABLED_BG, _DISABLED_FG = "#111827", "#9ca3af"
 
 
 def fetch_start(as_of: date) -> date:
@@ -101,12 +108,18 @@ def _padded(vals) -> list:
     return [lo - pad, hi + pad]
 
 
-def _toggle(label: str, idxs: list, on: bool) -> dict:
+def _toggle(label: str, idxs: list, on: bool, layout: "dict | None" = None) -> dict:
     """A show / hide button that restyles ONLY its own traces. `args` runs on the first click, `args2`
-    on the second, so a group that starts visible starts with the hide."""
+    on the second, so a group that starts visible starts with the hide. `layout` (a pair of layout
+    updates, shown / hidden) makes it an ``update`` that also flips the layout with the traces."""
     show, hide = {"visible": True}, {"visible": False}
     first, second = (hide, show) if on else (show, hide)
-    return {"label": label, "method": "restyle", "args": [first, list(idxs)], "args2": [second, list(idxs)]}
+    if layout is None:
+        return {"label": label, "method": "restyle", "args": [first, list(idxs)], "args2": [second, list(idxs)]}
+    lay_show, lay_hide = layout["show"], layout["hide"]
+    lfirst, lsecond = (lay_hide, lay_show) if on else (lay_show, lay_hide)
+    return {"label": label, "method": "update", "args": [first, lfirst, list(idxs)],
+            "args2": [second, lsecond, list(idxs)]}
 
 
 def _shares_word(x: float) -> str:
@@ -198,11 +211,13 @@ def _build(ticker, frame, index_frame, as_of, core, evidence, home_row, trades_d
     # prices the y range must always include when drawn
     must_include: list = []
 
-    def level_line(y: float, label: str, color: str, dash: str) -> None:
-        add(go.Scatter(x=[x_first, x_last], y=[y, y], mode="lines+text", name=label,
-                       text=["", label], textposition="top left",
-                       textfont={"color": color, "size": 11}, line={"color": color, "width": 1.2, "dash": dash},
-                       hovertemplate=label + "<extra></extra>"), "levels")
+    def level_line(y: float, label: str, color: str, dash: str, on_chart: bool = False) -> None:
+        # the label is the trace name and the hover; only the stop (at most one) also prints on the chart
+        text = {"mode": "lines+text", "text": ["", label], "textposition": "top left",
+                "textfont": {"color": color, "size": 11}} if on_chart else {"mode": "lines"}
+        add(go.Scatter(x=[x_first, x_last], y=[y, y], name=label, showlegend=False,
+                       line={"color": color, "width": 1.2, "dash": dash},
+                       hovertemplate=label + "<extra></extra>", **text), "levels")
 
     # the stop: only where the report states one
     pos = _d(evidence.get("position"))
@@ -219,7 +234,7 @@ def _build(ticker, frame, index_frame, as_of, core, evidence, home_row, trades_d
             stop_val = s
             stop_label = f"The stop the app would use {_money(s)}"
     if stop_val is not None:
-        level_line(stop_val, stop_label, "#ef4444", "dash")
+        level_line(stop_val, stop_label, "#ef4444", "dash", on_chart=True)
         must_include.append(stop_val)
 
     # price levels and the entry zone: only from the report's own levels section
@@ -307,14 +322,18 @@ def _build(ticker, frame, index_frame, as_of, core, evidence, home_row, trades_d
 
     menus = [
         {"type": "buttons", "direction": "right", "x": 0.0, "xanchor": "left", "y": 1.2, "yanchor": "bottom",
-         "showactive": False, "font": {"color": _MUTED},
+         "showactive": False, "bgcolor": _DISABLED_BG, "bordercolor": _MENU_BORDER,
+         "font": {"color": _DISABLED_FG, "size": 12},
          "buttons": [{"label": "1D (later)", "method": "skip", "args": []}]},
         {"type": "buttons", "direction": "right", "x": 0.1, "xanchor": "left", "y": 1.2, "yanchor": "bottom",
-         "showactive": True, "active": default_i, "buttons": range_buttons},
+         "showactive": True, "active": default_i, "bgcolor": _MENU_BG, "bordercolor": _MENU_BORDER,
+         "font": dict(_MENU_FONT), "buttons": range_buttons},
     ]
     toggles = []
     if groups["spx"]:
-        toggles.append(_toggle("vs S&P 500", groups["spx"], False))
+        # the right-hand axis shows only while the S&P line does
+        toggles.append(_toggle("vs S&P 500", groups["spx"], False,
+                               {"show": {"yaxis2.visible": True}, "hide": {"yaxis2.visible": False}}))
     if groups["ma"]:
         toggles.append(_toggle("50 / 200-day", groups["ma"], True))
     if groups["levels"]:
@@ -323,18 +342,22 @@ def _build(ticker, frame, index_frame, as_of, core, evidence, home_row, trades_d
         toggles.append(_toggle("Your trades", groups["trades"], True))
     if toggles:
         menus.append({"type": "buttons", "direction": "right", "x": 0.0, "xanchor": "left", "y": 1.05,
-                      "yanchor": "bottom", "showactive": False, "buttons": toggles})
+                      "yanchor": "bottom", "showactive": False, "bgcolor": _MENU_BG,
+                      "bordercolor": _MENU_BORDER, "font": dict(_MENU_FONT), "buttons": toggles})
 
     fig = go.Figure(data=traces)
     fig.update_layout(
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        height=420, margin={"l": 55, "r": 55 if spx is not None else 20, "t": 100, "b": 30},
-        showlegend=False, hovermode="x unified", updatemenus=menus, shapes=shapes, annotations=annotations,
+        height=420, margin={"l": 55, "r": 55 if spx is not None else 20, "t": 100, "b": 60},
+        # the legend is a key only (the 50-day line from the 200-day one): no click hides a line
+        showlegend=True, legend={"orientation": "h", "x": 0, "y": -0.12, "xanchor": "left", "yanchor": "top",
+                                 "itemclick": False, "itemdoubleclick": False, "font": {"size": 11}},
+        hovermode="x unified", updatemenus=menus, shapes=shapes, annotations=annotations,
         xaxis={"range": dflt["xaxis.range"]},
         yaxis={"range": dflt["yaxis.range"], "tickprefix": "$"},
     )
     if spx is not None and "yaxis2.range" in dflt:
-        fig.update_layout(yaxis2={"overlaying": "y", "side": "right", "showgrid": False,
+        fig.update_layout(yaxis2={"overlaying": "y", "side": "right", "showgrid": False, "visible": False,
                                   "range": dflt["yaxis2.range"]})
     return {"state": "ok", "why": None, "fig": fig, "notes": notes}
 

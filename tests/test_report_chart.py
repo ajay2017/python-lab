@@ -116,7 +116,7 @@ def test_1_six_buttons_in_order_the_first_one_skips_and_is_greyed_the_rest_relay
     assert btns[0]["method"] == "skip"
     assert all(b["method"] == "relayout" for b in btns[1:])
     first = _menus(fig)[0]
-    assert len(first["buttons"]) == 1 and first["font"]["color"] == rc._MUTED
+    assert len(first["buttons"]) == 1 and first["font"]["color"] == "#9ca3af"
     assert rc.RANGES == (("1W", 5), ("1M", 21), ("3M", 63), ("6M", 126), ("1Y", 252))
 
 
@@ -446,7 +446,12 @@ def test_8_each_toggle_restyles_only_its_own_traces_and_starts_in_the_right_stat
     for label, (names, on) in want.items():
         b = btns[label]
         idxs = _trace_indices(fig, names)
-        assert b["method"] == "restyle" and b["args"][1] == idxs and b["args2"][1] == idxs
+        if label == "vs S&P 500":      # an update: the traces and the right-hand axis move together
+            assert b["method"] == "update"
+            assert b["args"] == [{"visible": True}, {"yaxis2.visible": True}, idxs]
+            assert b["args2"] == [{"visible": False}, {"yaxis2.visible": False}, idxs]
+        else:
+            assert b["method"] == "restyle" and b["args"][1] == idxs and b["args2"][1] == idxs
         assert not seen & set(idxs)
         seen |= set(idxs)
         first, second = b["args"][0]["visible"], b["args2"][0]["visible"]
@@ -479,6 +484,7 @@ def test_8_the_sp500_has_its_own_right_axis_and_range_per_window_and_starts_hidd
     sp = _trace(fig, "S&P 500")
     assert sp.yaxis == "y2" and sp.visible is False
     assert fig.layout.yaxis2.side == "right" and fig.layout.yaxis2.overlaying == "y"
+    assert fig.layout.yaxis2.visible is False            # no tick labels while the S&P line is hidden
     index = _frame(AS_OF, base=4000.0, step=2.0)["Close"]
     for b, (_lab, n) in zip(_range_buttons(fig)[1:], rc.RANGES):
         lo, hi = b["args"][0]["yaxis2.range"]
@@ -494,7 +500,7 @@ def test_8_no_toggle_for_an_overlay_that_isnt_drawn():
 def test_9_the_layout_matches_the_report_look():
     fig = _fig()
     lay = fig.layout
-    assert lay.height == 420 and lay.showlegend is False and lay.hovermode == "x unified"
+    assert lay.height == 420 and lay.showlegend is True and lay.hovermode == "x unified"
     assert lay.title.text is None
     assert lay.paper_bgcolor == "rgba(0,0,0,0)" and lay.plot_bgcolor == "rgba(0,0,0,0)"
     assert lay.template.layout.paper_bgcolor == "rgb(17,17,17)"          # plotly_dark
@@ -525,6 +531,70 @@ def test_9_fetch_start_reaches_730_days_back():
     assert rc.FETCH_CALENDAR_DAYS == 730
     assert rc.fetch_start(AS_OF) == AS_OF - timedelta(days=730)
     assert rc.MA_SESSIONS == (50, 200)
+
+
+# ═══════════════ 9b. owner screenshot fixes (display) ═══════════════
+def _full_fig():
+    return _fig(core=_stop_core(120.0), evidence={"position": {"state": "not_applicable"}, "levels": LEVELS_OK},
+                sr={"supports": [110.0, 105.0], "resistances": [160.0]},
+                trades_df=_trades(("BUY", 10, 111.0, "2026-12-14")))
+
+
+def test_9b_every_menu_has_explicit_colours_and_dark_text_so_the_fixed_active_highlight_is_legible():
+    menus = _menus(_full_fig())
+    assert len(menus) == 3
+    disabled, rng, toggles = menus
+    assert (disabled["bgcolor"], disabled["bordercolor"]) == ("#111827", "#374151")
+    assert disabled["font"]["color"] == "#9ca3af"
+    for m in (rng, toggles):
+        assert (m["bgcolor"], m["bordercolor"]) == ("#d1d5db", "#374151")
+        assert m["font"] == {"color": "#111827", "size": 12}
+    # plotly.js paints the active / hovered button a fixed #F4FAFF (no updatemenu activecolor exists), so the
+    # text must be dark: a light font there is the white-on-white defect
+    assert int(rng["font"]["color"][1:3], 16) < 0x40
+    assert rng["showactive"] is True and toggles["showactive"] is False
+
+
+def test_9b_the_sp500_toggle_is_an_update_with_only_its_own_indices_and_the_axis_starts_invisible():
+    fig = _full_fig()
+    btn = next(b for b in _toggle_buttons(fig) if b["label"] == "vs S&P 500")
+    idx = [i for i, t in enumerate(fig.data) if t.name == "S&P 500"]
+    assert btn["method"] == "update" and len(idx) == 1
+    assert btn["args"] == [{"visible": True}, {"yaxis2.visible": True}, idx]
+    assert btn["args2"] == [{"visible": False}, {"yaxis2.visible": False}, idx]
+    assert fig.layout.yaxis2.visible is False
+    for b in _toggle_buttons(fig):
+        if b["label"] != "vs S&P 500":
+            assert b["method"] == "restyle"
+    # the range buttons still set the right-hand range
+    assert all("yaxis2.range" in b["args"][0] for b in _range_buttons(fig)[1:])
+
+
+def test_9b_turning_points_draw_no_on_chart_text_but_keep_name_and_hover_and_the_stop_keeps_its_text():
+    fig = _full_fig()
+    for name in ("Low turning point $110.00", "Low turning point $105.00", "High turning point $160.00"):
+        tr = _trace(fig, name)
+        assert tr.mode == "lines" and tr.text is None, name
+        assert name in tr.hovertemplate
+    stop = _trace(fig, "The stop the app would use $120.00")
+    assert stop.mode == "lines+text" and list(stop.text) == ["", "The stop the app would use $120.00"]
+
+
+def test_9b_the_legend_is_a_key_only_and_no_level_line_is_in_it():
+    fig = _full_fig()
+    lg = fig.layout.legend
+    assert fig.layout.showlegend is True
+    assert (lg.orientation, lg.x, lg.y, lg.xanchor, lg.yanchor) == ("h", 0, -0.12, "left", "top")
+    assert lg.itemclick is False and lg.itemdoubleclick is False and lg.font.size == 11
+    assert fig.layout.margin.b == 60
+    for t in fig.data:
+        is_level = t.name.startswith(("Low turning point", "High turning point", "The stop", "Your trailing"))
+        if is_level:
+            assert t.showlegend is False, t.name
+        else:
+            assert t.showlegend is not False, t.name
+    keyed = [t.name for t in fig.data if t.showlegend is not False]
+    assert keyed == [T, "50-day average", "200-day average", "S&P 500", "Your trades"]
 
 
 # ═══════════════ 10. html ═══════════════

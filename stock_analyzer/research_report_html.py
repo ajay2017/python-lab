@@ -393,7 +393,7 @@ def _score_body(sec) -> str:
     ncols = 5 if has_half else 4
     head = ("<tr><th>Pillar</th><th>Score</th><th>Lifts it</th><th>Weighs on it</th>"
             + ("<th>At exactly half</th>" if has_half else "") + "</tr>")
-    out, half_notes = [head], []
+    out, half_notes = ["<table>" + head], []
     for p in pillars:
         score = _num(p.get("score"))
         if score is not None:
