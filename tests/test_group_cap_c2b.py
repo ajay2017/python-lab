@@ -176,19 +176,25 @@ def test_watchlist_clear_stays_enter_now_unchanged():
     assert got == base
 
 
-def test_watchlist_no_group_read_for_a_name_the_trend_already_held():
+def test_watchlist_group_named_not_binding_behind_a_trend_hold():
     """Plan test 12 on the Watchlist: the group step never runs when an earlier gate held."""
     r, _ = _firm_read()
     ctx = _ctx(trend_state=HOLD_S)
     plain = _wl(df=_linked_df(), ctx=ctx)
     assert plain["action"] == "ENTRY_HELD" and plain["suppression_kind"] == "entry_trend"
-    for gr in (r, _UNREAD, _nodecision_read()):
-        assert _wl(group_read=gr, df=_linked_df(), ctx=ctx) == plain
+    # GroupCapUnnamedBehindHold C3 (2026-12-28): the trend still binds and the card is the same in
+    # every field but `group_also_held`, which now names the group (None without a read).
+    assert plain["group_also_held"] is None
+    for gr, named in ((r, True), (_UNREAD, True), (_nodecision_read(), False)):   # the last: a CLEAR name
+        card = _wl(group_read=gr, df=_linked_df(), ctx=ctx)
+        assert bool(card["group_also_held"]) is named
+        assert {k: v for k, v in card.items() if k != "group_also_held"} == \
+               {k: v for k, v in plain.items() if k != "group_also_held"}
     rows = _rows([_wl(group_read=r, df=_linked_df(), ctx=ctx)])
     assert [x["gate_id"] for x in rows] == ["G-37"]
 
 
-def test_watchlist_no_group_read_for_a_name_a_portfolio_fit_gate_already_held():
+def test_watchlist_group_named_not_binding_behind_a_portfolio_fit_hold():
     r, _ = _firm_read()
     pctx = {"fit_state": {"state": "ready", "unpriced_sectors": set()}, "portfolio_beta": 1.0,
             "sector_weight_pct": 99.0, "sector_of_ticker": "Technology"}
@@ -201,8 +207,15 @@ def test_watchlist_no_group_read_for_a_name_a_portfolio_fit_gate_already_held():
                                               entry_ctx=_ctx(trend_state=CLEAR_S), **kw)
     plain = _fit()
     assert plain["action"] == "NEAR_ENTRY" and plain["suppression_kind"] == "sector"
-    for gr in (r, _UNREAD):
-        assert _fit(gr) == plain
+    # GroupCapUnnamedBehindHold C3 (2026-12-28): the fit hold still binds and its card is the
+    # same in every field but one: `conditions_missing` gains a trailing line naming the group
+    # (display only; the unread read names itself as "No group decision").
+    for gr, lead in ((r, "Correlated-group cap: "), (_UNREAD, "No group decision: ")):
+        card = _fit(gr)
+        assert card["conditions_missing"][:-1] == plain["conditions_missing"]
+        assert card["conditions_missing"][-1].startswith(lead)
+        assert {k: v for k, v in card.items() if k != "conditions_missing"} == \
+               {k: v for k, v in plain.items() if k != "conditions_missing"}
 
 
 def test_watchlist_group_step_after_an_unwired_entry_check():

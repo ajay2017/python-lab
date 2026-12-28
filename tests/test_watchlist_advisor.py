@@ -1317,7 +1317,7 @@ def test_fit_unknown_card_is_a_near_entry_hold_with_no_ledger_row():
     assert rec["suppression_kind"] == "fit_unknown"
     assert "Portfolio Fit Couldn't Be Checked" in rec["title"]
     assert "breach" not in rec["summary"].lower()
-    assert "Do not open the position at full size" not in rec["detail"]
+    assert "Not buying today:" not in rec["detail"]
     assert "**" not in rec["detail"] and "**" not in rec["summary"]
     rows = build_watchlist_suppression_rows(
         [rec], rec_date="2026-11-25", source="cron")

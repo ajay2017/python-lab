@@ -402,7 +402,7 @@ def test_just_under_the_ceiling_is_fit_unpriced_with_no_ledger_row():
     assert rec["action"] == "NEAR_ENTRY" and rec["suppression_kind"] == "fit_unpriced"
     assert "Sector Weight Incomplete" in rec["title"]
     assert "breach" not in rec["summary"].lower()
-    assert "Do not open the position at full size" not in rec["detail"]
+    assert "Not buying today:" not in rec["detail"]
     assert "**" not in rec["detail"] and "**" not in rec["summary"]
     assert rec["conditions_missing"] == [
         "Sector weight incomplete — a holding in this sector couldn't be priced"]

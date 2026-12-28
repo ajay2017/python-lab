@@ -287,7 +287,9 @@ def test_entry_held_card_carries_enter_now_fields_and_no_sizing():
             assert held[k] == ready[k]
     assert not (_SIZING_KEYS & set(held))
     assert held["readiness_pct"] < ready["readiness_pct"]
-    assert set(held) - set(ready) == {"hold_kind", "holds", "hold_reason", "clears_when"}
+    assert set(held) - set(ready) == {"hold_kind", "holds", "hold_reason", "clears_when",
+                                      "group_also_held"}
+    assert held["group_also_held"] is None
     assert "entry_unchecked" in held and "entry_unchecked" in ready
 
 

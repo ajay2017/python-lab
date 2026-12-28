@@ -156,8 +156,8 @@ def test_readout_label_regime_caption_and_schedule_anchor():
 # ── Brief memo version ───────────────────────────────────────────────────────
 
 def test_synth_schema_is_bumped_for_the_advisor_sector_rec_change():
-    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: [^;]*; was 81: ([^;]*); was 80: A6 C2, ", _SRC)
-    assert m and int(m.group(1)) == 82   # 81 -> 82 by XcheckGrowTodaySize C3b: this entry is now "was 81:"
+    m = re.search(r"_SYNTH_SCHEMA_VER = (\d+)  # bumped: [^;]*; was 82: [^;]*; was 81: ([^;]*); was 80: A6 C2, ", _SRC)
+    assert m and int(m.group(1)) == 83   # 81 -> 82 by XcheckGrowTodaySize C3b, 82 -> 83 by WatchlistFitBlockHedge + GroupCapUnnamedBehindHold C3: this entry is now "was 81:"
     assert "RiskAdvisorElevatedVsRoom" in m.group(2)
 
 

@@ -740,8 +740,13 @@ def _build_watchlist_recommendation(
             )
 
         if gate and gate["severity"] == "hard":
-            # Hard breach — downgrade to NEAR_ENTRY with explicit portfolio-fit messaging
-            return _card(
+            # Hard breach — downgrade to NEAR_ENTRY. WatchlistFitBlockHedge (2026-12-28): the card
+            # states the hold and when it lifts; the half/quarter-size and trim / reduce-beta
+            # alternatives were a second voice beside the decision and are gone.
+            _r = str(gate["reason"]).strip()
+            if not _r.endswith((".", "!", "?")):
+                _r += "."
+            _fit_card = _card(
                 ticker, "NEAR_ENTRY", score, rec_label, price, entry_lo, entry_hi,
                 stop, rr, earn_days,
                 title=f"{ticker} — Setup Ready, But Portfolio Fit Blocks Entry",
@@ -749,15 +754,7 @@ def _build_watchlist_recommendation(
                     f"Score {_score_txt(score)}/100 — the stock-level setup is a go. "
                     "However, opening this position now would breach a portfolio risk limit."
                 ),
-                detail=(
-                    f"{gate['reason']} "
-                    "**Do not open the position at full size.** "
-                    "Either wait for the portfolio risk state to normalise "
-                    "(trim the over-concentrated sector, or reduce beta exposure first), "
-                    "or open with a deliberately small half/quarter position so the "
-                    "limit isn't pushed further out of band. "
-                    "The watchlist alert is right; the timing relative to your book is wrong."
-                ),
+                detail=f"Not buying today: {_r} It is reconsidered when the breach clears.",
                 conditions_met=[
                     f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
                     f"Signal: {rec_label}",
@@ -771,8 +768,7 @@ def _build_watchlist_recommendation(
                     "A stock can be a perfect entry in isolation and a poor decision relative to "
                     "what you already own. Institutional risk frameworks apply both gates: "
                     "thesis confirmation first, portfolio fit second. "
-                    "When the fit gate fails, the discipline is to wait — or to size down enough "
-                    "that the position doesn't push the portfolio further out of risk tolerance. "
+                    "When the fit gate fails, the discipline is to wait. "
                     "Skipping this check is how concentration and beta drift quietly accumulate."
                 ),
                 portfolio_caution=gate["reason"],
@@ -783,6 +779,13 @@ def _build_watchlist_recommendation(
                 gate_value=gate.get("gate_value"),
                 gate_threshold=gate.get("gate_threshold"),
             )
+            # GroupCapUnnamedBehindHold C3 (display only): when the correlated-group cap would
+            # ALSO hold this name, the card names it. Nothing else on the card changes.
+            if group_read is not None:
+                _g_line = _group_also_line(group_read, ticker, data)
+                if _g_line:
+                    _fit_card["conditions_missing"].append(_g_line)
+            return _fit_card
 
         soft_caution = gate["reason"] if (gate and gate["severity"] == "soft") else None
 
@@ -868,6 +871,15 @@ def _build_watchlist_recommendation(
                     portfolio_caution=soft_caution, deterioration_warning=_det_warning_held,
                 )
             if _held_card is not None:
+                # GroupCapUnnamedBehindHold C3 (display only): when the correlated-group cap would
+                # ALSO hold this name, the card names it in `group_also_held` (a str). It is never
+                # added to `holds` / `conditions_missing`, so no check that decides from those
+                # (the banner's held-only-by lists, the cron's trend-held record) changes, and the
+                # binding hold, `hold_kind`, `suppression_kind` and the gate columns are untouched.
+                if group_read is not None and isinstance(_held_card, dict):
+                    _g_line = _group_also_line(group_read, ticker, data)
+                    if _g_line:
+                        _held_card["group_also_held"] = _g_line
                 return _held_card
 
         # ClusterWeightUncapped C2b: the correlated-group cap is the LAST step, so a name an
@@ -1382,6 +1394,56 @@ _GROUP_CARD_COPY = {
 }
 
 
+def _group_decision(group_read, ticker, data) -> dict:
+    """The group cap's decision for `ticker` (fail CLOSED: a raise or a non-dict is the unread
+    decision). Shared by `_group_held_card` and `_group_also`."""
+    try:
+        d = _group_cap_surfaces.decide_for(group_read, ticker, data)
+    except Exception:
+        d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
+    if not isinstance(d, dict):
+        d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
+    return d
+
+
+def _group_also(d) -> "dict | None":
+    """None for a CLEAR group decision; else a hold-shaped dict naming the group hold, for a
+    card an earlier gate already holds (GroupCapUnnamedBehindHold C3: display only, the group
+    never becomes the binding hold). Same kind / clause resolution as `_group_held_card`: an
+    unknown check is the unread hold; the clause is `group_cap_surfaces.clause(d)` or the reason."""
+    if not isinstance(d, dict):
+        d = _group_cap._unread_decision("", "the group check didn't complete")
+    if d.get("decision") == _group_cap.CLEAR:
+        return None
+    kind = d.get("check")
+    if kind not in _GROUP_CARD_COPY:
+        kind = _group_cap.CHECK_GROUP_UNREAD
+    reason = str(d.get("reason") or "").strip()
+    clause = _group_cap_surfaces.clause(d) or reason
+    return {
+        "check": kind, "gate_id": None,
+        "reason": f"{_GROUP_CARD_COPY[kind]['missing']}: {clause}",
+        "clears_when": d.get("clears_when") or "",
+        "gate_value": None, "gate_threshold": None,
+    }
+
+
+def _group_also_line(group_read, ticker, data) -> "str | None":
+    """The display-only group line behind an earlier hold (GroupCapUnnamedBehindHold C3), or None
+    for CLEAR. Never raises: display-only code must never cost the binding card (or its ledger
+    row); any failure reads as the unread decision's line, and if even that fails, no line."""
+    try:
+        g = _group_also(_group_decision(group_read, ticker, data))
+        return g["reason"] if g else None
+    except Exception:
+        try:
+            g = _group_also(_group_cap._unread_decision(
+                str(ticker).strip().upper(), "the group check didn't complete"))
+            return g["reason"] if g else None
+        except Exception:
+            return None
+
+
 def _group_held_card(ticker, data, group_read, score, rec_label, price, entry_lo, entry_hi,
                      stop, rr, earn_days, in_zone):
     """The NEAR_ENTRY card when the correlated-group cap holds a would-be ENTER_NOW, else None
@@ -1389,16 +1451,11 @@ def _group_held_card(ticker, data, group_read, score, rec_label, price, entry_lo
     close frame). Fail CLOSED: a decision that raises reads as the unread decision, a hold. The
     card states the call and what clears it; only a firm hold (G-39) carries a gate value and
     threshold, the two no-decision kinds write no ledger row."""
-    try:
-        d = _group_cap_surfaces.decide_for(group_read, ticker, data)
-    except Exception:
-        d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
+    d = _group_decision(group_read, ticker, data)
     # Fail CLOSED (C3): only an explicit CLEAR returns None; a non-dict or malformed decision is
     # the unread hold, never a pass.
-    if isinstance(d, dict) and d.get("decision") == _group_cap.CLEAR:
+    if d.get("decision") == _group_cap.CLEAR:
         return None
-    if not isinstance(d, dict):
-        d = _group_cap._unread_decision(str(ticker).strip().upper(), "the group check didn't complete")
     kind = d.get("check")
     if kind not in _GROUP_CARD_COPY:   # an unknown check is the unread hold (and counted as one)
         kind = _group_cap.CHECK_GROUP_UNREAD
@@ -1521,4 +1578,5 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
     card["clears_when"] = binding["clears_when"]
     card["entry_unchecked"] = [dict(u) for u in unchecked]   # one key name (item 5)
     card["entry_passed"] = [dict(p) for p in passed]
+    card["group_also_held"] = None   # set by the caller when the group cap also holds the name (C3)
     return card
