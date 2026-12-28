@@ -13,7 +13,7 @@ PRE-REGISTERED 2026-12-19, BEFORE ANY DATA WAS SEEN (owner D5, docs/plans/yf-bat
   Decision-feeding sites (the only ones that get a verdict; DECISION_SITES):
     sector_returns, market_indices, macro_regime, cross_asset, factor_etfs, live_prices,
     scanner_sectors, scanner_movers, market_trend.
-  The other seven watched sites are reported but get no verdict.
+  The other eight watched sites are reported but get no verdict.
 
   Definitions (one yf.download call = one "call"; a row is one ET hour of one site;
   the row fields are written by stock_analyzer/yf_watch.py, which holds the full list):

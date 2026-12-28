@@ -1,6 +1,8 @@
 # ResearchReportPack: a full report for one ticker (📄 Full report popup)
 
-**Status:** REFRESHED 2026-12-27.
+**Status:** BUILT 2026-12-27 (F-394). R1 `05524cc8`, C1b `5c713669`, C1-a `b1319dfe`, C1-b1 `efc1dab5`, C1-b2a `19ed9fbc`, C1-b2b `11119062`, C2-1 `4aee4c7f`, C2-2 `1da8756e`, C2-3 `84f69d8d`, C3 `81c4cb2d`, display fix `6cfc81e1`, C4 docs. Each commit Opus reviewer SHIP, 0 blocking. Owner live checks 1–2 seen 12-27; checks 3–8 owed (`docs/live-checks.md`). Not built from this plan: re-pointing 📈 Analysis's 📋 Analysis Summary export at the builder (register AnalysisSummaryNotFromReport).
+
+**Earlier status:** REFRESHED 2026-12-27.
 - An Opus planner re-check against HEAD `c753d8a9`: PROCEED WITH CHANGES.
 - **R1 DONE** (`05524cc8`, `verdict_distance.py`, Opus SHIP 0 blocking).
 - The owner's final N1–N6 came after a separate adversarial Opus pass (N2 kept; N1, N3, N4, N5, N6 changed).

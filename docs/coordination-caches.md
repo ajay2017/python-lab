@@ -31,6 +31,10 @@ When adding a new advisor or recommendation feature, **always** check whether it
 
 No new key. The Scanner states the app's call per row through the buy-call relay (`_relay_buy_views`: `_buy_book_inputs` once per page, `_buy_check_run_ctx(buy_decision.needs_run_ctx(...))` once, `buy_call_relay.compose` per row), so it reads the keys 🏠 Research a Stock reads. `coord_freshness.SURFACE_KEYS["sc"]` = `_grow_composites`, `_port_risk_cache`, `_reduce_calls`, `_new_position_budget_cache`, `_home_synth_cache`, `_group_cap_cache`; "sc" is in `stale_withhold.DECISION_SURFACES`, so a book changed since 🏠 Home's build draws the 🔄 Refresh from Home banner (`_render_portfolio_stale_banner(key_suffix="sc")`). A 🏠 Home bundle (`_last_held_data` / `_grow_composites`) older than `RELAY_BUNDLE_MAX_AGE_SEC` gives no call (`buy_call_relay.age_row`).
 
+## Surface "rp": the 📄 Full report popup (2026-12-27, A8 C2-3, F-394)
+
+No new key. The popup relays the 🔍 Research a Stock box's own decision (`_relay_buy_view`'s dict) and reads 🏠 Home's row through `research_report.home_inputs`, so it reads the keys "sc" reads: `coord_freshness.SURFACE_KEYS["rp"]` is the same six keys (`_grow_composites`, `_port_risk_cache`, `_reduce_calls`, `_new_position_budget_cache`, `_home_synth_cache`, `_group_cap_cache`). "rp" is in `stale_withhold.DECISION_SURFACES`, so a book changed since 🏠 Home's build draws `_render_portfolio_stale_banner(key_suffix="rp")` first in the popup. `_reduce_calls` is read only when `_coord_cache_state("_reduce_calls") == "ready"`.
+
 ## Surface "cw": 🔔 Catalyst Watch (2026-12-26, batch 1b C3d, F-391)
 
 No new key. 📡 Radar and 🧭 Entry Candidates state the app's call per name through one page-level buy-call relay (`_relay_buy_views(..., surface="catalyst")`) and `buy_call_relay.calendar_row`. `coord_freshness.SURFACE_KEYS["cw"]` = `_grow_composites`, `_port_risk_cache`, `_new_position_budget_cache`, `_home_synth_cache`, `_group_cap_cache` (not `_reduce_calls`: both tabs list names you don't hold). A 🏠 Home bundle older than `RELAY_BUNDLE_MAX_AGE_SEC` gives no call; a name inside the earnings hold then reads "Not an entry today".
