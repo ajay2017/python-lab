@@ -157,7 +157,9 @@ def test_preview_empty_inputs_is_an_empty_string():
 
 # ── still_ready_line ─────────────────────────────────────────────────────────
 
-_TAIL = " — no size here; open 📋 Watchlist for today's size."
+# C5c (Q-D): one call by unique-name count, verbatim from the owner (2026-12-24)
+_TAIL = ". Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
+_TAIL_ONE = ". A buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
 
 
 def test_still_ready_line_names_only_with_the_pointer():
@@ -182,7 +184,7 @@ def test_still_ready_line_empty_and_none_are_both_none():
 
 def test_still_ready_line_accepts_bare_ticker_strings_and_skips_blanks():
     assert me.still_ready_line(["etn", "", None]) == (
-        "Still Ready since yesterday: ETN" + _TAIL)
+        "Still Ready since yesterday: ETN" + _TAIL_ONE)
     assert me.still_ready_line([{"ticker": ""}]) is None
 
 
@@ -193,7 +195,7 @@ _TITLE = "📋 Watchlist names couldn't be checked this run"
 
 def test_unchecked_box_crashed_and_db_unavailable_share_the_failed_wording():
     body = ("The Watchlist check failed this run, so this email may be missing a Ready "
-            "to Enter name. 🏠 Grow Today states today's call on each Watchlist name when you open it.")
+            "to Enter name. 🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it.")
     assert me.unchecked_box("crashed") == (_TITLE, body)
     assert me.unchecked_box("db_unavailable") == (_TITLE, body)
 
@@ -202,7 +204,7 @@ def test_unchecked_box_transitions_unchecked_wording():
     assert me.unchecked_box("transitions_unchecked") == (_TITLE, (
         "A check the Watchlist needs (yesterday's Ready list, today's sell calls or "
         "today's trades) couldn't be read, so no Watchlist name is listed this run. "
-        "🏠 Grow Today states today's call on each Watchlist name when you open it."))
+        "🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it."))
 
 
 @pytest.mark.parametrize("state", ["ok", None, "", "weird"])
@@ -477,7 +479,7 @@ _SHOWN_TITLE = "📋 Watchlist names couldn't be shown this run"
 def test_unchecked_box_render_crashed_names_the_dropped_names_and_has_its_own_title():
     assert me.unchecked_box("render_crashed", ["hubb", "ROK"]) == (_SHOWN_TITLE, (
         "The 📋 Watchlist part of this email failed to build, so its names (HUBB, ROK) "
-        "aren't shown here. 🏠 Grow Today states today's call on each Watchlist name when you open it."))
+        "aren't shown here. 🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it."))
 
 
 def test_unchecked_box_render_crashed_adds_the_budget_clause_only_when_it_counts_sizes():
@@ -485,7 +487,7 @@ def test_unchecked_box_render_crashed_adds_the_budget_clause_only_when_it_counts
         _SHOWN_TITLE, (
             "The 📋 Watchlist part of this email failed to build, so its names (HUBB, ROK) "
             "aren't shown here, although today's budget counts their sizes. "
-            "🏠 Grow Today states today's call on each Watchlist name when you open it."))
+            "🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it."))
 
 
 def test_unchecked_box_render_crashed_without_names_has_no_empty_parentheses():

@@ -643,9 +643,7 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
             why = _reason_of(card, action)
         elif action == "ENTER_NOW":
             item = ready.get(tk) if isinstance(ready, dict) else None
-            rec_etf = isinstance(item, dict) and item.get("asset_type") == ASSET_TYPE_ETF
-            etf = (card.get("sector_exempt") is True or card.get("asset_type") == ASSET_TYPE_ETF
-                   or rec_etf)
+            etf = card_is_etf(card, item.get("asset_type") if isinstance(item, dict) else None)
             out = dict(card)          # group_room / sector / sector_exempt pass through unchanged
             out.update({"ticker": tk, "tier": TIER_LOCKED if alloc else TIER_STILL_READY,
                         "tier_name": "locked" if alloc else "still_ready",
@@ -672,13 +670,29 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
             "line": f"{tk}: no decision today ({why}).{_room_text(sh) if alloc else ''}"})
 
     # `candidate_sort_key` leads with the tier (C3a-2), so this order is the budget's own order.
-    sized.sort(key=lambda c: daily_budget.candidate_sort_key(
-        {"ticker": c["ticker"], "composite": c.get("score"), "momentum": None,
-         "is_etf": c["is_etf"], "tier": c["tier"]}))
+    sized.sort(key=lambda c: lane_sort_key(c["ticker"], c.get("score"), c["is_etf"], c["tier"]))
     if banner is not None and any(c["emailed"] for c in sized):
         banner += _KEEP
     return _result(state, cards=sized, withdrawn=withdrawn, no_decision=no_decision,
                    cooled=cooled, banner=banner)
+
+
+def card_is_etf(card, record_asset_type) -> bool:
+    """True when a lane card ranks as an ETF (last within its tier): the card's own
+    `sector_exempt` is True, or its `asset_type` is ETF, or the run record's asset type for the
+    name (`record_asset_type`) is ETF. The one rule `decide` and the morning email's order share
+    (BWS Part 2 C5b), so the email lists Watchlist names in 🏠 Home's order."""
+    c = card if isinstance(card, dict) else {}
+    return bool(c.get("sector_exempt") is True or c.get("asset_type") == ASSET_TYPE_ETF
+                or record_asset_type == ASSET_TYPE_ETF)
+
+
+def lane_sort_key(ticker, score, is_etf, tier) -> tuple:
+    """The budget's own sort key for a lane card (composite = the card's score, momentum None):
+    tier, ETF last, higher score first, a missing score last, then ticker. The one call `decide`
+    and the morning email's order (`morning_email.watchlist_order`) share (BWS Part 2 C5b)."""
+    return daily_budget.candidate_sort_key(
+        {"ticker": ticker, "composite": score, "momentum": None, "is_etf": is_etf, "tier": tier})
 
 
 def _sized_card(card, size_fn) -> dict:

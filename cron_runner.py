@@ -3512,6 +3512,9 @@ def _run_scan(now_et, force: bool) -> int:
     # release filter and the run record / Enter Now capture above, so measurement is unchanged. The
     # Grow read is the same `payload["grow"]` the engine got at `grow_lane=` above.
     _grow_gate = watchlist_lane.email_gate(payload.get("grow"))
+    # C5aResiduals (1): an unread Grow read is not a hold, so no log line says "held" for it
+    _grow_left_phrase = ("can't be checked against 🏠 Grow Today's holds"
+                         if _grow_gate["state"] == "unread" else "is held by 🏠 Grow Today")
     _sr_all = (_wle_payload.get("still_ready")
                if _wl_state == "ok" and isinstance(_wle_payload, dict) else None)
     _wle_entries, _wle_grow_left = morning_email.leave_out_grow_held(_wle_entries, _grow_gate)
@@ -3519,12 +3522,25 @@ def _run_scan(now_et, force: bool) -> int:
         _sr_email, _sr_grow_left = morning_email.leave_out_grow_held(_sr_all, _grow_gate)
     else:
         _sr_email, _sr_grow_left = _sr_all, []
+    # BWS Part 2 C5b: the email LISTS the Watchlist names in 🏠 Home's lane order
+    # (`watchlist_lane.lane_sort_key`: ETFs last, higher score first, a missing score last, then
+    # ticker), not in watchlist-table order. Entries sort as emailed (locked) cards, Still Ready as
+    # the unsized tier. Done after the Grow filter and before `_emailed_items`, the subject, the
+    # preview and the render. Display order only: the budget re-sorts by its own key
+    # (`daily_budget.allocate`), so this order moves no size; the pick stays first in the list.
+    _wl_asset_types = _wle_payload.get("asset_types") if isinstance(_wle_payload, dict) else None
+    _wle_entries = morning_email.watchlist_order(
+        _wle_entries, _wl_asset_types, watchlist_lane.TIER_LOCKED)
+    if isinstance(_sr_email, list):
+        _sr_email = morning_email.watchlist_order(
+            _sr_email, _wl_asset_types, watchlist_lane.TIER_STILL_READY)
     _grow_left_all = list(dict.fromkeys(_wle_grow_left + _sr_grow_left))
     if _grow_left_all:
         _gw_why = (_grow_gate["state"] + (f": {_grow_gate['why']}" if _grow_gate.get("why") else "")
                    if _grow_gate["state"] != "ok" else "a per-name risk hold")
-        _log(f"morning email: 📋 Watchlist names held by 🏠 Grow Today ({_gw_why}): "
-             + ", ".join(_grow_left_all))
+        _log("morning email: 📋 Watchlist names "
+             + ("can't be checked against 🏠 Grow Today's holds" if _grow_gate["state"] == "unread"
+                else "held by 🏠 Grow Today") + f" ({_gw_why}): " + ", ".join(_grow_left_all))
         if _grow_gate["state"] == "unread" and _wl_state == "ok":
             failures.append("watchlist_grow_holds_unread -- " + ", ".join(_grow_left_all)
                             + " -- 🏠 Grow Today decides them when you open it")
@@ -3783,11 +3799,11 @@ def _run_scan(now_et, force: bool) -> int:
         if _wle_grow_left and _rel_dropped:
             # C5a, mixed: some names released by the owner, the rest held by Grow Today
             _log("morning email: every top pick and newly Ready Watchlist name was marked Not "
-                 "buying today or is held by 🏠 Grow Today (" + ", ".join(_wle_grow_left)
+                 "buying today or " + _grow_left_phrase + " (" + ", ".join(_wle_grow_left)
                  + ") — no email.")
         elif _wle_grow_left:
             # C5a: the Grow gate alone emptied the Watchlist list (and there is no pick)
-            _log("morning email: every newly Ready Watchlist name is held by 🏠 Grow Today ("
+            _log("morning email: every newly Ready Watchlist name " + _grow_left_phrase + " ("
                  + ", ".join(_wle_grow_left) + ") — no email.")
         elif hi or _wle_had_entries:
             # BuyWindowSplit 1b: there were names, but every one was marked "Not buying today".
@@ -3902,7 +3918,7 @@ def _run_scan(now_et, force: bool) -> int:
                 _unpriced_kw["exits_partial"] = True
             # Entry-holds A2-3: a wash-sale note under each emailed name sold at a loss in
             # the last 30 days; forwarded ONLY when there is one. ONE call over the pick,
-            # the other setups and the Watchlist cards.
+            # the other buys and the Watchlist cards.
             _wash = _wash_notes_for_email(
                 ([top_pick.get("ticker")] if top_pick else [])
                 + [p.get("ticker") for p in other_picks]
@@ -3911,7 +3927,7 @@ def _run_scan(now_et, force: bool) -> int:
                 _unpriced_kw["wash_notes"] = _wash
             # SectorSetInApp (U2): one amber line when the owner's sector settings couldn't be
             # read this run; forwarded ONLY then. Scope: uncurated held names + this email's
-            # pick / other setups / Watchlist cards. Never raises (a failure = no line).
+            # pick / other buys / Watchlist cards. Never raises (a failure = no line).
             _os_line = _owner_sectors_email_line(
                 now_et,
                 holdings_df=(_scan_ctx.get("holdings_df") if isinstance(_scan_ctx, dict) else None),

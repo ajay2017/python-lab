@@ -21,8 +21,8 @@ from tests.test_watchlist_lane_decide import _grow, _decide
 
 HELD_LINE = "held by 🏠 Grow Today"
 GROW_UNREAD_BODY = ("🏠 Grow Today's holds couldn't be read this run, so no 📋 Watchlist name is "
-                    "sized or listed in this email. 🏠 Grow Today states today's call on each one "
-                    "when you open it.")
+                    "sized or listed in this email. 🏠 Grow Today states today's call on each Ready "
+                    "Watchlist name, or that it can't decide, when you open it.")
 TITLE = "📋 Watchlist names couldn't be checked this run"
 
 
@@ -184,8 +184,8 @@ def test_the_grow_unread_box_and_the_folded_pointers():
     for state in ("crashed", "db_unavailable", "transitions_unchecked", "render_crashed"):
         box = me.unchecked_box(state, ["HUBB"])
         assert "Open 📋 Watchlist" not in box[1]
-        assert box[1].endswith("🏠 Grow Today states today's call on each Watchlist name when you "
-                               "open it.")
+        assert box[1].endswith("🏠 Grow Today states today's call on each Ready Watchlist "
+                               "name, or that it can't decide, when you open it.")
     assert me.watchlist_state({"entries": [], "still_ready": [], "reason": None}, False) == "ok"
 
 
@@ -276,7 +276,10 @@ def test_iv_an_unread_grow_read_with_no_pick_sends_nothing_and_records_the_failu
     r = Run(monkeypatch, [], [_entry("HUBB")], morning_extra={"grow": {}})
     assert r.sent == [] and r.alloc_saved == [] and r.rc == 1
     assert "watchlist_grow_holds_unread -- HUBB" in cr._LAST_LANE_FAILURE_DETAIL
-    assert any("every newly Ready Watchlist name is held by 🏠 Grow Today" in m for m in r.logs)
+    # C5aResiduals (1): an unread read is not a hold, so the log does not say "held"
+    assert any("every newly Ready Watchlist name can't be checked against 🏠 Grow Today's holds"
+               in m for m in r.logs)
+    assert not any("is held by 🏠 Grow Today" in m for m in r.logs)
 
 
 def test_iv_an_unread_grow_read_with_no_names_is_not_a_failure(monkeypatch):

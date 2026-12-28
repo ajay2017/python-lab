@@ -270,7 +270,7 @@ def test_render_daily_action_email_other_picks_rendered():
     other = [_pick(ticker="BBB", composite_score=60.0)]
     _, body = notify.render_daily_action_email(top_pick, [], other, "2026-01-15 08:00:00")
     assert "BBB" in body
-    assert "OTHER SETUPS" in body
+    assert "OTHER BUYS TODAY" in body and "OTHER SETUPS" not in body
 
 
 # ─── footer basis line (ETF-support Phase 2b, Opus-review follow-up) ────────

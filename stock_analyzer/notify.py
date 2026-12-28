@@ -1084,7 +1084,7 @@ def render_daily_action_email(
       Section 1b (if book_drift shows real drift) — book-vs-broker disclosure
       Section 1c (if macro calendar is overdue) — macro coverage blind-spot
       Section 2 — the top scan pick (top composite go-verdict pick, full detail)
-      Section 3 — other setups as a compact reference list
+      Section 3 — other buys (C5c), a compact list: the Q-D call, then one row each with its entry R:R
 
     BuyWindowSplit 1c (one morning email): this is now THE morning email. The keyword
     arguments from `watchlist_entries` to `list_label` fold the Watchlist's newly Ready
@@ -1092,8 +1092,8 @@ def render_daily_action_email(
     pick-only email exactly as before (apart from the "TOP SCAN PICK" label and the
     composite rounding of C4). Layout, top to bottom: hidden preheader, title, exits box,
     drift, macro coverage, the Watchlist unchecked box, ONE unpriced / degraded box, the
-    budget banner, the top scan pick, the Watchlist lane (tagged cards first), the Still
-    Ready line, other setups, the footer.
+    budget banner, the top scan pick, the Watchlist lane (in the order given: 🏠 Home's lane
+    order, C5b), the Still Ready line, other buys, the footer.
     `watchlist_state` ("ok" / "crashed" / "db_unavailable" / "transitions_unchecked", from
     `morning_email.watchlist_state`; or "render_crashed", passed only by the cron's
     render-crash fallback together with `unchecked_names` (the dropped Watchlist tickers)
@@ -1141,8 +1141,8 @@ def render_daily_action_email(
     checks are partial instead of "from the 8am premarket run" / "re-checked at this
     run's prices". False (the default) renders exactly as before.
     `wash_notes` (entry-holds A2-3): {TICKER: wash-sale note text} from
-    `wash_sale_note`, one amber line under the #1 pick and under any other setup named
-    in it. Awareness only; None / empty renders exactly as before.
+    `wash_sale_note`, one amber line under the #1 pick and under any other buy named
+    in it; None / empty renders exactly as before.
     `owner_sectors_line` (SectorSetInApp, U2) -- `sector_coverage.failed_read_notice`: when
     the owner's own sector settings couldn't be read this run, one amber box above the
     other notices says the names not on the app's map fell back to Yahoo's label. Plain
@@ -1336,15 +1336,12 @@ def render_daily_action_email(
         for _ln in (scan_reach_line, movers_line) if _ln and str(_ln).strip())
 
     # ── Section 2b: the Watchlist's newly Ready cards + the Still Ready line ───
-    # Only in the one-email layout (`watchlist_state` given). A name a later-slot re-send
-    # adds (tagged) goes first; every other card keeps the given (composite) order.
+    # Only in the one-email layout (`watchlist_state` given). The cards render in the order given
+    # (the cron sorts them into 🏠 Home's lane order, `morning_email.watchlist_order`, C5b); a name a
+    # later-slot re-send adds keeps its place and carries the NEW SINCE tag on its card.
     watchlist_html = ""
     if watchlist_state is not None:
         _tags_up = {str(k).strip().upper(): v for k, v in (new_tags or {}).items()}
-        _tagged = [e for e in _wl_entries
-                   if str(e.get("ticker") or "").strip().upper() in _tags_up]
-        _rest = [e for e in _wl_entries
-                 if str(e.get("ticker") or "").strip().upper() not in _tags_up]
         if _wl_entries:
             watchlist_html += (
                 '<div style="font-family:Arial,Helvetica,sans-serif;color:#22c55e;font-size:12px;'
@@ -1355,7 +1352,7 @@ def render_daily_action_email(
                 _watchlist_card_html(
                     e, budget, wash_notes,
                     new_tag=_tags_up.get(str(e.get("ticker") or "").strip().upper()))
-                for e in _tagged + _rest)
+                for e in _wl_entries)
         _sr = morning_email.still_ready_parts(still_ready)
         if _sr is not None:
             watchlist_html += (
@@ -1364,7 +1361,10 @@ def render_daily_action_email(
                 f"{_html.escape(_sr[0])}<span style='color:#e5e7eb;font-weight:600'>"
                 f"{_html.escape(_sr[1])}</span>{_html.escape(_sr[2])}</div>")
 
-    # ── Section 3: other setups (compact) ────────────────────────────────────
+    # ── Section 3: other buys (compact; C5c) ─────────────────────────────────
+    # Grow Today's own Go picks after the #1 pick: each is a buy, unsized here. One Q-D line under
+    # the title says so (`morning_email.unsized_buy_call`); each row carries Grow's entry R:R line
+    # (the same helper the top pick uses) and its wash note.
     other_html = ""
     if other_picks:
         rows2 = []
@@ -1378,14 +1378,17 @@ def render_daily_action_email(
                 + (f"&nbsp;—&nbsp;composite {composite_score_text(c2)}" if c2 is not None else "")
                 + (f"&nbsp;·&nbsp;<span style='color:#9ca3af'>{s2}</span>" if s2 else "")
                 + "</div>"
+                + _rr_line_html(p)
                 + _wash_note_html(wash_notes, p.get("ticker"))
             )
+        _other_call = morning_email.unsized_buy_call(len(other_picks))
         other_html = f"""
         <div style="border-top:1px solid #292524;margin-top:14px;padding-top:10px;
                     font-family:Arial,Helvetica,sans-serif">
           <div style="color:#6b7280;font-size:11px;font-weight:600;letter-spacing:.3px;margin-bottom:6px">
-            OTHER SETUPS (context — not the primary action)
+            {_html.escape(morning_email.OTHER_BUYS_TITLE)}
           </div>
+          <div style="color:#9ca3af;font-size:12px;margin-bottom:6px">{_html.escape(_other_call)}</div>
           {''.join(rows2)}
         </div>"""
 
@@ -1430,10 +1433,13 @@ def render_daily_action_email(
         _footer_lead = (_footer_lead + " " if _footer_lead else "") + (
             "📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
             "(score, entry zone, risk/reward, portfolio fit); you hold none of them. This "
-            "email sizes each one only on the day it first clears. " + _SCORING_HONESTY)
-        _entry_footer_html = "".join(
-            f'<div style="margin-top:6px">{_html.escape(ln)}</div>'
-            for ln in email_footer_lines(entry_run))
+            "email sizes each one only on the day it first clears.")
+        # C5d: the one pointer to the live re-check (Home's lane), shown only with Watchlist cards
+        _entry_footer_html = (
+            f'<div style="margin-top:6px">{_html.escape(morning_email.WATCHLIST_RECHECK_LINE)}</div>'
+            + "".join(
+                f'<div style="margin-top:6px">{_html.escape(ln)}</div>'
+                for ln in email_footer_lines(entry_run)))
 
     if exits_partial and exit_alerts:
         _exit_source = ("Exit and stop checks shown above are partial (some could not run or "
@@ -1463,8 +1469,7 @@ def render_daily_action_email(
         {other_html}
         <div style="font-family:Arial,Helvetica,sans-serif;color:#6b7280;font-size:11px;
                     margin-top:18px;border-top:1px solid #292524;padding-top:10px">
-          {_footer_lead} <b>Check price is still in the entry zone before acting —
-          intraday moves can leave it.</b> Advisory only — you place the trade. {_exit_source} open the app for full context.{_entry_footer_html}
+          {_footer_lead} {_exit_source} open the app for full context.{_entry_footer_html}
         </div>
         {_budget_save_failed_footer(budget)}
       </div>
@@ -1705,10 +1710,6 @@ def _email_section(title: str, content: str, section_colours: dict) -> str:
 
 _WATCHLIST_BOX_SCOPE = ("This box is about the 📋 Watchlist names below, not the top scan "
                         "pick. ")
-# The scoring-honesty disclosure the standalone Watchlist email's footer carried (verbatim).
-_SCORING_HONESTY = ("Composite clears a bar; it does not rank which names outperform — "
-                    "measured on this engine's own past calls. The engine finds candidates; "
-                    "the selection is yours.")
 
 
 def _watchlist_degraded_html(gate_degraded: bool, fit_read: bool, beta_read: bool,

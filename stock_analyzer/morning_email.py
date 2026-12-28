@@ -15,6 +15,7 @@ module holds that email's pure decisions so no test has to import `cron_runner`:
   * `still_ready_line` -- one names-only line for the names that were also Ready yesterday.
   * `unchecked_box`  -- the amber box when the Watchlist part could not be checked.
   * `leave_out_grow_held` -- C5a: the Watchlist names 🏠 Grow Today does not hold (fail closed).
+  * `watchlist_order` -- C5b: the Watchlist names in 🏠 Home's lane order (the budget's sort key).
   * `watchlist_state`-- which of those states the Watchlist compute ended in.
   * `new_since` / `encode_sent` -- the "NEW SINCE 9:45 AM" tag on a later-slot re-send,
                         from the buy names the first send recorded (alert_state row 11).
@@ -41,7 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from stock_analyzer import conditional_exit
+from stock_analyzer import conditional_exit, watchlist_lane
 
 _PREFIX = "DRISHTA · "
 _SUBJECT_NAMES = 4        # names shown in the subject before "+N more" (display length)
@@ -54,7 +55,8 @@ _SENT_VERSION = 1         # version of the JSON `encode_sent` writes to alert_st
 _UNCHECKED_TITLE = "📋 Watchlist names couldn't be checked this run"
 # C5a: Home's day plan is the only sizer of a Watchlist name since C4 (F-393), so every box points
 # there for the call, never to the 📋 Watchlist page.
-_GROW_STATES_CALL = "🏠 Grow Today states today's call on each Watchlist name when you open it."
+_GROW_STATES_CALL = ("🏠 Grow Today states today's call on each Ready Watchlist name, or that it "
+                     "can't decide, when you open it.")
 _UNCHECKED_FAILED = ("The Watchlist check failed this run, so this email may be missing a "
                      "Ready to Enter name. " + _GROW_STATES_CALL)
 _SHOWN_TITLE = "📋 Watchlist names couldn't be shown this run"
@@ -62,8 +64,18 @@ _UNCHECKED_TRANSITIONS = ("A check the Watchlist needs (yesterday's Ready list, 
                           "calls or today's trades) couldn't be read, so no Watchlist name "
                           "is listed this run. " + _GROW_STATES_CALL)
 _UNCHECKED_GROW_UNREAD = ("🏠 Grow Today's holds couldn't be read this run, so no 📋 Watchlist name "
-                          "is sized or listed in this email. 🏠 Grow Today states today's call on "
-                          "each one when you open it.")
+                          "is sized or listed in this email. " + _GROW_STATES_CALL)
+
+# C5c (owner 2026-12-24, Q-D): the one call for a buy this email lists without a size. Home's day
+# plan is the only sizer of a Watchlist name and of an "other" pick (F-393), so the email says so.
+UNSIZED_BUY_ONE = "A buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
+UNSIZED_BUY_EACH = ("Each is a buy; no size in this email: 🏠 Grow Today states its size, or why "
+                    "it has none.")
+OTHER_BUYS_TITLE = "OTHER BUYS TODAY"
+# C5d (owner Q1 = C): the email carries no zone / "check the price" advice for a Watchlist card (its
+# zone is re-centred on today's price at every rebuild); it points to Home's re-check instead.
+WATCHLIST_RECHECK_LINE = ("🏠 Grow Today re-checks each 📋 Watchlist buy in this email when you "
+                          "open it and states today's call on it, or that it can't decide.")
 
 
 def _tk(x) -> str:
@@ -219,10 +231,51 @@ def preview(sell_tickers, buys, *, watchlist_unchecked: bool, new_since_at,
     return text
 
 
+def unsized_buy_call(n) -> "str | None":
+    """The Q-D sentence for `n` listed buys that carry no size here: None for 0, UNSIZED_BUY_ONE
+    for 1, UNSIZED_BUY_EACH for 2 or more (an unreadable count says nothing)."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return UNSIZED_BUY_ONE if n == 1 else UNSIZED_BUY_EACH
+
+
+def watchlist_order(items, asset_types, tier) -> list:
+    """C5b: a NEW list of the emailed Watchlist items (the engine's entry dicts, or Still Ready
+    {"ticker", "score"} dicts / bare tickers) in 🏠 Home's lane order: the budget's own key
+    (`watchlist_lane.lane_sort_key`: tier, ETFs last, higher score first, a missing score last,
+    then ticker), so the email LISTS names in the order Home's Watchlist lane does. Display
+    order only: the cron's budget re-sorts by its own key (`daily_budget.allocate`), so this order
+    moves no size.
+    `asset_types` is the run payload's {ticker: asset type} map (None -> {}); `tier` is
+    `watchlist_lane.TIER_LOCKED` for entries and `TIER_STILL_READY` for the Still Ready line.
+    The input is never mutated and this never raises (on an error: `list(items)`)."""
+    try:
+        seq = list(items or [])
+    except Exception:
+        return []
+    try:
+        types = asset_types if isinstance(asset_types, dict) else {}
+
+        def _key(it):
+            card = it if isinstance(it, dict) else {}
+            tk = _tk(card.get("ticker") if isinstance(it, dict) else it)
+            return watchlist_lane.lane_sort_key(
+                tk, card.get("score"), watchlist_lane.card_is_etf(card, types.get(tk)), tier)
+
+        return sorted(seq, key=_key)
+    except Exception:
+        return list(seq)
+
+
 def still_ready_parts(still_ready) -> "tuple[str, str, str] | None":
     """(lead, names, tail) of the Still Ready line, so a renderer can style the names:
-    ('Still Ready since yesterday: ', 'ETN, MU', " — no size here; open 📋 Watchlist
-    for today's size."). Up to eight names, then ', +N more' inside `names`. None for []
+    ('Still Ready since yesterday: ', 'ETN, MU', ". Each is a buy; no size in this email: 🏠 Grow
+    Today states its size, or why it has none."). Up to eight names, then ', +N more' inside
+    `names`; the tail is the Q-D call for the unique-name count (`unsized_buy_call`). None for []
     and for None (None means "could not be checked": the unchecked box says it, never a
     second line here). Accepts the engine's {"ticker", "score"} dicts or bare tickers."""
     if not still_ready:
@@ -234,14 +287,13 @@ def still_ready_parts(still_ready) -> "tuple[str, str, str] | None":
     text = ", ".join(names[:_STILL_READY_MAX])
     if len(names) > _STILL_READY_MAX:
         text += f", +{len(names) - _STILL_READY_MAX} more"
-    return ("Still Ready since yesterday: ", text,
-            " — no size here; open 📋 Watchlist for today's size.")
+    return ("Still Ready since yesterday: ", text, ". " + unsized_buy_call(len(names)))
 
 
 def still_ready_line(still_ready) -> "str | None":
-    """'Still Ready since yesterday: ETN, MU — no size here; open 📋 Watchlist for
-    today's size.' Up to eight names, then ', +N more' before the ' — '. None for [] and
-    for None (see `still_ready_parts`)."""
+    """'Still Ready since yesterday: ETN, MU. Each is a buy; no size in this email: ...' Up to
+    eight names, then ', +N more' before the '. '. None for [] and for None (see
+    `still_ready_parts`)."""
     parts = still_ready_parts(still_ready)
     return None if parts is None else "".join(parts)
 

@@ -50,10 +50,23 @@ def _daily(**kw):
                                             kw.pop("others", []), T, **kw)
 
 
+_Q_D_ONE = "A buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
+
+
 def _relabel(html):
-    """HEAD's legacy render with the two documented label changes applied."""
+    """HEAD's legacy render with the documented label changes applied: the two 1c labels, plus
+    C5c ("OTHER SETUPS (context — not the primary action)" becomes "OTHER BUYS TODAY" with one Q-D
+    line under it) and C5d (the footer's "Check price is still in the entry zone" / "Advisory
+    only" sentences are gone). The golden file itself is never regenerated."""
     return (html.replace("#1 ENTRY TODAY", "TOP SCAN PICK")
-                .replace("confirm the #1 pick", "confirm the top scan pick"))
+                .replace("confirm the #1 pick", "confirm the top scan pick")
+                .replace("OTHER SETUPS (context — not the primary action)\n          </div>\n",
+                         "OTHER BUYS TODAY\n          </div>\n"
+                         '          <div style="color:#9ca3af;font-size:12px;margin-bottom:6px">'
+                         + _Q_D_ONE + "</div>\n")
+                .replace("<b>Check price is still in the entry zone before acting —\n"
+                         "          intraday moves can leave it.</b> Advisory only — you place "
+                         "the trade. ", ""))
 
 
 # ── byte-identity pins ────────────────────────────────────────────────────────
@@ -129,19 +142,24 @@ def test_watchlist_only_day_renders_cards_under_the_lane_header_with_no_pick_car
             "email sizes each one only on the day it first clears.") in html
 
 
-def test_both_pick_and_cards_put_the_pick_first_then_lane_then_other_setups():
+def test_both_pick_and_cards_put_the_pick_first_then_lane_then_other_buys():
     _, html = _one(watchlist_entries=[ENT], others=[OTHER], still_ready=[])
     assert (html.index("TOP SCAN PICK") < html.index("WATCHLIST · NEWLY READY")
-            < html.index("OTHER SETUPS"))
+            < html.index("OTHER BUYS TODAY"))
     assert "Composite + momentum both confirm the top scan pick" in html
     assert "ENTER NOW checks" in html
 
 
-def test_footer_order_basis_then_watchlist_sentence_then_check_price():
+def test_footer_order_basis_then_watchlist_sentence_then_the_recheck_line():
+    # C5d: the "Check price is still in the entry zone" advice is gone; the one pointer to Home's
+    # re-check comes last, after the exit-source sentence, and appears once
     _, html = _one(watchlist_entries=[ENT], still_ready=[])
     assert (html.index("both confirm the top scan pick")
             < html.index("📋 Watchlist names cleared the same ENTER NOW")
-            < html.index("Check price is still in the entry zone"))
+            < html.index("open the app for full context.")
+            < html.index("re-checks each 📋 Watchlist buy in this email"))
+    assert "Check price is still in the entry zone" not in html
+    assert html.count("re-checks each 📋 Watchlist buy in this email") == 1
 
 
 def test_entry_run_footer_lines_render_one_div_each_inside_the_footer_when_entries_exist():
@@ -162,7 +180,8 @@ def test_still_ready_line_shows_with_a_pick_even_with_no_new_entries():
     _, html = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}, {"ticker": "MU"}])
     assert ("Still Ready since yesterday: "
             "<span style='color:#e5e7eb;font-weight:600'>ETN, MU</span>") in html
-    assert "no size here; open 📋 Watchlist for today&#x27;s size." in html
+    assert ". Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none." in html
+    assert "open 📋 Watchlist for today" not in html
 
 
 def test_still_ready_line_needs_a_non_none_watchlist_state_and_names():
@@ -179,14 +198,15 @@ def test_still_ready_names_are_escaped():
     assert "<i>X" not in html and "&lt;I&gt;X" in html
 
 
-def test_new_tags_tag_the_pick_and_put_tagged_cards_first_keeping_the_rest_in_order():
+def test_new_tags_tag_the_pick_and_the_card_and_keep_the_given_order():
     ents = [dict(ENT2, ticker="AAA1"), dict(ENT2, ticker="BBB1"), dict(ENT2, ticker="CCC1")]
     _, html = _one(watchlist_entries=ents, still_ready=[],
                    new_tags={"CCC1": "NEW SINCE 9:45 AM", "AAA": "NEW SINCE 9:45 AM"})
     assert html.count("NEW SINCE 9:45 AM") == 2          # the pick card and CCC1 only
     pick_head = html[html.index("TOP SCAN PICK"):html.index("AAA")]
     assert "HIGH CONVICTION" in pick_head
-    assert html.index("CCC1") < html.index("AAA1") < html.index("BBB1")
+    # C5b: the renderer keeps the given (Home lane) order; a tag no longer moves a card first
+    assert html.index("AAA1") < html.index("BBB1") < html.index("CCC1")
 
 
 def test_no_new_tags_keeps_the_given_card_order():
@@ -352,11 +372,9 @@ def test_unchecked_box_precedes_the_unpriced_box_which_precedes_the_budget_banne
             < html.index("New positions today"))
 
 
-# ── fix round: scope note, scoring-honesty disclosure ─────────────────────────
+# ── fix round: scope note (the scoring-honesty disclosure left in C5d) ─────────────────────────
 
 _SCOPE = "This box is about the 📋 Watchlist names below, not the top scan pick. "
-_HONESTY = ("Composite clears a bar; it does not rank which names outperform — measured on "
-            "this engine's own past calls. The engine finds candidates; the selection is yours.")
 
 
 def test_the_merged_degraded_box_body_starts_with_the_watchlist_scope_note():
@@ -403,23 +421,14 @@ def test_the_standalone_watchlist_email_degraded_box_has_no_scope_note():
     assert _SCOPE not in html
 
 
-def test_the_scoring_honesty_disclosure_rides_the_watchlist_footer_sentence():
+def test_the_scoring_honesty_disclosure_is_gone_from_the_watchlist_footer_sentence():
+    # C5d (owner Q1): "the selection is yours" and the rest of the old disclosure were deleted
     for kw in ({"watchlist_entries": [ENT], "still_ready": []},
                {"pick": None, "watchlist_entries": [ENT2], "still_ready": []}):
         _, html = _one(**kw)
-        sentence = ("email sizes each one only on the day it first clears. " + _HONESTY)
-        assert sentence.replace("'", "'") in html
-        assert html.index("cleared the same ENTER NOW") < html.index(_HONESTY)
-        assert html.count(_HONESTY) == 1
-
-
-def test_the_scoring_honesty_disclosure_is_absent_when_that_sentence_does_not_render():
-    _, no_entries = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}])
-    assert "does not rank which names outperform" not in no_entries
-    _, legacy = _daily()
-    assert "does not rank which names outperform" not in legacy
-    _, crashed = _one(watchlist_state="crashed", watchlist_entries=[], still_ready=None)
-    assert "does not rank which names outperform" not in crashed
+        assert "does not rank which names outperform" not in html
+        assert "the selection is yours" not in html
+        assert "email sizes each one only on the day it first clears." in html
 
 
 def test_the_render_crashed_state_renders_the_shown_box_with_the_dropped_names_and_budget_clause():

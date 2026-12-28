@@ -28,16 +28,16 @@ HOT_INPUTS = {"gross_book": 35000.0, "net_capital": 10000.0, "basis_state": "lev
               "cash_balance": -25000.0, "cash_as_of": "2026-10-15T20:00:00+00:00"}
 BOX = "📋 Watchlist names couldn't be checked this run"
 FAILED_BODY = ("The Watchlist check failed this run, so this email may be missing a Ready "
-               "to Enter name. 🏠 Grow Today states today's call on each Watchlist name when you open it.")
+               "to Enter name. 🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it.")
 TRANS_BODY = ("A check the Watchlist needs (yesterday's Ready list, today's sell calls or "
               "today's trades) couldn't be read, so no Watchlist name is listed this run. "
-              "🏠 Grow Today states today's call on each Watchlist name when you open it.")
+              "🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it.")
 
 
 SHOWN_BOX = "📋 Watchlist names couldn't be shown this run"
 RENDER_BODY = ("The 📋 Watchlist part of this email failed to build, so its names (HUBB) "
                "aren't shown here, although today's budget counts their sizes. "
-               "🏠 Grow Today states today's call on each Watchlist name when you open it.")
+               "🏠 Grow Today states today's call on each Ready Watchlist name, or that it can't decide, when you open it.")
 
 
 def _esc(t):
@@ -240,7 +240,7 @@ def test_pick_and_watchlist_send_exactly_one_email_with_both(monkeypatch):
     r = Run(monkeypatch, [_pick("AAA"), _pick("BBB", 72.0)], [_entry("HUBB")])
     assert r.labels == ["morning-action"]
     assert "TOP SCAN PICK" in r.html and "WATCHLIST · NEWLY READY TO ENTER (1)" in r.html
-    assert "OTHER SETUPS" in r.html and "BBB" in r.html
+    assert "OTHER BUYS TODAY" in r.html and "OTHER SETUPS" not in r.html and "BBB" in r.html
     assert r.subject == "DRISHTA · Buy AAA, HUBB"
 
 
@@ -271,6 +271,8 @@ def test_still_ready_names_ride_a_sent_email_but_never_change_the_fingerprint(mo
                   still_ready=[{"ticker": "ETN", "score": 70.0}, {"ticker": "MU", "score": 69.0}])
     assert ("Still Ready since yesterday: "
             "<span style='color:#e5e7eb;font-weight:600'>ETN, MU</span>") in with_sr.html
+    assert ("Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has "
+            "none.") in with_sr.html
     assert with_sr.states[cr._BUY_ROW]["last_fingerprint"] == fp0
 
 
