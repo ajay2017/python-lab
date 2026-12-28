@@ -60,6 +60,63 @@ The deterministic gates are the safety net; the **paid agents are for judgment o
 
 ---
 
+## Review & test economy, as in CLAUDE.md on 2026-12-28 (verbatim, before the cut)
+
+*CLAUDE.md was cut to rules and current state on 2026-12-28 (owner). This is the section's full text as it stood, including the hook internals, model-pin mechanics, prices and the `_GATE_FILES` count (209 on 2026-12-20; 258 at HEAD on 2026-12-28), which CLAUDE.md no longer carries. Also cut from CLAUDE.md the same day, verbatim:*
+
+- Header, last sentence: These were split out of this file on 2026-10-22 and 2026-11-30 (the queue, live checks, `_GATE_FILES` count history and the cache key table), verbatim.
+- Project orientation: **Never run locally.** Both deploys assume hosted secrets delivery, not a local `.env` / `secrets.toml` loop.
+- Hard rule 4: The hook proves only that a well-formed citation is present, not that the review ran. It is an honesty mechanism with a permanent git audit trail.
+
+The deterministic gates are the safety net; **the paid agents are for judgment only.** Spend tokens where a wrong call moves money, not on re-checking what a hook already guarantees. Full history and rationale: [docs/review-policy.md](docs/review-policy.md).
+
+**Enforcement lives in native git hooks.** Claude Code's own hooks are permanently dead in this org: Accenture's managed settings set `allowManagedHooksOnly: true`, and the admin declined an exception on 2026-10-08. Don't re-diagnose this. A `git commit` through Claude Code is gated only by git's hooks (`.claude/hooks/git_hook_adapter.py`, which imports its gate logic from `pre_tool_checks.py`).
+- **Install per clone:** `python .claude/hooks/git_hook_adapter.py --install`. Linked worktrees share the clone's hooks. Check with `ls "$(git rev-parse --git-path hooks)/pre-commit"`.
+- **`commit-msg`:** the text gates. A `Review =` citation when a `_GATE_FILES` member is staged, `Design =` / `Build =` on `feat(`, `Build =` on `fix(` / `refactor(` / `perf(`.
+- **`pre-commit`:** the full `pytest` suite plus `check_antipatterns.py`, both run against a temporary snapshot of the staged commit.
+  - pytest runs when the staged set touches `app.py`, `cron_runner.py`, `stock_analyzer/`, `tests/`, `.claude/hooks/`, `pytest.ini`, the requirements files, `railway.cron.toml` or `scripts/`. The antipattern check runs when a scanned path, or its own script or baseline, is staged.
+  - pytest fails CLOSED; the antipattern gate fails open. If the snapshot can't be built, both test the working tree and print a loud warning.
+  - Since 2026-10-30 the hook's pytest uses ¾ of the cores (`DRISHTA_HOOK_PYTEST_WORKERS` overrides) at below-normal priority, so the machine stays usable; a green snapshot run records its tree in `<git-common-dir>/drishta-tested-trees`.
+- **`pre-push`:** skipped (since 2026-10-30) when every pushed commit is covered: its exact tree passed the full suite at pre-commit, or it touches no tested path and no suite-input doc (`docs/requirements.md`, `docs/architecture.md`, `docs/sql/`, `.gitmessage.txt`) on top of a covered or already-pushed parent. Otherwise a full run against the **working tree** rather than the commits being pushed; it warns on a mismatch but doesn't block, so it is not a real backstop. CI (`tests.yml`) re-runs the suite only for pushes matching its path filters and never gates the deploy.
+- **Known gaps:**
+  - cherry-pick, revert, rebase, `am` and merge commits skip `commit-msg` and `pre-commit`.
+  - Nothing looks back for a `fix(` commit that slipped through without `Build =`. If that's ever wanted, add a since-this-commit cutoff; don't widen `_is_feature_commit`.
+  - A message-only `--amend` runs no pytest, and an amend that drops a citation isn't detected.
+  - Hard Rule #3 has no mechanical enforcement.
+- **Every BLOCK is written to `git rev-parse --git-path last-hook-block.log`.** Read it in full, never grep-filtered, before re-diagnosing.
+- On a timeout or a single xdist worker crash: check power and load, run the named test alone, retry once (memory `project_hook_pytest_timeout_load`). Never `--no-verify` without the owner's say.
+
+**Agent lanes and model pins** (`.claude/agents/*.md` frontmatter; exact IDs, because aliases aren't stable here):
+
+| Lane | Pin | Use for |
+|---|---|---|
+| `planner` | `claude-opus-5-5` | Design of money-moving logic: gates, thresholds, scoring, coordination, new decision surfaces |
+| `reviewer` | `claude-opus-5-5` | Post-code review of the review-required set below |
+| `implementer` | `claude-sonnet-5-5` | Scoped, decided edits |
+| `doc-writer` | `claude-haiku-5-5` | Prose and comments after the facts are pinned (never policy values; see doc integrity) |
+| `test-runner` | `claude-haiku-5-5` | Only when the git hooks aren't installed, or as a cheap pre-filter before a large Opus review. Not a per-change stage |
+
+- **Run the lead on `claude-opus-5-5`:** `/model opus` resolves to it, and the change applies live. Don't use `opusplan`.
+- **Agent definitions freeze at session start.** A pin change can only be verified in the next session, by a cold `MODEL:` probe.
+- **A rejected pin falls back to the lead's model, so it costs more, not less.** A frozen definition reports the session-start pin; a rejected pin reports the lead's model.
+- **The built-in `Plan` agent inherits the session model and has no pin.** Use it only for non-policy structural scaffolding, never for gate, threshold or scoring design: the `planner` / `reviewer` pins are what stop a cheap session default from downgrading policy design.
+- If the lead ever reads Opus 5 or Sonnet 4.6 (the org default), re-run `/model opus`. Bump the pins by hand when a newer model ships.
+- **Never pass a per-call `model:` alias to `reviewer` / `planner`;** it overrides the exact pin. Precedence: per-call → frontmatter → `CLAUDE_CODE_SUBAGENT_MODEL` → the lead's model.
+- `availableModels` gates only the `/model` picker, not agent frontmatter.
+- **Fable 5.1 was evaluated and rejected for every lane:** Opus 5.5 leads it at 2.5× less cost. Don't re-propose it without a new benchmark.
+- **Prices per million tokens, input / output:** Opus 5.5 $4/$20; Sonnet 5.5 $2/$10; Haiku 5.5 $0.10/$0.50. Limit (owner 2026-11-07): the $190/month enterprise plan's usage meter, which resets about every 5 hours; only usage above 100% of it costs extra. `scripts/session_cost.py`'s API-equivalent $ is a yardstick, not a budget (memory `project_weekly_token_budget`).
+
+**When the `reviewer` is required:** `constants.py`, any gate, a scoring/recommendation formula, cross-feature coordination, DB-write / data-integrity, or a new user-facing decision surface.
+- **Mechanically enforced through `_GATE_FILES` in `.claude/hooks/pre_tool_checks.py`, which is the authoritative list** (209 files on 2026-12-20; the count history is in [docs/review-policy.md](docs/review-policy.md)). Print it:
+  ```
+  python -c "import sys; sys.path.insert(0,'.claude/hooks'); import pre_tool_checks as p; print(sorted(p._GATE_FILES))"
+  ```
+- For these files there is no "it's just a comment" exemption.
+- **When you add a member, add its one-line reason to [docs/review-policy.md](docs/review-policy.md) in the same commit.**
+- **Skip review** for docs-only, comments, tests-only, pure-additive code not yet wired into a decision path, and mechanical refactors in non-gate files, provided the suite, antipattern and constants-doc gates are green. When skipping, say so and why in one line.
+
+**Audit cadence:** run an incremental `/audit` (diff plus blast radius) after a feature ships. Keep `/audit --full` for milestones, not every few days.
+
 ## `_GATE_FILES` count history (verbatim, moved out of CLAUDE.md 2026-11-30)
 
 258 on 2026-12-27 (latest): `report_chart.py` joined with A8 ResearchReportPack C3 (the 📄 Full report's price chart: a stop line, the entry zone and support / resistance drawn only where the report states them, the owner's trades hidden under Hide values; a wrong gate draws a level or zone that disagrees with the call beside it).
