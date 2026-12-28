@@ -22,7 +22,18 @@ from zoneinfo import ZoneInfo
 from stock_analyzer import session_label
 from stock_analyzer import session_phase
 from stock_analyzer.data import is_trading_day
-from stock_analyzer.constants import TONE_HOME_READ_MAX_AGE_MINUTES
+from stock_analyzer.constants import (
+    BRIEF_AUTO_REFRESH_MINUTES,
+    MARKET_TONE_BEAR_PCT,
+    TONE_HOME_READ_MAX_AGE_MINUTES,
+)
+
+# ToneFlipCaptionWrongRule (owner-approved wording 2026-12-28): the bear-day hold's only rule
+# (the tone classifier: the S&P 500's change in its latest session at or below
+# MARKET_TONE_BEAR_PCT), built from the constant so no surface hand-types the figure.
+BEAR_RULE = f"the S&P 500 is down {abs(MARKET_TONE_BEAR_PCT):g}% or more in its latest session"
+# When the bear hold lifts (no trailing period: each surface adds its own punctuation).
+HOLD_LIFTS = "This hold lifts on the first Grow Today build where it isn't"
 
 _ET = ZoneInfo("America/New_York")
 
@@ -493,9 +504,48 @@ def grow_header_view(grow, tone) -> dict:
                 "subtitle": f"New picks and adds are held: {why}."}
     n = _count_setups(g)
     count = f" ({n} setup{'' if n == 1 else 's'})" if n else ""
-    subtitle = ("Defer new entries — protect capital, reduce exposure." if tone == "bear" else
+    subtitle = ("New buys and adds are held." if tone == "bear" else
                 "High-conviction only — elevated caution in effect." if tone == "flat" else "")
     return {"held": False, "count": count, "subtitle": subtitle}
+
+
+def bear_hold_caption(read_at, today, now_et=None) -> str:
+    """The bear-day hold's caption: the rule, and when the S&P 500 is read again.
+
+    ToneFlipCaptionWrongRule, owner wording 2026-12-28; it replaces the app.py caption that
+    named a trend line and volatility.  ``read_at`` is the tone read's time (Home's market
+    context ``tone_read_at``, an aware datetime), ``today`` the ET Brief date (a date or
+    datetime), ``now_et`` an aware datetime or None (same convention as `_not_today_hold`).
+    "This hold lifts" names only the bear hold (``trend_hold.bear_caption`` renders its own
+    "Also held" line below).  A read time or date it can't use, or any calendar failure,
+    returns the bare rule with no timing claim.  No clock; never raises."""
+    base = f"No new buys or adds while {BEAR_RULE}."
+    try:
+        if not _aware(read_at):
+            return base
+        today_d = today.date() if isinstance(today, datetime) else today
+        if not isinstance(today_d, date):
+            return base
+        h = _not_today_hold(read_at.astimezone(_ET), today_d, now_et)
+        if h is None:
+            return (f"{base} {HOLD_LIFTS}: Grow Today rebuilds every "
+                    f"{BRIEF_AUTO_REFRESH_MINUTES} minutes in market hours while this page is "
+                    "open (📌 Built at, above), or now with 🔄 Refresh Signals.")
+        phase = h.get("phase")
+        sess = h.get("session")
+        day = _day_text(date.fromisoformat(sess)) if sess else None
+        if phase in _MERGED_PHASES:
+            if day is None:
+                return f"{base} The S&P 500 is read again {h['clears_when']}."
+            return f"{base} That was {day}'s move; the S&P 500 is read again {h['clears_when']}."
+        if phase == PHASE_EARLIER_DAY:
+            if day is None:
+                return f"{base} Grow Today reads the S&P 500 again at its next build."
+            return (f"{base} That was {day}'s move; Grow Today reads the S&P 500 again "
+                    "at its next build.")
+        return base
+    except Exception:
+        return base
 
 
 def _held_day_label(day_state):

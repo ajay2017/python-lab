@@ -56,7 +56,7 @@ def test_gate_entry_hold_dict_is_held_with_its_stripped_reason():
 
 def test_gate_bear_tone_is_held():
     g = wl.email_gate(grow_ok(tone="bear"))
-    assert g == {"state": "held", "vetoes": None, "why": "the market is in risk-off mode"}
+    assert g == {"state": "held", "vetoes": None, "why": "the S&P 500 is down 0.5% or more in its latest session"}
 
 
 def test_gate_a_held_day_never_turns_unread_because_a_list_is_missing():
@@ -92,14 +92,14 @@ def test_decide_banner_entry_hold():
     r = _decide(grow=_grow(entry_hold={"check": "tone_not_today",
                                        "reason": "the market read is from the last session."}))
     assert r["state"] == "held"
-    assert r["banner"] == ("Holding new buys today (the market read is from the last session): "
+    assert r["banner"] == ("Holding new buys (the market read is from the last session): "
                            "no Watchlist name is sized.")
 
 
 def test_decide_banner_bear():
     r = _decide(grow=_grow(tone="bear"))
     assert r["state"] == "held"
-    assert r["banner"] == ("Holding new buys today (the market is in risk-off mode): no Watchlist "
+    assert r["banner"] == ("Holding new buys (the S&P 500 is down 0.5% or more in its latest session): no Watchlist "
                            "name is sized.")
 
 
@@ -254,7 +254,7 @@ def test_iii_a_held_day_with_a_pick_sends_the_pick_and_no_watchlist_name(monkeyp
     assert "HUBB" not in r.html and "ETN" not in r.html
     assert "WATCHLIST · NEWLY READY" not in r.html
     assert r.rc == 0 and _esc(TITLE) not in r.html          # a held day is logged only, no box
-    assert any(HELD_LINE in m and "risk-off" in m for m in r.logs)
+    assert any(HELD_LINE in m and "down 0.5% or more in its latest session" in m for m in r.logs)
 
 
 def test_iv_an_unread_grow_read_with_a_pick_shows_the_box_and_no_name(monkeypatch):

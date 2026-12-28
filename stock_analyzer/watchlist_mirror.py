@@ -214,7 +214,7 @@ def not_in_list(digest_, ticker, cache) -> dict:
         state = d.get("state")
         banner = d.get("banner") if isinstance(d.get("banner"), str) and d.get("banner").strip() else None
         if state == watchlist_lane.STATE_HELD:
-            return {"line": banner or "Holding new buys today: no Watchlist name is sized.",
+            return {"line": banner or "Holding new buys: no Watchlist name is sized.",
                     "tone": TONE_AMBER, "view": KIND_NOT_TODAY}
         if state == watchlist_lane.STATE_NOT_YET:
             at = _clock(cache)

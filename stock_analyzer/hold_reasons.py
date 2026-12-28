@@ -13,7 +13,7 @@ from __future__ import annotations
 from stock_analyzer import leverage_limits
 from stock_analyzer.journal_read import CHECK_UNREAD as _TRADES_UNREAD
 from stock_analyzer.macro_read import CHECK_UNREAD as _MACRO_UNREAD
-from stock_analyzer.tone_freshness import CLEARS_READ_AGAIN
+from stock_analyzer.tone_freshness import BEAR_RULE, CLEARS_READ_AGAIN, HOLD_LIFTS
 from stock_analyzer.trend_hold import CHECK_TREND as _TREND, CHECK_UNREAD as _TREND_UNREAD
 from stock_analyzer.constants import (
     BUDGET_PARTIAL_MIN_FRACTION,
@@ -79,9 +79,8 @@ def leads_note(tone, hold=None) -> str:
         return (f"Grow Today holds new picks ({_hold_why(hold)}); these weren't "
                 f"checked and carry no verdict — not buy calls.{_hold_clears(hold)}")
     if tone == "bear":
-        return ("New entries are deferred while the market is risk-off; these "
-                "weren't checked and carry no verdict. Resumes when the market "
-                "tone recovers.")
+        return (f"New buys are held while {BEAR_RULE}; these weren't checked and "
+                f"carry no verdict. {HOLD_LIFTS}.")
     if tone == "flat":
         return (f"On a flat day Grow Today only checks its top few names with "
                 f"momentum ≥ {COMPOSITE_BUY_FLAT_DAY}; these weren't checked, so "

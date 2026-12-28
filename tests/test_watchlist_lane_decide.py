@@ -147,7 +147,7 @@ def test_closed_sizes_even_an_emailed_name():
 def test_a_bear_day_is_held_with_no_size():
     r = _decide(grow=_grow(tone="bear"), allocs={"NVDA": _alloc()})
     assert r["state"] == "held" and r["cards"] == []
-    assert r["banner"] == ("Holding new buys today (the market is in risk-off mode): no Watchlist "
+    assert r["banner"] == ("Holding new buys (the S&P 500 is down 0.5% or more in its latest session): no Watchlist "
                            "name is sized.")
 
 
@@ -155,7 +155,7 @@ def test_an_entry_hold_is_held_and_quotes_its_reason():
     hold = {"check": "tone_not_today", "reason": "the market read is from the last session."}
     r = _decide(grow=_grow(entry_hold=hold))
     assert r["state"] == "held" and r["cards"] == []
-    assert r["banner"] == ("Holding new buys today (the market read is from the last session): "
+    assert r["banner"] == ("Holding new buys (the market read is from the last session): "
                            "no Watchlist name is sized.")
 
 

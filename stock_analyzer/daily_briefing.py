@@ -1630,9 +1630,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             "tone_available": market_context.get("tone_available"),
             "entry_hold":    None,
             "message":       (
-                f"S&P 500 {sp500_pct:+.2f}% {_bear_when} — market in risk-off mode. "
-                "Focus on protecting existing positions. "
-                "Defer new entries until conditions stabilise."
+                # ToneFlipCaptionWrongRule (owner 2026-12-28): the hold, no advice.
+                f"S&P 500 {sp500_pct:+.2f}% {_bear_when}: new buys and adds are held."
             ),
             "new_picks":                  [],
             "add_positions":              [],

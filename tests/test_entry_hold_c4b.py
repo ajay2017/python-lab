@@ -185,7 +185,7 @@ def test_grow_header_view_held_bull_flat_bear():
         tone="bull")["header"] is None
     assert tf.grow_header_view({"new_picks": [1, 2]}, "flat")["count"] == " (2 setups)"
     assert "elevated caution" in tf.grow_header_view({}, "flat")["subtitle"]
-    assert "protect capital" in tf.grow_header_view({}, "bear")["subtitle"]
+    assert tf.grow_header_view({}, "bear")["subtitle"] == "New buys and adds are held."
     assert tf.grow_header_view({}, "flat")["count"] == ""
     # GrowClearedNoPicks (2026-11-30): no setup, no "Cleared all 5 portfolio checks".
     assert entry_day_view.day_state(None, tone="bull")["header"] is None
@@ -338,9 +338,9 @@ def test_u2_preopen_bear_takes_the_bear_branch_with_the_session_phrase():
 
 def test_bear_message_keeps_today_for_a_post_open_or_legacy_read():
     post = _run(_scn(), _read(_OPEN_READ, tone="bear", sp500_pct=-2.0))
-    assert post["message"].startswith("S&P 500 -2.00% today — market in risk-off mode.")
+    assert post["message"] == "S&P 500 -2.00% today: new buys and adds are held."
     legacy = _run(_scn(), {"tone": "bear", "sp500_pct": -2.0})
-    assert legacy["message"].startswith("S&P 500 -2.00% today — market in risk-off mode.")
+    assert legacy["message"] == "S&P 500 -2.00% today: new buys and adds are held."
     assert legacy["entry_hold"] is None
 
 
@@ -451,7 +451,9 @@ def test_hold_reasons_without_a_hold_are_unchanged():
     assert hold_reasons.adds_paused_label("flat", 1, None) == "Adds paused on a flat day (1)"
     assert "next up day" in hold_reasons.adds_paused_note(["MSFT"])
     assert "next up day" in hold_reasons.adds_paused_note(["MSFT"], None)
-    assert hold_reasons.leads_note("bear").startswith("New entries are deferred")
+    assert hold_reasons.leads_note("bear") == (
+        "New buys are held while the S&P 500 is down 0.5% or more in its latest session; these weren't "
+        "checked and carry no verdict. This hold lifts on the first Grow Today build where it isn't.")
 
 
 def test_headless_diag_carries_entry_hold_producer_end():

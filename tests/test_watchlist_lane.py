@@ -688,5 +688,8 @@ def test_the_pure_module_has_no_io_clock_or_constants():
                      "stock_analyzer.market_time"}
     named = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
              and n.module == "stock_analyzer" for a in n.names}
+    # ToneFlipCaptionWrongRule (2026-12-28): `tone_freshness.BEAR_RULE` is the bear-day hold's
+    # reason; tone_freshness is pure (its own no-clock test) and adds no module `data` doesn't
+    # already load through daily_budget
     assert named == {"daily_budget", "group_cap", "session_label", "session_phase",
-                     "trade_entry_checks"}
+                     "tone_freshness", "trade_entry_checks"}

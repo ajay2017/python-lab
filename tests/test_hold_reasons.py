@@ -51,7 +51,7 @@ def test_leads_note_always_says_no_verdict_and_interpolates_flat_bar():
     assert f"≥ {COMPOSITE_BUY_FLAT_DAY}" in hr.leads_note("flat")
     assert "top few names" in hr.leads_note("flat")
     assert "only checks names with" not in hr.leads_note("flat")
-    assert "risk-off" in hr.leads_note("bear")
+    assert "down 0.5% or more in its latest session" in hr.leads_note("bear")
 
 
 def test_adds_paused_note_names_tickers_and_never_sizes():

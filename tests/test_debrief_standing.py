@@ -628,8 +628,11 @@ class _RtDb(_Db):
     """Real loader shapes for a round trip: carry `as_of` a date, snapshot dates strings."""
 
 
-def test_round_trip_a_book_only_name_that_breached_sells_and_is_never_called_sold():
+def test_round_trip_a_book_only_name_that_breached_sells_and_is_never_called_sold(monkeypatch):
     # XXX is in L's EOD book (holdings table) but the journal can't explain it (RbPartial)
+    # the clock is pinned before N's close: load_inputs stamps generated_at from now_et (a
+    # real-clock read here turned this test red after Mon 2026-12-28 16:00 ET)
+    monkeypatch.setattr(ds, "now_et", lambda: _at(2026, 12, 26, 9, 0))
     db = _Db(sightings=sdf(sight("AAA", None), sight("XXX", None)),
              carry={"AAA": crow(), "XXX": {"ticker": "XXX", "as_of": L, "stop": 100.0}},
              manual={})
@@ -654,7 +657,8 @@ def test_a_name_sold_on_L_is_in_neither_the_journal_nor_the_book_and_reads_sold(
     assert "Sold this week, no standing decision: BBB." in out
 
 
-def test_a_journal_whose_dates_all_fail_to_parse_is_holdings_unread_not_no_holdings():
+def test_a_journal_whose_dates_all_fail_to_parse_is_holdings_unread_not_no_holdings(monkeypatch):
+    monkeypatch.setattr(ds, "now_et", lambda: _at(2026, 12, 26, 9, 0))   # before N's close
     trades = pd.DataFrame([trade("AAA", "BUY", "not a date")])
     got = ds.load_inputs(_Db(sightings=sdf(), carry={}, manual={}), trades, _daily([]), WS, WE)
     assert got["holdings"] is None

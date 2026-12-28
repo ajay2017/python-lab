@@ -30,6 +30,7 @@ import json
 from datetime import date, datetime
 
 from stock_analyzer import daily_budget, group_cap, session_label, session_phase, trade_entry_checks
+from stock_analyzer import tone_freshness
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.market_time import ET
 
@@ -415,7 +416,7 @@ def email_gate(grow) -> dict:
     {"state": "ok" | "held" | "unread", "vetoes": frozenset | None, "why": str | None}:
       not a dict                         -> unread ("Grow Today's call")
       `entry_hold` a dict                -> held (its reason)
-      tone "bear"                        -> held ("the market is in risk-off mode")
+      tone "bear"                        -> held (`tone_freshness.BEAR_RULE`)
       `grow_vetoes` None                 -> unread ("Grow Today's holds")
       else                               -> ok, `vetoes` = `grow_vetoes(grow)`
     The day holds are read BEFORE the vetoes, so a held day never turns unread because a list is
@@ -428,7 +429,7 @@ def email_gate(grow) -> dict:
             why = str(hold.get("reason") or "an entry check holds the day").strip().rstrip(".")
             return {"state": "held", "vetoes": None, "why": why}
         if grow.get("tone") == "bear":
-            return {"state": "held", "vetoes": None, "why": "the market is in risk-off mode"}
+            return {"state": "held", "vetoes": None, "why": tone_freshness.BEAR_RULE}
         vetoes = grow_vetoes(grow)
         if vetoes is None:
             return {"state": "unread", "vetoes": None, "why": "Grow Today's holds"}
@@ -584,7 +585,7 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
     if gate["state"] == "unread":
         return _result(STATE_UNREAD, banner=_b_inputs(gate["why"]))
     if gate["state"] == "held":
-        return _result(STATE_HELD, banner=f"Holding new buys today ({gate['why']}): no Watchlist name "
+        return _result(STATE_HELD, banner=f"Holding new buys ({gate['why']}): no Watchlist name "
                                           "is sized.")
     vetoes = gate["vetoes"]
 

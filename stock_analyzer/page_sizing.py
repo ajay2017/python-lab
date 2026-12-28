@@ -475,7 +475,7 @@ def _plan(inputs, trades_df, allocs, cache, today, now_et, asks_n, *, mode, port
             has_alloc = tk in unreleased
             if held_day and has_alloc:
                 banner = dg.get("banner") if isinstance(dg.get("banner"), str) and dg.get("banner") else (
-                    "Holding new buys today.")
+                    "Holding new buys.")
                 results[tk] = {"status": HOME_WITHDRAWN, "ps": None, "tone": "amber",
                                "note": banner + _room_tail(alloc_shares.get(tk)),
                                "reserved": True}
