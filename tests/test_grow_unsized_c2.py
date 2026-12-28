@@ -44,7 +44,9 @@ _RR_CLAUSE_GONE = "isn't one of these checks"   # batch 1e C1: no R:R clause on 
 
 
 def _sized(shares=10):
-    return {"shares": shares, "total_cost": 1000.0, "stop": 90.0}
+    # price 100 (total_cost / shares) sits inside the band: the card has an order line
+    return {"shares": shares, "total_cost": shares * 100.0, "stop": 90.0,
+            "entry_lo": 99.0, "entry_hi": 102.0}
 
 
 def _exhausted():
@@ -386,6 +388,58 @@ def test_count_text_extends_grow_count_text_on_every_other_day():
 def test_sized_card_is_byte_identical():
     it = _pick(sizing=_sized())
     assert edv.card_one_liner(it, edv.day_state(_grow([it]), tone="bull")) == _GO_ONE
+
+
+# PickZoneGuardEmailOnly C3: "sized" on the card means "the card can state an order line"
+# (`pick_order.order_line(..., MORNING)`), so a pick with shares but no usable band is NOT
+# "Cleared to act" (a buy call with no order).
+_NO_ORDER_TEXT = _GO_ONE[:-len(sr.GO_TAIL)] + "Cleared every check, but not sized today."
+
+
+def test_shares_with_a_band_holding_the_price_keep_the_go_line():
+    it = _pick(sizing=_sized())
+    assert edv.card_one_liner(it, None) == _GO_ONE
+    assert edv.card_line_is_unsized(it, None) is False
+
+
+@pytest.mark.parametrize("band", [{"entry_lo": None}, {"entry_hi": None},
+                                  {"entry_lo": None, "entry_hi": None},
+                                  {"entry_lo": "x", "entry_hi": 102.0}, {"entry_lo": 103.0}])
+def test_shares_with_no_usable_band_read_not_sized_today(band):
+    it = _pick(sizing=dict(_sized(), **band))
+    assert edv._is_sized(it) is True                 # the risk footer's rule is unchanged
+    assert edv.card_one_liner(it, None) == _NO_ORDER_TEXT
+    assert edv.card_line_is_unsized(it, None) is True
+
+
+def test_shares_with_the_price_outside_the_band_read_not_sized_today():
+    for lo, hi in ((101.0, 105.0), (90.0, 98.0)):    # price = 1000 / 10 = 100
+        it = _pick(sizing=dict(_sized(), entry_lo=lo, entry_hi=hi))
+        assert edv.card_one_liner(it, None) == _NO_ORDER_TEXT
+        assert edv.card_line_is_unsized(it, None) is True
+
+
+def test_shares_with_no_cost_have_no_price_to_check_and_no_order():
+    sz = _sized()
+    del sz["total_cost"]
+    it = _pick(sizing=sz)
+    assert edv.card_one_liner(it, None) == _NO_ORDER_TEXT
+
+
+def test_no_sizing_is_as_before():
+    it = _pick(sizing=None)
+    assert edv.card_one_liner(it, None) == _NO_ORDER_TEXT
+    assert edv.card_line_is_unsized(it, None) is True
+
+
+def test_order_text_with_the_card_markdown_args_never_carries_a_tilde():
+    from datetime import date
+    from stock_analyzer import pick_order
+    line = pick_order.order_line(_sized(), mode=pick_order.MORNING)
+    for money in (None, lambda d: "$•••", lambda d: f"${d:,.0f}"):
+        t = pick_order.order_text(line, day=date(2026, 12, 28), money=money, approx="≈")
+        assert "~" not in t and "≈" in t
+        assert t.startswith("Buy today (Mon 12-28): ≈10 shares between $99.00 and $102.00")
 
 
 def test_unsized_go_card_swaps_the_tail_for_the_reason():

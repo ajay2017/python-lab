@@ -12,8 +12,12 @@ It reads the POST-BUDGET ``grow_today`` dict (``budget_view.postpass`` output: h
 sizes final) and DECIDES NO HOLD: every hold (tone, macro, journal, trend, the after-close
 hold) is owned by the module that decides it; this layer only says what the day is.
 
-Sized = the risk footer's rule, never a second definition: a finite ``sizing.shares`` above
-zero (``budget_view._num``, the footer's own reader).  A test pins ``n_sized`` equal to
+Sized = the risk footer's rule: a finite ``sizing.shares`` above zero (``budget_view._num``,
+the footer's own reader).  One exception, the 🆕 New Positions card's one-liner alone
+(``card_one_liner`` via ``_has_order``, PickZoneGuardEmailOnly C3): a sized pick with no
+``pick_order`` MORNING order line (no usable entry band, an ATR-fallback data fault) reads
+unsized there, while the day state, banner and footer still count it as sized (row
+GrowNoOrderSizedVoices: the fix is at the producer, a no-shares marker).  A test pins ``n_sized`` equal to
 ``budget_view.risk_footer(...)["n_sized"]``.  The footer's crash path (it reports no setups
 while the list has some) is ``unknown`` here, never "ready".
 
@@ -32,7 +36,7 @@ from __future__ import annotations
 
 import math
 
-from stock_analyzer import budget_view, daily_budget, grow_rr_note, hold_reasons, score_text
+from stock_analyzer import budget_view, daily_budget, grow_rr_note, hold_reasons, pick_order, score_text
 from stock_analyzer import leverage_limits
 from stock_analyzer import journal_read, macro_read, tone_freshness, trend_hold
 from stock_analyzer.signal_reconciliation import GO_TAIL
@@ -298,16 +302,28 @@ def _base_one_liner(item) -> str:
     return one if isinstance(one, str) else ""
 
 
+def _has_order(item) -> bool:
+    """A Grow Today pick the card can state as an order: sized (``_is_sized``) AND
+    ``pick_order.order_line(sizing, mode=MORNING)`` is not None (the card prints that line).
+    A pick with shares but no usable entry band, or a sizing price outside the band, has no
+    order line, so the card must not say "Cleared to act" (PickZoneGuardEmailOnly C3)."""
+    if not _is_sized(item):
+        return False
+    return pick_order.order_line(item.get("sizing"), mode=pick_order.MORNING) is not None
+
+
 def card_one_liner(item, day) -> str:
-    """The one-liner a 🆕 New Positions card prints.  A sized pick, and any one-liner that
-    doesn't end in ``GO_TAIL`` (a "verify" verdict), is the reconciled text unchanged;
-    an UNSIZED pick's "Cleared to act within position-sizing rules." becomes "Cleared every
-    check, but not sized today: {reason}." (the reason from ``budget_view.unsized_reason``;
-    a sizing dict with no flag reads "…not sized today.").  Render-time only: the
+    """The one-liner a 🆕 New Positions card prints.  A pick with an order line (sized AND
+    ``_has_order``), and any one-liner that doesn't end in ``GO_TAIL`` (a "verify" verdict),
+    is the reconciled text unchanged; a pick with NO order line (unsized, or sized but with
+    no usable entry band) has its "Cleared to act within position-sizing rules." become
+    "Cleared every check, but not sized today: {reason}." (the reason from
+    ``budget_view.unsized_reason``; a sizing dict with no flag reads "…not sized today.").
+    Here "sized" means "the card states an order line".  Render-time only: the
     reconciler's output and the stored Brief are unchanged.  Never raises."""
     base = _base_one_liner(item)
     try:
-        if not base or GO_TAIL not in base or _is_sized(item):
+        if not base or GO_TAIL not in base or _has_order(item):
             return base
         called = isinstance(day, dict) and day.get("called") is True
         why = budget_view.unsized_reason(item.get("sizing"), called)

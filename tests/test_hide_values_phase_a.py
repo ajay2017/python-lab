@@ -10,6 +10,7 @@ pins the wiring by AST / source grep and EXECUTES the small helpers (`_m`, `_m_d
   never masked.
 """
 import ast
+import re
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,7 +130,7 @@ def test_pt_money_masks_only_when_marked_money():
 # ── 3. representative money sites, one per page ──────────────────────────────
 _MONEY_SITES = [
     # (page, a source fragment that must be present)
-    ("Home Grow Today", "≈{_m_dol(_sz.get('total_cost',0))}"),
+    ("Home Grow Today", "day=_today_et(), money=_m_dol, approx=\"≈\")"),   # PickZoneGuardEmailOnly C3: the order line's cost
     ("Home Rebalance plan", "_m_dol(_row['cut_dollar'], md=True)"),
     ("Evening Debrief", "_m_dol(_ed_sum['deployed'])"),
     ("Cold-load snapshot", '_sc[0].metric("Portfolio Value", _m_dol(_s_total))'),
@@ -171,9 +172,13 @@ def test_signals_prints_no_money():
 
 def test_prices_beside_masked_money_stay_visible():
     src = _src()
-    # Grow Today card: the entry zone and stop are prices.
-    assert "Entry zone ${_sz.get('entry_lo', _gp['price']):.2f}" in src
-    assert "Stop ≈${_sz.get('stop',0):.2f}" in src
+    # Grow Today card (PickZoneGuardEmailOnly C3): the band and stop are prices inside
+    # `pick_order`'s one order line, and its cost reaches the screen only through `_m_dol`
+    # (the formatter that masks it under Hide values).
+    assert "pick_order.order_text(" in src
+    assert re.search(r"pick_order\.order_text\(\s*pick_order\.order_line\(_sz, mode=pick_order\.MORNING\),"
+                     r"\s*day=_today_et\(\), money=_m_dol, approx=\"≈\"\)", src)
+    assert "Entry zone ${_sz.get('entry_lo', _gp['price']):.2f}" not in src
     # Watchlist sizing box: "@ $price" and the stop stay.
     assert "@ ${_price:.2f} = " in src and "at stop ${_stop:.2f}" in src
     # Exit price / current price in the prior-trades pointer stay un-masked.

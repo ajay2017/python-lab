@@ -644,7 +644,8 @@ def test_display_grow_non_dict_comes_back_as_given_and_junk_items_are_skipped():
 
 def test_card_line_is_unsized_sized_unsized_and_verify_verdict():
     day = {"called": False}
-    sized = _pick(sizing={"shares": 10})
+    # sized = an order line exists (PickZoneGuardEmailOnly C3): shares AND a band holding the price
+    sized = _pick(sizing={"shares": 10, "total_cost": 1000.0, "entry_lo": 99.0, "entry_hi": 102.0})
     unsized = _pick(sizing={"shares": 0, "budget_exhausted": True})
     assert edv.card_line_is_unsized(sized, day) is False
     assert edv.card_line_is_unsized(unsized, day) is True
