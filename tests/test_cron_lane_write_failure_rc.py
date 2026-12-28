@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 
 import cron_runner as cr
+from tests.test_cron_daily_budget import grow_ok
 
 NOW = datetime.datetime(2026, 10, 13, 8, 30)
 
@@ -130,16 +131,18 @@ def test_premarket_empty_book_is_still_a_quiet_green_day(monkeypatch):
 # ── scan ─────────────────────────────────────────────────────────────────────
 
 _OMIT = object()   # pass as grow= to leave the "grow" key out of the payload
+_GROW_DEFAULT = object()   # C5a: default = a complete Grow dict (`grow_ok()`), so the morning email's Grow gate reads ok
 
 
 def _run_scan(monkeypatch, *, cache_ok=True, rec_result=None, rec_raises=False,
-              gl_result=None, gl_raises=False, grow={}, rec_log=None, of_result=None,
+              gl_result=None, gl_raises=False, grow=_GROW_DEFAULT, rec_log=None, of_result=None,
               wle=None, extra=None):
     from datetime import date as _date
     from stock_analyzer import reference_data as rd
     from stock_analyzer import scanner as real_scanner
     from stock_analyzer import gate_ledger
 
+    grow = grow_ok() if grow is _GROW_DEFAULT else grow
     monkeypatch.setattr(cr, "is_trading_day", lambda _d: True)
     monkeypatch.setattr(rd, "resolve_universe_or_none",
                         lambda name: ({"Tech": ["AAPL"]}, _date(2026, 9, 1), None))

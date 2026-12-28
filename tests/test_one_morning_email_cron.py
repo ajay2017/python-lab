@@ -15,7 +15,7 @@ import pytest
 
 import cron_runner as cr
 from stock_analyzer import morning_email as me
-from tests.test_cron_daily_budget import _FRAME, _STAMP
+from tests.test_cron_daily_budget import _FRAME, _STAMP, grow_ok
 
 _ET = cr._ET
 NOW = _ET.localize(datetime.datetime(2026, 10, 16, 9, 45))          # a Friday, EDT
@@ -28,16 +28,16 @@ HOT_INPUTS = {"gross_book": 35000.0, "net_capital": 10000.0, "basis_state": "lev
               "cash_balance": -25000.0, "cash_as_of": "2026-10-15T20:00:00+00:00"}
 BOX = "📋 Watchlist names couldn't be checked this run"
 FAILED_BODY = ("The Watchlist check failed this run, so this email may be missing a Ready "
-               "to Enter name. Open 📋 Watchlist before buying.")
+               "to Enter name. 🏠 Grow Today states today's call on each Watchlist name when you open it.")
 TRANS_BODY = ("A check the Watchlist needs (yesterday's Ready list, today's sell calls or "
               "today's trades) couldn't be read, so no Watchlist name is listed this run. "
-              "Open 📋 Watchlist before buying.")
+              "🏠 Grow Today states today's call on each Watchlist name when you open it.")
 
 
 SHOWN_BOX = "📋 Watchlist names couldn't be shown this run"
 RENDER_BODY = ("The 📋 Watchlist part of this email failed to build, so its names (HUBB) "
                "aren't shown here, although today's budget counts their sizes. "
-               "Open 📋 Watchlist before buying.")
+               "🏠 Grow Today states today's call on each Watchlist name when you open it.")
 
 
 def _esc(t):
@@ -101,7 +101,7 @@ class Run:
         mp.setattr(cr.db, "save_scanner_cache", lambda *_a, **_k: True)
         self.payload = {"picks": picks, "errors": [], "built_at": "2026-10-16T09:45:00",
                         "diag": {"tone": "bull"}, "book_drift": None,
-                        "macro_coverage": None, "grow": {}, "budget_inputs": budget_inputs,
+                        "macro_coverage": None, "grow": grow_ok(), "budget_inputs": budget_inputs,
                         "cap_room_frame": _FRAME,
                         **(morning_extra or {})}
         mp.setattr(cr, "compute_morning_picks", lambda **_k: self.payload)
@@ -486,7 +486,7 @@ def test_a_render_crash_names_every_dropped_entry_and_drops_the_budget_clause_wh
         monkeypatch):
     r = Run(monkeypatch, [_pick("AAA")], [_entry("HUBB", shares=0), _entry("ROK", shares=0)],
             render_raises=lambda kw: bool(kw["watchlist_entries"]))
-    assert _esc("so its names (HUBB, ROK) aren't shown here. Open") in r.html
+    assert _esc("so its names (HUBB, ROK) aren't shown here. 🏠 Grow Today states") in r.html
     assert "budget counts their sizes" not in r.html
     assert r.subject == "DRISHTA · Buy AAA · Watchlist not shown"
 
@@ -496,7 +496,7 @@ def test_a_render_crash_budget_clause_when_any_dropped_entry_had_shares(monkeypa
             [_entry("HUBB", shares=0), _entry("ROK", shares=3)],
             render_raises=lambda kw: bool(kw["watchlist_entries"]))
     assert _esc("so its names (HUBB, ROK) aren't shown here, although today's budget "
-                "counts their sizes. Open") in r.html
+                "counts their sizes. 🏠 Grow Today states") in r.html
 
 
 def test_a_render_crash_with_no_pick_sends_nothing_and_saves_nothing(monkeypatch):

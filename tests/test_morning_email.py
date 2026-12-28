@@ -193,7 +193,7 @@ _TITLE = "📋 Watchlist names couldn't be checked this run"
 
 def test_unchecked_box_crashed_and_db_unavailable_share_the_failed_wording():
     body = ("The Watchlist check failed this run, so this email may be missing a Ready "
-            "to Enter name. Open 📋 Watchlist before buying.")
+            "to Enter name. 🏠 Grow Today states today's call on each Watchlist name when you open it.")
     assert me.unchecked_box("crashed") == (_TITLE, body)
     assert me.unchecked_box("db_unavailable") == (_TITLE, body)
 
@@ -202,7 +202,7 @@ def test_unchecked_box_transitions_unchecked_wording():
     assert me.unchecked_box("transitions_unchecked") == (_TITLE, (
         "A check the Watchlist needs (yesterday's Ready list, today's sell calls or "
         "today's trades) couldn't be read, so no Watchlist name is listed this run. "
-        "Open 📋 Watchlist before buying."))
+        "🏠 Grow Today states today's call on each Watchlist name when you open it."))
 
 
 @pytest.mark.parametrize("state", ["ok", None, "", "weird"])
@@ -477,7 +477,7 @@ _SHOWN_TITLE = "📋 Watchlist names couldn't be shown this run"
 def test_unchecked_box_render_crashed_names_the_dropped_names_and_has_its_own_title():
     assert me.unchecked_box("render_crashed", ["hubb", "ROK"]) == (_SHOWN_TITLE, (
         "The 📋 Watchlist part of this email failed to build, so its names (HUBB, ROK) "
-        "aren't shown here. Open 📋 Watchlist before buying."))
+        "aren't shown here. 🏠 Grow Today states today's call on each Watchlist name when you open it."))
 
 
 def test_unchecked_box_render_crashed_adds_the_budget_clause_only_when_it_counts_sizes():
@@ -485,7 +485,7 @@ def test_unchecked_box_render_crashed_adds_the_budget_clause_only_when_it_counts
         _SHOWN_TITLE, (
             "The 📋 Watchlist part of this email failed to build, so its names (HUBB, ROK) "
             "aren't shown here, although today's budget counts their sizes. "
-            "Open 📋 Watchlist before buying."))
+            "🏠 Grow Today states today's call on each Watchlist name when you open it."))
 
 
 def test_unchecked_box_render_crashed_without_names_has_no_empty_parentheses():

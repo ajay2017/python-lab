@@ -28,6 +28,7 @@ for _mod in ("streamlit", "vaderSentiment", "vaderSentiment.vaderSentiment"):
             sys.modules[_mod] = MagicMock()
 
 import cron_runner as cr
+from tests.test_cron_daily_budget import grow_ok
 from stock_analyzer import entry_eligibility as ee
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer.gate_ledger import build_watchlist_suppression_rows
@@ -647,7 +648,7 @@ def _scan(monkeypatch, *, morning, wle, gl_result=None, gl_raises=False,
 
 def _morning_payload(**extra):
     return {"picks": [], "errors": [], "built_at": "2026-09-10T09:45:00",
-            "diag": {}, "book_drift": None, "macro_coverage": None, "grow": {},
+            "diag": {}, "book_drift": None, "macro_coverage": None, "grow": grow_ok(),
             "budget_inputs": {}, **extra}
 
 

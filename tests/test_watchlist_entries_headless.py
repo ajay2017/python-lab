@@ -974,10 +974,12 @@ def _run_scan_to_watchlist_entries(monkeypatch, *, wle_payload=None, wle_side_ef
         lambda *a, **k: pd.DataFrame({"Ticker": ["AAPL"], "Score": [70.0]}),
     )
     monkeypatch.setattr(cr.db, "save_scanner_cache", lambda *_a, **_k: True)
+    from tests.test_cron_daily_budget import grow_ok   # C5a: a complete Grow dict (no holds)
     monkeypatch.setattr(
         cr, "compute_morning_picks",
         lambda **_k: {"picks": [], "errors": [], "built_at": "2026-09-10T09:45:00",
-                      "diag": {}, "book_drift": None, "macro_coverage": None, "grow": {}},
+                      "diag": {}, "book_drift": None, "macro_coverage": None,
+                      "grow": grow_ok()},
     )
     monkeypatch.setattr(cr.db, "load_exit_signals", lambda **_k: pd.DataFrame())
     if wle_side_effect is not None:

@@ -140,7 +140,7 @@ def _run_scan(monkeypatch, mp_feed, wl_feed):
     monkeypatch.setattr(cr.db, "save_scanner_cache", lambda *_a, **_k: True)
     payload = {"picks": [_bud._pick("AAA", 80)], "errors": [], "built_at": "x",
                "diag": {"tone": "bull"}, "book_drift": None, "macro_coverage": None,
-               "grow": {}, "budget_inputs": _bud.BUDGET_INPUTS, "news_feed": mp_feed,
+               "grow": _bud.grow_ok(), "budget_inputs": _bud.BUDGET_INPUTS, "news_feed": mp_feed,
                "cap_room_frame": _bud._FRAME}
     monkeypatch.setattr(cr, "compute_morning_picks", lambda **_k: payload)
     monkeypatch.setattr(cr, "compute_watchlist_entries", lambda **_k: {

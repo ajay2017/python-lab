@@ -14,6 +14,7 @@ module holds that email's pure decisions so no test has to import `cron_runner`:
   * `preview`        -- the hidden inbox-preview line, capped at 140 characters.
   * `still_ready_line` -- one names-only line for the names that were also Ready yesterday.
   * `unchecked_box`  -- the amber box when the Watchlist part could not be checked.
+  * `leave_out_grow_held` -- C5a: the Watchlist names 🏠 Grow Today does not hold (fail closed).
   * `watchlist_state`-- which of those states the Watchlist compute ended in.
   * `new_since` / `encode_sent` -- the "NEW SINCE 9:45 AM" tag on a later-slot re-send,
                         from the buy names the first send recorded (alert_state row 11).
@@ -51,12 +52,18 @@ _STILL_READY_MAX = 8      # Still Ready names listed before ", +N more"
 _SENT_VERSION = 1         # version of the JSON `encode_sent` writes to alert_state row 11
 
 _UNCHECKED_TITLE = "📋 Watchlist names couldn't be checked this run"
+# C5a: Home's day plan is the only sizer of a Watchlist name since C4 (F-393), so every box points
+# there for the call, never to the 📋 Watchlist page.
+_GROW_STATES_CALL = "🏠 Grow Today states today's call on each Watchlist name when you open it."
 _UNCHECKED_FAILED = ("The Watchlist check failed this run, so this email may be missing a "
-                     "Ready to Enter name. Open 📋 Watchlist before buying.")
+                     "Ready to Enter name. " + _GROW_STATES_CALL)
 _SHOWN_TITLE = "📋 Watchlist names couldn't be shown this run"
 _UNCHECKED_TRANSITIONS = ("A check the Watchlist needs (yesterday's Ready list, today's sell "
                           "calls or today's trades) couldn't be read, so no Watchlist name "
-                          "is listed this run. Open 📋 Watchlist before buying.")
+                          "is listed this run. " + _GROW_STATES_CALL)
+_UNCHECKED_GROW_UNREAD = ("🏠 Grow Today's holds couldn't be read this run, so no 📋 Watchlist name "
+                          "is sized or listed in this email. 🏠 Grow Today states today's call on "
+                          "each one when you open it.")
 
 
 def _tk(x) -> str:
@@ -252,12 +259,47 @@ def unchecked_box(state, names=None, budget_counts: bool = False) -> "tuple[str,
             f"The 📋 Watchlist part of this email failed to build, so its names{listed} "
             "aren't shown here"
             + (", although today's budget counts their sizes" if budget_counts else "")
-            + ". Open 📋 Watchlist before buying.")
+            + ". " + _GROW_STATES_CALL)
     if state in ("crashed", "db_unavailable"):
         return _UNCHECKED_TITLE, _UNCHECKED_FAILED
     if state == "transitions_unchecked":
         return _UNCHECKED_TITLE, _UNCHECKED_TRANSITIONS
+    if state == "grow_unread":
+        return _UNCHECKED_TITLE, _UNCHECKED_GROW_UNREAD
     return None
+
+
+def leave_out_grow_held(items, gate) -> "tuple[list, list[str]]":
+    """(kept, left_tickers): the emailed Watchlist items 🏠 Grow Today does not hold (C5a). `gate` is
+    `watchlist_lane.email_gate(grow)` as plain data (no import, so no cycle). state "ok" drops the
+    items whose upper-cased ticker is in `gate["vetoes"]`; "held" (a Grow day hold), "unread" and
+    any malformed gate keep nothing and leave every ticker out: fail closed, the same call Home's
+    lane makes, so the email never sizes a name Home then withdraws. The input is never mutated and
+    this never raises (on an error: ([], every ticker))."""
+    def _item_tk(it) -> str:
+        # the engine's {"ticker", "score"} dicts, or a bare ticker (Still Ready accepts both)
+        return _tk(it.get("ticker") if isinstance(it, dict) else it)
+
+    try:
+        seq = list(items or [])
+    except Exception:
+        return [], []
+    try:
+        state = gate.get("state") if isinstance(gate, dict) else None
+        vetoes = gate.get("vetoes") if isinstance(gate, dict) else None
+        if state == "ok" and isinstance(vetoes, (set, frozenset)):
+            held = {_tk(v) for v in vetoes}
+            kept, left = [], []
+            for it in seq:
+                (left if _item_tk(it) in held else kept).append(it)
+        else:
+            kept, left = [], seq
+        return kept, [t for t in dict.fromkeys(_item_tk(it) for it in left) if t]
+    except Exception:
+        try:
+            return [], [t for t in dict.fromkeys(_item_tk(it) for it in seq) if t]
+        except Exception:
+            return [], []
 
 
 def watchlist_state(wle_payload, crashed: bool) -> str:

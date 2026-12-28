@@ -3501,8 +3501,34 @@ def _run_scan(now_et, force: bool) -> int:
     # (never emailed), so its rec-log row gets no size (`allocate` marks it released).
     _rel = _released_today(now_et.date())
     _wle_had_entries = bool(_wle_entries)
+    _wle_n_listed = len(_wle_entries)
     _hi_email = _leave_out_released(hi, _rel)
     _wle_entries = _leave_out_released(_wle_entries, _rel)
+    _wle_released_n = _wle_n_listed - len(_wle_entries)
+    # C5a: the email applies Grow Today's holds, exactly as 🏠 Home's Watchlist lane does
+    # (`watchlist_lane.email_gate`): a name Grow holds (a per-name veto, a held day, or holds that
+    # couldn't be read: fail closed, owner 12-27) is neither sized nor allocated nor listed, so Home
+    # never withdraws an emailed name and the room never stays locked behind one. Filtered AFTER the
+    # release filter and the run record / Enter Now capture above, so measurement is unchanged. The
+    # Grow read is the same `payload["grow"]` the engine got at `grow_lane=` above.
+    _grow_gate = watchlist_lane.email_gate(payload.get("grow"))
+    _sr_all = (_wle_payload.get("still_ready")
+               if _wl_state == "ok" and isinstance(_wle_payload, dict) else None)
+    _wle_entries, _wle_grow_left = morning_email.leave_out_grow_held(_wle_entries, _grow_gate)
+    if isinstance(_sr_all, list):
+        _sr_email, _sr_grow_left = morning_email.leave_out_grow_held(_sr_all, _grow_gate)
+    else:
+        _sr_email, _sr_grow_left = _sr_all, []
+    _grow_left_all = list(dict.fromkeys(_wle_grow_left + _sr_grow_left))
+    if _grow_left_all:
+        _gw_why = (_grow_gate["state"] + (f": {_grow_gate['why']}" if _grow_gate.get("why") else "")
+                   if _grow_gate["state"] != "ok" else "a per-name risk hold")
+        _log(f"morning email: 📋 Watchlist names held by 🏠 Grow Today ({_gw_why}): "
+             + ", ".join(_grow_left_all))
+        if _grow_gate["state"] == "unread" and _wl_state == "ok":
+            failures.append("watchlist_grow_holds_unread -- " + ", ".join(_grow_left_all)
+                            + " -- 🏠 Grow Today decides them when you open it")
+            _wl_state = "grow_unread"   # the box renders; still_ready goes None; subject flagged
     _emailed_items = ([("pick", _hi_email[0])] if _hi_email else []) + [("entry", e) for e in _wle_entries]
     # Dedupe WITHIN the others only: a non-Go pick whose ticker is also an
     # emailed Watchlist entry must still be passed (as an "other") so its own
@@ -3753,7 +3779,17 @@ def _run_scan(now_et, force: bool) -> int:
         _capture_exit_sightings(_box_payload, "cron_scan")
     _will_send = bool(_hi_email) or bool(_wle_entries)
     if not _will_send:
-        if hi or _wle_had_entries:
+        _rel_dropped = bool(hi and not _hi_email) or _wle_released_n > 0
+        if _wle_grow_left and _rel_dropped:
+            # C5a, mixed: some names released by the owner, the rest held by Grow Today
+            _log("morning email: every top pick and newly Ready Watchlist name was marked Not "
+                 "buying today or is held by 🏠 Grow Today (" + ", ".join(_wle_grow_left)
+                 + ") — no email.")
+        elif _wle_grow_left:
+            # C5a: the Grow gate alone emptied the Watchlist list (and there is no pick)
+            _log("morning email: every newly Ready Watchlist name is held by 🏠 Grow Today ("
+                 + ", ".join(_wle_grow_left) + ") — no email.")
+        elif hi or _wle_had_entries:
             # BuyWindowSplit 1b: there were names, but every one was marked "Not buying today".
             _log("morning email: every top pick and newly Ready Watchlist name was marked "
                  "Not buying today — no email.")
@@ -3924,8 +3960,7 @@ def _run_scan(now_et, force: bool) -> int:
                     budget=_budget_for_email,
                     news_feed=payload.get("news_feed"),
                     watchlist_entries=_wle_entries,
-                    still_ready=(_wle_payload.get("still_ready")
-                                 if _wl_state == "ok" else None),
+                    still_ready=(_sr_email if _wl_state == "ok" else None),
                     watchlist_state=_wl_state,
                     subject_line=subject,
                     preview_text=preview,

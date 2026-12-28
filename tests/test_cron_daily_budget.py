@@ -23,7 +23,7 @@ import pandas as pd
 import pytest
 
 import cron_runner as cr
-from stock_analyzer import cap_room, daily_budget, hold_reasons, notify
+from stock_analyzer import cap_room, daily_budget, hold_reasons, notify, watchlist_lane
 from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer.daily_briefing import SIZING_FORMULA_VERSION
 
@@ -47,6 +47,15 @@ _FRAME = cap_room.frame_of(pd.DataFrame(
     [("HOLD1", 1000.0, "Energy"), ("HOLD2", 13000.0, "Financials")],
     columns=["Ticker", "Market Value", "Sector"]))
 _STAMP = {"set": None, "as_of": None, "worst": False}
+
+
+def grow_ok(**over):
+    """A complete Grow Today dict with no holds: C5a makes the morning email apply Grow's holds
+    (`watchlist_lane.email_gate`), and a Grow dict missing a hold list reads as unread (fail closed),
+    so a harness that wants Watchlist names emailed must hand the cron a complete one."""
+    g = {"tone": "bull", "entry_hold": None, **{k: [] for k in watchlist_lane._ALWAYS_KEYS}}
+    g.update(over)
+    return g
 
 
 def _sizing(price=100.0, shares=24):
@@ -111,7 +120,7 @@ class Scan:
         mp.setattr(cr.db, "save_scanner_cache", lambda *_a, **_k: True)
         payload = {"picks": picks, "errors": [], "built_at": "2026-10-16T09:45:00",
                    "diag": {"tone": "bull"}, "book_drift": None,
-                   "macro_coverage": None, "grow": {},
+                   "macro_coverage": None, "grow": grow_ok(),
                    "budget_inputs": budget_inputs, "cap_room_frame": frame}
         mp.setattr(cr, "compute_morning_picks", lambda **_k: payload)
 

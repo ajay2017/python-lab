@@ -408,6 +408,35 @@ def grow_vetoes(grow) -> "set | None":
     return out
 
 
+def email_gate(grow) -> dict:
+    """Grow Today's day holds and per-name holds as one decision, shared by `_decide` (Home's lane) and
+    the morning email (C5a), so the email never sizes a name Home then withdraws.
+
+    {"state": "ok" | "held" | "unread", "vetoes": frozenset | None, "why": str | None}:
+      not a dict                         -> unread ("Grow Today's call")
+      `entry_hold` a dict                -> held (its reason)
+      tone "bear"                        -> held ("the market is in risk-off mode")
+      `grow_vetoes` None                 -> unread ("Grow Today's holds")
+      else                               -> ok, `vetoes` = `grow_vetoes(grow)`
+    The day holds are read BEFORE the vetoes, so a held day never turns unread because a list is
+    missing. Never raises; an internal error is unread."""
+    try:
+        if not isinstance(grow, dict):
+            return {"state": "unread", "vetoes": None, "why": "Grow Today's call"}
+        hold = grow.get("entry_hold")
+        if isinstance(hold, dict):
+            why = str(hold.get("reason") or "an entry check holds the day").strip().rstrip(".")
+            return {"state": "held", "vetoes": None, "why": why}
+        if grow.get("tone") == "bear":
+            return {"state": "held", "vetoes": None, "why": "the market is in risk-off mode"}
+        vetoes = grow_vetoes(grow)
+        if vetoes is None:
+            return {"state": "unread", "vetoes": None, "why": "Grow Today's holds"}
+        return {"state": "ok", "vetoes": frozenset(vetoes), "why": None}
+    except Exception:
+        return {"state": "unread", "vetoes": None, "why": "Grow Today's holds"}
+
+
 def _result(state, *, cards=None, withdrawn=None, no_decision=None, cooled=None, banner=None) -> dict:
     cards = cards or []
     return {"state": state, "cards": cards, "withdrawn": withdrawn or [],
@@ -549,22 +578,15 @@ def _decide(record, today, now_et, scan_state, cards, grow, held, sold_today, al
     if ph == session_phase.AFTER_CLOSE:
         return _result(STATE_CLOSED, banner=_B_AFTER_CLOSE)
 
-    if not isinstance(grow, dict):
-        return _result(STATE_UNREAD, banner=_b_inputs("Grow Today's call"))
-    hold = grow.get("entry_hold")
-    if isinstance(hold, dict):
-        why = str(hold.get("reason") or "an entry check holds the day").strip().rstrip(".")
-        return _result(STATE_HELD, banner=f"Holding new buys today ({why}): no Watchlist name "
+    # C5a: the day holds and the per-name vetoes live in `email_gate`, so the morning email applies
+    # exactly what this lane does (one decision, two surfaces).
+    gate = email_gate(grow)
+    if gate["state"] == "unread":
+        return _result(STATE_UNREAD, banner=_b_inputs(gate["why"]))
+    if gate["state"] == "held":
+        return _result(STATE_HELD, banner=f"Holding new buys today ({gate['why']}): no Watchlist name "
                                           "is sized.")
-    if grow.get("tone") == "bear":
-        return _result(STATE_HELD, banner="Holding new buys today (the market is in risk-off "
-                                          "mode): no Watchlist name is sized.")
-
-    # C3b-2 (OQ1): Grow Today's risk holds veto a lane buy. Read AFTER the day holds above, so a held
-    # day never turns unread because a list is missing; unread = no card, not even an emailed one.
-    vetoes = grow_vetoes(grow)
-    if vetoes is None:
-        return _result(STATE_UNREAD, banner=_b_inputs("Grow Today's holds"))
+    vetoes = gate["vetoes"]
 
     # inputs that decide whether a name is the lane's at all: unread = no card, not even an emailed one
     grow_names, held_set, sold_set = _grow_names(grow), _tickset(held), _tickset(sold_today)
