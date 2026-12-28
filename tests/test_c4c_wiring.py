@@ -220,6 +220,7 @@ def test_watchlist_page_no_longer_says(gone):
     "Grow Today + its 📋 Watchlist block", "back at or near their entry",
     "back at or near its entry", "watchlist_release_offered(", "card_text(",
     '"deterioration_warning": _wl_ct["deterioration_warning"]',
+    '"institutional_lens": _wl_ct["institutional_lens"]',   # WatchlistLensBesideHold app leg
 ])
 def test_watchlist_page_says(present):
     assert present in _wl_page_src()

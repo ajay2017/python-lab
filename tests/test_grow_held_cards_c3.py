@@ -747,7 +747,20 @@ def test_pin_the_bear_path_carries_the_trend_caption_and_escapes_dollars():
     block = render[i_bear:i_bear + 1800]
     assert 'trend_hold.bear_caption(grow.get("trend_hold"))' in block
     assert 'st.caption(_bc.replace("$", "\\\\$"))' in block
-    assert block.index("Tone flips to Neutral") < block.index("bear_caption")
+    assert block.index("tone_freshness.bear_hold_caption(") < block.index("trend_hold.bear_caption")
+
+
+def test_pin_bear_path_caption_reads_home_tone_read_at_and_no_trend_rule():
+    # ToneFlipCaptionWrongRule: the bear caption comes from the one pure source, fed Home's
+    # tone read time; the old trend-line / volatility rule is gone from app.py entirely.
+    render = source_segment(APP, _fn(_tree(), "_render_grow_today"))
+    i_bear = render.index("if bear_msg:")
+    block = render[i_bear:i_bear + 1800]
+    assert "tone_freshness.bear_hold_caption(" in block
+    assert '_get_or_offline(_market_context, "tone_read_at")' in block
+    assert "_today_et()" in block and "_now_et()" in block
+    assert "Tone flips to Neutral or Growth" not in APP
+    assert "recovers above its trend line" not in APP
 
 
 def test_pin_pacing_disclosures_do_not_repeat_a_held_name_as_a_lead():
