@@ -3,10 +3,11 @@
 * AST pins on `_publish_new_position_budget`: the extension runs only when the lane is wired, after
   the lane merge and before the post-pass, from the SAME one allocations read and the held set the
   lane decision used.
-* AST pins on `_lane_room_links_brief`: one `_today_et()` read feeds the memo key and `measure`;
-  the failure path returns the worst case, never Grow-only; the ETF Grow pick loads the ETF lane's
-  way (`load_all(ticker)`, a different `st.cache_data` key from `load_all(ticker, "6mo")`); no
-  `.get(...) or {}` / `or []`.
+* AST pins on `_lane_room_links_brief` and (C4g) its extracted measuring block `_room_link_states`: the
+  brief reads `_today_et()` once and hands it over, the helper keys the memo and `measure` on that
+  `today` and reads no clock; the failure path returns the worst case, never Grow-only; the ETF Grow
+  pick loads the ETF lane's way (`load_all(ticker)`, a different `st.cache_data` key from
+  `load_all(ticker, "6mo")`); no `.get(...) or {}` / `or []`.
 * The helper is EXECUTED here: its source is cut out of app.py and run against a stubbed session
   and spy loaders, so the bundle map (`_grow_composites` first, only the missing names loaded), the
   per-ET-day pair memo and the 5-minute negative load memo are exercised, not just grepped.
@@ -82,7 +83,7 @@ def test_publish_initialises_held_before_the_lane_leg_and_takes_it_from_the_lane
 
 
 def test_no_constant_is_compared_in_the_helper_or_the_call_site():
-    for name in ("_lane_room_links_brief", "_publish_new_position_budget"):
+    for name in ("_lane_room_links_brief", "_room_link_states", "_publish_new_position_budget"):
         tree = _fn(name)
         for node in ast.walk(tree):
             if isinstance(node, ast.Compare):
@@ -91,15 +92,20 @@ def test_no_constant_is_compared_in_the_helper_or_the_call_site():
 
 
 # ═════════════════ _lane_room_links_brief: shape ═════════════════
-def test_the_helper_reads_today_once_and_shares_it_with_the_memo_key_and_measure():
+def test_the_brief_reads_today_once_and_the_helper_shares_it_with_the_memo_key_and_measure():
     fn = _fn("_lane_room_links_brief")
     (read,) = _calls(fn, "_today_et")
-    assign = next(n for n in ast.walk(fn) if isinstance(n, ast.Assign) and n.value is read)
-    today = assign.targets[0].id
-    (measure,) = _calls(fn, "measure")
-    assert isinstance(measure.args[2], ast.Name) and measure.args[2].id == today
-    body = ast.unparse(fn)
-    assert f"{today}.isoformat()" in body
+    (call,) = _calls(fn, "_room_link_states")                   # C4g: the measuring block is extracted
+    assert call.args[1] is read
+    assert ast.unparse(call.args[0]) == "_names['pairs']"
+    assert {k.arg: ast.unparse(k.value) for k in call.keywords} == {"grow": "_grow", "now": "_now_et()"}
+    assert not _calls(fn, "measure") and not _calls(fn, "load_all")
+    helper = _fn("_room_link_states")
+    (measure,) = _calls(helper, "measure")
+    assert isinstance(measure.args[2], ast.Name) and measure.args[2].id == "today"
+    body = ast.unparse(helper)
+    assert "today.isoformat()" in body
+    assert not _calls(helper, "_today_et") and not _calls(helper, "_now_et")      # the caller's clock
     assert "date.today" not in body and "utcnow" not in body
 
 
@@ -143,7 +149,7 @@ def test_a_failed_name_decision_is_executed_without_loading_or_a_memo_write(monk
 
 
 def test_etf_picks_load_the_etf_lanes_way_and_the_rest_through_the_parallel_loader():
-    fn = _fn("_lane_room_links_brief")
+    fn = _fn("_room_link_states")
     singles = _calls(fn, "load_all")
     assert len(singles) == 1 and len(singles[0].args) == 1 and not singles[0].keywords
     (par,) = _calls(fn, "_parallel_load_all")
@@ -152,16 +158,16 @@ def test_etf_picks_load_the_etf_lanes_way_and_the_rest_through_the_parallel_load
 
 
 def test_bundles_start_from_the_grow_composites_session_key():
-    body = _src_of("_lane_room_links_brief")
+    body = _src_of("_room_link_states")
     assert '"_grow_composites"' in body and "candidate_bundles(" in body
 
 
 def test_no_offline_sentinel_collapse_in_the_helper():
-    fn = _fn("_lane_room_links_brief")
-    for node in ast.walk(fn):
-        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
-            first = node.values[0]
-            assert not (isinstance(first, ast.Call) and _name(first) == "get"), ast.unparse(node)
+    for fn in (_fn("_lane_room_links_brief"), _fn("_room_link_states")):
+        for node in ast.walk(fn):
+            if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+                first = node.values[0]
+                assert not (isinstance(first, ast.Call) and _name(first) == "get"), ast.unparse(node)
 
 
 def test_the_two_memos_are_not_coordination_caches():
@@ -196,6 +202,7 @@ def _run(session, brief, allocs=None, held=("X", "Y"), *, today=TODAY, now=NOW, 
     ns = {"st": SimpleNamespace(session_state=session), "_today_et": lambda: today,
           "_now_et": lambda: now, "group_cap_surfaces": group_cap_surfaces,
           "load_all": _single, "_parallel_load_all": _parallel}
+    exec(compile(_src_of("_room_link_states"), "<app.py>", "exec"), ns)       # C4g: the extracted block
     exec(compile(_src_of("_lane_room_links_brief"), "<app.py>", "exec"), ns)
     return ns["_lane_room_links_brief"](brief, {} if allocs is None else allocs, set(held)), calls
 

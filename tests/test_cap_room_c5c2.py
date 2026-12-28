@@ -105,7 +105,9 @@ def test_w2_analysis_and_research_make_the_same_call_with_a_current_frame_only()
     by_port = {ast.unparse(_kw(c)["port_df"]): c for c in plan_calls}
     an, qr = by_port["_an_rooms_pdf"], by_port["_rb_rooms_pdf"]   # Research: `_relay_buy_view` (C3b)
     # C4c: the same analysis-mode call (the page's held set, the lazy ready source, the run's clock)
-    assert set(_kw(an)) == set(_kw(qr)) == {"port_df", "mode", "held", "wl_ready", "now_et"}
+    # C4g: both also seed the asked name's own bundle for the plan's room links
+    assert set(_kw(an)) == set(_kw(qr)) == {"port_df", "mode", "held", "wl_ready", "now_et",
+                                            "seed_bundles", "seed_trusted"}
     assert ast.unparse(_kw(an)["mode"]) == ast.unparse(_kw(qr)["mode"]) == "page_sizing.MODE_ANALYSIS"
     for local, frame in (("_an_rooms_pdf", "_an_pdf"), ("_rb_rooms_pdf", "_rb_bk['pdf']")):
         v = _assign_value(tree, local)

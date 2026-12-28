@@ -94,7 +94,8 @@ def test_budget_downstream_plan_is_a_thin_wrapper_over_page_sizing_plan_once():
     assert isinstance(c.func, ast.Attribute) and _src(c.func.value) == "page_sizing"
     assert not _calls(fn, "plan_downstream")
     sig = [a.arg for a in fn.args.kwonlyargs]
-    assert sig == ["port_df", "mode", "held", "wl_ready", "now_et"]
+    # C4g: `seed_bundles` / `seed_trusted` feed the `link_states` callable (tests/test_c4g_app_wiring.py)
+    assert sig == ["port_df", "mode", "held", "wl_ready", "now_et", "seed_bundles", "seed_trusted"]
     # the membership read and the lazy ready source reach the plan in analysis mode only
     assert _calls(fn, "watchlist_members")
     assert "MODE_ANALYSIS" in _src(_kw(c, "wl_members")) and "MODE_ANALYSIS" in _src(_kw(c, "wl_ready"))

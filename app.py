@@ -3845,6 +3845,79 @@ def _lane_size_fn(ncap):
     return _lane_sizer(_g, _net)
 
 
+def _room_link_states(pairs, today, grow=None, seed=None, seed_trusted=None, *, now):
+    """C4g (PlanDownstreamNoLinks) / C3b-8a: {pair: "linked" | "clear" | "unmeasured"} for `pairs` (sorted
+    upper-case ticker tuples), the measuring block `_lane_room_links_brief` ran, shared with
+    `_budget_downstream_plan`'s `link_states` callable. Render-only wiring over
+    `lane_room_links.measure`: the decision (what a state is, how a missing one reads) is the engine's.
+    `today` and `now` are the CALLER's clock (the engine's plan date for the callable), never read here:
+    `pair_link` cuts at the sessions strictly before `today`, and `now` only picks the 5-minute
+    `_lane_link_load_fail` bucket. Pair states are fixed for the ET day, so a pair is measured once per
+    day (`_lane_link_pairs_memo` = {"day", "pairs"}; another day's memo is ignored). Bundles start from
+    `_grow_composites` (Home's own); `seed` ({TICKER: bundle}, the asked name's own bundle from the
+    page) fills only a name Home has no bundle for; only the names still missing are loaded (an ETF
+    pick of `grow` the ETF lane's way, `load_all(ticker)`, every other name through
+    `_parallel_load_all`; a name whose load fails is not retried within the same 5-minute ET bucket).
+    A pair is written to the memo only when BOTH of its bundles came from Home or a 6-month load: a seed
+    counts only when its ticker is in `seed_trusted` (the page's bundle is a 6-month one), so a pair
+    measured on a 3-month or 1-year page bundle serves this run but never the memo, and no two pages can
+    disagree through it. Never raises: any error returns {}, which every caller reads as all linked."""
+    import logging
+    try:
+        from stock_analyzer import lane_room_links as _lrl
+        _day = today.isoformat()
+        _memo = st.session_state.get("_lane_link_pairs_memo")
+        _kept = (dict(_memo["pairs"]) if isinstance(_memo, dict) and _memo.get("day") == _day
+                 and isinstance(_memo.get("pairs"), dict) else {})
+        _states = {p: _kept[p] for p in pairs if p in _kept}
+        _need = [p for p in pairs if p not in _states]
+        if _need:
+            _gc = st.session_state.get("_grow_composites")
+            _bundles = group_cap_surfaces.candidate_bundles(_gc if isinstance(_gc, dict) else None, None)
+            _trusted = set(_bundles)
+            _six = ({str(t).strip().upper() for t in seed_trusted}
+                    if isinstance(seed_trusted, (set, frozenset, list, tuple)) else set())
+            for _t, _b in (seed.items() if isinstance(seed, dict) else ()):
+                _n = str(_t).strip().upper()
+                if _n and _n not in _bundles and _lrl.bundle_ok(_b):
+                    _bundles[_n] = _b
+                    if _n in _six:
+                        _trusted.add(_n)
+            _bucket = f"{_day}:{now.hour * 12 + now.minute // 5}"
+            _lf = st.session_state.get("_lane_link_load_fail")
+            _failed = (set(_lf["tickers"]) if isinstance(_lf, dict) and _lf.get("bucket") == _bucket
+                       and isinstance(_lf.get("tickers"), set) else set())
+            _want = sorted({n for p in _need for n in p})
+            _missing = [t for t in _want if t not in _bundles and t not in _failed]
+            _etf = _lrl.etf_pick_names(grow)
+            _loaded: dict = {}
+            for _t in (t for t in _missing if t in _etf):
+                try:
+                    _loaded[_t] = load_all(_t)
+                except Exception:
+                    _loaded[_t] = None
+            _rest = [t for t in _missing if t not in _etf]
+            if _rest:
+                _loaded.update(_parallel_load_all(_rest))
+            for _t, _b in _loaded.items():
+                if _lrl.bundle_ok(_b):
+                    _bundles[_t] = _b
+                    _trusted.add(_t)
+                else:
+                    _failed.add(_t)
+            st.session_state["_lane_link_load_fail"] = {"bucket": _bucket, "tickers": _failed}
+            _new = _lrl.measure(_need, _bundles, today)
+            _states.update(_new)
+            _cacheable = {p: s for p, s in _new.items()
+                          if _lrl.pair_cacheable(p, _bundles) and all(n in _trusted for n in p)}
+            if _cacheable:
+                st.session_state["_lane_link_pairs_memo"] = {"day": _day, "pairs": {**_kept, **_cacheable}}
+        return _states
+    except Exception as _exc:
+        logging.warning("Room link states failed: %s", _exc)
+        return {}
+
+
 def _lane_room_links_brief(brief, allocs, held):
     """C3b-8a (LaneNamesNoRoomLinks, Home leg): `brief` with Grow Today's `room_links` extended by the
     pairs among the Watchlist lane's names, the names holding an emailed allocation, and Grow Today's own
@@ -3861,6 +3934,8 @@ def _lane_room_links_brief(brief, allocs, held):
     `load_all(ticker)`, a different `st.cache_data` key from the `load_all(ticker, "6mo")` of every
     other loader; every other name through `_parallel_load_all`). A name whose load fails is not
     retried within the same 5-minute ET bucket (`_lane_link_load_fail`: no Yahoo burst on every rerun).
+    C4g: the measuring block itself is `_room_link_states` (shared with `_budget_downstream_plan`'s
+    `link_states` callable); this function keeps the name decision and the worst-case fallback.
     Both memos are internal plumbing (the `_wl_lane_record_cache` precedent), not coordination caches,
     so neither is registered in `coord_freshness`. `_parallel_load_all` has no timeout: a cold load can slow
     the trade / release buttons. A failure reads every pair as unmeasured (linked, the worst case),
@@ -3876,44 +3951,7 @@ def _lane_room_links_brief(brief, allocs, held):
         logging.warning("Lane room links: couldn't decide the names; every pair reads linked")
         return _lrl.extend_brief(brief, _names, {})
     try:
-        _today = _today_et()
-        _now = _now_et()
-        _day = _today.isoformat()
-        _memo = st.session_state.get("_lane_link_pairs_memo")
-        _kept = (dict(_memo["pairs"]) if isinstance(_memo, dict) and _memo.get("day") == _day
-                 and isinstance(_memo.get("pairs"), dict) else {})
-        _states = {p: _kept[p] for p in _names["pairs"] if p in _kept}
-        _need = [p for p in _names["pairs"] if p not in _states]
-        if _need:
-            _gc = st.session_state.get("_grow_composites")
-            _bundles = group_cap_surfaces.candidate_bundles(_gc if isinstance(_gc, dict) else None, None)
-            _bucket = f"{_day}:{_now.hour * 12 + _now.minute // 5}"
-            _lf = st.session_state.get("_lane_link_load_fail")
-            _failed = (set(_lf["tickers"]) if isinstance(_lf, dict) and _lf.get("bucket") == _bucket
-                       and isinstance(_lf.get("tickers"), set) else set())
-            _want = sorted({n for p in _need for n in p})
-            _missing = [t for t in _want if t not in _bundles and t not in _failed]
-            _etf = _lrl.etf_pick_names(_grow)
-            _loaded: dict = {}
-            for _t in (t for t in _missing if t in _etf):
-                try:
-                    _loaded[_t] = load_all(_t)
-                except Exception:
-                    _loaded[_t] = None
-            _rest = [t for t in _missing if t not in _etf]
-            if _rest:
-                _loaded.update(_parallel_load_all(_rest))
-            for _t, _b in _loaded.items():
-                if _lrl.bundle_ok(_b):
-                    _bundles[_t] = _b
-                else:
-                    _failed.add(_t)
-            st.session_state["_lane_link_load_fail"] = {"bucket": _bucket, "tickers": _failed}
-            _new = _lrl.measure(_need, _bundles, _today)
-            _states.update(_new)
-            _cacheable = {p: s for p, s in _new.items() if _lrl.pair_cacheable(p, _bundles)}
-            if _cacheable:
-                st.session_state["_lane_link_pairs_memo"] = {"day": _day, "pairs": {**_kept, **_cacheable}}
+        _states = _room_link_states(_names["pairs"], _today_et(), grow=_grow, now=_now_et())
         return _lrl.extend_brief(brief, _names, _states)
     except Exception as _exc:
         logging.warning("Lane room links failed: %s", _exc)
@@ -3998,18 +4036,36 @@ def _budget_price_map(_pdf):
         return {}
 
 
-def _budget_downstream_plan(ncap, asks, *, port_df, mode, held=None, wl_ready=None, now_et=None):
+def _plan_day_grow_today(day):
+    """Today's Grow Today brief from 🏠 Home's `_home_synth_cache` memo, only when the memo's `date` is
+    `day` (an ET date), else None: the `_memo_grow_today` read behind a same-day check (the read
+    `_release_budget_allocation_ui` makes). `_room_link_states` takes it as `grow`, to load an ETF Grow
+    pick the ETF lane's way. Reads only."""
+    _pg_memo = _get_or_offline(st.session_state, "_home_synth_cache")
+    if _get_or_offline(_pg_memo, "date") != day.isoformat():
+        return None
+    return _memo_grow_today(_pg_memo)
+
+
+def _budget_downstream_plan(ncap, asks, *, port_df, mode, held=None, wl_ready=None, now_et=None,
+                            seed_bundles=None, seed_trusted=None):
     """Watchlist / Analysis sizing from what is LEFT of today's budget (BuyWindowSplit Part 2 C4c).
     Render-only wiring over `page_sizing.plan`, the one sizing entry point: it re-reads trades and
     emailed allocations strictly (so a newer email/trade counts) and reads Home's published cache,
     memo and coordination epoch; the decision (session hold, Home's day plan, the Watchlist lane, the
-    never-above-Home's-count rule) is `page_sizing.plan`'s. Reads only: never writes, never consumes
-    room for another surface. `ncap` is `_effective_net_capital`'s dict (only `["budget_inputs"]` is
+    never-above-Home's-count rule) is `page_sizing.plan`'s. It writes only the two internal room-link
+    memos (`_lane_link_pairs_memo`, `_lane_link_load_fail`, through the `link_states` callable) and never
+    consumes room for another surface. `ncap` is `_effective_net_capital`'s dict (only `["budget_inputs"]` is
     read). `port_df` (required, ClusterWeightUncapped C5c) is the holdings frame the post-trade
     sector / group rooms are measured on, or None when that frame is stale (every size that needs a
     room is withheld). `mode` is `page_sizing.MODE_WATCHLIST` or `MODE_ANALYSIS`; `held` the page's
     upper-cased held set; `wl_ready` (analysis only) the lazy `_watchlist_ready_source()`; `now_et`
-    the page run's ONE clock (passed to `research_view` too), read here only when not given."""
+    the page run's ONE clock (passed to `research_view` too), read here only when not given.
+    `seed_bundles` / `seed_trusted` (C4g PlanDownstreamNoLinks): the asked names' own bundles
+    ({TICKER: bundle}) and the tickers among them whose bundle is a 6-month one, handed to
+    `_room_link_states` through the `link_states` callable, which `page_sizing.plan` calls only for an ask
+    that joins a name bought or allocated today (never outside the session). The callable reads no clock:
+    the plan's own date and the run's `_n` come in."""
     _n = now_et if now_et is not None else _now_et()
     return page_sizing.plan(
         ncap["budget_inputs"], _budget_strict_trades(), _budget_strict_allocations(),
@@ -4019,7 +4075,10 @@ def _budget_downstream_plan(ncap, asks, *, port_df, mode, held=None, wl_ready=No
         wl_members=(page_sizing.watchlist_members(st.session_state.get("watchlist"),
                                                   st.session_state.get("_db_load_failure"))
                     if mode == page_sizing.MODE_ANALYSIS else None),
-        wl_ready=(wl_ready if mode == page_sizing.MODE_ANALYSIS else None))
+        wl_ready=(wl_ready if mode == page_sizing.MODE_ANALYSIS else None),
+        link_states=lambda _ls_pairs, _ls_day: _room_link_states(
+            _ls_pairs, _ls_day, grow=_plan_day_grow_today(_ls_day), seed=seed_bundles,
+            seed_trusted=seed_trusted, now=_n))
 
 
 def _release_budget_allocation_ui(tk):
@@ -8181,7 +8240,9 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
     the page already holds (Home: `portfolio_value`, `_f255_net_cap`, `_f255_nc`). Returns
     `compose`'s dict plus `book` and `run`, and (A8 C2-3) the `price_check` and `now_et` the
     decision read, so the 📄 Full report reads the same cross-check and clock. Raises what
-    `compose` raises.
+    `compose` raises. `bundle` MUST be a 6-month `load_all` bundle (Home's `_last_held_data` /
+    `_grow_composites`, or Research's `load_all(t)`): C4g seeds the plan's room links with it as
+    trusted, so a pair measured on it is written to the shared day memo.
 
     Batch 1b C3c: a caller-passed `book` must come with the `run` context built over the same
     set of tickers (`_relay_buy_views` builds ONE of each per page run), else this raises
@@ -8233,7 +8294,10 @@ def _relay_buy_view(ticker, bundle, *, view_pdf, portfolio_value, net_capital, n
                 _budget_downstream_plan(
                     ncap, [_rb_ask["ask"]], port_df=_rb_rooms_pdf,
                     mode=page_sizing.MODE_ANALYSIS, held=_rb_bk["held_set"],
-                    wl_ready=_rb_ready, now_et=_rb_now)
+                    wl_ready=_rb_ready, now_et=_rb_now,
+                    # C4g: the asked name's own 6-month bundle (Home's cache, or Research's
+                    # `load_all`), so its room links fetch nothing extra for it
+                    seed_bundles={ticker: bundle}, seed_trusted={ticker})
                 if _rb_ask["ask"] is not None else None)
             return {"ask": _rb_ask, "plan": _rb_plan,
                     "portfolio_value": portfolio_value,
@@ -32096,6 +32160,10 @@ elif page == "📈 Analysis":
     _an_trend_state = _an_rc["trend_state"]
     _an_run_ctx = _an_rc["run_ctx"]
     _an_entry = {}
+    # C4g: each asked name's own bundle for the plan's room links: the 6-month `group_bundle`, else the
+    # page bundle except on a 3-month page (which seeds nothing); `_an_seed6` = the names whose bundle is a 6-month one (the pair memo's rule).
+    _an_seed = {}
+    _an_seed6 = set()
     _an_now_et = _now_et()
     _an_epoch = _coord_epoch()
     # XcheckBuyHold C2: each analysed name's own cross-check, read once here (5-min cached per
@@ -32125,6 +32193,17 @@ elif page == "📈 Analysis":
             ticker=_t, bundle=_r, sctx=_an_in["sctx"], news_items=_an_in["news_items"],
             book=_an_book, run=_an_rc, today=_today_et(), now_et=_an_now_et, epoch=_an_epoch,
             price_check=_an_pc.get(_t))
+        _an_gbk = _an_book.get("group_bundle")
+        # A 3-month page whose 6-month load failed seeds nothing: ~62 returns can read a pair "clear"
+        # that six months reads linked, so the helper retries the 6-month load and a failure reads
+        # unmeasured (linked). Any other page seeds its bundle; only a 6-month one is trusted.
+        if _an_gbk:
+            _an_seed[_t] = _an_gbk
+            _an_seed6.add(_t)
+        elif period != "3mo":
+            _an_seed[_t] = _r
+            if period == "6mo":
+                _an_seed6.add(_t)
     # The budget asks and the ONE downstream plan, built before anything is drawn
     # (batch 1b C1a): the decision line below states the same call 🏠 Research a Stock does, and
     # Research's "Buy today" reads this page's own plan. Draws nothing; the sizes, budget
@@ -32156,6 +32235,7 @@ elif page == "📈 Analysis":
     _an_bplan = _budget_downstream_plan(
         _f255_nc, _an_asks, port_df=_an_rooms_pdf, mode=page_sizing.MODE_ANALYSIS,
         held=_an_held_set, wl_ready=_watchlist_ready_source(), now_et=_an_now_et,
+        seed_bundles=_an_seed, seed_trusted=_an_seed6,
     )
 
     # Batch 1b C1a (owner Q1 = B): ONE decision line per ticker, relayed (`analysis_verdict_line`):
