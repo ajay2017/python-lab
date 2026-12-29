@@ -130,6 +130,7 @@ from stock_analyzer import sell_card_owner
 from stock_analyzer import sell_signal_trim   # SellSignalEitherOr: the Sell signal is one sized trim; a Strong Sell before earnings exits
 from stock_analyzer import conditional_exit   # B1: a watch-the-close stop is a conditional exit, not a sale
 from stock_analyzer import macro_trim_target
+from stock_analyzer import macro_trim_pace   # S3 MacroTrimRepeatsAfterLog: one pre-event trim per event, net of the logged sales
 from stock_analyzer import macro_affected   # B2 C2: the macro "Affected" wording, shared with act_today_view
 from stock_analyzer import held_trim_owner
 from stock_analyzer import brief_trim_merge
@@ -4475,7 +4476,9 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                  news_window_label: str | None = None,
                  macro_exclude=None,
                  now_et=None,
-                 fixed_trim=None) -> list[dict]:
+                 fixed_trim=None,
+                 macro_trades=None,
+                 macro_trades_unread: bool = False) -> list[dict]:
     """
     Build the Review Before Close list.
 
@@ -4515,6 +4518,12 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
     earnings-week rule for now; its card is a Watch with the phrase and no trim. A day-ahead
     OPEN / MAYBE card is "medium" priority whatever its days (an MLK-Friday last-session trim must
     not sort below day-3 items). None leaves every card byte-identical.
+
+    macro_trades / macro_trades_unread (S3 MacroTrimRepeatsAfterLog): the trade journal and
+    whether it couldn't be read. The macro pre-event trim is ONE trim per event: every SELL of an
+    affected-sector name dated in the event's window counts toward it (`macro_trim_pace`), so a
+    followed trim is not sized again. `macro_trades=None` with `macro_trades_unread=False` (a caller
+    with no journal) leaves the card byte-identical; unread keeps the full trim plus a rider.
     """
     items: list[dict] = []
     held_tickers = _held_tickers(port_df)
@@ -5321,12 +5330,24 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
         _m_skipped = None
         _m_beside = ""
         _m_all_covered = None
+        # S3: this event's one trim, net of the sales already logged in its window.
+        _pn = {"state": macro_trim_pace.FRESH}
+        _pace_done = False
         if (not _is_broad and exposure_pct > MACRO_AFFECTED_TRIM_THRESHOLD_PCT
                 and not sector_rows.empty and portfolio_value > 0):
+            if macro_trades is not None or macro_trades_unread:
+                _pn = macro_trim_pace.net(
+                    MACRO_AFFECTED_TRIM_REDUCTION_PP, portfolio_value,
+                    None if macro_trades_unread else macro_trim_pace.sales_in_window(
+                        macro_trades, ev_date, today, ev_affected_sectors,
+                        macro_trim_pace.held_sector_map(port_df)))
+            _pace_done = _pn["state"] == macro_trim_pace.DONE
             try:
-                _pick = macro_trim_target.pick(
+                _pick = None if _pace_done else macro_trim_target.pick(
                     _macro_trim_rows(sector_rows), _macro_cover, portfolio_value,
-                    exclude=macro_exclude or ())
+                    exclude=macro_exclude or (),
+                    reduction_pp=(_pn["remaining_pp"]
+                                  if _pn["state"] == macro_trim_pace.REST else None))
             except Exception as _e:  # noqa: BLE001 — fail toward no trade, said out loud
                 _log.warning("brief macro trim target failed: %s: %s",
                              type(_e).__name__, _e)
@@ -5346,6 +5367,17 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                 "sized; your stops stay in place. Sized de-risking is reserved for "
                 "events that hit a concentrated sector you can actually prune."
             )
+        elif _pace_done:
+            # S3: the sales logged in the event's window already cover its one trim.
+            action = {
+                "type":          "WATCH",
+                "from_exposure": exposure_pct,
+                "threshold":     MACRO_AFFECTED_TRIM_THRESHOLD_PCT,
+                "pace":          "done",
+            }
+            why = macro_trim_pace.done_why(
+                _pn, MACRO_AFFECTED_TRIM_REDUCTION_PP,
+                f"{ev.get('event', 'Macro event')} ({ev_date})")
         elif _pick is not None and _pick["target"] is not None:
             # The weakest affected name not already sold in Act Today (or, with no
             # measured score among them, the largest -- see macro_trim_target).
@@ -5368,7 +5400,20 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
             trim_dollars = _pick["sizing"]["trim_dollars"]
             trim_shares  = _pick["sizing"]["trim_shares"]
             new_exposure = max(0.0, exposure_pct - reduction_pp)
-            if weak_price <= 0 or trim_shares < 1:
+            if _pn["state"] == macro_trim_pace.REST and weak_price > 0 and trim_shares < 1:
+                # S3: what is left of the event's one trim is under one share of the pick: no
+                # trim is sized, and the line says what is left (the sales do not "cover" it).
+                action = {
+                    "type":          "WATCH",
+                    "from_exposure": exposure_pct,
+                    "threshold":     MACRO_AFFECTED_TRIM_THRESHOLD_PCT,
+                    "pace":          "done",
+                }
+                why = macro_trim_pace.rest_under_share_why(
+                    _pn, MACRO_AFFECTED_TRIM_REDUCTION_PP,
+                    f"{ev.get('event', 'Macro event')} ({ev_date})",
+                    weak_ticker, weak_price)
+            elif weak_price <= 0 or trim_shares < 1:
                 # No whole-share trim can be sized (price unavailable, or the
                 # target trim is under one share): WATCH, never a 0-share trade.
                 # (Two `$` in `why` are safe: the Review card is ONE raw-HTML
@@ -5437,6 +5482,17 @@ def _review_list(port_df, news_items, macro_events, held_data, today,
                     _extra.append(_beside)
                 if _extra:
                     why = why + " " + " ".join(_extra)
+                # S3: said LAST, so `macro_affected._rewrite_trim_why` (which re-reads the text
+                # up to the beside sentence) keeps it on a recovery.
+                if _pn["state"] == macro_trim_pace.REST:
+                    action["pace"] = "rest"
+                    action["pace_sold_dollars"] = _pn["sold_dollars"]
+                    why = why + " " + macro_trim_pace.rest_sentence(
+                        _pn, MACRO_AFFECTED_TRIM_REDUCTION_PP)
+                elif _pn["state"] == macro_trim_pace.UNREAD:
+                    why = why + " " + macro_trim_pace.unread_rider(
+                        MACRO_AFFECTED_TRIM_REDUCTION_PP, _pn.get("target_dollars"),
+                        macro_trim_pace.window_start(ev_date))
         elif _pick is not None and _pick["all_covered"]:
             # Over threshold, but every affected holding already has an Act Today
             # sale at least as large as this trim — defer to those instead of
@@ -5667,7 +5723,8 @@ def _rewrite_macro_affected(act: list[dict], reduced: set[str],
 def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_events,
                            held_data, today, portfolio_value, act, deterioration,
                            premortem_triggers, news_ts, news_label, now_et=None, review=None,
-                           fixed_trim=None, sell_signal_view=None):
+                           fixed_trim=None, sell_signal_view=None,
+                           macro_trades=None, macro_trades_unread=False):
     """BriefBreachRestore: T's other per-name calls with the breach rows skipped.
 
     fixed_trim (FixedPctTrimRepeatsAfterLog C1): the build's `fixed_trim_session.Ctx`, forked so
@@ -5715,7 +5772,8 @@ def _breach_alternate_pass(port_df, alert_list, risk_recs, news_items, macro_eve
             portfolio_value=portfolio_value, act_today=act_alt,
             deterioration=deterioration, news_window_start_ts=news_ts,
             news_window_label=news_label, macro_exclude=breach, now_et=now_et,
-            fixed_trim=_alt_ft)
+            fixed_trim=_alt_ft, macro_trades=macro_trades,
+            macro_trades_unread=macro_trades_unread)
         act_alt = fixed_trim_session.keep_riders(act_alt)
         review_alt = fixed_trim_session.keep_riders(review_alt)
         news_card_text.point_to_stop_card(act_alt, review_alt)
@@ -6028,7 +6086,9 @@ def build_daily_briefing(
                                   deterioration=deterioration,
                                   news_window_start_ts=_news_ts,
                                   news_window_label=_news_label,
-                                  now_et=now_et, fixed_trim=_ft)
+                                  now_et=now_et, fixed_trim=_ft,
+                                  macro_trades=trades_df,
+                                  macro_trades_unread=_trades_unread)
             # A fold rewrites a deterioration directive from its size-free text: re-append a lost
             # "couldn't check" rider so an unread journal never reads as clean.
             act = fixed_trim_session.keep_riders(act)
@@ -6285,7 +6345,8 @@ def build_daily_briefing(
     _breach_alts = _breach_alternate_pass(
         port_df, alert_list, risk_recs, news_items, macro_events, held_data, today,
         portfolio_value, act, deterioration, premortem_triggers, _news_ts, _news_label,
-        now_et=now_et, review=review, fixed_trim=_ft, sell_signal_view=_ssv)
+        now_et=now_et, review=review, fixed_trim=_ft, sell_signal_view=_ssv,
+        macro_trades=trades_df, macro_trades_unread=_trades_unread)
     _det_basis = protective_coverage.deterioration_basis(spy_df)
     # R6 C2 (ExitSignalFlicker): what this build saw of every held name, for the
     # `exit_tier_sightings` capture. Computed here, inside a try, so a fault in this

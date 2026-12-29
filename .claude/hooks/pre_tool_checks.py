@@ -1980,6 +1980,7 @@ _GATE_FILES = {
     # wired): holds a new buy while the name's own chart reads EXIT and states the price it clears at;
     # a wrong read buys a falling name or holds a clean one.
     "stock_analyzer/own_chart_hold.py",
+    "stock_analyzer/macro_trim_pace.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

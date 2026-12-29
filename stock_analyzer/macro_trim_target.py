@@ -9,8 +9,8 @@ card's attribution ticker, a one-share sell), so the trim slid to a stronger nam
 line saying why. Now a name is passed over only when today's Act Today call really sells
 at least as much of it as this trim would, and the card says so.
 
-  size_trim(weight, price, portfolio_value) -> {"reduction_pp", "trim_dollars", "trim_shares"}
-  pick(rows, act_cover, portfolio_value, exclude=()) -> {
+  size_trim(weight, price, portfolio_value, reduction_pp=None) -> {"reduction_pp", "trim_dollars", "trim_shares"}
+  pick(rows, act_cover, portfolio_value, exclude=(), reduction_pp=None) -> {
       "target", "sizing", "conviction_unmeasured", "skipped_ahead", "all_covered", "beside",
       "sizes"}
   all_covered_why(exposure_pct, names)      -> str
@@ -62,13 +62,16 @@ def _finite(x) -> bool:
         return False
 
 
-def size_trim(weight, price, portfolio_value) -> dict:
+def size_trim(weight, price, portfolio_value, reduction_pp=None) -> dict:
     """The pre-event trim for one holding: `MACRO_AFFECTED_TRIM_REDUCTION_PP` percentage
     points of the book, capped at the position's own weight, floored to whole shares, with
     the displayed dollars and pp reconciled to the rounded share count (so "N shares
     (~$X)" has X = N x price). Moved verbatim from `daily_briefing._review_list` section
-    5 (numbers identical)."""
-    reduction_pp = min(MACRO_AFFECTED_TRIM_REDUCTION_PP, weight)
+    5 (numbers identical). `reduction_pp` (S3 MacroTrimRepeatsAfterLog, `macro_trim_pace`):
+    the points still to trim once the event's logged sales are counted, in place of the
+    constant; None (the default) is the constant, byte-identical."""
+    reduction_pp = min(MACRO_AFFECTED_TRIM_REDUCTION_PP if reduction_pp is None
+                       else reduction_pp, weight)
     trim_dollars = round(portfolio_value * (reduction_pp / 100), 0)
     # Floored (owner 2026-10-23: never round a sub-share excess up to 1).
     trim_shares = trim_sizing.shares_for_dollars(trim_dollars, price)
@@ -98,7 +101,7 @@ def _score_key(row) -> tuple:
     return (float(row["score"]), str(row.get("ticker")))
 
 
-def pick(rows, act_cover, portfolio_value, exclude=()) -> dict:
+def pick(rows, act_cover, portfolio_value, exclude=(), reduction_pp=None) -> dict:
     """The row the macro trim lands on. See the module doc. Returns
     {"target": row | None, "sizing": dict | None, "conviction_unmeasured": bool,
      "skipped_ahead": [{"ticker", "reason": "exit" | "covers"}],
@@ -110,7 +113,8 @@ def pick(rows, act_cover, portfolio_value, exclude=()) -> dict:
     before the target, in rank order. `beside` = the target's own cover state when the
     Act call sells it too but not enough to cover this trim. `sizes` = the whole-share trim of
     every row not silently excluded (B2 C2: the Brief stores each passed-over name's size so
-    the view can re-read its cover after a stop breach recovers)."""
+    the view can re-read its cover after a stop breach recovers). `reduction_pp` (None = the
+    constant) is passed to every `size_trim`; the ranking never changes."""
     out = {"target": None, "sizing": None, "conviction_unmeasured": False,
            "skipped_ahead": [], "all_covered": False, "beside": None, "sizes": {}}
     rows = [r for r in (rows or []) if isinstance(r, dict) and _norm(r.get("ticker"))]
@@ -125,7 +129,8 @@ def pick(rows, act_cover, portfolio_value, exclude=()) -> dict:
         w = r.get("weight")
         px = r.get("price")
         sz = size_trim(float(w) if _finite(w) else 0.0,
-                       float(px) if _finite(px) else 0.0, float(portfolio_value))
+                       float(px) if _finite(px) else 0.0, float(portfolio_value),
+                       reduction_pp=reduction_pp)
         entry = act_sell_cover.cover_for(act_cover, t)
         out["sizes"][t] = sz["trim_shares"]
         pool.append((r, sz, act_sell_cover.cover_state(entry, sz["trim_shares"]), entry))
