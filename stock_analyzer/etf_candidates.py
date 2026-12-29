@@ -27,13 +27,21 @@ own style.
 """
 from __future__ import annotations
 
-import math
-
-from stock_analyzer.constants import (
-    COMPOSITE_STRONG_BUY,
-    ETF_AUM_THIN_FLOOR_USD,
-)
+from stock_analyzer.constants import COMPOSITE_STRONG_BUY
 from stock_analyzer import asset_type as _asset_type_mod
+from stock_analyzer import fund_buy_bar as _fund_buy_bar
+
+# Grow's non-bull-day screen-out text (a text, not a decision value). Exported
+# so daily_briefing can compare against the constant, not its own literal.
+REASON_BULL_DAYS_ONLY = "bull days only"
+
+# Legacy Grow reasons for the fund_buy_bar data / policy legs (byte-identical to
+# the pre-EtfBuyBarSplit texts; the golden in tests/test_etf_candidates.py pins them).
+_LEGACY_DATA_REASONS = {
+    _fund_buy_bar.LEG_TOTAL_UNREAD: "ETF composite unavailable",
+    _fund_buy_bar.LEG_AUM_UNREAD:   "fund size unknown",
+    _fund_buy_bar.LEG_AUM_LOW:      "AUM below floor",
+}
 
 
 def resolve_etf_candidates(registry_payload: "dict | None", held_tickers) -> "list[dict] | None":
@@ -128,9 +136,14 @@ def etf_newpick_eligible(bundle: "dict | None", tone: str) -> "tuple[bool, str |
       7. total_assets missing/NaN (D-A)         -> "fund size unknown"
          total_assets < ETF_AUM_THIN_FLOOR_USD  -> "AUM below floor"
          (strict "<", mirrors etf_aum_thin — a value exactly AT the floor passes)
-      8. tone != "bull"                         -> "bull days only"
+      8. tone != "bull"                         -> REASON_BULL_DAYS_ONLY ("bull days only")
       9. etf_total < COMPOSITE_STRONG_BUY       -> "composite {x} below {y}"
      10. otherwise                              -> (True, None)
+
+    Legs 1-5 are inline here. Legs 6-9 come from `fund_buy_bar` (`score_legs`
+    for 6, 7 and 9, `up_day_leg` for 8), the one fund bar every buy surface
+    reads (EtfBuyBarSplit); this function maps them back to the legacy reason
+    texts above and keeps the order total -> AUM -> tone -> score.
     """
     if not bundle:
         return False, "ETF data unavailable"
@@ -151,38 +164,21 @@ def etf_newpick_eligible(bundle: "dict | None", tone: str) -> "tuple[bool, str |
             else "technical trend unmeasured"
         )
 
-    etf_total = bundle.get("etf_total")
-    if etf_total is None:
-        return False, "ETF composite unavailable"
-    try:
-        etf_total = float(etf_total)
-    except (TypeError, ValueError):
-        return False, "ETF composite unavailable"
-    if not math.isfinite(etf_total):
-        return False, "ETF composite unavailable"
+    # Legs 6-9 (composite readable, fund size, up day, composite bar) come from
+    # fund_buy_bar, the one fund bar every buy surface reads (EtfBuyBarSplit).
+    # The reason strings below are Grow's legacy texts, unchanged, and the order
+    # stays total -> AUM -> tone -> score.
+    s = _fund_buy_bar.score_legs(bundle)
+    if s["state"] == "not_fund":  # reached only by a non-dict mapping bundle; fail closed
+        return False, "not classified as an ETF"
+    if s["state"] != "clear" and s["leg"] in _LEGACY_DATA_REASONS:
+        return False, _LEGACY_DATA_REASONS[s["leg"]]
 
-    # Explicit is-None check (not `... or {}`) -- etf_facts legitimately being
-    # None (a real ETF whose facts fetch failed) must fail closed to "unknown"
-    # here, same outcome either way, but written as an explicit check to stay
-    # clear of the OFFLINE_SENTINEL_COLLAPSE antipattern shape.
-    _etf_facts = bundle.get("etf_facts")
-    total_assets = _etf_facts.get("total_assets") if _etf_facts is not None else None
-    if total_assets is None:
-        return False, "fund size unknown"
-    try:
-        total_assets = float(total_assets)
-    except (TypeError, ValueError):
-        return False, "fund size unknown"
-    if total_assets != total_assets:  # NaN
-        return False, "fund size unknown"
-    if total_assets < ETF_AUM_THIN_FLOOR_USD:
-        return False, "AUM below floor"
+    if _fund_buy_bar.up_day_leg(tone)["state"] != "clear":
+        return False, REASON_BULL_DAYS_ONLY
 
-    if tone != "bull":
-        return False, "bull days only"
-
-    if etf_total < COMPOSITE_STRONG_BUY:
-        return False, f"composite {etf_total:.1f} below {COMPOSITE_STRONG_BUY}"
+    if s["leg"] == _fund_buy_bar.LEG_SCORE:
+        return False, f"composite {s['values']['total']:.1f} below {COMPOSITE_STRONG_BUY}"
 
     return True, None
 

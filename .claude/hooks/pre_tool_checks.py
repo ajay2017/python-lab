@@ -1956,6 +1956,10 @@ _GATE_FILES = {
     # account-total and margin-call figures (the leverage limit's own, never journal MV + the raw
     # synced cash); a wrong figure reads leverage LOW after a margin buy.
     "stock_analyzer/account_leverage.py",
+    # EtfBuyBarSplit C1 (2026-12-28, owner Q1-Q3): the ONE fund buy bar (composite, fund size,
+    # up day) Grow Today delegates to and every page check reads from C2; a wrong leg buys a fund
+    # under the bar or holds one Grow buys.
+    "stock_analyzer/fund_buy_bar.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.
