@@ -1985,6 +1985,12 @@ _GATE_FILES = {
     # has no Sell-signal decision and whether Act Today's header steps down; a wrong read passes an
     # unchecked holding as clean, or hints at a sale beside a live stop.
     "stock_analyzer/withheld_sell_check.py",
+    # YoungListingPolicy C0 (2026-12-29, docs/plans/young-listing-policy.md): what a young listing
+    # switches off and until when (the group, stop, verdict and trend-break dates from its first
+    # close, the measured-again date) and the pre-buy decision block on the override pages; a wrong
+    # date or line hides an unprotected buy or a book-wide buy hold.
+    "stock_analyzer/listing_age.py",
+    "stock_analyzer/young_listing.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.
