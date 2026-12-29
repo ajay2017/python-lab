@@ -21,6 +21,7 @@ from stock_analyzer import fund_buy_bar as _fbb
 from stock_analyzer import journal_read as _jr
 from stock_analyzer import macro_read as _mr
 from stock_analyzer import macro_sector_gate as _msg
+from stock_analyzer import own_chart_hold as _och
 from stock_analyzer import price_dispute_hold as _pdh
 from stock_analyzer import session_label as _sl
 from stock_analyzer import session_phase as _sp
@@ -418,6 +419,25 @@ def check_stretch(ctx):
     return r
 
 
+def check_deterioration(ctx):
+    """D1 C2 (docs/plans/falling-name-hold.md; gate G-42): a not-held new entry is HELD while its OWN
+    chart reads EXIT: the drop from the 63-bar high is at or past the ATR-scaled EXIT line AND the
+    price is under its 50-day average, both from completed daily bars as of ``ctx["as_of"]``
+    (``own_chart_hold.entry_result``). ``ctx["as_of"]`` None / absent = not wired = no hold and no
+    note (the ``check_stretch`` precedent). A wired check that can't read the chart holds as the
+    abstention ``deterioration_unread`` (no gate id), never a pass; a young listing (under 50 completed
+    sessions) passes with a ``young`` note. There is NO Grow-lane bypass: 🏠 Grow Today holds this
+    check too, so a Grow-lane name is not exempt. A ``deterioration`` hold carries the calling surface's
+    ``gate_ids["deterioration"]`` (G-42 on the Watchlist). Runs after ``check_stretch`` and before
+    ``check_price_dispute`` (a stretched name stays G-40-bound)."""
+    if ctx.get("as_of") is None:
+        return None
+    r = _och.entry_result(ctx.get("bundle"), ctx["as_of"])
+    if r is not None and r.get("kind") == "hold" and r.get("check") == _och.CHECK_HOLD:
+        r = {**r, "gate_id": _gid(ctx, "deterioration")}
+    return r
+
+
 def check_price_dispute(ctx):
     """XcheckBuyHold C1 (docs/plans/xcheck-buy-hold.md): a not-held new entry OUTSIDE Grow Today's
     lane is HELD while its two price sources disagree (`price_dispute_hold.entry_result`).
@@ -564,13 +584,13 @@ def check_fund_up_day(ctx):
 
 
 # stale -> fund_bar -> tone -> fund_up_day -> macro -> news -> earnings -> journal -> trend ->
-# stretch -> price_dispute. A future check is one function above plus one entry here.
+# stretch -> deterioration -> price_dispute. A future check is one function above plus one entry here.
 # (`check_fund_bar` binds before the tone and the trend, owner Q1; `check_fund_up_day` sits right
 # after `check_tone` so on a bear / unread market `check_tone` speaks once. Both return None for a
 # non-fund, so a stock's run is unchanged. EtfBuyBarSplit C2b.)
 DEFAULT_CHECKS = (check_stale, check_fund_bar, check_tone, check_fund_up_day, check_macro,
                   check_news, check_earnings, check_journal, check_trend, check_stretch,
-                  check_price_dispute)
+                  check_deterioration, check_price_dispute)
 
 DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 
@@ -583,7 +603,7 @@ DEFAULT_GATE_IDS = {"tone": None, "macro": None}
 _ABSTENTION_CHECKS = frozenset({"tone_unread", _mr.CHECK_UNREAD, _jr.CHECK_UNREAD,
                                 _bcs.CHECK_EARNINGS_UNKNOWN, _th.CHECK_UNREAD,
                                 _es.CHECK_UNREAD, _pdh.CHECK_PRICE_DISPUTE,
-                                _fbb.CHECK_FUND_BAR_UNREAD})
+                                _fbb.CHECK_FUND_BAR_UNREAD, _och.CHECK_UNREAD})
 
 
 def _binding_hold(holds):
@@ -608,8 +628,8 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     the news note; ``news_read_failed`` True = the headline read itself raised.
 
     ``news`` is ``{"compound", "n", "headline"}`` or None. ``gate_ids`` maps
-    "tone"/"macro" (and "trend" / "stretch") to the calling surface's ledger gate id (stale/news/earnings
-    never carry one). ``macro_map`` is ``macro_block_map``'s result (None = the
+    "tone"/"macro" (and "trend" / "stretch" / "deterioration") to the calling surface's ledger gate id
+    (stale/news/earnings never carry one). ``macro_map`` is ``macro_block_map``'s result (None = the
     calendar couldn't be read: a HOLD, ``macro_unread``). ``trades_read`` is False
     when the surface's strict read of the trade journal failed (a HOLD,
     ``trades_unread``: the app can't tell whether the name was sold today); None
@@ -620,8 +640,10 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
     crashed, so an unknown-sector macro hold says "couldn't be resolved" rather than
     "no sector label from the data provider". ``as_of`` (B3) is the ET date the price stretch
     is measured as of (completed bars before it): None = the stretch check is not wired and
-    holds nothing; ``grow_lane`` True = 🏠 Grow Today's own name (the stretch check passes with a
-    lane note), False / None = the check applies. ``price_check`` (XcheckBuyHold C1) is
+    holds nothing (and the own-chart check, D1 C2, reads the same ``as_of``: completed bars before it,
+    held as ``deterioration`` / ``deterioration_unread``); ``grow_lane`` True = 🏠 Grow Today's own name
+    (the stretch check passes with a lane note; the own-chart check has no lane bypass), False / None =
+    the check applies. ``price_check`` (XcheckBuyHold C1) is
     `price_dispute_hold.ticker_input`'s result for this name: a disputed one holds it
     (``price_dispute``, an abstention: no gate id, no ledger row), an unchecked one adds the
     "couldn't be checked against a second source" note; None = not wired (no hold, no note).
@@ -650,7 +672,7 @@ def entry_check(*, bundle=None, tone_state=None, sector=None, macro_map=None,
             unchecked.append({"check": r.get("check"), "why": r.get("why")})
         elif kind == "passed":
             note = {"check": r.get("check"), "detail": r.get("detail")}
-            for k in ("n", "compound", "stretch", "lane"):
+            for k in ("n", "compound", "stretch", "lane", "young"):
                 if k in r:
                     note[k] = r[k]
             passed.append(note)
@@ -1148,6 +1170,11 @@ HELD_KIND_LABELS = {
     "stretch_unread": "price stretch couldn't be measured",
     # XcheckBuyHold C1: the two price sources disagree on the prior close or the live price
     "price_dispute": "price sources disagree",
+    # D1 C2 (G-42): the name's own chart reads EXIT, or couldn't be read. These are HOLD-check names
+    # (the `hold_kind` namespace); `fixed_trim_session.KIND_DETERIORATION` is the same string in an
+    # unrelated namespace and has its own label map: never merge the two.
+    "deterioration": "own chart reads EXIT",
+    "deterioration_unread": "own chart couldn't be read",
 }
 
 
@@ -1364,6 +1391,29 @@ def _stretch_tile(holds, passed, crashed) -> "dict | None":
     return {"label": "Stretch", "state": True, "detail": str(note.get("detail") or "")}
 
 
+def _chart_tile(holds, passed, crashed) -> "dict | None":
+    """The "Own chart" tile (D1 C2, G-42): "not checked" when the entry check crashed (read FIRST, the
+    ``_stretch_tile`` rule); None when the check left nothing on the decision (not wired); False on a
+    ``deterioration`` hold (its reason, which ends with the clear price) or on the unread abstention
+    ("couldn't be read"); None-state with the note's detail for a young listing (the 50-day own-chart
+    check doesn't apply); True with the pass note's detail on a clear."""
+    if crashed:
+        return {"label": "Own chart", "state": None, "detail": "not checked"}
+    hold = next((h for h in holds if isinstance(h, dict)
+                 and h.get("check") in (_och.CHECK_HOLD, _och.CHECK_UNREAD)), None)
+    note = next((p for p in passed if isinstance(p, dict)
+                 and p.get("check") == _och.CHECK_HOLD), None)
+    if hold is None and note is None:
+        return None
+    if hold is not None:
+        if hold.get("check") == _och.CHECK_UNREAD:
+            return {"label": "Own chart", "state": False, "detail": "couldn't be read"}
+        return {"label": "Own chart", "state": False, "detail": str(hold.get("reason") or "held")}
+    if note.get("young") is True:
+        return {"label": "Own chart", "state": None, "detail": str(note.get("detail") or "")}
+    return {"label": "Own chart", "state": True, "detail": str(note.get("detail") or "")}
+
+
 def _fund_tiles(decision, holds, passed, crashed) -> "list[dict]":
     """The "Fund bar" and "Fund up day" tiles (EtfBuyBarSplit), LAST on the card so every
     existing tile keeps its index. A tile shows only when its check left a hold or a pass note;
@@ -1415,7 +1465,8 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
     trend holds (``trend_held``) shows that tile alone. B3 (entry timing C1) appends a "Stretch"
     tile LAST (after Journal / Sold today) whenever the price-stretch check left a hold or a pass
     note on the decision, or the entry check crashed (it then reads "not checked", like every
-    other tile, N5); it is absent when the check is not wired."""
+    other tile, N5); it is absent when the check is not wired. D1 C2 appends an "Own chart" tile
+    after the fund tiles on the same terms (a hold, a pass or young note, or a crash)."""
     if not isinstance(decision, dict):
         return []
     if not decision.get("entry_checked"):
@@ -1487,6 +1538,10 @@ def analysis_gate_tiles(decision, trend_state=None) -> "list[dict]":
         tiles.append(st_tile)
     # EtfBuyBarSplit: the fund tiles, LAST (after the stretch tile). A stock gets none.
     tiles.extend(_fund_tiles(decision, holds, passed, crashed))
+    # D1 C2 (G-42): the own-chart tile, appended after the fund tiles so every existing index holds.
+    ch_tile = _chart_tile(holds, passed, crashed)
+    if ch_tile is not None:
+        tiles.append(ch_tile)
     return tiles
 
 
@@ -1571,7 +1626,11 @@ def analysis_hold_banner(decision, tone_state=None, home_state=None,
     # stands on its own numbers" either: a fund under its bar has no standing verdict.
     _fund_hold_present = any(isinstance(h, dict) and h.get("check") in _fbb.NOT_A_BUY_CHECKS
                              for h in all_holds)
-    body = ("No size is offered today." if (_disputed or _fund_hold_present)
+    # D1 C2 (G-42): the same beside an own-chart EXIT hold, binding or not: a name whose own chart
+    # reads EXIT has no "own numbers" to stand on.
+    _chart_hold_present = any(isinstance(h, dict) and h.get("check") == _och.CHECK_HOLD
+                              for h in all_holds)
+    body = ("No size is offered today." if (_disputed or _fund_hold_present or _chart_hold_present)
             else "The verdict stands on its own numbers; no size is offered today.")
     if same:
         body += " " + same

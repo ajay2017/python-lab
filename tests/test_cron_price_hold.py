@@ -33,6 +33,7 @@ from stock_analyzer import headless_alert_engine as hae
 from stock_analyzer import price_check_run as pcr
 from stock_analyzer import price_dispute_hold as pdh
 from tests import test_grow_today_golden as golden
+from tests._chart_frames import with_clear_charts
 from tests import test_group_cap_c3 as gc3
 from tests import test_watchlist_entries_headless as wlh
 from tests._ast_cache import shared_tree
@@ -79,9 +80,12 @@ _ALL = ("ZENRG", "ZHLTH", "ZHLTH2", "ZMOVE", "ZMOVE2", "SPY", "ZADDOK", "N2ACT",
 
 
 def _scn(**o):
-    base = golden._multi_scn(
+    # D1 C3: the engine runs the clear-trend path, where the own-chart gate holds a candidate whose
+    # chart can't be read; the candidates carry a readable (clear) chart (re-pinned with intent: this
+    # suite is about the price check)
+    base = with_clear_charts(golden._multi_scn(
         0.8, etf=[_etf_candidate()],
-        port_rows=[{"ticker": "ZHELD", "weight": 5.0, "sector": "Tech"}] + golden._held_rows())
+        port_rows=[{"ticker": "ZHELD", "weight": 5.0, "sector": "Tech"}] + golden._held_rows()))
     base.update(o)
     return base
 

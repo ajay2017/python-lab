@@ -68,6 +68,8 @@ _VETO_REASON = {
     "news_skipped": "its news reads negative",
     "flat_day_held": "the flat-day check holds it",
     "price_held_picks": "its two price sources disagree",
+    "deterioration_held_picks": "its own chart reads EXIT",
+    "deterioration_unread_picks": "its own chart couldn't be read",
     "group_held_picks": "the correlated-group cap holds it",
     "group_held_adds": "the correlated-group cap holds it",
     "group_held_other": "the correlated-group cap holds it",
@@ -76,7 +78,9 @@ _VETO_REASON = {
     "trend_held_picks": "the S&P 500 trend holds new entries",
 }
 _GREY_VETO_KEYS = frozenset({"sector_unknown_picks", "beta_unknown_picks", "fit_unpriced_picks",
-                             "earnings_unknown_picks", "composite_skipped"})
+                             "earnings_unknown_picks", "composite_skipped",
+                             # D1 C3: a check that couldn't run (the firm EXIT hold is amber)
+                             "deterioration_unread_picks"})
 
 
 def _tk(v) -> str:

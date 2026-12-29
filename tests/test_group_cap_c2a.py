@@ -14,6 +14,7 @@ import copy
 import pathlib
 import re
 from datetime import date, datetime
+from unittest import mock
 
 import pandas as pd
 import pytest
@@ -508,7 +509,16 @@ def test_trend_held_day_writes_identical_g37g_rows_and_no_g39g():
 
 def test_clear_trend_does_not_change_the_group_hold():
     r, _ = _firm_read()
-    g = _brief(_etf_candidate("SPY", df=_ant_like_df()), group_read=r, trend_state=CLEAR_S)["grow_today"]
+    # D1 C3: a clear-trend day also runs the own-chart gate. The candidate frame here is built for the
+    # group read (its bars run to Dec 2026, after the golden day), so it has no completed bars to
+    # read on 2026-10-15 and would be an own-chart abstention. Re-pinned with intent: the chart read
+    # is stubbed CLEAR, so this test still proves the group hold is the same with a clear trend.
+    from stock_analyzer import own_chart_hold
+    from tests._chart_frames import frame
+    clear = own_chart_hold.stats_json(own_chart_hold.read(frame(level=450.0), date(2026, 10, 15)))
+    with mock.patch.object(own_chart_hold, "read", return_value=clear):
+        g = _brief(_etf_candidate("SPY", df=_ant_like_df()), group_read=r,
+                   trend_state=CLEAR_S)["grow_today"]
     assert g["group_held_picks"][0]["gate_id"] == "G-39g"
 
 

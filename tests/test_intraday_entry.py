@@ -44,13 +44,24 @@ _CALM_SPY = {"current": 500.0, "open": 500.0}
 
 def _pick(ticker="AAA", composite_score=70.0, stop=50.0, atr=None):
     p = {"ticker": ticker, "composite_score": composite_score,
-         "sizing": {"stop": stop}}
+         "sizing": {"stop": stop}, "chart_read": _YOUNG_READ}   # D1 C3: see the note above `_run`
     if atr is not None:
         p["atr"] = atr
     return p
 
 
+# D1 C3 (R5 F11): every morning pick now carries the `chart_read` Grow Today stamps on it, and the
+# intraday window excludes a pick with none ("chart_unread"). RE-PINNED with intent: these pre-C3
+# fixtures predate the stamp, so `_run` gives each pick a young (always-passing) read; every existing
+# assertion below is about the SPY guard, the dip, the stop and the sizing and is unchanged. The new
+# exclusion is pinned in tests/test_d1_c3_grow_gate.py.
+_YOUNG_READ = {"state": "young", "why": None, "sma": None, "peak": None, "peak_session": None,
+               "atr": None, "below_ma_count": None, "n_bars": 10, "as_of": "2026-10-15"}
+
+
 def _run(picks, price_data, spy=None, dip_pct=1.5, spy_max_down=1.0):
+    for _p in picks:
+        _p.setdefault("chart_read", _YOUNG_READ)
     return ie.compute_intraday_entries(
         picks, price_data, spy_data=spy if spy is not None else _CALM_SPY,
         dip_pct=dip_pct, spy_max_down=spy_max_down)

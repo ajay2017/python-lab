@@ -38,6 +38,7 @@ from stock_analyzer import buy_check_state, entry_eligibility, journal_read, mac
 from stock_analyzer import macro_sector_gate, sector_fit, sector_unpriced
 from stock_analyzer import beta_fit_gate
 from stock_analyzer import entry_stretch
+from stock_analyzer import own_chart_hold
 from stock_analyzer import price_dispute_hold
 from stock_analyzer import group_cap, group_cap_surfaces
 from stock_analyzer import unpriced_share
@@ -60,6 +61,7 @@ CHECK_FAILED = "check_failed"
 #   macro_blocked_picks / sector_blocked_picks / sector_unknown_picks: `reason`
 #   beta_blocked_picks / beta_unknown_picks / fit_unpriced_picks /
 #   earnings_unknown_picks / price_held_picks / flat_day_held: `reason` + `clears_when`
+#   deterioration_held_picks / deterioration_unread_picks (D1 C3): `reason` + `clears_when`
 #   earnings_waiting: `label` + `one_liner` (no `reason`)
 #   news_skipped: `label` + `one_liner` (`reason` only on the G-30 negative-news skip)
 _GROW_PICK_HOLD_BUCKETS = (
@@ -70,6 +72,10 @@ _GROW_PICK_HOLD_BUCKETS = (
     "beta_unknown_picks",
     "fit_unpriced_picks",
     "earnings_unknown_picks",
+    # D1 C3: a pick / mover / ETF pick whose own chart reads EXIT (G-42g for a stock) / couldn't
+    # be read (an abstention); the policy hold is named before the price abstention
+    "deterioration_held_picks",
+    "deterioration_unread_picks",
     # XcheckGrowTodaySize C1: a pick / mover / ETF pick whose two price sources disagree
     "price_held_picks",
     "earnings_waiting",
@@ -92,6 +98,8 @@ _GROW_DEFAULT_CLEARS = {
     "earnings_waiting": "after the earnings report",
     "news_skipped": "when its news and signals no longer conflict",
     "price_held_picks": "when its two price sources agree again",
+    "deterioration_held_picks": "when its own chart no longer reads EXIT",
+    "deterioration_unread_picks": "when its own chart can be read",
 }
 _GROW_FALLBACK_CLEARS = "when 🏠 Grow Today no longer holds it"
 
@@ -361,6 +369,15 @@ def _entry_leg(tk, hold, sector, news_ctx, macro_map, is_etf) -> dict:
             why = why[why.rindex("(") + 1:-1]
         return _leg(check, f"Its price stretch couldn't be measured ({why}).", clears,
                     reason=reason)
+    if check == own_chart_hold.CHECK_HOLD:
+        # D1 C2 (G-42): the reason already reads "own chart reads EXIT (...); clears at or above
+        # about P" (the clearing clause is part of the reason: Home relays the reason only)
+        return _leg(check, f"Its {reason}.", clears, reason=reason, gate_value=gv)
+    if check == own_chart_hold.CHECK_UNREAD:
+        # the reason reads "its own chart couldn't be read (WHY)": a no-decision, not a pass
+        txt = str(reason or "its own chart couldn't be read")
+        return _leg(check, f"{txt[:1].upper() + txt[1:]}, so a broken chart can't be ruled out.",
+                    clears, reason=reason)
     if check == price_dispute_hold.CHECK_PRICE_DISPUTE:
         # XcheckGrowTodaySize C3a: the reason already names the ticker and the leg
         return _leg(check, f"{reason}.", "its two price sources agree again", reason=reason,
@@ -396,6 +413,9 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
     ticker (True = 🏠 Grow Today's own name: the stretch check passes; this module can't import
     `entry_rr_hold`, an import cycle): a stretch beyond the limit holds the name (`stretch`, a
     policy hold), a stretch that can't be measured holds it as the abstention `stretch_unread`;
+    the same ``as_of`` runs the own-chart check (D1 C2, G-42): a chart reading EXIT holds the name
+    (`deterioration`, a policy hold, no lane bypass), one that can't be read holds it as the abstention
+    `deterioration_unread`;
     ``price_check`` (XcheckGrowTodaySize C3a) `price_dispute_hold.ticker_input`'s result for this
     name (the caller's stamped read): a disputed one holds the name (`price_dispute`, an
     abstention) and takes it out of the Grow lane (``grow_lane`` read False: the stretch leg
@@ -484,7 +504,8 @@ def decide(*, ticker, bundle, port_df, macro_map, trades_read, sold_today, held,
             checks=(entry_eligibility.check_stale, entry_eligibility.check_macro,
                     entry_eligibility.check_news, entry_eligibility.check_earnings,
                     entry_eligibility.check_journal, entry_eligibility.check_trend,
-                    entry_eligibility.check_stretch, entry_eligibility.check_price_dispute))
+                    entry_eligibility.check_stretch, entry_eligibility.check_deterioration,
+                    entry_eligibility.check_price_dispute))
         is_etf = b_ok and bundle.get("asset_type") == ASSET_TYPE_ETF
         for h in res["holds"]:
             _add(_entry_leg(tk, h, sector, news_ctx, macro_map, is_etf))

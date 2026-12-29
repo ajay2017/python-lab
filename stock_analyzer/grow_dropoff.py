@@ -71,7 +71,8 @@ def derive_dropoffs(
         ``macro_blocked_picks``, ``composite_unavailable``,
         ``sector_unknown_picks``, ``news_skipped``, ``earnings_waiting``,
         ``beta_blocked_picks``, ``beta_unknown_picks``, ``fit_unpriced_picks``,
-        ``earnings_unknown_picks``, ``price_held_picks``, ``group_held_picks``,
+        ``earnings_unknown_picks``, ``deterioration_held_picks``,
+        ``deterioration_unread_picks``, ``price_held_picks``, ``group_held_picks``,
         ``group_held_other``, ``overflow_picks``, ``flat_day_held``.
     reduce_calls:
         Dict of {ticker_upper: item} from session_state["_reduce_calls"].
@@ -98,7 +99,8 @@ def derive_dropoffs(
                                     composite_unavailable | sector_unknown |
                                     skip_verdict | earnings_wait |
                                     beta_blocked | beta_unknown | fit_unpriced |
-                                    earnings_unknown | price_dispute | group_held |
+                                    earnings_unknown | own_chart_exit |
+                                    own_chart_unread | price_dispute | group_held |
                                     pacing | flat_day_hold | unattributed
             reason_text          (str)  — human-readable sentence
             has_confident_reason (bool) — False only on 'unattributed'
@@ -184,6 +186,19 @@ def derive_dropoffs(
         if _t:
             _earn_unknown_map[_t] = _item
 
+    # D1 C3: held because the pick's own chart reads EXIT (G-42g) / couldn't be read (absent on a
+    # bucket dict built before C3 -> no names).
+    _chart_held_map: dict[str, dict] = {}
+    for _item in grow_buckets.get("deterioration_held_picks", []):
+        _t = str(_item.get("ticker", "")).upper()
+        if _t:
+            _chart_held_map[_t] = _item
+    _chart_unread_map: dict[str, dict] = {}
+    for _item in grow_buckets.get("deterioration_unread_picks", []):
+        _t = str(_item.get("ticker", "")).upper()
+        if _t:
+            _chart_unread_map[_t] = _item
+
     # XcheckGrowTodaySize C1: held because the pick's two price sources disagree (absent on a
     # bucket dict built before C1 -> no names).
     _price_held_map: dict[str, dict] = {}
@@ -251,6 +266,7 @@ def derive_dropoffs(
         # → macro_blocked_picks → composite_unavailable → sector_unknown_picks
         # → news_skipped → earnings_waiting → beta_blocked_picks
         # → beta_unknown_picks → fit_unpriced_picks → earnings_unknown_picks
+        # → deterioration_held_picks → deterioration_unread_picks (D1 C3: the policy hold first)
         # → price_held_picks → group_held (group_held_picks / group_held_other) → overflow_picks
         # → flat_day_held → unattributed
         if reduce_calls is not None and _t in reduce_calls:
@@ -370,6 +386,23 @@ def derive_dropoffs(
             _reason_code   = "earnings_unknown"
             _reason_text   = (_ei.get("reason")
                               or "its next earnings date couldn't be confirmed")
+            _has_confident = True
+
+        elif _t in _chart_held_map:
+            # D1 C3: the own-chart hold (G-42g), held where the slots fill, before the price abstention.
+            _ci = _chart_held_map[_t]
+            _current_composite = _ci.get("composite_score")
+            _reason_code   = "own_chart_exit"
+            _reason_text   = (_ci.get("reason")
+                              or "its own chart reads EXIT")
+            _has_confident = True
+
+        elif _t in _chart_unread_map:
+            _ci = _chart_unread_map[_t]
+            _current_composite = _ci.get("composite_score")
+            _reason_code   = "own_chart_unread"
+            _reason_text   = (_ci.get("reason")
+                              or "its own chart couldn't be read")
             _has_confident = True
 
         elif _t in _price_held_map:

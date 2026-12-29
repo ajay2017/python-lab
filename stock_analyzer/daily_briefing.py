@@ -114,6 +114,7 @@ from stock_analyzer import pair_add_gate
 from stock_analyzer import corr_window
 from stock_analyzer import entry_eligibility
 from stock_analyzer import price_dispute_hold as _price_dispute_hold   # XcheckGrowTodaySize C1: a name whose two price sources disagree is held from a new entry
+from stock_analyzer import own_chart_hold   # D1 C3: a name whose OWN chart reads EXIT is held from a new entry (G-42g)
 from stock_analyzer.entry_eligibility import data_trust_hold, macro_block_map
 from stock_analyzer import macro_sector_gate as _macro_sector_gate
 from stock_analyzer.analyst_intel import trustworthy_composite
@@ -964,7 +965,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 corr_gate_wired: bool = False,
                 risk_off_held: set | None = None,
                 trim_held: "set | frozenset | None" = None,
-                price_check_for=None) -> dict:
+                price_check_for=None,
+                chart_as_of=None) -> dict:
     """
     Build growth-oriented action list calibrated to today's market tone.
 
@@ -1010,6 +1012,24 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                          `entry_held_adds` (check "price_dispute") on a bull day. Nothing is read on a
                          held or bear day. None (the default, not wired) changes nothing but adds the
                          always-present `price_held_picks` key ([]).
+    chart_as_of: D1 C3 (G-42g). The ON / OFF switch of the own-chart gate (the name is kept; the
+                         date itself is not read). The read of every candidate always uses `today`
+                         (`own_chart_hold.read`: completed bars before it). Every candidate carries
+                         `chart_read` (the one read, JSON-safe) whatever the value; when it is not
+                         None, a
+                         new pick, mover or ETF pick whose own chart reads EXIT
+                         (`own_chart_hold.result_from`) is held where the slots fill, like
+                         `price_check_for`: no size, no sector slot, never an overflow name, in
+                         `deterioration_held_picks` (G-42g for a stock, no gate id for a fund), and
+                         the next candidate fills the slot. A name that never reached a slot (a
+                         sector-slot, pick-cap or mover-cap leftover) is decided by the same read
+                         and, when held, is listed there too with no gate id (it was not a would-be
+                         pick, so no ledger row) and is not an overflow name. A chart that can't be read is an
+                         abstention in `deterioration_unread_picks` (no gate id, no ledger row),
+                         never a pass. `build_daily_briefing` passes it only while the S&P 500
+                         trend reads clear; None (the default, not wired, and every trend-held day)
+                         holds nothing: every bucket, `trend_held_picks` included, is unchanged.
+                         Both keys are always present ([]).
     corr_gate_wired: entry-holds Batch A1 (CorrNoneProceeds, owner Q5 2026-11-29). True =
                          the caller built the G-26 / G-25 correlation maps (🏠 Home): a
                          ``pair_add_blocks`` or ``cluster_add_blocks`` of None then means
@@ -1054,13 +1074,9 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                  add-to-winner sizing both respect the SEPARATE net-capital cap.
                  None (the default, and every caller before F-255) leaves sizing
                  byte-identical to the pre-F-255 output.
-    spy_df      : optional benchmark history, threaded into
-                 exit_advisor.candidate_deterioration_flag() so the warn-only
-                 pre-purchase deterioration check on new_picks can classify
-                 TRIM-tier (which requires rel_strength < 0 vs the benchmark).
-                 None (the default) is a fail-safe UNDER-warn, not a crash — RS
-                 defaults to 0.0 inside assess_holding, so only WATCH/EXIT can
-                 fire, never TRIM.
+    spy_df      : no longer read here (D1 C3, 2026-12-29): a candidate's own-chart line
+                 comes from `own_chart_hold` (completed bars, no benchmark), so the
+                 TRIM tier can't appear on a candidate. Kept so every caller still binds.
     etf_candidates : optional (ETF-support Phase 2b) — list of
                  {"ticker", "group", "bundle", ...} dicts resolved by
                  etf_candidates_mod.resolve_etf_candidates() with each
@@ -1597,6 +1613,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             "fit_unpriced_picks":         [],
             "earnings_unknown_picks":     [],
             "price_held_picks":           [],
+            "deterioration_held_picks":   [],
+            "deterioration_unread_picks": [],
             "scan_hold":                  _scan_hold_out(),
             "overflow_picks":             [],
             "flat_day_held":              [],
@@ -1664,6 +1682,9 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             "earnings_unknown_picks":     [],
             # XcheckGrowTodaySize C1: always present as a list; a bear day picks nothing.
             "price_held_picks":           [],
+            # D1 C3: always present as lists; a bear day picks nothing.
+            "deterioration_held_picks":   [],
+            "deterioration_unread_picks": [],
             # Beta-gate C3: always present (None when not wired or fresh).
             "scan_hold":                  _scan_hold_out(),
             # Grow Today owns every buy (2026-10-15): on a bear day nothing is
@@ -1760,6 +1781,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
     # (see `_price_gate`). No gate id, no ledger row, no sizing, no _g32_pick_src entry.
     price_held_picks: list[dict] = []
     _price_held_t: set[str] = set()
+    # D1 C3: the own-chart hold (G-42g), held where the slots fill (see `_chart_gate`). Two buckets,
+    # because every consumer keys on the bucket: a firm hold (policy veto) and the abstention.
+    deterioration_held_picks: list[dict] = []
+    deterioration_unread_picks: list[dict] = []
+    _chart_held_t: set[str] = set()
 
     # The price cross-check reads a day's picks only on a full evaluation: this point is past every
     # early return (held, bear, macro / trades unread, not-today), so a weekend, holiday, pre-open
@@ -1793,6 +1819,57 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "ticker": _tk, "reason": _res["reason"], "clears_when": _res["clears_when"],
                 "check": _price_dispute_hold.CHECK_PRICE_DISPUTE, "gate_id": None,
                 "kind": _kind, "composite_score": _p.get("composite_score"),
+            })
+        _g32_pick_src.pop(str(_tk).upper(), None)
+        return True
+
+    def _chart_result(_p: dict):
+        """`own_chart_hold.result_from` for one candidate (None = retired / not wired); an error is
+        an abstention, never a pass. Never raises."""
+        if chart_as_of is None:
+            return None
+        try:
+            return own_chart_hold.result_from(
+                _p.get("chart_read"), _p.get("price"), _p.get("asset_type"))
+        except Exception:
+            return own_chart_hold._unread_hold("error")
+
+    def _chart_holds(_p: dict) -> bool:
+        """The same decision as `_chart_gate`, recorded nowhere (the price prefetch skips a name
+        the slot fill will hold, so a refill costs no extra per-name read)."""
+        _res = _chart_result(_p)
+        return _res is not None and _res.get("kind") != "passed"
+
+    def _chart_gate(_p: dict, _kind: str, ledgered: bool = True) -> bool:
+        """The own-chart hold at a slot fill (D1 C3, G-42g). True = HELD: the pick is recorded in
+        `deterioration_held_picks` (a read of EXIT) or `deterioration_unread_picks` (the chart
+        couldn't be read) and the caller skips it, so the next candidate fills the slot; it takes no
+        sector slot, no pick slot, no size, and is no overflow name. A young listing or a clear
+        read passes. `chart_as_of` None (not wired, or a trend-held day): False, nothing decided.
+        An error is an abstention, never a pass. `ledgered` False (a name that never reached a
+        slot: a pacing leftover) records the item with gate id None, so no G-42g row is written
+        for it (it was not a would-be pick). Never raises."""
+        _res = _chart_result(_p)
+        if _res is None or _res.get("kind") == "passed":
+            return False
+        _tk = _p["ticker"]
+        _firm = _res.get("check") == own_chart_hold.CHECK_HOLD
+        if _tk not in _chart_held_t:
+            _chart_held_t.add(_tk)
+            (deterioration_held_picks if _firm else deterioration_unread_picks).append({
+                "ticker": _tk, "kind": _kind, "check": _res.get("check"),
+                "reason": _res.get("reason"), "clears_when": _res.get("clears_when"),
+                "clear_price": _res.get("clear_price"),
+                "composite_score": _p.get("composite_score"),
+                "momentum_score": _p.get("score"), "price": _p.get("price"),
+                "sector": _p.get("sector"),
+                "gate_value": _res.get("gate_value"), "gate_threshold": _res.get("gate_threshold"),
+                "counterfactual": True,
+                # a fund's hold writes no ledger row (gate_suppressions has no asset_type column);
+                # nor does an overflow name (not a would-be pick: the G-42g cell stays equal to the
+                # `new_pick` population)
+                "gate_id": ("G-42g" if (ledgered and _firm and _res.get("asset") != "etf")
+                            else None),
             })
         _g32_pick_src.pop(str(_tk).upper(), None)
         return True
@@ -2395,9 +2472,11 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             # correct use of the ~3-month fallback window than the age_days=0
             # bug fixed in exit_advisor._peak_window_bars above (a candidate
             # has no entry date at all, vs. that fix's known-age-zero case).
-            _cand_det = exit_advisor.candidate_deterioration_flag(
-                ticker, _comp_data.get("df"), spy_df, price=price, atr=_pick_atr,
-            )
+            # D1 C3 (R4): the ONE own-chart read (completed bars, no benchmark) every surface shares:
+            # it is the chart line below AND what `_chart_gate` decides on, so a buy card never
+            # carries an EXIT line beside a pick. Always read, whatever the trend state.
+            _chart_read = own_chart_hold.stats_json(own_chart_hold.read(_comp_data.get("df"), today))
+            _cand_det = own_chart_hold.candidate_flag(_chart_read, price)
             _cand_det_warning = exit_advisor.candidate_deterioration_caption(
                 _cand_det, ticker, verdict_phrase="a buy",
             )
@@ -2425,6 +2504,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "xref":            xref,
                 "divergence":      _divergence,
                 "deterioration_warning": _cand_det_warning,
+                "chart_read":      _chart_read,
             }
             if is_mover:
                 _mover_picks.append(pick)
@@ -2444,6 +2524,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 _pfs = _pf.get("sector", "")
                 if _pfs and _pfs in _pf_sectors:
                     continue
+                if _chart_holds(_pf):       # D1 C3: held at its slot, so never read for its price
+                    continue
                 _pf_names.append(_pf["ticker"])
                 if _pfs:
                     _pf_sectors.add(_pfs)
@@ -2451,7 +2533,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                     break
             _pf_movers = 0
             for _pf in _mover_picks:
-                if _pf["ticker"] in _pf_names:
+                if _pf["ticker"] in _pf_names or _chart_holds(_pf):
                     continue
                 _pf_names.append(_pf["ticker"])
                 _pf_movers += 1
@@ -2471,6 +2553,10 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             _ps = _pick.get("sector", "")
             if _ps and _ps in _seen_sectors:
                 continue
+            # D1 C3: the own-chart hold binds before the price abstention (a name both EXIT and
+            # disputed lands in the chart bucket only)
+            if _chart_gate(_pick, "pick"):
+                continue
             if _price_gate(_pick, "pick"):
                 continue
             new_picks.append(_pick)
@@ -2489,6 +2575,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         _movers_added = 0
         for _pick in _mover_picks:
             if _pick["ticker"] in _already:
+                continue
+            if _chart_gate(_pick, "mover"):
                 continue
             if _price_gate(_pick, "mover"):
                 continue
@@ -2519,15 +2607,24 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
             }
 
         # XcheckGrowTodaySize C1: a price-held name is never a pacing leftover (it was held, not
-        # out-paced); `price_held_picks` states it.
+        # out-paced); `price_held_picks` states it. D1 C3: nor is an own-chart-held name
+        # (`deterioration_held_picks` / `deterioration_unread_picks` state it).
         for _pick in _confirmed_picks + _unverified_picks:
-            if _pick["ticker"] in _picked_t or _pick["ticker"] in _price_held_t:
+            if (_pick["ticker"] in _picked_t or _pick["ticker"] in _price_held_t
+                    or _pick["ticker"] in _chart_held_t):
+                continue
+            # D1 C3: a leftover that never reached a slot is decided by the same read; a held one
+            # is listed in the chart buckets (no gate id, no ledger row), never as "also cleared"
+            if _chart_gate(_pick, "overflow", ledgered=False):
                 continue
             _ps = _pick.get("sector", "")
             overflow_picks.append(_overflow_item(
                 _pick, "sector_slot" if (_ps and _ps in _seen_sectors) else "pick_cap"))
         for _pick in _mover_picks:
-            if _pick["ticker"] in _picked_t or _pick["ticker"] in _price_held_t:
+            if (_pick["ticker"] in _picked_t or _pick["ticker"] in _price_held_t
+                    or _pick["ticker"] in _chart_held_t):
+                continue
+            if _chart_gate(_pick, "overflow_mover", ledgered=False):
                 continue
             overflow_picks.append(_overflow_item(_pick, "mover_cap"))
 
@@ -2806,9 +2903,9 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 )
                 if _etf_price > 0 and portfolio_value > 0 else {}
             )
-            _etf_det = exit_advisor.candidate_deterioration_flag(
-                _et, _ebundle.get("df"), spy_df, price=_etf_price, atr=_etf_atr,
-            )
+            # D1 C3 (R4): the same one read as the stock lane (see `_chart_read` above).
+            _etf_chart_read = own_chart_hold.stats_json(own_chart_hold.read(_ebundle.get("df"), today))
+            _etf_det = own_chart_hold.candidate_flag(_etf_chart_read, _etf_price)
             _etf_det_warning = exit_advisor.candidate_deterioration_caption(
                 _etf_det, _et, verdict_phrase="a buy",
             )
@@ -2849,6 +2946,7 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 "xref":                 _etf_xref,
                 "divergence":           None,   # momentum/composite divergence concept doesn't apply here
                 "deterioration_warning": _etf_det_warning,
+                "chart_read":           _etf_chart_read,
                 "asset_type":           asset_type.ASSET_TYPE_ETF,
                 "etf_group":            _ec.get("group"),
                 # An ETF has no "winner profile" match concept (the profile is
@@ -2871,7 +2969,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         # nothing were disputed (the stock names were read above); a refill is one per-name read.
         if price_check_for is not None:
             _pf_etf = [_e["ticker"] for _e in _etf_eligible
-                       if _e["ticker"] not in _etf_already][:ETF_MAX_PICKS]
+                       if _e["ticker"] not in _etf_already
+                       and not _chart_holds(_e)][:ETF_MAX_PICKS]
             try:
                 price_check_for.prefetch(_pf_etf)
             except Exception:
@@ -2881,6 +2980,8 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
                 continue
             if _etf_picks_made >= ETF_MAX_PICKS:
                 break
+            if _chart_gate(_ep, "etf"):
+                continue
             if _price_gate(_ep, "etf"):
                 continue
             new_picks.append(_ep)
@@ -3559,6 +3660,12 @@ def _grow_today(port_df, scanner_results, news_items, held_data, today,
         # two price sources disagree (no gate id, no ledger row, no size); [] when the reader is
         # not wired or nothing disagrees. A held ADD rides entry_held_adds (check "price_dispute").
         "price_held_picks":           price_held_picks,
+        # D1 C3: always lists, never omitted. A new pick, mover or ETF pick whose own chart reads
+        # EXIT is held where the slots fill (G-42g for a stock; a fund carries no gate id);
+        # `deterioration_unread_picks` is the abstention (its chart couldn't be read: no gate id,
+        # no ledger row). [] when `chart_as_of` is None (not wired / a trend-held day).
+        "deterioration_held_picks":   deterioration_held_picks,
+        "deterioration_unread_picks": deterioration_unread_picks,
         # Beta-gate C3: always present (None when not wired or fresh).
         "scan_hold":                  _scan_hold_out(),
         # Grow Today owns every buy (2026-10-15, OP-07 "gate the call, never
@@ -6303,7 +6410,12 @@ def build_daily_briefing(
                          trim_held=(frozenset(_ft_held) if _ft_held else None),
                          price_check_for=(price_check_for
                                           if trend_hold.status(trend_state) == trend_hold.STATE_CLEAR
-                                          else None))
+                                          else None),
+                         # D1 C3 (G-42g): the own-chart hold decides only on a clear-trend day; a
+                         # trend-held day moves the unchanged picks to `trend_held_picks` (G-37g)
+                         chart_as_of=(today
+                                      if trend_hold.status(trend_state) == trend_hold.STATE_CLEAR
+                                      else None))
     # Entry-holds Batch A1: the S&P 500 trend hold, a final pass over the fully
     # evaluated Grow Today (never an early return, so there is something to ledger).
     # An add card has no price of its own: a held add takes its held row's Price, as the

@@ -766,32 +766,75 @@ def _det_df():
     return pd.DataFrame({"Close": close, f"SMA_{DETERIORATION_TREND_MA}": sma})
 
 
-def test_enter_now_deteriorating_chart_gets_warning_but_still_enters():
-    """The core warn-only guarantee: a genuinely deteriorating candidate chart
-    must still return ENTER_NOW (never suppressed), annotated with a non-None
-    deterioration_warning."""
-    rec = build_watchlist_recommendation("XYZ", _base_data(df=_det_df()))
+# D1 C2 (G-42): the caption is read from `own_chart_hold` (completed bars before `entry_ctx["as_of"]`,
+# no benchmark), the SAME read as the own-chart BUY hold. An EXIT-tier chart is HELD (never a buy with a
+# caption); WATCH is the tier a buy card can still carry. Re-pinned with intent from the 2026-09-16 ENVA
+# warn-only tests: those read the bundle's SMA column and today's partial bar and let an EXIT-shape
+# chart through as ENTER_NOW; that path is gone.
+import datetime as _dt
+
+_DET_AS_OF = _dt.date(2026, 12, 28)
+_DET_CTX = {"tone_state": {"tone": "flat", "sp500_pct": -0.1, "available": True,
+                           "source": "live", "as_of": None},
+            "macro_map": {"sectors": set(), "reasons": {}},
+            "news": {"compound": 0.1, "n": 3, "headline": "fine"},
+            "sector": "Technology", "as_of": _DET_AS_OF}
+
+
+def _dated_df(closes, hi=0.5, lo=0.5):
+    """Completed daily bars ending Thu 2026-12-24 (the last session before `_DET_AS_OF`)."""
+    import pandas as pd
+    idx = pd.bdate_range(end="2026-12-24", periods=len(closes))
+    c = pd.Series([float(x) for x in closes], index=idx)
+    return pd.DataFrame({"Open": c, "High": c + hi, "Low": c - lo, "Close": c})
+
+
+def _chart_data(price, closes=None, **kw):
+    """A buy candidate at `price` over `closes` (default flat 100 for 70 sessions: SMA50 100, peak
+    100, ATR 1.0, so 92 reads WATCH, 85 reads EXIT)."""
+    d = _base_data(current_price=price, entry_lo=price - 4.0, entry_hi=price + 2.0,
+                   stop=price - 8.0, targets={"base": price + 38.0},
+                   df=_dated_df(closes if closes is not None else [100.0] * 70))
+    d.update(kw)
+    return d
+
+
+def _watch_card(**kw):
+    return build_watchlist_recommendation("XYZ", _chart_data(92.0, **kw), entry_ctx=dict(_DET_CTX))
+
+
+def test_enter_now_watch_tier_chart_gets_warning_but_still_enters():
+    """The core warn-only guarantee for the tier a buy can carry: a candidate 8% under its 3-month
+    high and under its 50-day average (WATCH) still returns ENTER_NOW (never suppressed),
+    annotated with a non-None deterioration_warning."""
+    rec = _watch_card()
     assert rec["action"] == "ENTER_NOW"
     assert rec["deterioration_warning"] is not None
     assert "XYZ" in rec["deterioration_warning"]
     assert "own recent price action" in rec["deterioration_warning"]
+    assert "early technical weakness" in rec["deterioration_warning"]
     # No markdown/math-mode leakage — plain text safe for both st.caption()
     # and an escaped HTML email context.
     assert "**" not in rec["deterioration_warning"]
     assert "$" not in rec["deterioration_warning"]
 
 
+def test_an_exit_tier_chart_is_held_never_a_buy_with_a_caption():
+    """The ENVA shape (a deep drop under the 50-day average) used to be ENTER_NOW + a caption. Under
+    D1 it is the own-chart hold: ENTRY_HELD, G-42, and no chart caption on the card."""
+    rec = build_watchlist_recommendation("XYZ", _chart_data(85.0), entry_ctx=dict(_DET_CTX))
+    assert rec["action"] == "ENTRY_HELD" and rec["hold_kind"] == "deterioration"
+    assert rec["suppression_kind"] == "entry_deterioration"
+    assert rec["deterioration_warning"] is None
+
+
 def test_enter_now_healthy_chart_has_no_warning():
     """A healthy/rising df on an otherwise-identical ENTER_NOW candidate must
-    not trigger the disclosure — proves this isn't a blanket caption. Ends
-    exactly at _base_data's current_price (100.0) via a monotonic rise, so
-    the peak equals the current price (no drawdown at all) and the trend MA
-    sits below it (trend not broken) — the genuinely healthy case, on the
-    SAME price basis the deteriorating fixture above uses."""
-    import pandas as pd
-    close = pd.Series([80.0 + (100.0 - 80.0) * i / 79 for i in range(80)])
-    healthy_df = pd.DataFrame({"Close": close, f"SMA_{DETERIORATION_TREND_MA}": close.rolling(DETERIORATION_TREND_MA).mean()})
-    rec = build_watchlist_recommendation("XYZ", _base_data(df=healthy_df))
+    not trigger the disclosure — proves this isn't a blanket caption. A monotonic rise ending exactly
+    at the price (peak = price: no drawdown) with the 50-day average below it (trend not broken)."""
+    healthy = [80.0 + (100.0 - 80.0) * i / 79 for i in range(80)]
+    rec = build_watchlist_recommendation(
+        "XYZ", _base_data(df=_dated_df(healthy)), entry_ctx=dict(_DET_CTX))
     assert rec["action"] == "ENTER_NOW"
     assert rec["deterioration_warning"] is None
 
@@ -805,15 +848,27 @@ def test_enter_now_missing_df_has_no_warning_and_does_not_raise():
     assert rec["deterioration_warning"] is None
 
 
-def test_enter_now_df_missing_trend_column_has_no_warning_and_does_not_raise():
-    """`df` present but missing the SMA_<DETERIORATION_TREND_MA> trend column
-    candidate_deterioration_flag needs — assess_holding's own guard must
-    degrade to no signal, not raise."""
+def test_enter_now_unreadable_frame_degrades_to_no_warning_and_does_not_raise():
+    """A frame the own-chart read can't use (no High column) with the check wired is held as the
+    abstention, never a raise and never a caption; with the check NOT wired (no `entry_ctx`) the
+    card is the legacy one with no caption (the old SMA-column guard, re-pinned: the SMA column is
+    no longer read)."""
     import pandas as pd
-    df_no_ma = pd.DataFrame({"Close": [100.0] * 80})   # no SMA_50 column
-    rec = build_watchlist_recommendation("XYZ", _base_data(df=df_no_ma))
-    assert rec["action"] == "ENTER_NOW"
-    assert rec["deterioration_warning"] is None
+    df_no_range = pd.DataFrame({"Close": [100.0] * 80})
+    held = build_watchlist_recommendation("XYZ", _base_data(df=df_no_range), entry_ctx=dict(_DET_CTX))
+    assert held["action"] == "ENTRY_HELD" and held["deterioration_warning"] is None
+    legacy = build_watchlist_recommendation("XYZ", _base_data(df=df_no_range))
+    assert legacy["action"] == "ENTER_NOW" and legacy["deterioration_warning"] is None
+
+
+def test_enter_now_without_an_as_of_never_reads_the_old_reader():
+    """D1 R4: `entry_ctx` None or no `as_of` = no caption, even for the ENVA-shape fixture the old
+    reader warned on (it read today's partial bar and the bundle's SMA column)."""
+    for ctx in (None, {**_DET_CTX, "as_of": None}):
+        rec = build_watchlist_recommendation(
+            "XYZ", _base_data(df=_det_df()), entry_ctx=ctx)
+        assert rec["action"] == "ENTER_NOW"
+        assert rec["deterioration_warning"] is None
 
 
 def test_remove_card_never_carries_a_deterioration_warning():
@@ -855,7 +910,7 @@ def test_hard_breach_downgraded_near_entry_never_carries_a_deterioration_warning
 def test_deterioration_warning_uses_enter_now_verdict_phrase():
     """Watchlist's caption must describe its own verdict ('ENTER NOW'), not
     Grow Today's ('a buy') — the two surfaces share the helper, not the wording."""
-    rec = build_watchlist_recommendation("XYZ", _base_data(df=_det_df()))
+    rec = _watch_card()
     assert rec["deterioration_warning"] is not None
     assert "rates it ENTER NOW" in rec["deterioration_warning"]
 

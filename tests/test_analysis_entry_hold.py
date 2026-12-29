@@ -210,8 +210,8 @@ def test_gate_tiles_empty_when_the_check_did_not_run():
 def test_gate_tiles_after_a_crash_are_all_unchecked():
     tiles = ee.analysis_gate_tiles(_decide(run_ctx=None))
     # B3 C2 (review N5): the Stretch tile is the fifth, last, and reads "not checked" too
-    assert [t["label"] for t in tiles][-1] == "Stretch"
-    assert len(tiles) == 5 and all(t["state"] is None for t in tiles)
+    assert [t["label"] for t in tiles][-2:] == ["Stretch", "Own chart"]   # D1 C2: the own-chart tile is last
+    assert len(tiles) == 6 and all(t["state"] is None for t in tiles)   # D1 C2: + Own chart
     assert all(t["detail"] == "not checked" for t in tiles)
 
 

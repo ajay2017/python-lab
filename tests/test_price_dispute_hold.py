@@ -319,8 +319,10 @@ def _check(**kw):
 
 def test_the_check_is_last_and_an_abstention():
     assert ee.DEFAULT_CHECKS[-1] is ee.check_price_dispute
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_stretch
-    assert ee.DEFAULT_CHECKS[-3] is ee.check_trend
+    # D1 C2: the own-chart hold sits between the stretch and the dispute (indices shift by one)
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_deterioration
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_stretch
+    assert ee.DEFAULT_CHECKS[-4] is ee.check_trend
     assert "price_dispute" in ee._ABSTENTION_CHECKS
 
 
@@ -622,7 +624,7 @@ def test_the_default_checks_order_is_pinned_here_too():
     assert tuple(f.__name__ for f in ee.DEFAULT_CHECKS) == (
         "check_stale", "check_fund_bar", "check_tone", "check_fund_up_day", "check_macro",
         "check_news", "check_earnings", "check_journal", "check_trend", "check_stretch",
-        "check_price_dispute")
+        "check_deterioration", "check_price_dispute")
 
 
 # ═══════════════════ 10. AST: not wired outside the three pages ═══════════════════════

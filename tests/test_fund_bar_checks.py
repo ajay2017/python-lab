@@ -622,8 +622,10 @@ def test_an_undated_read_shows_on_the_up_day_tile_not_the_bar_tile():
 
 def test_a_crashed_fund_check_reads_not_checked_on_both_tiles_a_stock_gets_none():
     tiles = _tiles(None, basis="etf", crashed=True)
-    assert tiles[-2:] == [{"label": "Fund bar", "state": None, "detail": "not checked"},
-                          {"label": "Fund up day", "state": None, "detail": "not checked"}]
+    # D1 C2: the "Own chart" tile (also "not checked" on a crash) is appended after the fund tiles
+    assert tiles[-3:-1] == [{"label": "Fund bar", "state": None, "detail": "not checked"},
+                            {"label": "Fund up day", "state": None, "detail": "not checked"}]
+    assert tiles[-1] == {"label": "Own chart", "state": None, "detail": "not checked"}
     stock = _tiles(None, basis="equity", crashed=True)
     assert all(t["label"] not in ("Fund bar", "Fund up day") for t in stock)
 

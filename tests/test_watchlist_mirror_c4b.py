@@ -185,8 +185,11 @@ def test_not_in_list_withdrawn_and_no_decision_lines_are_homes_own():
 @pytest.mark.parametrize("key", wl.VETO_KEYS)
 def test_not_in_list_each_veto_list_states_grows_reason_with_the_right_tone(key):
     r = _nil(_grow(_lane(), **{key: [{"ticker": "NEW"}]}))
+    # D1 C3 (intended re-pin): `deterioration_unread_picks` (its own chart couldn't be read) is an
+    # abstention, "No decision" by the top rule, so it joins the grey keys; `price_held_picks` stays
+    # amber and `deterioration_held_picks` (a read of EXIT) is a firm amber hold.
     grey = key in ("sector_unknown_picks", "beta_unknown_picks", "fit_unpriced_picks",
-                   "earnings_unknown_picks", "composite_skipped")
+                   "earnings_unknown_picks", "composite_skipped", "deterioration_unread_picks")
     assert r["tone"] == ("grey" if grey else "amber")
     assert r["view"] == ("no_decision" if grey else "not_today")
     assert r["line"].startswith("No decision on a size: " if grey else "Not a buy today: ")

@@ -1905,6 +1905,8 @@ _WATCHLIST = "📋 Watchlist"
 _GROW_MARKET_BUCKETS = frozenset({
     "macro_blocked_picks", "earnings_unknown_picks", "earnings_waiting", "news_skipped",
     "flat_day_held", "price_held_picks",
+    # D1 C3: decided from the ticker's own chart (neither the holdings nor the sector)
+    "deterioration_held_picks", "deterioration_unread_picks",
 })
 # The buckets decided from the whole book (sector / beta / fit / correlated-group caps): stated only
 # at the memo's own epoch.

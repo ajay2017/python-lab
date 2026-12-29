@@ -704,8 +704,12 @@ def test_held_footer_budget_claim_only_when_the_allocation_record_was_read():
 
 
 def test_held_card_deterioration_caption_is_not_worded_as_enter_now(monkeypatch):
-    flag = {"tier": "warn", "dd_from_peak_pct": 12.0, "trend_ma": 50}
-    monkeypatch.setattr(exit_advisor, "candidate_deterioration_flag", lambda *a, **k: flag)
+    # D1 C2 (R4): the Watchlist caption comes from `own_chart_hold.candidate_flag` (the same read as the
+    # G-42 hold), no longer from `exit_advisor.candidate_deterioration_flag`; a WATCH-tier line (the
+    # tier that can sit beside a buy) keeps this test's intent: held vs Ready wording.
+    flag = {"tier": "WATCH", "dd_from_peak_pct": 7.0, "trend_ma": 50}
+    from stock_analyzer import own_chart_hold
+    monkeypatch.setattr(own_chart_hold, "candidate_flag", lambda *a, **k: flag)
     held = _rec(ctx=_ctx(tone_state=BEAR))
     ready = _rec()
     assert held["action"] == "ENTRY_HELD" and ready["action"] == "ENTER_NOW"

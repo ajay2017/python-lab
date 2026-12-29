@@ -409,6 +409,9 @@ HELD_LIST_KEYS = (
     "earnings_unknown_picks", "sector_unknown_picks", "risk_blocked_adds",
     "macro_blocked_picks", "etf_screened_out", "composite_skipped", "news_skipped",
     "earnings_waiting", "price_held_picks",
+    # D1 C3: `deterioration_held_picks` / `deterioration_unread_picks` (the own-chart hold) are
+    # deliberately NOT listed: the chart gate is off on a trend-held day (`chart_as_of` is None), so
+    # both lists are always [] whenever this early-return path runs; the normal path renders them.
 )
 
 

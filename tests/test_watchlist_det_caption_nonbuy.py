@@ -14,7 +14,7 @@ import pytest
 from stock_analyzer import exit_advisor as ea
 from stock_analyzer import watchlist_mirror as wm
 from stock_analyzer.watchlist_advisor import build_watchlist_recommendation
-from tests.test_watchlist_advisor import _base_data, _det_df
+from tests.test_watchlist_advisor import _DET_CTX, _base_data, _chart_data, _det_df
 
 pytestmark = pytest.mark.fast
 
@@ -119,7 +119,8 @@ def test_the_exception_path_returns_none():
 
 # ═══ 3. watchlist_advisor ═══════════════════════════════════════════════════════
 def test_an_enter_now_card_with_a_deteriorating_chart_carries_both_captions():
-    rec = build_watchlist_recommendation("XYZ", _base_data(df=_det_df()))
+    # D1 C2: a WATCH-tier chart read from the own-chart module (an EXIT-tier chart is held, not a buy)
+    rec = build_watchlist_recommendation("XYZ", _chart_data(92.0), entry_ctx=dict(_DET_CTX))
     assert rec["action"] == "ENTER_NOW"
     assert "rates it ENTER NOW" in rec["deterioration_warning"]
     chart = rec["deterioration_chart_only"]

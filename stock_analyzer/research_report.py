@@ -47,7 +47,7 @@ from stock_analyzer import (
     entry_eligibility, entry_rr_hold, entry_stretch, etf_scoring, fund_buy_bar, fundamentals,
     group_cap,
     group_cap_surfaces, held_stop, held_stop_view, index_move, journal_read, macro_read,
-    market_trend, pillar_availability, portfolio, price_dispute_hold, scan_freshness,
+    market_trend, own_chart_hold, pillar_availability, portfolio, price_dispute_hold, scan_freshness,
     sell_signal_trim, session_labels, session_phase, stale_withhold, stop_breach_text, targets,
     technicals, ticker_history, tone_freshness, trend_hold, trim_sizing, valuation,
     valuation_target, verdict_distance,
@@ -91,7 +91,7 @@ _LANE_TEXT = "🏠 Grow Today decides"
 _ROW_LABELS = {
     "stale": "Data freshness", "tone": "Market tone", "macro": "Macro calendar", "news": "News",
     "earnings": "Earnings", "journal": "Trade journal", "trend": "S&P 500 trend",
-    "stretch": "Price stretch", "price_dispute": "Price cross-check",
+    "stretch": "Price stretch", "deterioration": "Own chart", "price_dispute": "Price cross-check",
     "fund_bar": "Fund buy bar", "fund_up_day": "Fund up-day rule",
     "holdings": "Your holdings", "sold": "Sold today", "fit": "Portfolio fit",
     "rr": "Entry reward : risk", "group": "Correlated group", "budget": "Today's budget",
@@ -419,6 +419,22 @@ def _r_stretch(c, e):
     return _row("stretch", "not_wired", "—")
 
 
+def _r_deterioration(c, e):
+    if _const.ENTRY_DETERIORATION_HOLD_TIER is None:
+        # the hold is retired: no check ran, so never the "wasn't recorded" unread fallback
+        return _row("deterioration", "not_wired", "—")
+    h = e.hold((own_chart_hold.CHECK_HOLD, own_chart_hold.CHECK_UNREAD))
+    if h:
+        return _hold_row("deterioration", h)
+    p = e.passed(own_chart_hold.CHECK_HOLD)
+    if p:
+        if p.get("young") is True:
+            return _row("deterioration", "not_run",
+                        f"not run: {c['T']} has too few sessions to read its own chart")
+        return _row("deterioration", "pass", _txt(p.get("detail"), "its own chart is above the EXIT line"))
+    return _row("deterioration", "unread", "the own-chart check's result wasn't recorded")
+
+
 def _r_price_dispute(c, e):
     d = c["decision"]
     h = e.hold((price_dispute_hold.CHECK_PRICE_DISPUTE,))
@@ -484,7 +500,7 @@ _ENTRY_ROWS = {
     "stale": _r_stale, "fund_bar": _r_fund_bar, "tone": _r_tone, "fund_up_day": _r_fund_up_day,
     "macro": _r_macro, "news": _r_news,
     "earnings": _r_earnings, "journal": _r_journal, "trend": _r_trend, "stretch": _r_stretch,
-    "price_dispute": _r_price_dispute,
+    "deterioration": _r_deterioration, "price_dispute": _r_price_dispute,
 }
 
 

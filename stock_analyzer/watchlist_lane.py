@@ -192,7 +192,8 @@ _ABSTAIN_SUPPRESSION = frozenset({"fit_unknown", "beta_unknown", "fit_unpriced",
                                   group_cap.CHECK_GROUP_UNREAD, group_cap.CHECK_GROUP_UNMEASURED})
 _ABSTAIN_HOLD = frozenset({"tone_unread", "macro_unread", "macro_unknown_sector", "trades_unread",
                            "earnings_unknown", "trend_unread", "stretch_unread", "check_failed",
-                           "fund_bar_unread"})   # EtfBuyBarSplit: a fund check that couldn't run
+                           "fund_bar_unread",   # EtfBuyBarSplit: a fund check that couldn't run
+                           "deterioration_unread"})   # D1 C2: the own chart couldn't be read
 # A DATA_UNAVAILABLE card is no call at all. A "stale" hold (`entry_eligibility.data_trust_hold`) is
 # an abstention only for its cached-data fallback (`stale_as_of`: no gate value); the card's
 # hold_kind is the check ("stale") for both kinds, and a fundamentals-age hold (`fund_age`) carries
@@ -217,6 +218,8 @@ VETO_KEYS = (
     "beta_unknown_picks", "fit_unpriced_picks", "earnings_unknown_picks", "earnings_waiting",
     "news_skipped", "flat_day_held",
     "price_held_picks",   # XcheckGrowTodaySize C1: Grow price-held this name (its two sources disagree)
+    # D1 C3: Grow held this name for its own chart (G-42g: reads EXIT) / couldn't read it (abstention)
+    "deterioration_held_picks", "deterioration_unread_picks",
     *_GROUP_VETO_KEYS,
     "composite_skipped", "etf_screened_out", "trend_held_picks",
 )

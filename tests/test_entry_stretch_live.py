@@ -212,7 +212,12 @@ def test_t3_every_unread_case_holds_stretch_unread_never_a_pass(bundle, why):
     r = ee.entry_check(bundle=bundle if isinstance(bundle, dict) else None, as_of=AS_OF,
                        tone_state=_FLAT, macro_map=_CLEAR_MAP, news=_NEWS_OK)
     assert r["eligible"] is False
-    assert [h["check"] for h in r["holds"]] == ["stretch_unread"]
+    # D1 C2: the own-chart check reads the same frame and price, so where those are unreadable it
+    # holds as its own abstention beside this one (a short frame is a young pass, a zero-range frame
+    # above its average a clear read: neither holds); the stretch one binds first (check order)
+    assert [h["check"] for h in r["holds"]] == (
+        ["stretch_unread", "deterioration_unread"] if why in ("no_history", "no_price")
+        else ["stretch_unread"])
     assert r["binding"]["check"] == "stretch_unread"
 
 
@@ -265,9 +270,11 @@ def test_t3_clear_pass_note_wording_above_and_below_the_average():
 def test_t4_check_stretch_is_appended_last_after_check_trend():
     assert getattr(ee, "check_stretch", None) is not None
     # XcheckBuyHold C1 appended `check_price_dispute` after it: stretch is now second-to-last
+    # D1 C2: check_deterioration sits between the stretch and the dispute (one more index shift)
     assert ee.DEFAULT_CHECKS[-1] is ee.check_price_dispute
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_stretch
-    assert ee.DEFAULT_CHECKS[-3] is ee.check_trend
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_deterioration
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_stretch
+    assert ee.DEFAULT_CHECKS[-4] is ee.check_trend
     assert ee.DEFAULT_CHECKS.index(ee.check_journal) < ee.DEFAULT_CHECKS.index(ee.check_trend)
 
 
@@ -302,7 +309,7 @@ def test_t6_stretch_unread_never_binds_over_a_policy_hold():
     neg = {"compound": -0.9, "n": 3, "headline": "probe widens"}
     r = ee.entry_check(bundle={"asset_type": None}, as_of=AS_OF, tone_state=_FLAT,
                        macro_map=_CLEAR_MAP, news=neg)
-    assert {h["check"] for h in r["holds"]} == {"news", "stretch_unread"}
+    assert {h["check"] for h in r["holds"]} == {"news", "stretch_unread", "deterioration_unread"}
     assert r["binding"]["check"] == "news"
     # and the helper, with the unread hold FIRST in the list
     assert ee._binding_hold([{"check": "stretch_unread"}, {"check": "news"}])["check"] == "news"
@@ -672,7 +679,10 @@ def test_t12_crashed_tile_reads_not_checked_even_with_no_stretch_hold():
     assert t2 == {"label": "Stretch", "state": None, "detail": "not checked"}
     # placed last, after the other (all "not checked") tiles
     labels = [x["label"] for x in ee.analysis_gate_tiles(_dec(crashed=True))]
-    assert labels[-1] == "Stretch" and labels[:4] == ["Market tone", "Macro", "News", "Data fresh"]
+    # D1 C2: the "Own chart" tile follows (also "not checked" on a crash); the Stretch tile keeps
+    # its index and the first four tiles theirs
+    assert labels[-2:] == ["Stretch", "Own chart"]
+    assert labels[:4] == ["Market tone", "Macro", "News", "Data fresh"]
 
 
 def test_t12_the_tile_is_placed_last_after_the_journal_and_trend_tiles():
@@ -759,7 +769,9 @@ def test_t13_check_stretch_follows_trend_in_the_redeploy_checks_tuple_and_the_kw
     kw = {k.arg: k.value for k in call.keywords}
     names = [getattr(e, "attr", getattr(e, "id", None)) for e in kw["checks"].elts]
     # the price-dispute abstention is last (XcheckGrowTodaySize C3a, as in DEFAULT_CHECKS)
-    assert names[-3:] == ["check_trend", "check_stretch", "check_price_dispute"]
+    # D1 C2: the own-chart check sits between the stretch and the dispute
+    assert names[-4:] == ["check_trend", "check_stretch", "check_deterioration",
+                          "check_price_dispute"]
     assert "as_of" in kw and "grow_lane" in kw
     import inspect
     p = inspect.signature(rbc.decide).parameters

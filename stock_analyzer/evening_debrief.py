@@ -487,6 +487,9 @@ _HELD_BACK_OTHER = _HELD_BACK_OTHER_TREND + _HELD_BACK_OTHER_GROUP + (
     ("earnings_unknown_picks", "earnings date unconfirmed"),
     # XcheckGrowTodaySize C1: the pick's two price sources disagree.
     ("price_held_picks", "price sources disagree"),
+    # D1 C3: the own-chart hold (G-42g) and its abstention.
+    ("deterioration_held_picks", "own chart reads EXIT"),
+    ("deterioration_unread_picks", "own chart couldn't be read"),
 )
 
 

@@ -2711,6 +2711,10 @@ def test_position_size_for_render_zero_price_still_returns_empty():
 
 _DET_MA = f"SMA_{DETERIORATION_TREND_MA}"
 
+# D1 C3 (R4, 2026-12-29): a Grow candidate's chart line is read by `own_chart_hold` (completed DAILY
+# bars before `today`, no benchmark), the SAME read as the own-chart hold, so the candidate frames
+# below carry a date index and the TRIM tier (which needed a benchmark) can no longer appear.
+
 
 def _det_frame(closes):
     """Indicator frame with Close + the trend-MA column assess_holding reads."""
@@ -2727,6 +2731,15 @@ def _det_candidate_df():
     head = [100.0] * 80
     tail = [95.0, 93.0, 91.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0]
     return _det_frame(head + tail)
+
+
+def _det_dated_df():
+    """`_det_candidate_df`'s closes on a business-day index ending the session before `_TODAY`:
+    last close 10% off a peak inside the 3-month window, under its 50-day average: WATCH tier."""
+    import pandas as pd
+    closes = [100.0] * 80 + [95.0, 93.0, 91.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0]
+    c = pd.Series(closes, index=pd.bdate_range(end="2026-07-24", periods=len(closes)))
+    return pd.DataFrame({"Open": c, "High": c + 0.5, "Low": c - 0.5, "Close": c})
 
 
 def _det_spy_df():
@@ -2748,7 +2761,7 @@ def test_grow_today_new_pick_gets_deterioration_warning_not_suppressed():
     composites = {
         "NEW": {
             "total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"},
-            "fundamentals_available": True, "df": _det_candidate_df(),
+            "fundamentals_available": True, "df": _det_dated_df(),
         },
     }
     grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"},
@@ -2782,7 +2795,7 @@ def test_grow_today_deterioration_warning_fails_safe_to_watch_without_spy_df():
     composites = {
         "NEW": {
             "total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"},
-            "fundamentals_available": True, "df": _det_candidate_df(),
+            "fundamentals_available": True, "df": _det_dated_df(),
         },
     }
     grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"},
@@ -2793,43 +2806,52 @@ def test_grow_today_deterioration_warning_fails_safe_to_watch_without_spy_df():
         assert "a weakening trend" not in pick["deterioration_warning"]  # TRIM phrase
 
 
-def test_grow_today_deterioration_warning_flags_trim_with_real_spy_df():
-    """With a real weak-vs-SPY benchmark supplied, the SAME candidate DOES get
-    flagged — proves the spy_df plumbing works end to end, not just that the
-    None case fails safe.
+def test_grow_today_deterioration_warning_never_flags_trim_even_with_a_real_spy_df():
+    """RE-PINNED (D1 C3 R4, owner top rule: one read per name on every screen). This test used to
+    prove the benchmark plumbing flagged the SAME candidate TRIM ("a weakening trend") when a weak-
+    vs-SPY `spy_df` was supplied. A candidate's chart line is now the own-chart hold's read (no
+    benchmark), so `spy_df` is not read and the TRIM tier can't appear on a candidate: the same
+    candidate carries the WATCH line with or without it, and the two are identical.
     """
     port_df = make_port_df([{"ticker": "HELD", "weight": 10.0}])
     scanner = _scanner_df([{"ticker": "NEW", "score": COMPOSITE_BUY + 10, "price": 90.0}])
     composites = {
         "NEW": {
             "total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"},
-            "fundamentals_available": True, "df": _det_candidate_df(),
+            "fundamentals_available": True, "df": _det_dated_df(),
         },
     }
-    grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"},
-                       composites=composites, spy_df=_det_spy_df())
-    pick = find_item(grow["new_picks"], "NEW")
-    assert pick is not None
-    assert pick["deterioration_warning"] is not None
-    assert "a weakening trend" in pick["deterioration_warning"]  # TRIM tier phrase
+    with_spy = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"},
+                           composites=composites, spy_df=_det_spy_df())
+    without = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"},
+                          composites=composites)
+    pick = find_item(with_spy["new_picks"], "NEW")
+    assert pick is not None and pick["deterioration_warning"] is not None
+    assert "a weakening trend" not in pick["deterioration_warning"]      # no TRIM phrase
+    assert "early technical weakness" in pick["deterioration_warning"]    # the WATCH tier
+    assert pick["deterioration_warning"] == find_item(
+        without["new_picks"], "NEW")["deterioration_warning"]
 
 
 def test_grow_today_deterioration_warning_byte_identical_to_pre_refactor_string():
     """Parity guard for the 2026-09-16 refactor that moved this caption's
     string-building out of _grow_today's inline block and into
     exit_advisor.candidate_deterioration_caption(). Reconstructs the OLD
-    inline format independently (from the raw exit_advisor.assess_holding
-    payload, not by calling the new helper) and asserts the pick's
-    deterioration_warning is byte-identical to it.
+    inline format independently (from the raw payload, not by calling the
+    new helper) and asserts the pick's deterioration_warning is
+    byte-identical to it. RE-PINNED (D1 C3 R4): the payload is now
+    `own_chart_hold.candidate_flag`'s (the own-chart hold's read), not
+    `exit_advisor.candidate_deterioration_flag`'s; the caption format pinned
+    here is unchanged.
     """
-    from stock_analyzer import exit_advisor
+    from stock_analyzer import exit_advisor, own_chart_hold
 
     port_df = make_port_df([{"ticker": "HELD", "weight": 10.0}])
     scanner = _scanner_df([{"ticker": "NEW", "score": COMPOSITE_BUY + 10, "price": 90.0}])
     composites = {
         "NEW": {
             "total": COMPOSITE_BUY + 10, "rec": {"label": "Buy"},
-            "fundamentals_available": True, "df": _det_candidate_df(),
+            "fundamentals_available": True, "df": _det_dated_df(),
         },
     }
     grow = _grow_today(port_df, scanner, [], {}, _TODAY, 100_000.0, {"tone": "bull"},
@@ -2837,8 +2859,8 @@ def test_grow_today_deterioration_warning_byte_identical_to_pre_refactor_string(
     pick = find_item(grow["new_picks"], "NEW")
     assert pick is not None
 
-    flag = exit_advisor.candidate_deterioration_flag(
-        "NEW", _det_candidate_df(), _det_spy_df(), price=90.0, atr=0.0,
+    flag = own_chart_hold.candidate_flag(
+        own_chart_hold.read(_det_dated_df(), _TODAY), 90.0,
     )
     assert flag is not None
     tier_phrase = {

@@ -539,7 +539,7 @@ def gate_held_caption(lookback_days) -> str:
     """What the Bought-while-held group is, and what it can't see."""
     return (
         "Names the app held back under a gate (S&P 500 trend, macro, bear-day, "
-        "sector, beta, news, R:R, price stretch, cooldown, correlation or size caps) in the "
+        "sector, beta, news, R:R, price stretch, own chart, cooldown, correlation or size caps) in the "
         f"{lookback_days} days before the buy, from the gate-hold ledger; or, for a Watchlist "
         "name, 🏠 Grow Today held it when the scan captured it (a firm veto or a day hold, "
         "counted on its own capture basis). A hold the capture couldn't decide is shown apart, "

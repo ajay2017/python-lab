@@ -89,6 +89,14 @@ def lane_failures(wle_payload, crashed: bool) -> list[str]:
         if names:
             out.append(f"watchlist_stretch_unread -- {', '.join(names)}: the price stretch "
                        "couldn't be measured; these names were held")
+        # D1 C2 (G-42): the same rule for the own-chart check. On a real Buy verdict the chart can't
+        # be unread from short history (a young listing passes), so it is a code or data fault that
+        # would otherwise hold Watchlist buys silently every day.
+        du = ch.get("deterioration_unread") if isinstance(ch, dict) else None
+        dnames = [str(t) for t in du] if isinstance(du, (list, tuple)) else []
+        if dnames:
+            out.append(f"watchlist_deterioration_unread -- {', '.join(dnames)}: the own chart "
+                       "couldn't be read; these names were held")
         return out
     except Exception:
         return []

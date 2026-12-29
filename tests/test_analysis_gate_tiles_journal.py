@@ -68,7 +68,7 @@ def test_a_crashed_check_shows_no_journal_or_sold_today_tile():
         today=TODAY)
     assert d["crashed"] is True
     # B3 C2 (review N5): a crashed check also reads "not checked" on the Stretch tile, last
-    assert list(_tiles(d)) == BASE_LABELS + ["Stretch"]
+    assert list(_tiles(d)) == BASE_LABELS + ["Stretch", "Own chart"]   # D1 C2: the own-chart tile is last
     assert "Journal" not in _tiles(d) and "Sold today" not in _tiles(d)
 
 

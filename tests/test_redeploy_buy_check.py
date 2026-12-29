@@ -478,6 +478,11 @@ _BUCKET_ITEMS = {
     # XcheckGrowTodaySize C1: a pick / mover / ETF pick whose two price sources disagree
     "price_held_picks": {"ticker": T, "reason": "sources disagree", "clears_when": "c5b",
                          "gate_id": None},
+    # D1 C3: the own-chart hold (G-42g for a stock) and its abstention (no gate id)
+    "deterioration_held_picks": {"ticker": T, "reason": "own chart reads EXIT (x); clears at or "
+                                 "above about 88.01", "clears_when": "c5c", "gate_id": "G-42g"},
+    "deterioration_unread_picks": {"ticker": T, "reason": "its own chart couldn't be read (no daily "
+                                   "price history)", "clears_when": "c5d", "gate_id": None},
     # ClusterWeightUncapped C2a: the correlated-group cap's holds
     "group_held_picks": {"ticker": T, "reason": "Not buying today: grp", "clears_when": "c6",
                          "gate_id": "G-39g"},

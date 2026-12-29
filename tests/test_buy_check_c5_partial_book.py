@@ -48,6 +48,7 @@ from tests.test_beta_gate_grow_today import (
     _with_beta,
 )
 from tests.test_daily_briefing import _scanner_df
+from tests import _chart_frames
 from tests.test_grow_today_golden import _PCT, _TODAY, _adds_scn, _bundle, _scn
 from tests.test_watchlist_entry_cron import (
     FLAT_CTX,
@@ -689,7 +690,8 @@ def _cron_ctx(held_tickers):
 def _run_morning(held_tickers):
     scanner = _scanner_df([{"ticker": "NVDA", "score": 90.0, "sector": "Healthcare",
                             "price": 100.0}])
-    bundle = _with_beta(_bundle(80.0), 1.0)
+    # D1 C3: a readable chart flat at the scanner price reads clear (a df-less bundle is held unread)
+    bundle = {**_with_beta(_bundle(80.0), 1.0), "df": _chart_frames.frame(level=100.0)}
     with patch.object(hae, "_build_context", return_value=_cron_ctx(held_tickers)), \
          patch.object(hae, "datetime", _OpenClock), \
          patch("stock_analyzer.data.fetch_market_indices",

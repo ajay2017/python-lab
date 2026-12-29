@@ -532,3 +532,50 @@ def test_exit_ceiling_keeps_clear_price_bisection_monotone():
     from stock_analyzer.constants import DETERIORATION_EXIT_DD_CEILING
     assert DETERIORATION_EXIT_DD_CEILING <= 50
 
+
+
+# ── D1 C2 step 0: the wording pass (C1 Opus review carry-overs 1, 2, 4) ──────────────────────
+def test_clears_line_names_the_exit_line_at_the_clear_price_not_todays():
+    # peak 100, ATR 4: at 80 the line is 17.5%; it clears at 83.17 where the line is 16.8%
+    s = _stats(sma=95.0, peak=100.0, atr=4.0)
+    d = och.decide(s, 80.0)
+    assert d["state"] == "hold" and math.isclose(d["exit_floor"], 17.5)
+    assert d["clear_price"] == 83.17
+    t = och.hold_text(d, "XYZ")
+    assert "16.8% EXIT line" in t["clears_when"] and "17.5%" not in t["clears_when"]
+    assert "83.17" in t["clears_when"]
+
+
+def test_clears_line_names_the_ceiling_when_the_atr_is_missing_from_the_decision():
+    d = {"dd_pct": 30.0, "price": 70.0, "clear_price": 85.0, "sma": 99.0, "exit_floor": 17.5}
+    assert "20.0% EXIT line" in och.hold_text(d, "XYZ")["clears_when"]
+
+
+def test_a_passed_drop_never_prints_equal_to_or_past_the_line():
+    s = _stats(sma=100.0, peak=100.0, atr=1.0)               # line 12.0 (ATR% ~1)
+    r = och.entry_result({"df": _frame([100.0] * 70), "current_price": 88.04}, AS_OF)
+    assert r["kind"] == "passed" and "11.96%" in r["detail"]
+    assert "12.0% EXIT line" in r["detail"]
+    assert "12.0% below" not in r["detail"]
+    # a drop that rounds clear of the line keeps one decimal
+    r2 = och.entry_result({"df": _frame([100.0] * 70), "current_price": 90.0}, AS_OF)
+    assert "10.0% below its 3-month high, under the 12.0% EXIT line" in r2["detail"]
+    assert s["sma"] == 100.0
+
+
+def test_the_average_is_named_by_the_decision_not_by_float_equality():
+    # p* above the average by float noise would have named the line; the decision's own sma decides
+    d = och.decide(_stats(sma=85.0, peak=100.0, atr=1.0), 84.0)
+    assert "50-day average" in och.hold_text(d, "XYZ")["clears_when"]
+    d2 = dict(d, sma=d["sma"] - 1e-9)                          # p* is still at or above the average
+    assert "50-day average" in och.hold_text(d2, "XYZ")["clears_when"]
+    d3 = dict(d, sma=d["sma"] + 5.0)                           # p* now sits under the average
+    assert "EXIT line" in och.hold_text(d3, "XYZ")["clears_when"]
+
+
+def test_clear_price_never_starts_past_the_price_on_float_noise():
+    s = _stats(sma=92.0, peak=100.0, atr=1.0)
+    for price in (88.0099999999, 87.9999999999, 87.996):
+        p = och.clear_price(s, price)
+        if p is not None:
+            assert p > price and och.decide(s, p)["state"] != "hold"

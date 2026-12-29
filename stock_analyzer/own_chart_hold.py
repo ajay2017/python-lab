@@ -19,6 +19,7 @@ markers): the renderers escape at the sink.
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 import pandas as pd
 
@@ -31,8 +32,9 @@ from stock_analyzer.constants import (
     DETERIORATION_PEAK_FALLBACK_BARS,
     DETERIORATION_TREND_MA,
 )
-from stock_analyzer.exit_advisor import EXIT, TRIM, _exit_floor, classify_deterioration_tier
+from stock_analyzer.exit_advisor import EXIT, TRIM, WATCH, _exit_floor, classify_deterioration_tier
 from stock_analyzer.risk import _atr_value
+from stock_analyzer.rr_readout import fmt_ratio_vs
 
 CHECK_HOLD = "deterioration"
 CHECK_UNREAD = "deterioration_unread"
@@ -56,7 +58,7 @@ _YOUNG_DETAIL = ("fewer than {ma} completed sessions, so the {ma}-day own-chart 
                  "doesn't apply")
 _UNREAD_REASON = "its own chart couldn't be read ({why})"
 _PASSED_ABOVE = "{dd:.1f}% below its 3-month high, at or above its {ma}-day average"
-_PASSED_UNDER = "{dd:.1f}% below its 3-month high, under the {floor:.1f}% EXIT line"
+_PASSED_UNDER = "{dd}% below its 3-month high, under the {floor}% EXIT line"
 _WHY_TEXT = {
     "no_history": "no daily price history",
     "no_as_of": "no as-of date",
@@ -227,7 +229,7 @@ def clear_price(stats, price) -> float | None:
         d = _decide(stats, price)
         if d["state"] != "hold" or d["atr"] is None:
             return None
-        k_lo = math.floor(round(float(price) * 100, 6))       # a hold: at or under `price`
+        k_lo = math.floor(float(price) * 100)                 # a hold: at or under `price` (no round-up past it)
         k_hi = math.ceil(round(float(d["sma"]) * 100, 6))
         for _ in range(5):                                    # float noise at the average itself
             if _decide(stats, k_hi / 100)["state"] != "hold":
@@ -248,18 +250,38 @@ def clear_price(stats, price) -> float | None:
         return None
 
 
+def candidate_flag(stats, price) -> dict | None:
+    """The payload `exit_advisor.candidate_deterioration_caption` renders for a NOT-yet-owned name,
+    read from THIS module's decision, so a buy card's chart line and the hold are ONE read (D1 R4).
+
+    ``{"tier", "dd_from_peak_pct", "trend_ma"}`` when `decide(stats, price)` is a hold or a clear
+    whose tier is EXIT or WATCH; None for no signal, a young listing, anything unread, or a price
+    that can't be read: the caller shows nothing, never an all-clear. TRIM never appears (no
+    benchmark). Never raises."""
+    try:
+        d = decide(stats, price)
+        if d["state"] not in ("hold", "clear") or d["tier"] not in (EXIT, WATCH):
+            return None
+        dd = _fin(d["dd_pct"])
+        if dd is None:
+            return None
+        return {"tier": d["tier"], "dd_from_peak_pct": round(dd, 1), "trend_ma": _MA}
+    except Exception:
+        return None
+
+
 # ── wording ──────────────────────────────────────────────────────────────────
 def hold_text(decision, ticker=None) -> dict:
     """``{"reason", "clears_when", "banner_title", "banner_body"}`` for a hold decision; never
     raises. The `reason` ENDS with the clearing clause (Home relays the reason only);
     `banner_body` is the reason alone (the Analysis banner appends `clears_when` itself).
-    `ticker` is accepted for the caller's wording pass and unused: the draft names no ticker.
-    Every number comes from `decision`."""
+    `ticker` is accepted for the caller's wording pass and unused: the wording names no ticker (the
+    card around it does). Every number comes from `decision`."""
     try:
         d = decision if isinstance(decision, dict) else {}
         dd, px = _fin(d.get("dd_pct")), _pos(d.get("price"))
         p_star, sma = _pos(d.get("clear_price")), _pos(d.get("sma"))
-        floor = _pos(d.get("exit_floor"))
+        atr = _pos(d.get("atr"))
         tail = _TAIL_PRICE.format(p=p_star) if p_star is not None else _TAIL_UNREAD
         reason = (_REASON.format(dd=dd, ma=_MA, tail=tail) if dd is not None
                   else _REASON_NO_DD.format(ma=_MA, tail=tail))
@@ -267,12 +289,17 @@ def hold_text(decision, ticker=None) -> dict:
             clears = _CLEARS_UNREAD
         else:
             pct = f" (+{(p_star / px - 1) * 100:.1f}%)" if px is not None else ""
-            if sma is not None and p_star == _ceil_cent(sma):
+            # the average clears it first when the clear price is at or above the average the
+            # decision itself carries (the same `price < sma` test `decide` holds on), never a
+            # float equality against a recomputed ceiling
+            if sma is not None and p_star >= sma:
                 clears = _CLEARS_AVERAGE.format(p=p_star, pct=pct, ma=_MA)
             else:
-                clears = _CLEARS_LINE.format(
-                    p=p_star, pct=pct,
-                    floor=floor if floor is not None else DETERIORATION_EXIT_DD_CEILING)
+                # the EXIT line AT THE CLEAR PRICE (the ATR sets it, so it is lower than today's
+                # when the price rises); the ceiling when the ATR is unknown
+                floor = (_exit_floor(atr / p_star * 100) if atr is not None
+                         else DETERIORATION_EXIT_DD_CEILING)
+                clears = _CLEARS_LINE.format(p=p_star, pct=pct, floor=floor)
         return {"reason": reason, "clears_when": clears, "banner_title": _BANNER_TITLE,
                 "banner_body": reason}
     except Exception:
@@ -288,9 +315,99 @@ def _unread_hold(why: str | None) -> dict:
             "clears_when": _CLEARS_UNREAD, "gate_value": None, "gate_threshold": None}
 
 
+def stats_json(stats) -> dict | None:
+    """`read`'s output with every value as plain JSON (dates / timestamps to ISO strings, numpy
+    numbers to Python ones, NaN / inf to None), so a candidate dict that carries it is
+    `json.dumps`-able. `result_from` / `decide` give the SAME answer on this form as on the raw
+    stats (D1 C3: one read, carried on the candidate to every surface). None / a non-dict stays
+    None; never raises."""
+    if not isinstance(stats, dict):
+        return None
+
+    def _j(v):
+        if v is None or isinstance(v, (bool, str)):
+            return v
+        if isinstance(v, datetime):
+            # a timestamp is a day here (`read` emits ISO dates, `as_of` / `peak_session`): date only
+            try:
+                return v.date().isoformat()
+            except Exception:
+                return None
+        if hasattr(v, "isoformat"):
+            try:
+                return v.isoformat()
+            except Exception:
+                return None
+        if isinstance(v, int):
+            return int(v)
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(f):
+            return None
+        return int(f) if hasattr(v, "dtype") and getattr(v.dtype, "kind", "") in "iu" else f
+
+    try:
+        return {str(k): _j(v) for k, v in stats.items()}
+    except Exception:
+        return None
+
+
+def result_from(stats, price, asset_type=None) -> dict | None:
+    """The own-chart entry check from an already-read `stats` (`read` / `stats_json` output) and a
+    price; never raises. The tail of `entry_result` (same shapes: young ``passed`` note, unread
+    ``hold``, ``deterioration`` ``hold``, otherwise ``passed``), so Grow Today and the intraday
+    re-decision, which carry one `chart_read` per candidate, get the SAME answer as the Watchlist.
+    None when the hold is retired (`ENTRY_DETERIORATION_HOLD_TIER` is None). `stats` None or not
+    a dict is ``unread`` / ``no_history``, never a pass. `asset_type` ``"etf"`` marks a fund's
+    hold (`asset` "etf", `same_check` None)."""
+    try:
+        if constants.ENTRY_DETERIORATION_HOLD_TIER is None:
+            return None
+        if not isinstance(stats, dict):
+            return _unread_hold("no_history")
+        if stats.get("state") == "young":
+            return {"kind": "passed", "check": CHECK_HOLD, "young": True,
+                    "detail": _YOUNG_DETAIL.format(ma=DETERIORATION_TREND_MA)}
+        if stats.get("state") != "ok":
+            return _unread_hold(stats.get("why"))
+        d = decide(stats, price)
+        if d["state"] in ("unread", "young"):
+            return _unread_hold(d["why"])
+        if d["state"] == "hold":
+            t = hold_text(d, None)
+            h = {"kind": "hold", "check": CHECK_HOLD, "gate_id": None,
+                 "reason": t["reason"], "clears_when": t["clears_when"],
+                 "gate_value": d["dd_pct"], "gate_threshold": d["exit_floor"],
+                 "clear_price": d["clear_price"], "banner_title": t["banner_title"],
+                 "banner_body": t["banner_body"], "asset": "stock"}
+            if asset_type == ASSET_TYPE_ETF:
+                h["asset"] = "etf"
+                h["same_check"] = None
+            return h
+        if d["sma"] is not None and d["price"] >= d["sma"]:
+            detail = _PASSED_ABOVE.format(dd=d["dd_pct"], ma=_MA)
+        else:
+            floor = d["exit_floor"] if d["exit_floor"] is not None else DETERIORATION_EXIT_DD_PCT
+            # the drop never prints equal to (or past) the line it is under: 11.96 vs 12.0 reads "11.96"
+            ft = f"{floor:.1f}"
+            dd_txt = fmt_ratio_vs(d["dd_pct"], floor, round(floor, 1))
+            if dd_txt == ft:
+                # an ATR-scaled line can still print equal to the drop under it (12.33 vs 12.346 both
+                # read 12.3): show the drop floored and the line ceiled to the cent
+                dd_txt = f"{math.floor(round(d['dd_pct'] * 100, 6)) / 100:.2f}"
+                ft = f"{math.ceil(round(floor * 100, 6)) / 100:.2f}"
+            detail = _PASSED_UNDER.format(dd=dd_txt, floor=ft)
+        return {"kind": "passed", "check": CHECK_HOLD, "detail": detail}
+    except Exception:
+        return _unread_hold("error")
+
+
 def entry_result(bundle, as_of) -> dict | None:
     """The own-chart entry check for one name; never raises. None when the hold is retired
-    (`ENTRY_DETERIORATION_HOLD_TIER` is None) or `as_of` is None (not wired). Otherwise one of:
+    (`ENTRY_DETERIORATION_HOLD_TIER` is None) or `as_of` is None (not wired). Otherwise
+    `result_from` over `read(bundle df, as_of)` at the bundle's `current_price`, one of:
 
     * young (fewer than 50 completed sessions): a ``passed`` note with ``young`` True;
     * unread: a ``hold`` ``deterioration_unread`` (an abstention: no gate id, no ledger row);
@@ -304,32 +421,7 @@ def entry_result(bundle, as_of) -> dict | None:
             return None
         b = bundle if isinstance(bundle, dict) else None
         stats = read(None if b is None else b.get("df"), as_of)
-        if stats["state"] == "young":
-            return {"kind": "passed", "check": CHECK_HOLD, "young": True,
-                    "detail": _YOUNG_DETAIL.format(ma=DETERIORATION_TREND_MA)}
-        if stats["state"] != "ok":
-            return _unread_hold(stats["why"])
-        price = None if b is None else b.get("current_price")
-        d = decide(stats, price)
-        if d["state"] in ("unread", "young"):
-            return _unread_hold(d["why"])
-        if d["state"] == "hold":
-            t = hold_text(d, None)
-            h = {"kind": "hold", "check": CHECK_HOLD, "gate_id": None,
-                 "reason": t["reason"], "clears_when": t["clears_when"],
-                 "gate_value": d["dd_pct"], "gate_threshold": d["exit_floor"],
-                 "clear_price": d["clear_price"], "banner_title": t["banner_title"],
-                 "banner_body": t["banner_body"], "asset": "stock"}
-            if b.get("asset_type") == ASSET_TYPE_ETF:
-                h["asset"] = "etf"
-                h["same_check"] = None
-            return h
-        if d["sma"] is not None and d["price"] >= d["sma"]:
-            detail = _PASSED_ABOVE.format(dd=d["dd_pct"], ma=_MA)
-        else:
-            detail = _PASSED_UNDER.format(
-                dd=d["dd_pct"],
-                floor=d["exit_floor"] if d["exit_floor"] is not None else DETERIORATION_EXIT_DD_PCT)
-        return {"kind": "passed", "check": CHECK_HOLD, "detail": detail}
+        return result_from(stats, None if b is None else b.get("current_price"),
+                           None if b is None else b.get("asset_type"))
     except Exception:
         return _unread_hold("error")

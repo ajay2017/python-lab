@@ -29,6 +29,7 @@ from stock_analyzer.daily_briefing import _grow_today
 from tests._ast_cache import shared_tree
 from tests.conftest import fresh_home_kw, make_port_df
 from tests.test_daily_briefing import _etf_candidate, _scanner_df
+from tests import _chart_frames
 from tests.test_grow_today_golden import (
     _PCT,
     _TODAY,
@@ -544,7 +545,9 @@ class _OpenClock(datetime):
 
 
 def _run_cron(port_risk, nvda_beta):
-    bundle = _with_beta(_bundle(80.0), nvda_beta)
+    # D1 C3: on a clear-trend run the Grow Today slot gate reads each candidate's own chart, and a
+    # bundle with no daily history is held as unread; a flat chart at the scanner price (100) reads clear
+    bundle = {**_with_beta(_bundle(80.0), nvda_beta), "df": _chart_frames.frame(level=100.0)}
     scanner = _scanner_df([{"ticker": "NVDA", "score": 90.0, "sector": "Healthcare",
                             "price": 100.0}])
     with patch.object(hae, "_build_context", return_value=_cron_ctx(port_risk)), \

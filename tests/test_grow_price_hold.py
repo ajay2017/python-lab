@@ -30,6 +30,7 @@ from stock_analyzer import stale_withhold, trend_hold, watchlist_lane as wl
 from stock_analyzer.daily_briefing import _grow_today
 from tests import test_budget_view as tbv
 from tests import test_grow_today_golden as golden
+from tests._chart_frames import with_clear_charts
 from tests.conftest import make_port_df
 from tests.test_daily_briefing import _etf_candidate
 from tests.test_entry_hold_c4b import _OPEN_READ, _read
@@ -346,9 +347,12 @@ def test_a_held_day_reads_nothing_even_with_a_reader():
 
 # ═══════════════════ the trend gate (through build_daily_briefing) ═══════════════════
 def _build(trend_state, reader, *, ctx=None, today=TODAY):
-    s = golden._multi_scn(
+    # D1 C3: a clear-trend day also runs the own-chart gate, which holds a candidate whose chart can't
+    # be read, so every candidate carries a readable (clear) chart. Re-pinned with intent: this suite
+    # is about the price check, which must still hold ZENRG alone.
+    s = with_clear_charts(golden._multi_scn(
         0.8, etf=[_etf_candidate()],
-        port_rows=[{"ticker": "ZHELD", "weight": 5.0, "sector": "Tech"}] + golden._held_rows())
+        port_rows=[{"ticker": "ZHELD", "weight": 5.0, "sector": "Tech"}] + golden._held_rows()))
     port_df = make_port_df(s["port_rows"])
     scanner = golden._scanner_df(s["rows"])
 

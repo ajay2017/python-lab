@@ -37,7 +37,9 @@ from __future__ import annotations
 from datetime import datetime
 
 from stock_analyzer import gate_registry
-from stock_analyzer.constants import ENTRY_STRETCH_MAX_ATR, MARKET_TONE_BEAR_PCT, MARKET_TONE_BULL_PCT
+from stock_analyzer.constants import (
+    DETERIORATION_EXIT_DD_CEILING, DETERIORATION_EXIT_DD_PCT, DETERIORATION_TREND_MA,
+    ENTRY_STRETCH_MAX_ATR, MARKET_TONE_BEAR_PCT, MARKET_TONE_BULL_PCT)
 from stock_analyzer.market_time import ET
 from stock_analyzer.trade_entry_checks import session_hours
 
@@ -107,6 +109,12 @@ _BUCKET_LANES: dict[str, str] = {
     # Written ONLY by the cron on a day with no entry hold (see build_suppression_rows), plus one
     # `__MARKET__` marker row per such session whenever the bucket key is present.
     "etf_up_day_shadow":         gate_registry.SHADOW_LANE,
+    # G-42g (D1 C3, 2026-12-29): the own-chart hold on Grow Today (a would-be new pick held while its
+    # own chart reads EXIT; the next candidate fills the slot). The item carries gate_id "G-42g" ONLY
+    # for a stock's firm hold; a fund's hold carries None (gate_suppressions has no asset_type
+    # column; the ETF-lane precedent) and `deterioration_unread_picks` (an abstention) is
+    # deliberately NOT listed: no gate id, no ledger row. Both skipped above on a None gate id.
+    "deterioration_held_picks":  "new_pick",
 }
 
 # Readout-definitions batch 2 (G06LaneMerged, 2026-11-28): Grow Today's beta holds
@@ -321,6 +329,10 @@ _WATCHLIST_KIND: dict[str, str] = {
     # the sole hold on the card (watchlist_advisor._hold_suppression_kind). `stretch_unread` is
     # deliberately NOT here: an abstention writes no row.
     "entry_stretch": "G-40",
+    # D1 C2 (2026-12-29): the own-chart EXIT hold, written ONLY when it is the sole hold on the card
+    # (or beside a price dispute) and the card is a stock (watchlist_advisor._hold_suppression_kind).
+    # `deterioration_unread` is deliberately NOT here: an abstention writes no row.
+    "entry_deterioration": "G-42",
 }
 
 # Short, fixed reason text per suppression_kind — the watchlist card itself
@@ -336,6 +348,10 @@ _WATCHLIST_REASON: dict[str, str] = {
     "group": "Correlated group at or above the group cap — ENTER_NOW downgraded to NEAR_ENTRY.",
     "entry_stretch": (f"Price more than {ENTRY_STRETCH_MAX_ATR:g} ATRs above its 20-day average — "
                       "Watchlist ENTER_NOW held today."),
+    "entry_deterioration": (f"Own chart reads EXIT (a {DETERIORATION_EXIT_DD_PCT:g}-"
+                            f"{DETERIORATION_EXIT_DD_CEILING:g}% drop from its 3-month high, ATR-scaled, "
+                            f"and under its {DETERIORATION_TREND_MA}-day average) — "
+                            "Watchlist ENTER_NOW held today."),
 }
 
 # Action each ledgered kind rides on: the three fit gates downgrade to
@@ -345,6 +361,7 @@ _WATCHLIST_ACTION: dict[str, str] = {
     "entry_tone":  "ENTRY_HELD",
     "entry_trend": "ENTRY_HELD",
     "entry_stretch": "ENTRY_HELD",
+    "entry_deterioration": "ENTRY_HELD",
 }
 
 # The two entry-check kinds describe a deferred NEW entry, so a ticker already in
@@ -354,7 +371,8 @@ _WATCHLIST_ACTION: dict[str, str] = {
 # held ticker's row so the entry-regime readout's hold cell is not thinned by it.
 # `entry_stretch` (B3, lead decision: measurement integrity) IS here: a held ticker is not a
 # would-be NEW entry, and the Watchlist lane of Bought-while-held counts only not-held names.
-_ENTRY_HOLD_KINDS = ("entry_macro", "entry_tone", "entry_stretch")
+# `entry_deterioration` (D1 C2) IS here too, for the same reason: a held ticker is not a would-be NEW entry.
+_ENTRY_HOLD_KINDS = ("entry_macro", "entry_tone", "entry_stretch", "entry_deterioration")
 
 # Short wording for the email's "(deferred yesterday — <reason>)" note, keyed by the
 # ledger gate id (derived from _WATCHLIST_KIND -- no new id literals here).
@@ -363,6 +381,7 @@ WATCHLIST_HOLD_LABELS: dict[str, str] = {
     _WATCHLIST_KIND["entry_tone"]:  "market risk-off",
     _WATCHLIST_KIND["entry_trend"]: "market trend",
     _WATCHLIST_KIND["entry_stretch"]: "price stretched",
+    _WATCHLIST_KIND["entry_deterioration"]: "own chart reads EXIT",
 }
 
 
@@ -375,7 +394,7 @@ def build_watchlist_suppression_rows(
     held_tickers: "set | list | None" = None,
     now_et: "datetime | None" = None,
 ) -> "list[dict]":
-    """Build G-05/G-06/G-13 (NEAR_ENTRY downgrades) and G-28/G-29/G-37/G-40 (ENTRY_HELD
+    """Build G-05/G-06/G-13 (NEAR_ENTRY downgrades) and G-28/G-29/G-37/G-40/G-42 (ENTRY_HELD
     holds) rows from Watchlist recommendation cards.
 
     `now_et` (tz-aware, the caller's ET clock; entry-holds Batch A1, the

@@ -71,6 +71,12 @@ def _pick(tk, comp, shares=24, price=100.0):
             "sector": "Tech", "conviction": "High", "thesis": "t",
             "asset_type": "stock", "group_room": dict(_STAMP),
             "xref": {"verdict": "go", "verdict_reconciled": {"verdict": "go"}},
+            # D1 C3: every morning pick carries Grow Today's own-chart read; a young one always
+            # passes the intraday window's own-chart check (re-pinned with intent: these picks
+            # predate the stamp and the tests here are about the stop, sizing and budget)
+            "chart_read": {"state": "young", "why": None, "sma": None, "peak": None,
+                           "peak_session": None, "atr": None, "below_ma_count": None,
+                           "n_bars": 10, "as_of": "2026-10-16"},
             "sizing": _sizing(price, shares)}
 
 

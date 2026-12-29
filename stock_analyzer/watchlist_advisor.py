@@ -35,6 +35,7 @@ from stock_analyzer.constants import (
     WATCHLIST_CONSTRUCTIVE_SCORE,
 )
 from stock_analyzer import exit_advisor
+from stock_analyzer import own_chart_hold as _own_chart
 from stock_analyzer.score_text import composite_score_text
 from stock_analyzer import entry_rr
 from stock_analyzer import rr_pullback
@@ -405,13 +406,11 @@ def _build_watchlist_recommendation(
     is breached. The soft concern that remains is the provider-label lines (the
     Grow Today sector overlap was deleted with F-393, C4d).
 
-    spy_df (optional): benchmark history threaded into
-        exit_advisor.candidate_deterioration_flag() for the warn-only
-        pre-purchase deterioration disclosure on the clean ENTER_NOW branch
-        (2026-09-16, ENVA incident follow-on to F-39i's Grow Today fix). None
-        (the default, and every caller before this change) is a fail-safe
-        UNDER-warn, not a crash — relative strength defaults to 0 inside
-        assess_holding, which keeps the TRIM tier from firing on unknown RS.
+    spy_df (optional): benchmark history, ACCEPTED BUT UNUSED since D1 C2 (G-42): the warn-only
+        pre-purchase deterioration caption on the clean ENTER_NOW branch (2026-09-16, ENVA incident
+        follow-on to F-39i's Grow Today fix) is now read by `own_chart_hold` from the completed bars
+        before `entry_ctx["as_of"]`, with no benchmark, so it is the SAME read as the own-chart BUY
+        hold (a buy card never carries an EXIT-tier line). `entry_ctx` None / no `as_of` = no caption.
 
     Keys: ticker, action, priority, score, signal, price, entry_lo, entry_hi,
           stop, rr, earn_days, ps, title, readiness_pct, summary, detail,
@@ -801,9 +800,12 @@ def _build_watchlist_recommendation(
         # affected (D9) — REMOVE/NEAR_ENTRY/WAIT/HOLD_OFF_EARNINGS are untouched.
         # Computed BEFORE the hold decision so a held card carries them too
         # (chunk-3 review item 6). Pure; the legacy path's output is unchanged.
-        _cand_det = exit_advisor.candidate_deterioration_flag(
-            ticker, data.get("df"), spy_df, price=price, atr=data.get("atr"),
-        )
+        # D1 C2 (R4): the candidate's chart line is read from the SAME completed-bar read the
+        # own-chart hold (G-42) uses, so a buy card never carries an EXIT-tier line and the page,
+        # Home and the cron can't disagree. `as_of` None (no entry ctx, not wired) = no line, never
+        # the old reader (which read today's partial bar and the bundle's SMA column).
+        _chart_as_of = entry_ctx.get("as_of") if isinstance(entry_ctx, dict) else None
+        _cand_det = _own_chart.candidate_flag(_own_chart.read(data.get("df"), _chart_as_of), price)
         _det_warning = exit_advisor.candidate_deterioration_caption(
             _cand_det, ticker, verdict_phrase="ENTER NOW",
         )
@@ -830,7 +832,7 @@ def _build_watchlist_recommendation(
                     news=entry_ctx.get("news"),
                     earnings_days=earn_days,
                     gate_ids={"tone": "G-29", "macro": "G-28", "trend": "G-37",
-                              "stretch": "G-40"},
+                              "stretch": "G-40", "deterioration": "G-42"},
                     ticker=ticker,
                     news_read_failed=entry_ctx.get("news_read_failed", False),
                     # Buy-check C5 chunk B: False = the surface's strict journal read
@@ -854,10 +856,18 @@ def _build_watchlist_recommendation(
                 _chk = None   # fail CLOSED: _entry_held_card builds check_failed
             _held_args = (score, rec_label, price, entry_lo, entry_hi,
                           stop, rr, earn_days, in_zone)
+            # A card built with no usable check result (a crashed or malformed check) is a
+            # check_failed card: it never carries the EXIT-tier chart line (a second voice beside a
+            # held card whose own-chart check never ran), whatever the chart reads.
+            _det_held_blind = (None if (isinstance(_cand_det, dict)
+                                        and _cand_det.get("tier") == exit_advisor.EXIT)
+                               else _det_warning_held)
             try:
                 _held_card = _entry_held_card(
                     ticker, _chk, *_held_args,
-                    portfolio_caution=soft_caution, deterioration_warning=_det_warning_held,
+                    portfolio_caution=soft_caution,
+                    deterioration_warning=(_det_warning_held if isinstance(_chk, dict)
+                                           else _det_held_blind),
                 )
                 _unchk = None if _chk is None else _chk.get("unchecked")
                 _entry_unchecked = [] if _unchk is None else list(_unchk)
@@ -868,7 +878,7 @@ def _build_watchlist_recommendation(
                 # never a dropped name (chunk-3 review item 2).
                 _held_card = _entry_held_card(
                     ticker, None, *_held_args,
-                    portfolio_caution=soft_caution, deterioration_warning=_det_warning_held,
+                    portfolio_caution=soft_caution, deterioration_warning=_det_held_blind,
                 )
             if _held_card is not None:
                 # GroupCapUnnamedBehindHold C3 (display only): when the correlated-group cap would
@@ -1342,10 +1352,11 @@ _G13_NO_RR_LENS = (
 )
 
 _HOLD_SUPPRESSION_KIND = {"tone": "entry_tone", "macro": "entry_macro",
-                          "trend": "entry_trend", "stretch": "entry_stretch"}
+                          "trend": "entry_trend", "stretch": "entry_stretch",
+                          "deterioration": "entry_deterioration"}
 
 
-def _hold_suppression_kind(kind, holds) -> "str | None":
+def _hold_suppression_kind(kind, holds, chart_asset=None) -> "str | None":
     """The ledger kind of an ENTRY_HELD card. G-28 / G-29 follow the binding hold; the
     trend hold (G-37) is ledgered ONLY when every hold on the card is the trend, the stretch
     or the stretch abstention (B3: a trend + stretch name still counts in the would-have-been
@@ -1354,14 +1365,25 @@ def _hold_suppression_kind(kind, holds) -> "str | None":
     ledgered ONLY when it is the sole hold; `stretch_unread` writes nothing. XcheckBuyHold C1: a
     `price_dispute` hold is a data abstention that never changes either rule (it is allowed
     beside the trend and the stretch), so every G-37 / G-40 ledger row is the same as it was
-    without the dispute."""
+    without the dispute. D1 C2: the own-chart hold (G-42) never changes either rule: `deterioration`
+    and `deterioration_unread` are allowed beside the trend and the stretch, so every G-37 / G-40 row
+    is the same as before. The own-chart hold itself is ledgered ONLY when every hold on the card is
+    `deterioration` or `price_dispute` (the stretch rule, so a name stacked behind another hold writes
+    that hold's row, never a second one) and the card is not a FUND (`chart_asset` "etf": the ledger
+    has no asset-type column, so a fund hold writes no row and the retire read stays stocks-only,
+    R2); `deterioration_unread` writes nothing."""
     sk = _HOLD_SUPPRESSION_KIND.get(kind)
     if kind == "trend" and not all(
-            h.get("check") in ("trend", "stretch", "stretch_unread", "price_dispute")
+            h.get("check") in ("trend", "stretch", "stretch_unread", "price_dispute",
+                               "deterioration", "deterioration_unread")
             for h in holds):
         return None
     if kind == "stretch" and not all(
-            h.get("check") in ("stretch", "price_dispute") for h in holds):
+            h.get("check") in ("stretch", "price_dispute", "deterioration",
+                               "deterioration_unread") for h in holds):
+        return None
+    if kind == "deterioration" and (chart_asset == "etf" or not all(
+            h.get("check") in ("deterioration", "price_dispute") for h in holds)):
         return None
     return sk
 
@@ -1500,6 +1522,7 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
     Carries NO sizing keys: the card has no share count, dollar size or budget
     field, so nothing downstream can size, email or capture it as ENTER_NOW.
     """
+    chart_raw = None      # D1 C2: the raw own-chart hold (`_norm` below drops its extra keys)
     if chk is None:
         binding = {
             "check": "check_failed", "gate_id": None,
@@ -1513,6 +1536,8 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
             return None
         _h = chk.get("holds")
         holds = [] if _h is None else list(_h)
+        chart_raw = next((h for h in holds if isinstance(h, dict)
+                          and h.get("check") == _own_chart.CHECK_HOLD), None)
         binding = chk.get("binding")
         _u = chk.get("unchecked")
         unchecked = [] if _u is None else list(_u)
@@ -1537,10 +1562,18 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
     # XcheckBuyHold C1: beside a price dispute (binding or not) the setup can't be called "ready
     # on its own numbers": the price they read is the disputed one.
     _disputed = any(h["check"] == "price_dispute" for h in holds)
+    # D1 C2 (F2): ANY own-chart EXIT hold on the card, binding or not, keys the title, the detail and
+    # the lens (the `_disputed` pattern): a name whose own chart reads EXIT is never "ready on its own
+    # numbers" (the numbers are the problem), whichever hold happens to bind. It also carries no
+    # `deterioration_warning` caption (the hold says it).
+    _chart = chart_raw is not None
+    if _chart:
+        deterioration_warning = None
     card = _card(
         ticker, "ENTRY_HELD", score, rec_label, price, entry_lo, entry_hi,
         stop, rr, earn_days,
-        title=(f"{ticker} — Price Unconfirmed, Held Today" if _disputed
+        title=(f"{ticker} — Own Chart Reads EXIT, Held Today" if _chart
+               else f"{ticker} — Price Unconfirmed, Held Today" if _disputed
                else f"{ticker} — Ready on Its Own Numbers, Held Today"),
         summary=(
             f"Score {_score_txt(score)}/100"
@@ -1548,11 +1581,15 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
             + f". Held today: {reason}."
         ),
         detail=(
-            (f"{ticker}'s two price sources disagree, so the setup can't be confirmed today. "
+            (f"{ticker}'s own chart reads EXIT, so a new entry isn't called today. " if _chart
+             else f"{ticker}'s two price sources disagree, so the setup can't be confirmed today. "
              if _disputed else
              f"The stock-level setup is a go (score {_score_txt(score)}/100, {rec_label}). ")
             + f"A shared new-entry check holds it today: {reason}. "
             f"It clears when: {binding['clears_when']}."
+            + (f" Its own chart clears when: {chart_raw.get('clears_when')}."
+               if _chart and chart_raw.get("clears_when")
+               and chart_raw.get("clears_when") != binding["clears_when"] else "")
         ),
         conditions_met=[
             f"Score {_score_txt(score)}/100 — above {COMPOSITE_BUY:.0f} threshold",
@@ -1561,12 +1598,16 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
         ],
         conditions_missing=[h["reason"] for h in holds],
         institutional_lens=(
-            "A new entry is called only when every entry check agrees. A setup that is "
-            "right on its own numbers but held by the market, the calendar, the news, the data "
-            "or how far its price has run is deferred, not rejected — it is re-checked every "
-            "time."
+            ("A new entry is called only when every entry check agrees. A name whose own chart "
+             "reads EXIT is held until its price clears the line, and it is re-checked every time."
+             if _chart else
+             "A new entry is called only when every entry check agrees. A setup that is "
+             "right on its own numbers but held by the market, the calendar, the news, the data "
+             "or how far its price has run is deferred, not rejected — it is re-checked every "
+             "time.")
         ),
-        suppression_kind=_hold_suppression_kind(kind, holds),
+        suppression_kind=_hold_suppression_kind(
+            kind, holds, chart_asset=(chart_raw.get("asset") if _chart else None)),
         gate_value=binding.get("gate_value"),
         gate_threshold=binding.get("gate_threshold"),
         portfolio_caution=portfolio_caution,
@@ -1579,4 +1620,10 @@ def _entry_held_card(ticker, chk, score, rec_label, price, entry_lo, entry_hi,
     card["entry_unchecked"] = [dict(u) for u in unchecked]   # one key name (item 5)
     card["entry_passed"] = [dict(p) for p in passed]
     card["group_also_held"] = None   # set by the caller when the group cap also holds the name (C3)
+    # D1 C2 (F3): what the own-chart hold carries that `_norm` drops (so the held cards' `holds` and
+    # their goldens are unchanged): the clear price (Home / the cron relay it), the asset marker (a
+    # fund's hold writes no ledger row) and the hold's own words. None = no own-chart hold.
+    card["chart_hold"] = (None if not _chart else {
+        "clear_price": chart_raw.get("clear_price"), "asset": chart_raw.get("asset"),
+        "reason": chart_raw.get("reason"), "clears_when": chart_raw.get("clears_when")})
     return card

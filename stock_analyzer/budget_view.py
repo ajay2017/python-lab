@@ -516,6 +516,8 @@ def postpass(brief, inputs, trades_df, allocs, today, now, price_map=None,
             # such a name is a hold, so `entry_rr_hold.in_lane` refuses the Grow-lane exemption for it
             # and the surface applies its own legs (F-385 price hold, G-40 stretch, the R:R bar).
             # None = unknown (no brief / offline stub / a Grow Today dict without the key): never "none".
+            # D1 C3: Grow's own-chart holds are NOT carried here: the Watchlist's own-chart check (G-42)
+            # has no Grow-lane bypass, so it holds the name itself.
             "price_held": _price_held_tickers(grow, brief),
             "grow_state": ("offline" if act_today_view.is_offline_brief(brief)
                            else ("ok" if isinstance(grow, dict) else "none")),

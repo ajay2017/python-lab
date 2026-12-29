@@ -34,7 +34,10 @@ _STALE_EPOCH = 6
 _REFRESH = "🔄 Refresh from Home."
 
 _MARKET = ("macro_blocked_picks", "earnings_unknown_picks", "earnings_waiting", "news_skipped",
-           "flat_day_held", "price_held_picks")    # price_held_picks: XcheckGrowTodaySize C1
+           "flat_day_held", "price_held_picks",    # price_held_picks: XcheckGrowTodaySize C1
+           # D1 C3: the own-chart lists are decided from the ticker's own chart (neither the holdings
+           # nor its sector), so they stand after a trade on a same-day memo, like price_held_picks
+           "deterioration_held_picks", "deterioration_unread_picks")
 _BOOK = ("sector_blocked_picks", "sector_unknown_picks", "beta_blocked_picks", "beta_unknown_picks",
          "fit_unpriced_picks", "group_held_picks", "group_held_adds", "group_held_other")
 

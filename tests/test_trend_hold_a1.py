@@ -190,8 +190,10 @@ def test_check_trend_is_appended_last_to_the_default_checks():
     # B3 (entry timing C1) appended check_stretch after it and XcheckBuyHold C1 appended
     # check_price_dispute after that: the trend check is the last of the checks that existed
     # before the stretch leg
-    assert ee.DEFAULT_CHECKS[-3] is ee.check_trend
-    assert ee.DEFAULT_CHECKS[-2] is ee.check_stretch
+    # D1 C2: check_deterioration sits between the stretch and the dispute (one more index shift)
+    assert ee.DEFAULT_CHECKS[-4] is ee.check_trend
+    assert ee.DEFAULT_CHECKS[-3] is ee.check_stretch
+    assert ee.DEFAULT_CHECKS[-2] is ee.check_deterioration
     assert ee.DEFAULT_CHECKS[-1] is ee.check_price_dispute
     assert ee.DEFAULT_CHECKS.index(ee.check_journal) < ee.DEFAULT_CHECKS.index(ee.check_trend)
 
@@ -795,7 +797,10 @@ def test_failure_line_only_for_unknown():
 def _build(trend_state="absent", **kw):
     from unittest import mock
     from stock_analyzer import daily_briefing
-    s = _scn()
+    from tests._chart_frames import with_clear_charts
+    # D1 C3: on a clear-trend day the own-chart gate reads each candidate's chart, and an unreadable
+    # one is held, so the scenario's candidates carry a readable (clear) chart. Re-pinned with intent.
+    s = with_clear_charts(_scn())
     port_df = make_port_df(s["port_rows"])
     scanner = golden._scanner_df(s["rows"]) if s["rows"] else None
 

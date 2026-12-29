@@ -11,6 +11,9 @@ uses these as a foreign-key-like string, and a rename silently orphans history.
 """
 from __future__ import annotations
 
+from stock_analyzer.constants import (
+    DETERIORATION_EXIT_DD_CEILING, DETERIORATION_EXIT_DD_PCT, DETERIORATION_TREND_MA)
+
 # Gate id → short human label.
 # Only ids the capture half actually emits; do NOT invent entries for gates
 # the ledger never writes.
@@ -60,6 +63,18 @@ GATE_IDS: dict[str, str] = {
     "G-41": ("Fund up-day rule, SHADOW count only (EtfBuyBarSplit Q2): a registry fund that cleared "
              "every other fund leg on a flat session; plus one per-session marker row; never "
              "graded by alpha"),
+    # D1 C2 (2026-12-29, owner D1 / Q1 = the line): a not-held new entry is held while its OWN chart
+    # reads EXIT (no benchmark, completed bars). Written only for a stock, and only when it is the sole
+    # hold on the card (a name behind G-37 / G-40 writes that row). Grow Today's lettered id is C3.
+    "G-42": (f"Own chart reads EXIT (a {DETERIORATION_EXIT_DD_PCT:g}-{DETERIORATION_EXIT_DD_CEILING:g}% "
+             f"drop from the 3-month high, ATR-scaled, and below the {DETERIORATION_TREND_MA}-day "
+             "average; completed bars) → Watchlist ENTER_NOW held"),
+    # D1 C3 (2026-12-29): the same own-chart rule on Grow Today, held where the slots fill (the next
+    # candidate fills the slot). A stock's firm hold only: a fund's hold and the unread abstention
+    # carry no gate id and write no row.
+    "G-42g": (f"Own chart reads EXIT (a {DETERIORATION_EXIT_DD_PCT:g}-{DETERIORATION_EXIT_DD_CEILING:g}% "
+              f"drop from the 3-month high, ATR-scaled, and below the {DETERIORATION_TREND_MA}-day "
+              "average; completed bars) → Grow Today new pick held"),
 }
 
 # Gate ids whose rows are a measure-only SHADOW count (ledger lane "shadow"): no alpha grade, never

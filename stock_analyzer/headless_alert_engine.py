@@ -1662,6 +1662,13 @@ def compute_morning_picks(today: date | None = None, scanner_results=None,
         # counted here: its `[xcheck-hold]` log line is the record). Log only.
         "price_held": (len(grow["price_held_picks"])
                        if isinstance(grow.get("price_held_picks"), list) else None),
+        # D1 C3 (G-42g): new picks / movers / ETF picks held because their own chart reads EXIT
+        # (`deterioration_held_picks`), and those whose chart couldn't be read
+        # (`deterioration_unread_picks`, an abstention). None when the key isn't a list. Log only.
+        "chart_held": (len(grow["deterioration_held_picks"])
+                       if isinstance(grow.get("deterioration_held_picks"), list) else None),
+        "chart_unread": (len(grow["deterioration_unread_picks"])
+                         if isinstance(grow.get("deterioration_unread_picks"), list) else None),
     }
     # Macro calendar coverage — passes through from _grow_today's LATE-built
     # "macro_coverage_expired" key so the email renderers can show the
@@ -1852,8 +1859,9 @@ def compute_watchlist_entries(
     "checks_held": {"fit_unknown": [...], "beta_unknown": [...], "fit_unpriced": [...],
     "tone_unread": [...], "macro_unread": [...], "trades_unread": [...],
     "earnings_unknown": [...], "trend_unread": [...], "stretch_unread": [...],
-    "group_unread": [...], "group_unmeasured": [...]},
+    "deterioration_unread": [...], "group_unread": [...], "group_unmeasured": [...]},
     "stretch_held": [{"ticker", "stretch"}, ...],
+    "chart_held": [{"ticker", "dd", "clear_price", "behind"}, ...], "chart_young": [ticker, ...],
     "price_held": [...], "price_unchecked": [...],
     "group_cap": {"state", "reason", "source"}, "group_held": [...],
     "entry_run": {"tone_state", "macro_available", "trades_available", "trend_state"},
@@ -2664,9 +2672,18 @@ def compute_watchlist_entries(
     _checks_held = {"fit_unknown": [], "beta_unknown": [], "fit_unpriced": [],
                     "tone_unread": [], "macro_unread": [], "trades_unread": [],
                     "earnings_unknown": [], "trend_unread": [], "stretch_unread": [],
+                    "deterioration_unread": [],
                     group_cap.CHECK_GROUP_UNREAD: [], group_cap.CHECK_GROUP_UNMEASURED: []}
     _group_held: list = []
     _stretch_held: list = []
+    # D1 C2 (G-42), log only: the not-held names whose card carries an own-chart EXIT hold (firm,
+    # binding or stacked behind another hold: `behind` lists the other holds' gate ids), and the
+    # not-held names that PASSED the own-chart check as a young listing (under 50 completed
+    # sessions). A Buy verdict on under 50 bars is itself suspicious (the technical pillar needs 50
+    # closes to count as measured), so the young count surfaces a truncated feed or a NaN-Close gap
+    # that the pass would otherwise hide (R10 L1).
+    _chart_held: list = []
+    _chart_young: list = []
     try:
         for _c in all_cards:
             _k = _c.get("suppression_kind")
@@ -2701,6 +2718,30 @@ def compute_watchlist_entries(
             elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "stretch"
                     and _tk and _tk not in held_set):
                 _stretch_held.append({"ticker": _tk, "stretch": _c.get("gate_value")})
+            elif (_c.get("action") == "ENTRY_HELD" and _c.get("hold_kind") == "deterioration_unread"
+                    and _tk and _tk not in held_set):
+                # counts only when it BINDS (a policy hold or an earlier abstention binds first):
+                # the lane failure `watchlist_deterioration_unread`
+                _checks_held["deterioration_unread"].append(_tk)
+            # the own-chart log lists (independent of which hold binds): not-held names only
+            if _tk and _tk not in held_set and _c.get("action") == "ENTRY_HELD" \
+                    and isinstance(_c.get("chart_hold"), dict):
+                _hl = _c.get("holds")
+                _hl = _hl if isinstance(_hl, (list, tuple)) else ()   # a log list: absent reads as none
+                _dh = next((h for h in _hl if isinstance(h, dict)
+                            and h.get("check") == "deterioration"), {})
+                _chart_held.append({
+                    "ticker": _tk, "dd": _dh.get("gate_value"),
+                    "clear_price": _c["chart_hold"].get("clear_price"),
+                    "behind": sorted({str(h.get("gate_id")) for h in _hl
+                                      if isinstance(h, dict) and h.get("check") != "deterioration"
+                                      and h.get("gate_id")})})
+            _pl = _c.get("entry_passed")
+            _pl = _pl if isinstance(_pl, (list, tuple)) else ()   # a log list: absent reads as none
+            if _tk and _tk not in held_set and any(
+                    isinstance(p, dict) and p.get("check") == "deterioration"
+                    and p.get("young") is True for p in _pl):
+                _chart_young.append(_tk)
     except Exception as e:
         errors.append(f"held-checks summary failed ({e})")
 
@@ -2833,6 +2874,10 @@ def compute_watchlist_entries(
         # B3: the not-held names the price-stretch check firmly held (G-40 is written only when
         # stretch is the sole hold); log only, no email or lane effect.
         "stretch_held": _stretch_held,
+        # D1 C2 (G-42), log only: the not-held names with an own-chart EXIT hold (`behind` = the
+        # gate ids of any other hold on the card) and the not-held young listings the own-chart check
+        # passed on a Buy verdict.
+        "chart_held": _chart_held, "chart_young": _chart_young,
         # XcheckGrowTodaySize C2, log only: the not-held names the price cross-check held (their
         # two price sources disagree) and the ones it couldn't check (sized, with the note).
         "price_held": sorted(set(_price_held_wl)),

@@ -25,6 +25,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -66,6 +68,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -116,6 +120,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -166,6 +172,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -216,6 +224,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -266,6 +276,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -316,6 +328,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -357,6 +371,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -398,6 +414,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -439,6 +457,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -489,6 +509,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -539,6 +561,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -589,6 +613,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -639,6 +665,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -689,6 +717,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -739,6 +769,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -789,6 +821,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -839,6 +873,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -889,6 +925,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -939,6 +977,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -989,6 +1029,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1039,6 +1081,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1089,6 +1133,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1139,6 +1185,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1189,6 +1237,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1239,6 +1289,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1298,6 +1350,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1377,6 +1431,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1447,6 +1503,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1497,6 +1555,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1547,6 +1607,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1597,6 +1659,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1647,6 +1711,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1697,6 +1763,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1747,6 +1815,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1797,6 +1867,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1847,6 +1919,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1897,6 +1971,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -1960,6 +2036,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2001,6 +2079,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2060,6 +2140,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2145,6 +2227,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2190,6 +2274,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2205,6 +2291,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -2322,6 +2419,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2349,6 +2448,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -2409,6 +2519,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -2469,6 +2590,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -2676,6 +2808,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [
@@ -2862,6 +2996,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -2877,6 +3013,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -2937,6 +3084,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3086,6 +3244,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [
    {
@@ -3112,6 +3272,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3172,6 +3343,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3232,6 +3414,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3292,6 +3485,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3423,6 +3627,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -3468,6 +3674,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -3483,6 +3691,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3600,6 +3819,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -3627,6 +3848,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3687,6 +3919,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3747,6 +3990,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -3954,6 +4208,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [
@@ -4140,6 +4396,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [
    {
@@ -4166,6 +4424,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4257,6 +4526,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [
    {
@@ -4283,6 +4554,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4374,6 +4656,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -4389,6 +4673,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4450,6 +4745,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4541,6 +4847,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [
    {
@@ -4567,6 +4875,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4658,6 +4977,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -4673,6 +4994,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4733,6 +5065,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -4824,6 +5167,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -4841,6 +5186,17 @@
    {
     "asset_type": "etf",
     "atr": null,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": "2026-10-04T12:00:00+00:00",
     "composite_label": "Strong Buy",
     "composite_score": 85.0,
@@ -4932,6 +5288,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -4985,6 +5343,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5038,6 +5398,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5067,6 +5429,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5158,6 +5531,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5173,6 +5548,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5233,6 +5619,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5324,6 +5721,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5339,6 +5738,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5399,6 +5809,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5490,6 +5911,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5562,6 +5985,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5577,6 +6002,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5637,6 +6073,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5728,6 +6175,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5743,6 +6192,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5803,6 +6263,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5894,6 +6365,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -5909,6 +6382,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -5969,6 +6453,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6060,6 +6555,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6089,6 +6586,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6180,6 +6688,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6209,6 +6719,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6300,6 +6821,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6329,6 +6852,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6420,6 +6954,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6435,6 +6971,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6495,6 +7042,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6586,6 +7144,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6601,6 +7161,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6661,6 +7232,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -6752,6 +7334,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6824,6 +7408,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6896,6 +7482,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6968,6 +7556,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -6983,6 +7573,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7043,6 +7644,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7134,6 +7746,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -7149,6 +7763,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7209,6 +7834,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7358,6 +7994,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [
    {
@@ -7384,6 +8022,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7444,6 +8093,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7504,6 +8164,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7564,6 +8235,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7729,6 +8411,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -7823,6 +8507,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7883,6 +8578,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -7985,6 +8691,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8000,6 +8708,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8107,6 +8826,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8122,6 +8843,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8183,6 +8915,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8274,6 +9017,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8289,6 +9034,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8349,6 +9105,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8440,6 +9207,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8455,6 +9224,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8562,6 +9342,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8577,6 +9359,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8637,6 +9430,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8728,6 +9532,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8743,6 +9549,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8803,6 +9620,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -8900,6 +9728,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -8915,6 +9745,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9015,6 +9856,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9030,6 +9873,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9121,6 +9975,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9136,6 +9992,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9196,6 +10063,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9293,6 +10171,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9308,6 +10188,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9412,6 +10303,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9457,6 +10350,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9484,6 +10379,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9575,6 +10481,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9602,6 +10510,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9693,6 +10612,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9708,6 +10629,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9811,6 +10743,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9838,6 +10772,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -9929,6 +10874,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -9944,6 +10891,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10046,6 +11004,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10104,6 +11064,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10150,6 +11112,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10208,6 +11172,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10237,6 +11203,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10328,6 +11305,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10343,6 +11322,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10445,6 +11435,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10460,6 +11452,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10562,6 +11565,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10634,6 +11639,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10649,6 +11656,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10751,6 +11769,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10766,6 +11786,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10868,6 +11899,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -10883,6 +11916,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -10985,6 +12029,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11014,6 +12060,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -11105,6 +12162,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11134,6 +12193,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -11225,6 +12295,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11254,6 +12326,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -11345,6 +12428,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11360,6 +12445,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -11462,6 +12558,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11477,6 +12575,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -11579,6 +12688,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11651,6 +12762,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11723,6 +12836,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11795,6 +12910,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11810,6 +12927,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -11912,6 +13040,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -11927,6 +13057,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12044,6 +13185,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -12071,6 +13214,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12131,6 +13285,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12191,6 +13356,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12315,6 +13491,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -12383,6 +13561,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12443,6 +13632,17 @@
    },
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12547,6 +13747,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -12574,6 +13776,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12665,6 +13878,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -12680,6 +13895,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12783,6 +14009,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -12798,6 +14026,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -12900,6 +14139,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -12927,6 +14168,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13018,6 +14270,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13033,6 +14287,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13135,6 +14400,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13150,6 +14417,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13258,6 +14536,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13273,6 +14553,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13373,6 +14664,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13388,6 +14681,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13479,6 +14783,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13494,6 +14800,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13602,6 +14919,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13617,6 +14936,17 @@
   "new_picks": [
    {
     "atr": 3.0,
+    "chart_read": {
+     "as_of": null,
+     "atr": null,
+     "below_ma_count": null,
+     "n_bars": 0,
+     "peak": null,
+     "peak_session": null,
+     "sma": null,
+     "state": "unread",
+     "why": "no_history"
+    },
     "composite_fetched_at": null,
     "composite_label": "Buy",
     "composite_score": 80.0,
@@ -13719,6 +15049,8 @@
   "composite_unavailable": [],
   "concentration_blocked_adds": [],
   "corr_unchecked": null,
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],
@@ -13854,6 +15186,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [
@@ -14053,6 +15387,8 @@
   "cooldown_adds": [],
   "corr_unchecked": null,
   "deterioration_blocked_adds": [],
+  "deterioration_held_picks": [],
+  "deterioration_unread_picks": [],
   "earnings_unknown_picks": [],
   "earnings_waiting": [],
   "entry_held_adds": [],

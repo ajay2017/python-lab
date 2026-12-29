@@ -647,8 +647,8 @@ def _watchlist_checks_held_line(payload) -> "str | None":
     """The scan-log line for names the Watchlist HELD because a buy check couldn't
     run (entry-fail-closed C2a): "watchlist: N held, a check couldn't run
     (fit_unknown: X, Y; beta_unknown: Z; fit_unpriced: U; tone_unread: W; macro_unread: V;
-    trades_unread: T; earnings_unknown: E; trend_unread: R; stretch_unread: S; group_unread: G;
-    group_unmeasured: M)",
+    trades_unread: T; earnings_unknown: E; trend_unread: R; stretch_unread: S;
+    deterioration_unread: D; group_unread: G; group_unmeasured: M)",
     or None when there is nothing to say (no `checks_held` in the payload, or none held). Pure;
     never raises (a malformed payload reads as None)."""
     try:
@@ -659,6 +659,7 @@ def _watchlist_checks_held_line(payload) -> "str | None":
         for kind in ("fit_unknown", "beta_unknown", sector_unpriced.CHECK,
                      "tone_unread", macro_read.CHECK_UNREAD, journal_read.CHECK_UNREAD,
                      "earnings_unknown", trend_hold.CHECK_UNREAD, "stretch_unread",
+                     "deterioration_unread",
                      group_cap.CHECK_GROUP_UNREAD, group_cap.CHECK_GROUP_UNMEASURED):
             raw = ch.get(kind)
             tickers = [str(t) for t in raw] if isinstance(raw, (list, tuple)) else []
@@ -773,6 +774,77 @@ def _log_watchlist_stretch(payload) -> None:
             _log(f"watchlist stretch line FAILED - {str(exc)[:120]} - continuing.")
         except Exception:  # noqa: BLE001
             pass       # a broken logger must never change the lane's outcome
+
+
+def _watchlist_chart_held_line(payload) -> "str | None":
+    """The scan-log line for the not-held Watchlist names whose own chart reads EXIT (D1 C2, G-42,
+    `payload["chart_held"]`: ``[{"ticker", "dd", "clear_price", "behind"}]``): "watchlist: N held by the
+    own-chart check (T 15.2% under its high, clears at 88.01; ...)", then, for a name that is ALSO behind
+    another hold (`behind` = their gate ids), "; also behind G-37 / G-40: U (G-37), V (G-40)". None when
+    there are none or the payload is malformed. Pure; never raises. Plain numbers only: no constant is
+    compared here."""
+    try:
+        held = payload.get("chart_held") if isinstance(payload, dict) else None
+        if not isinstance(held, (list, tuple)):
+            return None
+        parts, stacked, gates = [], [], set()
+        for h in held:
+            if not isinstance(h, dict) or not str(h.get("ticker") or "").strip():
+                continue
+            tk = str(h["ticker"]).strip()
+            dd, cp = h.get("dd"), h.get("clear_price")
+            bits = [tk]
+            if isinstance(dd, (int, float)) and not isinstance(dd, bool) and math.isfinite(dd):
+                bits.append(f"{dd:.1f}% under its high")
+            txt = " ".join(bits)
+            if isinstance(cp, (int, float)) and not isinstance(cp, bool) and math.isfinite(cp):
+                txt += f", clears at {cp:.2f}"
+            _bl = h.get("behind")
+            behind = [str(g) for g in (_bl if isinstance(_bl, (list, tuple)) else ()) if str(g).strip()]
+            if behind:
+                stacked.append(f"{tk} ({'/'.join(behind)})")
+                gates.update(behind)
+            parts.append(txt)
+        if not parts:
+            return None
+        line = f"watchlist: {len(parts)} held by the own-chart check ({'; '.join(parts)})"
+        if stacked:
+            line += f"; also behind {' / '.join(sorted(gates))}: {', '.join(stacked)}"
+        return line
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _watchlist_chart_young_line(payload) -> "str | None":
+    """The scan-log line for the not-held Watchlist names that PASSED the own-chart check as a young
+    listing on a Buy verdict (D1 C2 R10 L1, `payload["chart_young"]`): "watchlist: N own-chart young
+    passes on Buy verdicts (A, B)". A Buy verdict on under 50 completed sessions is itself suspicious
+    (a truncated feed or a NaN-Close gap fails open here). None when there are none or the payload is
+    malformed. Pure; never raises."""
+    try:
+        raw = payload.get("chart_young") if isinstance(payload, dict) else None
+        tickers = [str(t).strip() for t in raw if str(t).strip()] if isinstance(raw, (list, tuple)) else []
+        if not tickers:
+            return None
+        return f"watchlist: {len(tickers)} own-chart young passes on Buy verdicts ({', '.join(tickers)})"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _log_watchlist_chart(payload) -> None:
+    """Log the two own-chart lines when they have something to say. Additive and exception-safe: it
+    never touches the lane's failures or exit code."""
+    for fn, what in ((_watchlist_chart_held_line, "own-chart held"),
+                     (_watchlist_chart_young_line, "own-chart young")):
+        try:
+            line = fn(payload)
+            if line:
+                _log(line)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                _log(f"watchlist {what} line FAILED - {str(exc)[:120]} - continuing.")
+            except Exception:  # noqa: BLE001
+                pass       # a broken logger must never change the lane's outcome
 
 
 def _log_watchlist_d_b(payload) -> None:
@@ -3444,6 +3516,7 @@ def _run_scan(now_et, force: bool) -> int:
             _log_watchlist_beta_read(_wle_payload)
             _log_watchlist_group(_wle_payload)
             _log_watchlist_stretch(_wle_payload)
+            _log_watchlist_chart(_wle_payload)   # D1 C2 (G-42): own-chart holds and young passes
             _log_watchlist_d_b(_wle_payload)    # WatchlistLaneCall: new today because the email left it out
             _log_price_lines(_watchlist_price_line(_wle_payload))   # XcheckGrowTodaySize C2
             # Explicit `is None` rather than `or []` so a genuine offline
@@ -3796,6 +3869,9 @@ def _run_scan(now_et, force: bool) -> int:
             if d.get("group_nodecision"):  _drop.append(f"{d['group_nodecision']} no group decision")
             # XcheckGrowTodaySize C2: the pick's two price sources disagree (held, no size).
             if d.get("price_held"):        _drop.append(f"{d['price_held']} held (price sources disagree)")
+            # D1 C3 (G-42g): held because the name's own chart reads EXIT / couldn't be read.
+            if d.get("chart_held"):        _drop.append(f"{d['chart_held']} own chart reads EXIT")
+            if d.get("chart_unread"):      _drop.append(f"{d['chart_unread']} own chart unread")
             if _drop:
                 _why += " · dropped: " + ", ".join(_drop)
         else:

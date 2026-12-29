@@ -142,7 +142,9 @@ def lane_read(grow, today) -> dict:
     refuses such a name the Grow-lane exemption and the card applies the price check; ``[]`` =
     checked, none held; None = unknown (no Grow Today dict, or one without a `price_held_picks`
     list), never read as "none held". Pure; imports lazily (an import cycle through
-    `entry_eligibility`)."""
+    `entry_eligibility`). D1 C3: Grow's own-chart holds (`deterioration_held_picks` /
+    `deterioration_unread_picks`) are deliberately NOT carried here: the Watchlist's own-chart check
+    (G-42) has no Grow-lane bypass, so it holds that name itself."""
     from stock_analyzer import budget_view
     price_held = None
     if isinstance(grow, dict) and isinstance(grow.get("price_held_picks"), list):

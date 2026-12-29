@@ -10,6 +10,14 @@ Rule order in compute_intraday_entries (the first that applies decides):
   2. Per pick (blank ticker skipped silently):
      a. no live price -> excluded "no_price" (never a silent skip);
      b. not a dip (drop > -dip_pct) -> neither an entry nor excluded;
+     b2. the own-chart hold (D1 C3, R5 F11): the pick's morning `chart_read`
+        (`own_chart_hold.stats_json`, carried on every Grow Today pick, ETF picks
+        included) decided at the CURRENT price by `own_chart_hold.result_from`. A
+        clear or young read goes on to (c); a read of EXIT -> excluded "chart_held"
+        (the item carries `reason` and `clear_price`); an unread chart, or a pick
+        with no / a non-dict `chart_read` -> excluded "chart_unread" (never an
+        entry on a chart nobody read). Nothing is held when the hold is retired
+        (`ENTRY_DETERIORATION_HOLD_TIER` None);
      c. the stop: a stock uses the pick's sizing.stop (or sizing.stop_at, the
         stop a "stop_infeasible" sizing marker carries). A sizing with neither
         key reads "no_size" (a sized-out marker); an empty / missing sizing, or
@@ -33,6 +41,7 @@ data. This keeps the computation testable and the I/O boundary explicit.
 
 from __future__ import annotations
 
+from stock_analyzer import own_chart_hold
 from stock_analyzer.asset_type import ASSET_TYPE_ETF
 from stock_analyzer.constants import ATR_STOP_MULT
 
@@ -101,9 +110,11 @@ def compute_intraday_entries(
                       current_price, open_price, stop, stop_basis,
                       stop_distance_pct, drop_atr,
          "excluded":  [{ticker, why: below_stop | stop_unknown | no_size |
-                                     no_price | unreadable,
+                                     no_price | unreadable | chart_held |
+                                     chart_unread,
                         current_price, open_price, stop, stop_basis,
-                        intraday_drop_pct, drop_atr}],
+                        intraday_drop_pct, drop_atr}]; a chart_held item also
+                        carries reason and clear_price,
          "spy_guard": None | "unavailable" | "freefall"}
     """
     # SPY guard: fail safe — if SPY data is missing or unreadable (yfinance from
@@ -147,6 +158,21 @@ def compute_intraday_entries(
             atr = _safe_float(pick.get("atr"))
             atr_ok = atr is not None and atr > 0
             drop_atr = round((open_p - current) / atr, 2) if atr_ok else None
+            # D1 C3 (R5 F11): the own-chart hold at the CURRENT price, before the stop.
+            _chart = own_chart_hold.result_from(
+                pick.get("chart_read"), current, pick.get("asset_type"))
+            if _chart is not None and _chart.get("kind") == "hold":
+                _cbase = {"ticker": ticker, "current_price": round(current, 2),
+                          "open_price": round(open_p, 2), "stop": None, "stop_basis": None,
+                          "intraday_drop_pct": round(drop, 2), "drop_atr": drop_atr}
+                if _chart.get("check") == own_chart_hold.CHECK_HOLD:
+                    excluded.append({**_cbase, "why": "chart_held",
+                                     "reason": _chart.get("reason"),
+                                     "clear_price": _chart.get("clear_price")})
+                else:
+                    excluded.append({**_cbase, "why": "chart_unread",
+                                     "reason": _chart.get("reason")})
+                continue
             sz = pick.get("sizing")
             sz = sz if isinstance(sz, dict) else {}
             pick_stop = _safe_float(sz.get("stop"))
@@ -244,6 +270,13 @@ def excluded_log_line(result: dict) -> str:
             _from = ", from today's open" if x.get("stop_basis") == "open" else ""
             parts.append(f"{t} below_stop (now {_fmt_num(x.get('current_price'))} "
                          f"≤ stop {_fmt_num(x.get('stop'))}{_from})")
+        elif why == "chart_held":
+            # D1 C3: a held name logs the price it clears at (None: the band can't be stated)
+            _cp = _safe_float(x.get("clear_price"))
+            parts.append(f"{t} chart_held (own chart reads EXIT, now "
+                         f"{_fmt_num(x.get('current_price'))}"
+                         + (f"; clears at or above about {_cp:.2f}" if _cp is not None else "")
+                         + ")")
         else:
             parts.append(f"{t} {why}")
     return "intraday excluded: " + ("; ".join(parts) if parts else "none")

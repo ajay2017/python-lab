@@ -1525,7 +1525,7 @@ def render_intraday_entry_email(
     `entries` are qualifying picks enriched with intraday_drop_pct, current_price,
     open_price, stop_distance_pct from intraday_entry.compute_intraday_entries().
     Non-empty guaranteed by caller. `excluded` is that function's excluded list
-    (below_stop / stop_unknown / no_price); when non-empty each name gets a
+    (below_stop / stop_unknown / no_price / chart_held / chart_unread); when non-empty each name gets a
     footer line (G-35: an exclusion is never silent in an email that goes out
     anyway). `spy_drop` is SPY's intraday drop (negative float) or None.
     `book_drift` is the verdict dict from broker_sync.decide_drift_banner, or
@@ -1628,6 +1628,13 @@ def render_intraday_entry_email(
             _ex_lines.append(f"Not checked: {_xt}'s pick couldn't be read at this run.")
         elif _why == "no_size":
             _ex_lines.append(f"Not an entry: {_xt} had no share size this morning, "
+                             "so no entry is sent.")
+        elif _why == "chart_held":
+            # D1 C3: the reason already ends with the clearing clause (own chart reads EXIT ...)
+            _xr = _html.escape(str(_x.get("reason") or "its own chart reads EXIT"))
+            _ex_lines.append(f"Not an entry: {_xt}, {_xr}.")
+        elif _why == "chart_unread":
+            _ex_lines.append(f"Not an entry: {_xt}'s own chart couldn't be read at this run, "
                              "so no entry is sent.")
         else:
             _ex_lines.append(f"Not an entry: {_xt} has no stop from this morning's pick, "

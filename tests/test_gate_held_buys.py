@@ -57,9 +57,11 @@ def test_no_classified_id_is_unregistered():
 def test_held_call_lists_match_the_plan():
     # G-39 / G-39g: ClusterWeightUncapped C2a (the correlated-group cap)
     # G-40: B3 / entry timing C1 (the price-stretch hold on the Watchlist)
+    # G-42: D1 C2 (the own-chart EXIT hold on the Watchlist); G-42g: D1 C3 (the same hold on Grow Today)
     assert ghb.HELD_CALL_GATES["downgrade"] == {
-        "G-37", "G-28", "G-29", "G-05", "G-06", "G-13", "G-39", "G-40"}
-    assert ghb.HELD_CALL_GATES["new_pick"] == {"G-37g", "G-07", "G-16", "G-30", "G-06g", "G-39g"}
+        "G-37", "G-28", "G-29", "G-05", "G-06", "G-13", "G-39", "G-40", "G-42"}
+    assert ghb.HELD_CALL_GATES["new_pick"] == {"G-37g", "G-07", "G-16", "G-30", "G-06g", "G-39g",
+                                               "G-42g"}
     assert ghb.HELD_CALL_GATES["add_winner"] == {
         "G-37g", "G-25", "G-26", "G-30", "G-06g", "G-31", "G-04", "G-16", "G-39g"}
     assert ghb.SELL_SIDE_CONFLICT_GATES == {"G-01", "G-02", "G-09", "G-18", "G-20"}

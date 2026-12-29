@@ -94,7 +94,10 @@ UPGRADE_TARGET_VALUES = frozenset(v for v in SEEN_VALUES if CLASSES[v][1] == GRA
 
 # Grow Today's abstentions: a per-name check couldn't run. Every other `VETO_KEYS` list is a firm veto.
 GROW_ABSTAIN_KEYS = ("sector_unknown_picks", "beta_unknown_picks", "fit_unpriced_picks",
-                     "earnings_unknown_picks", "price_held_picks")
+                     "earnings_unknown_picks", "price_held_picks",
+                     # D1 C3: its own chart couldn't be read (`deterioration_held_picks`, a read of
+                     # EXIT, is a FIRM veto)
+                     "deterioration_unread_picks")
 
 
 def db_class(value) -> "str | None":
