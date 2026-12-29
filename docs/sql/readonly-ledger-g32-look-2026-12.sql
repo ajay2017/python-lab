@@ -49,9 +49,11 @@ order by rec_date desc
 limit 20;
 
 -- A3. Is capture still alive? Rows per source over the last 14 days.
+-- Since 2026-12-29 (03f26e30) the cron also writes G-41 shadow rows (lane 'shadow', a fund count
+-- plus one __MARKET__ marker per session); they are not suppressions, so they are left out here.
 select rec_date, source, count(*) as rows, count(distinct gate_id) as gates
 from public.gate_suppressions
-where rec_date >= current_date - 14
+where rec_date >= current_date - 14 and lane is distinct from 'shadow'
 group by rec_date, source
 order by rec_date desc, source;
 
