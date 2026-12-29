@@ -388,7 +388,10 @@ def test_called_account_sets_budget_zero_and_f255_markers_pass_through(monkeypat
     mo = s.emails["morning-action"]
     assert _esc(hold_reasons.budget_note(
         hold_reasons.BUDGET_EXHAUSTED, {"called": True})) in mo          # banner
-    assert "No size suggested" in mo                                      # F-255's own note
+    # HeldDayEmailBuyWords: a called account's pick is not a buy, so the card carries the call
+    # (the `_cap_note_core` "No size suggested" note belongs to a buy card only)
+    assert "NOT A BUY AT 9:50 AM" in mo and "No size suggested" not in mo
+    assert "Not sized: net capital is at or below zero." in mo
     assert s.rec_row("AAA").get("rec_shares") is None
 
 

@@ -1972,6 +1972,10 @@ _GATE_FILES = {
     # line), its badge, band, sort and the tier count; a wrong kind shows a Go badge on a card
     # with no size, or hides or demotes a sized buy.
     "stock_analyzer/grow_pick_card.py",
+    # HeldDayEmailBuyWords (2026-12-29): what the morning email states for the names it prints no
+    # size for (the top pick, the OTHER picks, Still Ready), the subject groups and the firm-cap send
+    # gate; a wrong call says buy on a held day, or skips an email that holds a buy or an exit.
+    "stock_analyzer/email_day_call.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.

@@ -11,11 +11,15 @@ both band bounds, the sizing's own price inside the band); any other card is "no
 is exactly the text 🏠 Home's lane card prints for the same sizing. The kind is set by the same
 branch that picks the line, so the two can never disagree.
 
-`decide(card, called=...)` returns {"kind", "badge", "tone", "line", "order"}: "order" is the
+`decide(card, called=..., note_kind=...)` returns {"kind", "badge", "tone", "line", "order"}: "order" is the
 `order_line` dict for a buy (None otherwise), "line" the plain-text reason for a non-buy (None for
 a buy). The branch order and the share parsing are `watchlist_lane_view._card_view`'s, carried over
 verbatim (a missing / non-dict sizing is no decision; `{}` is no usable price; shares > 0 without an
-order line is no usable price; else the budget note, else the F-255 no-size reason).
+order line is no usable price; else the budget note, else the F-255 no-size reason). `note_kind` ("lane",
+the default, or "pick") only words that budget note (`budget_view.card_note`: a "pick" reads "One of
+today's picks — not sized ..." for a used-up budget): it never moves the kind, so a 📋 card ("lane") and
+the morning email's top pick and OTHER rows ("pick", HeldDayEmailBuyWords) can never disagree on buy /
+not a buy.
 
 The three badge strings equal `watchlist_mirror.BADGE_*` (a parity test keeps them in step);
 `watchlist_mirror` is not imported here, because it pulls the page sizer into notify's import graph.
@@ -115,16 +119,17 @@ def _unsized_kind(sz) -> str:
     return KIND_NO_DECISION
 
 
-def decide(card, *, called=False) -> dict:
+def decide(card, *, called=False, note_kind="lane") -> dict:
     """The decision `card` (a Watchlist entry / lane card with a `sizing` dict) states.
-    `called`: the budget cache's margin-called state (`is_called(budget)`). Never raises."""
+    `called`: the budget cache's margin-called state (`is_called(budget)`). `note_kind`: "lane" (the
+    default: a 📋 card) or "pick" (a Grow Today pick card) words the budget note only. Never raises."""
     try:
-        return _decide(card, called)
+        return _decide(card, called, note_kind)
     except Exception:
         return _no_decision(NOT_SIZED_FAILED)
 
 
-def _decide(card, called) -> dict:
+def _decide(card, called, note_kind="lane") -> dict:
     if not isinstance(card, dict):
         return _no_decision(NOT_SIZED_FAILED)
     sz = card.get("sizing") if "sizing" in card else None
@@ -141,7 +146,7 @@ def _decide(card, called) -> dict:
             # shown without its size, so the card states no size and no budget note beside it
             return _no_decision(NOT_SIZED_NO_PRICE)
         return _result(KIND_BUY, None, order)
-    note = budget_view.card_note(sz, "lane", called)
+    note = budget_view.card_note(sz, note_kind, called)
     if isinstance(note, str) and note.strip() and note != reserved:
         return _result(_note_kind(sz), note)
     phrase = budget_view.unsized_reason(sz, called)

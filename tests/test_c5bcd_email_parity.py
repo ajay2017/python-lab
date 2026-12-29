@@ -6,7 +6,7 @@ Sections:
   C5b  order parity: `watchlist_lane.lane_sort_key` / `card_is_etf`, `morning_email.watchlist_order`
        against the REAL `watchlist_lane.decide` (both tiers, every permutation), the AST pins, and
        the real `cron_runner._run_scan` (the email, the budget call and the subject follow the order).
-  C5c  Q-D rows: `still_ready_line`, `unsized_buy_call`, the OTHER BUYS TODAY block and its R:R lines.
+  C5c  Q-D rows: `still_ready_line`, `unsized_buy_call`, the OTHER 🏠 GROW TODAY PICKS block and its R:R lines.
   C5d  footer: no zone / "advisory" text in any morning layout, the re-check line exactly once and
        only with Watchlist cards, the pick guard line untouched.
   C5aResiduals: the unread-Grow log wording, the shared pointer wording, an end-to-end `email_gate`.
@@ -28,7 +28,7 @@ from tests import test_watchlist_lane_decide as D
 from tests.test_b4_email_rr_line import _ok
 from tests.test_b4_email_rr_line import _pick as _rr_pick
 from tests.test_one_morning_email_cron import NOW, Run, _entry, _pick
-from tests.test_one_morning_email_render import ENT, ENT2, OTHER, PICK, T, _daily, _one
+from tests.test_one_morning_email_render import BUDGET, ENT, ENT2, OTHER, PICK, T, _daily, _one
 
 Q_D_ONE = "A buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
 Q_D_EACH = "Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
@@ -232,7 +232,7 @@ def test_unsized_buy_call_by_count():
     assert me.unsized_buy_call(1) == me.UNSIZED_BUY_ONE == Q_D_ONE
     assert me.unsized_buy_call(2) == me.UNSIZED_BUY_EACH == Q_D_EACH
     assert me.unsized_buy_call(9) == Q_D_EACH
-    assert me.OTHER_BUYS_TITLE == "OTHER BUYS TODAY"
+    assert me.OTHER_PICKS_TITLE == "OTHER 🏠 GROW TODAY PICKS"
 
 
 def test_still_ready_line_two_names_is_the_exact_qd_sentence():
@@ -264,7 +264,8 @@ def test_still_ready_parts_split_lead_names_and_the_qd_tail():
 
 
 def test_the_rendered_still_ready_line_carries_the_qd_sentence_escaped_and_no_old_pointer():
-    _, html = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}, {"ticker": "MU"}])
+    _, html = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}, {"ticker": "MU"}],
+                   budget=BUDGET)
     assert ("ETN, MU</span>. " + Q_D_EACH) in html
     assert "open 📋 Watchlist for today" not in html and "no size here" not in html
 
@@ -275,17 +276,17 @@ def _other_html(others, **kw):
 
 def test_other_buys_block_has_the_new_title_one_call_line_and_no_old_label():
     html = _daily(others=[OTHER])[1]
-    assert "OTHER BUYS TODAY" in html
+    assert "OTHER 🏠 GROW TODAY PICKS" in html
     assert "OTHER SETUPS" not in html and "context — not the primary action" not in html
     assert html.count(Q_D_ONE) == 1 and Q_D_EACH not in html
-    assert html.index("OTHER BUYS TODAY") < html.index(Q_D_ONE) < html.index("CCC")
+    assert html.index("OTHER 🏠 GROW TODAY PICKS") < html.index(Q_D_ONE) < html.index("CCC")
     two = _daily(others=[OTHER, dict(OTHER, ticker="DDD")])[1]
     assert two.count(Q_D_EACH) == 1 and Q_D_ONE not in two        # once, not once per row
 
 
 def test_no_other_picks_means_no_block_and_no_qd_line():
     html = _daily(others=[])[1]
-    assert "OTHER BUYS TODAY" not in html and "no size in this email" not in html
+    assert "OTHER 🏠 GROW TODAY PICKS" not in html and "no size in this email" not in html
 
 
 def test_other_row_below_the_bar_shows_the_same_rr_sentence_as_the_top_pick():
@@ -375,7 +376,7 @@ def test_the_footer_still_reads_as_a_sentence_after_the_deletion():
     html = _layouts()["one_email"]
     foot = html[html.index("both confirm the top scan pick"):]
     foot = foot[:foot.index("</div>\n        \n")]
-    assert ("email sizes each one only on the day it first clears. Exit signals\n"
+    assert ("you hold none of them. Exit signals\n"
             "          shown above are from the 8am premarket run; open the app for full context."
             in foot)
     # the Watchlist-only day with no cards has no basis sentence and no recheck line

@@ -9,10 +9,10 @@ module holds that email's pure decisions so no test has to import `cron_runner`:
                         names, upper-cased and de-duplicated.
   * `subject`        -- short verbs ("Sell KO, DELL · Watch AAA · Buy LIN, HUBB +1 more"), at most
                         four names, then the "no sizes" / "Watchlist not checked" /
-                        "new: ROK" suffixes. A Watchlist name whose card is not a buy follows its
-                        card: "Not buying LIN" / "No decision on XYZ" (`kinds`, from
-                        `watchlist_card_call.kinds`). None without a name (the caller never sends
-                        without one).
+                        "new: ROK" suffixes. A name whose call is not a buy (the top pick or a
+                        Watchlist card) follows it: "Not buying LIN" / "No decision on XYZ" (`kinds`,
+                        from `email_day_call.subject_kinds`). None without a name (the caller never
+                        sends without one).
   * `preview`        -- the hidden inbox-preview line, capped at 140 characters.
   * `still_ready_line` -- one names-only line for the names that were also Ready yesterday.
   * `unchecked_box`  -- the amber box when the Watchlist part could not be checked.
@@ -73,7 +73,12 @@ _UNCHECKED_GROW_UNREAD = ("🏠 Grow Today's holds couldn't be read this run, so
 UNSIZED_BUY_ONE = "A buy; no size in this email: 🏠 Grow Today states its size, or why it has none."
 UNSIZED_BUY_EACH = ("Each is a buy; no size in this email: 🏠 Grow Today states its size, or why "
                     "it has none.")
-OTHER_BUYS_TITLE = "OTHER BUYS TODAY"
+# HeldDayEmailBuyWords (owner 2026-12-29, mock Q1): the OTHER block's title never states a call (each
+# group under it does), and ONE pointer under the budget banner hands every part that is not a buy to
+# 🏠 Grow Today's live call.
+OTHER_PICKS_TITLE = "OTHER 🏠 GROW TODAY PICKS"
+DAY_CALLS_POINTER = ("🏠 Grow Today states today's call on each name below when you open it, or "
+                     "that it can't decide.")
 # C5d (owner Q1 = C): the email carries no zone / "check the price" advice for a Watchlist card (its
 # zone is re-centred on today's price at every rebuild); it points to Home's re-check instead.
 WATCHLIST_RECHECK_LINE = ("🏠 Grow Today re-checks each 📋 Watchlist name in this email when you "
@@ -179,13 +184,14 @@ def subject(sell_tickers, buy_tickers, *, sizes_shown: bool, watchlist_unchecked
     Watchlist suffix 'Watchlist not shown' instead. `watch_tickers` (B1, `watch_tickers` of the
     exit box) get the verb 'Watch', between the sells and the buys, and count toward the four
     names. None when there is no buy.
-    `kinds` ({TICKER: kind} from `watchlist_card_call.kinds`, EmailUnsizedReadyOpenNow Q2 = A'):
-    only the Watchlist names it lists as "not_today" / "no_decision" leave the 'Buy' group, for
-    'Not buying LIN' and 'No decision on XYZ' (in that order, after the buys, under the same four-name
-    cap), so the subject never says 'Buy' above a card that says it is not a buy, and never says
-    'Not buying' for a name the card calls no decision. Every other name (the top pick, the other
-    picks, a Watchlist buy) stays in 'Buy'. 'no sizes' reads over the 'Buy' group only (a non-buy
-    never carries a size), and an email whose only names are non-buys still has a subject."""
+    `kinds` ({TICKER: kind} from `email_day_call.subject_kinds`: the top pick's own call plus
+    `watchlist_card_call.kinds`; EmailUnsizedReadyOpenNow Q2 = A', HeldDayEmailBuyWords): only the names
+    it lists as "not_today" / "no_decision" leave the 'Buy' group, for 'Not buying LIN' and 'No decision
+    on XYZ' (in that order, after the buys, under the same four-name cap), so the subject never says
+    'Buy' above a part that says it is not a buy, and never says 'Not buying' for a name the card calls
+    no decision. A name missing from `kinds` stays in 'Buy'. 'no sizes' reads over the 'Buy' group
+    only (a non-buy never carries a size), and an email whose only names are non-buys still has a
+    subject."""
     sells, buys = _dedupe(sell_tickers), _dedupe(buy_tickers)
     if not buys:
         return None
@@ -304,13 +310,15 @@ def watchlist_order(items, asset_types, tier) -> list:
         return list(seq)
 
 
-def still_ready_parts(still_ready) -> "tuple[str, str, str] | None":
+def still_ready_parts(still_ready, tail=None) -> "tuple[str, str, str] | None":
     """(lead, names, tail) of the Still Ready line, so a renderer can style the names:
     ('Still Ready since yesterday: ', 'ETN, MU', ". Each is a buy; no size in this email: 🏠 Grow
     Today states its size, or why it has none."). Up to eight names, then ', +N more' inside
-    `names`; the tail is the Q-D call for the unique-name count (`unsized_buy_call`). None for []
-    and for None (None means "could not be checked": the unchecked box says it, never a
-    second line here). Accepts the engine's {"ticker", "score"} dicts or bare tickers."""
+    `names`; the tail is the Q-D call for the unique-name count (`unsized_buy_call`), or `tail` when
+    the caller gives one (HeldDayEmailBuyWords: `email_day_call.still_ready_tail`, the day's "not a buy
+    at 9:45 AM" / "no decision"; None keeps the Q-D tail). None for [] and for None (None means "could
+    not be checked": the unchecked box says it, never a second line here). Accepts the engine's
+    {"ticker", "score"} dicts or bare tickers."""
     if not still_ready:
         return None
     names = [t for t in dict.fromkeys(
@@ -320,7 +328,8 @@ def still_ready_parts(still_ready) -> "tuple[str, str, str] | None":
     text = ", ".join(names[:_STILL_READY_MAX])
     if len(names) > _STILL_READY_MAX:
         text += f", +{len(names) - _STILL_READY_MAX} more"
-    return ("Still Ready since yesterday: ", text, ". " + unsized_buy_call(len(names)))
+    return ("Still Ready since yesterday: ", text,
+            tail if isinstance(tail, str) and tail else ". " + unsized_buy_call(len(names)))
 
 
 def still_ready_line(still_ready) -> "str | None":

@@ -240,7 +240,7 @@ def test_pick_and_watchlist_send_exactly_one_email_with_both(monkeypatch):
     r = Run(monkeypatch, [_pick("AAA"), _pick("BBB", 72.0)], [_entry("HUBB")])
     assert r.labels == ["morning-action"]
     assert "TOP SCAN PICK" in r.html and "FROM YOUR WATCHLIST (1)" in r.html
-    assert "OTHER BUYS TODAY" in r.html and "OTHER SETUPS" not in r.html and "BBB" in r.html
+    assert "OTHER 🏠 GROW TODAY PICKS" in r.html and "OTHER SETUPS" not in r.html and "BBB" in r.html
     assert r.subject == "DRISHTA · Buy AAA, HUBB"
 
 
@@ -281,7 +281,7 @@ def test_still_ready_names_ride_a_sent_email_but_never_change_the_fingerprint(mo
 def test_leverage_held_day_one_email_no_sizes_no_allocation_rows(monkeypatch):
     r = Run(monkeypatch, [_pick("AAA")], [_entry("HUBB")], budget_inputs=HOT_INPUTS)
     assert r.labels == ["morning-action"]
-    assert r.subject.endswith(" · no sizes"), r.subject
+    assert r.subject == "DRISHTA · Not buying AAA, HUBB", r.subject      # HeldDayEmailBuyWords F6
     assert "Suggested size" not in r.html and "~10 shares" not in r.html
     # the call stands in the held note; PickZoneGuardEmailOnly: with no size there is no order line
     assert "AAA" in r.html and "→ Buy today" not in r.html and "between $99.00" not in r.html

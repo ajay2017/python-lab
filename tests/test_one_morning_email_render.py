@@ -70,9 +70,10 @@ def _relabel(html):
                          "(~$1,020, 2.0% of book) · stop $95.00</div>\n")
                 .replace("confirm the #1 pick", "confirm the top scan pick")
                 .replace("OTHER SETUPS (context — not the primary action)\n          </div>\n",
-                         "OTHER BUYS TODAY\n          </div>\n"
+                         "OTHER 🏠 GROW TODAY PICKS\n          </div>\n"
                          '          <div style="color:#9ca3af;font-size:12px;margin-bottom:6px">'
                          + _Q_D_ONE + "</div>\n")
+                .replace(" This email sizes each one only on the day it first clears.", "")
                 .replace("<b>Check price is still in the entry zone before acting —\n"
                          "          intraday moves can leave it.</b> Advisory only — you place "
                          "the trade. ", ""))
@@ -173,14 +174,14 @@ def test_watchlist_only_day_renders_cards_under_the_lane_header_with_no_pick_car
     # the basis sentence is for a pick only; the Watchlist sentence replaces it here
     assert "Composite + momentum both confirm" not in html
     assert ("📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
-            "(score, entry zone, risk/reward, portfolio fit); you hold none of them. This "
-            "email sizes each one only on the day it first clears.") in html
+            "(score, entry zone, risk/reward, portfolio fit); you hold none of them.") in html
+    assert "sizes each one only on the day it first clears" not in html
 
 
 def test_both_pick_and_cards_put_the_pick_first_then_lane_then_other_buys():
     _, html = _one(watchlist_entries=[ENT], others=[OTHER], still_ready=[])
     assert (html.index("TOP SCAN PICK") < html.index("FROM YOUR WATCHLIST")
-            < html.index("OTHER BUYS TODAY"))
+            < html.index("OTHER 🏠 GROW TODAY PICKS"))
     assert "Composite + momentum both confirm the top scan pick" in html
     assert "ENTER NOW checks" in html
 
@@ -212,7 +213,8 @@ def test_entry_run_footer_lines_render_one_div_each_inside_the_footer_when_entri
 
 
 def test_still_ready_line_shows_with_a_pick_even_with_no_new_entries():
-    _, html = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}, {"ticker": "MU"}])
+    _, html = _one(watchlist_entries=[], still_ready=[{"ticker": "ETN"}, {"ticker": "MU"}],
+                   budget=BUDGET)
     assert ("Still Ready since yesterday: "
             "<span style='color:#e5e7eb;font-weight:600'>ETN, MU</span>") in html
     assert ". Each is a buy; no size in this email: 🏠 Grow Today states its size, or why it has none." in html
@@ -463,7 +465,7 @@ def test_the_scoring_honesty_disclosure_is_gone_from_the_watchlist_footer_senten
         _, html = _one(**kw)
         assert "does not rank which names outperform" not in html
         assert "the selection is yours" not in html
-        assert "email sizes each one only on the day it first clears." in html
+        assert "email sizes each one only on the day it first clears." not in html
 
 
 def test_the_render_crashed_state_renders_the_shown_box_with_the_dropped_names_and_budget_clause():

@@ -3007,6 +3007,7 @@ def run_daily_budget(today, now, budget_inputs, emailed, others=(), *,
         return {"budget": {"state": "unknown", "reason": why, "pct_used": None,
                            "used_logged": None, "used_allocated": None,
                            "used_list": None, "left": None, "leverage_left": None,
+                           "left_after_others": None, "leverage_left_after_others": None,
                            "over_line_pct": None,
                            "save_failed": False,
                            "room_unknown": None, "rooms": None,
@@ -3041,7 +3042,9 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=(),
 
     Returns {"budget": <flat dict the email renderers read: state, reason,
     pct_used, used_logged, used_allocated, used_list, left, over_line_pct,
-    save_failed, basis_source, broker_gap, broker_rec (the Robinhood check;
+    left_after_others / leverage_left_after_others (the day budget's and the leverage room's
+    figures after the OTHERS' pass; None unless that pass is "ok"), save_failed, basis_source,
+    broker_gap, broker_rec (the Robinhood check;
     primitives only), holders (BuyWindowSplit 1a-ii: the emailed-but-not-logged
     allocations holding room, from this run's read BEFORE it wrote anything --
     None = couldn't read, [] = none), limited (an EMAILED item was cut or withheld
@@ -3214,6 +3217,13 @@ def _run_daily_budget(today, now, budget_inputs, emailed, others=(),
         "used_list": res1.get("used_list"),
         "left": res1.get("left"),
         "leverage_left": res1.get("leverage_left"),
+        # HeldDayEmailBuyWords (Q2 = a'): the room left AFTER pass 2 sizes every OTHER pick, which is
+        # what a Still Ready name (never sized in the cron) can still count on; None unless pass 2
+        # is "ok" (a pass that couldn't run says nothing, and is never read as pass 1's room).
+        # Read-only: no size, allocation row or write above depends on them.
+        "left_after_others": res2.get("left") if res2.get("state") == "ok" else None,
+        "leverage_left_after_others": (res2.get("leverage_left") if res2.get("state") == "ok"
+                                       else None),
         "over_line_pct": over_pct,
         "save_failed": save_failed,
         "room_unknown": room_unknown,

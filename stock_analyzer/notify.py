@@ -22,7 +22,7 @@ from stock_analyzer.constants import (
 )
 from stock_analyzer import broker_frame, budget_room, cash_as_of, grow_rr_note, hold_reasons, leverage_limits
 from stock_analyzer import debrief_standing as _ds
-from stock_analyzer import morning_email, pick_order, watchlist_card_call
+from stock_analyzer import email_day_call, morning_email, pick_order, watchlist_card_call
 from stock_analyzer.entry_eligibility import email_footer_lines
 from stock_analyzer.risk import capital_equivalent_risk
 from stock_analyzer.score_text import composite_score_text
@@ -1275,7 +1275,24 @@ def render_daily_action_email(
         watchlist_state, unchecked_names, unchecked_budget_counts)
     unchecked_html = (_amber_box(_html.escape(_unchecked[0]), _html.escape(_unchecked[1]))
                       if _unchecked else "")
-    budget_html = _owner_sectors_box(owner_sectors_line) + unchecked_html + _notice_html + budget_html
+    # HeldDayEmailBuyWords (owner 2026-12-29): the call each part states. The top pick is a buy only with
+    # a morning order line (`email_day_call.pick_call`, a 📋 card's own branch); the OTHER picks are
+    # decided one by one on their budget-adjusted size and grouped by call; the Still Ready line follows
+    # the day's room after every other pick is sized. ONE pointer under the banner when any of those is
+    # not a buy (the 📋 cards keep their own).
+    _pick_call = email_day_call.pick_call(top_pick, budget) if _has_pick else None
+    _other_groups = email_day_call.other_groups(other_picks, budget, slot_time)
+    _sr_has_names = watchlist_state is not None and morning_email.still_ready_parts(still_ready) is not None
+    _sr_tail = email_day_call.still_ready_tail(still_ready, budget, slot_time) if _sr_has_names else None
+    _part_kinds = (([_pick_call["kind"]] if _pick_call else [])
+                   + [g["kind"] for g in _other_groups]
+                   + ([email_day_call.day_call(budget, slot_time)["kind"]] if _sr_has_names else []))
+    _pointer_html = (
+        '<div style="font-family:Arial,Helvetica,sans-serif;color:#cbd5e1;font-size:12px;'
+        f'margin:0 0 12px 0">{_html.escape(morning_email.DAY_CALLS_POINTER)}</div>'
+        if email_day_call.needs_pointer(_part_kinds) else "")
+    budget_html = (_owner_sectors_box(owner_sectors_line) + unchecked_html + _notice_html + budget_html
+                   + _pointer_html)
 
     # ── Section 2: the top scan pick card ─────────────────────────────────────
     score_bits = []
@@ -1321,6 +1338,11 @@ def render_daily_action_email(
       {f'<div style="color:#a8a29e;font-size:12px">{thesis}</div>' if thesis else ''}
       {_cap_note}{_rr_line_html(_tp)}{_price_unchecked_line_html(_tp)}{_wash_note_html(wash_notes, _tp.get("ticker"))}
     </div>"""
+    if _has_pick and _pick_call["kind"] != email_day_call.KIND_BUY:
+        # not a buy (a hold, an F-255 no-size cause) or no decision (a check that couldn't run): the card
+        # states that call and Home's line, never the conviction badge, the thesis or a cap note
+        top_card = _pick_non_buy_html(_tp, _pick_call, ticker, sector, score_str, slot_time,
+                                      _pick_tag_html, wash_notes)
 
     # ── Section 2a: the scan's reach + where the movers are decided (B2-lite C2) ──
     # Small muted lines under the pick card; "" when neither is given (byte-identical output).
@@ -1351,7 +1373,7 @@ def render_daily_action_email(
                     new_tag=_tags_up.get(str(e.get("ticker") or "").strip().upper()),
                     built_at=built_at, slot_time=slot_time)
                 for e in _wl_entries)
-        _sr = morning_email.still_ready_parts(still_ready)
+        _sr = morning_email.still_ready_parts(still_ready, tail=_sr_tail)
         if _sr is not None:
             watchlist_html += (
                 '<div style="font-family:Arial,Helvetica,sans-serif;margin:4px 0 0 0;'
@@ -1359,18 +1381,19 @@ def render_daily_action_email(
                 f"{_html.escape(_sr[0])}<span style='color:#e5e7eb;font-weight:600'>"
                 f"{_html.escape(_sr[1])}</span>{_html.escape(_sr[2])}</div>")
 
-    # ── Section 3: other buys (compact; C5c) ─────────────────────────────────
-    # Grow Today's own Go picks after the #1 pick: each is a buy, unsized here. One Q-D line under
-    # the title says so (`morning_email.unsized_buy_call`); each row carries Grow's entry R:R line
-    # (the same helper the top pick uses) and its wash note.
+    # ── Section 3: the OTHER Grow Today picks (compact; C5c, HeldDayEmailBuyWords) ──────────────────
+    # Grow Today's own Go picks after the #1 pick, decided one by one on their budget-adjusted size and
+    # grouped by call (`email_day_call.other_groups`): the buys keep the Q-D line (a buy, unsized here:
+    # 🏠 Grow Today states its size), every other group states "NOT A BUY AT 9:45 AM" / "NO DECISION"
+    # and Home's line once. The title never states a call. Each row carries Grow's entry R:R line (the
+    # same helper the top pick uses) and its wash note.
     other_html = ""
-    if other_picks:
-        rows2 = []
-        for p in other_picks:
+    if _other_groups:
+        def _other_row(p: dict) -> str:
             t2   = _html.escape(str(p.get("ticker") or ""))
             c2   = p.get("composite_score")
             s2   = _html.escape(str(p.get("sector") or ""))
-            rows2.append(
+            return (
                 f"<div style='margin:4px 0;color:#d1d5db;font-size:13px'>"
                 f"<span style='color:#e5e7eb;font-weight:600'>{t2}</span>"
                 + (f"&nbsp;—&nbsp;composite {composite_score_text(c2)}" if c2 is not None else "")
@@ -1379,15 +1402,26 @@ def render_daily_action_email(
                 + _rr_line_html(p)
                 + _wash_note_html(wash_notes, p.get("ticker"))
             )
-        _other_call = morning_email.unsized_buy_call(len(other_picks))
+
+        _other_parts = []
+        for _g in _other_groups:
+            if _g["kind"] == email_day_call.KIND_BUY:
+                _head = ('<div style="color:#9ca3af;font-size:12px;margin-bottom:6px">'
+                         f'{_html.escape(_g["line"])}</div>')
+            else:
+                _acc = _NON_BUY_ACCENT["amber" if _g["kind"] == email_day_call.KIND_NOT_TODAY else "grey"]
+                _head = ('<div style="color:#9ca3af;font-size:12px;margin-bottom:6px">'
+                         f'<span style="color:{_acc};font-weight:700">{_html.escape(_g["label"])}</span>'
+                         f' — 📐 {_html.escape(str(_g["line"]))}</div>')
+            _other_parts += [_head, "".join(_other_row(p) for p in _g["picks"])]
+        _other_body = "\n          ".join(_other_parts)
         other_html = f"""
         <div style="border-top:1px solid #292524;margin-top:14px;padding-top:10px;
                     font-family:Arial,Helvetica,sans-serif">
           <div style="color:#6b7280;font-size:11px;font-weight:600;letter-spacing:.3px;margin-bottom:6px">
-            {_html.escape(morning_email.OTHER_BUYS_TITLE)}
+            {_html.escape(morning_email.OTHER_PICKS_TITLE)}
           </div>
-          <div style="color:#9ca3af;font-size:12px;margin-bottom:6px">{_html.escape(_other_call)}</div>
-          {''.join(rows2)}
+          {_other_body}
         </div>"""
 
     # Footer basis line: must stay TRUE for what actually gated this specific
@@ -1430,8 +1464,7 @@ def render_daily_action_email(
     if watchlist_state is not None and _wl_entries:
         _footer_lead = (_footer_lead + " " if _footer_lead else "") + (
             "📋 Watchlist names cleared the same ENTER NOW checks 📋 Watchlist applies "
-            "(score, entry zone, risk/reward, portfolio fit); you hold none of them. This "
-            "email sizes each one only on the day it first clears.")
+            "(score, entry zone, risk/reward, portfolio fit); you hold none of them.")
         # C5d: the one pointer to the live re-check (Home's lane), shown only with Watchlist cards
         _entry_footer_html = (
             f'<div style="margin-top:6px">{_html.escape(morning_email.WATCHLIST_RECHECK_LINE)}</div>'
@@ -1737,6 +1770,35 @@ def _watchlist_degraded_html(gate_degraded: bool, fit_read: bool, beta_read: boo
 
 
 _NON_BUY_ACCENT = {"amber": "#f59e0b", "grey": "#9ca3af"}
+
+
+def _pick_non_buy_html(tp: dict, call: dict, ticker: str, sector: str, score_str: str,
+                       slot_time, pick_tag_html: str, wash_notes) -> str:
+    """The top scan pick's card when it is not a buy (HeldDayEmailBuyWords): a header that states the
+    call ("TOP SCAN PICK · NOT A BUY AT 9:45 AM", amber, or "· NO DECISION", grey; the clock is the
+    run's ET clock, "NOT A BUY TODAY" without one), the ticker, sector and measured score line, ONE
+    decision line (🏠 Home's own pick-card note, `call["line"]`) and an allowlist (R:R, "Not checked", the
+    wash note). Never the conviction badge, an order line, the thesis or a cap note: those are a buy's.
+    `ticker` / `sector` / `score_str` arrive already escaped / built by the caller; the call's text and
+    the clock are escaped here."""
+    from stock_analyzer.util import safe_html as _sh
+    accent = _NON_BUY_ACCENT.get(call["tone"], "#9ca3af")
+    label = email_day_call.header_label(call["kind"], slot_time)
+    return f"""
+    <div style="border-left:4px solid {accent};
+                background:#1c1917;border-radius:0 6px 6px 0;
+                padding:14px 16px;margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif">
+      <div style="color:{accent};font-size:11px;font-weight:600;letter-spacing:.4px;margin-bottom:4px">
+        TOP SCAN PICK · {_sh(label)}{pick_tag_html}
+      </div>
+      <div style="color:#f9fafb;font-size:22px;font-weight:700;margin-bottom:2px">
+        {ticker}
+        {f'<span style="color:#9ca3af;font-size:14px;font-weight:400"> · {sector}</span>' if sector else ''}
+      </div>
+      {f'<div style="color:#cbd5e1;font-size:13px;margin-bottom:6px">{score_str}</div>' if score_str else ''}
+      <div style="color:#f1f5f9;font-size:13px;margin-top:6px">📐 {_sh(call["line"])}</div>
+      {_rr_line_html(tp)}{_price_unchecked_line_html(tp)}{_wash_note_html(wash_notes, tp.get("ticker"))}
+    </div>"""
 
 
 def _watchlist_non_buy_html(e: dict, call: dict, wash_notes, new_tag, slot_time) -> str:

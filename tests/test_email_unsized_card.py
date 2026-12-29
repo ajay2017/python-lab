@@ -358,7 +358,7 @@ def test_t13a_unreadable_trades_a_watchlist_name_is_no_decision_with_the_same_no
     note = _html.escape(hold_reasons.budget_note(
         hold_reasons.BUDGET_UNKNOWN, {"why": "the trade log couldn't be read"}))
     assert f"📐 {note}" in card
-    assert "NO DECISION" in mo and spy.calls[-1][1] == "DRISHTA · Buy AAA · No decision on WLB · no sizes"
+    assert "NO DECISION" in mo and spy.calls[-1][1] == "DRISHTA · No decision on AAA, WLB"
     assert s.sent == ["morning-action"]                       # the email still goes out
 
 
@@ -372,7 +372,7 @@ def test_t13b_a_used_up_budget_makes_the_watchlist_name_not_a_buy_and_the_subjec
     assert "READY TO ENTER" not in card and "→ Buy" not in card and "open the position" not in card
     assert "today's new-position budget" in card.replace("&#x27;", "'")
     assert spy.calls[-1][0]["slot_time"] == "9:50 AM"
-    assert spy.calls[-1][1] == "DRISHTA · Buy AAA · Not buying WLB · no sizes"
+    assert spy.calls[-1][1] == "DRISHTA · Not buying AAA, WLB"
     assert s.sent == ["morning-action"]
 
 
@@ -432,4 +432,4 @@ def test_the_cron_passes_the_slot_clock_and_the_kinds_to_the_render_and_the_subj
     src = inspect.getsource(cr._run_scan)
     assert "slot_time=budget_room.clock_et(now_et)" in src
     assert src.count("kinds=_wl_kinds") == 4         # the subject and the preview, in the send and the crash fallback
-    assert "watchlist_card_call.kinds(" in src
+    assert "email_day_call.subject_kinds(" in src

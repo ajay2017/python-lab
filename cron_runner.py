@@ -129,7 +129,7 @@ from stock_analyzer import news_feed
 from stock_analyzer import watchlist_lane
 from stock_analyzer import watchlist_lane_checks
 from stock_analyzer import watchlist_lane_call   # WatchlistLaneCall: the D-B log line
-from stock_analyzer import watchlist_card_call   # EmailUnsizedReadyOpenNow: what each emailed card states
+from stock_analyzer import email_day_call   # HeldDayEmailBuyWords: what the email states for the names it prints no size for
 from stock_analyzer import entry_stretch   # B3 C2: fmt_over prints a stretch past the limit as it is
 from stock_analyzer import exit_signal_capture
 from stock_analyzer import behind_close_guard
@@ -3903,6 +3903,18 @@ def _run_scan(now_et, force: bool) -> int:
                 f"{a.get('ticker')}/{a.get('signal_type')}" for a in exit_alerts
             ))
 
+        # HeldDayEmailBuyWords (owner 2026-12-29, Q3 = b'): a morning with at least one counted part
+        # (the top pick, every new 📋 card, every OTHER row), none of them a buy and every one held by a
+        # FIRM per-name cap (one share over the single-name / net-capital cap, or its sector / group at
+        # the ceiling), is left unsent: after CaptureBuyUnsizedSeen such a name is "new" every day it
+        # clears. Decided HERE, after the exit box (any exit item, an exit check that couldn't run or a
+        # Watchlist that couldn't be checked always sends), and before any dedup / sent-record read or
+        # write. The Still Ready line never counts. A skip writes nothing and logs ONE line.
+        _send_gate = email_day_call.send_gate(
+            top_pick, _wle_entries, other_picks, _budget_for_email,
+            exit_items=exit_alerts, exit_check_unavailable=exit_check_unavailable,
+            watchlist_ok=(_wl_state == "ok"))
+
         # NEW SINCE tags (a later-slot re-send): the buy names today's earlier send carried,
         # from alert_state row 11. A display aid -- an unread row means no tag, never a
         # missing email.
@@ -3919,7 +3931,9 @@ def _run_scan(now_et, force: bool) -> int:
             new_ready=sorted(str(e.get("ticker") or "").strip().upper()
                              for e in _wle_entries if str(e.get("ticker") or "").strip()))
         state = _dedup_state_or_log(_BUY_ROW, "morning-action")
-        if (state.get("last_emailed_date") == today_str
+        if _send_gate["skip"]:
+            _log(_send_gate["line"])
+        elif (state.get("last_emailed_date") == today_str
                 and state.get("last_fingerprint") == fp and not force):
             _log(f"morning action unchanged since last send (fp={fp}) — no email.")
         else:
@@ -3981,14 +3995,18 @@ def _run_scan(now_et, force: bool) -> int:
             _watch = morning_email.watch_tickers(exit_alerts)   # B1: watch-the-close stops
             _sizes = morning_email.sizes_shown(top_pick, _wle_entries)
             _wl_unchecked = _wl_state != "ok"
-            # EmailUnsizedReadyOpenNow (Q2 = A'): the subject and preview group each Watchlist name by
-            # what its CARD states (`watchlist_card_call.decide`), never by a share count, so a
-            # "no decision" name never reads "Not buying". Display only: `_names`, `_new`, the
-            # fingerprint and the sent record below are unchanged.
-            _wl_kinds = watchlist_card_call.kinds(
-                _wle_entries, _budget_for_email, skip=morning_email.buy_names(top_pick, []))
+            # EmailUnsizedReadyOpenNow (Q2 = A') + HeldDayEmailBuyWords: the subject and preview group
+            # the top pick and each Watchlist name by what its CARD states
+            # (`email_day_call.subject_kinds`), never by a share count, so a "no decision" name never
+            # reads "Not buying". A sized OTHER buy joins the Buy group only when nothing else in it is
+            # a buy (`subject_buy_names`), so the subject never reads "Not buying AAA" on an email that
+            # holds a buy. Display only: `_names`, `_new`, the fingerprint and the sent record below
+            # are unchanged.
+            _wl_kinds = email_day_call.subject_kinds(top_pick, _wle_entries, _budget_for_email)
+            _subject_names = email_day_call.subject_buy_names(
+                _names, _wl_kinds, other_picks, _budget_for_email)
             subject = morning_email.subject(
-                _sells, _names, sizes_shown=_sizes,
+                _sells, _subject_names, sizes_shown=_sizes,
                 watchlist_unchecked=_wl_unchecked, new_names=_new, watch_tickers=_watch,
                 kinds=_wl_kinds)
             preview = morning_email.preview(

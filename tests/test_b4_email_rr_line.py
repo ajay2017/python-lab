@@ -1,7 +1,7 @@
 """B4 C1 (EmailRrBelowBarUnflagged): the 09:45 email's TOP pick card and each 11:30
 pull-back card state the same entry R:R line 🏠 Home's Grow Today card shows, built by the
 same function (`grow_rr_note.card_note`). Plain text, escaped at the sink. Nothing printed
-when the R:R meets the bar. Also on each OTHER BUYS TODAY row (C5c, owner Q3 2026-12-27: the
+when the R:R meets the bar. Also on each OTHER 🏠 GROW TODAY PICKS row (C5c, owner Q3 2026-12-27: the
 same helper and text; it was left off the old "Other setups" rows until then).
 """
 import ast
@@ -80,11 +80,11 @@ def test_l5_missing_entry_rr_key_prints_not_measured():
 
 
 def test_l6_other_buys_rows_get_the_same_line_as_the_pick():
-    # C5c inverts the old "no line on an other row": each OTHER BUYS TODAY row carries Grow's own
+    # C5c inverts the old "no line on an other row": each OTHER 🏠 GROW TODAY PICKS row carries Grow's own
     # entry R:R sentence (`_rr_line_html`, the helper the top pick uses), none when it clears the bar
     other = _pick(_ok(1.4), ticker="CCC", composite_score=70.0, sector="Energy")
     html = _daily(_pick(_ok(1.6)), others=[other])
-    assert "OTHER BUYS TODAY" in html and "OTHER SETUPS" not in html and "CCC" in html
+    assert "OTHER 🏠 GROW TODAY PICKS" in html and "OTHER SETUPS" not in html and "CCC" in html
     assert html.count("Entry R:R") == 2
     assert "Entry R:R 1.6:1." in html and "Entry R:R 1.4:1." in html
     # the "other" row has none when it clears the bar, even when the top pick is below it
