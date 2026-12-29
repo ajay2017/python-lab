@@ -39,14 +39,23 @@ import math
 from stock_analyzer import budget_view, daily_budget, grow_rr_note, hold_reasons, pick_order, score_text
 from stock_analyzer import leverage_limits
 from stock_analyzer import journal_read, macro_read, tone_freshness, trend_hold
+from stock_analyzer import watchlist_card_call
 from stock_analyzer.signal_reconciliation import GO_TAIL
+
+# The three calls a card can state (watchlist_card_call's own strings: one decision, so the
+# email card, the Home lane card and the Grow Today pick card never disagree).
+KIND_BUY = watchlist_card_call.KIND_BUY
+KIND_NOT_TODAY = watchlist_card_call.KIND_NOT_TODAY
+KIND_NO_DECISION = watchlist_card_call.KIND_NO_DECISION
 
 # The surfaces that state "does this pick have a size today?", for decision-consistency
 # Phase 1's registry (docs/plans/decision-consistency.md).  held_cards (``held_card_view``)
-# and hero_line (``day_state``'s ``hero_line``) were built in round (b) C3.
+# and hero_line (``day_state``'s ``hero_line``) were built in round (b) C3; the pick card's
+# badge and the tier summary line above the cards state the same call (GrowCardNotABuy).
 SURFACES = (
     "grow_header", "picks_banner", "pick_card_one_liner", "held_cards",
     "todays_actions_count", "hero_line", "analysis_scorecard_shares",
+    "pick_card_badge", "pick_tier_summary",
 )
 
 _CLEARED = "Cleared all 5 portfolio checks — vetted for entry."
@@ -60,15 +69,6 @@ _CARD_TAIL = "Cleared every check, but not sized today"
 
 # `budget_view`'s own wording for "a sizing dict with no flag": omitted from sentences.
 _GENERIC_WHY = budget_view.unsized_reason(None)
-
-# The pick card's conviction badge text (app.py's own `_conv_cfg` carries the colours and
-# stays as it is); a conviction it doesn't know reads as unverified, as the card does.
-_CONVICTION_TEXT = {
-    "high": "✅ High Conviction",
-    "moderate": "🟡 Moderate Setup",
-    "low": "⚠ Low Composite",
-    "unverified": "🔍 Verify — Run Analysis First",
-}
 
 _TIME_PHASES = (tone_freshness.PHASE_PRE_OPEN, tone_freshness.PHASE_AFTER_CLOSE,
                 tone_freshness.PHASE_CLOSED_DAY, tone_freshness.PHASE_EARLIER_DAY)
@@ -312,23 +312,51 @@ def _has_order(item) -> bool:
     return pick_order.order_line(item.get("sizing"), mode=pick_order.MORNING) is not None
 
 
+def _day_called(day) -> bool:
+    return isinstance(day, dict) and day.get("called") is True
+
+
+def pick_kind(item, day, kind="pick") -> str:
+    """The call a Grow Today card states: ``KIND_BUY`` / ``KIND_NOT_TODAY`` /
+    ``KIND_NO_DECISION`` (the three kinds of ``watchlist_card_call``, whose ``decide`` is the
+    one decision a card states).  A ``"pick"`` is a buy only when the card states an order
+    (``_has_order``) AND ``decide`` says buy; any other pick takes ``decide``'s kind, except
+    that a pick ``decide`` calls a buy with no order line is NO_DECISION.  An ``"add"`` is a
+    buy when it is sized (``_is_sized``; an add's sizing can lack its entry band, so no order
+    line is needed), else ``decide``'s kind (never a buy).  A non-dict item and any error are
+    NO_DECISION, never a buy.  Never raises."""
+    try:
+        if not isinstance(item, dict):
+            return KIND_NO_DECISION
+        k = watchlist_card_call.decide(item, called=_day_called(day))["kind"]
+        if kind == "add" and _is_sized(item):
+            return KIND_BUY
+        if k == KIND_BUY:
+            return KIND_BUY if kind != "add" and _has_order(item) else KIND_NO_DECISION
+        return k if k in (KIND_NOT_TODAY, KIND_NO_DECISION) else KIND_NO_DECISION
+    except Exception:
+        return KIND_NO_DECISION
+
+
 def card_one_liner(item, day) -> str:
-    """The one-liner a 🆕 New Positions card prints.  A pick with an order line (sized AND
-    ``_has_order``), and any one-liner that doesn't end in ``GO_TAIL`` (a "verify" verdict),
-    is the reconciled text unchanged; a pick with NO order line (unsized, or sized but with
-    no usable entry band) has its "Cleared to act within position-sizing rules." become
-    "Cleared every check, but not sized today: {reason}." (the reason from
-    ``budget_view.unsized_reason``; a sizing dict with no flag reads "…not sized today.").
-    Here "sized" means "the card states an order line".  Render-time only: the
-    reconciler's output and the stored Brief are unchanged.  Never raises."""
+    """The one-liner a 🆕 New Positions card prints.  A pick whose ``pick_kind`` is a buy (it
+    states an order line), and an empty one-liner, is the reconciled text unchanged.  Any
+    other pick: a one-liner ending in ``GO_TAIL`` has "Cleared to act within position-sizing
+    rules." become "Cleared every check, but not sized today: {reason}." (the reason from
+    ``budget_view.unsized_reason``; a sizing dict with no flag reads "…not sized today."); a
+    one-liner without it (a "verify" verdict) gets " Not sized today: {reason}." appended
+    (" Not sized today." with no flag).  Render-time only: the reconciler's output and the
+    stored Brief are unchanged.  Never raises."""
     base = _base_one_liner(item)
     try:
-        if not base or GO_TAIL not in base or _has_order(item):
+        if not base or pick_kind(item, day) == KIND_BUY:
             return base
-        called = isinstance(day, dict) and day.get("called") is True
-        why = budget_view.unsized_reason(item.get("sizing"), called)
-        tail = (f"{_CARD_TAIL}." if why == _GENERIC_WHY else f"{_CARD_TAIL}: {why}.")
-        return base.replace(GO_TAIL, tail)
+        why = budget_view.unsized_reason(item.get("sizing"), _day_called(day))
+        generic = why == _GENERIC_WHY
+        if GO_TAIL in base:
+            tail = f"{_CARD_TAIL}." if generic else f"{_CARD_TAIL}: {why}."
+            return base.replace(GO_TAIL, tail)
+        return f"{base} Not sized today." if generic else f"{base} Not sized today: {why}."
     except Exception:
         return base
 
@@ -400,12 +428,13 @@ def _add_score_line(item) -> "str | None":
 
 def held_card_view(item, kind, trend_state) -> dict:
     """What a greyed held card prints, raw (callers escape at the HTML sink): ``ticker``,
-    ``chip``, ``score_line``, ``sector``, ``verdict_label``, ``conviction_text``,
-    ``mover_pct``, ``one_liner``, ``thesis``, ``rr_text``, ``group_line`` (the group cap's
-    "Also held when the trend lifts: ..." line from ``group_cap_surfaces.annotate_trend_held``,
-    None when the card has none).
+    ``chip``, ``score_line``, ``sector``, ``verdict_label``, ``conviction_text`` (both
+    always None: a held card carries no verdict or conviction badge, the hold chip is the
+    call), ``mover_pct``, ``one_liner``, ``thesis``, ``rr_text``, ``group_line`` (the group
+    cap's "Also held when the trend lifts: ..." line from
+    ``group_cap_surfaces.annotate_trend_held``, None when the card has none).
 
-    ``kind`` is ``"pick"`` (the pick card's score line, verdict, conviction, mover badge
+    ``kind`` is ``"pick"`` (the pick card's score line, mover badge
     and its one-liner with the "Cleared to act" tail swapped for the hold sentence) or
     ``"add"`` (signal, composite and P&L; the hold sentence).  Takes a trend-held card dict
     (``trend_hold.apply_to_grow``'s ``trend_held_*_cards``) or a legacy identity record
@@ -418,11 +447,6 @@ def held_card_view(item, kind, trend_state) -> dict:
         if not isinstance(item, dict) or kind not in _CARD_KINDS:
             raise ValueError("not a card")
         is_pick = kind == "pick"
-        xref = item.get("xref")
-        xref = xref if isinstance(xref, dict) else {}
-        rec = xref.get("verdict_reconciled")
-        rec = rec if isinstance(rec, dict) else {}
-        conv = item.get("conviction")
         note = grow_rr_note.card_note(item.get("entry_rr"))
         mover = item.get("day_change")
         return {
@@ -430,10 +454,8 @@ def held_card_view(item, kind, trend_state) -> dict:
             "chip": chip,
             "score_line": _pick_score_line(item) if is_pick else _add_score_line(item),
             "sector": _plain(item.get("sector")),
-            "verdict_label": (_plain(rec.get("label")) or _plain(xref.get("verdict_label")))
-                             if is_pick else None,
-            "conviction_text": (_CONVICTION_TEXT.get(conv, _CONVICTION_TEXT["unverified"])
-                                if isinstance(conv, str) else None) if is_pick else None,
+            "verdict_label": None,        # a held card states no verdict: the hold chip is the call
+            "conviction_text": None,      # (HeldCardGoPill; the keys stay so the card renders)
             "mover_pct": (float(mover) if is_pick and item.get("is_mover") and _finite(mover)
                           else None),
             "one_liner": _held_one_liner(item, sentence) if is_pick else sentence,

@@ -440,8 +440,8 @@ def test_held_card_view_stock_pick():
     assert v["ticker"] == "TER" and v["chip"] == "📉 Held — market trend"
     assert v["score_line"] == "Momentum 72/100 · Composite 79/100 (Buy)"
     assert v["sector"] == "Semiconductors"
-    assert v["verdict_label"] == "✅ Go"
-    assert v["conviction_text"] == "✅ High Conviction"
+    assert v["verdict_label"] is None                 # HeldCardGoPill: no Go badge on a held card
+    assert v["conviction_text"] is None               # the hold chip is the call
     assert v["mover_pct"] is None
     assert v["one_liner"] == ("Breakout today · Score: Buy (80/100) — technical momentum and "
                               "full-score analysis agree. " + _SENT_F)
@@ -450,13 +450,10 @@ def test_held_card_view_stock_pick():
     json.dumps(v)
 
 
-@pytest.mark.parametrize("conv,text", [
-    ("high", "✅ High Conviction"), ("moderate", "🟡 Moderate Setup"),
-    ("low", "⚠ Low Composite"), ("unverified", "🔍 Verify — Run Analysis First"),
-    ("nonsense", "🔍 Verify — Run Analysis First"),
-])
-def test_held_card_view_conviction_map(conv, text):
-    assert edv.held_card_view(_pick(conviction=conv), "pick", HOLD_F)["conviction_text"] == text
+@pytest.mark.parametrize("conv", ["high", "moderate", "low", "unverified", "nonsense", None])
+def test_held_card_view_carries_no_conviction_text(conv):
+    # HeldCardGoPill: a held card states no conviction, whatever the pick's own conviction
+    assert edv.held_card_view(_pick(conviction=conv), "pick", HOLD_F)["conviction_text"] is None
 
 
 def test_held_card_view_etf_pick_has_no_momentum_part():
@@ -488,11 +485,11 @@ def test_held_card_view_pick_with_no_composite_or_label():
     assert v2["score_line"] == "Momentum 72/100 · Composite 79/100"
 
 
-def test_held_card_view_verdict_label_legacy_fallback():
+def test_held_card_view_carries_no_verdict_label_even_a_legacy_one():
     p = _pick()
     p["xref"] = {"verdict_label": "Legacy Go", "verdict_one_liner": _GO_ONE}
     v = edv.held_card_view(p, "pick", HOLD_F)
-    assert v["verdict_label"] == "Legacy Go"
+    assert v["verdict_label"] is None                 # HeldCardGoPill
     assert v["one_liner"].endswith(_SENT_F)
     p["xref"] = {}
     assert edv.held_card_view(p, "pick", HOLD_F)["verdict_label"] is None
@@ -649,9 +646,19 @@ def test_card_line_is_unsized_sized_unsized_and_verify_verdict():
     unsized = _pick(sizing={"shares": 0, "budget_exhausted": True})
     assert edv.card_line_is_unsized(sized, day) is False
     assert edv.card_line_is_unsized(unsized, day) is True
-    verify = _pick(sizing={"shares": 0, "budget_exhausted": True})
-    verify["xref"]["verdict_reconciled"]["one_liner"] = "Verify first: earnings are close."
-    assert edv.card_line_is_unsized(verify, day) is False
+    verify_sizing = {"shares": 0, "budget_exhausted": True}
+    verify_base = "Verify first: earnings are close."
+    verify = _pick(sizing=verify_sizing)
+    verify["xref"]["verdict_reconciled"]["one_liner"] = verify_base
+    # GrowCardNotABuy: an unsized Verify pick's line now says it isn't sized (so it is amber too)
+    assert edv.card_line_is_unsized(verify, day) is True
+    assert edv.card_one_liner(verify, day) == (
+        verify_base + " Not sized today: " + budget_view.unsized_reason(verify_sizing) + ".")
+    # a sized Verify pick with an order line keeps its line
+    verify_sized = _pick(sizing={"shares": 10, "total_cost": 1000.0, "entry_lo": 99.0, "entry_hi": 102.0})
+    verify_sized["xref"]["verdict_reconciled"]["one_liner"] = verify_base
+    assert edv.card_line_is_unsized(verify_sized, day) is False
+    assert edv.card_one_liner(verify_sized, day) == verify_base
     etf = _etf()
     etf["sizing"] = {"shares": 0, "budget_exhausted": True}
     assert edv.card_line_is_unsized(etf, day) is True
@@ -771,8 +778,10 @@ def test_pin_pacing_disclosures_do_not_repeat_a_held_name_as_a_lead():
 
 
 def test_pin_unsized_card_go_colour_and_banner_none_green():
-    assert "entry_day_view.card_line_is_unsized(_gp, day)" in APP
-    assert re.search(r'_v_one_clr\s*=\s*"#fbbf24" if entry_day_view\.card_line_is_unsized\(_gp, day\) else _vc', APP)
+    # GrowCardNotABuy: the colour (amber for a hold, the Go colour for a buy) is
+    # grow_pick_card.pick_card_view's line_color, which reads entry_day_view's own call
+    assert re.search(r'_v_one_clr\s*=\s*_pv\["line_color"\]', APP)
+    assert "grow_pick_card.pick_card_view(_gp, day)" in APP
     assert "color:{_v_one_clr};font-size:0.85em;margin-top:6px;" in APP
     assert '_pb is None or _pb["muted"]' in APP
 

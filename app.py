@@ -186,6 +186,7 @@ from stock_analyzer import session_label     # buy-check C4b: which session "now
 from stock_analyzer import session_phase     # round (b) C1: pre-open / open / after-close / closed-day (the memo signature + the Home rerun watchdog)
 from stock_analyzer import tone_freshness    # buy-check C4b: Grow Today's hold + the pure tone / header views
 from stock_analyzer import entry_day_view    # round (b) C2: says whether a Grow Today pick has a size today (header, banner, one-liner, count, scorecard)
+from stock_analyzer import grow_pick_card    # GrowCardNotABuy: a pick / add card's call, badge, band and the tier summary line
 from stock_analyzer import macro_read        # buy-check C4m: an unreadable macro calendar holds new buys
 from stock_analyzer import watchlist_fit_source   # entry-fail-closed C2b: which frame the Watchlist's sector / beta checks read
 from stock_analyzer import sector_unpriced   # buy-check C5: a partly priced book (unpriced holding's sector) holds buys
@@ -371,6 +372,7 @@ from stock_analyzer import budget_room as _budget_room   # BuyWindowSplit 1b: wh
 from stock_analyzer import daily_budget as _daily_budget   # C3b-4: today's buys (`buys_on_et_day`) the Watchlist lane counts as held
 from stock_analyzer import watchlist_lane   # C3b-4: the Home Watchlist lane's pure decision, merge and run-record reads
 from stock_analyzer import watchlist_lane_view   # C3b-5: the lane's render-ready lines and cards
+from stock_analyzer import watchlist_card_call   # HomeLaneCardBuyLabel: the lane card's own call (kind) decides whether it prints "BUY"
 from stock_analyzer import pick_order   # PickZoneGuardEmailOnly C3: the pick's one dated order line (Grow Today card)
 from stock_analyzer.daily_briefing import lane_sizer as _lane_sizer   # C3b-4: the F-255 sizer a lane card gets
 from stock_analyzer import sizing_path as _sizing_path
@@ -16143,46 +16145,37 @@ if page == "🏠 Home":
             # Layer 1 — sort by composite descending, momentum as tiebreaker.
             # ETF picks (ETF-support Phase 2b) are structurally sorted AFTER
             # every stock pick regardless of composite score — an ETF new-pick
-            # always clears COMPOSITE_STRONG_BUY by construction (its own
+            # always clears the Strong Buy composite bar by construction (its own
             # eligibility bar) while a stock pick only needs COMPOSITE_BUY and
             # usually lands 65-74, so a raw composite sort would let an ETF
             # pick crowd out stock ideas for the #1 card position on most bull
             # days — exactly what the separate ETF_MAX_PICKS allowance exists
             # to prevent. See the matching fix in cron_runner.py's `hi.sort`.
-            new_picks.sort(key=lambda p: (
-                p.get("asset_type") == "etf",
-                -(p.get("composite_score") or 0),
-                -(p.get("score") or 0),
-            ))
+            # GrowCardNotABuy: a card that is not a buy today (a hold, or a check that couldn't
+            # run) sorts after every buy and is not counted as one (grow_pick_card).
+            new_picks = grow_pick_card.order_picks(new_picks, day)
             # Layer 3 — tier count summary: "★ 2 Strong Buy · 3 Buy · sorted by composite ↓"
-            _sb_n  = sum(1 for _p in new_picks if ((_p.get("composite_score") or 0) >= COMPOSITE_STRONG_BUY))
-            _buy_n = len(new_picks) - _sb_n
-            _tier_parts = []
-            if _sb_n:
-                _tier_parts.append(f"★ {_sb_n} Strong Buy")
-            if _buy_n:
-                _tier_parts.append(f"{_buy_n} Buy")
-            if _tier_parts:
+            _tier_line = grow_pick_card.tier_summary(new_picks, day)
+            if _tier_line:
                 st.markdown(
                     f"<div style='color:#64748b;font-size:0.78em;text-align:right;"
-                    f"margin-bottom:4px'>{' · '.join(_tier_parts)} · sorted by composite ↓</div>",
+                    f"margin-bottom:4px'>{_safe_html(_tier_line)}</div>",
                     unsafe_allow_html=True,
                 )
         _ac_cov_map = _cached_analyst_coverage_recent()   # hoisted; one query, annotation-only
         _prev_tier = None
         for _gp in new_picks:
-            _gx         = _gp.get("xref", {})
-            _reconciled = _gx.get("verdict_reconciled", {}) or {}
-            # Prefer the central reconciliation engine's color/label/one-liner.
-            # Falls back to the legacy verdict_* fields if the engine didn't run.
-            _vc         = _reconciled.get("color") or _gx.get("verdict_color", "#22c55e")
-            _vl         = _reconciled.get("label") or _gx.get("verdict_label", "")
-            # GrowReadyUnsized: a pick with no size reads "Cleared every check, but not
-            # sized today: …" instead of "Cleared to act within position-sizing rules."
-            _v_one      = entry_day_view.card_one_liner(_gp, day)
-            # UnsizedCardGoColour: the line that says "not sized today" is amber, not the Go
-            # colour (the badge and border still state the signals agree).
-            _v_one_clr  = "#fbbf24" if entry_day_view.card_line_is_unsized(_gp, day) else _vc
+            # GrowCardNotABuy: the card's call (buy / not a buy today / no decision) comes from
+            # grow_pick_card. A buy keeps the reconciliation engine's badge, colour and line
+            # (legacy verdict_* fields if the engine didn't run); a card that is not a buy
+            # today carries its hold as the badge (amber / grey), no Go badge, no conviction
+            # badge, no firmness chip, and its line says why (GrowReadyUnsized: "Cleared every
+            # check, but not sized today: …"; UnsizedCardGoColour).
+            _pv         = grow_pick_card.pick_card_view(_gp, day)
+            _vc         = _pv["border_color"]
+            _vl         = _pv["badge_text"]
+            _v_one      = _pv["line"]
+            _v_one_clr  = _pv["line_color"]
             _sz         = _gp.get("sizing")
             # Explicit dict check, not `or {}` — that idiom is the
             # offline-sentinel-collapse antipattern the recurring-defect gate
@@ -16206,12 +16199,11 @@ if page == "🏠 Home":
             # composite always clears 75, but it renders structurally AFTER every
             # stock pick (see the Layer-1 sort above), so reusing "strong_buy" here
             # would make the ★ STRONG BUY separator re-appear a second time below
-            # the Buy section purely because an ETF trails it.
+            # the Buy section purely because an ETF trails it. GrowCardNotABuy: a card
+            # that is not a buy today sits under its own band after every buy (the band
+            # comes from grow_pick_card, which also owns the Strong Buy composite bar).
             _is_etf_pick = _gp.get("asset_type") == "etf"
-            _cur_tier = (
-                "etf" if _is_etf_pick else
-                "strong_buy" if (_comp_sc or 0) >= COMPOSITE_STRONG_BUY else "buy"
-            )
+            _cur_tier = _pv["band"]
             if _cur_tier != _prev_tier:
                 _prev_tier = _cur_tier
                 if _cur_tier == "strong_buy":
@@ -16234,7 +16226,28 @@ if page == "🏠 Home":
                         "</div>",
                         unsafe_allow_html=True,
                     )
-                else:   # "etf" — additive, always last, never the #1 headline slot
+                elif _cur_tier == "not_today":
+                    st.markdown(
+                        "<div style='display:flex;align-items:center;gap:8px;margin:12px 0 4px'>"
+                        "<span style='font-size:0.78em;font-weight:700;color:#fbbf24;"
+                        "letter-spacing:0.05em'>⏸ NOT A BUY TODAY</span>"
+                        "<div style='flex:1;height:1px;background:#fbbf2455'></div>"
+                        "<span style='font-size:0.74em;color:#92400e'>no order today</span>"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                elif _cur_tier == "no_decision":
+                    st.markdown(
+                        "<div style='display:flex;align-items:center;gap:8px;margin:12px 0 4px'>"
+                        "<span style='font-size:0.78em;font-weight:700;color:#94a3b8;"
+                        "letter-spacing:0.05em'>🔍 NO DECISION</span>"
+                        "<div style='flex:1;height:1px;background:#94a3b855'></div>"
+                        "<span style='font-size:0.74em;color:#475569'>"
+                        "no order today: no size could be set</span>"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                elif _cur_tier == "etf":   # additive, always last of the buys, never the #1 headline slot
                     st.markdown(
                         "<div style='display:flex;align-items:center;gap:8px;margin:12px 0 4px'>"
                         "<span style='font-size:0.78em;font-weight:700;color:#38bdf8;"
@@ -16312,7 +16325,7 @@ if page == "🏠 Home":
             # tier floor — a normal intraday reprice could flip it below the bar.
             # "well_clear": comfortably above the floor — muted positive signal.
             _firmness_chip = ""
-            if _comp_sc is not None:
+            if _comp_sc is not None and _pv["show_firmness"]:
                 _firm_floor = _grow_dropoff.tier_floor_for(_comp_sc)
                 _firm_label = _grow_dropoff.firmness(
                     _comp_sc, _firm_floor, COMPOSITE_FIRMNESS_MARGIN
@@ -16348,17 +16361,18 @@ if page == "🏠 Home":
                 + _mover_badge
                 # Cross-reference verdict badge
                 + f"<span style='background:{_vc}22;border:1px solid {_vc};color:{_vc};"
-                f"padding:1px 8px;border-radius:10px;font-size:0.74em;font-weight:700'>{_vl}</span>"
-                # Conviction badge (composite-driven)
-                f"<span style='background:{_conv_clr}22;border:1px solid {_conv_clr};color:{_conv_clr};"
-                f"padding:1px 8px;border-radius:10px;font-size:0.74em;font-weight:700'>{_conv_txt}</span>"
+                f"padding:1px 8px;border-radius:10px;font-size:0.74em;font-weight:700'>{_safe_html(_vl)}</span>"
+                # Conviction badge (composite-driven); a card that is not a buy today drops it
+                + (f"<span style='background:{_conv_clr}22;border:1px solid {_conv_clr};color:{_conv_clr};"
+                   f"padding:1px 8px;border-radius:10px;font-size:0.74em;font-weight:700'>{_conv_txt}</span>"
+                   if _pv["show_conviction"] else "")
                 + _steady_chip
                 + _firmness_chip
                 + f"</div>"
                 # Resolution one-liner — explicit verdict that reconciles
                 # momentum vs composite vs news vs earnings into one sentence.
                 + (f"<div style='color:{_v_one_clr};font-size:0.85em;margin-top:6px;"
-                   f"font-weight:600'>→ {_v_one}</div>" if _v_one else "")
+                   f"font-weight:600'>→ {_safe_html(_v_one)}</div>" if _v_one else "")
                 + f"<div style='color:#d1d5db;font-size:0.82em;margin-top:5px'>"
                 f"💡 <em>{_gp['thesis']}</em></div>"
                 + (f"<div style='color:#6b7280;font-size:0.78em;margin-top:4px'>"
@@ -16699,8 +16713,11 @@ if page == "🏠 Home":
                     f"title='Position unchanged from the previous trading session — score and verdict held steady'>"
                     f"↔ Steady vs yesterday</span>"
                 )
+            # GrowCardNotABuy: an add with no size today is not a buy today (or no decision):
+            # no green card, its hold is the badge.
+            _av = grow_pick_card.add_card_view(_ga, day)
             st.markdown(
-                f"<div style='background:#052e16;border-left:3px solid #4ade80;"
+                f"<div style='background:{_av['bg_color']};border-left:3px solid {_av['border_color']};"
                 f"border-radius:6px;padding:10px 14px;margin-bottom:6px'>"
                 f"<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'>"
                 f"<span style='color:#f9fafb;font-weight:700'>{_ga['ticker']}</span>"
@@ -16709,6 +16726,10 @@ if page == "🏠 Home":
                 + (f" 🔥 Sector leading" if _ga.get("is_leader") else "")
                 + f"</span>"
                 + _ga_steady_chip
+                + (f"<span style='background:{_av['badge_color']}22;border:1px solid {_av['badge_color']};"
+                   f"color:{_av['badge_color']};padding:1px 8px;border-radius:10px;font-size:0.74em;"
+                   f"font-weight:700'>{_safe_html(_av['badge_text'])}</span>"
+                   if _av["badge_text"] else "")
                 + f"</div>"
                 f"<div style='color:#d1d5db;font-size:0.82em;margin-top:5px'>"
                 f"💡 <em>{_ga['thesis']}</em></div>"
@@ -16906,7 +16927,11 @@ if page == "🏠 Home":
                     _wlb_ct = _wlb_c["ticker"]
                     _wlb_c1, _wlb_c2 = st.columns([5, 2])
                     _wlb_c1.markdown(
-                        f"**{_wlb_esc(_wlb_ct).replace('*', '')}** · BUY"
+                        f"**{_wlb_esc(_wlb_ct).replace('*', '')}** · "
+                        # HomeLaneCardBuyLabel: "BUY" only when the card states a buy; any other
+                        # card prints its own call (Not a buy today / No decision)
+                        + ("BUY" if _wlb_c.get("kind") == watchlist_card_call.KIND_BUY
+                           else _wlb_esc(_wlb_c["badge"]))
                         + (f" · {_wlb_esc(_wlb_c['tag'])}" if _wlb_c.get("tag") else ""))
                     if _wlb_c2.button(f"▶ Analyze {_wlb_ct}", key=f"_wl_lane_an_{_wlb_ct}",
                                       width="content"):
@@ -52843,7 +52868,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **Entry R:R on a Grow Today card (since 2026-11-30; reworded 2026-12-21).** A Grow Today card states its measured entry R:R (price, stop and base target, the same read 📈 Analysis uses, as of this Grow Today build; Analysis re-reads the price, so a name near 2:1 can differ there later in the day) as a number when it is below 2:1 (*"Entry R:R 0.6:1."*), has no upside to its target, or couldn't be measured. Grow Today decides its own names, so the card carries no hold for it. 📈 Analysis and 🔍 Research a Stock hold a name you don't own whose entry R:R is below 2:1, has no upside to its target, or can't be measured, unless it is in today's Grow Today list or is a buy 🏠 Grow Today's own emails sized today that you haven't marked Not buying today (a Watchlist name emailed with a size is checked like any other): the Analysis banner says why and gives no share count, and the Research box reads *"Not an entry today"* with the same reason. Before 🏠 Home has built today's Grow Today list (and before the 9:45 email), or since you last logged a trade or set a sector until 🏠 Home rebuilds it (🔄 Refresh from Home), a Grow Today name is also held on 📈 Analysis and 🔍 Research until that list can be read; the names Grow Today's own emails sized today still count. A name you already hold keeps Grow Today's call, and 📋 Watchlist and 🏠 Home's 📋 From your Watchlist block already hold below 2:1.
 
-**A pick with no size today (since 2026-12-01).** A pick can clear every check and still get no share count, for example when today's new-position budget is already used. Grow Today then says so instead of calling it ready: the header says the picks cleared the checks but none has a size today, with the reason; the 🆕 New Positions banner turns grey and says the list is for reference, not an entry today; the → verdict line on each card turns amber and says it isn't sized today and, when the app knows, why; Today's Actions reads *"2 Grow Today (none sized)"*; and the Shares cell of 📈 Analysis's Summary Scorecard reads *"— (no size today: budget used)"* instead of a bare dash. When only some picks are sized, the header and banner count the others (*"2 of 3 not sized today"*), and Today's Actions reads *"3 Grow Today (1 sized)"*. On a day no pick has a size, the "each size is at most that idea's own maximum" note doesn't show. Nothing about which names are picked, held or sized changes; this only stops the page from calling an unsized pick ready.
+**A pick with no size today (since 2026-12-01).** A pick can clear every check and still get no share count, for example when today's new-position budget is already used. Grow Today then says so instead of calling it ready: the header says the picks cleared the checks but none has a size today, with the reason; the 🆕 New Positions banner turns grey and says the list is for reference, not an entry today; the → verdict line on each card turns amber (grey since 2026-12-29 when no size could be set) and says it isn't sized today and, when the app knows, why; Today's Actions reads *"2 Grow Today (none sized)"*; and the Shares cell of 📈 Analysis's Summary Scorecard reads *"— (no size today: budget used)"* instead of a bare dash. When only some picks are sized, the header and banner count the others (*"2 of 3 not sized today"*), and Today's Actions reads *"3 Grow Today (1 sized)"*. On a day no pick has a size, the "each size is at most that idea's own maximum" note doesn't show. Nothing about which names are picked, held or sized changes; this only stops the page from calling an unsized pick ready. Since 2026-12-29 the card carries no Go badge either: its badge reads ⏸ Not a buy today (🔍 No decision when no size could be set), its conviction and firmness badges are gone, it sits under a ⏸ NOT A BUY TODAY (or 🔍 NO DECISION) band after the buys, and the line above the cards counts it apart from them (*"1 Buy · 1 not a buy today · buys first, then by composite ↓"*).
 
 **Portfolio beta (since 2026-11-26).** When your book's beta is above 1.4 and a candidate's own beta is above 1.8, Grow Today doesn't open it: it shows under **"⛔ Portfolio beta"** with both numbers and no size, the same hold the 📋 Watchlist applies, and it clears when the book's beta is back at or under 1.4. An add to a high-beta name you hold is paused the same way. If one of the two betas couldn't be read and the other is already over its line, the name shows under **"⏸ Beta couldn't be checked"** instead of being sized: a reason to pause, not a green light. Neither appears in the morning or 11:30 emails. **A holding that couldn't be priced (since 2026-11-27).** If one of your holdings has no price today, its sector's weight reads low, so Grow Today holds every new pick and add in that sector under **"⏸ Sector weight incomplete"** (or in every sector when the app can't tell the holding's sector), naming the holding and what clears it; both emails carry one line about it. A real sector-cap breach still shows as its own suppression first. **Since 2026-12-12** that holding also counts toward the 10% of the book that may go unmeasured, at its cost-basis weight and together with any holding too new to measure. Over that limit, or when its cost can't be read, the book's beta counts as couldn't-be-checked, so a high-beta buy is held as above. Sell cards keep using the beta measured on the priced part and say so ("Measured on about X% of the book; NAME couldn't be priced").
 
@@ -52853,7 +52878,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 - **"Momentum leads — not checked today"** (collapsed) — hot names Grow Today didn't evaluate today, so they carry no verdict.
 - **"Adds paused on a flat/down day"** (collapsed) — holdings that would qualify for an add-to-winner; adds resume on the next up day. When Grow Today is holding everything because the market move couldn't be read or the market hasn't opened, it reads **"Adds held …"** and says when it clears.
 
-**Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and both emails (the morning email and the intraday entry email) each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first: 🏠 Grow Today and its 📋 From your Watchlist block, then 📈 Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick keeps its BUY call but reads *"not sized"* — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. **Since 2026-12-05**, an emailed size you won't buy today can be given back: when Grow Today shows picks or adds, its budget lines carry a *"Not buying these today?"* button listing each emailed size you haven't logged (since 2026-12-26 the button also shows on its own on a day with no picks or adds), and a 📋 Watchlist Ready to Enter card sized from the email has a *"Not buying TK today"* button (so does a card whose emailed room stays held after 🏠 Home withdrew it). The tap frees that room for other names; the name itself gets no size again that day (its card reads *"You marked this 'Not buying today' at 10:12 AM."*) and later emails that day leave it out. Trading days only (on 📋 Watchlist, during the session). If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day. For a 📋 Watchlist name that is Ready to Enter, that count comes only from 🏠 Home's day plan (Grow Today or its 📋 From your Watchlist block) or today's email: 📋 Watchlist shows a Ready to Enter card's size only then, never above that count, under *"Sizes as 🏠 Home set them at 9:50 AM ET."*; any other Ready to Enter card says why it has no size (for example *"Not a buy today: today's scan set the Watchlist buys without it (it turned Ready, or joined your 📋 Watchlist, after that scan). The next scan decides it."*). 📈 Analysis shows the same size for those names, and 🔍 Research a Stock, 🔍 Market Scanner and 🔔 Catalyst Watch call such a name *"Buy today"* only when it has that size; all four state the same line for a Watchlist name that turned Ready, or joined your 📋 Watchlist, after the scan. These five pages give no new entry a size or a *"Buy today"* before the 9:30 AM ET open, after the close, or on a weekend or market holiday, and a size counts only when 🏠 Home built today's list after the open (otherwise *"open 🏠 Home first"*). Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). Both emails use the same tightened basis and carry no such line. Since 2026-12-28, a BUY you log by hand with no fill time after that day's sync gets a line on the 🧾 Trade Journal confirm card that names that sync: the buy counts as made after it until the next broker sync, so new-buy sizes and the leverage limit take its cost as not yet paid; if Robinhood shows the fill at or before that time, press **Cancel** (it keeps your ticker, shares, price, notes, reason and thesis) and type the fill time. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. Both emails carry the same note. **Leverage limit (since 2026-12-23).** New buys also stay under your 2.25× account-leverage limit (gross holdings ÷ the budget's net capital): every surface sizes from the smaller of what's left of the day budget and the room under the limit. A size the leverage room cuts reads "Sized from the room left under your 2.25× leverage limit — n of m shares"; at or above 2.25× nothing is sized and every buy card reads "Not buying today: account leverage is …, at or above your 2.25× limit". The status line ends "· leverage X× of your 2.25× limit, \\$R of room under it". The Trade Journal BUY preview shows leverage after the buy; it never blocks a trade. Since 2026-12-28, 💰 Account, 🏠 Home's 📐 Leveraged line, 🧾 Summary's Book Safety and 🔗 Risk Analysis all show this same figure; when the limit can't measure it, 💰 Account shows "—" for its account total and Cash % with one 📐 line saying why, and the others show no leverage figure. **Drawdown tier (since 2026-12-24).** When the account's last completed session closed 10% or more below its highest close of the last 21 sessions (adjusted for deposits and withdrawals; a record that doesn't match the trade journal, or whose cash wasn't read after that day's close, is left out; if that session's record can't be used yet, the one before it is used and the line names the date), the limit is 1.75× instead of 2.25× for the whole day, and the leverage lines add "Your limit today is 1.75×, not 2.25×: the account is N% below its 21-session high (date close) as of the (date) close. It returns to 2.25× after a close less than 10% below its 21-session high." If the check can't run (account history, the trade journal or deposits / withdrawals unreadable, fewer than 10 of the last 21 session records usable, or neither of the last two sessions' records usable), the 1.75× limit applies and the line says why.
+**Daily new-position budget (since 2026-10-16).** Each idea is capped on its own (15% of the book, 25% of net capital); this caps the **sum**. One trading day's new buys — what you've logged (adds included), sizes already emailed to you today, and newly sized suggestions — are capped at **40% of net capital**. Grow Today, 📋 Watchlist, 📈 Analysis and both emails (the morning email and the intraday entry email) each show a *"New positions today: … of net capital … — budget 40%, … left"* line. Sizes already emailed are locked (*"Reserved by today's email run"*); everything later is sized from what's left, highest composite first: 🏠 Grow Today and its 📋 From your Watchlist block, then 📈 Analysis. A name that gets less says *"Sized from what's left of today's budget — n of m shares"*, but only when that is at least a quarter of its full size: below that it isn't offered at all (*"not sized: what's left of today's budget buys only n of its m shares, under 25% of its full size"*) and the room goes to the next name instead (since 2026-12-03, so you're no longer sent tiny slivers); when a name is cut or not sized because the budget is used, one line names the emailed sizes you haven't logged yet that count in it (*"Today's used budget includes the 9:50 AM email: CVX 6 sh, WCC 3 sh — not logged yet."*, since 2026-12-04; shares and time only, and the time is when the email run recorded the size); once it's used, a pick stays listed but reads *"⏸ Not a buy today"* with the reason — never dropped, and it resets the next trading day. Sells don't give budget back, and nothing ever trims a holding. **Since 2026-12-05**, an emailed size you won't buy today can be given back: when Grow Today shows picks or adds, its budget lines carry a *"Not buying these today?"* button listing each emailed size you haven't logged (since 2026-12-26 the button also shows on its own on a day with no picks or adds), and a 📋 Watchlist Ready to Enter card sized from the email has a *"Not buying TK today"* button (so does a card whose emailed room stays held after 🏠 Home withdrew it). The tap frees that room for other names; the name itself gets no size again that day (its card reads *"You marked this 'Not buying today' at 10:12 AM."*) and later emails that day leave it out. Trading days only (on 📋 Watchlist, during the session). If the budget can't be checked (trade log or today's emailed sizes unreadable, cash figure stale or missing) the call still shows and the size is withheld with the reason. A ticker gets one share count a day. For a 📋 Watchlist name that is Ready to Enter, that count comes only from 🏠 Home's day plan (Grow Today or its 📋 From your Watchlist block) or today's email: 📋 Watchlist shows a Ready to Enter card's size only then, never above that count, under *"Sizes as 🏠 Home set them at 9:50 AM ET."*; any other Ready to Enter card says why it has no size (for example *"Not a buy today: today's scan set the Watchlist buys without it (it turned Ready, or joined your 📋 Watchlist, after that scan). The next scan decides it."*). 📈 Analysis shows the same size for those names, and 🔍 Research a Stock, 🔍 Market Scanner and 🔔 Catalyst Watch call such a name *"Buy today"* only when it has that size; all four state the same line for a Watchlist name that turned Ready, or joined your 📋 Watchlist, after the scan. These five pages give no new entry a size or a *"Buy today"* before the 9:30 AM ET open, after the close, or on a weekend or market holiday, and a size counts only when 🏠 Home built today's list after the open (otherwise *"open 🏠 Home first"*). Logging a BUY in the Trade Journal shows today's total including that buy — a heads-up, never a block. It can't see a buy you didn't log, and for up to 5 minutes after an email or a trade logged elsewhere a page can show a pre-update size. The cash figure behind the budget comes from the last broker sync, so a trade logged after it still counts; if a BUY or SELL has no fill time the app can place against that sync (left blank, or an import), the app can't tell whether the sync already included it, so a BUY is still subtracted and a SELL is not added, and Grow Today, the Watchlist and Analysis say *"Budget basis may be up to $X low until the next broker sync after the trade"* (for an import, the next day's sync; typing Robinhood's fill time when you log avoids it). Both emails use the same tightened basis and carry no such line. Since 2026-12-28, a BUY you log by hand with no fill time after that day's sync gets a line on the 🧾 Trade Journal confirm card that names that sync: the buy counts as made after it until the next broker sync, so new-buy sizes and the leverage limit take its cost as not yet paid; if Robinhood shows the fill at or before that time, press **Cancel** (it keeps your ticker, shares, price, notes, reason and thesis) and type the fill time. The budget's net capital is also the **lower of your journal's figure and Robinhood's own positions** (see 💰 Account → Net capital check): when that makes it lower by 1% or more, the status line adds a note that net capital was taken from Robinhood's positions, with the dollar gap — and, when a sell logged as after Robinhood's last sync is already part of that gap, a pointer to check that trade's fill time. When Robinhood's positions can't be compared, the line says the sizes were not cross-checked and why, and the journal figure is used. Both emails carry the same note. **Leverage limit (since 2026-12-23).** New buys also stay under your 2.25× account-leverage limit (gross holdings ÷ the budget's net capital): every surface sizes from the smaller of what's left of the day budget and the room under the limit. A size the leverage room cuts reads "Sized from the room left under your 2.25× leverage limit — n of m shares"; at or above 2.25× nothing is sized and every buy card reads "Not buying today: account leverage is …, at or above your 2.25× limit". The status line ends "· leverage X× of your 2.25× limit, \\$R of room under it". The Trade Journal BUY preview shows leverage after the buy; it never blocks a trade. Since 2026-12-28, 💰 Account, 🏠 Home's 📐 Leveraged line, 🧾 Summary's Book Safety and 🔗 Risk Analysis all show this same figure; when the limit can't measure it, 💰 Account shows "—" for its account total and Cash % with one 📐 line saying why, and the others show no leverage figure. **Drawdown tier (since 2026-12-24).** When the account's last completed session closed 10% or more below its highest close of the last 21 sessions (adjusted for deposits and withdrawals; a record that doesn't match the trade journal, or whose cash wasn't read after that day's close, is left out; if that session's record can't be used yet, the one before it is used and the line names the date), the limit is 1.75× instead of 2.25× for the whole day, and the leverage lines add "Your limit today is 1.75×, not 2.25×: the account is N% below its 21-session high (date close) as of the (date) close. It returns to 2.25× after a close less than 10% below its 21-session high." If the check can't run (account history, the trade journal or deposits / withdrawals unreadable, fewer than 10 of the last 21 session records usable, or neither of the last two sessions' records usable), the 1.75× limit applies and the line says why.
 
 **📋 From your Watchlist on 🏠 Home (since 2026-12-26).** Under 🏠 Grow Today, a 📋 From your Watchlist block states the app's call on each Watchlist name that today's 9:45 scan found Ready, or that the morning email sized: a buy with its share count from today's budget, or the reason it has no size. A name emailed with a size keeps that size all day (📧 Emailed today); if it stops being a buy, the block says so and its room stays held until you tap Not buying it today. A name 🏠 Grow Today holds for a risk reason is not a Watchlist buy. A Watchlist name that moves with a 🏠 Grow Today pick or an emailed buy shares that group's room in the sizes 🏠 Home and the morning and intraday emails give. 📋 Watchlist states the block's size, or its reason, on each Ready to Enter card. Before the 9:45 scan, while 🏠 Grow Today holds new buys, or when today's Watchlist check couldn't be read, the block says so in one line and sizes nothing new. On Today's Actions the Grow Today count adds *"· K Watchlist"* for K Watchlist buys the block sizes, and a sized one can be named as a trim card's *"Reallocate to:"* target (marked *"📋 Watchlist"*).
 
@@ -52863,7 +52888,7 @@ The **🔭 reach line** on Grow Today shows the live counts — *"Screened N tra
 
 **Price sources disagree (since 2026-12-25).** A new entry on 📋 Watchlist, 🏠 Home's 📋 From your Watchlist block, 📈 Analysis or 🔍 Research a Stock is held, with no size, while its two price sources (Finnhub and Yahoo) disagree: on its prior close by more than 0.5%, at any hour, or on its live price by more than 3% while the market was open when the prices were checked. It clears when the two sources agree again (the check is re-run every 5 minutes). When the check couldn't run, the name isn't held for it and says "Not checked". 🏠 Grow Today's own picks, the names Grow Today's own emails sized today and adds to a holding are Grow Today's call, and since 2026-12-26 Grow Today makes the same check while the S&P 500 trend reads clear (otherwise the trend hold already holds every buy): a disputed pick or add is held, and the morning and intraday emails leave it out. A held pick shows in a *⏸ Price sources disagree* box under Grow Today: a name an earlier email sized reads *"no longer a buy today"* and its room stays reserved in today's budget until you tap *"Not buying these today?"* above; any other reads *"not a buy today"*; each says when it clears. A name Grow Today held this way, or whose own check disagrees, is not Grow Today's call on 📈 Analysis, 🔍 Research a Stock, the 📋 Watchlist page or the redeploy headline, so the hold above applies there too.
 
-**After the close (since 2026-12-01).** On a trading day from the 4:00 PM close (1:00 PM on a half day), 🏠 Grow Today is held exactly as before the open: no sizes, no new picks or adds, only the momentum leads, and "They return on {next trading day} after the open." An evening visit no longer re-scores names on the closing price into new picks. Since 2026-12-27 📋 Watchlist, 📈 Analysis, 🔍 Research a Stock, 🔍 Market Scanner and 🔔 Catalyst Watch give no new entry a size or a *"Buy today"* after the close either (*"No buy is sized after today's 4:00 PM ET close."*). **📉 Trend hold (since 2026-11-30).** While the S&P 500's trend label (the one on the dock and 🌐 Macro) reads **Weakening** or **Falling** for the last completed session, the app holds every new entry: 🏠 Grow Today's new picks, ETF picks and adds, 📋 Watchlist's Enter Now, the add size on 📈 Analysis for a Buy you already hold, and the redeploy headlines. On 📋 Watchlist a box "📉 Trend hold — S&P 500 is Weakening (as of …)" names the stocks that would otherwise be Ready, with no size and no Log BUY (🏠 Grow Today shows them as greyed cards, below), and no new buy goes out by email on those days (the 9:45 morning email and the 11:30 pick email). It clears on the first day after an S&P 500 close that reads Steady or Rising. Because it reads the previous session's close, a turn in the market lifts it the next day, not the same afternoon. If the trend can't be read at all, entries are held too ("Market trend couldn't be read — new entries held"), re-checked every time you open the page. A before-the-open or market-closed hold still comes first, and its banner gains the trend reason; on a bear day 🏠 Grow Today shows its Protect Mode banner, one caption with the bear-day rule (no new buys or adds while the S&P 500 is down 0.5% or more in its latest session) and when the S&P 500 is read again, plus one caption saying the trend also holds new entries, while 📋 Watchlist shows its trend box beside Protect Mode. **Since 2026-12-01 (round (b) C3)**, on a trend-hold day during market hours 🏠 Grow Today shows the held names as greyed cards under *"Would otherwise be today's picks (n) — no size, not buy calls"* (and the same for adds): each keeps its score, sector and badges, starts with a *"📉 Held — market trend"* chip, and its → line ends *"Not a buy today: the S&P 500 trend is Falling (as of …)"*. There's no size, no Log BUY and no Debate, only ▶ Analyze. A greyed card the correlated-group cap would also hold says so: 'Also held when the trend lifts: …'. One trend banner sits above them, and names that cleared but were over the day's limit, or held by a mixed day's higher bar, show again under their usual headers (the over-the-limit box then says the trend also holds them, and its Watchlist tag no longer points you to Ready to Enter). The 🏠 Home market-tone card adds one line whenever Grow Today is holding the whole day, except when the market move itself couldn't be read (the card's own note says that) (for example *"New entries held: today's session has closed. The S&P 500 trend also holds them (Falling, as of …)."*), and since 2026-12-21 the card's headline states the hold too: on an up or flat day that Grow Today is holding it reads "⏸ New Entries Held" (amber), and on a day the Brief didn't build "⚪ No Buy Decision — Today's Brief Didn't Build"; "Growth Mode — Markets Up" shows only when Grow Today can pick. 📈 Analysis's Market tone gate tile reads "S&P 500 not down 0.5% or more" when that check passes. The app records what it held so the scheduled reviews can check whether the hold helped. **Adds when correlation can't be checked (since 2026-11-30):** on 🏠 Home, if the correlation map behind the cluster and pair add pauses couldn't be built or read reliably, an add is held ("Correlation pauses couldn't be checked this run …") instead of going ahead with a caption.
+**After the close (since 2026-12-01).** On a trading day from the 4:00 PM close (1:00 PM on a half day), 🏠 Grow Today is held exactly as before the open: no sizes, no new picks or adds, only the momentum leads, and "They return on {next trading day} after the open." An evening visit no longer re-scores names on the closing price into new picks. Since 2026-12-27 📋 Watchlist, 📈 Analysis, 🔍 Research a Stock, 🔍 Market Scanner and 🔔 Catalyst Watch give no new entry a size or a *"Buy today"* after the close either (*"No buy is sized after today's 4:00 PM ET close."*). **📉 Trend hold (since 2026-11-30).** While the S&P 500's trend label (the one on the dock and 🌐 Macro) reads **Weakening** or **Falling** for the last completed session, the app holds every new entry: 🏠 Grow Today's new picks, ETF picks and adds, 📋 Watchlist's Enter Now, the add size on 📈 Analysis for a Buy you already hold, and the redeploy headlines. On 📋 Watchlist a box "📉 Trend hold — S&P 500 is Weakening (as of …)" names the stocks that would otherwise be Ready, with no size and no Log BUY (🏠 Grow Today shows them as greyed cards, below), and no new buy goes out by email on those days (the 9:45 morning email and the 11:30 pick email). It clears on the first day after an S&P 500 close that reads Steady or Rising. Because it reads the previous session's close, a turn in the market lifts it the next day, not the same afternoon. If the trend can't be read at all, entries are held too ("Market trend couldn't be read — new entries held"), re-checked every time you open the page. A before-the-open or market-closed hold still comes first, and its banner gains the trend reason; on a bear day 🏠 Grow Today shows its Protect Mode banner, one caption with the bear-day rule (no new buys or adds while the S&P 500 is down 0.5% or more in its latest session) and when the S&P 500 is read again, plus one caption saying the trend also holds new entries, while 📋 Watchlist shows its trend box beside Protect Mode. **Since 2026-12-01 (round (b) C3)**, on a trend-hold day during market hours 🏠 Grow Today shows the held names as greyed cards under *"Would otherwise be today's picks (n) — no size, not buy calls"* (and the same for adds): each keeps its score and sector (since 2026-12-29 no verdict or conviction badge: the hold chip is the call), starts with a *"📉 Held — market trend"* chip, and its → line ends *"Not a buy today: the S&P 500 trend is Falling (as of …)"*. There's no size, no Log BUY and no Debate, only ▶ Analyze. A greyed card the correlated-group cap would also hold says so: 'Also held when the trend lifts: …'. One trend banner sits above them, and names that cleared but were over the day's limit, or held by a mixed day's higher bar, show again under their usual headers (the over-the-limit box then says the trend also holds them, and its Watchlist tag no longer points you to Ready to Enter). The 🏠 Home market-tone card adds one line whenever Grow Today is holding the whole day, except when the market move itself couldn't be read (the card's own note says that) (for example *"New entries held: today's session has closed. The S&P 500 trend also holds them (Falling, as of …)."*), and since 2026-12-21 the card's headline states the hold too: on an up or flat day that Grow Today is holding it reads "⏸ New Entries Held" (amber), and on a day the Brief didn't build "⚪ No Buy Decision — Today's Brief Didn't Build"; "Growth Mode — Markets Up" shows only when Grow Today can pick. 📈 Analysis's Market tone gate tile reads "S&P 500 not down 0.5% or more" when that check passes. The app records what it held so the scheduled reviews can check whether the hold helped. **Adds when correlation can't be checked (since 2026-11-30):** on 🏠 Home, if the correlation map behind the cluster and pair add pauses couldn't be built or read reliably, an add is held ("Correlation pauses couldn't be checked this run …") instead of going ahead with a caption.
 
 **When a price download leaves something out (since 2026-12-19).** Yahoo sometimes returns a batch of prices with one fund missing. The 🏠 Home market-tone card's **Leading:** line then counts a sector as leading only when it is sure to be in the true top 3 (with one sector fund unread, only the top 2 read funds lead), and says which fund wasn't read: *"(Healthcare (XLV) not read, so another sector may also be leading)"*. The Grow Today +5 lift for leading sectors follows the same rule, so it can be withheld while a fund is unread but never given to the wrong sector. A missing Nasdaq row reads *"Nasdaq — not read"* instead of +0.00%; the economic regime keeps its label but says *"N of 7 inputs not read"*; the cross-asset notice names the signals it couldn't read, and if those could have tipped it into a stress warning it says *"… so this is not a calm read"*; and a factor whose fund wasn't read is named under the factor lean on 🧩 Intelligence. On a normal day all of these read exactly as before.
 
@@ -53453,7 +53478,7 @@ The app uses three primary color bands — in every **action** context the color
 | Page | 🔴 Red (act today) | 🟡 Amber (watch) | 🟢 Green (clear) |
 |---|---|---|---|
 | 🏠 Home — Act Today | EXIT · TRIM · Stop Breached | Watch | ✅ You're set for today |
-| 🔔 Signal badges (🏠 Grow Today cards) | ❌ Skip — Signals Disagree | ⚠️ Caution · 🔍 Verify | ✅ Go — All Signals Agree |
+| 🔔 Signal badges (🏠 Grow Today cards) | ❌ Skip — Signals Disagree | ⚠️ Caution · 🔍 Verify · ⏸ Not a buy today · 🔍 No decision | ✅ Go — All Signals Agree |
 | 📋 Watchlist | Remove | Wait for Entry · Wait for Catalyst · Hold Off — Earnings Soon | Ready to Enter · Near Entry |
 | 📅 Economic Calendar | PROTECT | Watch | OPPORTUNITY |
 | Risk Advisor cards | HIGH | MEDIUM | OK |
@@ -53461,6 +53486,8 @@ The app uses three primary color bands — in every **action** context the color
 | 🧑‍⚖️ The Judge — coherence gap | Coherence gap found (audit only, never a gate) | — | No gap found |
 
 *Economic Calendar also uses **HOLD** (grey/blue — this position needs no specific action for this event).*
+
+*Since 2026-12-29, a 🏠 Grow Today card shows a signal badge only when it states an order today. A pick or add with no order today shows **⏸ Not a buy today** (amber: a limit holds it, such as the leverage limit, the day budget, a position cap, or you marked it Not buying today) or **🔍 No decision** (grey: no size could be set, e.g. a check behind it couldn't run or the price is at or below the stop). Such a pick drops its conviction and firmness badges, sits under its own band after the buys, and is not counted as a buy in the line above the cards; its → line says why.*
 
 *The last two rows are the deliberate exceptions to "red = act today": the margin bar's colors measure **distance** to the call floor, and The Judge's red marks an **audit** finding. Neither is a time-sensitive instruction, and neither gates anything.*
 

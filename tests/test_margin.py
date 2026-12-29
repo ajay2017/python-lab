@@ -341,6 +341,9 @@ _GATE_MODULES = [
     # LeverageReadoutStaleCashMix (2026-12-28): the one reader of the leverage / account-total /
     # margin-call figures (decision-bearing, pure); reads the limit's result, never `margin`
     "stock_analyzer.account_leverage",
+    # GrowCardNotABuy (2026-12-29): the Grow Today pick card's call, bands and buy count
+    # (decision-bearing, pure); reads the sizing's own flags, never `margin`
+    "stock_analyzer.grow_pick_card",
 ]
 
 

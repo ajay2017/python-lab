@@ -17,6 +17,7 @@ import ast
 import copy
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -479,10 +480,16 @@ def test_unsized_etf_pick_is_swapped_too():                     # feedback_reuse
     assert edv.card_one_liner(sized, None) == one
 
 
-def test_a_verify_one_liner_is_unchanged_when_unsized():
+def test_a_verify_one_liner_says_not_sized_when_unsized():
+    # GrowCardNotABuy: a Verify pick with no order no longer reads unchanged beside a hold badge
     one = "Open Analysis to confirm before acting."
     it = _pick(sizing=_exhausted(), one=one)
-    assert edv.card_one_liner(it, edv.day_state(_grow([it]), tone="bull")) == one
+    d = edv.day_state(_grow([it]), tone="bull")
+    assert edv.card_one_liner(it, d) == f"{one} Not sized today: {budget_view.unsized_reason(_exhausted())}."
+    flagless = _pick(sizing={"shares": 0}, one=one)
+    assert edv.card_one_liner(flagless, None) == f"{one} Not sized today."
+    # sized with an order line: unchanged
+    assert edv.card_one_liner(_pick(sizing=_sized(), one=one), None) == one
 
 
 def test_the_legacy_xref_field_and_empty_text():
@@ -544,7 +551,8 @@ def test_the_budget_view_statuses_the_scorecard_reads_exist():
 def test_surfaces():
     assert edv.SURFACES == (
         "grow_header", "picks_banner", "pick_card_one_liner", "held_cards",
-        "todays_actions_count", "hero_line", "analysis_scorecard_shares")
+        "todays_actions_count", "hero_line", "analysis_scorecard_shares",
+        "pick_card_badge", "pick_tier_summary")
 
 
 def test_entry_day_view_is_pure_and_a_gate_file():
@@ -622,7 +630,9 @@ def test_the_banner_and_caption_read_only_from_entry_day_view():
 
 def test_the_card_one_liner_comes_from_card_one_liner():
     src = _seg(_fn("_render_grow_today"))
-    assert "entry_day_view.card_one_liner(_gp, day)" in src
+    # GrowCardNotABuy: the line comes from grow_pick_card.pick_card_view, which reads card_one_liner
+    assert "grow_pick_card.pick_card_view(_gp, day)" in src
+    assert re.search(r'_v_one\s*=\s*_pv\["line"\]', src)
     assert '_reconciled.get("one_liner")' not in src
 
 

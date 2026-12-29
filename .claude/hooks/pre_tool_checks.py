@@ -1968,6 +1968,10 @@ _GATE_FILES = {
     # the morning email card (a buy only with an order line); a wrong kind tells the owner to buy a name
     # with no size, or hides a sized buy.
     "stock_analyzer/watchlist_card_call.py",
+    # GrowCardNotABuy (2026-12-29): the 🏠 Grow Today pick / add card call (buy only with an order
+    # line), its badge, band, sort and the tier count; a wrong kind shows a Go badge on a card
+    # with no size, or hides or demotes a sized buy.
+    "stock_analyzer/grow_pick_card.py",
     # ClusterWeightUncapped C1 (2026-12-20, docs/plans/cluster-weight-b-c.md): decides the
     # correlated-group cap (GROUP_CEILING) for every buy and add once wired (C2); a wrong call
     # buys into a group over the cap or holds a buy the cap allows.
